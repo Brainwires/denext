@@ -111,6 +111,32 @@ export function coverageDir(args: readonly string[]): string | undefined {
   return undefined;
 }
 
+/**
+ * A `deno test` flag that grants permissions itself: `--allow-<name>[=…]` (`--allow-all`
+ * included, `--allow-scripts` not: it allows npm lifecycle scripts, not a permission), a short
+ * grant (`-A`, `-R`, `-W`, `-N`, `-E`, `-S`, `-I`, alone or clustered, `-R=…`) or a permission set
+ * (`-P[=<name>]`, `--permission-set[=<name>]`).
+ */
+const PERMISSION_FLAG =
+  /^(?:--allow-(?!scripts(?:=|$))[a-z-]+(?:=.*)?|-[ARWNESIP]+(?:=.*)?|--permission-set(?:=.*)?)$/;
+
+/**
+ * Whether the arguments grant permissions themselves (see {@linkcode PERMISSION_FLAG}), before
+ * any `--` and never a value-taking flag's value (`--filter -R`). Then `denext test` leaves out its
+ * implicit `-A`, which Deno refuses beside them ("allow-all conflicts with allow-read"): the tests
+ * run with exactly what was asked for. A `--deny-*` alone keeps `-A` (it narrows it).
+ *
+ * @param args The forwarded `deno test` arguments.
+ * @returns Whether an explicit grant is among them.
+ */
+export function grantsPermissions(args: readonly string[]): boolean {
+  for (let i = 0; i < args.length && args[i] !== "--"; i++) {
+    if (TEST_VALUE_FLAGS.has(args[i])) i++;
+    else if (PERMISSION_FLAG.test(args[i])) return true;
+  }
+  return false;
+}
+
 /** What `denext test` runs: `deno` argument lists, in order. */
 export interface TestPlan {
   /** The test passes (`deno test …`), every one run even when an earlier one fails. */
@@ -128,7 +154,8 @@ export interface TestPlan {
 
 /**
  * Plan `denext test`. Paths named on the command line, or a project with no Vitest files, run as
- * one `deno test -A` exactly as typed. Otherwise the `Deno.test` files run, then the Vitest
+ * one `deno test -A` exactly as typed (without the `-A` when the arguments grant permissions
+ * themselves: {@linkcode grantsPermissions}). Otherwise the `Deno.test` files run, then the Vitest
  * files; with coverage both add `--coverage-raw-data-only`, and the combined report (summary,
  * `<dir>/lcov.info`, `<dir>/html/`) is made afterwards, as `deno test --coverage` makes it for
  * one pass. Off the toolchain the Vitest files are skipped (stock Deno cannot run them).
@@ -144,7 +171,11 @@ export function planTestRun(
   onToolchain: boolean,
 ): TestPlan {
   const { flags, paths, tail } = splitTestArgs(args);
-  const single: TestPlan = { passes: [["test", "-A", ...ignoringToolCaches(args)]], report: [] };
+  const grant = grantsPermissions(args) ? [] : ["-A"];
+  const single: TestPlan = {
+    passes: [["test", ...grant, ...ignoringToolCaches(args)]],
+    report: [],
+  };
   const help = flags.includes("--help") || flags.includes("-h");
   if (paths.length > 0 || vitestFiles.length === 0 || help) return single;
   const skipped = (why: string): TestPlan => ({
@@ -161,8 +192,8 @@ export function planTestRun(
   const passFlags = ignoringToolCaches(combine ? [...flags, "--coverage-raw-data-only"] : flags);
   return {
     passes: [
-      ["test", "-A", ...passFlags, ...tail],
-      ["test", "-A", ...passFlags, ...vitestFiles, ...tail],
+      ["test", ...grant, ...passFlags, ...tail],
+      ["test", ...grant, ...passFlags, ...vitestFiles, ...tail],
     ],
     ...(combine ? { clean: dir } : {}),
     report: combine

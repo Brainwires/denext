@@ -15,10 +15,13 @@ export const testMeta: CommandMeta = {
   passthrough: true,
   usage: "Forwards to `deno test -A`. Extra args/paths pass through. With no path named, the\n" +
     "project's `*.vitest.ts` files run as a second pass, and --coverage reports both as one.\n" +
+    "Explicit permission flags (--allow-*, -R/-W/-N/-E/-S/-I, -P / --permission-set) replace\n" +
+    "the -A, so the tests run with exactly those (a --deny-* alone keeps -A and narrows it).\n" +
     "  denext test                  Run every test (Deno.test files, then *.vitest.ts)\n" +
     "  denext test --watch          Re-run on change (deno test --watch)\n" +
     "  denext test --coverage=cov   Collect coverage from both passes into one report\n" +
     "  denext test --filter Auth    Forward deno test flags\n" +
+    "  denext test --allow-read=fx  Run with only this grant (no -A)\n" +
     "  denext test routes/          Restrict to a path",
   positionals: [{ name: "paths", help: "Test files/dirs (default: all)" }],
 };

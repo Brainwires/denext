@@ -9,6 +9,7 @@ import {
   clearCoverageProfiles,
   coverageDir,
   findVitestFiles,
+  grantsPermissions,
   ignoringToolCaches,
   planTestRun,
   splitTestArgs,
@@ -36,6 +37,60 @@ Deno.test("planTestRun: one pass when a path is named, nothing is Vitest, or --h
   assertEquals(planTestRun(["a.test.ts"], ["v.vitest.ts"], true), one(["a.test.ts"]));
   assertEquals(planTestRun(["--coverage"], [], true), one(["--coverage"]));
   assertEquals(planTestRun(["--help"], ["v.vitest.ts"], true), one(["--help"]));
+});
+
+Deno.test("grantsPermissions: an explicit grant, never a value or the tests' own arguments", () => {
+  for (
+    const args of [
+      ["--allow-read"],
+      ["--allow-read=tests/fixtures", "a.test.ts"],
+      ["--allow-net=localhost:8000"],
+      ["--allow-all"],
+      ["-A"],
+      ["-R"],
+      ["-RW"],
+      ["-N=example.com"],
+      ["-E", "-S", "-I"],
+      ["-P"],
+      ["-P=ci"],
+      ["--permission-set=ci"],
+      ["--filter", "x", "--allow-env"],
+    ]
+  ) assert(grantsPermissions(args), args.join(" "));
+  for (
+    const args of [
+      [],
+      ["--parallel", "a.test.ts"],
+      ["--deny-net"], // narrows the implicit -A, which it can go with
+      ["--allow-scripts"], // npm lifecycle scripts, not a permission
+      ["--allow-scripts=npm:sharp"],
+      ["--filter", "-R"], // the filter's value
+      ["--config", "-A"],
+      ["-q", "-r"], // --quiet, --reload
+      ["--", "--allow-read"], // the tests' own arguments
+    ]
+  ) assert(!grantsPermissions(args), args.join(" "));
+});
+
+Deno.test("planTestRun: explicit permission flags replace the implicit -A, in every pass", () => {
+  assertEquals(planTestRun(["--allow-read=fx", "a.test.ts"], ["v.vitest.ts"], true), {
+    passes: [["test", "--allow-read=fx", "a.test.ts"]],
+    report: [],
+  });
+  assertEquals(planTestRun(["-A", "--parallel"], [], true), {
+    passes: [["test", "-A", "--parallel"]],
+    report: [],
+  });
+  const two = planTestRun(["--allow-env", "--coverage=cov"], ["v.vitest.ts"], true);
+  assertEquals(two.passes, [
+    ["test", "--allow-env", "--coverage=cov", "--coverage-raw-data-only"],
+    ["test", "--allow-env", "--coverage=cov", "--coverage-raw-data-only", "v.vitest.ts"],
+  ]);
+  // A deny-only invocation keeps -A (Deno takes `-A --deny-net`), as do the tests' own arguments.
+  assertEquals(planTestRun(["--deny-net"], [], true).passes, [["test", "-A", "--deny-net"]]);
+  assertEquals(planTestRun(["--", "--allow-read"], [], true).passes, [
+    ["test", "-A", "--", "--allow-read"],
+  ]);
 });
 
 Deno.test("ignoringToolCaches: a command-line --ignore keeps .deno/ out (it replaces the config's exclude)", () => {

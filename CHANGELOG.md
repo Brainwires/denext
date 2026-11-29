@@ -21,6 +21,11 @@ and this project adheres to
   `<Fragment>{node}</Fragment>` with `node: ReactNode` type-checks as it already did on an
   intrinsic element, with no wrapping fragment. A plain object, a function and a symbol are still
   type errors.
+- **`denext test --allow-read=…` runs instead of failing on its implicit `-A`.** Deno refuses
+  `-A` beside an explicit grant ("allow-all conflicts with allow-read"), so a narrower run was
+  impossible. Explicit permission flags (`--allow-*`, `-R` / `-W` / `-N` / `-E` / `-S` / `-I`, `-P`
+  / `--permission-set`) now replace the `-A` in every pass, and the tests run with exactly what
+  they name; a `--deny-*` alone keeps `-A` and narrows it.
 
 ## [4.23.0] - 2026-11-27
 
