@@ -31,6 +31,7 @@
 import { createApp, defaultLoader, PageCache, scanRoutes } from "../server/mod.ts";
 import type { ModuleLoader } from "../server/types.ts";
 import type { AppConfig } from "../server/app-config.ts";
+import { resolveServerOptions } from "../server/config.ts";
 import type { PageRoute, RouteManifest } from "../router/manifest.ts";
 import { fillPattern, type RouteParams } from "../router/segments.ts";
 import { enumerateStaticParams } from "../server/static-params.ts";
@@ -332,7 +333,23 @@ async function testAppHandler(
   );
   await tagServerModules(boundary.server);
   const flightRoutes = await computeBoundaryRoutes(paths.appDir, manifest.pages);
+  // The app's trusted-origin and client-address settings, as `denext start` resolves them
+  // (config, else their env vars), so `x-forwarded-*`, `clientIp()`, per-address limits and
+  // `absoluteUrl()` behave in tests as behind the app's real proxy. The other server options
+  // (timeouts, concurrency) stay off in tests.
+  const {
+    canonicalOrigin,
+    trustForwardedHeaders,
+    rateLimitHeader,
+    rateLimitTrustedProxies,
+    rateLimitLocalAddresses,
+  } = resolveServerOptions(paths.config);
   return createApp({
+    canonicalOrigin,
+    trustForwardedHeaders,
+    rateLimitHeader,
+    rateLimitTrustedProxies,
+    rateLimitLocalAddresses,
     getManifest: () => manifest,
     load,
     publicDir: paths.publicDir,

@@ -84,3 +84,34 @@ export function GET() { return Response.json({ ip: clientIp() ?? null }); }
     await Deno.remove(dir, { recursive: true });
   }
 });
+
+Deno.test("createTestApp: the app's trustForwardedHeaders and canonicalOrigin apply as under denext start", async () => {
+  const dir = await Deno.makeTempDir({ prefix: "denext_test_trust_proxy_" });
+  const server = new URL("../src/server/mod.ts", import.meta.url).href;
+  try {
+    await Deno.mkdir(join(dir, "app", "api", "who"), { recursive: true });
+    await Deno.writeTextFile(
+      join(dir, "denext.config.ts"),
+      `export default { trustForwardedHeaders: true, canonicalOrigin: "https://app.example" };\n`,
+    );
+    await Deno.writeTextFile(
+      join(dir, "app", "api", "who", "route.ts"),
+      `import { clientIp, createApi, csrf } from "${server}";
+export function GET() { return Response.json({ ip: clientIp() ?? null }); }
+export const POST = createApi().use(csrf()).define({}, () => ({ ok: true }));
+`,
+    );
+    await using app = await createTestApp(dir, { jobs: false, services: false });
+    // Behind a trusted proxy (a loopback peer), the proxy's last x-forwarded-for hop is the client.
+    const client = createTestClient(app, { remoteAddr: "127.0.0.1" });
+    const who = await client.get("/api/who", { headers: { "x-forwarded-for": "198.51.100.9" } });
+    assertEquals(who.json(), { ip: "198.51.100.9" });
+    // The pinned public origin is same-origin for a cookie-carrying mutation; another is refused.
+    const post = (origin: string) =>
+      client.post("/api/who", { json: {}, headers: { origin, cookie: "s=1" } });
+    assertEquals((await post("https://app.example")).status, 200);
+    assertEquals((await post("https://evil.example")).status, 403);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});

@@ -8,6 +8,14 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- **`createTestApp` applies the app's proxy and origin settings.** `trustForwardedHeaders`,
+  `canonicalOrigin`, `rateLimitHeader`, `rateLimitTrustedProxies` and `rateLimitLocalAddresses`
+  (or their `DENEXT_*` env vars) were ignored in tests, so `x-forwarded-for`, `clientIp()`,
+  per-address limits and the same-origin checks behaved as if the app had none. They now resolve
+  as under `denext start`.
+
 ## [4.24.0] - 2026-11-29
 
 ### Added
