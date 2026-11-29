@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [4.24.0] - 2026-11-29
+
 ### Added
 
 - **SPA mode honours `basePath`.** Next's top-level `basePath` (Vite's `base`) now serves a SPA
@@ -18,7 +20,6 @@ and this project adheres to
   for a native target leaves the base out), and `denext start` and `denext dev` serve the app,
   its `public/` files and the history fallback under the base and 404 outside it, denext's own
   `/_denext/` paths passing through.
-
 - **`createTestClient({ remoteAddr })` gives in-process requests a socket peer.** A request a test
   hands the handler has no socket, so `clientIp()` answered `undefined` under `createTestApp` and
   per-address code could not be tested. `remoteAddr` (an IPv4 or IPv6 address) is recorded on
@@ -45,7 +46,6 @@ and this project adheres to
   client file `immutable` and `spa.viteManifest` lists the two with the chunks; the entry's
   hidden source map follows its name. `denext build` and `denext dev` keep `index.js` /
   `index.css`.
-
 - **`examples/hangar` stays an accessory app.** It no longer switches to the `"regular"` activation
   policy while a window is open (which left a tile in the macOS Dock's recent apps): it sets
   `desktop.app.dock: "while-window-open"`, so the packaged app's Dock helper holds a Dock icon and a
@@ -61,7 +61,6 @@ and this project adheres to
   conditions), a remote one is moved to the top of the stylesheet, and a SPA's sheets are
   concatenated in the order its modules import them (depth first, in source order, dynamic imports
   last), as Vite's build does. The inlining and the hoisting apply to App Router stylesheets too.
-
 - **SPA mode: `new URL("./x.wasm", import.meta.url)` loads the file.** Neither bundler emitted
   the file or rewrote the URL, so in the browser the path resolved against the chunk's URL and
   fetched nothing. The build now copies a file such a literal names beside its module (an npm
@@ -70,13 +69,11 @@ and this project adheres to
   (beside the chunks under `spa.assetsDir`); the unbundled dev loop serves it under
   `/_denext/@asset/`, only once a module names it. A path naming a module, a missing file or files
   beside two modules of one chunk is left as written.
-
 - **A verb that does not read `--config` refuses it.** Only the verbs that hand it to Deno (`test`,
   `lint`, `fmt`, `check`, `task`, `add`, `remove`, `update`, `info <module>`, `audit`) and `export`
   read the global `--config`; `build`, `dev`, `start` and every other first-party verb silently
   dropped it, and now stop with a usage error that says they read the project directory's own
   `deno.json` and denext config. A plugin's or the project's own verb still receives it.
-
 - **`defineApi` middleware can act on the response.** `withResponseHook(mw, onResponse)` from
   `denext/server` gives a middleware an `onResponse(input, response)` hook (`ApiMiddlewareHooks`)
   that runs after the handler and may return a replacement `Response` — to sign it or add headers —
@@ -102,7 +99,6 @@ and this project adheres to
   prevented fires `submit` at its form, the `form` attribute's included, with the button as
   `submitter`. `fireEventOn` returns the dispatched event. The new `TestDocument` type describes
   `ownerDocument`.
-
 - **The SPA production server's shutdown closes `spa.proxy`'s WebSocket bridges.** As the drain
   begins, every bridged socket is closed (`1001`) instead of holding the drain open, and the
   server's `finished` resolves only once each bridge's backend socket has finished closing, so no
@@ -23453,7 +23449,8 @@ reconciler, the router, the middleware runner, **and** the linter together.
   `notFound()`, middleware, client navigation, and the lint plugin — 75 passing.
   Ships a tiny in-memory DOM shim so reconciler tests need no third-party DOM.
 
-[Unreleased]: https://github.com/Brainwires/denext/compare/v4.23.0...development
+[Unreleased]: https://github.com/Brainwires/denext/compare/v4.24.0...development
+[4.24.0]: https://jsr.io/@denext/denext@4.24.0
 [4.23.0]: https://jsr.io/@denext/denext@4.23.0
 [4.22.0]: https://jsr.io/@denext/denext@4.22.0
 [4.21.0]: https://jsr.io/@denext/denext@4.21.0

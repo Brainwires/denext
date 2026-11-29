@@ -7805,7 +7805,7 @@
           "name": "VERSION",
           "slug": "VERSION",
           "kind": "variable",
-          "signature": "VERSION: \"4.23.0\"",
+          "signature": "VERSION: \"4.24.0\"",
           "doc": "The denext framework version.",
           "docFull": "The denext framework version.",
           "params": [],
@@ -9052,9 +9052,9 @@
           "name": "VNodeChildren",
           "slug": "VNodeChildren",
           "kind": "typeAlias",
-          "signature": "type VNodeChildren = VNodeChild | VNodeChild[]",
-          "doc": "One child or an array of children, as accepted by JSX.",
-          "docFull": "One child or an array of children, as accepted by JSX.",
+          "signature": "type VNodeChildren = VNodeChild | VNodeChild[] | Iterable<ReactNode> | Promise<ReactNode>",
+          "doc": "One child or an array of children, as accepted by JSX. Any React ReactNode is assignable, its Iterable<ReactNode> and Promise<ReactNode> members included, so a value typed ReactNode (a library's prop, a PropsWithChildren child) is a child of a component typed with this, as it is of an intrinsic element. Objects, functions and symbols are still refused.",
+          "docFull": "One child or an array of children, as accepted by JSX. Any React `ReactNode` is assignable, its\n`Iterable<ReactNode>` and `Promise<ReactNode>` members included, so a value typed `ReactNode`\n(a library's prop, a `PropsWithChildren` child) is a child of a component typed with this, as\nit is of an intrinsic element. Objects, functions and symbols are still refused.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -10362,9 +10362,9 @@
           "name": "ApiMiddleware",
           "slug": "ApiMiddleware",
           "kind": "typeAlias",
-          "signature": "type ApiMiddleware<Ctx, Ext> = (input: ApiMiddlewareInput<Ctx>) => Ext | Response | void | Promise<Ext | Response | void>",
-          "doc": "A \"before\" middleware: return an object to extend the context (typed), a Response to short-circuit, or nothing. Throw (unauthorized(), an ApiError) to fail.",
-          "docFull": "A \"before\" middleware: return an object to extend the context (typed), a `Response` to\nshort-circuit, or nothing. Throw (`unauthorized()`, an `ApiError`) to fail.",
+          "signature": "type ApiMiddleware<Ctx, Ext> = ((input: ApiMiddlewareInput<Ctx>) => Ext | Response | void | Promise<Ext | Response | void>) & ApiMiddlewareHooks<Ctx & Ext>",
+          "doc": "A middleware: its \"before\" half returns an object to extend the context (typed), a Response to short-circuit, or nothing, and may throw (unauthorized(), an ApiError) to fail. An optional onResponse hook (ApiMiddlewareHooks) runs after the handler; attach one with withResponseHook.",
+          "docFull": "A middleware: its \"before\" half returns an object to extend the context (typed), a\n`Response` to short-circuit, or nothing, and may throw (`unauthorized()`, an `ApiError`) to\nfail. An optional `onResponse` hook ({@link ApiMiddlewareHooks}) runs after the handler;\nattach one with {@link withResponseHook}.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -10393,6 +10393,37 @@
               "name": "errors",
               "signature": "errors?: Record<string, ErrorSpec>",
               "doc": "The error codes the middleware may fail with (`{ csrf_failed: 403 }`). They are folded into\nthe endpoint's `errors` (a code the definition declares itself keeps its own spec), so\n`@denext/openapi` lists them with the endpoint's own responses."
+            }
+          ]
+        },
+        {
+          "name": "ApiMiddlewareHooks",
+          "slug": "ApiMiddlewareHooks",
+          "kind": "interface",
+          "signature": "interface ApiMiddlewareHooks<Ctx>",
+          "doc": "The optional \"after\" half of an ApiMiddleware: onResponse sees the response the endpoint produced and may return a replacement (to sign it, add headers, rewrite it) or nothing to keep it. Its input.ctx is the context the chain accumulated, this middleware's own extension included.",
+          "docFull": "The optional \"after\" half of an {@link ApiMiddleware}: `onResponse` sees the response the\nendpoint produced and may return a replacement (to sign it, add headers, rewrite it) or\nnothing to keep it. Its `input.ctx` is the context the chain accumulated, this middleware's\nown extension included.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "method",
+              "name": "onResponse",
+              "signature": "onResponse?(input: ApiMiddlewareInput<Ctx>, response: Response): Response | void | Promise<Response | void>",
+              "doc": "Runs after the handler, once per request, for every middleware whose \"before\" half ran to\ncompletion (returned an extension or nothing): innermost first, so the outermost middleware\nsees — and may replace — the final answer last. It also sees the error envelope of an\n`ApiError` thrown past it (`fail()`, a returned `err()`, a validation failure, an inner\nmiddleware's refusal) and the `Response` an inner middleware short-circuited with. An\nunknown throw (the redacted 500) and a control signal (`redirect()`, `notFound()`) skip the\nhooks. A hook that throws ends the chain; the dispatch seam answers as for a handler throw.",
+              "params": [
+                {
+                  "name": "input",
+                  "doc": "The request, params, method and accumulated context."
+                },
+                {
+                  "name": "response",
+                  "doc": "The response so far (read its body through response.clone() if it must still be sent)."
+                }
+              ],
+              "returns": "A replacement response, or nothing to keep response."
             }
           ]
         },
@@ -14978,7 +15009,7 @@
               "kind": "property",
               "name": "permissions",
               "signature": "permissions?: \"all\" | CompilePermissions",
-              "doc": "`--allow-*` baked into the binary beyond the baseline (`--allow-net --allow-env\n--allow-read --allow-write=.denext`, the Docker image's), unioned per kind; `\"*\"` grants a\nkind unscoped. `\"all\"` bakes `--allow-all` instead — an explicit opt-in."
+              "doc": "`--allow-*` baked into the binary beyond the baseline (`--allow-net --allow-env\n--allow-read --allow-write=.denext`, the Docker image's), unioned per kind; `\"*\"` grants a\nkind unscoped. `read` and `env` narrow the baseline's unscoped grant instead (see\n{@linkcode CompilePermissions.read}). `\"all\"` bakes `--allow-all` instead — an explicit opt-in."
             },
             {
               "kind": "property",
@@ -15032,6 +15063,18 @@
           "examples": [],
           "denextOnly": true,
           "members": [
+            {
+              "kind": "property",
+              "name": "read",
+              "signature": "read?: string[]",
+              "doc": "Scope the binary's `--allow-read` (unscoped when left out): it bakes\n`--allow-read=.,<paths>`. Relative paths resolve against the working directory at run time,\nwhich is always granted (`Deno.cwd()`, the `.env` files, `./.denext` and relative data paths\nneed it; the embedded files need nothing), so list what lies outside it: a TLS certificate, a\ndata directory, a `DENEXT_STATE_DIR` elsewhere. `[\"*\"]` keeps it unscoped."
+            },
+            {
+              "kind": "property",
+              "name": "env",
+              "signature": "env?: string[]",
+              "doc": "Scope the binary's `--allow-env` (unscoped when left out): it bakes `--allow-env=<names>`\nwith denext's own (`DENEXT_*`, `NEXT_RUNTIME`, `NODE_ENV`, `PORT`). A name may end in `*` for a\nprefix (`AWS_*`). Outside the list, denext's own reads see a variable as unset and a `.env`\nfile's value is skipped, while the app's `Deno.env.get` throws `NotCapable`. `[\"*\"]` keeps it\nunscoped."
+            },
             {
               "kind": "property",
               "name": "write",
@@ -38139,9 +38182,9 @@
           "name": "VNodeChildren",
           "slug": "VNodeChildren",
           "kind": "typeAlias",
-          "signature": "type VNodeChildren = VNodeChild | VNodeChild[]",
-          "doc": "One child or an array of children, as accepted by JSX.",
-          "docFull": "One child or an array of children, as accepted by JSX.",
+          "signature": "type VNodeChildren = VNodeChild | VNodeChild[] | Iterable<ReactNode> | Promise<ReactNode>",
+          "doc": "One child or an array of children, as accepted by JSX. Any React ReactNode is assignable, its Iterable<ReactNode> and Promise<ReactNode> members included, so a value typed ReactNode (a library's prop, a PropsWithChildren child) is a child of a component typed with this, as it is of an intrinsic element. Objects, functions and symbols are still refused.",
+          "docFull": "One child or an array of children, as accepted by JSX. Any React `ReactNode` is assignable, its\n`Iterable<ReactNode>` and `Promise<ReactNode>` members included, so a value typed `ReactNode`\n(a library's prop, a `PropsWithChildren` child) is a child of a component typed with this, as\nit is of an intrinsic element. Objects, functions and symbols are still refused.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -38270,6 +38313,27 @@
             }
           ],
           "returns": "What fn returned.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "withResponseHook",
+          "slug": "withResponseHook",
+          "kind": "function",
+          "signature": "withResponseHook<Ctx, Ext>(mw: (input: ApiMiddlewareInput<Ctx>) => Ext | Response | void | Promise<Ext | Response | void>, onResponse: NonNullable<ApiMiddlewareHooks<Ctx & Ext>[\"onResponse\"]>): ApiMiddleware<Ctx, Ext>",
+          "doc": "Give a middleware an onResponse hook (see ApiMiddlewareHooks): it runs after the handler, innermost first, and may replace the response — sign it, add headers — error envelopes included. Pass () => undefined as mw for a middleware that only acts on the way out. The hook changes no documentation: @denext/openapi output is the same with or without it.",
+          "docFull": "Give a middleware an `onResponse` hook (see {@link ApiMiddlewareHooks}): it runs after the\nhandler, innermost first, and may replace the response — sign it, add headers — error\nenvelopes included. Pass `() => undefined` as `mw` for a middleware that only acts on the way\nout. The hook changes no documentation: `@denext/openapi` output is the same with or without it.\n\n  const signed = withResponseHook(() => undefined, async (_input, res) => {\n    const headers = new Headers(res.headers);\n    headers.set(\"x-signature\", await sign(await res.clone().arrayBuffer()));\n    return new Response(res.body, { status: res.status, headers });\n  });\n  export const GET = createApi().use(signed).define({}, () => ({ ok: true }));",
+          "params": [
+            {
+              "name": "mw",
+              "doc": "The middleware's \"before\" half (its docs tags are kept)."
+            },
+            {
+              "name": "onResponse",
+              "doc": "The hook."
+            }
+          ],
+          "returns": "The same middleware, carrying the hook.",
           "examples": [],
           "denextOnly": true
         }
@@ -41973,9 +42037,9 @@
           "name": "VNodeChildren",
           "slug": "VNodeChildren",
           "kind": "typeAlias",
-          "signature": "type VNodeChildren = VNodeChild | VNodeChild[]",
-          "doc": "One child or an array of children, as accepted by JSX.",
-          "docFull": "One child or an array of children, as accepted by JSX.",
+          "signature": "type VNodeChildren = VNodeChild | VNodeChild[] | Iterable<ReactNode> | Promise<ReactNode>",
+          "doc": "One child or an array of children, as accepted by JSX. Any React ReactNode is assignable, its Iterable<ReactNode> and Promise<ReactNode> members included, so a value typed ReactNode (a library's prop, a PropsWithChildren child) is a child of a component typed with this, as it is of an intrinsic element. Objects, functions and symbols are still refused.",
+          "docFull": "One child or an array of children, as accepted by JSX. Any React `ReactNode` is assignable, its\n`Iterable<ReactNode>` and `Promise<ReactNode>` members included, so a value typed `ReactNode`\n(a library's prop, a `PropsWithChildren` child) is a child of a component typed with this, as\nit is of an intrinsic element. Objects, functions and symbols are still refused.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -44216,6 +44280,12 @@
               "name": "cookieJar",
               "signature": "cookieJar?: TestCookieStore",
               "doc": "A URL-aware cookie store for the client's {@linkcode CookieJar}: pass `new Deno.CookieJar()`\n(denext's Deno with `--unstable-cookies`) to apply the browser's cookie rules (host, `Path`,\nexpiry, `Secure`, prefixes). Default: the name-keyed jar."
+            },
+            {
+              "kind": "property",
+              "name": "remoteAddr",
+              "signature": "remoteAddr?: string",
+              "doc": "The socket peer address every request arrives from, as `Deno.serve` reports it to denext's\nserver loop (an IPv4 or IPv6 literal, `\"203.0.113.7\"`). `clientIp()`, `clientIpForLimits()`,\n`rateLimit()` and auth's per-address budgets read it, as they read the real peer in the\nserver. Default: none, so\n`clientIp()` answers `undefined` (a handler called in-process has no socket). A request's own\n{@linkcode TestRequestInit.remoteAddr} overrides it."
             }
           ]
         },
@@ -44248,6 +44318,26 @@
             {
               "type": "FetchCookieJar",
               "ref": "denext-server/FetchCookieJar"
+            }
+          ]
+        },
+        {
+          "name": "TestDocument",
+          "slug": "TestDocument",
+          "kind": "interface",
+          "signature": "interface TestDocument",
+          "doc": "The document of a rendered tree, as TestElement.ownerDocument exposes it.",
+          "docFull": "The document of a rendered tree, as {@linkcode TestElement.ownerDocument} exposes it.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "activeElement",
+              "signature": "readonly activeElement: TestElement | null",
+              "doc": "The focused element, or `null` when none is (a browser would answer `<body>`)."
             }
           ]
         },
@@ -44324,6 +44414,18 @@
               "doc": "Child element nodes (text nodes omitted)."
             },
             {
+              "kind": "property",
+              "name": "className",
+              "signature": "readonly className: string",
+              "doc": "The `class` attribute (`\"\"` when absent)."
+            },
+            {
+              "kind": "property",
+              "name": "ownerDocument",
+              "signature": "readonly ownerDocument: TestDocument | null",
+              "doc": "The document the element was made in (`activeElement` is the focused element)."
+            },
+            {
               "kind": "method",
               "name": "getAttribute",
               "signature": "getAttribute(name: string): string | null",
@@ -44340,6 +44442,30 @@
               "name": "getAttributeNS",
               "signature": "getAttributeNS(namespace: string | null, localName: string): string | null",
               "doc": "Read an attribute by namespace and local name (`xlink:href`), or `null` if absent."
+            },
+            {
+              "kind": "method",
+              "name": "querySelector",
+              "signature": "querySelector(selectors: string): TestElement | null",
+              "doc": "The first descendant matching a CSS selector list, or `null` (the supported subset: type,\n`#id`, `.class`, attribute selectors, the four combinators, `:not()`, `:first-child`,\n`:last-child`, `:only-child`, `:empty`, `:checked`, `:disabled`, `:enabled`; anything else\nthrows a `SyntaxError` `DOMException`)."
+            },
+            {
+              "kind": "method",
+              "name": "querySelectorAll",
+              "signature": "querySelectorAll(selectors: string): TestElement[]",
+              "doc": "Every descendant matching a CSS selector list, in document order (an array, not a NodeList)."
+            },
+            {
+              "kind": "method",
+              "name": "focus",
+              "signature": "focus(): void",
+              "doc": "Focus the element when it is focusable (a form control that is not disabled, a link with\n`href`, an element with `tabindex` or `contenteditable`): the previous element gets `blur` and\n`focusout`, this one `focus` and `focusin`, and it becomes `ownerDocument.activeElement`."
+            },
+            {
+              "kind": "method",
+              "name": "blur",
+              "signature": "blur(): void",
+              "doc": "Take focus away from the element when it has it (`blur`, `focusout`)."
             }
           ]
         },
@@ -44422,6 +44548,12 @@
               "name": "body",
               "signature": "body?: BodyInit",
               "doc": "A raw body (string, `FormData`, `URLSearchParams`, bytes, …)."
+            },
+            {
+              "kind": "property",
+              "name": "remoteAddr",
+              "signature": "remoteAddr?: string",
+              "doc": "The socket peer address for this request alone, in place of the client's\n{@linkcode TestClientOptions.remoteAddr} (an IPv4 or IPv6 literal)."
             }
           ],
           "extends": [
@@ -44526,7 +44658,7 @@
               "kind": "method",
               "name": "click",
               "signature": "click(el: TestElement): Promise<void>",
-              "doc": "Click `el`: the full pointer/mouse/focus sequence ending in `click`."
+              "doc": "Click `el`: the full pointer/mouse/focus sequence ending in `click` (a focusable `el` takes\nfocus; a submit button submits its form)."
             },
             {
               "kind": "method",
@@ -44632,9 +44764,9 @@
           "name": "VNodeChildren",
           "slug": "VNodeChildren",
           "kind": "typeAlias",
-          "signature": "type VNodeChildren = VNodeChild | VNodeChild[]",
-          "doc": "One child or an array of children, as accepted by JSX.",
-          "docFull": "One child or an array of children, as accepted by JSX.",
+          "signature": "type VNodeChildren = VNodeChild | VNodeChild[] | Iterable<ReactNode> | Promise<ReactNode>",
+          "doc": "One child or an array of children, as accepted by JSX. Any React ReactNode is assignable, its Iterable<ReactNode> and Promise<ReactNode> members included, so a value typed ReactNode (a library's prop, a PropsWithChildren child) is a child of a component typed with this, as it is of an intrinsic element. Objects, functions and symbols are still refused.",
+          "docFull": "One child or an array of children, as accepted by JSX. Any React `ReactNode` is assignable, its\n`Iterable<ReactNode>` and `Promise<ReactNode>` members included, so a value typed `ReactNode`\n(a library's prop, a `PropsWithChildren` child) is a child of a component typed with this, as\nit is of an intrinsic element. Objects, functions and symbols are still refused.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -76642,9 +76774,9 @@
           "name": "VNodeChildren",
           "slug": "VNodeChildren",
           "kind": "typeAlias",
-          "signature": "type VNodeChildren = VNodeChild | VNodeChild[]",
-          "doc": "One child or an array of children, as accepted by JSX.",
-          "docFull": "One child or an array of children, as accepted by JSX.",
+          "signature": "type VNodeChildren = VNodeChild | VNodeChild[] | Iterable<ReactNode> | Promise<ReactNode>",
+          "doc": "One child or an array of children, as accepted by JSX. Any React ReactNode is assignable, its Iterable<ReactNode> and Promise<ReactNode> members included, so a value typed ReactNode (a library's prop, a PropsWithChildren child) is a child of a component typed with this, as it is of an intrinsic element. Objects, functions and symbols are still refused.",
+          "docFull": "One child or an array of children, as accepted by JSX. Any React `ReactNode` is assignable, its\n`Iterable<ReactNode>` and `Promise<ReactNode>` members included, so a value typed `ReactNode`\n(a library's prop, a `PropsWithChildren` child) is a child of a component typed with this, as\nit is of an intrinsic element. Objects, functions and symbols are still refused.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -79860,6 +79992,18 @@
               "name": "net",
               "signature": "net: DeployNetPermissions | null",
               "doc": "The network grant by direction, for a runtime that splits `--allow-net` (denext's Deno:\n`--allow-net-connect` / `--allow-net-listen`). `[\"*\"]` is a direction left\nunscoped. `listen` is `[\"*\"]` unless `compile.permissions.netListen` names addresses: an\nadapter that knows the port it serves on scopes it there (`:<port>`, or `<host>:<port>`),\nso nothing else in the process can open a listener. `null` under `allowAll`."
+            },
+            {
+              "kind": "property",
+              "name": "read",
+              "signature": "read: string[] | null",
+              "doc": "The compiled executable's `--allow-read` paths (`compile.permissions.read` plus the working\ndirectory, `.`, relative to where it starts); `[\"*\"]` when unscoped, `null` under\n`allowAll`. The `deno run` start command in {@linkcode DeployServer.command} reads unscoped:\nit loads the project's modules."
+            },
+            {
+              "kind": "property",
+              "name": "env",
+              "signature": "env: string[] | null",
+              "doc": "The compiled executable's `--allow-env` names (`compile.permissions.env` plus denext's own:\n`DENEXT_*`, `NEXT_RUNTIME`, `NODE_ENV`, `PORT`); `[\"*\"]` when unscoped, `null` under\n`allowAll`. The `deno run` start command keeps the whole environment."
             }
           ]
         },
@@ -82260,6 +82404,12 @@
             },
             {
               "kind": "property",
+              "name": "usesConfig",
+              "signature": "readonly usesConfig?: boolean",
+              "doc": "Whether this verb reads the global `--config <path>`: a verb that forwards to Deno hands it to\nDeno as its config file (`test`, `lint`, `task`, …), and `export` exports with that denext\nconfig. A first-party verb without it refuses `--config` instead of ignoring it (a plugin's or\nthe project's verb receives it in {@linkcode CommandContext.global} either way)."
+            },
+            {
+              "kind": "property",
               "name": "source",
               "signature": "readonly source?: \"core\" | \"plugin\" | \"project\"",
               "doc": "Where this verb came from, for help grouping: `\"core\"` (a first-party denext\nverb — also the meaning of leaving it unset), `\"plugin\"` (contributed through a\nplugin's `addCommand`), or `\"project\"` (a `commands:` entry in the project's\n`denext.config.ts`). Stamped by the loader, not by the author of the spec; a\nnon-core value moves the verb into the help's \"Project commands\" section."
@@ -82386,7 +82536,7 @@
               "kind": "property",
               "name": "config",
               "signature": "readonly config?: string",
-              "doc": "`--config <path>` — explicit deno/denext config path."
+              "doc": "`--config <path>` — the config file a {@linkcode CommandSpec.usesConfig} verb reads: Deno's\n(`deno.json`) for a verb that forwards to Deno, the denext config for `export`."
             },
             {
               "kind": "property",
@@ -83255,6 +83405,12 @@
               "name": "hidden",
               "signature": "readonly hidden?: boolean",
               "doc": "Hide from the top-level help table (still runnable)."
+            },
+            {
+              "kind": "property",
+              "name": "usesConfig",
+              "signature": "readonly usesConfig?: boolean",
+              "doc": "Whether this verb reads the global `--config <path>`: a verb that forwards to Deno hands it to\nDeno as its config file (`test`, `lint`, `task`, …), and `export` exports with that denext\nconfig. A first-party verb without it refuses `--config` instead of ignoring it (a plugin's or\nthe project's verb receives it in {@linkcode CommandContext.global} either way)."
             },
             {
               "kind": "property",
@@ -84327,6 +84483,18 @@
               "name": "net",
               "signature": "net: DeployNetPermissions | null",
               "doc": "The network grant by direction, for a runtime that splits `--allow-net` (denext's Deno:\n`--allow-net-connect` / `--allow-net-listen`). `[\"*\"]` is a direction left\nunscoped. `listen` is `[\"*\"]` unless `compile.permissions.netListen` names addresses: an\nadapter that knows the port it serves on scopes it there (`:<port>`, or `<host>:<port>`),\nso nothing else in the process can open a listener. `null` under `allowAll`."
+            },
+            {
+              "kind": "property",
+              "name": "read",
+              "signature": "read: string[] | null",
+              "doc": "The compiled executable's `--allow-read` paths (`compile.permissions.read` plus the working\ndirectory, `.`, relative to where it starts); `[\"*\"]` when unscoped, `null` under\n`allowAll`. The `deno run` start command in {@linkcode DeployServer.command} reads unscoped:\nit loads the project's modules."
+            },
+            {
+              "kind": "property",
+              "name": "env",
+              "signature": "env: string[] | null",
+              "doc": "The compiled executable's `--allow-env` names (`compile.permissions.env` plus denext's own:\n`DENEXT_*`, `NEXT_RUNTIME`, `NODE_ENV`, `PORT`); `[\"*\"]` when unscoped, `null` under\n`allowAll`. The `deno run` start command keeps the whole environment."
             }
           ]
         },
@@ -85973,9 +86141,9 @@
           "name": "VNodeChildren",
           "slug": "VNodeChildren",
           "kind": "typeAlias",
-          "signature": "type VNodeChildren = VNodeChild | VNodeChild[]",
-          "doc": "One child or an array of children, as accepted by JSX.",
-          "docFull": "One child or an array of children, as accepted by JSX.",
+          "signature": "type VNodeChildren = VNodeChild | VNodeChild[] | Iterable<ReactNode> | Promise<ReactNode>",
+          "doc": "One child or an array of children, as accepted by JSX. Any React ReactNode is assignable, its Iterable<ReactNode> and Promise<ReactNode> members included, so a value typed ReactNode (a library's prop, a PropsWithChildren child) is a child of a component typed with this, as it is of an intrinsic element. Objects, functions and symbols are still refused.",
+          "docFull": "One child or an array of children, as accepted by JSX. Any React `ReactNode` is assignable, its\n`Iterable<ReactNode>` and `Promise<ReactNode>` members included, so a value typed `ReactNode`\n(a library's prop, a `PropsWithChildren` child) is a child of a component typed with this, as\nit is of an intrinsic element. Objects, functions and symbols are still refused.",
           "params": [],
           "returns": "",
           "examples": [],

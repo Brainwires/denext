@@ -1822,7 +1822,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `useWindowSize(): WindowSize` — Track the viewport size, re-rendering on resize.
 - `type ValueResult<R> = [Exclude<R, Response | Err<unknown, unknown>>] extends [never] ? unknown : Exclude<R, Response | Err<unknown, unknown>>` — A defineApi handler's returned VALUE type: a returned Response carries no body type, and a returned err(...) is an error envelope, not a body.
 - `class Variable<T>` — A value scoped to an async control flow. Set it for the duration of a callback with run, read the innermost enclosing value with get.
-- `VERSION: "4.23.0"` — The denext framework version.
+- `VERSION: "4.24.0"` — The denext framework version.
 - `interface ViewabilityConfig` — React Native's ViewabilityConfig.
 - `interface ViewabilityConfigCallbackPair<T>` — A viewabilityConfigCallbackPairs entry.
 - `interface ViewableItemsChanged<T>` — What onViewableItemsChanged receives.
@@ -1848,7 +1848,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface VirtualReorderOptions` — Options of useVirtualReorder.
 - `interface VNode` — A single virtual DOM node.
 - `type VNodeChild = VNode | string | number | bigint | boolean | null | undefined` — Anything that can appear as a child in JSX.
-- `type VNodeChildren = VNodeChild | VNodeChild[]` — One child or an array of children, as accepted by JSX.
+- `type VNodeChildren = VNodeChild | VNodeChild[] | Iterable<ReactNode> | Promise<ReactNode>` — One child or an array of children, as accepted by JSX. Any React ReactNode is assignable, its Iterable<ReactNode> and Promise<ReactNode> members included, so a value typed ReactNode (a library's prop, a PropsWithChildren child) is a child of a component typed with this, as it is of an intrinsic element. Objects, functions and symbols are still refused.
 - `interface VProps` — Props passed to a virtual node. children is normalized separately.
 - `interface WakeLockControls` — The controls returned by useWakeLock.
 - `interface WebLockOptions` — Options for withWebLock.
@@ -1891,8 +1891,9 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `type ApiHandlerResult<D> = D extends { response: infer S } ? SchemaInput<S> | Response | ApiErr<D> : unknown` — What a handler may return: a value matching def.response (or anything), a Response, or an ApiErr.
 - `apiKeyRole(keys: SupabaseKeys, value: string, options?: VerifySupabaseJwtOptions): Promise<"anon" | "service_role">` — The role an API key grants — an opaque publishable / secret key, or a legacy anon / service_role JWT signed by these keys. A user's access token is not an API key.
 - `interface ApiMatch` — An API route matched against a pathname, with its extracted params.
-- `type ApiMiddleware<Ctx, Ext> = (input: ApiMiddlewareInput<Ctx>) => Ext | Response | void | Promise<Ext | Response | void>` — A "before" middleware: return an object to extend the context (typed), a Response to short-circuit, or nothing. Throw (unauthorized(), an ApiError) to fail.
+- `type ApiMiddleware<Ctx, Ext> = ((input: ApiMiddlewareInput<Ctx>) => Ext | Response | void | Promise<Ext | Response | void>) & ApiMiddlewareHooks<Ctx & Ext>` — A middleware: its "before" half returns an object to extend the context (typed), a Response to short-circuit, or nothing, and may throw (unauthorized(), an ApiError) to fail. An optional onResponse hook (ApiMiddlewareHooks) runs after the handler; attach one with withResponseHook.
 - `interface ApiMiddlewareDocs` — OpenAPI metadata a middleware contributes to every endpoint it guards (read by @denext/openapi).
+- `interface ApiMiddlewareHooks<Ctx>` — The optional "after" half of an ApiMiddleware: onResponse sees the response the endpoint produced and may return a replacement (to sign it, add headers, rewrite it) or nothing to keep it. Its input.ctx is the context the chain accumulated, this middleware's own extension included.
 - `interface ApiMiddlewareInput<Ctx>` — What a middleware receives.
 - `type ApiModule = Partial<Record<HttpMethod, ApiHandler>>` — Shape of an API route module: one exported fn per supported method.
 - `interface ApiRateLimitOptions` — Options for rateLimit.
@@ -2753,13 +2754,14 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface Viewport` — Viewport + theme metadata (Next.js viewport/generateViewport).
 - `interface VNode` — A single virtual DOM node.
 - `type VNodeChild = VNode | string | number | bigint | boolean | null | undefined` — Anything that can appear as a child in JSX.
-- `type VNodeChildren = VNodeChild | VNodeChild[]` — One child or an array of children, as accepted by JSX.
+- `type VNodeChildren = VNodeChild | VNodeChild[] | Iterable<ReactNode> | Promise<ReactNode>` — One child or an array of children, as accepted by JSX. Any React ReactNode is assignable, its Iterable<ReactNode> and Promise<ReactNode> members included, so a value typed ReactNode (a library's prop, a PropsWithChildren child) is a child of a component typed with this, as it is of an intrinsic element. Objects, functions and symbols are still refused.
 - `type VNodeType = string | Component<any> | typeof FRAGMENT` — The type field of a VNode: an intrinsic tag name, a component fn, or a fragment marker.
 - `interface VProps` — Props passed to a virtual node. children is normalized separately.
 - `interface Web3NonceAdapter` — The Web3 sign-in group.
 - `withDirectConnection(pooled: SqlClient, direct: SqlClient, owns: { pooled?: boolean; direct?: boolean }): DirectPairedClient` — Pair a pooled client (a PgBouncer in transaction mode, say) with a direct connection to the same database — Prisma's directUrl. Queries and transactions go to pooled; what needs a session of its own goes to direct: listen() (LISTEN / NOTIFY), reserve() (a session-level advisory lock, a temporary replication slot), and denext's migrations and their locks (sessionClient). close() closes the ones owns names.
 - `withHeaders(response: Response, extra?: Headers): Response` — Merge extra headers into a response (returning a new Response if needed).
 - `withMigrationLock<T>(sql: SqlClient, options: MigrationLockOptions, fn: (tx: SqlClient) => Promise<T>): Promise<T>` — Run fn in a transaction holding the same advisory lock migratePostgres takes for the tracking table options names, so DDL that is not a recorded migration (a trigger created at startup, say) never races a migration run, or another instance doing the same. The lock is held until the transaction ends.
+- `withResponseHook<Ctx, Ext>(mw: (input: ApiMiddlewareInput<Ctx>) => Ext | Response | void | Promise<Ext | Response | void>, onResponse: NonNullable<ApiMiddlewareHooks<Ctx & Ext>["onResponse"]>): ApiMiddleware<Ctx, Ext>` — Give a middleware an onResponse hook (see ApiMiddlewareHooks): it runs after the handler, innermost first, and may replace the response — sign it, add headers — error envelopes included. Pass () => undefined as mw for a middleware that only acts on the way out. The hook changes no documentation: @denext/openapi output is the same with or without it.
 
 ### `denext/client`
 
@@ -2940,7 +2942,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `type ValueResult<R> = [Exclude<R, Response | Err<unknown, unknown>>] extends [never] ? unknown : Exclude<R, Response | Err<unknown, unknown>>` — A defineApi handler's returned VALUE type: a returned Response carries no body type, and a returned err(...) is an error envelope, not a body.
 - `interface VNode` — A single virtual DOM node.
 - `type VNodeChild = VNode | string | number | bigint | boolean | null | undefined` — Anything that can appear as a child in JSX.
-- `type VNodeChildren = VNodeChild | VNodeChild[]` — One child or an array of children, as accepted by JSX.
+- `type VNodeChildren = VNodeChild | VNodeChild[] | Iterable<ReactNode> | Promise<ReactNode>` — One child or an array of children, as accepted by JSX. Any React ReactNode is assignable, its Iterable<ReactNode> and Promise<ReactNode> members included, so a value typed ReactNode (a library's prop, a PropsWithChildren child) is a child of a component typed with this, as it is of an intrinsic element. Objects, functions and symbols are still refused.
 - `type VNodeType = string | Component<any> | typeof FRAGMENT` — The type field of a VNode: an intrinsic tag name, a component fn, or a fragment marker.
 - `interface VProps` — Props passed to a virtual node. children is normalized separately.
 
@@ -3027,6 +3029,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface TestClient` — A cookie-aware, no-JS test driver over a request handler.
 - `interface TestClientOptions` — Options for createTestClient.
 - `interface TestCookieStore extends FetchCookieJar` — A URL-aware cookie store a CookieJar can delegate to: the runtime's Deno.CookieJar (denext's Deno with --unstable-cookies; runtimeCookieJar() from denext/server), or any object with these methods.
+- `interface TestDocument` — The document of a rendered tree, as TestElement.ownerDocument exposes it.
 - `interface TestElement` — The read-only shape of a rendered element that query helpers return.
 - `interface TestForm` — A <form> parsed out of rendered HTML, ready to TestClient.submit.
 - `type TestHandler = (request: Request) => Response | Promise<Response>` — A handler under test: anything that maps a Request to a Response.
@@ -3037,7 +3040,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface UserEvent` — Higher-level user interactions (a subset of @testing-library/user-event).
 - `interface VNode` — A single virtual DOM node.
 - `type VNodeChild = VNode | string | number | bigint | boolean | null | undefined` — Anything that can appear as a child in JSX.
-- `type VNodeChildren = VNodeChild | VNodeChild[]` — One child or an array of children, as accepted by JSX.
+- `type VNodeChildren = VNodeChild | VNodeChild[] | Iterable<ReactNode> | Promise<ReactNode>` — One child or an array of children, as accepted by JSX. Any React ReactNode is assignable, its Iterable<ReactNode> and Promise<ReactNode> members included, so a value typed ReactNode (a library's prop, a PropsWithChildren child) is a child of a component typed with this, as it is of an intrinsic element. Objects, functions and symbols are still refused.
 - `type VNodeType = string | Component<any> | typeof FRAGMENT` — The type field of a VNode: an intrinsic tag name, a component fn, or a fragment marker.
 - `interface VProps` — Props passed to a virtual node. children is normalized separately.
 - `waitFor<T>(callback: () => T | Promise<T>, options?: WaitOptions): Promise<T>` — Retry callback until it returns without throwing, flushing pending denext work (effects/state) between attempts, or reject with the last error after timeout. The Testing-Library waitFor — use it for state that settles after an async effect.
@@ -4200,7 +4203,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `useStackNavigation(): StackNavigation` — The stack navigation for the screen this component renders in: push, pop, popToTop, replace, canGoBack, setOptions. Outside a StackLayout the methods fall back to plain navigation and history.
 - `interface VNode` — A single virtual DOM node.
 - `type VNodeChild = VNode | string | number | bigint | boolean | null | undefined` — Anything that can appear as a child in JSX.
-- `type VNodeChildren = VNodeChild | VNodeChild[]` — One child or an array of children, as accepted by JSX.
+- `type VNodeChildren = VNodeChild | VNodeChild[] | Iterable<ReactNode> | Promise<ReactNode>` — One child or an array of children, as accepted by JSX. Any React ReactNode is assignable, its Iterable<ReactNode> and Promise<ReactNode> members included, so a value typed ReactNode (a library's prop, a PropsWithChildren child) is a child of a component typed with this, as it is of an intrinsic element. Objects, functions and symbols are still refused.
 - `type VNodeType = string | Component<any> | typeof FRAGMENT` — The type field of a VNode: an intrinsic tag name, a component fn, or a fragment marker.
 - `interface VProps` — Props passed to a virtual node. children is normalized separately.
 
@@ -4544,7 +4547,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface VitePluginObject extends VitePluginLike` — A Vite plugin as viteBuildPlugin reads it: its build hooks, by name.
 - `interface VNode` — A single virtual DOM node.
 - `type VNodeChild = VNode | string | number | bigint | boolean | null | undefined` — Anything that can appear as a child in JSX.
-- `type VNodeChildren = VNodeChild | VNodeChild[]` — One child or an array of children, as accepted by JSX.
+- `type VNodeChildren = VNodeChild | VNodeChild[] | Iterable<ReactNode> | Promise<ReactNode>` — One child or an array of children, as accepted by JSX. Any React ReactNode is assignable, its Iterable<ReactNode> and Promise<ReactNode> members included, so a value typed ReactNode (a library's prop, a PropsWithChildren child) is a child of a component typed with this, as it is of an intrinsic element. Objects, functions and symbols are still refused.
 - `type VNodeType = string | Component<any> | typeof FRAGMENT` — The type field of a VNode: an intrinsic tag name, a component fn, or a fragment marker.
 - `interface VProps` — Props passed to a virtual node. children is normalized separately.
 
