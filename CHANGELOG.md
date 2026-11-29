@@ -10,6 +10,15 @@ and this project adheres to
 
 ### Fixed
 
+- **SPA CSS: `@import` is inlined and the stylesheet follows import order.** A sheet's local
+  `@import`s (relative, absolute, or a package's file under `node_modules`) were left in the
+  extracted stylesheet, where a relative one resolved against the client directory and loaded
+  nothing, and the app's sheets were concatenated by path. Each local `@import` is now replaced by
+  the imported file's rules (once per sheet, wrapped in its `layer()`, `supports()` and media
+  conditions), a remote one is moved to the top of the stylesheet, and a SPA's sheets are
+  concatenated in the order its modules import them (depth first, in source order, dynamic imports
+  last), as Vite's build does. The inlining and the hoisting apply to App Router stylesheets too.
+
 - **SPA mode: `new URL("./x.wasm", import.meta.url)` loads the file.** Neither bundler emitted
   the file or rewrote the URL, so in the browser the path resolved against the chunk's URL and
   fetched nothing. The build now copies a file such a literal names beside its module (an npm

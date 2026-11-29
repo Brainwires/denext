@@ -553,7 +553,8 @@ export async function bundleSpaInto(
   // A split chunk that fails to load dispatches `vite:preloadError` / `denext:chunkError`.
   if (!dev) await wrapDynamicImports(clientDir, spaClientPrefix(spa));
   if (!css) return { hasStyles: false, modules };
-  const text = await extractRouteCss(cssRoots, css);
+  // In the order the modules import the sheets, as Vite's build applies them.
+  const text = await extractRouteCss(cssRoots, css, { order: "import" });
   if (text.trim().length === 0) return { hasStyles: false, modules };
   await Deno.writeTextFile(join(clientDir, STYLE_FILE), text);
   return { hasStyles: true, modules };

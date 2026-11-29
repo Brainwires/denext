@@ -460,6 +460,19 @@ export default {
         {`import "./styles.css";      // global styles
 import s from "./card.module.css"; // scoped classes: s.card`}
       </Code>
+      <p>
+        The sheets follow the order the modules import them, as a Vite build applies them: depth
+        first, each module's imports in source order ahead of the module itself, so a sheet imported
+        first in <code>main.tsx</code>{" "}
+        comes first even when a later one sorts ahead of it by path. Stylesheets reached only
+        through a dynamic <code>import()</code> follow the whole static graph. A sheet's local{" "}
+        <code>@import</code>s (relative, absolute, or a package's file under{" "}
+        <code>node_modules</code>) are inlined in place, wrapped in the import's{" "}
+        <code>layer()</code>, <code>supports()</code> and media conditions; a remote{" "}
+        <code>@import</code>{" "}
+        stays one, moved to the top of the stylesheet so it stays valid. A file already inlined into
+        the same sheet is not inlined twice.
+      </p>
 
       <h2>
         Talking to a backend — <code>spa.proxy</code>

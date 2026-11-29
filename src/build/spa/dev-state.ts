@@ -394,7 +394,7 @@ export async function getUnbundledCss(
       tailwind: spaTailwind(paths),
       graph: await spaCssGraph(paths, platform, "dev"),
     });
-    text = appCss ? await extractRouteCss(roots, appCss) : "";
+    text = appCss ? await extractRouteCss(roots, appCss, { order: "import" }) : "";
   } catch {
     text = "";
   }

@@ -16,6 +16,10 @@ export const metadata = {
 };
 ```
 
+An imported stylesheet's local `@import`s (relative, absolute, or a package's file under
+`node_modules`) are inlined into it, wrapped in their `layer()`, `supports()` and media
+conditions; a remote `@import` stays one, at the top of the extracted stylesheet.
+
 ## CSS Modules
 
 Name a file `*.module.css` and import it for locally-scoped class names — no
