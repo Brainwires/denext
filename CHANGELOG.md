@@ -8,6 +8,15 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **`createTestClient({ remoteAddr })` gives in-process requests a socket peer.** A request a test
+  hands the handler has no socket, so `clientIp()` answered `undefined` under `createTestApp` and
+  per-address code could not be tested. `remoteAddr` (an IPv4 or IPv6 address) is recorded on
+  every request as the server loop records the real peer, so `clientIp()`, `clientIpForLimits()`,
+  `rateLimit()` and auth's per-address budgets read it; a request's own `remoteAddr` overrides it
+  (followed redirects included), and anything but an IP address is a `TypeError`.
+
 ### Fixed
 
 - **A local IPC server's `close()` resolves only once its Unix server lock is free**, so a server

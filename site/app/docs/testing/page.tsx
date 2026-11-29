@@ -52,6 +52,20 @@ const home = await client.get("/");`}
         <code>clear</code> works too.
       </p>
       <p>
+        A request a test hands the handler in-process has no socket, so <code>clientIp()</code>{" "}
+        answers <code>undefined</code>. Give the client the peer address the server would see:{" "}
+        <code>createTestClient(app, {"{"} remoteAddr: "203.0.113.7" {"}"})</code>{" "}
+        (an IPv4 or IPv6 address) puts it on every request, and a request's own{" "}
+        <code>remoteAddr</code> overrides it, so per-address code (<code>clientIp()</code>,{" "}
+        <code>clientIpForLimits()</code>,{" "}
+        <code>rateLimit()</code>, auth's per-address budgets) is testable.
+      </p>
+      <Code lang="ts">
+        {`const client = createTestClient(app, { remoteAddr: "203.0.113.7" });
+await client.get("/api/ip"); // clientIp() === "203.0.113.7"
+await client.get("/api/ip", { remoteAddr: "2001:db8::1" }); // this request alone`}
+      </Code>
+      <p>
         The <code>plugins</code> in <code>denext.config.ts</code> run as they do under{" "}
         <code>denext dev</code>: their prepare steps once, their route synthesizers over the scanned
         routes, and their request handlers for what the App Router doesn't match. A Pages Router app

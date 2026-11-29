@@ -228,6 +228,7 @@ export const WINDOWS_SERIAL_TESTS: readonly string[] = [
   "tests/tanstack-start-mock.test.ts",
   "tests/tanstack-start-plugin.test.ts",
   "tests/test-app-plugins.test.ts",
+  "tests/test-client-remote-addr.test.ts",
   "tests/ui-config-cron.test.ts",
 ];
 
