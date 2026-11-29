@@ -237,6 +237,17 @@ Deno.test("resolveExportOutDir: refuses a dir the export must not replace wholes
   // A name that merely STARTS like a protected path (or like `..`) is its own directory.
   assertEquals(await resolveExportOutDir(paths, "app-out"), join(proj, "app-out"));
   assertEquals(await resolveExportOutDir(paths, "..out"), join(proj, "..out"));
+  // An absolute path (`denext export --out /abs/…`) names itself: inside the project it is taken,
+  // anywhere else it is refused (it is not joined onto the project root).
+  assertEquals(
+    await resolveExportOutDir(paths, join(proj, "dist", "web")),
+    join(proj, "dist", "web"),
+  );
+  await assertRejects(
+    () => resolveExportOutDir(paths, join(proj, "..", "elsewhere")),
+    Error,
+    "outside the project",
+  );
   const refused: Array<[string, string]> = [
     [".", "the project root"],
     ["", "the project root"],

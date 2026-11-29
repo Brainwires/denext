@@ -281,7 +281,7 @@ function headerAddr(request: Request, header: string): string | undefined {
 }
 
 /** Whether `addr` is a dotted IPv4 address or an IPv6 literal (optionally with a zone id). */
-function isIpLiteral(addr: string): boolean {
+export function isIpLiteral(addr: string): boolean {
   if (addr.includes(":")) return parseIPv6Groups(addr) !== null;
   const octets = addr.split(".");
   return octets.length === 4 && octets.every((o) => /^\d{1,3}$/.test(o) && Number(o) <= 255);

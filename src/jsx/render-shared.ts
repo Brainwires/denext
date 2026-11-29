@@ -9,6 +9,7 @@ import { carryServerOwner, invokeFunctionComponent } from "./server-owner.ts";
 import "../runtime/class-flag.ts";
 import { PROVIDER } from "../runtime/context.ts";
 import { isThenable, SUSPENSE } from "../runtime/suspense.ts";
+import { iterableChildren } from "./iterable-children.ts";
 import { ACTIVITY } from "../runtime/react-extras.ts";
 import {
   boundaryFallbackError,
@@ -524,6 +525,21 @@ export interface IslandRenderer {
 }
 
 /**
+ * `children` as the list the renderers walk: an array as it is, a non-array iterable (a `Set`, a
+ * generator) as its items read once — the direct child list, as the client reconciler takes it —
+ * none for `null` / `undefined`, else the one child (a promise included: the per-child walk awaits
+ * it).
+ *
+ * @param children An element's children.
+ * @returns The children to render, in order.
+ */
+export function childList(children: VNodeChildren): VNodeChild[] {
+  if (Array.isArray(children)) return children as VNodeChild[];
+  if (children == null) return [];
+  return (iterableChildren(children) ?? [children]) as VNodeChild[];
+}
+
+/**
  * Render children **sequentially** into both outputs (deterministic DFS order, so the shared
  * useId counter advances in tree order — matching how the browser re-runs the islands).
  */
@@ -531,7 +547,7 @@ export async function renderDualChildren(
   children: VNodeChildren,
   renderChild: (child: VNodeChild) => Dual | Promise<Dual>,
 ): Promise<Dual> {
-  const arr = Array.isArray(children) ? children : children == null ? [] : [children];
+  const arr = childList(children);
   let html = "";
   const flight: FlightNode[] = [];
   for (const child of arr) {
@@ -568,7 +584,7 @@ export async function flightOnlyChildren(
   w: FlightWalker,
   scopes: ProviderScope[],
 ): Promise<FlightNode[]> {
-  const arr = Array.isArray(children) ? children : children == null ? [] : [children];
+  const arr = childList(children);
   const out: FlightNode[] = [];
   for (const c of arr) out.push(await flightOnlyChild(c, w, scopes));
   return out;
@@ -582,6 +598,12 @@ export function flightOnlyChild(
   if (child == null || child === false || child === true) return null;
   if (typeof child === "string" || typeof child === "number") return child;
   if (Array.isArray(child)) return flightOnlyChildren(child, w, scopes);
+  // An iterable's items (read once) are a nested list, as an array's are; a promise is awaited.
+  const items = iterableChildren(child);
+  if (items) return flightOnlyChildren(items as VNodeChild[], w, scopes);
+  if (isThenable(child)) {
+    return (child as Promise<VNodeChild>).then((resolved) => flightOnlyChild(resolved, w, scopes));
+  }
   return flightOnlyVNode(child as VNode, w, scopes);
 }
 
@@ -669,7 +691,7 @@ async function flightChildrenOf(
   children: VNodeChildren,
   renderChild: (child: VNodeChild) => Dual | Promise<Dual>,
 ): Promise<FlightNode[]> {
-  const arr = Array.isArray(children) ? children : children == null ? [] : [children];
+  const arr = childList(children);
   const out: FlightNode[] = [];
   for (const c of arr) out.push((await renderChild(c)).flight);
   return out;

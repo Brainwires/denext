@@ -98,11 +98,23 @@ export const buildMeta: CommandMeta = {
 /** `denext export`. */
 export const exportMeta: CommandMeta = {
   name: "export",
+  usesConfig: true,
   envTier: "production",
   summary: "Static export (SSG) to out/",
   loadsModules: true,
+  usage: "--config <file> exports with that denext config in place of the project's\n" +
+    "denext.config.* (a .ts / .mts / .js / .mjs module; a relative path is resolved from the\n" +
+    "current directory). With --out, a second variant goes beside the first:\n" +
+    "  denext export --config denext.config.web.ts --out out-web",
   positionals: [{ name: "dir", help: "Project directory (default: .)" }],
   flags: [{
+    name: "out",
+    alias: "o",
+    type: "string",
+    valueName: "<dir>",
+    help: "Where the export goes, relative to the project (default: out); a dedicated directory " +
+      "inside the project, replaced wholesale",
+  }, {
     name: "sourcemaps",
     type: "string",
     valueName: "hidden",

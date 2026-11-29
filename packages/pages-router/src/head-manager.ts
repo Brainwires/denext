@@ -124,7 +124,7 @@ function toTag(v: VNode): HeadTag {
 
 /** Recursively collect head tags from children (descending into fragments). */
 function collect(children: VNodeChildren | undefined, out: HeadTag[]): void {
-  const list = Array.isArray(children) ? children : [children];
+  const list = (Array.isArray(children) ? children : [children]) as VNodeChild[];
   for (const c of list) {
     if (!isVNode(c)) continue;
     if (c.type === Fragment) {

@@ -4,6 +4,7 @@
 // the client without a barrel cycle.
 
 import { type FetchCookieJar, storeResponseCookies } from "../server/fetch-cookies.ts";
+import { isIpLiteral, setRemoteAddr } from "../server/remote-addr.ts";
 
 /** A request body helper: a plain object is sent as `x-www-form-urlencoded`. */
 export type FormBody = Record<string, string | number | boolean>;
@@ -19,6 +20,11 @@ export interface TestRequestInit extends Omit<RequestInit, "body"> {
   json?: unknown;
   /** A raw body (string, `FormData`, `URLSearchParams`, bytes, …). */
   body?: BodyInit;
+  /**
+   * The socket peer address for this request alone, in place of the client's
+   * {@linkcode TestClientOptions.remoteAddr} (an IPv4 or IPv6 literal).
+   */
+  remoteAddr?: string;
 }
 
 /** One hop in a followed redirect chain. */
@@ -184,6 +190,15 @@ export interface TestClientOptions {
    * expiry, `Secure`, prefixes). Default: the name-keyed jar.
    */
   cookieJar?: TestCookieStore;
+  /**
+   * The socket peer address every request arrives from, as `Deno.serve` reports it to denext's
+   * server loop (an IPv4 or IPv6 literal, `"203.0.113.7"`). `clientIp()`, `clientIpForLimits()`,
+   * `rateLimit()` and auth's per-address budgets read it, as they read the real peer in the
+   * server. Default: none, so
+   * `clientIp()` answers `undefined` (a handler called in-process has no socket). A request's own
+   * {@linkcode TestRequestInit.remoteAddr} overrides it.
+   */
+  remoteAddr?: string;
 }
 
 /** A handler under test: anything that maps a `Request` to a `Response`. */
@@ -352,6 +367,7 @@ export function createTestClient(
   const followRedirects = options.followRedirects ?? false;
   const maxRedirects = options.maxRedirects ?? 10;
   const cookies = new CookieJar(options.cookieJar ?? null, `${origin}/`);
+  const remoteAddr = peerAddress(options.remoteAddr, "remoteAddr");
 
   const resolve = (path: string): string =>
     path.startsWith("http://") || path.startsWith("https://") ? path : `${origin}${path}`;
@@ -366,7 +382,11 @@ export function createTestClient(
     if (UNSAFE.has(method) && !headers.has("origin")) headers.set("origin", origin);
     const cookieHeader = cookies.header(url);
     if (cookieHeader && !headers.has("cookie")) headers.set("cookie", cookieHeader);
-    const res = await handler(new Request(url, { ...init, method, headers, body }));
+    const { remoteAddr: own, ...rest } = init;
+    const request = new Request(url, { ...rest, method, headers, body });
+    const peer = own === undefined ? remoteAddr : peerAddress(own, "init.remoteAddr");
+    if (peer !== undefined) setRemoteAddr(request, { transport: "tcp", hostname: peer, port: 0 });
+    const res = await handler(request);
     cookies.absorb(res.headers, url);
     return res;
   }
@@ -385,7 +405,7 @@ export function createTestClient(
         url = location;
         // Per fetch semantics, a redirect is followed with GET (303 always; 301/302
         // in practice) and no body.
-        res = await once(url, { headers: init.headers });
+        res = await once(url, { headers: init.headers, remoteAddr: init.remoteAddr });
       }
     }
     return toTestResponse(res, hops);
@@ -402,6 +422,23 @@ export function createTestClient(
       return request(url, init);
     },
   };
+}
+
+/**
+ * A `remoteAddr` option checked: an IP literal (what `Deno.serve` reports for a TCP peer), or
+ * `undefined` for none.
+ *
+ * @param value The option's value.
+ * @param name The option's name, for the error.
+ * @returns The address, or `undefined`.
+ * @throws {TypeError} When it is not an IPv4 or IPv6 literal.
+ */
+function peerAddress(value: string | undefined, name: string): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value === "string" && isIpLiteral(value)) return value;
+  throw new TypeError(
+    `createTestClient: ${name} must be an IPv4 or IPv6 address, got ${JSON.stringify(value)}`,
+  );
 }
 
 /** The action/method/enctype/fields of a matched `<form>`, with its action resolved. */

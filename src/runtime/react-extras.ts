@@ -2,6 +2,7 @@
 // `denext` barrel as well as the `react` alias: `cache`, `Activity`, `ViewTransition`.
 // Client-safe: the request context is reached through the bridge global the server installs.
 
+import { iterableChildren } from "../jsx/iterable-children.ts";
 import { Fragment, h } from "../jsx/jsx-runtime.ts";
 import type { VNode, VNodeChildren, VProps } from "../jsx/types.ts";
 import { brandOf, isComponentType, REACT_LAZY_TYPE, resolveComponentType } from "./react-brands.ts";
@@ -359,7 +360,8 @@ function expand(el: VNode, props: Record<PropertyKey, unknown>, scope: VTScope):
  * `<ViewTransition>` marks its own.
  */
 function markHosts(children: VNodeChildren, scope: VTScope): VNodeChildren {
-  if (Array.isArray(children)) return children.map((c) => markHosts(c, scope)) as VNodeChildren;
+  const list = Array.isArray(children) ? children : iterableChildren(children);
+  if (list) return list.map((c) => markHosts(c as VNodeChildren, scope)) as VNodeChildren;
   if (children == null || typeof children !== "object" || !("type" in children)) return children;
   const el = children as VNode;
   const { type } = el;

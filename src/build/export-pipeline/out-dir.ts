@@ -187,7 +187,8 @@ async function unsafeReason(target: string, paths: ProjectPaths): Promise<string
 }
 
 /**
- * Resolve the export's output directory (`outDir`, relative to the project, default `out`)
+ * Resolve the export's output directory (`outDir`, relative to the project or absolute, default
+ * `out`)
  * and refuse one the staging swap must not replace: the project root, a directory outside
  * the project, a symlink or an existing non-directory, or one that is, contains or sits
  * inside `app/`, `public/`, `.denext/`, `node_modules/`, `.git/` or the SPA entry. Locations
@@ -195,15 +196,17 @@ async function unsafeReason(target: string, paths: ProjectPaths): Promise<string
  * filesystem ignores it, inodes matched), not as spelled.
  *
  * @param paths The resolved project.
- * @param outDir The output dir relative to the project root.
- * @returns The output dir path (`<projectDir>/<outDir>`).
+ * @param outDir The output dir, relative to the project root (or absolute).
+ * @returns The output dir's absolute path.
  * @throws When the directory is not safe to replace wholesale.
  */
 export async function resolveExportOutDir(
   paths: ProjectPaths,
   outDir = "out",
 ): Promise<string> {
-  const finalOutDir = join(paths.projectDir, outDir);
+  // `resolve`, not `join`: an absolute `outDir` (`denext export --out /abs/…`) names itself, and is
+  // then refused below unless it lies inside the project.
+  const finalOutDir = resolve(paths.projectDir, outDir);
   const reason = await unsafeReason(resolve(finalOutDir), paths);
   if (reason) {
     throw new Error(

@@ -417,7 +417,12 @@ instead, or write the step itself as a denext verb:
 The Vitest/Jest layer needs no permission of its own: its reads of the
 project (the config, `__mocks__`, automock) and of the environment variables Vitest reads take no
 grant, so a `deno test` without `-A` lists only what its tests use (`denext deno test
---allow-read=tests/fixtures …`). `denext test` runs `deno test -A` and needs nothing more.
+--allow-read=tests/fixtures …`). `denext test` runs `deno test -A` and needs nothing more, unless
+the command line grants permissions itself: an explicit `--allow-*` (`--allow-all` included), a short
+grant (`-R`, `-W`, `-N`, `-E`, `-S`, `-I`) or a permission set (`-P`, `--permission-set`) replaces
+the `-A`, so `denext test --allow-read=tests/fixtures` runs with that grant alone instead of failing
+on Deno's "allow-all conflicts with allow-read". A `--deny-*` flag alone keeps the `-A` and
+narrows it, and flags after `--` are the tests' own arguments.
 
 Coverage of a suite with Vitest files: `denext test --coverage[=<dir>]`
 runs the `Deno.test` files and then the `*.vitest.ts` files into one directory and makes one report

@@ -19,6 +19,24 @@ and this project adheres to
   its `public/` files and the history fallback under the base and 404 outside it, denext's own
   `/_denext/` paths passing through.
 
+- **`createTestClient({ remoteAddr })` gives in-process requests a socket peer.** A request a test
+  hands the handler has no socket, so `clientIp()` answered `undefined` under `createTestApp` and
+  per-address code could not be tested. `remoteAddr` (an IPv4 or IPv6 address) is recorded on
+  every request as the server loop records the real peer, so `clientIp()`, `clientIpForLimits()`,
+  `rateLimit()` and auth's per-address budgets read it; a request's own `remoteAddr` overrides it
+  (followed redirects included), and anything but an IP address is a `TypeError`.
+- **`denext export --out <dir>` (`-o`) exports somewhere else than `out/`**, so a second variant
+  (another `--platform`, another config) can sit beside the first. The directory is relative to the
+  project, or an absolute path inside it, and is checked as the export's `out/` always was: the
+  project root, a folder outside the project and one overlapping `app/`, `public/`, `.denext/`,
+  `node_modules/` or `.git/` are refused before anything is written. Only that directory's output
+  lock is taken.
+- **`denext export --config <file>` exports with that denext config.** It was accepted and ignored,
+  a missing path included. The file (a `.ts` / `.mts` / `.js` / `.mjs` module, resolved from the
+  current directory) is loaded in place of the project's `denext.config.*` by the export and every
+  child it starts; a missing file, a directory, or a `deno.json` / `package.json` stops the export
+  with the reason.
+
 ### Changed
 
 - **SPA export: the entry script and stylesheet are named by content.** `denext export` writes
@@ -48,11 +66,38 @@ and this project adheres to
   `/_denext/@asset/`, only once a module names it. A path naming a module, a missing file or files
   beside two modules of one chunk is left as written.
 
+- **A verb that does not read `--config` refuses it.** Only the verbs that hand it to Deno (`test`,
+  `lint`, `fmt`, `check`, `task`, `add`, `remove`, `update`, `info <module>`, `audit`) and `export`
+  read the global `--config`; `build`, `dev`, `start` and every other first-party verb silently
+  dropped it, and now stop with a usage error that says they read the project directory's own
+  `deno.json` and denext config. A plugin's or the project's own verb still receives it.
+
 - **A local IPC server's `close()` resolves only once its Unix server lock is free**, so a server
   restarting on the same path right after is never refused `AddrInUse` by the one it replaces (the
   lock is dropped explicitly before its file closes), and `listenLocalIpc` classifies the path
   before it takes the lock: a non-socket file there is always `AlreadyExists` ("is not a socket"),
   whoever holds the lock.
+- **A `ReactNode` value is a JSX child of every element that takes children.** `VNodeChildren`
+  (the children type of `<Fragment>`, `<Suspense>` and denext's own components) now admits all of
+  React's `ReactNode`, its `Iterable<ReactNode>` and `Promise<ReactNode>` members included, so
+  `<Fragment>{node}</Fragment>` with `node: ReactNode` type-checks as it already did on an
+  intrinsic element, with no wrapping fragment. A plain object, a function and a symbol are still
+  type errors.
+- **Iterable and promise children render in every renderer, as in React 19.** The children types
+  admit any `ReactNode`, but only arrays rendered: a `Set`, a generator or `Map.values()` child
+  type-checked and rendered nothing. The string, streaming, Flight and dual HTML + Flight renderers
+  and the client reconciler now render a non-array iterable's items, keyed as an array's (a
+  top-level one as the element's direct child list, a nested one as its own key scope), and a
+  promise child as what it resolves to: awaited on the server (a synchronous `renderToString`
+  shows the enclosing `<Suspense>` fallback, as for any suspension), unwrapped on the client as
+  `use(promise)` is, suspending to the nearest `<Suspense>`. A single-use iterator (a generator)
+  is read once and its items reused by a later walk over the same child, so an island's HTML and
+  Flight agree and a memoized element keeps its items; a `Set` or `Map` is read again each render.
+- **`denext test --allow-read=…` runs instead of failing on its implicit `-A`.** Deno refuses
+  `-A` beside an explicit grant ("allow-all conflicts with allow-read"), so a narrower run was
+  impossible. Explicit permission flags (`--allow-*`, `-R` / `-W` / `-N` / `-E` / `-S` / `-I`, `-P`
+  / `--permission-set`) now replace the `-A` in every pass, and the tests run with exactly what
+  they name; a `--deny-*` alone keeps `-A` and narrows it.
 
 ## [4.23.0] - 2026-11-27
 

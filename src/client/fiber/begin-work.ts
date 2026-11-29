@@ -11,6 +11,7 @@ import { getActivitySupport } from "./activity-support.ts";
 
 import type { VNode, VNodeChildren } from "../../jsx/types.ts";
 import { enterScope, rootScope } from "../../jsx/tree-id.ts";
+import { iterableChildren } from "../../jsx/iterable-children.ts";
 import { SUSPENSE_LIST_PROP, type SuspenseListMarker } from "../../runtime/suspense.ts";
 import { PROVIDER } from "../../runtime/context.ts";
 import {
@@ -158,13 +159,21 @@ function beginComponent(wip: Fiber, hasOwnUpdate: boolean): Fiber | null {
   // Fragment, so restricting to plain fragments costs no React parity.
   // A rendered array is one nested child list (its keys scoped as such): wrap it. Anything
   // else reconciles as the single child it is, with no wrapper array.
-  const childrenToReconcile: VNodeChildren = isPlainUnkeyedFragment(rendered)
-    ? ((rendered as VNode).props?.children ?? null) as VNodeChildren
-    : Array.isArray(rendered)
-    ? [rendered]
-    : rendered;
-  reconcileChildren(wip, childrenToReconcile, wip.host, childBoundary, wip.inherited);
+  reconcileChildren(wip, childrenOfRendered(rendered), wip.host, childBoundary, wip.inherited);
   return wip.child;
+}
+
+/**
+ * What a component's result reconciles as: an unkeyed plain fragment's own children (see above),
+ * a rendered array — or iterable (a `Set`, a generator), read once — wrapped as one nested child
+ * list (its keys scoped as such), anything else as the single child it is.
+ */
+function childrenOfRendered(rendered: unknown): VNodeChildren {
+  if (isPlainUnkeyedFragment(rendered)) {
+    return ((rendered as VNode).props?.children ?? null) as VNodeChildren;
+  }
+  const items = Array.isArray(rendered) ? rendered : iterableChildren(rendered);
+  return (items ? [items] : rendered) as VNodeChildren;
 }
 
 interface FragmentMarkers {

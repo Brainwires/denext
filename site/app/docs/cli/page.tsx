@@ -189,7 +189,11 @@ export default function Cli() {
       </table>
 
       <h2 id="global-flags">Global flags</h2>
-      <p>Accepted on every command, before or after the verb:</p>
+      <p>
+        Accepted on every command, before or after the verb, except{" "}
+        <code>--config</code>: only the verbs that run Deno and <code>export</code>{" "}
+        read it, and every other verb refuses it.
+      </p>
       <FlagTable flags={cli.globalFlags} />
 
       <h2 id="build-locks">Concurrency and build locks</h2>

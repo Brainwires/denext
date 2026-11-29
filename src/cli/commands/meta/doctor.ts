@@ -10,6 +10,7 @@ import type { CommandMeta } from "../../lazy-command.ts";
 /** `denext info`. */
 export const infoMeta: CommandMeta = {
   name: "info",
+  usesConfig: true,
   summary: "Print environment + project facts; with a module, Deno's info",
   passthrough: true,
   usage: "  denext info [dir]              denext, Deno and platform versions + the project's\n" +
