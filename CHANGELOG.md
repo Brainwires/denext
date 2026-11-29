@@ -36,6 +36,13 @@ and this project adheres to
   `submitter`. `fireEventOn` returns the dispatched event. The new `TestDocument` type describes
   `ownerDocument`.
 
+### Changed
+
+- **`examples/hangar` stays an accessory app.** It no longer switches to the `"regular"` activation
+  policy while a window is open (which left a tile in the macOS Dock's recent apps): it sets
+  `desktop.app.dock: "while-window-open"`, so the packaged app's Dock helper holds a Dock icon and a
+  Cmd-Tab entry while a full window shows, and brings its windows up with their own `focus()`.
+
 ### Fixed
 
 - **The SPA production server's shutdown closes `spa.proxy`'s WebSocket bridges.** As the drain
