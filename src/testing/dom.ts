@@ -863,14 +863,25 @@ export function propagateEvent(
   type: string,
   init: Record<string, unknown> = {},
 ): TestEvent {
+  // The canceled flag lives outside the event, as a browser keeps it internal: a dispatcher that
+  // shadows `defaultPrevented` for its handlers and restores the property after (denext's
+  // delegated dispatch does) must not lose a `preventDefault()` made while it was shadowed.
+  let canceled = false;
   const event: TestEvent = {
     type,
     target: path[0] as DomEl,
     currentTarget: path[0] as DomEl,
     bubbles: !NON_BUBBLING.has(type),
     cancelBubble: false,
-    defaultPrevented: false,
+    get defaultPrevented(): boolean {
+      return canceled;
+    },
+    set defaultPrevented(value: boolean) {
+      canceled = value;
+    },
     preventDefault() {
+      canceled = true;
+      // Also through the property: a shadow in place reads true for the rest of its dispatch.
       event.defaultPrevented = true;
     },
     stopPropagation() {

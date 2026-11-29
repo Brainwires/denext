@@ -310,3 +310,22 @@ Deno.test("fireEventOn returns the event, defaultPrevented included", () => {
   assertEquals(fireEventOn(el, "click").defaultPrevented, true);
   assertEquals(fireEventOn(el, "keydown").defaultPrevented, false);
 });
+
+Deno.test("fireEventOn: a denext handler's preventDefault() outlives the delegated dispatch", async () => {
+  const seen: boolean[] = [];
+  const screen = await render(
+    h("a", {
+      href: "/x",
+      onClick: (e: { preventDefault(): void; isDefaultPrevented(): boolean }) => {
+        e.preventDefault();
+        seen.push(e.isDefaultPrevented());
+      },
+    }, "go"),
+  );
+  let event: { defaultPrevented: boolean } | undefined;
+  await screen.act(() => {
+    event = fireEventOn(screen.getByText("go") as DomEl, "click");
+  });
+  assertEquals(seen, [true], "prevented inside the handler");
+  assertEquals(event?.defaultPrevented, true, "and still prevented once the dispatch is over");
+});
