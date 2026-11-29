@@ -5,7 +5,7 @@
 // (`deno bundle`) and the esbuild path, in an export and in dev (bundled and unbundled loops).
 
 import { assert, assertEquals, assertFalse, assertMatch, assertStringIncludes } from "@std/assert";
-import { dirname, join } from "@std/path";
+import { basename, dirname, join } from "@std/path";
 import {
   emitHashedAsset,
   metafileChunks,
@@ -39,7 +39,7 @@ function recorder(): { emit: (f: string) => Promise<string>; files: string[] } {
     files,
     emit: (f) => {
       files.push(f);
-      return Promise.resolve(`/x/${f.slice(f.lastIndexOf("/") + 1)}`);
+      return Promise.resolve(`/x/${basename(f)}`);
     },
   };
 }
