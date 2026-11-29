@@ -11,6 +11,7 @@ import { RAW_FLAG } from "./serve.ts";
 /** `denext test`. */
 export const testMeta: CommandMeta = {
   name: "test",
+  usesConfig: true,
   summary: "Run the app's tests (deno test)",
   passthrough: true,
   usage: "Forwards to `deno test -A`. Extra args/paths pass through. With no path named, the\n" +
@@ -29,6 +30,7 @@ export const testMeta: CommandMeta = {
 /** `denext lint`. */
 export const lintMeta: CommandMeta = {
   name: "lint",
+  usesConfig: true,
   summary: "Lint the app (deno lint)",
   passthrough: true,
   usage: "Forwards to `deno lint`; each denext rule report is explained with a fix " +
@@ -43,6 +45,7 @@ export const lintMeta: CommandMeta = {
 /** `denext fmt`. */
 export const fmtMeta: CommandMeta = {
   name: "fmt",
+  usesConfig: true,
   summary: "Format the app (deno fmt)",
   passthrough: true,
   usage: "Forwards to `deno fmt`. Pass `--check` to verify without writing.",
@@ -55,6 +58,7 @@ export const fmtMeta: CommandMeta = {
 /** `denext check`. */
 export const checkMeta: CommandMeta = {
   name: "check",
+  usesConfig: true,
   summary: "Type-check the app (deno check)",
   passthrough: true,
   usage: "Forwards to `deno check`; each type error is explained in plain language with a " +

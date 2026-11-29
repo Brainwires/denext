@@ -22,9 +22,19 @@ and this project adheres to
   project root, a folder outside the project and one overlapping `app/`, `public/`, `.denext/`,
   `node_modules/` or `.git/` are refused before anything is written. Only that directory's output
   lock is taken.
+- **`denext export --config <file>` exports with that denext config.** It was accepted and ignored,
+  a missing path included. The file (a `.ts` / `.mts` / `.js` / `.mjs` module, resolved from the
+  current directory) is loaded in place of the project's `denext.config.*` by the export and every
+  child it starts; a missing file, a directory, or a `deno.json` / `package.json` stops the export
+  with the reason.
 
 ### Fixed
 
+- **A verb that does not read `--config` refuses it.** Only the verbs that hand it to Deno (`test`,
+  `lint`, `fmt`, `check`, `task`, `add`, `remove`, `update`, `info <module>`, `audit`) and `export`
+  read the global `--config`; `build`, `dev`, `start` and every other first-party verb silently
+  dropped it, and now stop with a usage error that says they read the project directory's own
+  `deno.json` and denext config. A plugin's or the project's own verb still receives it.
 - **A local IPC server's `close()` resolves only once its Unix server lock is free**, so a server
   restarting on the same path right after is never refused `AddrInUse` by the one it replaces (the
   lock is dropped explicitly before its file closes), and `listenLocalIpc` classifies the path

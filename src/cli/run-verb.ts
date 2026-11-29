@@ -76,7 +76,9 @@ import { VERSION } from "../version.ts";
 import { memoryCap } from "../build/heap-flags.ts";
 import { crashReportAppEnv } from "../build/crash-report.ts";
 import type { CommandContext, CommandSpec } from "./command.ts";
-import { envTierFor, projectDir } from "./shared.ts";
+import { commandCwd, envTierFor, projectDir } from "./shared.ts";
+import { denextConfigFile } from "./config-flag.ts";
+import { CONFIG_FILE_ENV } from "../build/config-files.ts";
 import { SHUTDOWN_SIGNALS } from "./shutdown.ts";
 import { firstNotice } from "./command-cache.ts";
 import { acquireProjectLocks } from "../build/project-locks.ts";
@@ -996,6 +998,22 @@ export async function discoverInPinned(
 }
 
 /**
+ * A module verb that takes `--config` (`export`) loads that denext config in place of the
+ * project's own: checked first, then named in {@linkcode CONFIG_FILE_ENV}, which the re-exec
+ * children inherit, before any gate loads the project. Exits on a bad path.
+ */
+async function selectDenextConfig(command: CommandSpec, ctx: CommandContext): Promise<void> {
+  const value = ctx.global.config;
+  if (value === undefined || !command.loadsModules || !command.usesConfig) return;
+  try {
+    Deno.env.set(CONFIG_FILE_ENV, await denextConfigFile(value, commandCwd(ctx)));
+  } catch (err) {
+    console.error(`denext ${command.name}: ${(err as Error).message}`);
+    Deno.exit(1);
+  }
+}
+
+/**
  * Run `command` as the CLI parsed it: the toolchain and module re-exec gates (each may re-run the
  * invocation in a child and end this process), then the verb under its build locks.
  *
@@ -1012,6 +1030,7 @@ export async function runVerb(
 ): Promise<void> {
   entry = entryModuleUrl;
   const command = await materializeCommand(parsed);
+  await selectDenextConfig(command, ctx);
   if (await toolchainGate(command, ctx)) return;
   // On the toolchain now: its type checking runs natively unless the compiler is unverified or the
   // project opts out (src/ts/engine.ts) — decided before the verb starts any Deno.

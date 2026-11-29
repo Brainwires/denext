@@ -168,6 +168,14 @@ export const infoCommand: CommandSpec = {
         true,
       );
     }
+    if (ctx.global.config !== undefined) {
+      // `--config` is Deno's, for `deno info <module>`; the facts read the project's own files.
+      console.error(
+        "denext info: --config goes with a module (Deno's `deno info --config <file> <module>`); " +
+          "the project facts read the project directory's own deno.json and denext config.",
+      );
+      Deno.exit(1);
+    }
     // Facts about the project, not a run of it: the config stays unimported.
     const paths = await resolveProjectLayout(dir);
     const config = await readStaticConfig(dir);

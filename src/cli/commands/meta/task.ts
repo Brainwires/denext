@@ -9,6 +9,7 @@ import type { CommandMeta } from "../../lazy-command.ts";
 /** `denext task`. */
 export const taskMeta: CommandMeta = {
   name: "task",
+  usesConfig: true,
   summary: "Run a deno.json / package.json task on denext's Deno (deno task)",
   passthrough: true,
   usage: "Runs `deno task` on denext's Deno toolchain, every argument verbatim:\n" +

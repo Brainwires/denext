@@ -137,7 +137,13 @@ A soft navigation on an exported site fetches a route's client entry once: a lat
 route this page already loaded re-runs the module it has, with no request.
 
 `--out <dir>` (`-o`) exports somewhere else than `out/`, for a second variant beside the first
-(`denext export --platform ios --out out-ios`). The directory is relative to the project (an
+(`denext export --platform ios --out out-ios`), and `--config <file>` exports with another denext
+config in place of the project's `denext.config.*` (a `.ts` / `.mts` / `.js` / `.mjs` module; a
+relative path is resolved from the current directory, and a missing file stops the export):
+`denext export --config denext.config.web.ts --out out-web`. Every child the export starts (its
+module re-runs, plugin steps) loads the same file. `--config` is the denext config only here: the
+verbs that run Deno (`test`, `lint`, `fmt`, `check`, `task`, `add`, …) hand it to Deno as its
+`deno.json`, and every other verb refuses it rather than ignore it. The directory is relative to the project (an
 absolute path must lie inside it), and the export replaces it wholesale, so it must be a dedicated
 one: the project root, a folder outside the project, and one that is, holds or sits inside `app/`,
 `public/`, `.denext/`, `node_modules/` or `.git/` are refused. Two exports to different

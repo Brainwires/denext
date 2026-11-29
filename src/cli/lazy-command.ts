@@ -38,6 +38,7 @@ export const COMMAND_META_KEYS: readonly (keyof CommandMeta)[] = [
   "envTier",
   "passthrough",
   "hidden",
+  "usesConfig",
 ];
 
 /**

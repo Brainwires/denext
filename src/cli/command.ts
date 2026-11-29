@@ -93,7 +93,10 @@ export interface PositionalSpec {
 export interface GlobalFlags {
   /** `--cwd <path>` — run as if invoked from this directory. */
   readonly cwd?: string;
-  /** `--config <path>` — explicit deno/denext config path. */
+  /**
+   * `--config <path>` — the config file a {@linkcode CommandSpec.usesConfig} verb reads: Deno's
+   * (`deno.json`) for a verb that forwards to Deno, the denext config for `export`.
+   */
   readonly config?: string;
   /** `--json` — machine-readable output where a command supports it. */
   readonly json: boolean;
@@ -202,6 +205,13 @@ export interface CommandSpec {
   /** Hide from the top-level help table (still runnable). */
   readonly hidden?: boolean;
   /**
+   * Whether this verb reads the global `--config <path>`: a verb that forwards to Deno hands it to
+   * Deno as its config file (`test`, `lint`, `task`, …), and `export` exports with that denext
+   * config. A first-party verb without it refuses `--config` instead of ignoring it (a plugin's or
+   * the project's verb receives it in {@linkcode CommandContext.global} either way).
+   */
+  readonly usesConfig?: boolean;
+  /**
    * Where this verb came from, for help grouping: `"core"` (a first-party denext
    * verb — also the meaning of leaving it unset), `"plugin"` (contributed through a
    * plugin's `addCommand`), or `"project"` (a `commands:` entry in the project's
@@ -230,7 +240,9 @@ export const GLOBAL_FLAGS: readonly FlagSpec[] = [
     name: "config",
     type: "string",
     valueName: "<path>",
-    help: "Explicit config file path",
+    help:
+      "Config file: Deno's for the verbs that run Deno (test, lint, fmt, check, task, add, …), " +
+      "the denext config for export; other verbs refuse it",
   },
   {
     name: "json",
@@ -596,6 +608,8 @@ function parseCommandArgv(command: CommandSpec, rest: string[]): ParseOutcome {
       message: err instanceof Error ? err.message : String(err),
     };
   }
+  const unusedConfig = unusedConfigError(command, out.flags);
+  if (unusedConfig) return { kind: "error", message: unusedConfig };
   // Apply declared defaults for absent flags.
   for (const f of index.merged) {
     if (f.default !== undefined && !(f.name in out.flags)) {
@@ -612,6 +626,25 @@ function parseCommandArgv(command: CommandSpec, rest: string[]): ParseOutcome {
       rest: out.passthrough,
     },
   };
+}
+
+/**
+ * The error for a `--config` that `command` would ignore: a first-party verb that does not declare
+ * {@linkcode CommandSpec.usesConfig} reads the project's `deno.json` and denext config from the
+ * project directory, so a config path given to it would be silently dropped. A plugin's or the
+ * project's verb gets it in its context and decides for itself.
+ *
+ * @param command The verb.
+ * @param flags Its parsed flags.
+ * @returns The message, or `undefined` when `--config` is absent or used.
+ */
+function unusedConfigError(
+  command: CommandSpec,
+  flags: Record<string, string | number | boolean>,
+): string | undefined {
+  if (flags.config === undefined || command.usesConfig || isProjectSourced(command)) return;
+  return `denext ${command.name} does not take --config: it reads the project's deno.json and ` +
+    `denext.config.* from the project directory (pass the directory, or --cwd <dir>)`;
 }
 
 /** Walk the tokens into `out`; returns an outcome that ends parsing early (help, an error). */
