@@ -3,6 +3,8 @@
 // dependency-free (no third-party DOM) and internal; the public surface is the
 // {@linkcode TestElement} shape returned by queries.
 
+import { attributeOf, compileSelector } from "./selector.ts";
+
 /** The read-only shape of a rendered element that query helpers return. */
 export interface TestElement {
   /**
@@ -34,6 +36,33 @@ export interface TestElement {
   hasAttribute(name: string): boolean;
   /** Read an attribute by namespace and local name (`xlink:href`), or `null` if absent. */
   getAttributeNS(namespace: string | null, localName: string): string | null;
+  /** The `class` attribute (`""` when absent). */
+  readonly className: string;
+  /**
+   * The first descendant matching a CSS selector list, or `null` (the supported subset: type,
+   * `#id`, `.class`, attribute selectors, the four combinators, `:not()`, `:first-child`,
+   * `:last-child`, `:only-child`, `:empty`, `:checked`, `:disabled`, `:enabled`; anything else
+   * throws a `SyntaxError` `DOMException`).
+   */
+  querySelector(selectors: string): TestElement | null;
+  /** Every descendant matching a CSS selector list, in document order (an array, not a NodeList). */
+  querySelectorAll(selectors: string): TestElement[];
+  /**
+   * Focus the element when it is focusable (a form control that is not disabled, a link with
+   * `href`, an element with `tabindex` or `contenteditable`): the previous element gets `blur` and
+   * `focusout`, this one `focus` and `focusin`, and it becomes `ownerDocument.activeElement`.
+   */
+  focus(): void;
+  /** Take focus away from the element when it has it (`blur`, `focusout`). */
+  blur(): void;
+  /** The document the element was made in (`activeElement` is the focused element). */
+  readonly ownerDocument: TestDocument | null;
+}
+
+/** The document of a rendered tree, as {@linkcode TestElement.ownerDocument} exposes it. */
+export interface TestDocument {
+  /** The focused element, or `null` when none is (a browser would answer `<body>`). */
+  readonly activeElement: TestElement | null;
 }
 
 /** A synthetic event passed to handlers during {@linkcode fireEventOn}. */
@@ -691,6 +720,48 @@ export class DomEl extends DomNode implements TestElement {
     return null;
   }
 
+  /** The `class` attribute (`""` when absent); assigning it sets the attribute. */
+  get className(): string {
+    return this.getAttribute("class") ?? "";
+  }
+  set className(value: string) {
+    this.setAttribute("class", String(value));
+  }
+
+  /** The first descendant matching `selectors` (see {@linkcode TestElement.querySelector}). */
+  querySelector(selectors: string): DomEl | null {
+    const matches = compileSelector(selectors);
+    return walkElements(this).find((el) => el !== this && matches(el)) ?? null;
+  }
+  /** Every descendant matching `selectors`, in document order. */
+  querySelectorAll(selectors: string): DomEl[] {
+    const matches = compileSelector(selectors);
+    return walkElements(this).filter((el) => el !== this && matches(el));
+  }
+
+  /** Focus the element if it is focusable (see {@linkcode TestElement.focus}). */
+  focus(): void {
+    const doc = this.ownerDocument;
+    if (!doc || doc.activeElement === this || !isFocusable(this)) return;
+    const previous = doc.activeElement;
+    if (previous) {
+      doc.activeElement = null;
+      fireEventOn(previous, "blur", { relatedTarget: this });
+      fireEventOn(previous, "focusout", { relatedTarget: this });
+    }
+    doc.activeElement = this;
+    fireEventOn(this, "focus", { relatedTarget: previous });
+    fireEventOn(this, "focusin", { relatedTarget: previous });
+  }
+  /** Take focus away from the element when it has it. */
+  blur(): void {
+    const doc = this.ownerDocument;
+    if (doc?.activeElement !== this) return;
+    doc.activeElement = null;
+    fireEventOn(this, "blur", { relatedTarget: null });
+    fireEventOn(this, "focusout", { relatedTarget: null });
+  }
+
   /** Element children only (text nodes omitted). */
   get children(): DomEl[] {
     return this.childNodes.filter((n): n is DomEl => n.nodeType === 1);
@@ -740,7 +811,9 @@ function escapeHtml(s: string): string {
 }
 
 /** A minimal document the reconciler creates nodes through. */
-export class DomDocument {
+export class DomDocument implements TestDocument {
+  /** The focused element ({@linkcode DomEl.focus}), or `null`. */
+  activeElement: DomEl | null = null;
   createElement(tag: string): DomEl {
     return this.createElementNS(HTML_NAMESPACE, tag.toLowerCase());
   }
@@ -783,20 +856,32 @@ export type ListenerTarget = ListenerMaps<(event: never) => void>;
  * @param path The propagation path, target first; `path[0]` is the event's `target`.
  * @param type The event type (e.g. `"click"`).
  * @param init Extra fields merged onto the event (they may override `target`).
+ * @returns The event, after propagation (`defaultPrevented` tells whether a listener prevented it).
  */
 export function propagateEvent(
   path: readonly ListenerTarget[],
   type: string,
   init: Record<string, unknown> = {},
-): void {
+): TestEvent {
+  // The canceled flag lives outside the event, as a browser keeps it internal: a dispatcher that
+  // shadows `defaultPrevented` for its handlers and restores the property after (denext's
+  // delegated dispatch does) must not lose a `preventDefault()` made while it was shadowed.
+  let canceled = false;
   const event: TestEvent = {
     type,
     target: path[0] as DomEl,
     currentTarget: path[0] as DomEl,
     bubbles: !NON_BUBBLING.has(type),
     cancelBubble: false,
-    defaultPrevented: false,
+    get defaultPrevented(): boolean {
+      return canceled;
+    },
+    set defaultPrevented(value: boolean) {
+      canceled = value;
+    },
     preventDefault() {
+      canceled = true;
+      // Also through the property: a shadow in place reads true for the rest of its dispatch.
       event.defaultPrevented = true;
     },
     stopPropagation() {
@@ -815,6 +900,7 @@ export function propagateEvent(
   // Bubble: target → top (just the target for a non-bubbling type).
   const last = event.bubbles ? path.length : 1;
   for (let i = 0; i < last && !event.cancelBubble; i++) run(path[i], path[i].listeners);
+  return event;
 }
 
 /**
@@ -823,15 +909,82 @@ export function propagateEvent(
  * up. denext dispatches most handlers from the root container (event delegation), so
  * this drives both the target's handler and any ancestor handlers.
  *
+ * A `click` nothing prevented then runs a submit button's activation, as a browser does: the
+ * button's form (its `form` attribute's, else its nearest `<form>`) gets a `submit` event whose
+ * `submitter` is the button. A disabled button, or one whose `type` is not `submit`, submits
+ * nothing.
+ *
  * @param target The element to dispatch on.
  * @param type The event type (e.g. `"click"`).
  * @param init Extra fields merged onto the event (e.g. `{ key: "Enter" }`).
+ * @returns The event, after propagation.
  */
-export function fireEventOn(target: DomEl, type: string, init: Record<string, unknown> = {}): void {
+export function fireEventOn(
+  target: DomEl,
+  type: string,
+  init: Record<string, unknown> = {},
+): TestEvent {
   const path: DomEl[] = [];
   for (let n: DomEl | null = target; n; n = n.parentNode) path.push(n);
-  propagateEvent(path, type, init);
+  const event = propagateEvent(path, type, init);
+  if (type === "click" && !event.defaultPrevented) activateSubmitter(target);
+  return event;
 }
+
+/** The submit button `target` is (or sits in), when a click on it submits a form. */
+function submitterOf(target: DomEl): DomEl | null {
+  for (let n: DomEl | null = target; n; n = n.parentNode) {
+    if (n.tagName === "BUTTON" || n.tagName === "INPUT") return isSubmitButton(n) ? n : null;
+  }
+  return null;
+}
+
+/** Whether a `<button>` / `<input>` submits its form when clicked (by its `type`, not disabled). */
+function isSubmitButton(el: DomEl): boolean {
+  const own = (el as unknown as { type?: unknown }).type;
+  const type = (typeof own === "string" ? own : el.getAttribute("type") ?? "").toLowerCase();
+  const submits = el.tagName === "BUTTON"
+    ? !BUTTON_TYPES.has(type)
+    : type === "submit" || type === "image";
+  return submits && !el.hasAttribute("disabled") &&
+    (el as unknown as { disabled?: unknown }).disabled !== true;
+}
+
+/** The `<button>` types that do not submit (an unknown type submits, as in a browser). */
+const BUTTON_TYPES = new Set(["button", "reset"]);
+
+/** The form `el` submits: its `form` attribute's (by id in its tree), else its nearest `<form>`. */
+function formOwner(el: DomEl): DomEl | null {
+  const id = el.getAttribute("form");
+  if (id !== null) {
+    let top: DomEl = el;
+    while (top.parentNode) top = top.parentNode;
+    return walkElements(top).find((n) => n.tagName === "FORM" && n.getAttribute("id") === id) ??
+      null;
+  }
+  for (let n = el.parentNode; n; n = n.parentNode) if (n.tagName === "FORM") return n;
+  return null;
+}
+
+/** A submit button's activation: `submit` at its form, the button as the `submitter`. */
+function activateSubmitter(target: DomEl): void {
+  const submitter = submitterOf(target);
+  const form = submitter && formOwner(submitter);
+  if (form) fireEventOn(form, "submit", { submitter });
+}
+
+/** Whether `el.focus()` moves focus to it (a subset of HTML's focusable areas). */
+function isFocusable(el: DomEl): boolean {
+  if (attributeOf(el, "tabindex") !== null) return true;
+  const editable = attributeOf(el, "contenteditable");
+  if (editable === "" || editable === "true") return true;
+  if (el.tagName === "A" || el.tagName === "AREA") return el.hasAttribute("href");
+  if (!FOCUSABLE_CONTROLS.has(el.tagName) || el.hasAttribute("disabled")) return false;
+  return el.tagName !== "INPUT" || el.getAttribute("type")?.toLowerCase() !== "hidden";
+}
+
+/** The form controls that take focus unless disabled. */
+const FOCUSABLE_CONTROLS = new Set(["BUTTON", "INPUT", "SELECT", "TEXTAREA"]);
 
 /** Depth-first walk of every element under (and including) `root`. */
 export function walkElements(root: DomNode): DomEl[] {

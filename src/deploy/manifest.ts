@@ -179,6 +179,19 @@ export interface DeployPermissions {
    * so nothing else in the process can open a listener. `null` under `allowAll`.
    */
   net: DeployNetPermissions | null;
+  /**
+   * The compiled executable's `--allow-read` paths (`compile.permissions.read` plus the working
+   * directory, `.`, relative to where it starts); `["*"]` when unscoped, `null` under
+   * `allowAll`. The `deno run` start command in {@linkcode DeployServer.command} reads unscoped:
+   * it loads the project's modules.
+   */
+  read: string[] | null;
+  /**
+   * The compiled executable's `--allow-env` names (`compile.permissions.env` plus denext's own:
+   * `DENEXT_*`, `NEXT_RUNTIME`, `NODE_ENV`, `PORT`); `["*"]` when unscoped, `null` under
+   * `allowAll`. The `deno run` start command keeps the whole environment.
+   */
+  env: string[] | null;
 }
 
 /** {@linkcode DeployPermissions.net}: the outbound hosts and the listen addresses. */

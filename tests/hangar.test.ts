@@ -914,11 +914,15 @@ function fakeDesktop(opts: { tray?: boolean } = {}) {
       list: () => [...wins.values()],
     },
     ...(opts.tray === false ? {} : { tray: { panel } as unknown as HangarTray }),
-    setActivationPolicy: (p) => {
+  };
+  // The runtime's activation-policy switch, which Hangar must never call (it stays accessory:
+  // `desktop.app.dock: "while-window-open"`, so no Dock recents tile).
+  Object.assign(app, {
+    setActivationPolicy: (p: string) => {
       policies.push(p);
       return true;
     },
-  };
+  });
   /** The user closes window `id`. */
   const close = (id: string) => {
     const w = wins.get(id)!;
@@ -933,7 +937,7 @@ Deno.test("hangar windows (backend): the library is the main window; a page open
   const w = createHangarWindows(d.app);
   w.openFull("/");
   assertEquals(d.wins.get("main")!.calls, ["show", "focus"]);
-  assertEquals([d.policies, d.panel.hidden, d.opened], [["regular"], 1, []]);
+  assertEquals([d.panel.hidden, d.opened], [1, []]);
   w.openFull("/images");
   assertEquals(d.opened, [{
     url: "/images",
@@ -949,18 +953,29 @@ Deno.test("hangar windows (backend): the library is the main window; a page open
   assertEquals([d.opened.length, d.wins.get("window-1")!.calls], [1, ["focus", "show", "focus"]]);
   w.openFull("/settings");
   assertEquals(d.opened[1].x, 100 + 2 * CASCADE_STEP);
-  // Closing a page's window forgets it; the Dock icon stays while another full window shows.
+  // Closing a page's window forgets it: the next open makes a new one.
   d.close("window-1");
-  assertEquals(d.policies.at(-1), "regular");
   w.openFull("/images");
   assertEquals(d.opened.length, 3);
   d.close("window-2");
-  d.wins.get("window-3")!.visible = false;
-  d.wins.get("main")!.visible = false;
-  w.syncDock();
-  assertEquals(d.policies.at(-1), "accessory");
+  d.close("window-3");
   w.showPanel();
   assertEquals(d.panel.shown, 1);
+  // Opening, bringing back and closing windows never switched the activation policy.
+  assertEquals(d.policies, []);
+});
+
+Deno.test("hangar config: a Dock icon only while a window shows, never a policy switch", async () => {
+  const root = new URL("../examples/hangar/", import.meta.url);
+  const config = JSON.parse(await Deno.readTextFile(new URL(".deno-desktop/config.json", root)));
+  assertEquals(config.desktop.app.dock, "while-window-open");
+  assertEquals(config.desktop.app.activationPolicy, undefined);
+  const source = await Deno.readTextFile(new URL("denext.config.ts", root));
+  assert(source.includes('dock: "while-window-open"'));
+  for (const file of ["lib/tray-driver.ts", "app/window-mode.ts", "desktop.ts"]) {
+    const text = await Deno.readTextFile(new URL(file, root));
+    assert(!/setActivationPolicy\(/.test(text), `${file} switches the activation policy`);
+  }
 });
 
 Deno.test("hangar windows (backend): no main window or bounds, no tray, a window gone meanwhile", () => {
@@ -1030,7 +1045,6 @@ function recordingWindows(): HangarWindows & { asked: string[] } {
     asked,
     openFull: (p) => void asked.push(`open ${p}`),
     showPanel: () => void asked.push("panel"),
-    syncDock: () => void asked.push("dock"),
   };
 }
 

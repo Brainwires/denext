@@ -33,7 +33,9 @@
 //
 // Middleware composes through `createApi().use(mw)`: each middleware returns a context
 // extension (typed accumulation — `use<Ext>` yields `ApiBuilder<Ctx & Ext>`), a `Response` to
-// short-circuit, or nothing; it may also throw (`unauthorized()`, an `ApiError`).
+// short-circuit, or nothing; it may also throw (`unauthorized()`, an `ApiError`). A middleware
+// may carry an `onResponse` hook (`withResponseHook`): after the handler, the hooks run
+// innermost first and may replace the response, an `ApiError`'s envelope included.
 //
 // The generated `.denext/api.ts` reads the definition back off the handler's TYPE (the
 // phantom `__api`), so `createApiClient` knows each endpoint's body, query, response, and
@@ -47,7 +49,14 @@ import {
   isStandardSchema,
   type StandardSchemaV1,
 } from "../runtime/define-action.ts";
-import { ApiError, type ApiErrorInit, ApiValidationError } from "./api-error.ts";
+import {
+  ApiError,
+  type ApiErrorInit,
+  apiErrorResponse,
+  ApiValidationError,
+  isApiError,
+} from "./api-error.ts";
+import { currentContext } from "./request-context.ts";
 import { json } from "./typed-response.ts";
 import { decodeWire, WIRE_HEADER } from "../runtime/wire-codec.ts";
 import { isReturnedErr } from "../runtime/result-brand.ts";
@@ -179,12 +188,69 @@ export interface ApiMiddlewareInput<Ctx extends object> {
 }
 
 /**
- * A "before" middleware: return an object to extend the context (typed), a `Response` to
- * short-circuit, or nothing. Throw (`unauthorized()`, an `ApiError`) to fail.
+ * The optional "after" half of an {@link ApiMiddleware}: `onResponse` sees the response the
+ * endpoint produced and may return a replacement (to sign it, add headers, rewrite it) or
+ * nothing to keep it. Its `input.ctx` is the context the chain accumulated, this middleware's
+ * own extension included.
  */
-export type ApiMiddleware<Ctx extends object, Ext extends object = Record<never, never>> = (
-  input: ApiMiddlewareInput<Ctx>,
-) => Ext | Response | void | Promise<Ext | Response | void>;
+export interface ApiMiddlewareHooks<Ctx extends object> {
+  /**
+   * Runs after the handler, once per request, for every middleware whose "before" half ran to
+   * completion (returned an extension or nothing): innermost first, so the outermost middleware
+   * sees — and may replace — the final answer last. It also sees the error envelope of an
+   * `ApiError` thrown past it (`fail()`, a returned `err()`, a validation failure, an inner
+   * middleware's refusal) and the `Response` an inner middleware short-circuited with. An
+   * unknown throw (the redacted 500) and a control signal (`redirect()`, `notFound()`) skip the
+   * hooks. A hook that throws ends the chain; the dispatch seam answers as for a handler throw.
+   *
+   * @param input The request, params, method and accumulated context.
+   * @param response The response so far (read its body through `response.clone()` if it must
+   * still be sent).
+   * @returns A replacement response, or nothing to keep `response`.
+   */
+  onResponse?(
+    input: ApiMiddlewareInput<Ctx>,
+    response: Response,
+  ): Response | void | Promise<Response | void>;
+}
+
+/**
+ * A middleware: its "before" half returns an object to extend the context (typed), a
+ * `Response` to short-circuit, or nothing, and may throw (`unauthorized()`, an `ApiError`) to
+ * fail. An optional `onResponse` hook ({@link ApiMiddlewareHooks}) runs after the handler;
+ * attach one with {@link withResponseHook}.
+ */
+export type ApiMiddleware<Ctx extends object, Ext extends object = Record<never, never>> =
+  & ((
+    input: ApiMiddlewareInput<Ctx>,
+  ) => Ext | Response | void | Promise<Ext | Response | void>)
+  & ApiMiddlewareHooks<Ctx & Ext>;
+
+/**
+ * Give a middleware an `onResponse` hook (see {@link ApiMiddlewareHooks}): it runs after the
+ * handler, innermost first, and may replace the response — sign it, add headers — error
+ * envelopes included. Pass `() => undefined` as `mw` for a middleware that only acts on the way
+ * out. The hook changes no documentation: `@denext/openapi` output is the same with or without it.
+ *
+ *   const signed = withResponseHook(() => undefined, async (_input, res) => {
+ *     const headers = new Headers(res.headers);
+ *     headers.set("x-signature", await sign(await res.clone().arrayBuffer()));
+ *     return new Response(res.body, { status: res.status, headers });
+ *   });
+ *   export const GET = createApi().use(signed).define({}, () => ({ ok: true }));
+ *
+ * @param mw The middleware's "before" half (its docs tags are kept).
+ * @param onResponse The hook.
+ * @returns The same middleware, carrying the hook.
+ */
+export function withResponseHook<Ctx extends object, Ext extends object>(
+  mw: (input: ApiMiddlewareInput<Ctx>) => Ext | Response | void | Promise<Ext | Response | void>,
+  onResponse: NonNullable<ApiMiddlewareHooks<Ctx & Ext>["onResponse"]>,
+): ApiMiddleware<Ctx, Ext> {
+  const tagged = mw as ApiMiddleware<Ctx, Ext>;
+  tagged.onResponse = onResponse;
+  return tagged;
+}
 
 /** OpenAPI metadata a middleware contributes to every endpoint it guards (read by `@denext/openapi`). */
 export interface ApiMiddlewareDocs {
@@ -399,8 +465,33 @@ async function runDefined(
 ): Promise<Response> {
   const params: RouteParams = { ...context.params };
   const method = request.method.toUpperCase() as HttpMethod;
-  const ctx = await runMiddleware(meta.middleware, { request, params, method });
-  if (ctx instanceof Response) return ctx;
+  const base = { request, params, method };
+  // The middleware whose "before" half completed and that carry an `onResponse` hook, in order.
+  const hooked: ApiMiddleware<object, object>[] = [];
+  const state = { ctx: {} as object };
+  let response: Response;
+  try {
+    response = await runChain(meta, base, state, hooked, handler);
+  } catch (err) {
+    // With no hook to run, a throw keeps its path to the dispatch seam untouched.
+    if (hooked.length === 0 || !isApiError(err)) throw err;
+    response = apiErrorResponse(err, currentContext()?.requestId);
+  }
+  return await runResponseHooks(hooked, { ...base, ctx: state.ctx }, response);
+}
+
+/** Middleware, then validation and the handler; a short-circuit `Response` ends it early. */
+async function runChain(
+  meta: ApiRouteMeta,
+  base: { request: Request; params: RouteParams; method: HttpMethod },
+  state: { ctx: object },
+  hooked: ApiMiddleware<object, object>[],
+  handler: DefinedHandler,
+): Promise<Response> {
+  const short = await runMiddleware(meta.middleware, base, state, hooked);
+  if (short) return short;
+  const { request, params } = base;
+  const { ctx } = state;
   const { def } = meta;
   // Erased generics: the concrete shapes are whatever the schemas produced.
   const input = {
@@ -417,18 +508,37 @@ async function runDefined(
   return await respond(def, result);
 }
 
-/** Run the chain: an extension merges into `ctx`; a `Response` ends the request. */
+/**
+ * Run the chain: an extension merges into `state.ctx`; a `Response` ends the request (returned).
+ * Each middleware that completes and carries an `onResponse` hook is pushed onto `hooked`.
+ */
 async function runMiddleware(
   chain: readonly ApiMiddleware<object, object>[],
   base: { request: Request; params: RouteParams; method: HttpMethod },
-): Promise<object | Response> {
-  let ctx: object = {};
+  state: { ctx: object },
+  hooked: ApiMiddleware<object, object>[],
+): Promise<Response | undefined> {
   for (const mw of chain) {
-    const out = await mw({ ...base, ctx });
+    const out = await mw({ ...base, ctx: state.ctx });
     if (out instanceof Response) return out;
-    if (out && typeof out === "object") ctx = { ...ctx, ...out };
+    if (out && typeof out === "object") state.ctx = { ...state.ctx, ...out };
+    if (typeof mw.onResponse === "function") hooked.push(mw);
   }
-  return ctx;
+  return undefined;
+}
+
+/** The `onResponse` hooks, innermost first; each may replace the response. */
+async function runResponseHooks(
+  hooked: readonly ApiMiddleware<object, object>[],
+  input: ApiMiddlewareInput<object>,
+  response: Response,
+): Promise<Response> {
+  let out = response;
+  for (let i = hooked.length - 1; i >= 0; i--) {
+    const replaced = await hooked[i].onResponse!(input, out);
+    if (replaced instanceof Response) out = replaced;
+  }
+  return out;
 }
 
 /** Validate one request section (or pass it through when no schema is declared). */

@@ -106,6 +106,7 @@ export {
   defineApi,
   documentsErrors,
   documentsSecurity,
+  withResponseHook,
 } from "./define-api.ts";
 export type {
   ApiBuilder,
@@ -117,6 +118,7 @@ export type {
   ApiHandlerResult,
   ApiMiddleware,
   ApiMiddlewareDocs,
+  ApiMiddlewareHooks,
   ApiMiddlewareInput,
   ApiRouteHandler,
   ApiRouteMeta,

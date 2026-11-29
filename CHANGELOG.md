@@ -46,6 +46,11 @@ and this project adheres to
   hidden source map follows its name. `denext build` and `denext dev` keep `index.js` /
   `index.css`.
 
+- **`examples/hangar` stays an accessory app.** It no longer switches to the `"regular"` activation
+  policy while a window is open (which left a tile in the macOS Dock's recent apps): it sets
+  `desktop.app.dock: "while-window-open"`, so the packaged app's Dock helper holds a Dock icon and a
+  Cmd-Tab entry while a full window shows, and brings its windows up with their own `focus()`.
+
 ### Fixed
 
 - **SPA CSS: `@import` is inlined and the stylesheet follows import order.** A sheet's local
@@ -72,6 +77,36 @@ and this project adheres to
   dropped it, and now stop with a usage error that says they read the project directory's own
   `deno.json` and denext config. A plugin's or the project's own verb still receives it.
 
+- **`defineApi` middleware can act on the response.** `withResponseHook(mw, onResponse)` from
+  `denext/server` gives a middleware an `onResponse(input, response)` hook (`ApiMiddlewareHooks`)
+  that runs after the handler and may return a replacement `Response` — to sign it or add headers —
+  or nothing to keep it. Hooks run innermost first (the outermost sees the final answer), get the
+  typed accumulated context, and also see the envelope of an `ApiError` thrown past them (`fail()`,
+  a returned `err()`, a validation failure, an inner middleware's refusal) and an inner
+  middleware's short-circuit `Response`; an unknown throw and a control signal skip them. The
+  OpenAPI output is unchanged.
+- **`compile.permissions.read` and `env` scope the compiled binary's reads and environment.** Set,
+  `denext build --compile` bakes `--allow-read=.,<paths>` (the working directory, resolved at run
+  time, always included) and `--allow-env=<names>` (with denext's own `DENEXT_*`, `NEXT_RUNTIME`,
+  `NODE_ENV` and `PORT`; a trailing `*` is a prefix) instead of the unscoped pair, which stays the
+  default. The deploy manifest records the binary's grants as `permissions.read` / `permissions.env`
+  (its `deno run` start command keeps the unscoped pair), the config schema and `denext ui` form
+  take both, and a compiled binary's permission hint names them.
+- **`denext/testing`'s DOM: `className`, `querySelector` / `querySelectorAll`, `focus()` and
+  submit buttons.** Elements read and write `className`, answer `querySelector` /
+  `querySelectorAll` over a CSS subset (type, `#id`, `.class`, attribute selectors, the four
+  combinators, selector lists, `:not()`, `:first-child`, `:last-child`, `:only-child`, `:empty`,
+  `:checked`, `:disabled`, `:enabled`; anything else is a `SyntaxError`), and `focus()` / `blur()`
+  move `ownerDocument.activeElement` with `blur` / `focusout` / `focus` / `focusin` (focusable
+  elements only; `userEvent.click` focuses the same way). A click on a submit button that nothing
+  prevented fires `submit` at its form, the `form` attribute's included, with the button as
+  `submitter`. `fireEventOn` returns the dispatched event. The new `TestDocument` type describes
+  `ownerDocument`.
+
+- **The SPA production server's shutdown closes `spa.proxy`'s WebSocket bridges.** As the drain
+  begins, every bridged socket is closed (`1001`) instead of holding the drain open, and the
+  server's `finished` resolves only once each bridge's backend socket has finished closing, so no
+  close timer outlives the server. `closeWsBridges()` sits beside `wsBridgesClosed()`.
 - **A local IPC server's `close()` resolves only once its Unix server lock is free**, so a server
   restarting on the same path right after is never refused `AddrInUse` by the one it replaces (the
   lock is dropped explicitly before its file closes), and `listenLocalIpc` classifies the path

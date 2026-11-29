@@ -222,7 +222,13 @@
       "listen": [
         "*"
       ]
-    }
+    },
+    "read": [
+      "*"
+    ],
+    "env": [
+      "*"
+    ]
   },
   "images": {
     "optimizer": true,

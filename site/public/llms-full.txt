@@ -465,7 +465,7 @@ builds, then `deno compile`s the app (server modules, `pages/`, `.denext/`, `pub
 `./app job <name>` and `./app db migrate` run jobs and migrations. Stylesheet imports work with no
 import map. No `.env` file is embedded: the environment, `.env` files and relative data paths are
 read from the working directory, and state goes to `./.denext`. It bakes Docker's least-privilege
-`--allow-*` plus `compile.permissions: { write, run, ffi, sys, netConnect, netListen }` (`"all"`
+`--allow-*` plus `compile.permissions: { read, env, write, run, ffi, sys, netConnect, netListen }` (`"all"`
 opts in to `--allow-all`; `netConnect` / `netListen` bake `--allow-net` split by direction,
 `--allow-net-connect` / `--allow-net-listen`, flags only denext's Deno has). Generated deploy files
 (`generate docker`, `genericHost()`) and desktop packaging on the pinned runtime split it too: the

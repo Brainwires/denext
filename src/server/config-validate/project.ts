@@ -134,7 +134,16 @@ export function validateNestedRequired(config: DenextConfig, fail: Fail): void {
 }
 
 /** The permission kinds `compile.permissions` takes. */
-const COMPILE_PERMISSION_KINDS = ["write", "run", "ffi", "sys", "netConnect", "netListen"];
+const COMPILE_PERMISSION_KINDS = [
+  "read",
+  "env",
+  "write",
+  "run",
+  "ffi",
+  "sys",
+  "netConnect",
+  "netListen",
+];
 
 /** Whether `p` is a project-relative path: not absolute, no `..` segment. */
 function insideProject(p: string): boolean {
@@ -159,6 +168,14 @@ function isPermissionList(v: unknown): boolean {
   return Array.isArray(v) && v.every((s) => typeof s === "string" && s !== "" && !s.includes(","));
 }
 
+/** `compile.permissions.env`: a name with `=` or whitespace can't be one variable. */
+function validateCompileEnvNames(env: unknown, fail: Fail): void {
+  const badName = Array.isArray(env) ? env.find((n) => /[=\s]/.test(String(n))) : undefined;
+  if (badName !== undefined) {
+    fail("compile.permissions.env", `has ${JSON.stringify(badName)}: not a variable name`);
+  }
+}
+
 /** `compile.permissions`: `"all"`, or an object of permission kinds to value lists. */
 function validateCompilePermissions(permissions: unknown, fail: Fail): void {
   if (permissions === undefined || permissions === "all") return;
@@ -172,6 +189,7 @@ function validateCompilePermissions(permissions: unknown, fail: Fail): void {
     isPermissionList,
     fail,
   );
+  validateCompileEnvNames((permissions as Record<string, unknown>).env, fail);
   // An empty direction would bake its UNSCOPED flag (an empty list is no scope to Deno), the
   // opposite of what "none" reads as: refuse it rather than grant every host.
   for (const k of ["netConnect", "netListen"]) {

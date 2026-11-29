@@ -16,7 +16,7 @@
       "origin": "hangar://app",
       "singleInstance": true,
       "keepAlive": true,
-      "activationPolicy": "accessory"
+      "dock": "while-window-open"
     },
     "window": {
       "width": 900,

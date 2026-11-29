@@ -36,7 +36,7 @@ import {
   readText,
   rel,
 } from "./deploy-scan.ts";
-import { compileBuildFlags } from "./compile-app.ts";
+import { compileBuildFlags, compileScope } from "./compile-app.ts";
 import { activeRuntimeRelease } from "./runtime-select.ts";
 import { detectDockerStack, resolveStack } from "./docker-detect.ts";
 import { stackEnv } from "./docker-stack.ts";
@@ -317,6 +317,8 @@ export async function collectDeployManifest(
       flags,
       allowAll: flags.includes("--allow-all"),
       net: deployNet(config.compile),
+      read: compileScope(config.compile, "read"),
+      env: compileScope(config.compile, "env"),
     },
     images: imagesOf(config, mode),
     cache: cacheOf(config),

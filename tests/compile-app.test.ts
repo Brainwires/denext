@@ -13,6 +13,8 @@ import {
   compileApp,
   compileBuildFlags,
   compileFrameworkImports,
+  compilePermissionFlags,
+  compileScope,
   denortBinary,
   neverEmbedded,
   relativeCssRedirects,
@@ -51,6 +53,60 @@ Deno.test("compileBuildFlags: compile.permissions is unioned per kind; * is the 
     ],
   );
   assertEquals(compileBuildFlags({ permissions: { write: ["*"] } })[3], "--allow-write");
+});
+
+Deno.test("compileBuildFlags: read and env scope the binary's grants, with the working directory and denext's names", () => {
+  const compile = {
+    permissions: { read: ["/etc/app", "data"], env: ["DATABASE_URL", "AWS_*", "PORT"] },
+  };
+  assertEquals(compileBuildFlags(compile, { binary: true }), [
+    "--allow-net",
+    "--allow-env=AWS_*,DATABASE_URL,DENEXT_*,NEXT_RUNTIME,NODE_ENV,PORT",
+    "--allow-read=.,/etc/app,data",
+    "--allow-write=.denext",
+  ]);
+  // An empty list still grants the base; "*" keeps the kind unscoped.
+  assertEquals(compileBuildFlags({ permissions: { read: [], env: [] } }, { binary: true }), [
+    "--allow-net",
+    "--allow-env=DENEXT_*,NEXT_RUNTIME,NODE_ENV,PORT",
+    "--allow-read=.",
+    "--allow-write=.denext",
+  ]);
+  assertEquals(
+    compileBuildFlags({ permissions: { read: ["*"], env: ["X", "*"] } }, { binary: true })
+      .slice(1, 3),
+    ["--allow-env", "--allow-read"],
+  );
+  // Left out, the default is today's unscoped pair.
+  assertEquals(compileBuildFlags({ permissions: { write: ["x"] } }, { binary: true }).slice(1, 3), [
+    "--allow-env",
+    "--allow-read",
+  ]);
+  // The `deno run` start command (no `binary`) must read the project's modules: never scoped.
+  assertEquals(compileBuildFlags(compile).slice(1, 3), ["--allow-env", "--allow-read"]);
+  // What `build --compile` bakes is the binary's set.
+  assertEquals(
+    compilePermissionFlags(compile, true, () => {}, "3.0.0-denext.30").slice(1, 3),
+    [
+      "--allow-env=AWS_*,DATABASE_URL,DENEXT_*,NEXT_RUNTIME,NODE_ENV,PORT",
+      "--allow-read=.,/etc/app,data",
+    ],
+  );
+});
+
+Deno.test("compileScope: the binary's read / env grant for the deploy manifest", () => {
+  assertEquals(compileScope(undefined, "read"), ["*"]);
+  assertEquals(compileScope(undefined, "env"), ["*"]);
+  assertEquals(compileScope({ permissions: { read: ["/srv/data"] } }, "read"), [".", "/srv/data"]);
+  assertEquals(compileScope({ permissions: { env: ["A"] } }, "env"), [
+    "A",
+    "DENEXT_*",
+    "NEXT_RUNTIME",
+    "NODE_ENV",
+    "PORT",
+  ]);
+  assertEquals(compileScope({ permissions: { env: ["*"] } }, "env"), ["*"]);
+  assertEquals(compileScope({ permissions: "all" }, "read"), null);
 });
 
 Deno.test("compileBuildFlags: --allow-all only when the app opts in", () => {
@@ -142,6 +198,12 @@ Deno.test("validateDenextConfig: compile", () => {
   bad({ permissions: "most" }, "`compile.permissions`");
   bad({ permissions: { net: ["x.com"] } }, "`compile.permissions.net`");
   bad({ permissions: { write: ["a,b"] } }, "`compile.permissions.write`");
+  ok({ permissions: { read: ["/etc/app", "data"], env: ["DATABASE_URL", "AWS_*"] } });
+  ok({ permissions: { read: [], env: [] } });
+  bad({ permissions: { read: ["a,b"] } }, "`compile.permissions.read`");
+  bad({ permissions: { read: "data" } }, "`compile.permissions.read`");
+  bad({ permissions: { env: ["A=1"] } }, '`compile.permissions.env` has "A=1"');
+  bad({ permissions: { env: ["MY VAR"] } }, "`compile.permissions.env`");
   ok({ sign: true });
   ok({ sign: { entitlements: "ents.plist", notarize: false, timestampUrl: "http://ts.example" } });
   bad({ sign: "yes" }, "`compile.sign` must be a boolean");
