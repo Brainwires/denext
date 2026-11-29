@@ -125,7 +125,7 @@ type Host = { $: "h"; t: string; c: FlightNode[] };
 Deno.test("renderToFlight: an iterable's items are a list (direct, or nested as an array's)", async () => {
   for (const [name, make] of shapes()) {
     const ul = await renderToFlight(h("ul", null, make())) as Host;
-    const texts = JSON.stringify(ul.c).match(/"[abc]"/g);
+    const texts = JSON.stringify(ul.c).match(/"[abc]"(?!:)/g);
     assertEquals(texts, ['"a"', '"b"', '"c"'], name);
   }
   // A top-level iterable is the element's direct child list, as a top-level array is.
@@ -144,7 +144,7 @@ Deno.test("renderToHtmlFlight: iterables render in both outputs; an island's gen
   for (const [name, make] of shapes()) {
     const dual = await renderToHtmlFlight(h("ul", null, make()));
     assertEquals(dual.html, LIST, name);
-    assertEquals(JSON.stringify(dual.flight).match(/"[abc]"/g), ['"a"', '"b"', '"c"'], name);
+    assertEquals(JSON.stringify(dual.flight).match(/"[abc]"(?!:)/g), ['"a"', '"b"', '"c"'], name);
   }
   // A client island renders its children for the HTML, then they are walked again for its
   // Flight: a generator must give its items to both walks.
