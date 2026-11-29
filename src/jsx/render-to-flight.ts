@@ -18,6 +18,7 @@ import { ERROR_BOUNDARY } from "../runtime/error-boundary.ts";
 import { clientRefOf } from "../runtime/client-reference.ts";
 import { rootScope, scopePrefix } from "./tree-id.ts";
 import {
+  childList,
   flightBoundary,
   flightClientRef,
   flightHost,
@@ -221,7 +222,7 @@ export async function renderToFlight(node: VNodeChildren): Promise<FlightNode> {
 // slot in depth-first order, so its path-based useId matches the client's DFS. This
 // matches renderToString, which already awaits siblings in order.
 async function flightChildren(children: VNodeChildren, ctx: FlightCtx): Promise<FlightNode[]> {
-  const arr = Array.isArray(children) ? children : children == null ? [] : [children];
+  const arr = childList(children);
   const out: FlightNode[] = [];
   for (const c of arr) out.push(await flightChild(c, ctx));
   return out;

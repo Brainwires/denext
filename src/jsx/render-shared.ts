@@ -524,6 +524,19 @@ export interface IslandRenderer {
 }
 
 /**
+ * `children` as the list the renderers walk: an array as it is, none for `null` / `undefined`,
+ * else the one child. The children types admit any `ReactNode` (React's type surface, which
+ * includes a non-array iterable and a promise); such a value is still walked as one child.
+ *
+ * @param children An element's children.
+ * @returns The children to render, in order.
+ */
+export function childList(children: VNodeChildren): VNodeChild[] {
+  if (Array.isArray(children)) return children as VNodeChild[];
+  return children == null ? [] : [children as VNodeChild];
+}
+
+/**
  * Render children **sequentially** into both outputs (deterministic DFS order, so the shared
  * useId counter advances in tree order — matching how the browser re-runs the islands).
  */
@@ -531,7 +544,7 @@ export async function renderDualChildren(
   children: VNodeChildren,
   renderChild: (child: VNodeChild) => Dual | Promise<Dual>,
 ): Promise<Dual> {
-  const arr = Array.isArray(children) ? children : children == null ? [] : [children];
+  const arr = childList(children);
   let html = "";
   const flight: FlightNode[] = [];
   for (const child of arr) {
@@ -568,7 +581,7 @@ export async function flightOnlyChildren(
   w: FlightWalker,
   scopes: ProviderScope[],
 ): Promise<FlightNode[]> {
-  const arr = Array.isArray(children) ? children : children == null ? [] : [children];
+  const arr = childList(children);
   const out: FlightNode[] = [];
   for (const c of arr) out.push(await flightOnlyChild(c, w, scopes));
   return out;
@@ -669,7 +682,7 @@ async function flightChildrenOf(
   children: VNodeChildren,
   renderChild: (child: VNodeChild) => Dual | Promise<Dual>,
 ): Promise<FlightNode[]> {
-  const arr = Array.isArray(children) ? children : children == null ? [] : [children];
+  const arr = childList(children);
   const out: FlightNode[] = [];
   for (const c of arr) out.push((await renderChild(c)).flight);
   return out;

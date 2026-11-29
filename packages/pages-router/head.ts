@@ -62,7 +62,8 @@ function splitChildren(
   const metadata: VNodeChild[] = [];
   const extra: VNodeChild[] = [];
   const walk = (node: VNodeChildren | undefined): void => {
-    for (const c of Array.isArray(node) ? node : [node]) {
+    // A non-array iterable / promise (which the children types admit) counts as one child.
+    for (const c of (Array.isArray(node) ? node : [node]) as VNodeChild[]) {
       if (isVNode(c) && c.type === Fragment) {
         walk((c.props as { children?: VNodeChildren })?.children);
       } else if (

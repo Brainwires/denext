@@ -15,6 +15,12 @@ and this project adheres to
   lock is dropped explicitly before its file closes), and `listenLocalIpc` classifies the path
   before it takes the lock: a non-socket file there is always `AlreadyExists` ("is not a socket"),
   whoever holds the lock.
+- **A `ReactNode` value is a JSX child of every element that takes children.** `VNodeChildren`
+  (the children type of `<Fragment>`, `<Suspense>` and denext's own components) now admits all of
+  React's `ReactNode`, its `Iterable<ReactNode>` and `Promise<ReactNode>` members included, so
+  `<Fragment>{node}</Fragment>` with `node: ReactNode` type-checks as it already did on an
+  intrinsic element, with no wrapping fragment. A plain object, a function and a symbol are still
+  type errors.
 
 ## [4.23.0] - 2026-11-27
 

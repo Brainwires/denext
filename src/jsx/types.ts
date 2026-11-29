@@ -105,8 +105,13 @@ export type VNodeChild =
   | null
   | undefined;
 
-/** One child or an array of children, as accepted by JSX. */
-export type VNodeChildren = VNodeChild | VNodeChild[];
+/**
+ * One child or an array of children, as accepted by JSX. Any React `ReactNode` is assignable, its
+ * `Iterable<ReactNode>` and `Promise<ReactNode>` members included, so a value typed `ReactNode`
+ * (a library's prop, a `PropsWithChildren` child) is a child of a component typed with this, as
+ * it is of an intrinsic element. Objects, functions and symbols are still refused.
+ */
+export type VNodeChildren = VNodeChild | VNodeChild[] | Iterable<ReactNode> | Promise<ReactNode>;
 
 /** JSX namespace so `.tsx` files typecheck against our runtime. */
 export declare namespace JSX {

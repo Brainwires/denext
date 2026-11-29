@@ -215,6 +215,10 @@ Reading `document.body` in an effect, not during render, is what keeps the first
 client render identical to the server's — see the hydration entry on
 [Troubleshooting](/docs/troubleshooting).
 
+`VNodeChildren` takes any React `ReactNode`, so a value a library types as
+`ReactNode` (a prop, a `PropsWithChildren` child) passes straight through as
+`children`, to `<Fragment>` and `<Suspense>` too, without a wrapping fragment.
+
 ## Context providers in the root layout
 
 A provider is a Client Component; the layout stays a Server Component and passes

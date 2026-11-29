@@ -412,7 +412,10 @@ export async function flushSettledHead(
 ): Promise<void> {
   if (settled.length === 0 || !head) return;
   for (const cb of settled.splice(0)) {
-    const frag = renderToStringSync(await cb(html), {});
+    // Awaited as the renderable shape: `ReactNode`'s own `Promise<ReactNode>` member is
+    // self-referential, which `await` cannot unwrap as a type.
+    const node = await (cb(html) as VNodeChild | VNodeChild[] | Promise<VNodeChild | VNodeChild[]>);
+    const frag = renderToStringSync(node, {});
     if (frag) (head.serverInserted ??= []).push(frag);
   }
 }
@@ -719,7 +722,7 @@ function finishComponent(
 /** Append the rendered children to `ctx.out`; returns a promise only when async. */
 function renderChildrenInto(children: VNodeChildren, ctx: RenderCtx): void | Promise<void> {
   if (Array.isArray(children)) return renderList(children, ctx, 0);
-  return renderChildInto(children, ctx);
+  return renderChildInto(children as VNodeChild, ctx);
 }
 
 /**
