@@ -104,7 +104,7 @@ export async function startSpaProdServer(
 
   // `start.tls`: HTTPS without a proxy (src/server/tls-certificates.ts).
   const tls = serveTlsOptions(paths.config?.start?.tls);
-  return serveWithPortFallback(
+  const server = serveWithPortFallback(
     {
       port: options.port ?? 3000,
       hostname: options.hostname ?? "0.0.0.0",
@@ -119,6 +119,26 @@ export async function startSpaProdServer(
     },
     handler,
   );
+  return proxy ? finishingAfterBridges(server, proxy, options.signal) : server;
+}
+
+/**
+ * The server with `spa.proxy`'s WebSocket bridges in its shutdown, as the App Router server
+ * closes its Live sockets: when shutdown begins every bridge is closed (a bridged socket never
+ * closes on its own, so the drain would wait on it), and `finished` resolves only once each
+ * bridge's upstream socket has finished closing (`ws` holds a close timer until the backend
+ * answers), so nothing the proxy opened outlives the server.
+ */
+function finishingAfterBridges(
+  server: Deno.HttpServer,
+  proxy: Pick<typeof import("../dev-proxy.ts"), "closeWsBridges" | "wsBridgesClosed">,
+  signal: AbortSignal | undefined,
+): Deno.HttpServer {
+  if (signal?.aborted) proxy.closeWsBridges();
+  else signal?.addEventListener("abort", () => proxy.closeWsBridges(), { once: true });
+  const finished = server.finished.then(() => proxy.wsBridgesClosed());
+  Object.defineProperty(server, "finished", { value: finished, configurable: true });
+  return server;
 }
 
 /** The built SPA's HTML shell, or an error saying to build first. */

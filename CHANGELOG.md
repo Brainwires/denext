@@ -38,6 +38,10 @@ and this project adheres to
 
 ### Fixed
 
+- **The SPA production server's shutdown closes `spa.proxy`'s WebSocket bridges.** As the drain
+  begins, every bridged socket is closed (`1001`) instead of holding the drain open, and the
+  server's `finished` resolves only once each bridge's backend socket has finished closing, so no
+  close timer outlives the server. `closeWsBridges()` sits beside `wsBridgesClosed()`.
 - **A local IPC server's `close()` resolves only once its Unix server lock is free**, so a server
   restarting on the same path right after is never refused `AddrInUse` by the one it replaces (the
   lock is dropped explicitly before its file closes), and `listenLocalIpc` classifies the path

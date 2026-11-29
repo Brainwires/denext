@@ -475,6 +475,11 @@ export default {
   },
 } satisfies DenextConfig;`}
       </Code>
+      <p>
+        When <code>denext start</code> shuts down, it closes every bridged socket (code{" "}
+        <code>1001</code>, going away) as the drain begins, since a socket never closes on its own,
+        and the server finishes only once each bridge's backend socket has closed too.
+      </p>
       <Callout kind="note">
         This is a <strong>desktop/dev convenience</strong> for reaching a <em>local</em>{" "}
         backend — the target must be loopback (127.0.0.1 / localhost) unless you set{" "}
