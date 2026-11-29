@@ -6,7 +6,7 @@ import {
   platformResolution,
   projectPlatformRedirects,
 } from "../platform-extensions.ts";
-import { join, resolve, toFileUrl } from "@std/path";
+import { fromFileUrl, join, resolve, toFileUrl } from "@std/path";
 import type * as esbuild from "../esbuild/mod.ts";
 import {
   type DenextConfig,
@@ -65,6 +65,8 @@ import {
 import { CHUNK_ERROR_SEED, wrapDynamicImports } from "./chunk-error.ts";
 import { spaShellFor, spaShellInstall } from "./shell.ts";
 import { hasPluginBuildSteps } from "../../plugin/mod.ts";
+import { canonicalPath } from "../canonical-path.ts";
+import { type AssetTarget, assetUrlPlugin, rewriteChunkAssetUrls } from "./asset-urls.ts";
 
 type DependencyGroups = Partial<
   Record<
@@ -271,7 +273,11 @@ async function bundleCompatSpa(
     // packages the esbuild default resolver would otherwise choke on.
     cssImportMap: css?.importMap,
     extraPlugins: withPluginsFirst(
-      leadingPlugins(rn?.plugins, modules, paths.projectDir),
+      [
+        ...leadingPlugins(rn?.plugins, modules, paths.projectDir),
+        // `new URL("./x.wasm", import.meta.url)`: the file emitted, the chunk's URL rewritten.
+        assetUrlPlugin(paths.projectDir, spaAssetTarget(config, clientDir)),
+      ],
       spaBundlePlugins(
         paths.projectDir,
         dev,
@@ -321,6 +327,19 @@ function compatSpaAssets(spa: SpaConfig): { publicPath: string; assetNames?: str
   return spa.assetsDir === undefined
     ? { publicPath: CLIENT_PREFIX }
     : { publicPath: spaClientPrefix(spa), assetNames: "[name]-[hash]" };
+}
+
+/**
+ * Where a SPA bundle's `new URL("./x", import.meta.url)` files go (./asset-urls.ts): the client
+ * directory's `assets/`, or beside the chunks under `spa.assetsDir` (as Vite places them), named
+ * by the URL prefix the client is served under.
+ */
+function spaAssetTarget(config: DenextConfig, clientDir: string): AssetTarget {
+  return {
+    clientDir,
+    publicPrefix: spaClientPrefix(config.spa),
+    flat: config.spa?.assetsDir !== undefined,
+  };
 }
 
 /**
@@ -458,11 +477,46 @@ async function bundleNativeSpa(
       }),
     });
     await writeBundleOutput(clientDir, bundle, ENTRY_FILE);
+    await rewriteNativeAssetUrls(paths.config!, clientDir, bundle, {
+      ...fold.importMap,
+      ...refresh?.importMap,
+      ...islands.importMap,
+    });
   } finally {
     await fold.cleanup();
     await refresh?.cleanup();
     await islands.cleanup();
   }
+}
+
+/**
+ * `new URL("./x.wasm", import.meta.url)` in the native bundle's chunks (./asset-urls.ts),
+ * resolved against the modules each chunk holds — a folded / refresh / island copy (`copies`,
+ * `original URL → copy URL`) named as the app module it stands in for.
+ */
+async function rewriteNativeAssetUrls(
+  config: DenextConfig,
+  clientDir: string,
+  bundle: Awaited<ReturnType<typeof bundleSourceFiles>>,
+  copies: Record<string, string>,
+): Promise<void> {
+  const originals = copiesToOriginals(copies);
+  const chunks = new Map<string, string[]>();
+  for (const [name, sources] of bundle.sources ?? []) {
+    const file = join(clientDir, name === bundle.entry ? ENTRY_FILE : name);
+    chunks.set(file, [...sources].map((s) => originals.get(s) ?? s));
+  }
+  await rewriteChunkAssetUrls(chunks, spaAssetTarget(config, clientDir));
+}
+
+/** An import map of rewritten copies (`original URL → copy URL`) as `copy path → original path`. */
+function copiesToOriginals(importMap: Record<string, string>): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const [original, copy] of Object.entries(importMap)) {
+    if (!original.startsWith("file:") || !copy.startsWith("file:")) continue;
+    out.set(canonicalPath(fromFileUrl(copy)), canonicalPath(fromFileUrl(original)));
+  }
+  return out;
 }
 
 /**

@@ -10,6 +10,15 @@ and this project adheres to
 
 ### Fixed
 
+- **SPA mode: `new URL("./x.wasm", import.meta.url)` loads the file.** Neither bundler emitted
+  the file or rewrote the URL, so in the browser the path resolved against the chunk's URL and
+  fetched nothing. The build now copies a file such a literal names beside its module (an npm
+  package's included) into the client as `name-HASH.ext` and rewrites the literal to its URL, on
+  the denext-native (`deno bundle`) and the esbuild path, in `denext dev`, `build` and `export`
+  (beside the chunks under `spa.assetsDir`); the unbundled dev loop serves it under
+  `/_denext/@asset/`, only once a module names it. A path naming a module, a missing file or files
+  beside two modules of one chunk is left as written.
+
 - **A local IPC server's `close()` resolves only once its Unix server lock is free**, so a server
   restarting on the same path right after is never refused `AddrInUse` by the one it replaces (the
   lock is dropped explicitly before its file closes), and `listenLocalIpc` classifies the path

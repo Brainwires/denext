@@ -260,9 +260,21 @@ const u = new URL("./asset.bin", import.meta.url); // emitted + rewritten`}
       </Code>
       <p>
         Every emitted asset lands under <code>/_denext/client/assets/</code>{" "}
-        (served by the SPA server, copied by{" "}
-        <code>export</code>). Two build-tool integrations that esbuild can't run for you:
+        (served by the SPA server, copied by <code>export</code>).
       </p>
+      <p>
+        <code>new URL("./x.wasm", import.meta.url)</code>{" "}
+        works on every path, the denext-native one included, in <code>denext dev</code>,{" "}
+        <code>build</code> and{" "}
+        <code>export</code>: a relative path naming a file beside the module (or beside a module of
+        an npm package) copies that file into the client as <code>name-HASH.ext</code>{" "}
+        (beside the chunks under{" "}
+        <code>spa.assetsDir</code>) and the literal becomes its URL, so the file loads wherever the
+        chunk runs. A path naming a JS / TS module, a file that does not exist, or a file beside two
+        different modules of one chunk is left as written. The unbundled dev loop serves such a file
+        under <code>/_denext/@asset/</code>, and only the files a module names.
+      </p>
+      <p>Two build-tool integrations that esbuild can't run for you:</p>
       <ul>
         <li>
           <strong>Tailwind</strong>: set <code>tailwind: {"{ input, output }"}</code> in{" "}

@@ -10,6 +10,7 @@ import { serveEntry, serveSpaEntry } from "./entries.ts";
 import { rewriteRuntimeBridges } from "./react-native.ts";
 import { CODE_FILE } from "./resolve.ts";
 import {
+  ASSET_PREFIX,
   DEP_PREFIX,
   EMPTY_MODULE,
   ENTRY_PATH,
@@ -148,6 +149,43 @@ function serveFs(st: UnbundledState, path: string, platform: Platform): Promise<
   return serveJs(abs, async () => (await transform(st, abs, platform)).code);
 }
 
+/** Whether `abs` has a denied name ({@link FS_DENIED_NAME}) inside the project, or is one. */
+function deniedAsset(st: UnbundledState, abs: string): boolean {
+  let root: string;
+  try {
+    root = Deno.realPathSync(st.opts.projectDir);
+  } catch {
+    return true;
+  }
+  return withinDir(abs, root) ? deniedSegment(relative(root, abs)) : deniedSegment(basename(abs));
+}
+
+/**
+ * `/_denext/@asset<abs>`: a file a transformed module names with `new URL("./x",
+ * import.meta.url)`, as bytes — only one a transform registered, never a denied name.
+ */
+async function serveAsset(st: UnbundledState, path: string): Promise<Response> {
+  let abs: string;
+  try {
+    abs = norm(fsPathOfUrl(path.slice(ASSET_PREFIX.length)));
+  } catch {
+    return new Response("bad asset path", { status: 400 });
+  }
+  if (!st.assets.has(abs) || deniedAsset(st, abs)) {
+    return new Response("forbidden: not a referenced asset", { status: 403 });
+  }
+  try {
+    return new Response(await Deno.readFile(abs), {
+      headers: {
+        "content-type": contentType(extname(abs)) ?? "application/octet-stream",
+        "cache-control": "no-store",
+      },
+    });
+  } catch {
+    return new Response("not found", { status: 404 });
+  }
+}
+
 /** `/_denext/@entry[?p=<route>]`: the generated client entry (route, or the SPA entry). */
 function serveEntryRequest(
   st: UnbundledState,
@@ -184,6 +222,7 @@ export function handle(
   if (path.startsWith(DEP_PREFIX)) return serveDep(st, path);
   if (path.startsWith(NPM_PREFIX)) return serveNpm(st, path);
   if (path.startsWith(FS_PREFIX)) return serveFs(st, path, platform);
+  if (path.startsWith(ASSET_PREFIX)) return serveAsset(st, path);
   if (path === ENTRY_PATH) return serveEntryRequest(st, url, manifest, platform);
   return Promise.resolve(null);
 }

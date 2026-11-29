@@ -35,6 +35,7 @@ import {
 import { transform } from "./transform.ts";
 import { metaEnabled } from "../devtools-meta.ts";
 import { npmHookMetaPlugin } from "../npm-hook-meta.ts";
+import { assetUrlPlugin } from "../spa/asset-urls.ts";
 
 /** Bundle the native denext `@dep` set once (shared core hoisted into one chunk). */
 async function buildDeps(st: UnbundledState): Promise<void> {
@@ -380,6 +381,11 @@ async function npmBuild(
       // An npm island's `"use server"` import (its package's action module) → a client stub.
       serverStubPlugin(st.npmServerRefs, generateServerStub),
       viteAssetPlugin({ publicPath: NPM_PREFIX }, workerBuild),
+      // A package's `new URL("./x.wasm", import.meta.url)`: the file beside the chunks, served
+      // from the npm dir (src/build/spa/asset-urls.ts).
+      ...(write
+        ? [assetUrlPlugin(st.opts.projectDir, { clientDir: st.npmDir, publicPrefix: NPM_PREFIX })]
+        : []),
       runtimeExternalPlugin(st),
       catalogResolverPlugin(st.opts.projectDir, "all", BROWSER_CONDITIONS),
       nodeBuiltinStubPlugin(),

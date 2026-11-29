@@ -22,8 +22,10 @@ import {
   rewriteSpecifier,
 } from "./resolve.ts";
 import type { Platform } from "../platform-extensions.ts";
+import { rewriteAssetUrls } from "../spa/asset-urls.ts";
 import {
   addImporter,
+  assetUrlPath,
   loaderFor,
   norm,
   type TransformEntry,
@@ -285,9 +287,22 @@ export async function transform(
     [moduleRewritePlugin(st, abs, { source, footer, names }, entry, platform)],
     st.opts.define,
   );
-  entry.code = outputText(result);
+  entry.code = await withAssetUrls(st, abs, outputText(result));
   st.cache.set(key, entry);
   return entry;
+}
+
+/**
+ * `code` with each `new URL("./x.wasm", import.meta.url)` naming a file beside `abs` rewritten to
+ * that file's {@linkcode assetUrlPath}, registered so the handler serves it (the `@fs` prefix
+ * serves modules only). The bundled builds do the same per chunk (src/build/spa/asset-urls.ts).
+ */
+async function withAssetUrls(st: UnbundledState, abs: string, code: string): Promise<string> {
+  const result = await rewriteAssetUrls(code, [abs], (file) => {
+    st.assets.add(norm(file));
+    return Promise.resolve(assetUrlPath(file));
+  });
+  return result.code;
 }
 
 const ENTRY_NS = "denext-entry";
