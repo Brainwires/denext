@@ -18,6 +18,13 @@ and this project adheres to
   a returned `err()`, a validation failure, an inner middleware's refusal) and an inner
   middleware's short-circuit `Response`; an unknown throw and a control signal skip them. The
   OpenAPI output is unchanged.
+- **`compile.permissions.read` and `env` scope the compiled binary's reads and environment.** Set,
+  `denext build --compile` bakes `--allow-read=.,<paths>` (the working directory, resolved at run
+  time, always included) and `--allow-env=<names>` (with denext's own `DENEXT_*`, `NEXT_RUNTIME`,
+  `NODE_ENV` and `PORT`; a trailing `*` is a prefix) instead of the unscoped pair, which stays the
+  default. The deploy manifest records the binary's grants as `permissions.read` / `permissions.env`
+  (its `deno run` start command keeps the unscoped pair), the config schema and `denext ui` form
+  take both, and a compiled binary's permission hint names them.
 
 ### Fixed
 

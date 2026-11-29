@@ -25,7 +25,7 @@ import {
   jobSchedules,
   middlewareMatcher,
 } from "../src/build/deploy-scan.ts";
-import { fixtureProject } from "./helpers/deploy-fixture.ts";
+import { DEPLOY_FIXTURE_CONFIG, fixtureProject } from "./helpers/deploy-fixture.ts";
 import { applyPlugins, resetPlugins } from "../src/plugin/mod.ts";
 
 const GOLDEN = fromFileUrl(new URL("./fixtures/deploy/manifest.json.golden", import.meta.url));
@@ -114,6 +114,32 @@ Deno.test("deploy manifest: the version-1 schema — fields, kinds, sorted lists
     }
   } finally {
     await Deno.remove(paths.projectDir, { recursive: true });
+  }
+});
+
+Deno.test("deploy manifest: the binary's scoped read / env grants are recorded; the start command stays unscoped", async () => {
+  const scoped = await fixtureProject({
+    ...DEPLOY_FIXTURE_CONFIG,
+    compile: { permissions: { read: ["/srv/data"], env: ["DATABASE_URL"] } },
+  });
+  const all = await fixtureProject({ ...DEPLOY_FIXTURE_CONFIG, compile: { permissions: "all" } });
+  try {
+    const manifest = await collectDeployManifest(scoped);
+    assertEquals(manifest.permissions.read, [".", "/srv/data"]);
+    assertEquals(manifest.permissions.env, [
+      "DATABASE_URL",
+      "DENEXT_*",
+      "NEXT_RUNTIME",
+      "NODE_ENV",
+      "PORT",
+    ]);
+    assert(manifest.permissions.flags.includes("--allow-read"), "the start command reads modules");
+    assert(manifest.permissions.flags.includes("--allow-env"));
+    const opted = await collectDeployManifest(all);
+    assertEquals([opted.permissions.read, opted.permissions.env], [null, null]);
+  } finally {
+    await Deno.remove(scoped.projectDir, { recursive: true });
+    await Deno.remove(all.projectDir, { recursive: true });
   }
 });
 

@@ -272,6 +272,21 @@ async function buildDirEntries(
 }
 
 /**
+ * What a scoped `compile.permissions.read` always grants on top of the app's paths: the working
+ * directory, resolved at run time. `Deno.cwd()` needs it, and so do the `.env` files, the run-time
+ * state under `./.denext` and the relative data paths a binary reads from where it is started.
+ * The embedded files need nothing: the runtime grants them itself.
+ */
+const COMPILE_READ_BASE: readonly string[] = ["."];
+
+/**
+ * What a scoped `compile.permissions.env` always grants on top of the app's names: denext's own
+ * variables (`DENEXT_*`, read best-effort), the port, the mode and the `NEXT_RUNTIME` the server
+ * sets for instrumentation code.
+ */
+const COMPILE_ENV_BASE: readonly string[] = ["DENEXT_*", "NEXT_RUNTIME", "NODE_ENV", "PORT"];
+
+/**
  * The `--allow-*` flags baked into the binary: the Docker image's least-privilege start
  * (`--allow-net --allow-env --allow-read --allow-write=.denext`, relative paths resolving against
  * the working directory at run time) with `compile.permissions` unioned in per kind, or
@@ -283,13 +298,20 @@ async function buildDirEntries(
  * direction unscoped); otherwise the unscoped `--allow-net` (the port is the binary's `--port` /
  * `$PORT`, chosen at run time, so nothing narrower is baked unasked).
  *
+ * The read and environment grants: with `binary` (the flags baked into the executable) and
+ * `compile.permissions.read` / `env` set, `--allow-read=<paths>` with the
+ * working directory (`.`) and `--allow-env=<names>` with denext's own names; a `"*"` entry, or
+ * the list left out, keeps the kind unscoped. Without `binary` (the `deno run` start command the
+ * deploy manifest records, which must read the project's modules) both stay unscoped.
+ *
  * @param compile The project's `compile` config.
- * @param options `netSplit`: the runtime has the direction-split network flags.
+ * @param options `netSplit`: the runtime has the direction-split network flags. `binary`: the
+ * flags are for the compiled executable.
  * @returns The flags, ready for `deno compile`.
  */
 export function compileBuildFlags(
   compile: CompileConfig | undefined,
-  options: { readonly netSplit?: boolean } = {},
+  options: { readonly netSplit?: boolean; readonly binary?: boolean } = {},
 ): string[] {
   const extra = compile?.permissions;
   if (extra === "all") return ["--allow-all"];
@@ -298,17 +320,37 @@ export function compileBuildFlags(
     if (set.size === 0) return [];
     return set.has("*") ? [`--allow-${kind}`] : [`--allow-${kind}=${[...set].sort().join(",")}`];
   };
+  const scoped = (kind: string, values: readonly string[] | undefined, base: readonly string[]) =>
+    options.binary && values !== undefined ? flag(kind, [...base, ...values]) : [`--allow-${kind}`];
   return [
     ...(options.netSplit && wantsNetSplit(compile)
       ? netSplitFlags(extra?.netConnect, extra?.netListen)
       : ["--allow-net"]),
-    "--allow-env",
-    "--allow-read",
+    ...scoped("env", extra?.env, COMPILE_ENV_BASE),
+    ...scoped("read", extra?.read, COMPILE_READ_BASE),
     ...flag("write", [".denext", ...(extra?.write ?? [])]),
     ...flag("sys", extra?.sys ?? []),
     ...flag("run", extra?.run ?? []),
     ...flag("ffi", extra?.ffi ?? []),
   ];
+}
+
+/**
+ * The binary's read or environment grant as the deploy manifest records it: the sorted scope
+ * ({@linkcode compileBuildFlags} with `binary`), `["*"]` when unscoped, `null` under `"all"`.
+ *
+ * @param compile The project's `compile` config.
+ * @param kind `"read"` or `"env"`.
+ * @returns The grant's values.
+ */
+export function compileScope(
+  compile: CompileConfig | undefined,
+  kind: "read" | "env",
+): string[] | null {
+  const flags = compileBuildFlags(compile, { binary: true });
+  if (flags.includes("--allow-all")) return null;
+  const found = flags.find((f) => f.startsWith(`--allow-${kind}=`));
+  return found ? found.slice(`--allow-${kind}=`.length).split(",") : ["*"];
 }
 
 /**
@@ -348,7 +390,7 @@ export function compilePermissionFlags(
         "(`denext upgrade`); baking the unscoped --allow-net instead.",
     );
   }
-  return compileBuildFlags(compile, { netSplit });
+  return compileBuildFlags(compile, { netSplit, binary: true });
 }
 
 /** The executable's default name: deno.json's `name` (without its scope), else the dir's. */
