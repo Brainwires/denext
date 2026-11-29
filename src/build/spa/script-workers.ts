@@ -21,7 +21,10 @@ import { newHtmlRewriter } from "../../server/html-rewriter.ts";
 import { parseAttributes, type RawAttribute } from "../../server/html-stream-rewriter.ts";
 import { escapeHtml } from "./shared.ts";
 
-/** A SPA has no `basePath`: Partytown is served at the origin's own prefix. */
+/**
+ * A SPA serves Partytown at the origin's own `/_denext/~partytown/`, under a `basePath` too: the
+ * SPA servers pass denext's `/_denext/` paths through unprefixed.
+ */
 function spaConfig(config: DenextConfig | null | undefined): DenextConfig | null | undefined {
   return config ? { ...config, basePath: undefined } : config;
 }

@@ -38,7 +38,10 @@ import {
   ENTRY_FILE,
   escapeHtml,
   RELOAD_PATH,
+  spaBasePath,
   spaClientPrefix,
+  spaPublicPrefix,
+  spaRequestUnderBase,
   spaShellHtml,
   STYLE_FILE,
   wantsShell,
@@ -148,7 +151,8 @@ async function serveShell(
   const rnStyleSheet = reactNativeOptions(st.paths.config) !== null;
   const platform = devPlatformOf(request);
   try {
-    const fontFaces = fontFaceStyle(await devFonts(st), spaClientPrefix(st.spa));
+    const fontFaces = fontFaceStyle(await devFonts(st), spaPublicPrefix(st.paths.config));
+    const basePath = spaBasePath(st.paths.config);
     if (await ensureUnbundled(st) && st.unbundled) {
       const css = await getUnbundledCss(st, platform);
       const html = await spaShellHtml({
@@ -160,12 +164,13 @@ async function serveShell(
         reactNativeStyleSheet: rnStyleSheet,
         headPrefix: fontFaces,
         shell: await devShell(st, platform),
+        basePath,
       });
       return htmlResponse(request, stamp(html));
     }
     // The bundled loop builds the session's target: its platform files and its `spa.shell`.
     const { hasStyles } = await ensureBuilt(st, platform);
-    const prefix = spaClientPrefix(st.spa);
+    const prefix = spaPublicPrefix(st.paths.config);
     const html = await spaShellHtml({
       spa: st.spa,
       scriptSrc: `${prefix}${ENTRY_FILE}`,
@@ -175,6 +180,7 @@ async function serveShell(
       reactNativeStyleSheet: rnStyleSheet,
       headPrefix: fontFaces,
       shell: await devShell(st, platform),
+      basePath,
     });
     return htmlResponse(request, stamp(html));
   } catch (err) {
@@ -236,8 +242,13 @@ function spaRequestHandler(st: SpaDevState): (request: Request) => Promise<Respo
   const prefix = spaClientPrefix(st.spa);
   const reloadScript = spaDevReloadScript(prefix);
   const workers = devScriptWorkers(st);
-  return async (request) => {
-    const url = new URL(request.url);
+  const basePath = spaBasePath(st.paths.config);
+  return async (incoming) => {
+    // `basePath`: the app is served under it, as `denext start` serves it (a path outside it is a
+    // 404); denext's own `/_denext/` paths keep their names.
+    const routed = spaRequestUnderBase(incoming, new URL(incoming.url), basePath);
+    if (!routed) return new Response("not found", { status: 404 });
+    const { request, url } = routed;
     // Same Host/Origin gate as the app dev server (DNS-rebinding defense): the reload stream,
     // the unbundled module graph (transformed project source) and the client assets — under
     // `spa.assetsDir` too — must not be reachable from a foreign origin.

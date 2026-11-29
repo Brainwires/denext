@@ -8,6 +8,17 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **SPA mode honours `basePath`.** Next's top-level `basePath` (Vite's `base`) now serves a SPA
+  under a sub-path: the shell's entry, stylesheet and preload links, the bundle's chunk and asset
+  URLs (`new URL(…, import.meta.url)` files included) carry it, `import.meta.env.BASE_URL` is the
+  base, and denext's router (`<Link>`, `useRouter`, `usePathname`) reads it from a CSP-hashed
+  inline script in the shell. `denext export` keeps its files at the root of `out/` (an export
+  for a native target leaves the base out), and `denext start` and `denext dev` serve the app,
+  its `public/` files and the history fallback under the base and 404 outside it, denext's own
+  `/_denext/` paths passing through.
+
 ### Changed
 
 - **SPA export: the entry script and stylesheet are named by content.** `denext export` writes

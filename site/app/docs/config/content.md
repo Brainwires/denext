@@ -28,7 +28,8 @@ Router from `app/` (or `src/app/`) with sensible defaults.
 - **`basePath`** — `string`. Serve the whole app under a sub-path (e.g.
   `/docs`). It's stripped before routing and re-added to generated links and
   asset URLs, in `denext start` and in a `denext export` (host `out/` at that
-  sub-path).
+  sub-path). SPA mode honours it too, in `denext dev` as well (see
+  [SPA mode](/docs/spa)).
 - **`trailingSlash`** — `boolean` (default `false`). Enforce a trailing slash on
   page URLs, 308-redirecting to normalize.
 - **`assetPrefix`** — `string`. Prefix for client bundle/asset URLs — point it

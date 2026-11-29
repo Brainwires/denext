@@ -56,10 +56,10 @@ import {
 import { reactNativeBundleOptions } from "../react-native.ts";
 import { spaTailwind } from "../react-native-uniwind.ts";
 import {
-  CLIENT_PREFIX,
   ENTRY_FILE,
   generateSpaEntry,
-  spaClientPrefix,
+  spaBasePath,
+  spaPublicPrefix,
   STYLE_FILE,
 } from "./shared.ts";
 import { CHUNK_ERROR_SEED, wrapDynamicImports } from "./chunk-error.ts";
@@ -111,7 +111,7 @@ export async function pnpmCatalogPackages(projectDir: string): Promise<string[]>
  * (`spa.env`) — the Vite-`define` analogue. Only meaningful on the next-compat
  * (esbuild) path.
  */
-export function spaDefines(spa: SpaConfig, dev: boolean): Record<string, string> {
+export function spaDefines(spa: SpaConfig, dev: boolean, basePath = ""): Record<string, string> {
   // Vite's built-in `import.meta.env` values, with correct types (DEV/PROD/SSR are
   // booleans, not strings) so `if (import.meta.env.DEV)` etc. behave as in Vite.
   const out: Record<string, string> = {
@@ -119,7 +119,8 @@ export function spaDefines(spa: SpaConfig, dev: boolean): Record<string, string>
     "import.meta.env.DEV": String(dev),
     "import.meta.env.PROD": String(!dev),
     "import.meta.env.SSR": "false",
-    "import.meta.env.BASE_URL": JSON.stringify("/"),
+    // Vite's `base`: the app's `basePath`, with a trailing slash.
+    "import.meta.env.BASE_URL": JSON.stringify(`${basePath}/`),
   };
   // App-provided values (`spa.env`) — strings — override / extend the built-ins.
   for (const [key, value] of Object.entries(spa.env ?? {})) {
@@ -242,7 +243,6 @@ async function bundleCompatSpa(
   modules?: string[],
 ): Promise<void> {
   const config = paths.config!;
-  const spa = config.spa!;
   // React Native mode: react-native → react-native-web, `.web.*` first, JSX in `.js`, RN globals.
   const rn = reactNativeBundleOptions(config, paths.projectDir, dev);
   await buildNextCompatClientEntries({
@@ -254,7 +254,7 @@ async function bundleCompatSpa(
     minify,
     classComponents: config.classComponents ?? true,
     define: compatSpaDefine(config, dev, rn?.define, platform),
-    assets: compatSpaAssets(spa),
+    assets: compatSpaAssets(config),
     // pnpm catalog:/workspace: deps the esbuild deno-loader can't resolve — denext
     // resolves these straight from node_modules (front-runs the loader).
     catalogPackages: await pnpmCatalogPackages(paths.projectDir),
@@ -310,7 +310,7 @@ function compatSpaDefine(
   platform: Platform,
 ): Record<string, string> {
   return {
-    ...spaDefines(config.spa!, dev),
+    ...spaDefines(config.spa!, dev, spaBasePath(config)),
     ...rnDefine,
     __DENEXT_FEATURES__: JSON.stringify(featureFlags(config)),
     // `denext/platform`'s value for a read the fold does not reach.
@@ -323,10 +323,12 @@ function compatSpaDefine(
  * path the SPA servers already serve them at. With `spa.assetsDir` (Vite's `build.assetsDir`) they
  * sit beside the chunks as `name-HASH.ext`, as Vite places them.
  */
-function compatSpaAssets(spa: SpaConfig): { publicPath: string; assetNames?: string } {
-  return spa.assetsDir === undefined
-    ? { publicPath: CLIENT_PREFIX }
-    : { publicPath: spaClientPrefix(spa), assetNames: "[name]-[hash]" };
+function compatSpaAssets(config: DenextConfig): { publicPath: string; assetNames?: string } {
+  // The URLs carry the `basePath` (`/docs/_denext/client/`), as every client URL does.
+  const publicPath = spaPublicPrefix(config);
+  return config.spa?.assetsDir === undefined
+    ? { publicPath }
+    : { publicPath, assetNames: "[name]-[hash]" };
 }
 
 /**
@@ -337,7 +339,7 @@ function compatSpaAssets(spa: SpaConfig): { publicPath: string; assetNames?: str
 function spaAssetTarget(config: DenextConfig, clientDir: string): AssetTarget {
   return {
     clientDir,
-    publicPrefix: spaClientPrefix(config.spa),
+    publicPrefix: spaPublicPrefix(config),
     flat: config.spa?.assetsDir !== undefined,
   };
 }
@@ -551,7 +553,7 @@ export async function bundleSpaInto(
     await bundleNativeSpa(paths, entrySource, clientDir, css, minify, dev, platform, entryPath);
   }
   // A split chunk that fails to load dispatches `vite:preloadError` / `denext:chunkError`.
-  if (!dev) await wrapDynamicImports(clientDir, spaClientPrefix(spa));
+  if (!dev) await wrapDynamicImports(clientDir, spaPublicPrefix(paths.config));
   if (!css) return { hasStyles: false, modules };
   // In the order the modules import the sheets, as Vite's build applies them.
   const text = await extractRouteCss(cssRoots, css, { order: "import" });

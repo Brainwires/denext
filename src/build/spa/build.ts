@@ -30,8 +30,10 @@ import {
   collectSpaPreloads,
   ENTRY_FILE,
   SHELL_FILE,
+  spaBasePath,
   spaClientPrefix,
   spaEntryPath,
+  spaPublicPrefix,
   spaShellHtml,
   STYLE_FILE,
 } from "./shared.ts";
@@ -104,7 +106,8 @@ async function bundleAndShell(
   }
   // Preload the entry's static chunk graph so the browser fetches the runtime in parallel
   // with the entry (Vite parity) rather than discovering it after downloading + parsing.
-  const prefix = spaClientPrefix(paths.config!.spa);
+  // The URLs carry the `basePath` (`/docs/_denext/client/…`); the files stay where they are.
+  const prefix = spaPublicPrefix(paths.config);
   const preload = (await collectSpaPreloads(clientDir, names.entry, prefix))
     .map((name) => `${prefix}${name}`);
   // React Native mode's embedded fonts: the files ship with the client, the shell declares them.
@@ -119,6 +122,7 @@ async function bundleAndShell(
     reactNativeStyleSheet: reactNativeOptions(paths.config) !== null,
     headPrefix: fontFaceStyle(fonts, prefix),
     shell,
+    basePath: spaBasePath(paths.config),
   });
   await Deno.writeTextFile(join(shellDir, SHELL_FILE), html);
   return modules;
@@ -257,6 +261,8 @@ export async function exportSpa(
   options: { outDir?: string; platform?: Platform } = {},
 ): Promise<{ outDir: string; pages: number; skipped: string[] }> {
   const platform = options.platform ?? "web";
+  // A native shell (Capacitor, Deno Desktop) serves the export from its origin's root.
+  if (platform !== "web") paths = withoutBasePath(paths);
   const { spa, entryPath } = spaEntryPath(paths);
   await assertEntryExists(entryPath);
   const outDir = await resolveExportOutDir(paths, options.outDir);
@@ -304,6 +310,13 @@ export async function exportSpa(
   });
   await prepareDesktopExport(paths.projectDir, paths.config);
   return { outDir, pages: 1, skipped: [] };
+}
+
+/** `paths` with the config's `basePath` dropped (a native target's export, served at the root). */
+function withoutBasePath(paths: ProjectPaths): ProjectPaths {
+  if (!spaBasePath(paths.config)) return paths;
+  console.log("  SPA mode: basePath is not applied to a native target's export");
+  return { ...paths, config: { ...paths.config!, basePath: undefined } };
 }
 
 /** The export's manifests, written last: `spa.viteManifest`'s, then the OTA manifest. */

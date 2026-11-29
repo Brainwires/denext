@@ -293,7 +293,7 @@ const u = new URL("./asset.bin", import.meta.url); // emitted + rewritten`}
 
       <h2>Vite build parity</h2>
       <p>
-        Five things a Vite build does that a migrated app may rely on. All apply to{" "}
+        Six things a Vite build does that a migrated app may rely on. All apply to{" "}
         <code>denext build</code> and <code>denext export</code>; <code>denext dev</code>{" "}
         does not code-split, emit, or write a manifest.
       </p>
@@ -332,6 +332,36 @@ spa: {
         <code>denext migrate</code> sets it to the Vite app's <code>build.assetsDir</code>{" "}
         (<code>"assets"</code> by default). Unset, nothing moves.
       </p>
+
+      <h3>
+        Serving under a sub-path — <code>basePath</code>
+      </h3>
+      <p>
+        Next's top-level <code>basePath</code> (Vite's{" "}
+        <code>base</code>) serves the app under a sub-path. Every client URL the shell and the
+        bundle name carries it (<code>/docs/_denext/client/index-HASH.js</code>, split chunks,
+        imported assets, <code>new URL(…, import.meta.url)</code> files), and{" "}
+        <code>import.meta.env.BASE_URL</code> is <code>"/docs/"</code>. <code>denext export</code>
+        {" "}
+        keeps its files at the root of <code>out/</code>{" "}
+        (host it at the sub-path, as a Next export); an export for a native target (
+        <code>--platform ios</code>, a desktop app) is served from its shell's root, so it leaves
+        the base out. <code>denext start</code> and <code>denext dev</code> serve the app, its{" "}
+        <code>public/</code>{" "}
+        files and the shell for every navigation under the base, and answer a path outside it with a
+        404; denext's own <code>/_denext/</code>{" "}
+        paths (the dev endpoints, Partytown) keep their names. denext's router reads the base from
+        the shell before any module runs: <code>&lt;Link href="/about"&gt;</code> goes to{" "}
+        <code>/docs/about</code>, and <code>usePathname()</code> reads <code>/about</code>.
+      </p>
+      <Code lang="ts">
+        {`// denext.config.ts
+export default {
+  mode: "spa",
+  basePath: "/docs",
+  spa: { entry: "./src/main.tsx" },
+};`}
+      </Code>
 
       <h3>
         Route code-splitting — <code>spa.tanstackRouter</code>
