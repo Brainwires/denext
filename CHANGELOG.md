@@ -8,6 +8,17 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **`defineApi` middleware can act on the response.** `withResponseHook(mw, onResponse)` from
+  `denext/server` gives a middleware an `onResponse(input, response)` hook (`ApiMiddlewareHooks`)
+  that runs after the handler and may return a replacement `Response` — to sign it or add headers —
+  or nothing to keep it. Hooks run innermost first (the outermost sees the final answer), get the
+  typed accumulated context, and also see the envelope of an `ApiError` thrown past them (`fail()`,
+  a returned `err()`, a validation failure, an inner middleware's refusal) and an inner
+  middleware's short-circuit `Response`; an unknown throw and a control signal skip them. The
+  OpenAPI output is unchanged.
+
 ### Fixed
 
 - **A local IPC server's `close()` resolves only once its Unix server lock is free**, so a server
