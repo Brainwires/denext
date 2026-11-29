@@ -17,6 +17,7 @@ import { validateDenextConfig } from "../src/server/config-validate.ts";
 import type { DenextConfig, SpaConfig } from "../src/server/config.ts";
 import { startSpaDevOnDir } from "./e2e/harness.ts";
 import { exportInChild } from "./helpers/bounded-build.ts";
+import { readSpaExportEntry } from "./helpers/spa-export.ts";
 
 const FIXTURE = fromFileUrl(new URL("./e2e/fixtures/spa-shell", import.meta.url));
 const abs = (rel: string) => new URL(`../${rel}`, import.meta.url).href;
@@ -148,9 +149,7 @@ Deno.test({
       assertEquals(capture, SHELL_CAPTURE_SCRIPT);
       assertStringIncludes(html, 'placeholder="Ask anything"');
       assertStringIncludes(html, 'data-denext-shell-key="composer"');
-      const client = await Deno.readTextFile(
-        join(dir, `out-${platform}`, "_denext/client/index.js"),
-      );
+      const client = await readSpaExportEntry(join(dir, `out-${platform}`));
       assertStringIncludes(client, "data-denext-shell", "the entry installs the adopt runtime");
       shells[platform] = /data-marker="([\w-]+)"/.exec(html)?.[1] ?? "";
     }

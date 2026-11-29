@@ -7,7 +7,7 @@
 // `denext start`, the dev server, the OTA manifest and the chunk-error rewrite all follow the
 // directory; without the option nothing moves.
 
-import { assert, assertEquals, assertFalse, assertStringIncludes } from "@std/assert";
+import { assert, assertEquals, assertFalse, assertMatch, assertStringIncludes } from "@std/assert";
 import { join } from "@std/path";
 import { Schema } from "effect";
 import { startSpaProdServer } from "../src/build/spa.ts";
@@ -15,6 +15,7 @@ import { collectViteManifest } from "../src/build/spa/vite-manifest.ts";
 import { spaClientPrefix } from "../src/build/spa/shared.ts";
 import { startSpaDevOnDir } from "./e2e/harness.ts";
 import { exportInChild } from "./helpers/bounded-build.ts";
+import { spaExportFiles } from "./helpers/spa-export.ts";
 
 const abs = (rel: string) => new URL(`../${rel}`, import.meta.url).href;
 
@@ -134,8 +135,10 @@ for (const compat of [false, true]) {
       // Nothing is left under the default directory.
       assertFalse(await Deno.stat(join(out, "_denext", "client")).then(() => true, () => false));
       const html = await Deno.readTextFile(join(out, "index.html"));
-      assertStringIncludes(html, `src="/assets/index.js"`);
-      assertStringIncludes(html, `href="/assets/index.css"`);
+      // The entry and stylesheet are named by content, as a Vite build names them.
+      const names = await spaExportFiles(out);
+      assertMatch(names.entry, /^assets\/index-[A-Z2-7]{8}\.js$/);
+      assertMatch(names.style ?? "", /^assets\/index-[A-Z2-7]{8}\.css$/);
       assertFalse(html.includes("/_denext/client/"), html);
 
       const files = await filesUnder(out, "assets");
@@ -159,14 +162,15 @@ for (const compat of [false, true]) {
         assert((await Deno.stat(join(out, f))).isFile, `${f} exists`);
       }
       assertEquals([...manifest].sort(), hashed);
-      // The stable entry and stylesheet revalidate; a hash-shaped public file is not listed.
-      assertFalse(t3Immutable("assets/index.js", manifest));
-      assertFalse(t3Immutable("assets/index.css", manifest));
+      // The content-named entry and stylesheet are immutable too; a hash-shaped public file is
+      // not listed.
+      assert(t3Immutable(names.entry, manifest), names.entry);
+      assert(t3Immutable(names.style!, manifest), names.style!);
       assert(files.includes("assets/custom-ABCD2345.txt"), "public/assets merges into assets/");
       assertFalse(manifest.has("assets/custom-ABCD2345.txt"), "a public file is never listed");
 
       // The split import() goes through the chunk-error handler and names a shipped chunk.
-      const entry = await Deno.readTextFile(join(out, "assets", "index.js"));
+      const entry = await Deno.readTextFile(join(out, ...names.entry.split("/")));
       const wrapped = entry.match(
         /import\("(?:\.\/|\/assets\/)([\w.-]+\.js)"\)\.catch\(e=>\(globalThis\.__denextChunkError\|\|/,
       );
@@ -193,11 +197,9 @@ Deno.test({
   try {
     await exportInChild(dir);
     const out = join(dir, "out");
-    assert((await Deno.stat(join(out, "_denext", "client", "index.js"))).isFile);
-    assertStringIncludes(
-      await Deno.readTextFile(join(out, "index.html")),
-      `src="/_denext/client/index.js"`,
-    );
+    const { entry } = await spaExportFiles(out);
+    assertMatch(entry, /^_denext\/client\/index-[A-Z2-7]{8}\.js$/);
+    assert((await Deno.stat(join(out, ...entry.split("/")))).isFile);
     // `public/assets/` is plain public content here.
     assert((await Deno.stat(join(out, "assets", "custom-ABCD2345.txt"))).isFile);
   } finally {
@@ -343,10 +345,15 @@ Deno.test({
   const PUBLIC = "// public/assets/index.js";
   const dir = await spaFixture(false, `, assetsDir: "assets"`);
   try {
-    await Deno.writeTextFile(join(dir, "public", "assets", "index.js"), PUBLIC);
+    // The export names its entry by content: learn the name, then shadow it in public/.
     await exportInChild(dir);
-    const exported = await Deno.readTextFile(join(dir, "out", "assets", "index.js"));
+    const { entry } = await spaExportFiles(join(dir, "out"));
+    await Deno.writeTextFile(join(dir, "public", ...entry.split("/")), PUBLIC);
+    await exportInChild(dir);
+    const exported = await Deno.readTextFile(join(dir, "out", ...entry.split("/")));
     assert(exported !== PUBLIC, "export: the build's entry stays");
+    // Dev serves its entry as `index.js`: a public file there loses to it too.
+    await Deno.writeTextFile(join(dir, "public", "assets", "index.js"), PUBLIC);
     assert(
       (await Deno.stat(join(dir, "out", "assets", "custom-ABCD2345.txt"))).isFile,
       "export: other public files still merge in",

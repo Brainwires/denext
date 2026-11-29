@@ -321,9 +321,14 @@ spa: {
 }`}
       </Code>
       <p>
-        The entry keeps its stable name (<code>assets/index.js</code>, revalidated rather than
-        cached). Files in <code>public/assets/</code> share the directory, behind the build's own.
+        <code>denext export</code> names the entry and stylesheet by content too (
+        <code>assets/index-BXY4Q2C7.js</code>, <code>assets/index-K3M9P2QA.css</code>
+        ), and the shell links those names, so a static host can serve every client file as{" "}
+        <code>immutable</code>; a redeploy ships a new shell naming new files.{" "}
+        <code>denext build</code> (served by <code>denext start</code>, which revalidates them) and
         {" "}
+        <code>denext dev</code> keep <code>index.js</code> / <code>index.css</code>. Files in{" "}
+        <code>public/assets/</code> share the directory, behind the build's own.{" "}
         <code>denext migrate</code> sets it to the Vite app's <code>build.assetsDir</code>{" "}
         (<code>"assets"</code> by default). Unset, nothing moves.
       </p>
@@ -445,8 +450,9 @@ export default {
 }`}
       </Code>
       <p>
-        The entry (<code>index.js</code>) and stylesheet (<code>index.css</code>) keep their names
-        across builds, so they are not listed; nor is any file from <code>public/</code>.
+        The export's content-named entry and stylesheet are listed with the chunks; no file from
+        {" "}
+        <code>public/</code> is.
       </p>
 
       <h2>Styling</h2>

@@ -48,6 +48,7 @@ import {
 } from "../../plugin/mod.ts";
 import { collectViteManifest, type ViteManifest, writeViteManifest } from "./vite-manifest.ts";
 import { PARTYTOWN_BUILD_DIR } from "../partytown.ts";
+import { contentHash8 } from "../../plugin/asset-name.ts";
 import { prepareSpaPartytown } from "./script-workers.ts";
 
 /**
@@ -81,12 +82,18 @@ async function bundleAndShell(
   clientDir: string,
   shellDir: string,
   platform: Platform = "web",
+  hashNames = false,
 ): Promise<readonly string[] | undefined> {
   const [{ hasStyles, modules }, shell] = await Promise.all([
     bundleSpaInto(paths, entryPath, clientDir, prodMinify(), false, platform),
     // `spa.shell`: the prerendered static shell for this target, in place of `spa.loading`.
     renderSpaShell(paths, platform, prodMinify()),
   ]);
+  // The export names the entry and stylesheet by content (`index-HASH.js`), as a Vite build does,
+  // so a static host may cache them `immutable` like the chunks.
+  const names = hashNames
+    ? await hashEntryNames(clientDir, hasStyles)
+    : { entry: ENTRY_FILE, style: hasStyles ? STYLE_FILE : undefined };
   // Precompress the client chunks (gzip `.gz` siblings) exactly like the App Router build's
   // finalize step, so the prod server serves them with zero per-request CPU — and so
   // `denext analyze` can report over-the-wire (gzip) sizes for a SPA bundle. `spa.precompress:
@@ -98,15 +105,15 @@ async function bundleAndShell(
   // Preload the entry's static chunk graph so the browser fetches the runtime in parallel
   // with the entry (Vite parity) rather than discovering it after downloading + parsing.
   const prefix = spaClientPrefix(paths.config!.spa);
-  const preload = (await collectSpaPreloads(clientDir, ENTRY_FILE, prefix))
+  const preload = (await collectSpaPreloads(clientDir, names.entry, prefix))
     .map((name) => `${prefix}${name}`);
   // React Native mode's embedded fonts: the files ship with the client, the shell declares them.
   const fonts = await resolveReactNativeFonts(paths.config, paths.projectDir);
   await copyReactNativeFonts(fonts, clientDir);
   const html = await spaShellHtml({
     spa: paths.config!.spa!,
-    scriptSrc: `${prefix}${ENTRY_FILE}`,
-    styleHref: hasStyles ? `${prefix}${STYLE_FILE}` : undefined,
+    scriptSrc: `${prefix}${names.entry}`,
+    styleHref: names.style === undefined ? undefined : `${prefix}${names.style}`,
     preload,
     reactNativeRootStyle: reactNativeRootStyle(paths.config),
     reactNativeStyleSheet: reactNativeOptions(paths.config) !== null,
@@ -115,6 +122,53 @@ async function bundleAndShell(
   });
   await Deno.writeTextFile(join(shellDir, SHELL_FILE), html);
   return modules;
+}
+
+/** The client file names the shell links: the entry, and the stylesheet when there is one. */
+interface EntryNames {
+  readonly entry: string;
+  readonly style?: string;
+}
+
+/**
+ * Rename the entry (`index.js`) and stylesheet (`index.css`) in `clientDir` to content-hashed
+ * names, `index-<HASH8>.js` / `.css` (the hash in esbuild's `[hash]` shape, which
+ * `isContentHashed` and a server written for a Vite build read as immutable), with the entry's
+ * hidden source map following it. Nothing imports the entry by name (chunks never import it), so
+ * only the shell needs the new names.
+ *
+ * @param clientDir The bundle's client directory.
+ * @param hasStyles Whether the bundle wrote a stylesheet.
+ * @returns The new names.
+ */
+export async function hashEntryNames(clientDir: string, hasStyles: boolean): Promise<EntryNames> {
+  const entry = await renameByContent(clientDir, ENTRY_FILE);
+  const map = join(clientDir, `${ENTRY_FILE}.map`);
+  const mapText = await Deno.readTextFile(map).catch(() => null);
+  if (mapText !== null) {
+    await Deno.writeTextFile(join(clientDir, `${entry}.map`), mapNamingFile(mapText, entry));
+    await Deno.remove(map);
+  }
+  return hasStyles ? { entry, style: await renameByContent(clientDir, STYLE_FILE) } : { entry };
+}
+
+/** Rename `dir/name` to `<stem>-<HASH8><ext>` by its contents; returns the new name. */
+async function renameByContent(dir: string, name: string): Promise<string> {
+  const dot = name.lastIndexOf(".");
+  const hashed = `${name.slice(0, dot)}-${contentHash8(await Deno.readFile(join(dir, name)))}${
+    name.slice(dot)
+  }`;
+  await Deno.rename(join(dir, name), join(dir, hashed));
+  return hashed;
+}
+
+/** A source map's JSON with its `file` field naming `file`. */
+function mapNamingFile(map: string, file: string): string {
+  try {
+    return JSON.stringify({ ...JSON.parse(map), file });
+  } catch {
+    return map;
+  }
 }
 
 /**
@@ -213,10 +267,17 @@ export async function exportSpa(
     const clientOut = join(staging, ...clientRel.split("/").filter(Boolean));
     await ensureDir(clientOut);
     console.log(
-      `  SPA mode: bundling ${spa.entry} -> ${clientRel}${ENTRY_FILE}` +
+      `  SPA mode: bundling ${spa.entry} -> ${clientRel}index-<hash>.js` +
         (platform === "web" ? "" : ` (platform: ${platform})`),
     );
-    const clientModules = await bundleAndShell(paths, entryPath, clientOut, staging, platform);
+    const clientModules = await bundleAndShell(
+      paths,
+      entryPath,
+      clientOut,
+      staging,
+      platform,
+      true,
+    );
     // `spa.viteManifest` lists the build's own hashed files, taken before `public/` is copied in:
     // a `public/assets/x-ABCD1234.png` merges into the same directory and must never be listed.
     const viteManifest: ViteManifest | null = spa.viteManifest === true

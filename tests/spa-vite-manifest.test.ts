@@ -3,13 +3,14 @@
 // with the decoder a Vite-reading server uses — T3 Code's `apps/server/src/http.ts`
 // `decodeBuildManifest` (`Schema.Record(String, Struct({ file, css?, assets? }))` from a JSON
 // string), re-expressed in this repo's Effect version — and the set it yields must hold the
-// split chunks and leave out the unhashed entry, stylesheet, `.gz` siblings and the shell.
+// split chunks, the content-hashed entry and stylesheet, and leave out `.gz` siblings and the shell.
 
 import { assert, assertEquals } from "@std/assert";
 import { join } from "@std/path";
 import { Schema } from "effect";
 import { collectViteManifest } from "../src/build/spa/vite-manifest.ts";
 import { exportInChild } from "./helpers/bounded-build.ts";
+import { spaExportFiles } from "./helpers/spa-export.ts";
 
 const abs = (rel: string) => new URL(`../${rel}`, import.meta.url).href;
 
@@ -86,11 +87,13 @@ Deno.test({
     for (const chunk of chunks) assert(files.has(chunk), `${chunk} is listed`);
     // Every listed file exists, relative to the export root (where the server resolves it).
     for (const f of files) assert((await Deno.stat(join(out, f))).isFile, `${f} exists`);
-    // The names that do not change between builds are never listed.
-    for (const f of files) {
-      assert(!/\/index\.(js|css)$/.test(f) && !f.endsWith(".gz") && !f.endsWith(".html"), f);
-    }
-    assertEquals(files.size, chunks.length);
+    // The entry and stylesheet are named by content too, so they are listed like the chunks;
+    // `.gz` siblings and the shell never are.
+    const { entry, style } = await spaExportFiles(out);
+    assert(files.has(entry), `${entry} is listed`);
+    assert(style !== null && files.has(style), `${style} is listed`);
+    for (const f of files) assert(!f.endsWith(".gz") && !f.endsWith(".html"), f);
+    assertEquals(files.size, chunks.length + 1, "the chunks (the entry among them) + the sheet");
     // Vite's own shape: each entry keyed, `file` naming the output.
     const raw = JSON.parse(json);
     for (const [key, entry] of Object.entries(raw)) assertEquals(entry, { file: key });

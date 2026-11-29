@@ -8,6 +8,15 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Changed
+
+- **SPA export: the entry script and stylesheet are named by content.** `denext export` writes
+  them as `index-HASH.js` / `index-HASH.css` (the 8-character hash the split chunks carry, beside
+  them, under `spa.assetsDir` too) and the shell links those names, so a static host serves every
+  client file `immutable` and `spa.viteManifest` lists the two with the chunks; the entry's
+  hidden source map follows its name. `denext build` and `denext dev` keep `index.js` /
+  `index.css`.
+
 ### Fixed
 
 - **SPA CSS: `@import` is inlined and the stylesheet follows import order.** A sheet's local

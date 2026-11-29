@@ -6,9 +6,9 @@
 // serve as `immutable`: it collects every entry's `file`, `css` and `assets`. Vite keys its
 // manifest by source path; a denext export knows output files, not the source each came from,
 // so each entry here is keyed by its output path and names itself as `file`. Only files whose
-// name carries a content hash are listed: the entry (`index.js`) and stylesheet (`index.css`)
-// keep their names across builds, so listing them would let such a server cache a stale entry
-// for a year. With `spa.assetsDir: "assets"` the files are `assets/<name>-<HASH>.<ext>`, the
+// name carries a content hash are listed — the export names its entry and stylesheet by content
+// (`index-HASH.js`, `index-HASH.css`), so they are listed with the chunks, while a stable name
+// would let such a server cache a stale file for a year. With `spa.assetsDir: "assets"` the files are `assets/<name>-<HASH>.<ext>`, the
 // paths such a server expects (one real server admits `^assets/.+-[\w-]{8}\.[^/]+$`).
 
 import { walk } from "@std/fs";
