@@ -7088,6 +7088,7 @@
     "TestClient:interface",
     "TestClientOptions:interface",
     "TestCookieStore:interface",
+    "TestDocument:interface",
     "TestElement:interface",
     "TestForm:interface",
     "TestHandler:typeAlias",

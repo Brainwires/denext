@@ -137,6 +137,37 @@ assertEquals(screen.getByRole("button").textContent, "Count: 1");`}
         <code>userEvent.selectOptions(select, "b")</code> selects that option.
       </p>
       <p>
+        A click on a submit button submits its form: a <code>&lt;button&gt;</code> with no{" "}
+        <code>type</code> or <code>type="submit"</code>, or an{" "}
+        <code>&lt;input type="submit"&gt;</code>, fires <code>submit</code> at its form (the one its
+        {" "}
+        <code>form</code> attribute names, else the nearest) with the button as{" "}
+        <code>submitter</code>, unless the click was prevented or the button is disabled. So{" "}
+        <code>await userEvent.click(screen.getByRole("button", {'{ name: "Save" }'}))</code>{" "}
+        runs the form's <code>onSubmit</code> or action as a real click does.
+      </p>
+      <p>
+        Elements also have <code>className</code>, <code>querySelector</code> and{" "}
+        <code>querySelectorAll</code> (type, <code>#id</code>, <code>.class</code>{" "}
+        and attribute selectors, the four combinators, selector lists, <code>:not()</code>,{" "}
+        <code>:first-child</code>, <code>:last-child</code>, <code>:only-child</code>,{" "}
+        <code>:empty</code>, <code>:checked</code>, <code>:disabled</code> and{" "}
+        <code>:enabled</code>; anything else throws a <code>SyntaxError</code>, and{" "}
+        <code>querySelectorAll</code> returns an array), and <code>focus()</code> /{" "}
+        <code>blur()</code>. Focusing a form control, a link or an element with{" "}
+        <code>tabindex</code> blurs the previous one (<code>blur</code>,{" "}
+        <code>focusout</code>), fires <code>focus</code> and <code>focusin</code>, and makes it{" "}
+        <code>el.ownerDocument.activeElement</code> (<code>null</code>{" "}
+        when nothing has focus, where a browser answers <code>&lt;body&gt;</code>);{" "}
+        <code>userEvent.click</code> focuses a focusable element the same way.
+      </p>
+      <Code lang="ts">
+        {`const screen = await render(h(SignIn, null));
+await userEvent.click(screen.getByLabelText("Email"));
+assertEquals(screen.container.ownerDocument?.activeElement, screen.getByLabelText("Email"));
+assertEquals(screen.container.querySelector("form > button.primary")?.className, "primary");`}
+      </Code>
+      <p>
         For state that settles <em>after</em> an async effect, use the async <code>findBy*</code>
         {" "}
         queries (or <code>waitFor</code>){" "}

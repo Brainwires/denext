@@ -58,6 +58,7 @@ export type {
   Queries,
   RenderResult,
   RoleOptions,
+  TestDocument,
   TestElement,
   TextMatch,
   UserEvent,

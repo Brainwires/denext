@@ -25,6 +25,16 @@ and this project adheres to
   default. The deploy manifest records the binary's grants as `permissions.read` / `permissions.env`
   (its `deno run` start command keeps the unscoped pair), the config schema and `denext ui` form
   take both, and a compiled binary's permission hint names them.
+- **`denext/testing`'s DOM: `className`, `querySelector` / `querySelectorAll`, `focus()` and
+  submit buttons.** Elements read and write `className`, answer `querySelector` /
+  `querySelectorAll` over a CSS subset (type, `#id`, `.class`, attribute selectors, the four
+  combinators, selector lists, `:not()`, `:first-child`, `:last-child`, `:only-child`, `:empty`,
+  `:checked`, `:disabled`, `:enabled`; anything else is a `SyntaxError`), and `focus()` / `blur()`
+  move `ownerDocument.activeElement` with `blur` / `focusout` / `focus` / `focusin` (focusable
+  elements only; `userEvent.click` focuses the same way). A click on a submit button that nothing
+  prevented fires `submit` at its form, the `form` attribute's included, with the button as
+  `submitter`. `fireEventOn` returns the dispatched event. The new `TestDocument` type describes
+  `ownerDocument`.
 
 ### Fixed
 
