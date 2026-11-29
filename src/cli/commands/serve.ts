@@ -210,9 +210,40 @@ function exportPlatform(flag: unknown): Platform {
   }
 }
 
+/**
+ * The export's output directory: `--out` / `-o` (relative to the project, or absolute), else
+ * `out`. Where it may go (inside the project, not `app/` or `public/`, …) is checked by the
+ * export itself (`resolveExportOutDir`).
+ *
+ * @param flag The `--out` value.
+ * @returns The directory to export to.
+ * @throws {Error} When the value is empty.
+ */
+export function exportOutDir(flag: unknown): string {
+  if (flag === undefined) return "out";
+  if (typeof flag !== "string" || flag.trim() === "") {
+    throw new Error("--out takes a directory (e.g. --out out-web)");
+  }
+  return flag;
+}
+
+/** {@linkcode exportOutDir}, exiting with its usage error. */
+function exportOutDirOrExit(flag: unknown): string {
+  try {
+    return exportOutDir(flag);
+  } catch (err) {
+    console.error(`denext export: ${(err as Error).message}.`);
+    Deno.exit(1);
+  }
+}
+
 export const exportCommand: CommandSpec = {
   ...commandMeta("export"),
-  locks: (ctx) => ({ projectDir: projectDir(ctx), buildDir: "exclusive", outputDirs: ["out"] }),
+  locks: (ctx) => ({
+    projectDir: projectDir(ctx),
+    buildDir: "exclusive",
+    outputDirs: [exportOutDirOrExit(ctx.flags.out)],
+  }),
   run: async (ctx) => {
     const sourcemaps = ctx.flags.sourcemaps;
     if (sourcemaps !== undefined && sourcemaps !== "hidden") {
@@ -224,11 +255,12 @@ export const exportCommand: CommandSpec = {
     if (sourcemaps === "hidden") Deno.env.set(SOURCEMAPS_ENV, "hidden");
     markBuildPhase();
     const platform = exportPlatform(ctx.flags.platform);
+    const outDir = exportOutDirOrExit(ctx.flags.out);
     const { dir } = await appProject(ctx);
     console.log(
       `\n  denext export (static)${platform === "web" ? "" : ` [${platform}]`}  ▸  ${dir}\n`,
     );
-    const result = await runBuildStep(() => staticExport(dir, { platform }), "export");
+    const result = await runBuildStep(() => staticExport(dir, { platform, outDir }), "export");
     console.log(
       `\n  Exported ${result.pages} page(s) to ${result.outDir}` +
         (result.skipped.length

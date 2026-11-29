@@ -16,6 +16,12 @@ and this project adheres to
   every request as the server loop records the real peer, so `clientIp()`, `clientIpForLimits()`,
   `rateLimit()` and auth's per-address budgets read it; a request's own `remoteAddr` overrides it
   (followed redirects included), and anything but an IP address is a `TypeError`.
+- **`denext export --out <dir>` (`-o`) exports somewhere else than `out/`**, so a second variant
+  (another `--platform`, another config) can sit beside the first. The directory is relative to the
+  project, or an absolute path inside it, and is checked as the export's `out/` always was: the
+  project root, a folder outside the project and one overlapping `app/`, `public/`, `.denext/`,
+  `node_modules/` or `.git/` are refused before anything is written. Only that directory's output
+  lock is taken.
 
 ### Fixed
 

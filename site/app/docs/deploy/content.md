@@ -136,6 +136,14 @@ where the host supports one.
 A soft navigation on an exported site fetches a route's client entry once: a later visit to a
 route this page already loaded re-runs the module it has, with no request.
 
+`--out <dir>` (`-o`) exports somewhere else than `out/`, for a second variant beside the first
+(`denext export --platform ios --out out-ios`). The directory is relative to the project (an
+absolute path must lie inside it), and the export replaces it wholesale, so it must be a dedicated
+one: the project root, a folder outside the project, and one that is, holds or sits inside `app/`,
+`public/`, `.denext/`, `node_modules/` or `.git/` are refused. Two exports to different
+directories hold different output locks; they still share the `.denext/` build lock, so they run
+one after the other.
+
 ### Docker
 
 `denext generate docker` writes this `Dockerfile` for a `denext create` project (with a

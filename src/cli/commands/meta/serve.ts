@@ -103,6 +103,13 @@ export const exportMeta: CommandMeta = {
   loadsModules: true,
   positionals: [{ name: "dir", help: "Project directory (default: .)" }],
   flags: [{
+    name: "out",
+    alias: "o",
+    type: "string",
+    valueName: "<dir>",
+    help: "Where the export goes, relative to the project (default: out); a dedicated directory " +
+      "inside the project, replaced wholesale",
+  }, {
     name: "sourcemaps",
     type: "string",
     valueName: "hidden",
