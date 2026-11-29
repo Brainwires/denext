@@ -17,7 +17,9 @@ import { Suspense } from "../src/runtime/suspense.ts";
 import { useState } from "../src/runtime/hooks.ts";
 import { render, waitFor } from "../src/testing/mod.ts";
 import { iterableChildren } from "../src/jsx/iterable-children.ts";
-import { loadChildUnwrap } from "../src/client/vnode-utils.ts";
+import { loadChildUnwrap, normalizeChildrenScoped } from "../src/client/vnode-utils.ts";
+import { createFiberFromVNode } from "../src/client/fiber/fiber-utils.ts";
+import { installErrorTexts } from "../src/client/fiber/error-texts.ts";
 import type { VNode, VNodeChildren } from "../src/jsx/types.ts";
 
 const li = (text: string, key?: string): VNode => h("li", key ? { key } : null, text);
@@ -247,4 +249,19 @@ Deno.test("client: a promise child suspends to the nearest Suspense, then render
   const ready = Object.assign(Promise.resolve("ready"), { status: "fulfilled", value: "ready" });
   const now = await render(h("p", null, ready));
   assertEquals(now.html(), "<p>ready</p>");
+});
+
+Deno.test("client: a plain object is still refused as a child once the child runtime is loaded", async () => {
+  installErrorTexts();
+  await loadChildUnwrap();
+  // Neither iterable nor a promise: never the child runtime, always the element-brand refusal.
+  for (const value of [{ a: 1 }, { type: undefined, props: {} }]) {
+    let threw: unknown = null;
+    try {
+      createFiberFromVNode(normalizeChildrenScoped(value as never)[0]);
+    } catch (err) {
+      threw = err;
+    }
+    assert(threw instanceof Error && threw.message.includes("not valid as a child"), String(threw));
+  }
 });

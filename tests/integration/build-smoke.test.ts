@@ -258,10 +258,11 @@ async function assertSharedRuntimeChunk(clientDir: string): Promise<void> {
  * takes a vnode the real Preact made (Preact's own mark, an own `constructor: undefined`), which a
  * library importing `npm:preact` by its full specifier hands the reconciler (Deno SaaSKit's icons).
  * React 19's iterable and promise children (2026-11-28) added the reconciler's seam and its
- * load-on-first-use (+306 B; the runtime itself is the on-demand `child-unwrap-*` chunk, which
+ * load-on-first-use (+391 B; the runtime itself is the on-demand `child-unwrap-*` chunk, which
  * imports no module), paid for by folding `normalizeChildren` into the scoped walk and optional
- * chaining in the effect checks, with no budget change (measured 64,916 → 64,827 B on the
- * toolchain).
+ * chaining in the effect checks, with no budget change (measured 64,916 → 64,912 B on the
+ * toolchain; only a real promise or iterable takes the seam, any other object goes straight to the
+ * element-brand refusal).
  */
 async function assertBundleBudgets(clientDir: string): Promise<void> {
   let sharedTotal = 0;

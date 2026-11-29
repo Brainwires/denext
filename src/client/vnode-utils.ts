@@ -55,9 +55,9 @@ export function loadChildUnwrap(): Promise<void> {
 
 /**
  * A child as the renderers take it, React 19's way: an object that is neither an element nor an
- * array — a promise (unwrapped as `use(promise)` unwraps it, suspending while pending) or a
+ * array but is a promise (unwrapped as `use(promise)` unwraps it, suspending while pending) or a
  * non-array iterable (a `Set`, a generator, `Map.values()`: its items, as a top-level array's or a
- * nested one's) — goes through the on-demand child runtime, whose first load suspends the render.
+ * nested one's) goes through the on-demand child runtime, whose first load suspends the render.
  * Text, holes, arrays and elements are returned as they are, after one property read for an
  * element.
  */
@@ -65,6 +65,10 @@ function plainChild(c: unknown): unknown {
   if (c === null || typeof c !== "object" || Array.isArray(c) || (c as VNode).type !== undefined) {
     return c;
   }
+  // Only a real promise or iterable takes the child runtime: any other object (data, a forged
+  // element) goes straight on to the element-brand refusal, whether or not the chunk has loaded.
+  const v = c as { then?: unknown; [Symbol.iterator]?: unknown };
+  if (typeof v.then !== "function" && typeof v[Symbol.iterator] !== "function") return c;
   if (!unwrap) throw loadChildUnwrap();
   return unwrap(c);
 }
