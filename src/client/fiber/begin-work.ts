@@ -11,7 +11,6 @@ import { getActivitySupport } from "./activity-support.ts";
 
 import type { VNode, VNodeChildren } from "../../jsx/types.ts";
 import { enterScope, rootScope } from "../../jsx/tree-id.ts";
-import { iterableChildren } from "../../jsx/iterable-children.ts";
 import { SUSPENSE_LIST_PROP, type SuspenseListMarker } from "../../runtime/suspense.ts";
 import { PROVIDER } from "../../runtime/context.ts";
 import {
@@ -22,7 +21,7 @@ import {
 import { STRICT_MODE_PROP } from "../../runtime/strict-mode.ts";
 import { PROFILER_PROP, type ProfilerMarker } from "../../runtime/profiler.ts";
 import { toError } from "../../runtime/error-boundary.ts";
-import { normalizeChildren } from "../vnode-utils.ts";
+import { normalizeChildrenScoped } from "../vnode-utils.ts";
 import { ContextScope, propsAndContextEqual, providerContexts } from "../context-map.ts";
 import { isClassComponent } from "../../compat/class-detect.ts";
 import { LIBRARY_ELEMENT } from "../../runtime/library-elements.ts";
@@ -159,21 +158,13 @@ function beginComponent(wip: Fiber, hasOwnUpdate: boolean): Fiber | null {
   // Fragment, so restricting to plain fragments costs no React parity.
   // A rendered array is one nested child list (its keys scoped as such): wrap it. Anything
   // else reconciles as the single child it is, with no wrapper array.
-  reconcileChildren(wip, childrenOfRendered(rendered), wip.host, childBoundary, wip.inherited);
+  const childrenToReconcile: VNodeChildren = isPlainUnkeyedFragment(rendered)
+    ? ((rendered as VNode).props?.children ?? null) as VNodeChildren
+    : Array.isArray(rendered)
+    ? [rendered]
+    : rendered;
+  reconcileChildren(wip, childrenToReconcile, wip.host, childBoundary, wip.inherited);
   return wip.child;
-}
-
-/**
- * What a component's result reconciles as: an unkeyed plain fragment's own children (see above),
- * a rendered array — or iterable (a `Set`, a generator), read once — wrapped as one nested child
- * list (its keys scoped as such), anything else as the single child it is.
- */
-function childrenOfRendered(rendered: unknown): VNodeChildren {
-  if (isPlainUnkeyedFragment(rendered)) {
-    return ((rendered as VNode).props?.children ?? null) as VNodeChildren;
-  }
-  const items = Array.isArray(rendered) ? rendered : iterableChildren(rendered);
-  return (items ? [items] : rendered) as VNodeChildren;
 }
 
 interface FragmentMarkers {
@@ -287,9 +278,10 @@ export function revealOffscreenChildren(wip: Fiber): void {
 // state kept), the fallback mounts fresh — then hide the primary portion so it isn't
 // re-rendered. Split out of {@linkcode beginSuspense}.
 function beginSuspenseOffscreen(wip: Fiber): Fiber | null {
-  const primary = normalizeChildren(wip.vnode.props.children as VNodeChildren);
+  // The scoped walk's result is read-only (it may be the props' own array); concat copies.
+  const primary = normalizeChildrenScoped(wip.vnode.props.children as VNodeChildren);
   const combined = primary.concat(
-    normalizeChildren(wip.vnode.props.fallback as VNodeChildren),
+    normalizeChildrenScoped(wip.vnode.props.fallback as VNodeChildren),
   );
   reconcileChildren(wip, combined, wip.host, wip.boundary, wip.inherited);
   const primaryCount = fiberExt(wip).primaryCount = primary.length;

@@ -131,21 +131,6 @@ export function use<T>(usable: Promise<T> | Context<T>): T {
   // hooks-in-component rule (which the `useContext` call here trips) does not apply.
   // deno-lint-ignore denext/hooks-in-component
   if (isContextUsable(usable)) return useContext(usable) as T;
-  return unwrapThenable(usable as Promise<T>);
-}
-
-/**
- * The value of a thenable read during render — `use(promise)`'s half that needs no dispatcher:
- * the value once it is fulfilled, its error thrown once it is rejected, and the thenable itself
- * thrown (a suspension) while it is pending, tracked on the thenable so the retry finds it
- * settled. The client reconciler unwraps a promise CHILD with it (React 19), so `{promise}` in
- * JSX suspends to the nearest `<Suspense>` as `use(promise)` does.
- *
- * @param usable The thenable (the same instance across renders: cache it).
- * @returns Its value, once fulfilled.
- * @throws The thenable while pending, its reason once rejected.
- */
-export function unwrapThenable<T>(usable: PromiseLike<T>): T {
   const tracked = usable as unknown as TrackedThenable<T>;
   // React's own tagging (`status`/`value`/`reason`, set by a Flight client or `React.use`
   // in a library) is honored too, so a thenable resolved elsewhere does not re-suspend.
