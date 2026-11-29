@@ -269,9 +269,19 @@ Deno.test("SPA dev (bundled loop): the generation serves the emitted file at the
   const server = await startSpaDevOnDir(dir, { DENEXT_DEV_TYPECHECK: "0" }, { unbundled: false });
   try {
     await (await fetch(server.origin + "/", { headers: { accept: "text/html" } })).body?.cancel();
-    const entry = await (await fetch(server.origin + "/_denext/client/index.js")).text();
-    const url = /"(\/_denext\/client\/assets\/codec-[A-Z2-7]{8}\.wasm)"/.exec(entry)?.[1];
-    assert(url, entry.slice(0, 2000));
+    // The app module may land in a split chunk, so follow the entry's chunk imports.
+    const seen = new Set<string>();
+    const queue = ["/_denext/client/index.js"];
+    let url: string | undefined;
+    while (queue.length > 0 && !url && seen.size < 50) {
+      const path = queue.shift()!;
+      if (seen.has(path)) continue;
+      seen.add(path);
+      const code = await (await fetch(server.origin + path)).text();
+      url = /"(\/_denext\/client\/assets\/codec-[A-Z2-7]{8}\.wasm)"/.exec(code)?.[1];
+      for (const m of code.matchAll(/["'](\/_denext\/client\/[^"']+\.js)["']/g)) queue.push(m[1]);
+    }
+    assert(url, [...seen].join(", "));
     const res = await fetch(server.origin + url);
     assertEquals(res.status, 200);
     assertEquals(await res.text(), "\0asm-codec");
