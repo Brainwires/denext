@@ -218,6 +218,15 @@ client render identical to the server's — see the hydration entry on
 `VNodeChildren` takes any React `ReactNode`, so a value a library types as
 `ReactNode` (a prop, a `PropsWithChildren` child) passes straight through as
 `children`, to `<Fragment>` and `<Suspense>` too, without a wrapping fragment.
+Every renderer renders what that type accepts, as React 19 does: a non-array
+iterable (a `Set`, a generator, `Map.values()`) renders its items, keyed as an
+array's, and a promise child renders what it resolves to. The server awaits it
+(a sync `renderToString` shows the enclosing `<Suspense>` fallback instead), and
+the browser unwraps it as `use(promise)` does, suspending to the nearest
+`<Suspense>` while it is pending; pass the same promise across renders (cache
+it), as with `use`. A generator is read once: a second walk over the same child
+(an island's HTML and Flight, a memoized element re-rendered) sees the same
+items, while a `Set` or `Map` is read again each render, so a change shows.
 
 ## Context providers in the root layout
 

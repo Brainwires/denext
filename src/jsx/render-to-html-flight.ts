@@ -13,6 +13,7 @@ import { FRAGMENT, type VNode, type VNodeChild, type VNodeChildren } from "./typ
 import { isComponentType } from "../runtime/react-brands.ts";
 import { type Dispatcher, setDispatcher } from "../runtime/hooks.ts";
 import { isThenable, SUSPENSE } from "../runtime/suspense.ts";
+import { iterableChildren } from "./iterable-children.ts";
 import { serializeScalar } from "./flight-scalar.ts";
 import { ACTIVITY } from "../runtime/react-extras.ts";
 import { ERROR_BOUNDARY } from "../runtime/error-boundary.ts";
@@ -211,6 +212,12 @@ function renderChildDual(child: VNodeChild, ctx: Ctx): Dual | Promise<Dual> {
     return { html: escapeHtml(String(child)), flight: child };
   }
   if (Array.isArray(child)) return renderChildrenDual(child, ctx);
+  // An iterable's items (read once) are a nested list, as an array's are; a promise is awaited.
+  const items = iterableChildren(child);
+  if (items) return renderChildrenDual(items as VNodeChild[], ctx);
+  if (isThenable(child)) {
+    return (child as Promise<VNodeChild>).then((resolved) => renderChildDual(resolved, ctx));
+  }
   return renderVNodeDual(child as VNode, ctx);
 }
 

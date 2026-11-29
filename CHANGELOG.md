@@ -46,6 +46,16 @@ and this project adheres to
   `<Fragment>{node}</Fragment>` with `node: ReactNode` type-checks as it already did on an
   intrinsic element, with no wrapping fragment. A plain object, a function and a symbol are still
   type errors.
+- **Iterable and promise children render in every renderer, as in React 19.** The children types
+  admit any `ReactNode`, but only arrays rendered: a `Set`, a generator or `Map.values()` child
+  type-checked and rendered nothing. The string, streaming, Flight and dual HTML + Flight renderers
+  and the client reconciler now render a non-array iterable's items, keyed as an array's (a
+  top-level one as the element's direct child list, a nested one as its own key scope), and a
+  promise child as what it resolves to: awaited on the server (a synchronous `renderToString`
+  shows the enclosing `<Suspense>` fallback, as for any suspension), unwrapped on the client as
+  `use(promise)` is, suspending to the nearest `<Suspense>`. A single-use iterator (a generator)
+  is read once and its items reused by a later walk over the same child, so an island's HTML and
+  Flight agree and a memoized element keeps its items; a `Set` or `Map` is read again each render.
 - **`denext test --allow-read=…` runs instead of failing on its implicit `-A`.** Deno refuses
   `-A` beside an explicit grant ("allow-all conflicts with allow-read"), so a narrower run was
   impossible. Explicit permission flags (`--allow-*`, `-R` / `-W` / `-N` / `-E` / `-S` / `-I`, `-P`

@@ -12,7 +12,8 @@ import { FRAGMENT, type VNode, type VNodeChild, type VNodeChildren } from "./typ
 import { type Dispatcher, setDispatcher } from "../runtime/hooks.ts";
 import { createSSRDispatcher, type ProviderScope } from "./render-to-string.ts";
 import { isComponentType } from "../runtime/react-brands.ts";
-import { SUSPENSE } from "../runtime/suspense.ts";
+import { isThenable, SUSPENSE } from "../runtime/suspense.ts";
+import { iterableChildren } from "./iterable-children.ts";
 import { ACTIVITY } from "../runtime/react-extras.ts";
 import { ERROR_BOUNDARY } from "../runtime/error-boundary.ts";
 import { clientRefOf } from "../runtime/client-reference.ts";
@@ -234,6 +235,19 @@ function flightChild(child: VNodeChild, ctx: FlightCtx): FlightNode | Promise<Fl
   if (typeof child === "number") return child;
   if (typeof child === "bigint") return String(child); // JSON has no bigint; text either way
   if (Array.isArray(child)) return flightChildren(child, ctx);
+  return flightObject(child, ctx);
+}
+
+/**
+ * An object child: an element, an iterable whose items (read once) are a nested list as an
+ * array's are, or a promise, awaited.
+ */
+function flightObject(child: object, ctx: FlightCtx): FlightNode | Promise<FlightNode> {
+  const items = iterableChildren(child);
+  if (items) return flightChildren(items as VNodeChild[], ctx);
+  if (isThenable(child)) {
+    return (child as Promise<VNodeChild>).then((resolved) => flightChild(resolved, ctx));
+  }
   return flightVNode(child as VNode, ctx);
 }
 

@@ -5,6 +5,8 @@
 import type { VNode, VNodeChild, VNodeChildren } from "../jsx/types.ts";
 import { isBrandedElement } from "../runtime/react-brands.ts";
 import { ERR_INVALID_CHILD, reconcilerError } from "./fiber/errors.ts";
+import { iterableChildren } from "../jsx/iterable-children.ts";
+import { isThenable, unwrapThenable } from "../runtime/suspense.ts";
 
 /** The synthetic `type` used for text nodes in the client tree. */
 export const TEXT_TYPE = "#text";
@@ -34,12 +36,27 @@ export function invalidChild(): Error {
   return reconcilerError(ERR_INVALID_CHILD);
 }
 
+/**
+ * A child as the renderers take it, React 19's way: a promise is unwrapped as `use(promise)`
+ * unwraps it (its value once settled; while pending the promise is thrown, so the render suspends
+ * to the nearest `<Suspense>`), and a non-array iterable (a `Set`, a generator, `Map.values()`)
+ * becomes the array of its items, read once. Text, holes, arrays and elements are returned as
+ * they are, after one property read for an element.
+ */
+function plainChild(c: unknown): unknown {
+  if (c === null || typeof c !== "object" || Array.isArray(c)) return c;
+  if ((c as { type?: unknown }).type !== undefined) return c;
+  if (isThenable(c)) return plainChild(unwrapThenable(c));
+  return iterableChildren(c) ?? c;
+}
+
 /** Normalize JSX children into a flat list of renderable VNodes. */
 export function normalizeChildren(children: VNodeChildren): VNode[] {
   const out: VNode[] = [];
   // React flattens arbitrarily-nested children arrays; recurse so deeply-nested
   // arrays (e.g. recharts' renderByOrder output) match the SSR renderer's flattening.
-  const push = (c: VNodeChild | VNodeChildren) => {
+  const push = (child: VNodeChild | VNodeChildren) => {
+    const c = plainChild(child) as VNodeChild | VNodeChildren;
     if (c == null || c === false || c === true) return;
     if (Array.isArray(c)) {
       for (const x of c) push(x);
@@ -84,9 +101,11 @@ const NO_CHILDREN: VNode[] = [];
  * element object, none a nested array, text or hole (`.map()` output, static JSX children) —
  * is returned as is rather than copied.
  */
-export function normalizeChildrenScoped(children: VNodeChildren): readonly VNode[] {
+export function normalizeChildrenScoped(input: VNodeChildren): readonly VNode[] {
   childScopes = null;
   childSlots = null;
+  // A top-level iterable is the direct child list, as a top-level array is.
+  const children = plainChild(input) as VNodeChildren;
   if (!Array.isArray(children)) {
     if (children == null || children === false || children === true) return NO_CHILDREN;
     return [asVNode(children as VNodeChild)];
@@ -102,6 +121,8 @@ function isFlatElementList(list: readonly unknown[]): boolean {
   for (let i = 0; i < list.length; i++) {
     const c = list[i];
     if (c === null || typeof c !== "object" || Array.isArray(c)) return false;
+    // A promise or an iterable (no `type`) is unwrapped by the collecting walk.
+    if ((c as { type?: unknown }).type === undefined) return false;
     element(c);
   }
   return true;
@@ -126,7 +147,8 @@ function recordSlot(slot: number, position: number): void {
 /** Flatten `list` (key scope `scope`) into `nodes`, recording scopes in {@linkcode childScopes}. */
 function collectScoped(list: readonly unknown[], scope: string | undefined, nodes: VNode[]): void {
   for (let i = 0; i < list.length; i++) {
-    const c = list[i];
+    // An iterable entry is a nested list with its own key scope, as an array entry is.
+    const c = plainChild(list[i]);
     if (Array.isArray(c)) {
       collectScoped(c, scope === undefined ? String(i) : `${scope}.${i}`, nodes);
       continue;
