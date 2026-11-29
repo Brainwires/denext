@@ -15,6 +15,11 @@ export const DEP_PREFIX = "/_denext/@dep/";
 export const FS_PREFIX = "/_denext/@fs";
 export const ENTRY_PATH = "/_denext/@entry";
 export const EMPTY_MODULE = "/_denext/@empty.js";
+/**
+ * A file a first-party module names with `new URL("./x.wasm", import.meta.url)`, served as bytes
+ * (only once a transform registered it in {@linkcode UnbundledState.assets}).
+ */
+export const ASSET_PREFIX = "/_denext/@asset";
 /** next-compat only: the on-demand npm dependency bundle (Vite-optimizeDeps style). */
 export const NPM_PREFIX = "/_denext/@npm/";
 
@@ -102,6 +107,16 @@ export function fsUrlPath(abs: string): string {
   if (!WINDOWS) return FS_PREFIX + abs;
   const slashed = abs.replaceAll("\\", "/");
   return FS_PREFIX + (slashed.startsWith("/") ? "" : "/") + slashed;
+}
+
+/**
+ * The {@linkcode ASSET_PREFIX} URL path of a referenced file, spelled as {@linkcode fsUrlPath}
+ * spells a module's (`/_denext/@asset/home/app/x.wasm`).
+ *
+ * @param abs The file's absolute path.
+ */
+export function assetUrlPath(abs: string): string {
+  return ASSET_PREFIX + fsUrlPath(abs).slice(FS_PREFIX.length);
 }
 
 /**
@@ -290,6 +305,11 @@ export interface UnbundledState {
   readonly known: Set<string>;
   /** Modules that self-accept an HMR update; persists across a cache invalidation. */
   readonly accepting: Set<string>;
+  /**
+   * Files a transformed module names with `new URL("./x", import.meta.url)`, rewritten to
+   * {@linkcode ASSET_PREFIX}: the only files that prefix serves.
+   */
+  readonly assets: Set<string>;
   /** compat: npm bare specifiers the client graph imports (bundled together). */
   readonly npmSpecs: Set<string>;
   /**
@@ -358,6 +378,7 @@ export function createUnbundledState(opts: UnbundledDevOptions): UnbundledState 
     importers: new Map(),
     known: new Set(),
     accepting: new Set(),
+    assets: new Set(),
     npmSpecs: new Set(),
     npmServerRefs: new Map(),
     npmBuiltOnce: false,

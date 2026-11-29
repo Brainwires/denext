@@ -34500,7 +34500,7 @@
               "kind": "property",
               "name": "viteManifest",
               "signature": "viteManifest?: boolean",
-              "doc": "Write a Vite-shaped build manifest, `.vite/manifest.json`, into the static export: one\nentry per content-hashed client file (`\"_denext/client/chunk-AB12CD34.js\": { \"file\":\n\"_denext/client/chunk-AB12CD34.js\" }`, under {@link assetsDir} when set), the shape Vite's\n`build.manifest` writes. A server written for a Vite build reads it to learn which files\nare safe to serve as `immutable`. The entry `index.js` and `index.css` keep their names\nacross builds and are not listed, nor is any `public/` file. Default `false`."
+              "doc": "Write a Vite-shaped build manifest, `.vite/manifest.json`, into the static export: one\nentry per content-hashed client file (`\"_denext/client/chunk-AB12CD34.js\": { \"file\":\n\"_denext/client/chunk-AB12CD34.js\" }`, under {@link assetsDir} when set), the shape Vite's\n`build.manifest` writes. A server written for a Vite build reads it to learn which files\nare safe to serve as `immutable`. The export's content-named entry and stylesheet\n(`index-HASH.js`, `index-HASH.css`) are listed with the chunks; no `public/` file is.\nDefault `false`."
             },
             {
               "kind": "property",
@@ -51678,7 +51678,7 @@
               "kind": "method",
               "name": "close",
               "signature": "close(): Promise<void>",
-              "doc": "Stop listening, end the open connections and, on Unix, remove the socket file."
+              "doc": "Stop listening, end the open connections and, on Unix, remove the socket file. It resolves\nonce the listener is closed and, on Unix, the server lock is free: a new server may listen on\nthe same path right after."
             }
           ],
           "extends": [
@@ -84691,7 +84691,7 @@
           "name": "extractRouteCss",
           "slug": "extractRouteCss",
           "kind": "function",
-          "signature": "extractRouteCss(routeFiles: string[], assets: AppCss): Promise<string>",
+          "signature": "extractRouteCss(routeFiles: string[], assets: AppCss, options: { order?: \"path\" | \"import\" }): Promise<string>",
           "doc": "Extract the CSS a single route needs: crawl the route's source files, keep the transformed CSS for those reachable .css files (in path order), and concatenate. Returns \"\" when the route pulls in no CSS.",
           "docFull": "Extract the CSS a single route needs: crawl the route's source files, keep the\ntransformed CSS for those reachable `.css` files (in path order), and\nconcatenate. Returns `\"\"` when the route pulls in no CSS.",
           "params": [
@@ -84702,6 +84702,10 @@
             {
               "name": "assets",
               "doc": "The app's CSS assets from buildAppCss."
+            },
+            {
+              "name": "options",
+              "doc": "order: \"import\" (SPA mode): the sheets in the order the modules import them (as Vite's build does), not by path; leading @imports are hoisted to the top."
             }
           ],
           "returns": "",

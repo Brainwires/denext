@@ -17,6 +17,7 @@
 import { assert, assertStringIncludes } from "@std/assert";
 import { fromFileUrl, join } from "@std/path";
 import { killTree } from "./harness.ts";
+import { readSpaExportEntry } from "../helpers/spa-export.ts";
 
 const REPO = fromFileUrl(new URL("../../", import.meta.url));
 const DENO = Deno.execPath();
@@ -135,7 +136,7 @@ Deno.test({
     assert(success, `remote compat SPA export failed:\n${out}`);
     assert(!out.includes("Path must be absolute"), `remote root treated as a path:\n${out}`);
     assert(!out.includes("Could not find a matching package"), `CLI deps from app tree:\n${out}`);
-    const bundle = await Deno.readTextFile(join(app, "out", "_denext", "client", "index.js"));
+    const bundle = await readSpaExportEntry(join(app, "out"));
     assertStringIncludes(bundle, "util-ok", "the workspace package's self-reference bundled");
   } finally {
     await killTree(server.pid);

@@ -15,7 +15,14 @@ import { serveTlsOptions } from "../../server/tls-certificates.ts";
 import { createAppLinksHandler } from "../../server/app-links.ts";
 import { EMITTED_DIR } from "../../plugin/mod.ts";
 import { resolveProject } from "../paths.ts";
-import { CLIENT_PREFIX, SHELL_FILE, spaClientPrefix, wantsShell } from "./shared.ts";
+import {
+  CLIENT_PREFIX,
+  SHELL_FILE,
+  spaBasePath,
+  spaClientPrefix,
+  spaRequestUnderBase,
+  wantsShell,
+} from "./shared.ts";
 import { servePartytown } from "../partytown.ts";
 import {
   builtSpaPartytown,
@@ -66,6 +73,8 @@ export async function startSpaProdServer(
   // client bundles already carry a Content-Encoding and pass through untouched.
   const encodings = compressEncodings(paths.config?.compress);
   const prefix = spaClientPrefix(paths.config?.spa);
+  // `basePath`: the app is served under it (the shell's URLs carry it); a path outside is a 404.
+  const basePath = spaBasePath(paths.config);
   // `<Script strategy="worker">` (`nextScriptWorkers`): the Partytown files the build published,
   // and a shell stamped with a fresh nonce per response (./script-workers.ts).
   const partytownDir = await builtSpaPartytown(paths.config, clientDir);
@@ -86,6 +95,20 @@ export async function startSpaProdServer(
     hstsCfg,
   });
 
+  /** Partytown, then the local files, for a request under `basePath` (stripped of it). */
+  const serveUnderBase = async (request: Request, url: URL, secure: boolean) => {
+    const routed = spaRequestUnderBase(request, url, basePath);
+    if (!routed) {
+      return applyDefaultSecurityHeaders(
+        new Response("not found", { status: 404 }),
+        secure,
+        hstsCfg,
+      );
+    }
+    return await (servedPartytown(routed.url, routed.request, secure) ??
+      serveLocal(routed.request, routed.url, secure));
+  };
+
   const handler = async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
     const secure = url.protocol === "https:";
@@ -98,7 +121,7 @@ export async function startSpaProdServer(
     // upgrade, an event stream or a body in another encoding passes through untouched.
     const res = proxyCfg && proxy && proxy.matchesProxyPrefix(url.pathname, proxyCfg.prefixes)
       ? await proxy.proxyToBackend(request, url, proxyCfg)
-      : await (servedPartytown(url, request, secure) ?? serveLocal(request, url, secure));
+      : await serveUnderBase(request, url, secure);
     return encodings.length > 0 ? await compressOrPassThrough(request, res, encodings) : res;
   };
 

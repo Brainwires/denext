@@ -78,10 +78,11 @@ async function filesUnder(dir: string): Promise<string[]> {
   return files.sort();
 }
 
-/** The split chunks: client `.js` files other than the entry. */
+/** The split chunks: client `.js` files other than the (content-named) entry. */
 function chunks(files: string[]): string[] {
   return files.filter((f) =>
-    f.startsWith("_denext/client/") && f.endsWith(".js") && f !== "_denext/client/index.js"
+    f.startsWith("_denext/client/") && f.endsWith(".js") &&
+    !/^_denext\/client\/index-[A-Z2-7]{8}\.js$/.test(f)
   );
 }
 

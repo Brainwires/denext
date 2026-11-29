@@ -13,7 +13,13 @@
 // route bundle.
 
 import { carryLinks } from "./config-links.ts";
-import { denoInfoGraph, reachableModules, withModuleGraphRedirects } from "./module-graph.ts";
+import {
+  denoInfoGraph,
+  importOrderedModules,
+  reachableModules,
+  withModuleGraphRedirects,
+} from "./module-graph.ts";
+import { concatCssInOrder, inlineCssImports } from "./css-imports.ts";
 import { basename, dirname, fromFileUrl, join, relative, resolve, toFileUrl } from "@std/path";
 import { parse as parseJsonc } from "@std/jsonc";
 import { ensureDir, walk } from "@std/fs";
@@ -189,12 +195,27 @@ export async function discoverCssFiles(
   appConfigPath?: string,
   graph?: AppCss["graph"],
 ): Promise<string[]> {
+  return (await crawlCssFiles(entryFiles, appConfigPath, graph, "sorted"));
+}
+
+/**
+ * {@linkcode discoverCssFiles}' crawl: the stylesheets sorted by path, or (`"import"`) in the
+ * order the modules evaluate — depth first, each module's static imports in source order before
+ * the module itself, the dynamically imported ones after the whole static graph — which is the
+ * order Vite's build applies a SPA's stylesheets in.
+ */
+async function crawlCssFiles(
+  entryFiles: string[],
+  appConfigPath: string | undefined,
+  graph: AppCss["graph"] | undefined,
+  order: "sorted" | "import",
+): Promise<string[]> {
   if (entryFiles.length === 0) return [];
   if (graph && appConfigPath) {
     return await withModuleGraphRedirects(
       appConfigPath,
       graph,
-      () => discoverCssFiles(entryFiles, appConfigPath),
+      () => crawlCssFiles(entryFiles, appConfigPath, undefined, order),
     );
   }
   // `deno info` resolves each module's imports via the `deno.json` nearest to it —
@@ -209,16 +230,26 @@ export async function discoverCssFiles(
     // scoped to what THESE entries reach so a per-route query served from a whole-app crawl
     // (see {@link primeCssGraph}) doesn't attribute every route's stylesheets to each route.
     const { info, roots } = await denoInfoGraph(entryFiles, { cache: CSS_GRAPH_CACHE });
-    const found = new Set<string>();
-    for (const m of reachableModules(info, roots)) {
-      if (m.specifier.startsWith("file://") && isStyleFile(m.specifier)) {
-        found.add(fromFileUrl(m.specifier));
-      }
-    }
-    return [...found].sort();
+    return styleFilesOf(
+      order === "import"
+        ? importOrderedModules(info, roots)
+        : reachableModules(info, roots).map((m) => m.specifier),
+      order,
+    );
   } finally {
     if (restore) await restore();
   }
+}
+
+/** The local stylesheets among `specifiers` (unique), in their order or (`"sorted"`) by path. */
+function styleFilesOf(specifiers: readonly string[], order: "sorted" | "import"): string[] {
+  const found = new Set<string>();
+  for (const specifier of specifiers) {
+    if (specifier.startsWith("file://") && isStyleFile(specifier)) {
+      found.add(fromFileUrl(specifier));
+    }
+  }
+  return order === "import" ? [...found] : [...found].sort();
 }
 
 /**
@@ -396,8 +427,10 @@ export async function generateCssAssets(
     try {
       // Sass files are compiled to CSS first (resolving their own @use/@import), then run
       // through lightningcss exactly like a `.css` file — so scoping/minify are unchanged.
-      const source = isSass(file) ? await compileSass(file) : await Deno.readTextFile(file);
-      const t = await transformCss(withoutTailwindImports(source), file, {
+      const source = isSass(file)
+        ? withoutTailwindImports(await compileSass(file))
+        : await inlinedCss(file);
+      const t = await transformCss(source, file, {
         cssModules: isModule,
         minify: opts.minify,
       });
@@ -433,6 +466,17 @@ export async function generateCssAssets(
 }
 
 /**
+ * A `.css` file's text with its local `@import`s inlined (./css-imports.ts), as Vite's build
+ * does: left in place, a relative import resolves against the extracted stylesheet's URL and an
+ * import concatenated after another sheet's rules is ignored. Tailwind's own imports are dropped
+ * from every file first ({@linkcode withoutTailwindImports}).
+ */
+async function inlinedCss(file: string): Promise<string> {
+  const text = withoutTailwindImports(await Deno.readTextFile(file));
+  return (await inlineCssImports(text, file, { preprocess: withoutTailwindImports })).css;
+}
+
+/**
  * The paths a module graph may name the stylesheet at `file` by: `file` itself and, when a symlink
  * lies on the way (macOS's `/var` → `/private/var` temp directories, a symlinked checkout), its
  * real path. A process whose working directory is the project sees the real path (`getcwd`
@@ -451,10 +495,10 @@ export async function cssFileSpellings(file: string): Promise<string[]> {
   }
 }
 
-/** Concatenate transformed CSS in a stable (path-sorted) order. */
+/** Concatenate transformed CSS in a stable (path-sorted) order, leading `@import`s first. */
 export function concatCss(css: Map<string, string>): string {
-  return [...css.keys()].sort().map((k) => css.get(k)!).filter((s) => s.trim().length > 0)
-    .join("\n");
+  // A sheet's leading `@import`s (remote, or not found when inlining) go to the top, once each.
+  return concatCssInOrder([...css.keys()].sort().map((k) => css.get(k)!));
 }
 
 // deno-lint-ignore no-explicit-any
@@ -930,8 +974,20 @@ export function restoreAppConfigSync(configPath: string, outDir: string): void {
  *
  * @param routeFiles The route's top-level source files (page, layouts, …).
  * @param assets The app's CSS assets from {@linkcode buildAppCss}.
+ * @param options `order: "import"` (SPA mode): the sheets in the order the modules import them
+ *   (as Vite's build does), not by path; leading `@import`s are hoisted to the top.
  */
-export async function extractRouteCss(routeFiles: string[], assets: AppCss): Promise<string> {
+export async function extractRouteCss(
+  routeFiles: string[],
+  assets: AppCss,
+  options: { order?: "path" | "import" } = {},
+): Promise<string> {
+  if (options.order === "import") {
+    const ordered = await crawlCssFiles(routeFiles, assets.appConfigPath, assets.graph, "import");
+    return concatCssInOrder(
+      ordered.flatMap((file) => assets.css.has(file) ? [assets.css.get(file)!] : []),
+    );
+  }
   const used = new Set(await discoverCssFiles(routeFiles, assets.appConfigPath, assets.graph));
   const parts = new Map<string, string>();
   for (const file of assets.css.keys()) {

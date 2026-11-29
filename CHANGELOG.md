@@ -8,7 +8,45 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **SPA mode honours `basePath`.** Next's top-level `basePath` (Vite's `base`) now serves a SPA
+  under a sub-path: the shell's entry, stylesheet and preload links, the bundle's chunk and asset
+  URLs (`new URL(…, import.meta.url)` files included) carry it, `import.meta.env.BASE_URL` is the
+  base, and denext's router (`<Link>`, `useRouter`, `usePathname`) reads it from a CSP-hashed
+  inline script in the shell. `denext export` keeps its files at the root of `out/` (an export
+  for a native target leaves the base out), and `denext start` and `denext dev` serve the app,
+  its `public/` files and the history fallback under the base and 404 outside it, denext's own
+  `/_denext/` paths passing through.
+
+### Changed
+
+- **SPA export: the entry script and stylesheet are named by content.** `denext export` writes
+  them as `index-HASH.js` / `index-HASH.css` (the 8-character hash the split chunks carry, beside
+  them, under `spa.assetsDir` too) and the shell links those names, so a static host serves every
+  client file `immutable` and `spa.viteManifest` lists the two with the chunks; the entry's
+  hidden source map follows its name. `denext build` and `denext dev` keep `index.js` /
+  `index.css`.
+
 ### Fixed
+
+- **SPA CSS: `@import` is inlined and the stylesheet follows import order.** A sheet's local
+  `@import`s (relative, absolute, or a package's file under `node_modules`) were left in the
+  extracted stylesheet, where a relative one resolved against the client directory and loaded
+  nothing, and the app's sheets were concatenated by path. Each local `@import` is now replaced by
+  the imported file's rules (once per sheet, wrapped in its `layer()`, `supports()` and media
+  conditions), a remote one is moved to the top of the stylesheet, and a SPA's sheets are
+  concatenated in the order its modules import them (depth first, in source order, dynamic imports
+  last), as Vite's build does. The inlining and the hoisting apply to App Router stylesheets too.
+
+- **SPA mode: `new URL("./x.wasm", import.meta.url)` loads the file.** Neither bundler emitted
+  the file or rewrote the URL, so in the browser the path resolved against the chunk's URL and
+  fetched nothing. The build now copies a file such a literal names beside its module (an npm
+  package's included) into the client as `name-HASH.ext` and rewrites the literal to its URL, on
+  the denext-native (`deno bundle`) and the esbuild path, in `denext dev`, `build` and `export`
+  (beside the chunks under `spa.assetsDir`); the unbundled dev loop serves it under
+  `/_denext/@asset/`, only once a module names it. A path naming a module, a missing file or files
+  beside two modules of one chunk is left as written.
 
 - **A local IPC server's `close()` resolves only once its Unix server lock is free**, so a server
   restarting on the same path right after is never refused `AddrInUse` by the one it replaces (the

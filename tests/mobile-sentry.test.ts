@@ -15,6 +15,7 @@ import {
 } from "../src/build/hidden-sourcemaps.ts";
 import { writeBundleOutput } from "../src/build/bundle.ts";
 import { staticExport } from "../src/build/export.ts";
+import { spaExportFiles } from "./helpers/spa-export.ts";
 import {
   initCrashReporting,
   resetCrashReportingForTesting,
@@ -273,7 +274,9 @@ Deno.test({
       assert(manifest.files.every((f: { path: string }) => !f.path.endsWith(".map")));
       const stash = join(dir, ".denext", "sourcemaps");
       const maps = (await filesUnder(stash)).filter((f) => f.endsWith(".map"));
-      assert(maps.includes("_denext/client/index.js.map"), maps.join());
+      // The export names its entry by content (`index-HASH.js`); its map follows it.
+      const { entry } = await spaExportFiles(outDir);
+      assert(maps.includes(`${entry}.map`), maps.join());
       for (const map of maps) {
         const js = map.slice(0, -".map".length);
         assertEquals(
@@ -282,10 +285,8 @@ Deno.test({
           js,
         );
       }
-      const entryMap = JSON.parse(
-        await Deno.readTextFile(join(stash, "_denext/client/index.js.map")),
-      );
-      assertEquals(entryMap.file, "index.js");
+      const entryMap = JSON.parse(await Deno.readTextFile(join(stash, `${entry}.map`)));
+      assertEquals(entryMap.file, entry.slice(entry.lastIndexOf("/") + 1));
       assert(entryMap.sources.some((s: string) => s.includes("main.ts")), entryMap.sources.join());
       // Without the switch, no maps anywhere.
       await Deno.remove(stash, { recursive: true });
@@ -329,7 +330,8 @@ Deno.test({
       assert(manifest.files.every((f: { path: string }) => !f.path.endsWith(".map")));
       const stash = join(dir, ".denext", "sourcemaps");
       const maps = (await filesUnder(stash)).filter((f) => f.endsWith(".map"));
-      assert(maps.includes("_denext/client/index.js.map"), maps.join());
+      const { entry } = await spaExportFiles(outDir);
+      assert(maps.includes(`${entry}.map`), maps.join());
       for (const map of maps) {
         const js = map.slice(0, -".map".length);
         assertEquals(
@@ -338,9 +340,8 @@ Deno.test({
           js,
         );
       }
-      const entryMap = JSON.parse(
-        await Deno.readTextFile(join(stash, "_denext/client/index.js.map")),
-      );
+      const entryMap = JSON.parse(await Deno.readTextFile(join(stash, `${entry}.map`)));
+      assertEquals(entryMap.file, entry.slice(entry.lastIndexOf("/") + 1));
       assert(entryMap.sources.some((s: string) => s.includes("main.ts")), entryMap.sources.join());
     } finally {
       await Deno.remove(dir, { recursive: true });

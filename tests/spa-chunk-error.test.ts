@@ -16,6 +16,7 @@ import {
   wrapImportsInSource,
 } from "../src/build/spa/chunk-error.ts";
 import { exportInChild } from "./helpers/bounded-build.ts";
+import { readSpaExportEntry } from "./helpers/spa-export.ts";
 
 const abs = (rel: string) => new URL(`../${rel}`, import.meta.url).href;
 
@@ -193,7 +194,7 @@ for (const compat of [false, true]) {
     try {
       await exportInChild(dir);
       const client = join(dir, "out", "_denext", "client");
-      const entry = await Deno.readTextFile(join(client, "index.js"));
+      const entry = await readSpaExportEntry(join(dir, "out"));
       assertStringIncludes(entry, "vite:preloadError");
       assertStringIncludes(entry, "denext:chunkError");
       const wrapped = entry.match(

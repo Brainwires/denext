@@ -324,8 +324,9 @@ export interface SpaConfig {
    * entry per content-hashed client file (`"_denext/client/chunk-AB12CD34.js": { "file":
    * "_denext/client/chunk-AB12CD34.js" }`, under {@link assetsDir} when set), the shape Vite's
    * `build.manifest` writes. A server written for a Vite build reads it to learn which files
-   * are safe to serve as `immutable`. The entry `index.js` and `index.css` keep their names
-   * across builds and are not listed, nor is any `public/` file. Default `false`.
+   * are safe to serve as `immutable`. The export's content-named entry and stylesheet
+   * (`index-HASH.js`, `index-HASH.css`) are listed with the chunks; no `public/` file is.
+   * Default `false`.
    */
   viteManifest?: boolean;
   /**

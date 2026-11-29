@@ -4,9 +4,10 @@
 // render, public copy, dynamic-route static params) plus the SPA dispatch into
 // src/build/spa.ts's `exportSpa`.
 
-import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import { assert, assertEquals, assertMatch, assertStringIncludes } from "@std/assert";
 import { fromFileUrl, join } from "@std/path";
 import { exportInChild } from "./helpers/bounded-build.ts";
+import { spaExportFiles } from "./helpers/spa-export.ts";
 
 const REPO = fromFileUrl(new URL("../", import.meta.url));
 const HELLO = join(REPO, "examples", "hello");
@@ -100,14 +101,13 @@ Deno.test({
     const shell = await readIfPresent(join(outDir, "index.html"));
     assert(shell !== null, "out/index.html shell written");
     assertStringIncludes(shell!, '<div id="root"></div>');
-    assertStringIncludes(shell!, "/_denext/client/index.js");
+    // The entry is named by content, as a Vite build names it.
+    const { entry } = await spaExportFiles(outDir);
+    assertMatch(entry, /^_denext\/client\/index-[A-Z2-7]{8}\.js$/);
     // No SSR content — a client-only shell.
     assert(!shell!.includes("Hello from a denext SPA"), "shell must not contain rendered app");
 
-    assert(
-      await exists(join(outDir, "_denext", "client", "index.js")),
-      "the SPA entry bundle is emitted",
-    );
+    assert(await exists(join(outDir, ...entry.split("/"))), "the SPA entry bundle is emitted");
   } finally {
     await Deno.remove(outDir, { recursive: true }).catch(() => {});
   }

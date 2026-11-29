@@ -1479,6 +1479,12 @@ export interface BundleOutput {
    * (`DENEXT_SOURCEMAPS=hidden`, see hidden-sourcemaps.ts).
    */
   maps?: Map<string, string>;
+  /**
+   * Per emitted file, the modules it was built from (absolute real paths; a rewritten copy named
+   * as the app module it stands in for): what the SPA's `new URL(…, import.meta.url)` rewrite
+   * resolves each file's relative references against. Native `deno bundle` runs only.
+   */
+  sources?: Map<string, Set<string>>;
 }
 
 /** Convenience: the entry file's JavaScript source from a {@linkcode BundleOutput}. */
@@ -2094,6 +2100,19 @@ function copyOriginals(client: ClientImports): Map<string, string> {
   return out;
 }
 
+/** `sources` with each rewritten copy named as the app module it stands in for. */
+function namedAsOriginals(
+  sources: Map<string, Set<string>>,
+  originals: Map<string, string>,
+): Map<string, Set<string>> {
+  if (originals.size === 0) return sources;
+  const out = new Map<string, Set<string>>();
+  for (const [file, set] of sources) {
+    out.set(file, new Set([...set].map((s) => originals.get(s) ?? s)));
+  }
+  return out;
+}
+
 /**
  * Fail a bundle that shipped a `"use server"` module (see ./server-module-guard.ts): any entry,
  * any module, wherever it came from. `shipped` maps each entry's label to the source paths it
@@ -2299,7 +2318,10 @@ async function bundleEntry(
       opts,
       resolution,
     );
-    return run.maps.size > 0 ? { entry, files, maps: run.maps } : { entry, files };
+    const sources = namedAsOriginals(run.sources, copyOriginals(resolution.client));
+    return run.maps.size > 0
+      ? { entry, files, maps: run.maps, sources }
+      : { entry, files, sources };
   } finally {
     await Deno.remove(tmpDir, { recursive: true });
   }
