@@ -11,11 +11,14 @@ import {
 } from "node:zlib";
 import { encodeBase64 } from "@std/encoding/base64";
 import {
+  closeWsBridges,
   fetchDecodedEncoding,
   matchesProxyPrefix,
   proxyToBackend,
   wsBridgesClosed,
 } from "../src/build/dev-proxy.ts";
+import { join } from "@std/path";
+import { startSpaProdServer } from "../src/build/spa.ts";
 import { fetchDecodesDeflate } from "../src/build/deno-version.ts";
 import { validateDenextConfig } from "../src/build/paths.ts";
 import type { DenextConfig } from "../src/server/config.ts";
@@ -382,6 +385,94 @@ Deno.test("proxyToBackend: wsBridgesClosed waits for the backend to answer the b
     ac.abort();
     await server.finished;
     await backend.close();
+  }
+});
+
+/** Open a WebSocket to `url` through the proxy and see one echo; resolves with its close code. */
+async function openEchoedSocket(url: string): Promise<{ closed: Promise<number> }> {
+  const ws = new WebSocket(url);
+  const echoed = Promise.withResolvers<string>();
+  const closed = Promise.withResolvers<number>();
+  ws.onopen = () => ws.send("ping");
+  ws.onmessage = (e) => echoed.resolve(String(e.data));
+  ws.onerror = () => echoed.reject(new Error("ws error"));
+  ws.onclose = (e) => closed.resolve(e.code);
+  assertEquals(await echoed.promise, "echo:ping");
+  return { closed: closed.promise };
+}
+
+Deno.test("closeWsBridges: closes both sides of every open bridge (1001), then wsBridgesClosed settles", async () => {
+  const backend = startHeldCloseBackend();
+  const cfg = { prefixes: ["/ws"], target: `http://127.0.0.1:${backend.port}` };
+  const ac = new AbortController();
+  const listening = Promise.withResolvers<number>();
+  const server = Deno.serve(
+    {
+      port: 0,
+      hostname: "127.0.0.1",
+      signal: ac.signal,
+      onListen: (a) => listening.resolve(a.port),
+    },
+    (req) => proxyToBackend(req, new URL(req.url), cfg),
+  );
+  try {
+    const { closed } = await openEchoedSocket(`ws://127.0.0.1:${await listening.promise}/ws`);
+    closeWsBridges();
+    assertEquals(await closed, 1001, "the client is told the server is going away");
+    let settled = false;
+    const bridges = wsBridgesClosed().then(() => (settled = true));
+    await new Promise((r) => setTimeout(r, 50));
+    assertEquals(settled, false, "the upstream close waits for the backend's answer");
+    backend.answerClose();
+    await bridges;
+    closeWsBridges(); // nothing left open: a no-op
+  } finally {
+    ac.abort();
+    await server.finished;
+    await backend.close();
+  }
+});
+
+Deno.test("SPA prod server: shutdown closes spa.proxy's WebSocket bridges and finishes after them", async () => {
+  const backend = startHeldCloseBackend();
+  const dir = await Deno.makeTempDir({ prefix: "denext_spa_ws_shutdown_" });
+  await Deno.writeTextFile(
+    join(dir, "denext.config.ts"),
+    `export default { mode: "spa", spa: { entry: "./main.tsx", proxy: { prefixes: ["/ws"], ` +
+      `target: "http://127.0.0.1:${backend.port}" } } };\n`,
+  );
+  await Deno.mkdir(join(dir, ".denext", "client"), { recursive: true });
+  await Deno.writeTextFile(join(dir, ".denext", "client", "index.html"), "<div id=root></div>");
+  const controller = new AbortController();
+  const listening = Promise.withResolvers<{ hostname: string; port: number }>();
+  const server = await startSpaProdServer({
+    projectDir: dir,
+    port: 0,
+    hostname: "127.0.0.1",
+    signal: controller.signal,
+    onListen: listening.resolve,
+  });
+  try {
+    const { port } = await listening.promise;
+    const { closed } = await openEchoedSocket(`ws://127.0.0.1:${port}/ws`);
+    let finished = false;
+    const done = server.finished.then(() => (finished = true));
+    controller.abort();
+    assertEquals(
+      await closed,
+      1001,
+      "shutdown closes the bridged socket instead of draining on it",
+    );
+    await new Promise((r) => setTimeout(r, 50));
+    assertEquals(finished, false, "finished waits for the bridge's upstream close");
+    backend.answerClose();
+    await done;
+  } finally {
+    controller.abort();
+    backend.answerClose();
+    await server.finished;
+    await backend.close();
+    await Deno.remove(dir, { recursive: true });
   }
 });
 

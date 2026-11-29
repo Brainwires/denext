@@ -61,6 +61,15 @@ Deno.test("permissionHint in a compiled binary points at compile.permissions", (
   assertStringIncludes(sys, '`compile: { permissions: { sys: ["networkInterfaces"] } }`');
   assertStringIncludes(sys, "`denext build --compile`");
   assert(!sys.includes("deno.json"), sys);
+  // A scoped read / env (compile.permissions.read / env) names its own key.
+  assertStringIncludes(
+    permissionHint({ name: "read", target: "/etc/app/cert.pem" }, true),
+    '`compile: { permissions: { read: ["/etc/app/cert.pem"] } }`',
+  );
+  assertStringIncludes(
+    permissionHint({ name: "env", target: "DATABASE_URL" }, true),
+    '`compile: { permissions: { env: ["DATABASE_URL"] } }`',
+  );
   assertStringIncludes(
     permissionHint({ name: "import", target: "esm.sh" }, true),
     '`compile: { permissions: "all" }`',

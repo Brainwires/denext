@@ -587,6 +587,31 @@ export default {
 `permissions: "all"` bakes `--allow-all`, and only when you ask for it. `denext build --compile`
 prints the flags it baked.
 
+**Scoping reads and the environment.** `read` and `env` narrow the baseline's unscoped grants
+instead of adding to them. With `read` set the binary bakes `--allow-read=.,<paths>`: the working
+directory (`.`, resolved where the binary starts) is always granted, because `Deno.cwd()`, the
+`.env` files, `./.denext` and relative data paths need it, and the embedded files need no grant at
+all, so list only what lies outside it. With `env` set it bakes `--allow-env=<names>` plus
+denext's own (`DENEXT_*`, `NEXT_RUNTIME`, `NODE_ENV`, `PORT`); a name ending in `*` is a prefix.
+Outside the list, denext's own reads see a variable as unset and a `.env` file's value for it is
+skipped, while your own `Deno.env.get` throws `NotCapable`. Left out (or `["*"]`), each stays
+unscoped:
+
+```ts
+export default {
+  compile: {
+    permissions: {
+      read: ["/etc/ssl/app"], // a start.tls certificate, a data directory, a DENEXT_STATE_DIR elsewhere
+      env: ["DATABASE_URL", "SESSION_SECRET", "AWS_*"],
+    },
+  },
+};
+```
+
+Only the binary is scoped: the deploy manifest's `deno run` start command still reads the
+project's modules, so it keeps the unscoped pair. The manifest records the binary's grants as
+`permissions.read` and `permissions.env` (`["*"]` when unscoped, `null` under `"all"`).
+
 **Scoping the network by direction.** denext's Deno splits `--allow-net`
 into `--allow-net-connect` (outbound: `fetch`, WebSocket, database clients) and
 `--allow-net-listen` (`Deno.serve`, `Deno.listen`, `node:net` servers). Name either direction in

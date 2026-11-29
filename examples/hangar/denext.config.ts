@@ -26,10 +26,11 @@ export default {
       singleInstance: true,
       // Keep running with every window closed (the tray sets this too; said here for clarity).
       keepAlive: true,
-      // A menu-bar app: the accessory activation policy, so no Dock icon or menu bar from the first
-      // frame (runtime 3.0.0-denext.6). window-mode.ts switches to "regular" while a full window is
-      // open, and back.
-      activationPolicy: "accessory",
+      // A menu-bar app: accessory from launch to quit, so no Dock icon or menu bar of its own and
+      // never a tile in the Dock's recent apps. While a full window (not the panel) shows, the
+      // packaged app's Dock helper gives it a Dock icon and a Cmd-Tab entry; it never switches to
+      // the "regular" policy for that.
+      dock: "while-window-open",
     },
     // The main window: the library. Hidden at launch. The tray's menu and tooltip are driven from
     // desktop.ts (lib/tray-driver.ts), not from this hidden page, which may be suspended (macOS).

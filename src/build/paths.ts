@@ -2,7 +2,7 @@
 
 import { basename, join, relative, toFileUrl } from "@std/path";
 import { frameworkFileUrl } from "./framework-root.ts";
-import { CONFIG_FILES } from "./config-files.ts";
+import { CONFIG_FILE_ENV, CONFIG_FILES } from "./config-files.ts";
 import type { I18nConfig } from "../server/i18n.ts";
 import { type DenextConfig, featureFlags } from "../server/config.ts";
 import {
@@ -289,11 +289,28 @@ export async function dirExists(path: string): Promise<boolean> {
   }
 }
 
-/** Load `denext.config.{ts,mts,js,mjs}` (named exports, a default object, or a factory). */
+/**
+ * The config file {@linkcode CONFIG_FILE_ENV} names (`denext export --config <file>`), or
+ * `undefined` when it is unset or the environment can't be read.
+ */
+function configFileOverride(): string | undefined {
+  try {
+    return Deno.env.get(CONFIG_FILE_ENV) || undefined;
+  } catch {
+    return undefined; // no env permission: no override was set for this process
+  }
+}
+
+/**
+ * Load `denext.config.{ts,mts,js,mjs}` (named exports, a default object, or a factory), or the
+ * file {@linkcode CONFIG_FILE_ENV} names in its place.
+ */
 async function loadDenextConfig(
   projectDir: string,
   probes?: ProbeScope,
 ): Promise<DenextConfig | null> {
+  const override = configFileOverride();
+  if (override) return await importConfigFile(override, basename(override));
   for (const name of CONFIG_FILES) {
     const p = join(projectDir, name);
     if (await exists(p, probes)) return await importConfigFile(p, name);

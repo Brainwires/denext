@@ -10,6 +10,7 @@ import { DENO_AUDIT_FLAGS } from "../audit.ts";
 /** `denext audit`. */
 export const auditMeta: CommandMeta = {
   name: "audit",
+  usesConfig: true,
   summary: "Audit dependencies + prove the runtime is zero-npm, then run deno audit",
   usage: "denext's checks (dependency inventory, zero-npm runtime proof, permissions; --sbom),\n" +
     "then Deno's `deno audit` for known vulnerabilities, with its flags below forwarded\n" +

@@ -581,6 +581,7 @@
     "ApiMatch:interface",
     "ApiMiddleware:typeAlias",
     "ApiMiddlewareDocs:interface",
+    "ApiMiddlewareHooks:interface",
     "ApiMiddlewareInput:interface",
     "ApiModule:typeAlias",
     "ApiRateLimitOptions:interface",
@@ -1453,7 +1454,8 @@
     "verifyTotp:function",
     "withDirectConnection:function",
     "withHeaders:function",
-    "withMigrationLock:function"
+    "withMigrationLock:function",
+    "withResponseHook:function"
   ],
   "denext/auth": [
     "AccountDeletedPayload:interface",
@@ -7086,6 +7088,7 @@
     "TestClient:interface",
     "TestClientOptions:interface",
     "TestCookieStore:interface",
+    "TestDocument:interface",
     "TestElement:interface",
     "TestForm:interface",
     "TestHandler:typeAlias",

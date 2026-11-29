@@ -207,7 +207,7 @@ export function collectInsertionEffects(fiber: Fiber, out: Fiber[]): void {
   }
   if (fiber.tag !== "component" || (fiber.flags & HasEffect) === 0) return;
   const es = fiber.ext?.insertionEffects;
-  if (es && es.length > 0) out.push(fiber);
+  if (es?.length) out.push(fiber);
 }
 
 /**
@@ -225,12 +225,7 @@ export function collectEffects(fiber: Fiber, out: Fiber[], parked: Fiber[] = out
     for (let c = fiber.child; c !== null; c = c.sibling) collectEffects(c, out, parked);
   }
   if (fiber.tag !== "component" || (fiber.flags & HasEffect) === 0) return;
-  if (
-    (fiber.pendingEffects && fiber.pendingEffects.length > 0) ||
-    (fiber.passiveEffects && fiber.passiveEffects.length > 0)
-  ) {
-    out.push(fiber);
-  }
+  if (fiber.pendingEffects?.length || fiber.passiveEffects?.length) out.push(fiber);
 }
 
 export function needsSync(fiber: Fiber): boolean {

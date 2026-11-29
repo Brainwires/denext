@@ -78,10 +78,11 @@ async function filesUnder(dir: string): Promise<string[]> {
   return files.sort();
 }
 
-/** The split chunks: client `.js` files other than the entry. */
+/** The split chunks: client `.js` files other than the (content-named) entry. */
 function chunks(files: string[]): string[] {
   return files.filter((f) =>
-    f.startsWith("_denext/client/") && f.endsWith(".js") && f !== "_denext/client/index.js"
+    f.startsWith("_denext/client/") && f.endsWith(".js") &&
+    !/^_denext\/client\/index-[A-Z2-7]{8}\.js$/.test(f)
   );
 }
 
@@ -236,6 +237,17 @@ Deno.test("resolveExportOutDir: refuses a dir the export must not replace wholes
   // A name that merely STARTS like a protected path (or like `..`) is its own directory.
   assertEquals(await resolveExportOutDir(paths, "app-out"), join(proj, "app-out"));
   assertEquals(await resolveExportOutDir(paths, "..out"), join(proj, "..out"));
+  // An absolute path (`denext export --out /abs/…`) names itself: inside the project it is taken,
+  // anywhere else it is refused (it is not joined onto the project root).
+  assertEquals(
+    await resolveExportOutDir(paths, join(proj, "dist", "web")),
+    join(proj, "dist", "web"),
+  );
+  await assertRejects(
+    () => resolveExportOutDir(paths, join(proj, "..", "elsewhere")),
+    Error,
+    "outside the project",
+  );
   const refused: Array<[string, string]> = [
     [".", "the project root"],
     ["", "the project root"],

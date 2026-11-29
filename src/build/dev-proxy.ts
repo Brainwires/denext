@@ -268,6 +268,8 @@ function wireClient(b: WsBridge): void {
 
 /** One promise per open WebSocket bridge, settled once its upstream socket has closed. */
 const openBridges = new Set<Promise<void>>();
+/** Every open bridge, until its upstream socket has closed (what {@link closeWsBridges} ends). */
+const liveBridges = new Set<WsBridge>();
 
 /**
  * Resolves once every WebSocket bridge open now has closed its upstream socket. A bridge closes
@@ -279,11 +281,38 @@ export async function wsBridgesClosed(): Promise<void> {
   await Promise.all([...openBridges]);
 }
 
-/** Track `upstream` in {@link openBridges} until `ws` emits its `close` (after its timer is cleared). */
-function trackBridge(upstream: NodeWebSocket): void {
-  const closed = new Promise<void>((resolve) => upstream.once("close", () => resolve()));
+/**
+ * Close every open WebSocket bridge, both sides (`1001` "going away" by default): a server
+ * shutting down calls it as its shutdown begins, since a bridged socket never closes on its own
+ * and the drain would wait on it. {@link wsBridgesClosed} then resolves once each upstream has
+ * finished its close handshake (or `ws`'s close timer gave up on the backend).
+ *
+ * @param code The close code both sockets get.
+ * @param reason The close reason.
+ */
+export function closeWsBridges(code = 1001, reason = "server shutting down"): void {
+  for (const b of liveBridges) {
+    try {
+      b.client.close(code, reason);
+    } catch { /* already closed */ }
+    try {
+      b.upstream.close(code, reason);
+    } catch { /* already closed */ }
+  }
+}
+
+/**
+ * Track a bridge in {@link openBridges} and {@link liveBridges} until its upstream's `ws` emits
+ * `close` (after its timer is cleared).
+ */
+function trackBridge(b: WsBridge): void {
+  const closed = new Promise<void>((resolve) => b.upstream.once("close", () => resolve()));
   openBridges.add(closed);
-  void closed.then(() => openBridges.delete(closed));
+  liveBridges.add(b);
+  void closed.then(() => {
+    openBridges.delete(closed);
+    liveBridges.delete(b);
+  });
 }
 
 function proxyWebSocket(
@@ -314,7 +343,6 @@ function proxyWebSocket(
   if (origin) headers.origin = origin;
   if (cookie) headers.cookie = cookie;
   const upstream = new NodeWebSocket(backendWs.toString(), protocols, { headers });
-  trackBridge(upstream);
   // Binary frames (msgpackr etc.) must arrive as ArrayBuffers so they can be relayed
   // verbatim; the Deno default (Blob) can't be forwarded synchronously.
   client.binaryType = "arraybuffer";
@@ -328,6 +356,7 @@ function proxyWebSocket(
     dbg,
     label: backendWs.pathname,
   };
+  trackBridge(bridge);
   wireUpstream(bridge);
   wireClient(bridge);
   return response;

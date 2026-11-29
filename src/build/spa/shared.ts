@@ -2,7 +2,7 @@
 // constants, the generated entry, the HTML shell, and the config/entry resolution.
 
 import { join, normalize, resolve, SEPARATOR, toFileUrl } from "@std/path";
-import type { SpaConfig } from "../../server/config.ts";
+import type { DenextConfig, SpaConfig } from "../../server/config.ts";
 import { normalizeSpaAssetsDir } from "../../server/config-validate.ts";
 import { computeCsp, sha256Base64 } from "../../server/csp.ts";
 import type { ProjectPaths } from "../paths.ts";
@@ -30,6 +30,68 @@ export function spaClientPrefix(spa: SpaConfig | undefined): string {
     );
   }
   return `/${dir}/`;
+}
+
+/**
+ * The app's `basePath` (Next's: the sub-path the app is served under, `/docs`) without a
+ * trailing slash; `""` when unset.
+ *
+ * @param config The project config.
+ */
+export function spaBasePath(config: Pick<DenextConfig, "basePath"> | null | undefined): string {
+  return config?.basePath?.replace(/\/+$/, "") ?? "";
+}
+
+/**
+ * The URL prefix the browser requests the client under: the `basePath`, then
+ * {@linkcode spaClientPrefix} (`/docs/_denext/client/`). The files stay at
+ * {@linkcode spaClientPrefix} in the export and on the servers, which strip the `basePath`.
+ *
+ * @param config The project config.
+ */
+export function spaPublicPrefix(
+  config: Pick<DenextConfig, "basePath" | "spa"> | null | undefined,
+): string {
+  return spaBasePath(config) + spaClientPrefix(config?.spa);
+}
+
+/**
+ * `pathname` as the SPA servers route it under `basePath` (Next's semantics): a path under the
+ * base loses it (`/docs` and `/docs/` → `/`, `/docs/x` → `/x`); a denext path (`/_denext/…`, the
+ * dev endpoints and the unbundled module graph, which name themselves without the base) passes
+ * as is; any other path is outside the app (`null`, a 404). Without a base every path passes.
+ *
+ * @param pathname The request's path.
+ * @param basePath {@linkcode spaBasePath}'s value.
+ */
+export function stripSpaBasePath(pathname: string, basePath: string): string | null {
+  if (!basePath) return pathname;
+  if (pathname === basePath || pathname.startsWith(basePath + "/")) {
+    return pathname.slice(basePath.length) || "/";
+  }
+  return pathname.startsWith("/_denext/") ? pathname : null;
+}
+
+/**
+ * The request a SPA server routes for `request` under `basePath` ({@linkcode stripSpaBasePath}):
+ * the same request when nothing is stripped, a copy at the stripped URL, or `null` for a path
+ * outside the app.
+ *
+ * @param request The incoming request.
+ * @param url Its parsed URL.
+ * @param basePath {@linkcode spaBasePath}'s value.
+ */
+export function spaRequestUnderBase(
+  request: Request,
+  url: URL,
+  basePath: string,
+): { request: Request; url: URL } | null {
+  const stripped = stripSpaBasePath(url.pathname, basePath);
+  if (stripped === null) return null;
+  if (stripped === url.pathname) return { request, url };
+  const inner = new URL(url.href);
+  inner.pathname = stripped;
+  return { request: new Request(inner, request), url: inner };
 }
 
 /** Live-reload SSE endpoint (dev). */
@@ -411,6 +473,20 @@ interface SpaShellHtmlOptions {
   headPrefix?: string;
   /** The rendered `spa.shell` for this target (`renderSpaShell`); replaces `spa.loading`. */
   shell?: SpaShellParts | null;
+  /**
+   * The app's `basePath` ({@linkcode spaBasePath}): an inline script hands it to denext's
+   * router (`<Link>`, `useRouter`, `usePathname`) before any module runs.
+   */
+  basePath?: string;
+}
+
+/**
+ * The inline script that hands `basePath` to denext's router before any module evaluates (the
+ * slot `src/client/navigation.ts` reads), or `""` without one.
+ */
+function basePathScript(basePath: string | undefined): string {
+  if (!basePath) return "";
+  return `globalThis.__denextBasePath=${JSON.stringify(basePath).replace(/</g, "\\u003c")};`;
 }
 
 export async function spaShellHtml(opts: SpaShellHtmlOptions): Promise<string> {
@@ -427,7 +503,13 @@ export async function spaShellHtml(opts: SpaShellHtmlOptions): Promise<string> {
     ? `\n    <script src="${escapeHtml(opts.devScriptSrc)}"></script>`
     : "";
   const mount = mountElement(rootId, spa.loading, opts.shell);
-  const cspMeta = await cspMetaTag(spa, head + mount.html, mount.scripts);
+  const base = basePathScript(opts.basePath);
+  const cspMeta = await cspMetaTag(
+    spa,
+    head + mount.html,
+    base ? [base, ...mount.scripts] : mount.scripts,
+  );
+  const baseTag = base ? `\n    <script>${base}</script>` : "";
   // The app's stylesheet follows `spa.head`, where Vite injects it (before `</head>`, after the
   // page's own head content). A migrated index.html's inline boot `<style>` (`body { font-family:
   // ... }`) then yields to the app's rules of the same specificity instead of overriding them.
@@ -435,7 +517,7 @@ export async function spaShellHtml(opts: SpaShellHtmlOptions): Promise<string> {
 <html lang="${escapeHtml(lang)}">
   <head>
     <meta charset="utf-8" />${cspMeta}${viewport}
-    <title>${escapeHtml(title)}</title>${head}${assetLinks(opts.preload, opts.styleHref)}
+    <title>${escapeHtml(title)}</title>${baseTag}${head}${assetLinks(opts.preload, opts.styleHref)}
   </head>
   <body>
     ${mount.html}

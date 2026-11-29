@@ -207,9 +207,8 @@ function renderClassFiber(inst: Fiber): VNode | null {
   // would prune the class fiber and its lifecycle would never fire. Set at render time so
   // bubbleFlags carries it; a bail can still queue a changed ref.
   if (
-    (inst.pendingEffects && inst.pendingEffects.length > 0) ||
-    (inst.passiveEffects && inst.passiveEffects.length > 0) ||
-    (inst.ext?.insertionEffects && inst.ext.insertionEffects.length > 0)
+    inst.pendingEffects?.length || inst.passiveEffects?.length ||
+    inst.ext?.insertionEffects?.length
   ) {
     inst.flags |= HasEffect;
   }

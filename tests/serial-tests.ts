@@ -196,8 +196,8 @@ export const SERIAL_SOURCE_EXEMPT: Readonly<Record<string, string>> = {
     "own setEnv / env seams",
   "src/cli/run-verb.ts":
     "the `denext` entrypoint's run half: it sets DENO_BIN / PATH / DENEXT_TOOLCHAIN_ACTIVE only " +
-    "inside a compiled binary (the toolchain handed to its children); tests reach it only " +
-    "through CLI child processes",
+    "inside a compiled binary (the toolchain handed to its children), and DENEXT_CONFIG_FILE " +
+    "for `export --config`; tests reach it only through CLI child processes",
   "src/desktop/sidecar-child.ts":
     "readSidecarChildLaunch removes DENEXT_SIDECAR_CHILD / _ARGC only when they are set, which " +
     "only a sidecar's child process (and the serial test of it) does",
@@ -228,6 +228,7 @@ export const WINDOWS_SERIAL_TESTS: readonly string[] = [
   "tests/tanstack-start-mock.test.ts",
   "tests/tanstack-start-plugin.test.ts",
   "tests/test-app-plugins.test.ts",
+  "tests/test-client-remote-addr.test.ts",
   "tests/ui-config-cron.test.ts",
 ];
 

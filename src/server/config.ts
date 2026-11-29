@@ -324,8 +324,9 @@ export interface SpaConfig {
    * entry per content-hashed client file (`"_denext/client/chunk-AB12CD34.js": { "file":
    * "_denext/client/chunk-AB12CD34.js" }`, under {@link assetsDir} when set), the shape Vite's
    * `build.manifest` writes. A server written for a Vite build reads it to learn which files
-   * are safe to serve as `immutable`. The entry `index.js` and `index.css` keep their names
-   * across builds and are not listed, nor is any `public/` file. Default `false`.
+   * are safe to serve as `immutable`. The export's content-named entry and stylesheet
+   * (`index-HASH.js`, `index-HASH.css`) are listed with the chunks; no `public/` file is.
+   * Default `false`.
    */
   viteManifest?: boolean;
   /**
@@ -2381,7 +2382,8 @@ export interface CompileConfig {
   /**
    * `--allow-*` baked into the binary beyond the baseline (`--allow-net --allow-env
    * --allow-read --allow-write=.denext`, the Docker image's), unioned per kind; `"*"` grants a
-   * kind unscoped. `"all"` bakes `--allow-all` instead — an explicit opt-in.
+   * kind unscoped. `read` and `env` narrow the baseline's unscoped grant instead (see
+   * {@linkcode CompilePermissions.read}). `"all"` bakes `--allow-all` instead — an explicit opt-in.
    */
   permissions?: "all" | CompilePermissions;
   /**
@@ -2427,6 +2429,26 @@ export interface CompileSignConfig {
 
 /** Extra `--allow-*` for {@link CompileConfig.permissions}: permission kinds to Deno values. */
 export interface CompilePermissions {
+  /**
+   * Scope the binary's `--allow-read` (unscoped when left out): it bakes
+   * `--allow-read=.,<paths>`. Relative paths resolve against the working directory at run time,
+   * which is always granted (`Deno.cwd()`, the `.env` files, `./.denext` and relative data paths
+   * need it; the embedded files need nothing), so list what lies outside it: a TLS certificate, a
+   * data directory, a `DENEXT_STATE_DIR` elsewhere. `["*"]` keeps it unscoped.
+   *
+   * @itemPattern "^[^,]+$"
+   */
+  read?: string[];
+  /**
+   * Scope the binary's `--allow-env` (unscoped when left out): it bakes `--allow-env=<names>`
+   * with denext's own (`DENEXT_*`, `NEXT_RUNTIME`, `NODE_ENV`, `PORT`). A name may end in `*` for a
+   * prefix (`AWS_*`). Outside the list, denext's own reads see a variable as unset and a `.env`
+   * file's value is skipped, while the app's `Deno.env.get` throws `NotCapable`. `["*"]` keeps it
+   * unscoped.
+   *
+   * @itemPattern "^[^,=\\s]+$"
+   */
+  env?: string[];
   /** `--allow-write` paths (relative ones resolve against the working directory at run time). */
   write?: string[];
   /** `--allow-run` programs; `["*"]` bakes an unscoped `--allow-run`. */

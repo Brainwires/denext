@@ -27,7 +27,7 @@ import {
 installErrorTexts();
 installDevRender();
 
-export type { TestElement } from "./dom.ts";
+export type { TestDocument, TestElement } from "./dom.ts";
 // `render` accepts a denext element (`h(...)` → VNode); re-export the VNode type
 // graph so the public signature is self-contained.
 export type {
@@ -368,11 +368,23 @@ const fireEvent = Object.assign(
 
 export { fireEvent };
 
+/**
+ * The focus a press gives: `el.focus()` for a focusable element (nothing when it already has
+ * focus), else the `focus` / `focusin` pair on `el` itself.
+ */
+async function focusOnPress(el: TestElement): Promise<void> {
+  await act(() => el.focus());
+  if (el.ownerDocument?.activeElement !== el) await fireEvent.focus(el);
+}
+
 /** Higher-level user interactions (a subset of `@testing-library/user-event`). */
 export interface UserEvent {
   /** Return the interaction object (Testing-Library `setup()` compatibility). */
   setup(): UserEvent;
-  /** Click `el`: the full pointer/mouse/focus sequence ending in `click`. */
+  /**
+   * Click `el`: the full pointer/mouse/focus sequence ending in `click` (a focusable `el` takes
+   * focus; a submit button submits its form).
+   */
   click(el: TestElement): Promise<void>;
   /** Double-click `el`. */
   dblClick(el: TestElement): Promise<void>;
@@ -397,11 +409,15 @@ export const userEvent: UserEvent = {
   setup(): typeof userEvent {
     return userEvent;
   },
-  /** Click `el`: the full pointer/mouse/focus sequence ending in `click`. */
+  /**
+   * Click `el`: the full pointer/mouse/focus sequence ending in `click`. A focusable `el` takes
+   * focus (`el.focus()`: the previously focused element blurs, and `activeElement` follows); a
+   * click on a submit button then submits its form.
+   */
   async click(el: TestElement): Promise<void> {
     await dispatch(el, "pointerdown");
     await dispatch(el, "mousedown");
-    await fireEvent.focus(el);
+    await focusOnPress(el);
     await dispatch(el, "pointerup");
     await dispatch(el, "mouseup");
     await dispatch(el, "click");

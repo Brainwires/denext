@@ -10,6 +10,7 @@ import type { CommandMeta } from "../../lazy-command.ts";
 /** `denext add`. */
 export const addMeta: CommandMeta = {
   name: "add",
+  usesConfig: true,
   summary: "Add a dependency (deno add, or a Gleam package)",
   passthrough: true,
   usage: "  denext add jsr:@std/assert\n  denext add npm:zod\n" +
@@ -20,6 +21,7 @@ export const addMeta: CommandMeta = {
 /** `denext remove`. */
 export const removeMeta: CommandMeta = {
   name: "remove",
+  usesConfig: true,
   summary: "Remove a dependency (deno remove)",
   passthrough: true,
   positionals: [{
@@ -32,6 +34,7 @@ export const removeMeta: CommandMeta = {
 /** `denext update`. */
 export const updateMeta: CommandMeta = {
   name: "update",
+  usesConfig: true,
   summary: "Update dependencies to latest (deno outdated --update)",
   passthrough: true,
   usage: "Forwards to `deno outdated --update`. Pass package names to scope it,\n" +

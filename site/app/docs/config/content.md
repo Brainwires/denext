@@ -28,7 +28,8 @@ Router from `app/` (or `src/app/`) with sensible defaults.
 - **`basePath`** — `string`. Serve the whole app under a sub-path (e.g.
   `/docs`). It's stripped before routing and re-added to generated links and
   asset URLs, in `denext start` and in a `denext export` (host `out/` at that
-  sub-path).
+  sub-path). SPA mode honours it too, in `denext dev` as well (see
+  [SPA mode](/docs/spa)).
 - **`trailingSlash`** — `boolean` (default `false`). Enforce a trailing slash on
   page URLs, 308-redirecting to normalize.
 - **`assetPrefix`** — `string`. Prefix for client bundle/asset URLs — point it
@@ -721,7 +722,10 @@ every `--platform` target included.
   `services/`, `functions/`, `migrations/`, `supabase/migrations/` and the root
   config, middleware and instrumentation modules; never `.env` files or SQLite
   databases), and `permissions` adds `--allow-*` beyond the least-privilege
-  baseline (`write`, `run`, `ffi`, `sys`; `"all"` bakes `--allow-all`). Its `netConnect` /
+  baseline (`write`, `run`, `ffi`, `sys`; `"all"` bakes `--allow-all`). Its `read` (paths;
+  the working directory is always granted) and `env` (names, a trailing `*` for a prefix; denext's
+  `DENEXT_*`, `NEXT_RUNTIME`, `NODE_ENV` and `PORT` always) narrow the baseline's unscoped
+  `--allow-read` / `--allow-env` to `--allow-read=.,<paths>` / `--allow-env=<names>`. Its `netConnect` /
   `netListen` (host lists in `--allow-net` syntax, `":3000"` for a port) bake the network grant
   split by direction (`--allow-net-connect` / `--allow-net-listen`) on denext's Deno, which has
   those flags, an unset direction unscoped; elsewhere the binary keeps `--allow-net` with a warning. `sign` (`true`, or `{ entitlements?,

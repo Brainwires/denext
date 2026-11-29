@@ -59,7 +59,6 @@ export interface HangarDesktop {
     list(): HangarWindowRef[];
   };
   readonly tray?: HangarTray;
-  setActivationPolicy(policy: "regular" | "accessory"): boolean;
 }
 
 /** The window manager: the panel, the main window (the library) and one window per other page. */
@@ -68,30 +67,22 @@ export interface HangarWindows {
   openFull(path: string): void;
   /** Show the panel at the tray icon. */
   showPanel(): void;
-  /**
-   * A regular app (Dock icon; the library's taskbar entry on Windows and Linux) while a full
-   * window shows, an accessory one otherwise.
-   */
-  syncDock(): void;
 }
 
 /**
- * Hangar's windows. An accessory app with no Dock icon, except while a full window shows: then a
- * regular one, so that window comes to the front and Cmd-Tab reaches it.
+ * Hangar's windows. The app stays accessory for good (`desktop.app.dock: "while-window-open"`:
+ * the packaged app's Dock helper holds a Dock icon and a Cmd-Tab entry while a full window shows),
+ * so a window is brought up with its own `focus()`, which activates the app and orders the window
+ * in front without touching the activation policy.
  *
- * @param app The runtime's windows, tray and activation policy.
+ * @param app The runtime's windows and tray.
  */
 export function createHangarWindows(app: HangarDesktop): HangarWindows {
   /** The full windows opened, by path (one per page of the app). */
   const opened = new Map<string, HangarWindowRef>();
 
-  const syncDock = () => {
-    const showing = app.windows.list().some((w) => w.kind !== "panel" && w.visible);
-    app.setActivationPolicy(showing ? "regular" : "accessory");
-  };
-  /** Switching to regular first also brings Hangar to the front. */
+  /** Bring a full window back: the panel steps aside, the window shows and takes focus. */
   const front = (win: HangarWindowRef) => {
-    app.setActivationPolicy("regular");
     app.tray?.panel?.hide();
     win.show();
     win.focus();
@@ -103,7 +94,6 @@ export function createHangarWindows(app: HangarDesktop): HangarWindows {
       if (main) return front(main);
       const existing = opened.get(path);
       if (existing && app.windows.get(existing.id)) return front(existing);
-      app.setActivationPolicy("regular");
       app.tray?.panel?.hide();
       // Its own title, and cascaded from the library window rather than exactly over it.
       const library = app.windows.get("main")?.getBounds() ?? null;
@@ -116,12 +106,10 @@ export function createHangarWindows(app: HangarDesktop): HangarWindows {
       opened.set(path, win);
       win.onClosed(() => {
         if (opened.get(path) === win) opened.delete(path);
-        syncDock();
       });
       win.focus();
     },
     showPanel: () => app.tray?.panel?.show(),
-    syncDock,
   };
 }
 

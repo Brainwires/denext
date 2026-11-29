@@ -260,9 +260,21 @@ const u = new URL("./asset.bin", import.meta.url); // emitted + rewritten`}
       </Code>
       <p>
         Every emitted asset lands under <code>/_denext/client/assets/</code>{" "}
-        (served by the SPA server, copied by{" "}
-        <code>export</code>). Two build-tool integrations that esbuild can't run for you:
+        (served by the SPA server, copied by <code>export</code>).
       </p>
+      <p>
+        <code>new URL("./x.wasm", import.meta.url)</code>{" "}
+        works on every path, the denext-native one included, in <code>denext dev</code>,{" "}
+        <code>build</code> and{" "}
+        <code>export</code>: a relative path naming a file beside the module (or beside a module of
+        an npm package) copies that file into the client as <code>name-HASH.ext</code>{" "}
+        (beside the chunks under{" "}
+        <code>spa.assetsDir</code>) and the literal becomes its URL, so the file loads wherever the
+        chunk runs. A path naming a JS / TS module, a file that does not exist, or a file beside two
+        different modules of one chunk is left as written. The unbundled dev loop serves such a file
+        under <code>/_denext/@asset/</code>, and only the files a module names.
+      </p>
+      <p>Two build-tool integrations that esbuild can't run for you:</p>
       <ul>
         <li>
           <strong>Tailwind</strong>: set <code>tailwind: {"{ input, output }"}</code> in{" "}
@@ -281,7 +293,7 @@ const u = new URL("./asset.bin", import.meta.url); // emitted + rewritten`}
 
       <h2>Vite build parity</h2>
       <p>
-        Five things a Vite build does that a migrated app may rely on. All apply to{" "}
+        Six things a Vite build does that a migrated app may rely on. All apply to{" "}
         <code>denext build</code> and <code>denext export</code>; <code>denext dev</code>{" "}
         does not code-split, emit, or write a manifest.
       </p>
@@ -309,12 +321,47 @@ spa: {
 }`}
       </Code>
       <p>
-        The entry keeps its stable name (<code>assets/index.js</code>, revalidated rather than
-        cached). Files in <code>public/assets/</code> share the directory, behind the build's own.
+        <code>denext export</code> names the entry and stylesheet by content too (
+        <code>assets/index-BXY4Q2C7.js</code>, <code>assets/index-K3M9P2QA.css</code>
+        ), and the shell links those names, so a static host can serve every client file as{" "}
+        <code>immutable</code>; a redeploy ships a new shell naming new files.{" "}
+        <code>denext build</code> (served by <code>denext start</code>, which revalidates them) and
         {" "}
+        <code>denext dev</code> keep <code>index.js</code> / <code>index.css</code>. Files in{" "}
+        <code>public/assets/</code> share the directory, behind the build's own.{" "}
         <code>denext migrate</code> sets it to the Vite app's <code>build.assetsDir</code>{" "}
         (<code>"assets"</code> by default). Unset, nothing moves.
       </p>
+
+      <h3>
+        Serving under a sub-path — <code>basePath</code>
+      </h3>
+      <p>
+        Next's top-level <code>basePath</code> (Vite's{" "}
+        <code>base</code>) serves the app under a sub-path. Every client URL the shell and the
+        bundle name carries it (<code>/docs/_denext/client/index-HASH.js</code>, split chunks,
+        imported assets, <code>new URL(…, import.meta.url)</code> files), and{" "}
+        <code>import.meta.env.BASE_URL</code> is <code>"/docs/"</code>. <code>denext export</code>
+        {" "}
+        keeps its files at the root of <code>out/</code>{" "}
+        (host it at the sub-path, as a Next export); an export for a native target (
+        <code>--platform ios</code>, a desktop app) is served from its shell's root, so it leaves
+        the base out. <code>denext start</code> and <code>denext dev</code> serve the app, its{" "}
+        <code>public/</code>{" "}
+        files and the shell for every navigation under the base, and answer a path outside it with a
+        404; denext's own <code>/_denext/</code>{" "}
+        paths (the dev endpoints, Partytown) keep their names. denext's router reads the base from
+        the shell before any module runs: <code>&lt;Link href="/about"&gt;</code> goes to{" "}
+        <code>/docs/about</code>, and <code>usePathname()</code> reads <code>/about</code>.
+      </p>
+      <Code lang="ts">
+        {`// denext.config.ts
+export default {
+  mode: "spa",
+  basePath: "/docs",
+  spa: { entry: "./src/main.tsx" },
+};`}
+      </Code>
 
       <h3>
         Route code-splitting — <code>spa.tanstackRouter</code>
@@ -433,8 +480,9 @@ export default {
 }`}
       </Code>
       <p>
-        The entry (<code>index.js</code>) and stylesheet (<code>index.css</code>) keep their names
-        across builds, so they are not listed; nor is any file from <code>public/</code>.
+        The export's content-named entry and stylesheet are listed with the chunks; no file from
+        {" "}
+        <code>public/</code> is.
       </p>
 
       <h2>Styling</h2>
@@ -448,6 +496,19 @@ export default {
         {`import "./styles.css";      // global styles
 import s from "./card.module.css"; // scoped classes: s.card`}
       </Code>
+      <p>
+        The sheets follow the order the modules import them, as a Vite build applies them: depth
+        first, each module's imports in source order ahead of the module itself, so a sheet imported
+        first in <code>main.tsx</code>{" "}
+        comes first even when a later one sorts ahead of it by path. Stylesheets reached only
+        through a dynamic <code>import()</code> follow the whole static graph. A sheet's local{" "}
+        <code>@import</code>s (relative, absolute, or a package's file under{" "}
+        <code>node_modules</code>) are inlined in place, wrapped in the import's{" "}
+        <code>layer()</code>, <code>supports()</code> and media conditions; a remote{" "}
+        <code>@import</code>{" "}
+        stays one, moved to the top of the stylesheet so it stays valid. A file already inlined into
+        the same sheet is not inlined twice.
+      </p>
 
       <h2>
         Talking to a backend — <code>spa.proxy</code>
@@ -475,6 +536,11 @@ export default {
   },
 } satisfies DenextConfig;`}
       </Code>
+      <p>
+        When <code>denext start</code> shuts down, it closes every bridged socket (code{" "}
+        <code>1001</code>, going away) as the drain begins, since a socket never closes on its own,
+        and the server finishes only once each bridge's backend socket has closed too.
+      </p>
       <Callout kind="note">
         This is a <strong>desktop/dev convenience</strong> for reaching a <em>local</em>{" "}
         backend — the target must be loopback (127.0.0.1 / localhost) unless you set{" "}

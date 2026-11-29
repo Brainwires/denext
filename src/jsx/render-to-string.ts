@@ -17,6 +17,7 @@ import {
 } from "../runtime/hooks.ts";
 import { PROVIDER } from "../runtime/context.ts";
 import { isThenable, SUSPENSE } from "../runtime/suspense.ts";
+import { iterableChildren } from "./iterable-children.ts";
 import { ACTIVITY } from "../runtime/react-extras.ts";
 import {
   boundaryFallbackError,
@@ -412,7 +413,10 @@ export async function flushSettledHead(
 ): Promise<void> {
   if (settled.length === 0 || !head) return;
   for (const cb of settled.splice(0)) {
-    const frag = renderToStringSync(await cb(html), {});
+    // Awaited as the renderable shape: `ReactNode`'s own `Promise<ReactNode>` member is
+    // self-referential, which `await` cannot unwrap as a type.
+    const node = await (cb(html) as VNodeChild | VNodeChild[] | Promise<VNodeChild | VNodeChild[]>);
+    const frag = renderToStringSync(node, {});
     if (frag) (head.serverInserted ??= []).push(frag);
   }
 }
@@ -719,7 +723,7 @@ function finishComponent(
 /** Append the rendered children to `ctx.out`; returns a promise only when async. */
 function renderChildrenInto(children: VNodeChildren, ctx: RenderCtx): void | Promise<void> {
   if (Array.isArray(children)) return renderList(children, ctx, 0);
-  return renderChildInto(children, ctx);
+  return renderChildInto(children as VNodeChild, ctx);
 }
 
 /**
@@ -749,6 +753,21 @@ function renderChildInto(child: VNodeChild, ctx: RenderCtx): void | Promise<void
     const text = String(child);
     ctx.out.push(ctx.markup ? ctx.markup.text(text) : escapeHtml(text));
     return;
+  }
+  return renderObjectInto(child, ctx);
+}
+
+/**
+ * An object child: an element, or — React 19 — a Set / generator / Map.values() rendered as the
+ * array of its items (read once), or a promise rendered as what it resolves to, awaited as an
+ * async Server Component is (the sync render shows the enclosing Suspense fallback for it, as for
+ * any suspension).
+ */
+function renderObjectInto(child: object, ctx: RenderCtx): void | Promise<void> {
+  const items = iterableChildren(child);
+  if (items) return renderList(items as VNodeChild[], ctx, 0);
+  if (isThenable(child)) {
+    return (child as Promise<VNodeChild>).then((resolved) => renderChildInto(resolved, ctx));
   }
   return renderVNodeInto(child as VNode, ctx);
 }
@@ -1105,7 +1124,8 @@ export function hostChildren(tag: string, props: Record<string, unknown>): VNode
 
 /** Clone the `<option>`s (through arrays and `<optgroup>`s) whose value is in `wanted`. */
 function markSelected(children: VNodeChildren, wanted: Set<string>): VNodeChildren {
-  if (Array.isArray(children)) return children.map((c) => markSelected(c, wanted)) as VNodeChildren;
+  const list = Array.isArray(children) ? children : iterableChildren(children);
+  if (list) return list.map((c) => markSelected(c as VNodeChildren, wanted)) as VNodeChildren;
   const node = children as VNode;
   if (node == null || typeof node !== "object" || typeof node.type !== "string") return children;
   const props = node.props ?? {};

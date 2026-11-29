@@ -15,7 +15,14 @@ import { serveTlsOptions } from "../../server/tls-certificates.ts";
 import { createAppLinksHandler } from "../../server/app-links.ts";
 import { EMITTED_DIR } from "../../plugin/mod.ts";
 import { resolveProject } from "../paths.ts";
-import { CLIENT_PREFIX, SHELL_FILE, spaClientPrefix, wantsShell } from "./shared.ts";
+import {
+  CLIENT_PREFIX,
+  SHELL_FILE,
+  spaBasePath,
+  spaClientPrefix,
+  spaRequestUnderBase,
+  wantsShell,
+} from "./shared.ts";
 import { servePartytown } from "../partytown.ts";
 import {
   builtSpaPartytown,
@@ -66,6 +73,8 @@ export async function startSpaProdServer(
   // client bundles already carry a Content-Encoding and pass through untouched.
   const encodings = compressEncodings(paths.config?.compress);
   const prefix = spaClientPrefix(paths.config?.spa);
+  // `basePath`: the app is served under it (the shell's URLs carry it); a path outside is a 404.
+  const basePath = spaBasePath(paths.config);
   // `<Script strategy="worker">` (`nextScriptWorkers`): the Partytown files the build published,
   // and a shell stamped with a fresh nonce per response (./script-workers.ts).
   const partytownDir = await builtSpaPartytown(paths.config, clientDir);
@@ -86,6 +95,20 @@ export async function startSpaProdServer(
     hstsCfg,
   });
 
+  /** Partytown, then the local files, for a request under `basePath` (stripped of it). */
+  const serveUnderBase = async (request: Request, url: URL, secure: boolean) => {
+    const routed = spaRequestUnderBase(request, url, basePath);
+    if (!routed) {
+      return applyDefaultSecurityHeaders(
+        new Response("not found", { status: 404 }),
+        secure,
+        hstsCfg,
+      );
+    }
+    return await (servedPartytown(routed.url, routed.request, secure) ??
+      serveLocal(routed.request, routed.url, secure));
+  };
+
   const handler = async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
     const secure = url.protocol === "https:";
@@ -98,13 +121,13 @@ export async function startSpaProdServer(
     // upgrade, an event stream or a body in another encoding passes through untouched.
     const res = proxyCfg && proxy && proxy.matchesProxyPrefix(url.pathname, proxyCfg.prefixes)
       ? await proxy.proxyToBackend(request, url, proxyCfg)
-      : await (servedPartytown(url, request, secure) ?? serveLocal(request, url, secure));
+      : await serveUnderBase(request, url, secure);
     return encodings.length > 0 ? await compressOrPassThrough(request, res, encodings) : res;
   };
 
   // `start.tls`: HTTPS without a proxy (src/server/tls-certificates.ts).
   const tls = serveTlsOptions(paths.config?.start?.tls);
-  return serveWithPortFallback(
+  const server = serveWithPortFallback(
     {
       port: options.port ?? 3000,
       hostname: options.hostname ?? "0.0.0.0",
@@ -119,6 +142,26 @@ export async function startSpaProdServer(
     },
     handler,
   );
+  return proxy ? finishingAfterBridges(server, proxy, options.signal) : server;
+}
+
+/**
+ * The server with `spa.proxy`'s WebSocket bridges in its shutdown, as the App Router server
+ * closes its Live sockets: when shutdown begins every bridge is closed (a bridged socket never
+ * closes on its own, so the drain would wait on it), and `finished` resolves only once each
+ * bridge's upstream socket has finished closing (`ws` holds a close timer until the backend
+ * answers), so nothing the proxy opened outlives the server.
+ */
+function finishingAfterBridges(
+  server: Deno.HttpServer,
+  proxy: Pick<typeof import("../dev-proxy.ts"), "closeWsBridges" | "wsBridgesClosed">,
+  signal: AbortSignal | undefined,
+): Deno.HttpServer {
+  if (signal?.aborted) proxy.closeWsBridges();
+  else signal?.addEventListener("abort", () => proxy.closeWsBridges(), { once: true });
+  const finished = server.finished.then(() => proxy.wsBridgesClosed());
+  Object.defineProperty(server, "finished", { value: finished, configurable: true });
+  return server;
 }
 
 /** The built SPA's HTML shell, or an error saying to build first. */

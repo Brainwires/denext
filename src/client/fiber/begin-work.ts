@@ -21,7 +21,7 @@ import {
 import { STRICT_MODE_PROP } from "../../runtime/strict-mode.ts";
 import { PROFILER_PROP, type ProfilerMarker } from "../../runtime/profiler.ts";
 import { toError } from "../../runtime/error-boundary.ts";
-import { normalizeChildren } from "../vnode-utils.ts";
+import { normalizeChildrenScoped } from "../vnode-utils.ts";
 import { ContextScope, propsAndContextEqual, providerContexts } from "../context-map.ts";
 import { isClassComponent } from "../../compat/class-detect.ts";
 import { LIBRARY_ELEMENT } from "../../runtime/library-elements.ts";
@@ -278,9 +278,10 @@ export function revealOffscreenChildren(wip: Fiber): void {
 // state kept), the fallback mounts fresh — then hide the primary portion so it isn't
 // re-rendered. Split out of {@linkcode beginSuspense}.
 function beginSuspenseOffscreen(wip: Fiber): Fiber | null {
-  const primary = normalizeChildren(wip.vnode.props.children as VNodeChildren);
+  // The scoped walk's result is read-only (it may be the props' own array); concat copies.
+  const primary = normalizeChildrenScoped(wip.vnode.props.children as VNodeChildren);
   const combined = primary.concat(
-    normalizeChildren(wip.vnode.props.fallback as VNodeChildren),
+    normalizeChildrenScoped(wip.vnode.props.fallback as VNodeChildren),
   );
   reconcileChildren(wip, combined, wip.host, wip.boundary, wip.inherited);
   const primaryCount = fiberExt(wip).primaryCount = primary.length;

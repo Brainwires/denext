@@ -65,9 +65,16 @@ interface DenoInfoModule {
   /** Each import edge: `specifier` as written; `code` a runtime import, `type` a type-only one. */
   dependencies?: Array<{
     specifier?: string;
-    code?: { specifier?: string };
+    code?: { specifier?: string; span?: DenoInfoSpan };
     type?: { specifier?: string };
+    /** A dynamic `import()`. */
+    isDynamic?: boolean;
   }>;
+}
+
+/** Where an import edge is written (zero-based). */
+interface DenoInfoSpan {
+  start?: { line?: number; character?: number };
 }
 
 /**
@@ -391,6 +398,57 @@ function cacheNameOf(cache: boolean | string | undefined): string | null {
   const name = cache === true || cache === undefined ? "default" : cache;
   const redirects = activeRedirects();
   return redirects ? `${name}@${redirects.key}` : name;
+}
+
+/** An import edge's position, for sorting into source order (unknown positions keep theirs). */
+function spanKey(span: DenoInfoSpan | undefined): number {
+  const start = span?.start;
+  if (start?.line === undefined) return Number.MAX_SAFE_INTEGER;
+  return start.line * 1_000_000 + (start.character ?? 0);
+}
+
+/**
+ * The module specifiers reachable from `roots` through runtime import edges, in the order the
+ * modules evaluate: depth first, each module's static imports in source order ahead of the module
+ * itself (post-order, the first visit wins), every root in turn; the dynamically imported modules
+ * follow the whole static graph, in the order they were met. This is the order a bundler applies
+ * the stylesheets a module graph imports in (Vite's build).
+ *
+ * @param info The `deno info --json` graph.
+ * @param roots The entry modules' specifiers.
+ */
+export function importOrderedModules(info: DenoInfo, roots: string[]): string[] {
+  const byId = new Map(info.modules.map((m) => [m.specifier, m]));
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const dynamic: string[] = [];
+  const visit = (root: string) => {
+    // An explicit stack (a deep app graph must not exhaust the call stack): each frame is a
+    // module and the static imports still to visit.
+    const stack: Array<{ id: string; next: string[] }> = [];
+    const enter = (id: string) => {
+      if (seen.has(id)) return;
+      seen.add(id);
+      const deps = [...(byId.get(id)?.dependencies ?? [])]
+        .filter((d) => d.code?.specifier)
+        .sort((a, b) => spanKey(a.code?.span) - spanKey(b.code?.span));
+      for (const d of deps) if (d.isDynamic) dynamic.push(d.code!.specifier!);
+      stack.push({ id, next: deps.filter((d) => !d.isDynamic).map((d) => d.code!.specifier!) });
+    };
+    enter(root);
+    while (stack.length > 0) {
+      const top = stack[stack.length - 1];
+      const dep = top.next.shift();
+      if (dep !== undefined) enter(dep);
+      else {
+        stack.pop();
+        if (byId.has(top.id)) out.push(top.id);
+      }
+    }
+  };
+  for (const root of roots) visit(root);
+  for (let i = 0; i < dynamic.length; i++) visit(dynamic[i]);
+  return out;
 }
 
 /** The modules `deno info` reports as reachable from `roots`, in graph order. */

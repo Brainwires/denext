@@ -75,7 +75,8 @@ async function runDenoStep(args: string[], cwd: string): Promise<number> {
 /**
  * `denext test`: one `deno test -A`, or, in a project with Vitest files and no paths named, the
  * `Deno.test` pass then the Vitest pass, with one coverage report over both (see
- * `test-passes.ts`). Exits non-zero when any pass or the report failed. Never returns.
+ * `test-passes.ts`). Explicit permission flags (`--allow-read=…`, `-R`, `-P`) replace the `-A`.
+ * Exits non-zero when any pass or the report failed. Never returns.
  */
 async function runTests(ctx: CommandContext): Promise<never> {
   const cwd = commandCwd(ctx);

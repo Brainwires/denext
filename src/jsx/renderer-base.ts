@@ -9,6 +9,7 @@
 import { FRAGMENT, PORTAL, type VNode, type VNodeChild, type VNodeChildren } from "./types.ts";
 import { type Dispatcher, releaseDispatcher, setDispatcher } from "../runtime/hooks.ts";
 import { isThenable, SUSPENSE } from "../runtime/suspense.ts";
+import { iterableChildren } from "./iterable-children.ts";
 import { ACTIVITY } from "../runtime/react-extras.ts";
 import {
   boundaryLetsThrough,
@@ -128,6 +129,15 @@ export abstract class VNodeRenderer<T> {
     if (typeof child === "string" || typeof child === "number") return this.text(child);
     // React flattens arbitrarily-nested children arrays (parity with the other renderers).
     if (Array.isArray(child)) return this.renderChildren(child as VNodeChildren, scopes, head);
+    // A Set / generator / Map.values() renders as its items (read once); a promise as what it
+    // resolves to (React 19's async children).
+    const items = iterableChildren(child);
+    if (items) return this.renderChildren(items as VNodeChildren, scopes, head);
+    if (isThenable(child)) {
+      return (child as Promise<VNodeChild>).then((resolved) =>
+        this.renderChild(resolved, scopes, head)
+      );
+    }
     return this.renderVNode(child as VNode, scopes, head);
   }
 

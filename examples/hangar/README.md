@@ -82,10 +82,13 @@ Everything below comes from denext's desktop windowing (`denext.config.ts`, `des
 - **Windowless start.** `desktop.window.show: false`: the main window (the library) starts hidden,
   with no flash. Its page does not drive the tray: a window that does not show may have its page
   suspended (WKWebView on macOS) until it shows, so a menu item handled there would do nothing.
-- **No Dock icon.** `desktop.app.activationPolicy: "accessory"` (macOS): no Dock icon or menu bar
-  from the first frame. `lib/tray-driver.ts` switches to `setActivationPolicy("regular")` while a
-  full window is open, so it comes to the front and Cmd-Tab reaches it, and back to `"accessory"`
-  after. On Windows and Linux the same calls show and hide the library window's taskbar entry.
+- **A Dock icon only while a window shows.** `desktop.app.dock: "while-window-open"` (macOS): the
+  app is accessory from launch to quit, so no Dock icon or menu bar of its own and never a tile in
+  the Dock's recent apps. The packaged app's Dock helper holds a Dock icon and a Cmd-Tab entry
+  while a full window (not the panel) shows. `lib/tray-driver.ts` never switches the activation
+  policy: it brings a window up with the window's own `focus()`. Under `denext desktop run`, where
+  the helper does not run, the app stays accessory with no Dock icon. On Windows and Linux a
+  window's taskbar entry lasts as long as the window.
 - **A backend tray.** `desktop.tray` is created by `runDesktop` before any page loads and survives
   reloads. `desktop.ts` drives it (`app.tray`: `onMenuItem`, `onDoubleClick`, `on("mouseenter")`,
   `update`) in the app's process, so it answers while every window is hidden.

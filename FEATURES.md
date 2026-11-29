@@ -992,8 +992,8 @@ Full Next.js Pages Router parity as a plugin (`plugins: [pagesRouter()]`):
   stubs the safe-to-empty node built-ins — so an unmodified app builds **without
   rewriting its `package.json`** into a `deno.json`.
 - **`deno check` is clean** for typical apps (`skipLibCheck` + a
-  `JSX.ElementType` admitting `ReactNode`-returning components) —
-  Radix/lucide/recharts/cva type-check.
+  `JSX.ElementType` admitting `ReactNode`-returning components, and children
+  props that take any `ReactNode`) — Radix/lucide/recharts/cva type-check.
 - **`"use client"` / `"use server"` inside npm packages** — a Server Component
   importing a library's client components from the package (`@clerk/nextjs`'s
   `ClerkProvider`) renders them as hydrating islands and its `"use server"`

@@ -50,6 +50,8 @@ function grantFor({ name, target }: PermissionRefusal): string {
 
 /** `compile.permissions`' key for a permission, or null when the config has none for it. */
 const COMPILE_KEYS: Record<string, string> = {
+  read: "read",
+  env: "env",
   write: "write",
   run: "run",
   ffi: "ffi",

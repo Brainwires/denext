@@ -3,7 +3,14 @@
 // Schema stands in for Zod/Valibot so the test has zero dependencies.
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
-import { apiDefinitionOf, createApi, defineApi } from "../src/server/define-api.ts";
+import {
+  apiDefinitionOf,
+  type ApiMiddleware,
+  createApi,
+  defineApi,
+  withResponseHook,
+} from "../src/server/define-api.ts";
+import { err } from "../src/result.ts";
 import { rateLimit, requireSession } from "../src/server/api-middleware.ts";
 import { ApiError, isApiError } from "../src/server/api-error.ts";
 import { handleApi } from "../src/server/api.ts";
@@ -451,4 +458,147 @@ Deno.test("defineApi: a codec-flagged body is decoded before the schema sees it"
   // Unflagged, the same JSON is a plain object → the schema rejects it.
   const plain = await rejects(POST(post({ when: { $: "D", v: "x" } }), ctx()));
   assertEquals([plain.status, plain.code], [400, "validation"]);
+});
+
+// ── onResponse hooks ─────────────────────────────────────────────────────────
+
+/** A hook that appends `name` to a `x-trail` header (so the order hooks ran in is visible). */
+const trail = <Ctx extends object>(name: string): ApiMiddleware<Ctx> =>
+  withResponseHook<Ctx, Record<never, never>>(() => undefined, (_input, res) => {
+    const headers = new Headers(res.headers);
+    const prev = headers.get("x-trail");
+    headers.set("x-trail", prev ? `${prev},${name}` : name);
+    return new Response(res.body, { status: res.status, headers });
+  });
+
+Deno.test("onResponse: hooks run after the handler, innermost first (the outermost sees the final answer)", async () => {
+  const GET = createApi().use(trail("outer")).use(trail("inner")).define({}, () => ({ ok: 1 }));
+  const res = await GET(post({}), ctx());
+  assertEquals(res.status, 200);
+  assertEquals(res.headers.get("x-trail"), "inner,outer");
+  assertEquals(await res.json(), { ok: 1 });
+});
+
+Deno.test("onResponse: a hook sees the typed context (its own extension included) and may sign the body", async () => {
+  const signer = withResponseHook(
+    () => ({ keyId: "k1" }),
+    async ({ ctx, method }, res) => {
+      const body = await res.clone().text();
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body));
+      const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0"))
+        .join("");
+      const headers = new Headers(res.headers);
+      headers.set("x-signature", `${ctx.keyId}:${method}:${hex.slice(0, 8)}`);
+      return new Response(res.body, { status: res.status, headers });
+    },
+  );
+  const GET = createApi().use(signer).use(() => ({ user: "ada" })).define(
+    {},
+    ({ ctx }) => `${ctx.keyId}/${ctx.user}`,
+  );
+  const res = await GET(post({}), ctx());
+  const text = await res.text();
+  assertEquals(text, '"k1/ada"');
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+  assertEquals(res.headers.get("x-signature"), `k1:POST:${hex.slice(0, 8)}`);
+});
+
+Deno.test("onResponse: returning nothing keeps the response; a hook can observe without replacing", async () => {
+  const seen: number[] = [];
+  const observer = withResponseHook(() => undefined, (_input, res) => {
+    seen.push(res.status);
+  });
+  const GET = createApi().use(observer).define({}, () => undefined);
+  const res = await GET(post({}), ctx());
+  assertEquals(res.status, 204);
+  assertEquals(seen, [204]);
+});
+
+Deno.test("onResponse: fail(), a returned err() and a validation failure reach the hooks as their envelopes", async () => {
+  const failing = createApi().use(trail("t")).define(
+    { errors: { not_owner: 403 } },
+    ({ fail }) => fail("not_owner", { headers: { "x-own": "1" } }),
+  );
+  const a = await failing(post({}), ctx());
+  assertEquals([a.status, a.headers.get("x-trail"), a.headers.get("x-own")], [403, "t", "1"]);
+  assertEquals((await a.json()).error, { code: "not_owner", status: 403, message: "not_owner" });
+
+  const returned = createApi().use(trail("t")).define(
+    { errors: { gone: { status: 410, message: "deleted" } } },
+    () => err("gone"),
+  );
+  const b = await returned(post({}), ctx());
+  assertEquals([b.status, b.headers.get("x-trail")], [410, "t"]);
+  assertEquals((await b.json()).error.message, "deleted");
+
+  const validated = createApi().use(trail("t")).define({ body: strings("title") }, () => "no");
+  const c = await validated(post({ title: 1 }), ctx());
+  assertEquals([c.status, c.headers.get("x-trail")], [400, "t"]);
+  assertEquals((await c.json()).error.code, "validation");
+  assertEquals(c.headers.get("content-type"), "application/json; charset=utf-8");
+});
+
+Deno.test("onResponse: an inner middleware's refusal or short-circuit reaches the outer hooks only", async () => {
+  const refusing = createApi().use(trail("outer")).use(
+    withResponseHook(() => {
+      throw new ApiError(429, "rate_limited", { message: "slow down" });
+    }, () => new Response("never")),
+  ).define({}, () => "unreachable");
+  const refused = await refusing(post({}), ctx());
+  assertEquals([refused.status, refused.headers.get("x-trail")], [429, "outer"]);
+  assertEquals((await refused.json()).error.code, "rate_limited");
+
+  const shorting = createApi().use(trail("outer")).use(
+    withResponseHook(() => new Response("teapot", { status: 418 }), () => new Response("never")),
+  ).use(trail("after")).define({}, () => "unreachable");
+  const short = await shorting(post({}), ctx());
+  assertEquals([short.status, short.headers.get("x-trail")], [418, "outer"]);
+  assertEquals(await short.text(), "teapot");
+});
+
+Deno.test("onResponse: an unknown throw and a control signal skip the hooks (the dispatch seam answers)", async () => {
+  let ran = false;
+  const hook = withResponseHook(() => undefined, () => {
+    ran = true;
+  });
+  const boom = createApi().use(hook).define({}, () => {
+    throw new Error("db down");
+  });
+  const thrown = await rejects(boom(post({}), ctx()));
+  assertEquals(thrown.message, "db down");
+  const signal = createApi().use(hook).define({}, () => unauthorized());
+  assertEquals((await rejects(signal(post({}), ctx()))).name, "UnauthorizedError");
+  assertEquals(ran, false);
+});
+
+Deno.test("onResponse: without a hook an ApiError still propagates to the dispatch seam unchanged", async () => {
+  const GET = createApi().use(() => undefined).define(
+    { errors: { nope: 409 } },
+    ({ fail }) => fail("nope"),
+  );
+  const thrown = await rejects(GET(post({}), ctx()));
+  assert(isApiError(thrown));
+  assertEquals(thrown.status, 409);
+});
+
+Deno.test("onResponse: through handleApi the envelope carries x-request-id and the hook's change", async () => {
+  const GET = createApi().use(trail("t")).define(
+    { errors: { nope: 409 } },
+    ({ fail }) => fail("nope"),
+  );
+  const request = new Request("http://localhost/api/x", { headers: { "x-request-id": "rid-1" } });
+  const res = await runWithContext(
+    createRequestContext(request),
+    () => viaHandleApi({ GET }, request),
+  );
+  assertEquals([res.status, res.headers.get("x-trail")], [409, "t"]);
+  assert(res.headers.get("x-request-id"), "the envelope keeps the correlation id");
+});
+
+Deno.test("onResponse: a hook leaves the definition (and so the OpenAPI document) unchanged", () => {
+  const def = { summary: "s", errors: { nope: 409 } };
+  const plain = createApi().use(() => undefined).define(def, () => 1);
+  const hooked = createApi().use(trail("t")).define(def, () => 1);
+  assertEquals(apiDefinitionOf(hooked)?.def, apiDefinitionOf(plain)?.def);
 });

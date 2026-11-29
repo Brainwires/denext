@@ -103,6 +103,37 @@ export const GET = defineApi({
 }, async ({ params }) => (await db.posts.get(params.id)) ?? err("not_found"));`}
       </Code>
 
+      <h3>After the handler — withResponseHook()</h3>
+      <p>
+        A middleware may also act on the way out. <code>withResponseHook(mw, onResponse)</code> from
+        {" "}
+        <code>denext/server</code> gives it an <code>onResponse(input, response)</code>{" "}
+        hook that runs after the handler and returns a replacement <code>Response</code>{" "}
+        (to sign it, add headers, rewrite it) or nothing to keep it. The hooks run innermost first,
+        so the outermost middleware sees the final answer last; <code>input.ctx</code>{" "}
+        is the typed context the chain accumulated, the middleware's own extension included. A hook
+        sees the error envelope of an <code>ApiError</code> thrown past it too —{" "}
+        <code>fail()</code>, a returned{" "}
+        <code>err()</code>, a validation failure, an inner middleware's refusal — and a{" "}
+        <code>Response</code>{" "}
+        an inner middleware short-circuited with. Only middleware whose own "before" half completed
+        runs its hook. An unknown throw (the redacted 500) and a control signal such as{" "}
+        <code>redirect()</code> or <code>notFound()</code>{" "}
+        skip the hooks, and a hook that throws ends the chain. Hooks document nothing: the{" "}
+        <code>@denext/openapi</code> output is the same with or without them.
+      </p>
+      <Code lang="ts">
+        {`import { createApi, withResponseHook } from "denext/server";
+
+const signed = withResponseHook(() => undefined, async (_input, res) => {
+  const headers = new Headers(res.headers);
+  headers.set("x-signature", await sign(await res.clone().arrayBuffer()));
+  return new Response(res.body, { status: res.status, headers });
+});
+
+export const GET = createApi().use(signed).define({}, () => ({ ok: true }));`}
+      </Code>
+
       <h2>CORS and CSRF — cors() and csrf()</h2>
       <Code lang="ts">
         {`// app/api/cart/route.ts

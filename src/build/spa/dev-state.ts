@@ -35,6 +35,7 @@ import {
   CLIENT_PREFIX,
   EXPO_ROUTER_LINKS,
   REACT_NATIVE_SPLASH,
+  spaBasePath,
   spaEntryPath,
   supportInstall,
 } from "./shared.ts";
@@ -359,7 +360,7 @@ function unbundledCompatDefines(
   rnDefine: Record<string, string> | undefined,
 ): Record<string, string> {
   return {
-    ...spaDefines(st.spa, true),
+    ...spaDefines(st.spa, true, spaBasePath(st.paths.config)),
     ...rnDefine,
     "process.env.NODE_ENV": JSON.stringify("development"),
   };
@@ -394,7 +395,7 @@ export async function getUnbundledCss(
       tailwind: spaTailwind(paths),
       graph: await spaCssGraph(paths, platform, "dev"),
     });
-    text = appCss ? await extractRouteCss(roots, appCss) : "";
+    text = appCss ? await extractRouteCss(roots, appCss, { order: "import" }) : "";
   } catch {
     text = "";
   }
