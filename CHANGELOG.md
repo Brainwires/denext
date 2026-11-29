@@ -53,7 +53,9 @@ and this project adheres to
   top-level one as the element's direct child list, a nested one as its own key scope), and a
   promise child as what it resolves to: awaited on the server (a synchronous `renderToString`
   shows the enclosing `<Suspense>` fallback, as for any suspension), unwrapped on the client as
-  `use(promise)` is, suspending to the nearest `<Suspense>`. A single-use iterator (a generator)
+  `use(promise)` is, suspending to the nearest `<Suspense>`. The client's support for them is an
+  on-demand chunk that the first such child loads (that render suspends until it has), so an app
+  that never renders one ships none of it. A single-use iterator (a generator)
   is read once and its items reused by a later walk over the same child, so an island's HTML and
   Flight agree and a memoized element keeps its items; a `Set` or `Map` is read again each render.
 - **`denext test --allow-read=…` runs instead of failing on its implicit `-A`.** Deno refuses

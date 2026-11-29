@@ -17,6 +17,7 @@ import { Suspense } from "../src/runtime/suspense.ts";
 import { useState } from "../src/runtime/hooks.ts";
 import { render, waitFor } from "../src/testing/mod.ts";
 import { iterableChildren } from "../src/jsx/iterable-children.ts";
+import { loadChildUnwrap } from "../src/client/vnode-utils.ts";
 import type { VNode, VNodeChildren } from "../src/jsx/types.ts";
 
 const li = (text: string, key?: string): VNode => h("li", key ? { key } : null, text);
@@ -177,7 +178,18 @@ function findIsland(node: unknown): { c: FlightNode[] } | null {
   return findIsland(n.c);
 }
 
+// The client's iterable / promise child runtime is the on-demand `child-unwrap-*` chunk: the first
+// such child a render reaches suspends it (here the root, which keeps what was on screen) until the
+// chunk has loaded, then the retry renders it. The tests after this one load it up front, so each
+// passes alone under a filter too.
+Deno.test("client: the first iterable child loads the child runtime, then renders", async () => {
+  const screen = await render(h("ul", null, new Set([li("a"), li("b"), li("c")])));
+  await loadChildUnwrap();
+  await waitFor(() => assertEquals(screen.html(), LIST));
+});
+
 Deno.test("client: Set, generator, Map.values() and nested iterables mount their items", async () => {
+  await loadChildUnwrap();
   for (const [name, make] of shapes()) {
     const screen = await render(h("ul", null, make()));
     assertEquals(screen.html(), LIST, name);
@@ -188,6 +200,7 @@ Deno.test("client: Set, generator, Map.values() and nested iterables mount their
 });
 
 Deno.test("client: keys in a Set reorder the DOM nodes, which keep their state", async () => {
+  await loadChildUnwrap();
   let setOrder: (order: string[]) => void = () => {};
   function List(): VNode {
     const [order, set] = useState(["a", "b", "c"]);
@@ -206,6 +219,7 @@ Deno.test("client: keys in a Set reorder the DOM nodes, which keep their state",
 });
 
 Deno.test("client: a generator child in a memoized element survives a re-render", async () => {
+  await loadChildUnwrap();
   let bump: () => void = () => {};
   const list = h("ul", null, items("a", "b", "c")); // created once, reconciled on every render
   function App(): VNode {
@@ -219,6 +233,7 @@ Deno.test("client: a generator child in a memoized element survives a re-render"
 });
 
 Deno.test("client: a promise child suspends to the nearest Suspense, then renders its value", async () => {
+  await loadChildUnwrap();
   let resolve: (v: VNodeChildren) => void = () => {};
   const pending = new Promise<VNodeChildren>((r) => resolve = r);
   const screen = await render(

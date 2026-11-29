@@ -230,7 +230,7 @@ function commitLayoutEffects(effects: Fiber[]): void {
   });
   for (let i = 0; i < effects.length; i++) {
     const f = effects[i];
-    if (f.passiveEffects && f.passiveEffects.length > 0) pendingPassive.push(f);
+    if (f.passiveEffects?.length) pendingPassive.push(f);
   }
   if (pendingPassive.length > 0) schedulePassiveFlush();
 }
