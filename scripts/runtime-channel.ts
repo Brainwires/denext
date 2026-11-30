@@ -574,25 +574,31 @@ export function refuseDroppedReleases(
 
 /**
  * `entries` with `entry` added. The same version again must name the same release document (a
- * published document never changes); its existing entry is kept as it is.
+ * published document never changes); its existing entry is kept as it is, except that `security`
+ * can be raised on it (`publish <tag> --security` for a release first published without it). It
+ * is never lowered: a release once listed as a security fix stays one.
  *
  * @param entries The entries.
  * @param entry The new entry.
- * @returns The entries, and whether `entry` was new.
+ * @returns The entries, whether `entry` was new, and whether an existing one was marked `security`.
  */
 export function withEntry(
   entries: readonly RuntimeChannelRelease[],
   entry: RuntimeChannelRelease,
-): { entries: RuntimeChannelRelease[]; added: boolean } {
-  const existing = entries.find((e) => e.version === entry.version);
-  if (!existing) return { entries: [...entries, entry], added: true };
+): { entries: RuntimeChannelRelease[]; added: boolean; markedSecurity: boolean } {
+  const i = entries.findIndex((e) => e.version === entry.version);
+  if (i === -1) return { entries: [...entries, entry], added: true, markedSecurity: false };
+  const existing = entries[i];
   if (existing.doc.sha256 !== entry.doc.sha256 || existing.doc.size !== entry.doc.size) {
     fail(
       `${entry.version} is already listed with another release document (sha256 ` +
         `${existing.doc.sha256}); a published release document never changes`,
     );
   }
-  return { entries: [...entries], added: false };
+  const out = [...entries];
+  const markedSecurity = entry.security === true && existing.security !== true;
+  if (markedSecurity) out[i] = { ...existing, security: true };
+  return { entries: out, added: false, markedSecurity };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -843,9 +849,12 @@ async function publishRelease(deps: ChannelDeps, tag: string, flags: Flags) {
     security: flags.security === true,
   });
   const current = await agreedPublishedChannel(deps, flags);
-  const { entries, added } = withEntry(await startingEntries(deps, current, flags), entry);
+  const { entries, added, markedSecurity } = withEntry(
+    await startingEntries(deps, current, flags),
+    entry,
+  );
   const what = `${
-    added ? "added" : "kept"
+    added ? "added" : markedSecurity ? "marked as a security release:" : "kept"
   } ${version} (minDenext ${minDenext}, released ${releasedAt})`;
   await signSaveAndPublish(deps, { entries, current, what, docs: [{ version, text }] }, flags);
 }
