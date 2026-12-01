@@ -50,18 +50,67 @@ const processEnv: EnvGet = (key) => {
   }
 };
 
+/** A denext runtime version: `3.0.0-denext.N`, `3.0.0-rc.N`, `2.9.7-denext.N`. */
+const RUNTIME_VERSION = /^\d+\.\d+\.\d+-(?:denext|rc)\.\d+$/;
+
+/** Each local runtime folder's recorded version, read once per process. */
+const localVersions = new Map<string, string | null>();
+
 /**
- * Whether this process builds on denext's pinned runtime (not `DENEXT_DESKTOP_RUNTIME=stock`, not a
- * local `DENEXT_DESKTOP_RUNTIME_DIR` build of unknown version) and its `version` has a feature.
+ * The version a local Deno Desktop runtime build records (`version` in the `BUILD_INFO.json` that
+ * the fork's runtime archives carry), or `null` when the folder has none that reads as a denext
+ * runtime version (a build of unknown version).
+ *
+ * @param dir The `DENEXT_DESKTOP_RUNTIME_DIR` folder.
+ * @param read Reads a text file (default `Deno.readTextFileSync`; a failure reads as no file).
+ * @returns The version, or `null`.
+ */
+export function localRuntimeVersion(
+  dir: string,
+  read: (path: string) => string = Deno.readTextFileSync,
+): string | null {
+  const cached = localVersions.get(dir);
+  if (cached !== undefined) return cached;
+  let version: string | null = null;
+  try {
+    const info = JSON.parse(read(join(dir, "BUILD_INFO.json"))) as { version?: unknown };
+    if (typeof info.version === "string" && RUNTIME_VERSION.test(info.version)) {
+      version = info.version;
+    }
+  } catch {
+    // no BUILD_INFO.json, unreadable or not JSON: unknown
+  }
+  localVersions.set(dir, version);
+  return version;
+}
+
+/**
+ * The runtime version this process builds on: the pin's, a local `DENEXT_DESKTOP_RUNTIME_DIR`
+ * build's recorded version, or `null` for the stock runtime or a local build of unknown version.
+ *
+ * @param env Reads an environment variable.
+ * @param version The pinned runtime's version.
+ * @returns The version, or `null`.
+ */
+export function buildRuntimeVersion(env: EnvGet, version: string): string | null {
+  const mode = (env("DENEXT_DESKTOP_RUNTIME") ?? "").trim().toLowerCase();
+  if (mode === "stock") return null;
+  const dir = env("DENEXT_DESKTOP_RUNTIME_DIR");
+  return dir ? localRuntimeVersion(dir) : version;
+}
+
+/**
+ * Whether this process builds on denext's runtime (not `DENEXT_DESKTOP_RUNTIME=stock`, not a local
+ * `DENEXT_DESKTOP_RUNTIME_DIR` build of unknown version) and its version (the pin's, or the one a
+ * local build records in `BUILD_INFO.json`) has a feature.
  */
 function pinnedRuntimeHas(
   env: EnvGet,
   version: string,
   supports: (version: string) => boolean,
 ): boolean {
-  const mode = (env("DENEXT_DESKTOP_RUNTIME") ?? "").trim().toLowerCase();
-  if (mode === "stock" || env("DENEXT_DESKTOP_RUNTIME_DIR")) return false;
-  return supports(version);
+  const v = buildRuntimeVersion(env, version);
+  return v !== null && supports(v);
 }
 
 /**
@@ -275,10 +324,15 @@ export function desktopDataTokenRuntimeProblem(
     return "DENEXT_DESKTOP_RUNTIME=stock selects the stock Deno Desktop runtime, which does not " +
       "expand $DENO_DESKTOP_DATA / $DENO_DESKTOP_CACHE. Unset DENEXT_DESKTOP_RUNTIME";
   }
-  if (env("DENEXT_DESKTOP_RUNTIME_DIR")) {
-    return "DENEXT_DESKTOP_RUNTIME_DIR points at a local Deno Desktop runtime build of unknown " +
-      "version, which may not expand $DENO_DESKTOP_DATA / $DENO_DESKTOP_CACHE. Unset " +
-      "DENEXT_DESKTOP_RUNTIME_DIR to build on the pinned runtime";
+  const localDir = env("DENEXT_DESKTOP_RUNTIME_DIR");
+  if (localDir) {
+    const local = localRuntimeVersion(localDir);
+    if (local === null) {
+      return "DENEXT_DESKTOP_RUNTIME_DIR points at a local Deno Desktop runtime build of unknown " +
+        "version (no BUILD_INFO.json version), which may not expand $DENO_DESKTOP_DATA / " +
+        "$DENO_DESKTOP_CACHE. Unset DENEXT_DESKTOP_RUNTIME_DIR to build on the pinned runtime";
+    }
+    version = local;
   }
   if (!supportsDesktopDataToken(version)) {
     return `the pinned Deno Desktop runtime is ${version}, and expanding $DENO_DESKTOP_DATA / ` +
@@ -381,7 +435,11 @@ export function desktopRuntimeLabel(
   if ((env("DENEXT_DESKTOP_RUNTIME") ?? "").trim().toLowerCase() === "stock") {
     return "the stock runtime";
   }
-  if (env("DENEXT_DESKTOP_RUNTIME_DIR")) return "a local runtime build";
+  const localDir = env("DENEXT_DESKTOP_RUNTIME_DIR");
+  if (localDir) {
+    const local = localRuntimeVersion(localDir);
+    return local ? `a local runtime build (${local})` : "a local runtime build of unknown version";
+  }
   return `runtime ${version}`;
 }
 

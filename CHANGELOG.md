@@ -15,6 +15,12 @@ and this project adheres to
   (or their `DENEXT_*` env vars) were ignored in tests, so `x-forwarded-for`, `clientIp()`,
   per-address limits and the same-origin checks behaved as if the app had none. They now resolve
   as under `denext start`.
+- **A local Deno Desktop runtime build gets its version's launch policies.** Packaging with
+  `DENEXT_DESKTOP_RUNTIME_DIR` treated the build as of unknown version, so the packaged
+  `laufey-launch.json` lost every version-gated key: `strictPolicy`, the macOS
+  `activationPolicy` (a tray app with `desktop.app.dock: "while-window-open"` started regular and
+  showed a second Dock icon), media capture and the rest. The version now comes from the build's
+  `BUILD_INFO.json`, and a build without one is named in the packaging log with what it loses.
 
 ## [4.24.0] - 2026-11-29
 

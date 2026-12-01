@@ -1204,14 +1204,14 @@ any difference. macOS apps package on a Mac.
 **`denext doctor`** reports the pinned runtime version, whether it is cached and verified on this
 machine, and whether `deno` is the version it needs.
 
-| Variable                           | Effect                                                                           |
-| ---------------------------------- | -------------------------------------------------------------------------------- |
-| `DENEXT_DESKTOP_RUNTIME=pinned`    | The default: denext's runtime, downloaded and verified.                          |
-| `DENEXT_DESKTOP_RUNTIME=stock`     | The stock Deno Desktop runtime, on a stock Deno CLI ([Opting out](#opting-out)). |
-| `DENEXT_DESKTOP_RUNTIME_DIR=<dir>` | A local runtime build, checked for its layout only (runtime work).               |
-| `DENEXT_DESKTOP_RUNTIME_VERIFY=1`  | Re-hash every cached file before use (`--verify-runtime`).                       |
-| `DENEXT_DESKTOP_RUNTIME_ATTEST=1`  | Require `gh attestation verify` of a fresh download (`--attest-runtime`).        |
-| `DENEXT_DESKTOP_RUNTIME_ATTEST=0`  | Never run it (unset: run it when `gh` is signed in, else say so).                |
+| Variable                           | Effect                                                                                                                                                                        |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DENEXT_DESKTOP_RUNTIME=pinned`    | The default: denext's runtime, downloaded and verified.                                                                                                                       |
+| `DENEXT_DESKTOP_RUNTIME=stock`     | The stock Deno Desktop runtime, on a stock Deno CLI ([Opting out](#opting-out)).                                                                                              |
+| `DENEXT_DESKTOP_RUNTIME_DIR=<dir>` | A local runtime build, checked for its layout only (runtime work). Its `BUILD_INFO.json` version decides the packaged launch policies; without one the app gets none of them. |
+| `DENEXT_DESKTOP_RUNTIME_VERIFY=1`  | Re-hash every cached file before use (`--verify-runtime`).                                                                                                                    |
+| `DENEXT_DESKTOP_RUNTIME_ATTEST=1`  | Require `gh attestation verify` of a fresh download (`--attest-runtime`).                                                                                                     |
+| `DENEXT_DESKTOP_RUNTIME_ATTEST=0`  | Never run it (unset: run it when `gh` is signed in, else say so).                                                                                                             |
 
 The provenance check accepts only an attestation from the runtime repository's release workflow
 (`.github/workflows/denext_runtime.yml`) built from the pinned tag. The build may run on a

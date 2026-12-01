@@ -15,13 +15,16 @@ import {
 } from "../src/build/deno-version.ts";
 import { desktopBridgeOrigins } from "../src/build/desktop-app-config.ts";
 import {
+  activationPolicyRuntime,
   desktopCacheTokenRuntime,
   desktopDataTokenRuntime,
   desktopPasskeyRpIds,
+  desktopRuntimeLabel,
   desktopSidecarIntegrityRuntime,
   FIRST_STRICT_LAUNCH_RUNTIME,
   isDesktopProject,
   launchPolicyProblems,
+  localRuntimeVersion,
   staleBackendPackageScripts,
   staleNotarizePackageScripts,
   stalePackageScripts,
@@ -84,6 +87,51 @@ Deno.test("strict launch: only denext's pinned runtime, never stock or a local r
   );
   // The default reads the pin and this process's env.
   assertEquals(typeof strictLaunchRuntime(), "boolean");
+});
+
+Deno.test("a local runtime build gets the launch policies its BUILD_INFO.json version has", () => {
+  const dir = Deno.makeTempDirSync({ prefix: "denext-local-rt-" });
+  try {
+    Deno.writeTextFileSync(
+      join(dir, "BUILD_INFO.json"),
+      JSON.stringify({ name: "deno-desktop-runtime", version: "3.0.0-denext.34" }),
+    );
+    const local = env({ DENEXT_DESKTOP_RUNTIME_DIR: dir });
+    assertEquals(localRuntimeVersion(dir), "3.0.0-denext.34");
+    // the pin's version is ignored for a local build: its own decides
+    assertEquals(strictLaunchRuntime(local, "2.9.7-denext.22"), true);
+    assertEquals(activationPolicyRuntime(local, "2.9.7-denext.22"), true);
+    assertEquals(desktopRuntimeLabel(local), "a local runtime build (3.0.0-denext.34)");
+    // stock still wins
+    assertEquals(
+      strictLaunchRuntime(
+        env({ DENEXT_DESKTOP_RUNTIME: "stock", DENEXT_DESKTOP_RUNTIME_DIR: dir }),
+        "3.0.0-denext.34",
+      ),
+      false,
+    );
+  } finally {
+    Deno.removeSync(dir, { recursive: true });
+  }
+});
+
+Deno.test("localRuntimeVersion: null without a BUILD_INFO.json runtime version", () => {
+  const read = (body: string) => () => body;
+  const fail = () => {
+    throw new Deno.errors.NotFound("no file");
+  };
+  assertEquals(localRuntimeVersion("/rt-missing", fail), null);
+  assertEquals(localRuntimeVersion("/rt-not-json", read("{")), null);
+  assertEquals(localRuntimeVersion("/rt-no-version", read("{}")), null);
+  assertEquals(localRuntimeVersion("/rt-number", read('{"version":34}')), null);
+  assertEquals(localRuntimeVersion("/rt-other", read('{"version":"2.9.8"}')), null);
+  assertEquals(localRuntimeVersion("/rt-rc", read('{"version":"3.0.0-rc.7"}')), "3.0.0-rc.7");
+  // read once per folder
+  assertEquals(localRuntimeVersion("/rt-rc", fail), "3.0.0-rc.7");
+  assertEquals(
+    desktopRuntimeLabel(env({ DENEXT_DESKTOP_RUNTIME_DIR: "/rt-missing" })),
+    "a local runtime build of unknown version",
+  );
 });
 
 Deno.test("desktopPasskeyRpIds: null when off, the lowercased pin when on, [] without a list", () => {

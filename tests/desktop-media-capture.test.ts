@@ -193,7 +193,7 @@ Deno.test("media capture: gated on runtime 3.0.0-denext.10", () => {
   assertEquals(desktopRuntimeLabel(env({ DENEXT_DESKTOP_RUNTIME: "Stock" })), "the stock runtime");
   assertEquals(
     desktopRuntimeLabel(env({ DENEXT_DESKTOP_RUNTIME_DIR: "/x" })),
-    "a local runtime build",
+    "a local runtime build of unknown version",
   );
 
   const problem = mediaCaptureRuntimeProblem(BOTH, false, "runtime 3.0.0-denext.7");
