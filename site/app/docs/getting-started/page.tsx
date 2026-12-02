@@ -40,10 +40,24 @@ brew install brainwires/denext/denext            # Homebrew (macOS, Linux)
 scoop bucket add denext https://github.com/Brainwires/scoop-denext
 scoop install denext/denext                      # Scoop (Windows)
 winget install Brainwires.denext                 # winget (Windows)
-# or, with Deno already installed:
+# or, with Deno already installed (a launcher in ~/.deno/bin, which must be on PATH):
 deno install -A -g -n denext jsr:@denext/denext/cli
 denext runtime install   # then: the toolchain, and every verb cached for offline use`}
       </Code>
+      <p>
+        Each line installs its own{" "}
+        <code>denext</code>, and each upgrades the same way it installed: run{" "}
+        <code>install.sh</code> / <code>install.ps1</code> again, <code>brew upgrade denext</code>,
+        {" "}
+        <code>scoop update denext</code>, <code>winget upgrade Brainwires.denext</code>, or{" "}
+        <code>deno install</code> again with <code>-f</code>. They don&apos;t replace one another:
+        {" "}
+        <code>deno install</code> writes <code>~/.deno/bin/denext</code> and leaves an{" "}
+        <code>install.sh</code> binary in <code>~/.denext/bin</code>{" "}
+        as it is, so the shell runs whichever comes first on PATH. <code>denext version</code>{" "}
+        says which one runs (<code>(binary)</code> for the installers and package managers).{" "}
+        <code>denext upgrade</code> moves a project&apos;s pins, never the command itself.
+      </p>
       <p>
         A script run through a pipe can&apos;t change the PATH of the shell that started it, so{" "}
         <code>install.sh</code>{" "}

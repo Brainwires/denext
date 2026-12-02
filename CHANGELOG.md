@@ -21,6 +21,13 @@ and this project adheres to
   `activationPolicy` (a tray app with `desktop.app.dock: "while-window-open"` started regular and
   showed a second Dock icon), media capture and the rest. The version now comes from the build's
   `BUILD_INFO.json`, and a build without one is named in the packaging log with what it loses.
+- **"Needs a newer denext" names the command that upgrades yours.** `denext runtime list` /
+  `upgrade` and a refused runtime pin said `run "denext upgrade"`, which moves a project's pins
+  and never the `denext` command. They now name the install's own upgrade: the install script
+  again, `brew upgrade denext`, `scoop update denext`, `winget upgrade Brainwires.denext`, or
+  `deno install -A -g -f -n denext jsr:@denext/denext/cli` (then `denext upgrade` for a project).
+  Getting started and the README say that `deno install` writes its own launcher in
+  `~/.deno/bin` (which must be on PATH) and doesn't replace an `install.sh` binary.
 
 ## [4.24.0] - 2026-11-29
 

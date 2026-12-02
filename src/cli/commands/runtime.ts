@@ -76,6 +76,7 @@ import { compareDenoVersions, MIN_RUNTIME } from "../../build/deno-version.ts";
 import { type DepAgeRule, heldUntil, holdHead, readProjectRule } from "../../build/dep-age.ts";
 import { type EnvGet, processEnv } from "../../build/signed-envelope.ts";
 import { setJsonValue } from "../../build/json-edit.ts";
+import { newerDenextFix } from "../../build/cli-upgrade-hint.ts";
 import { type EsbuildBinaryStatus, esbuildBinaryStatus } from "../../build/esbuild/binary.ts";
 import {
   ensureGleamToolchain,
@@ -600,7 +601,7 @@ function upgradeNotes(rt: Rt, p: FloatingPick, staying: string | null, took: boo
   if (p.needsDenext) {
     out.push(
       `denext: runtime ${p.needsDenext.version} needs denext ${p.needsDenext.minDenext} or ` +
-        'newer: run "denext upgrade".',
+        `newer: ${newerDenextFix()}.`,
     );
   }
   return out;

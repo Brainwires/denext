@@ -47,6 +47,7 @@ import type { DesktopRuntimePin } from "./desktop-runtime.ts";
 import { compareDenoVersions, MIN_RUNTIME, MIN_RUNTIME_LAUFEY_API } from "./deno-version.ts";
 import { ESBUILD_VERSION } from "./esbuild/version.ts";
 import { VERSION } from "../version.ts";
+import { newerDenextFix } from "./cli-upgrade-hint.ts";
 import {
   checkChannelRelease,
   checkReleaseDocument,
@@ -583,7 +584,7 @@ function rangeIncompatibility(f: RuntimeFacts, t: CompatTarget): RuntimeIncompat
   if (f.minDenext && compareDenoVersions(denext, f.minDenext) < 0) {
     return {
       kind: "needs-denext",
-      message: `runtime ${f.version} needs denext ${f.minDenext} or newer: run "denext upgrade"`,
+      message: `runtime ${f.version} needs denext ${f.minDenext} or newer: ${newerDenextFix()}`,
     };
   }
   if (f.maxDenext && compareDenoVersions(denext, f.maxDenext) > 0) {

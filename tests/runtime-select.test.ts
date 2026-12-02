@@ -302,7 +302,7 @@ Deno.test("runtimeIncompatibility: the floor, esbuild, laufey and the denext ran
   assertEquals(kind({ ...facts, minDenext: "4.22.0" }, { denext: "4.20.1" }), "needs-denext");
   assertStringIncludes(
     runtimeIncompatibility({ ...facts, minDenext: "4.22.0" }, { denext: "4.20.1" })!.message,
-    'needs denext 4.22.0 or newer: run "denext upgrade"',
+    "needs denext 4.22.0 or newer: upgrade the denext command (",
   );
   assertEquals(kind({ ...facts, maxDenext: "4.19.9" }, { denext: "4.20.1" }), "drops-denext");
   assertEquals(

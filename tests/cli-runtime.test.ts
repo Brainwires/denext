@@ -423,7 +423,7 @@ Deno.test("runtime upgrade: a newer release that needs a newer denext is named w
     assertEquals(w.installed, [V31]);
     assertStringIncludes(
       text(w.out),
-      `runtime ${V33} needs denext 99.0.0 or newer: run "denext upgrade".`,
+      `runtime ${V33} needs denext 99.0.0 or newer: upgrade the denext command (`,
     );
     assertEquals(await run(w, ["upgrade"], { "dry-run": true }, true), 0);
     assertEquals(JSON.parse(text(w.out)).needsDenext, { version: V33, minDenext: "99.0.0" });

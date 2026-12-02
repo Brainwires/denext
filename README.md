@@ -409,13 +409,19 @@ downloaded and SHA-256-verified on first need. Four ways to get it:
    gets a native Arm64 binary). Package managers: `brew install brainwires/denext/denext`
    (Homebrew, macOS and Linux), `scoop bucket add denext https://github.com/Brainwires/scoop-denext`
    then `scoop install denext/denext` (Scoop), `winget install Brainwires.denext` (winget).
-2. `deno install -A -g -n denext jsr:@denext/denext/cli` — a launcher through your Deno (then
-   `denext runtime install` fetches the toolchain and caches every verb for offline use).
+2. `deno install -A -g -n denext jsr:@denext/denext/cli` — a launcher through your Deno in
+   `~/.deno/bin`, which must be on PATH (then `denext runtime install` fetches the toolchain and
+   caches every verb for offline use). It doesn't replace a binary from 1., which stays in
+   `~/.denext/bin`; the shell runs whichever comes first on PATH.
 3. `deno task compile` from a checkout.
 4. Nothing at all: `deno run -A jsr:@denext/denext/cli <verb>` does the same thing, and the
    scaffolded `dev` / `build` / `start` tasks run that CLI pinned to the project's version. Deno
    applies the working directory's `deno.json` to that CLI, so on a repository you don't trust add
    `--no-config`: https://denext.dev/docs/security#untrusted-repositories
+
+Each upgrades the way it installed: the install script again, `brew upgrade denext`, `scoop update
+denext`, `winget upgrade Brainwires.denext`, or `deno install … -f`. `denext upgrade` moves a
+project's pins, not the command.
 
 A project is a `deno.json` with the JSX settings, the import map and the lint plugin — no
 `node_modules`, no lockfile churn:
