@@ -41,6 +41,7 @@ import {
   windowMenuAppItemsProblem,
 } from "./menu-config.ts";
 import type { DesktopWindowMenuItemContext } from "./window-menu.ts";
+import type { DockProgressOptions } from "./dock-progress.ts";
 
 /** The native id prefix of a custom menu's items. */
 export const MENU_ITEM_PREFIX = "denext:menu:";
@@ -128,6 +129,17 @@ export interface DesktopAppMenusApi {
    * throws `validation` otherwise.
    */
   setDockMenu(items: readonly DesktopDockMenuItem[] | null): void;
+  /**
+   * Show a progress bar on the app's icon, as a browser shows a download: drawn on the Dock tile
+   * (macOS, under the badge), the taskbar button's progress (Windows), or the app's launcher where
+   * a dock reads launcher badges (Linux). With no window open too (a tray app). `value` is 0..1
+   * (clamped); `null` removes the bar. `options.mode`: `"normal"` (the default),
+   * `"indeterminate"`, `"error"` (red) or `"paused"` (yellow). Throws a `TypeError` for `NaN`, a
+   * value that isn't a number or an unknown mode.
+   *
+   * @returns Whether it applied: `false` on a runtime without `Deno.dock.setProgress`.
+   */
+  setProgress(value: number | null, options?: DockProgressOptions): boolean;
   /**
    * Call `fn` once per click on a Dock menu item, the backend's and the pages' quick actions alike,
    * with its id and the key window (`{ id, key? }`, or `null` with no window open): with no window

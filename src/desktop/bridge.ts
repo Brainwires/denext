@@ -535,6 +535,7 @@ function hostAppMenus(api: DesktopAppMenusApi | undefined): DesktopAppMenusApi {
     setWindowMenuAppItems: none,
     onAppMenuItem: () => () => {},
     setDockMenu: none,
+    setProgress: () => false,
     onDockMenuItem: () => () => {},
     getApplicationMenu: () => null,
     getDockMenu: () => null,

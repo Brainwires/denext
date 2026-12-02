@@ -699,7 +699,7 @@ focusable: false, … })` (`macosHiddenMode: "orderOut"` really removes a hidden
 default keeps it in, invisible, at full timer rate; on macOS an `overlay: true, focusable: false` panel shown again never takes the
 keyboard, `focusWindow()` makes it key without activating the app, `setVisibleOnAllWorkspaces(false)` keeps it on one Space) and the overlay calls
 (`setHitRegion`, `setIgnoreMouseEvents`, `setVisibleOnAllWorkspaces`) in `denext/desktop/window`,
-`setBadge(n)`, `bounce()`, Handoff / Spotlight on macOS (`setUserActivity({ type, title, url, userInfo,
+`setBadge(n)`, `setProgress(v, { mode })` (a progress bar on the icon, `null` removes it; `app.setProgress` / `host.setProgress` with no window open), `bounce()`, Handoff / Spotlight on macOS (`setUserActivity({ type, title, url, userInfo,
 searchable })`, `onUserActivityContinued`; list the types in `desktop.macos.userActivityTypes`);
 `setQuickActions` sets the macOS Dock menu (separators, `{ title, submenu }`, `checked` / `enabled` there; a click reaches one listening page);
 the backend's own Dock items come first: `runDesktop({ dockMenu, onDockMenuItem })` / `app.setDockMenu([{ id, label }, { type: "separator" }, { label, submenu }])`

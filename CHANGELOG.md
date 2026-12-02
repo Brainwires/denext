@@ -8,6 +8,18 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **A progress bar on a desktop app's icon.** `setProgress(value, { mode })` from
+  `denext/desktop/app`, and on `runDesktop`'s result and an extension's host, shows a progress
+  bar on the app's icon, as a browser does for a download: drawn on the Dock tile on macOS (the
+  badge stays on top), the taskbar button's progress on Windows, and the app's launcher where a
+  Linux dock reads launcher badges. `value` runs from 0 to 1 (clamped; `NaN` is a `TypeError`),
+  `null` removes it, and `mode` is `"normal"`, `"indeterminate"`, `"error"` (red) or `"paused"`
+  (yellow). It belongs to the app, so a tray app with no window open can show it.
+  `appCapabilities().progress` says whether the runtime has it; without it the page's call rejects
+  `unsupported` and the backend's returns `false`.
+
 ### Fixed
 
 - **`createTestApp` applies the app's proxy and origin settings.** `trustForwardedHeaders`,

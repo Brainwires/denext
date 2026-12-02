@@ -84,6 +84,7 @@ import {
   trayMouseDetail,
 } from "../tray-events.ts";
 import { resolveTrayIcon, trayIconProblem } from "../tray-icons.ts";
+import { dockProgressArgs } from "../dock-progress.ts";
 
 /** The most tray icons the page may hold. */
 const MAX_TRAYS = 8;
@@ -115,6 +116,8 @@ export type ActivationPolicy = "regular" | "accessory" | "prohibited";
 /** `Deno.dock`, as far as this module uses it. */
 export interface DockLike extends EventTarget {
   setBadge(text: string | null): void;
+  /** The icon's progress bar (denext's runtime, laufey API 61); absent on older runtimes. */
+  setProgress?(value: number | null, mode?: string): void;
   bounce(critical?: boolean): void;
   setMenu?(menu: DesktopMenuItem[] | null): void;
   setVisible?(visible: boolean): void;
@@ -300,6 +303,8 @@ const NO_API = "this Deno Desktop runtime has no API for it";
 
 /** Why the badge / attention request is missing. */
 const NO_DOCK = "this Deno Desktop runtime has no Deno.dock";
+/** Why the icon's progress bar is missing on a runtime with a Dock. */
+const NO_PROGRESS = "this Deno Desktop runtime has no Deno.dock.setProgress";
 
 /**
  * `unsupported` (501), with the reason in the message and as `data.reason` for the page.
@@ -879,6 +884,7 @@ async function appCapabilities(s: AppState) {
     sessionType: facts.sessionType,
     cookieEncryption: facts.cookieEncryption,
     badge: typeof dock?.setBadge === "function",
+    progress: typeof dock?.setProgress === "function",
     badgeShows: facts.badge,
     badgeReason: facts.badgeReason,
     sandbox: facts.sandbox,
@@ -1009,6 +1015,19 @@ function menuAndDockMethods(s: AppState): DesktopCapability["methods"] {
         if (typeof dock?.setBadge !== "function") throw unsupported("a badge", NO_DOCK);
         // The runtime takes a string: `null` would show as the text "null"; "" clears the badge.
         dock.setBadge(shortText(argsOf(args).text, "text") ?? "");
+        return null;
+      },
+    },
+    setProgress: {
+      handler: (args) => {
+        const dock = s.dock;
+        if (typeof dock?.setProgress !== "function") {
+          throw unsupported("a progress bar", dock ? NO_PROGRESS : NO_DOCK);
+        }
+        const a = argsOf(args);
+        const checked = dockProgressArgs(a.value, a.mode);
+        if (typeof checked === "string") throw invalid(`setProgress: ${checked}`);
+        dock.setProgress(checked.value, checked.mode);
         return null;
       },
     },

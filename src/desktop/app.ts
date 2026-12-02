@@ -4,10 +4,10 @@
  * taskbar badge and attention request, system-wide keyboard shortcuts, starting the app at
  * login, and Handoff / Spotlight user activities (macOS).
  *
- * - The menu, tray, badge and attention calls go to the runtime's `app` capability, which
- *   `runDesktop` registers for every app (no `denext desktop add`). They work under the stock
- *   runtime too; denext's pinned runtime adds accelerators on every OS and menu icons / tooltips
- *   (see {@linkcode appCapabilities}).
+ * - The menu, tray, badge, progress bar and attention calls go to the runtime's `app`
+ *   capability, which `runDesktop` registers for every app (no `denext desktop add`). They work
+ *   under the stock runtime too, all but the progress bar; denext's pinned runtime adds
+ *   accelerators on every OS and menu icons / tooltips (see {@linkcode appCapabilities}).
  * - {@linkcode setUserActivity} / {@linkcode onUserActivityContinued} (Handoff and Spotlight) go to
  *   the same capability and need a denext Deno Desktop runtime with user activities on macOS;
  *   elsewhere (and on an older runtime) `setUserActivity` resolves `false`.
@@ -58,6 +58,7 @@ import type {
   MenuSnapshotItem,
 } from "./menu-config.ts";
 import { menuWire } from "./menu-wire.ts";
+import { dockProgressArgs, type DockProgressOptions } from "./dock-progress.ts";
 import { pullQueue } from "./pull.ts";
 import type { TrayEventType, TrayMouseDetail } from "./tray-events.ts";
 import type { TrayIconSet } from "./tray-icons.ts";
@@ -206,6 +207,8 @@ export interface AppCapabilities {
   readonly cookieEncryption: "os" | "basic" | PlatformUnknown | null;
   /** {@linkcode setBadge} works. */
   readonly badge: boolean;
+  /** {@linkcode setProgress} works (denext's runtime with `Deno.dock.setProgress`). */
+  readonly progress: boolean;
   /**
    * Where the badge shows: `"dock"` (the macOS Dock tile), `"launcher-entry"` (Linux: a count on
    * the app's launcher, where a dock reads it: Ubuntu's dock, Dash to Dock, Plasma's task manager)
@@ -361,6 +364,7 @@ export async function appCapabilities(): Promise<AppCapabilities> {
     sessionType: oneOf(raw, "sessionType", ["wayland", "x11", "tty", null] as const),
     cookieEncryption: oneOf(raw, "cookieEncryption", ["os", "basic", null] as const),
     badge: flag("badge"),
+    progress: flag("progress"),
     badgeShows: oneOf(raw, "badgeShows", ["dock", "launcher-entry", "title"] as const),
     badgeReason: text(raw, "badgeReason"),
     sandbox: oneOf(raw, "sandbox", ["namespace", "setuid", "chromium", "off", null] as const),
@@ -511,6 +515,41 @@ export async function setWindowMenuAppItems(
 export async function setBadge(badge: string | number | null): Promise<void> {
   const text = badge === null || badge === 0 || badge === "" ? null : String(badge);
   await desktopRpc("app", "setBadge", { text });
+}
+
+/** How the icon's progress bar shows, and its options (for {@linkcode setProgress}). */
+export type { DockProgressMode, DockProgressOptions } from "./dock-progress.ts";
+
+/**
+ * Show a progress bar on the app's icon, as a browser shows a download: drawn on the Dock tile on
+ * macOS (the badge stays on top), the taskbar button's progress on Windows, and on Linux the app's
+ * launcher where a dock reads launcher badges (Ubuntu's dock, Dash to Dock, Plasma's task manager).
+ * It belongs to the app, not a window: it stays while every window is closed.
+ * `appCapabilities().progress` says whether the runtime has it; without it the call rejects
+ * `unsupported`.
+ *
+ * @example
+ * ```ts
+ * import { setProgress } from "denext/desktop/app";
+ *
+ * await setProgress(0.4);                     // 40 %
+ * await setProgress(0.4, { mode: "paused" }); // yellow (macOS, Windows)
+ * await setProgress(null);                    // remove the bar
+ * ```
+ *
+ * @param value 0..1 (clamped), or `null` to remove the bar. `NaN` is a `TypeError`.
+ * @param options `mode`: `"normal"` (the default), `"indeterminate"` (activity without a value;
+ *   no bar on Linux), `"error"` (red) or `"paused"` (yellow); the Linux launcher has no colours.
+ * @returns A promise that settles once it is shown.
+ */
+export async function setProgress(
+  value: number | null,
+  options: DockProgressOptions = {},
+): Promise<void> {
+  // Checked here: JSON would carry NaN as null, which removes the bar.
+  const args = dockProgressArgs(value, options.mode);
+  if (typeof args === "string") throw new TypeError(`setProgress: ${args}`);
+  await desktopRpc("app", "setProgress", args);
 }
 
 /**

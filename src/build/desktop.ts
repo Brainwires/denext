@@ -138,6 +138,8 @@ export type {
   DesktopAppMenusApi,
   DesktopDockMenuItemHandler,
 } from "../desktop/app-menus.ts";
+/** The app icon's progress bar (`setProgress` on the result and an extension's host). */
+export type { DockProgressMode, DockProgressOptions } from "../desktop/dock-progress.ts";
 export type {
   DesktopDockMenuItem,
   DesktopMenuAnchor,

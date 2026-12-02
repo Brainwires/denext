@@ -17,6 +17,7 @@ import {
   setLaunchAtLogin,
   setMenu,
   setMenuItemState,
+  setProgress,
   setWindowMenuAppItems,
   shortcutCapabilities,
   unregisterAllShortcuts,
@@ -299,8 +300,38 @@ Deno.test("launch at login: get / set states", async () => {
   });
 });
 
+Deno.test("setProgress: the checked value and mode on the wire; NaN throws without a request", async () => {
+  await inDesktop({
+    app: {
+      setProgress: () => null,
+      capabilities: () => ({ progress: true }),
+    },
+  }, async (rt) => {
+    await setProgress(0.25);
+    await setProgress(1.5, { mode: "error" });
+    await setProgress(0.5, { mode: "indeterminate" });
+    await setProgress(null);
+    // JSON would carry NaN as null (which removes the bar): refused here instead.
+    await assertRejects(() => setProgress(NaN), TypeError, "NaN");
+    await assertRejects(
+      () => setProgress(0.5, { mode: "warning" as never }),
+      TypeError,
+      "unknown mode",
+    );
+    assertEquals(rt.calls.map((c) => [c.method, c.args]), [
+      ["setProgress", { value: 0.25, mode: "normal" }],
+      ["setProgress", { value: 1, mode: "error" }],
+      ["setProgress", { value: 0.5, mode: "indeterminate" }],
+      ["setProgress", { value: null, mode: "normal" }],
+    ]);
+    assertEquals((await appCapabilities()).progress, true);
+  });
+});
+
 Deno.test("off desktop: every call rejects unavailable without a request", async () => {
-  for (const p of [setAppMenu([]), setBadge(1), getLaunchAtLogin(), listShortcuts()]) {
+  for (
+    const p of [setAppMenu([]), setBadge(1), setProgress(0.5), getLaunchAtLogin(), listShortcuts()]
+  ) {
     const err = await assertRejects(() => p);
     assertEquals((err as { code?: string }).code, "unavailable");
   }

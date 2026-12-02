@@ -4678,7 +4678,7 @@ await app.notify({
         <code>appCapabilities()</code>).
       </p>
       <Code lang="ts">
-        {`import { bounce, createTray, onAppMenuItem, setAppMenu, setBadge } from "denext/desktop/app";
+        {`import { bounce, createTray, onAppMenuItem, setAppMenu, setBadge, setProgress } from "denext/desktop/app";
 import { focusWindow, showWindow } from "denext/desktop/window";
 
 await setAppMenu([
@@ -4700,6 +4700,7 @@ tray.onMenuItem(async (id) => {
 });
 
 await setBadge(3);                // the Dock / taskbar badge; null clears it
+await setProgress(0.4);           // a progress bar on the icon; null removes it
 await bounce({ critical: true }); // until the app is focused`}
       </Code>
       <ul>
@@ -4750,6 +4751,24 @@ await bounce({ critical: true }); // until the app is focused`}
           says which (<code>"dock"</code>, <code>"launcher-entry"</code> or{" "}
           <code>"title"</code>, with <code>badgeReason</code>). <code>bounce</code>{" "}
           bounces the Dock icon, flashes the taskbar button or marks the window urgent.
+        </li>
+        <li id="desktop-dock-progress">
+          <code>setProgress(value, {`{ mode }`})</code>{" "}
+          puts a progress bar on the app&apos;s icon, as a browser shows a download:{" "}
+          <code>value</code> runs from 0 to 1 (clamped; <code>NaN</code> is a{" "}
+          <code>TypeError</code>) and <code>null</code> removes the bar; <code>mode</code> is{" "}
+          <code>"normal"</code> (the default), <code>"indeterminate"</code>{" "}
+          (activity without a value), <code>"error"</code> (red) or <code>"paused"</code>{" "}
+          (yellow). On macOS it is drawn on the Dock tile, with the badge on top; on Windows it is
+          the taskbar button&apos;s progress; on Linux it is the app&apos;s launcher where a dock
+          reads launcher badges, as for the badge, with no colours and no indeterminate bar. It
+          belongs to the app, not a window, so it stays while every window is closed: the backend
+          sets it with <code>setProgress(value, {`{ mode }`})</code> on what{" "}
+          <code>runDesktop()</code>{" "}
+          resolves with and on an extension&apos;s host (it returns whether it applied), a tray app
+          with no window open included. It needs denext&apos;s runtime with{" "}
+          <code>Deno.dock.setProgress</code>: <code>appCapabilities().progress</code>{" "}
+          says so, and without it the page&apos;s call rejects <code>unsupported</code>.
         </li>
         <li id="desktop-dock-menu">
           The Dock menu is <code>denext/mobile</code>&apos;s <code>setQuickActions</code> /{" "}

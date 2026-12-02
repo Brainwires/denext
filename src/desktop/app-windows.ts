@@ -57,6 +57,7 @@ import {
   type WindowMenu,
 } from "./window-menu.ts";
 import type { DesktopDockMenuItem, DesktopMenuSettings } from "./menu-config.ts";
+import { dockProgressArgs, type DockProgressOptions } from "./dock-progress.ts";
 import {
   type DesktopAppMenuItemContext,
   type DesktopAppMenuItemHandler,
@@ -978,6 +979,22 @@ function windowMenuSnapshot(st: SetupState, ref: string) {
   return menuSnapshotOf(() => win?.getApplicationMenu?.());
 }
 
+/**
+ * `setProgress` from `desktop.ts` and extensions: straight to `Deno.dock`, so it needs no window
+ * (nor the `app` controller). Bad arguments throw a `TypeError`.
+ */
+function setDockProgress(
+  dock: DockLike | undefined,
+  value: number | null,
+  options: DockProgressOptions | undefined,
+): boolean {
+  const args = dockProgressArgs(value, options?.mode);
+  if (typeof args === "string") throw new TypeError(`setProgress: ${args}`);
+  if (typeof dock?.setProgress !== "function") return false;
+  dock.setProgress(args.value, args.mode);
+  return true;
+}
+
 /** The custom menus' calls for `desktop.ts` and extensions (over the `app` controller). */
 function appMenusApi(st: SetupState): DesktopAppMenusApi {
   const app = (): AppController => {
@@ -996,6 +1013,7 @@ function appMenusApi(st: SetupState): DesktopAppMenusApi {
       return () => void st.appMenuHandlers.delete(fn);
     },
     setDockMenu: (items) => app().setDockMenu(items),
+    setProgress: (value, options) => setDockProgress(st.dock, value, options),
     onDockMenuItem: (fn) => {
       st.dockMenuHandlers.add(fn);
       return () => void st.dockMenuHandlers.delete(fn);
@@ -1280,6 +1298,7 @@ export function noDesktopWindows(): DesktopAppMenusApi & {
     setWindowMenuAppItems: noMenus,
     onAppMenuItem: () => () => {},
     setDockMenu: noMenus,
+    setProgress: () => false,
     onDockMenuItem: () => () => {},
     getApplicationMenu: () => null,
     getDockMenu: () => null,

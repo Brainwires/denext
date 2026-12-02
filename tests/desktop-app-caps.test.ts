@@ -690,8 +690,12 @@ class FakeDock extends EventTarget implements DockLike {
   badge: string | null = null;
   bounces: boolean[] = [];
   menu: DesktopMenuItem[] | null = null;
+  progress: Array<[number | null, string | undefined]> = [];
   setBadge(text: string | null) {
     this.badge = text;
+  }
+  setProgress(value: number | null, mode?: string) {
+    this.progress.push([value, mode]);
   }
   bounce(critical?: boolean) {
     this.bounces.push(critical === true);
@@ -1430,6 +1434,7 @@ Deno.test("app: no window, dock or api — capabilities fall back and dock calls
     sessionType: "unknown",
     cookieEncryption: "unknown",
     badge: false,
+    progress: false,
     badgeShows: "unknown",
     badgeReason: null,
     sandbox: "unknown",
@@ -1463,8 +1468,49 @@ Deno.test("app: no window, dock or api — capabilities fall back and dock calls
     trayTitle: false,
   });
   assertEquals(await codeOf(call(cap, "setBadge", { text: "1" })), "unsupported");
+  assertEquals(await codeOf(call(cap, "setProgress", { value: 0.5 })), "unsupported");
   assertEquals(await codeOf(call(cap, "bounce", null)), "unsupported");
   assertEquals(await call(cap, "setDockMenu", { menu: [] }), { applied: false });
+});
+
+Deno.test("app: the icon's progress bar goes to Deno.dock.setProgress, clamped; null removes it", async () => {
+  const { cap, dock } = appController();
+  assertEquals((await call(cap, "capabilities") as Record<string, unknown>).progress, true);
+  await call(cap, "setProgress", { value: 0.5 });
+  await call(cap, "setProgress", { value: 2, mode: "error" });
+  await call(cap, "setProgress", { value: -1, mode: "paused" });
+  await call(cap, "setProgress", { value: 0.3, mode: "indeterminate" });
+  await call(cap, "setProgress", { value: null });
+  await call(cap, "setProgress", null);
+  assertEquals(dock.progress, [
+    [0.5, "normal"],
+    [1, "error"],
+    [0, "paused"],
+    [0.3, "indeterminate"],
+    [null, "normal"],
+    [null, "normal"],
+  ]);
+  // NaN, a non-number and an unknown mode are refused, never drawn.
+  assertEquals(await codeOf(call(cap, "setProgress", { value: NaN })), "validation");
+  assertEquals(await codeOf(call(cap, "setProgress", { value: "1" })), "validation");
+  assertEquals(
+    await codeOf(call(cap, "setProgress", { value: 0.5, mode: "warning" })),
+    "validation",
+  );
+  assertEquals(dock.progress.length, 6);
+  // A Deno.dock without setProgress (the stock runtime, an older one): unsupported, with why.
+  const old = createAppController({
+    window: undefined,
+    emit: () => {},
+    Tray: FakeTray,
+    dock: Object.assign(new EventTarget(), { setBadge() {}, bounce() {} }),
+    os: "darwin",
+  }).capability;
+  assertEquals((await call(old, "capabilities") as Record<string, unknown>).progress, false);
+  assertEquals(
+    (await unsupportedOf(call(old, "setProgress", { value: 0.5 }))).data?.reason,
+    "this Deno Desktop runtime has no Deno.dock.setProgress",
+  );
 });
 
 Deno.test("app: badge text is checked; an empty dock menu clears it; install is idempotent", async () => {
@@ -1958,6 +2004,10 @@ Deno.test("app: no Deno.Tray, Deno.dock or app menu — unsupported carries a re
   );
   assertEquals(
     (await unsupportedOf(call(cap, "setBadge", { text: "1" }))).data?.reason,
+    "this Deno Desktop runtime has no Deno.dock",
+  );
+  assertEquals(
+    (await unsupportedOf(call(cap, "setProgress", { value: 1 }))).data?.reason,
     "this Deno Desktop runtime has no Deno.dock",
   );
   const reason = (await unsupportedOf(call(cap, "bounce", {}))).data?.reason;

@@ -3,8 +3,9 @@
 // (`setDockMenu`, `runDesktop({ dockMenu })`) checked and merged before the pages' quick actions,
 // colliding ids refused both ways, every click delivered once to the backend's handlers (with no
 // window open too) and a page's item to exactly one listening page, `windows.closed()`, the
-// application / Dock menu read-back passed through and feature-probed, and the page side's wire —
-// against fake runtime windows, a fake `Deno.dock` and the fake bridge.
+// application / Dock menu read-back passed through and feature-probed, the backend's progress bar on
+// the icon (`setProgress`, with no window open too), and the page side's wire — against fake
+// runtime windows, a fake `Deno.dock` and the fake bridge.
 
 import { assert, assertEquals, assertRejects, assertThrows } from "@std/assert";
 import type { DesktopCapability, DesktopCapCtx } from "../src/desktop/extension.ts";
@@ -79,7 +80,11 @@ const READ_BACK = [{
 class FakeDock extends EventTarget implements DockLike {
   menu: DesktopMenuItem[] | null = null;
   sets = 0;
+  progress: Array<[number | null, string | undefined]> = [];
   setBadge() {}
+  setProgress(value: number | null, mode?: string) {
+    this.progress.push([value, mode]);
+  }
   bounce() {}
   setMenu(menu: DesktopMenuItem[] | null) {
     this.menu = menu;
@@ -384,6 +389,52 @@ Deno.test("menu read-back: the page's calls and appCapabilities().menuSnapshot f
   assertEquals([host.getApplicationMenu(), host.getDockMenu()], [null, null]);
   assertThrows(() => host!.setDockMenu([]));
   host.onDockMenuItem(() => {})();
+});
+
+Deno.test("dock progress: the backend sets it on Deno.dock, with every window closed too", () => {
+  const { s, main, dock } = setup();
+  assertEquals(s.appMenus.setProgress(0.25), true);
+  assertEquals(s.appMenus.setProgress(4, { mode: "error" }), true, "clamped");
+  // A tray app with no window open: the bar belongs to the app.
+  assert(main.userClose());
+  assertEquals(s.appMenus.setProgress(0.5, { mode: "indeterminate" }), true);
+  assertEquals(s.appMenus.setProgress(null), true);
+  assertEquals(dock.progress, [
+    [0.25, "normal"],
+    [1, "error"],
+    [0.5, "indeterminate"],
+    [null, "normal"],
+  ]);
+  // Bad arguments throw a TypeError and never reach the Dock.
+  assertThrows(() => s.appMenus.setProgress(NaN), TypeError, "NaN");
+  assertThrows(() => s.appMenus.setProgress("1" as never), TypeError, "a number");
+  assertThrows(
+    () => s.appMenus.setProgress(0.5, { mode: "warning" as never }),
+    TypeError,
+    "unknown mode",
+  );
+  assertEquals(dock.progress.length, 4);
+  // A runtime whose Deno.dock has no setProgress, or none at all: false.
+  const old = setup({ dock: Object.assign(new FakeDock(), { setProgress: undefined }) });
+  assertEquals(old.s.appMenus.setProgress(0.5), false);
+  assertEquals(setup({ dock: null }).s.appMenus.setProgress(0.5), false);
+  // A launch with no windows (a sidecar's child) leaves the Dock alone.
+  assertEquals(noDesktopWindows().setProgress(0.5), false);
+});
+
+Deno.test("dock progress: an extension's host sets it; false with no app menus wired", () => {
+  const { s, dock } = setup();
+  let host: DesktopExtensionHost | undefined;
+  createDesktopBridge([{ name: "x", methods: {}, setup: (h) => void (host = h) }], {
+    appMenus: s.appMenus,
+  });
+  assert(host);
+  assertEquals(host.setProgress(0.75, { mode: "paused" }), true);
+  assertEquals(dock.progress, [[0.75, "paused"]]);
+  let bare: DesktopExtensionHost | undefined;
+  createDesktopBridge([{ name: "y", methods: {}, setup: (h) => void (bare = h) }]);
+  assert(bare);
+  assertEquals(bare.setProgress(0.75), false);
 });
 
 // ---------------------------------------------------------------------------------------------
