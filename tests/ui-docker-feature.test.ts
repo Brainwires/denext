@@ -661,7 +661,10 @@ Deno.test("compose editor: an opaque file is read-only with the regeneration dif
 /**
  * An alias bomb (see tests/build-compose-edit.test.ts): a tiny file whose aliases expand to
  * 9^9 nodes. Modelling it used to block the single-threaded UI server for ten seconds and end in
- * a 500 — `inspectCompose` ran outside the snapshot's try.
+ * a 500 — `inspectCompose` ran outside the snapshot's try. The guard's own speed is asserted in
+ * build-compose-edit.test.ts (under a second); here three round trips through the UI server must
+ * stay well under that ten-second block, with room for a loaded CI host (one took over a second
+ * beside another full suite on the same eight cores, runtime-compat run 47003335544).
  */
 const BOMB = (() => {
   let text = 'x-a0: &a0 ["lol"]\n';
@@ -671,7 +674,7 @@ const BOMB = (() => {
   return `${text}services:\n  web:\n    image: nginx\n    environment: *a8\n`;
 })();
 
-Deno.test("compose editor: an alias bomb is an opaque file answered within a second, never a 500", async () => {
+Deno.test("compose editor: an alias bomb is an opaque file answered without the ten-second block, never a 500", async () => {
   const h = await ui();
   try {
     await Deno.writeTextFile(join(h.dir, COMPOSE), BOMB);
@@ -691,7 +694,7 @@ Deno.test("compose editor: an alias bomb is an opaque file answered within a sec
     });
     assertEquals(res.status, 400);
     assertStringIncludes(await res.text(), "cannot follow it");
-    assert(performance.now() - started < 1000, "answered within a second");
+    assert(performance.now() - started < 5000, "answered without the ten-second block");
     assertEquals(await composeOnDisk(h), BOMB);
   } finally {
     await stop(h);
