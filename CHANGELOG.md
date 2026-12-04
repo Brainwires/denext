@@ -8,6 +8,15 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [4.24.1] - 2026-12-04
+
+### Changed
+
+- **Runtime 3.0.0-denext.36.** The bundled Deno toolchain and Desktop runtime move to
+  3.0.0-denext.36 (rollback 3.0.0-denext.30), the newest runtime with every published security
+  fix; a release never bundles a runtime with a known vulnerability. Installs on an older runtime
+  can also move with `denext runtime upgrade`.
+
 ### Fixed
 
 - **A detached sidecar's log rotation no longer loses the rotated log.** Its periodic check could
@@ -49,13 +58,6 @@ and this project adheres to
   too, and their `updateUser` writes only the fields it is given, so the email key changes only
   when a new email is passed. The punycode re-key of older SQLite rows skips any row whose
   address doesn't read back intact.
-
-### Changed
-
-- **Runtime 3.0.0-denext.36.** The bundled Deno toolchain and Desktop runtime move to
-  3.0.0-denext.36 (rollback 3.0.0-denext.30), the newest runtime with every published security
-  fix; a release never bundles a runtime with a known vulnerability. Installs on an older runtime
-  can also move with `denext runtime upgrade`.
 
 ## [4.24.0] - 2026-11-29
 
@@ -23498,7 +23500,8 @@ reconciler, the router, the middleware runner, **and** the linter together.
   `notFound()`, middleware, client navigation, and the lint plugin — 75 passing.
   Ships a tiny in-memory DOM shim so reconciler tests need no third-party DOM.
 
-[Unreleased]: https://github.com/Brainwires/denext/compare/v4.24.0...development
+[Unreleased]: https://github.com/Brainwires/denext/compare/v4.24.1...development
+[4.24.1]: https://jsr.io/@denext/denext@4.24.1
 [4.24.0]: https://jsr.io/@denext/denext@4.24.0
 [4.23.0]: https://jsr.io/@denext/denext@4.23.0
 [4.22.0]: https://jsr.io/@denext/denext@4.22.0
