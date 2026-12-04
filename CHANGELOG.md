@@ -10,6 +10,9 @@ and this project adheres to
 
 ### Fixed
 
+- **A detached sidecar's log rotation no longer loses the rotated log.** Its periodic check could
+  start while the previous rotation was still copying, see the old size, and copy the
+  just-emptied log over the `.1` file. A check now waits for the previous one to finish.
 - **`createTestApp` applies the app's proxy and origin settings.** `trustForwardedHeaders`,
   `canonicalOrigin`, `rateLimitHeader`, `rateLimitTrustedProxies` and `rateLimitLocalAddresses`
   (or their `DENEXT_*` env vars) were ignored in tests, so `x-forwarded-for`, `clientIp()`,
