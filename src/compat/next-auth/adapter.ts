@@ -27,6 +27,7 @@ import type {
   VerificationTokenRef,
 } from "../../server/auth/adapter.ts";
 import { decodeCbor } from "../../server/auth/cbor.ts";
+import { assertNoControlCharacter, hasControlCharacter } from "../../server/auth/email-key.ts";
 import { type CacheStore, getCacheStore } from "../../server/cache.ts";
 import { base64UrlDecode } from "../../server/auth/oauth.ts";
 import { markWithoutAuthLevel, type SessionStore } from "../../server/auth/session-store.ts";
@@ -669,6 +670,7 @@ export function fromAuthJsAdapter(
   };
   const bridged: AuthAdapter = {
     async createUser(user) {
+      assertNoControlCharacter(user.email, "email address");
       const row = await createUser(defined({
         id: user.id ?? crypto.randomUUID(),
         email: user.email ?? null,
@@ -685,6 +687,7 @@ export function fromAuthJsAdapter(
       return row ? await userOf(row) : undefined;
     },
     async getUserByEmail(email) {
+      if (hasControlCharacter(email)) return undefined;
       const row = await getUserByEmail(email);
       return row ? await userOf(row) : undefined;
     },
@@ -699,6 +702,7 @@ export function fromAuthJsAdapter(
       return row ? await userOf(row) : undefined;
     },
     async updateUser(patch) {
+      assertNoControlCharacter(patch.email, "email address");
       const row = rowPatch(patch);
       await writeExtension(patch.id, extensionPatch(patch));
       if (Object.keys(row).length === 0) {
@@ -712,6 +716,7 @@ export function fromAuthJsAdapter(
     },
     async linkAccount(account: AdapterAccount) {
       if (account.type === "credentials") return;
+      assertNoControlCharacter(account.providerAccountId, "provider account id");
       await linkAccount(defined({
         userId: account.userId,
         type: account.type ?? "oauth",

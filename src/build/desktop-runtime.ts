@@ -46,6 +46,7 @@ import {
   withDownloadRetries,
 } from "./verified-download.ts";
 import { readJson } from "./json-edit.ts";
+import { buildRuntimeVersion, localRuntimeVersion } from "./desktop-launch-policy.ts";
 import { runToExit } from "./exited-output.ts";
 import {
   currentDenoIdentity,
@@ -1729,9 +1730,14 @@ export async function resolveDesktopRuntimeEnv(
       target,
     );
     const local = await localRuntimeEnv(localDir, lib, target);
+    const version = localRuntimeVersion(localDir);
     log(
       `  denext: using the LOCAL Deno Desktop runtime at ${localDir} (${RUNTIME_DIR_ENV}); it is ` +
-        "not downloaded, pinned or verified.",
+        "not downloaded, pinned or verified." +
+        (version
+          ? ` Its BUILD_INFO.json says ${version}; the launch policies follow that version.`
+          : " It has no BUILD_INFO.json version, so the packaged app gets none of the " +
+            "version-gated launch policies (strictPolicy, the macOS activation policy, …)."),
     );
     return { mode: "local", env: local };
   }
@@ -1805,9 +1811,8 @@ export function desktopNetSplit(
   deno: DenoIdentity = currentDenoIdentity(),
   pin: Pick<DesktopRuntimePin, "version"> = activeDesktopRuntimePinOrBundled(env),
 ): boolean {
-  const mode = (env(RUNTIME_ENV) ?? "").trim().toLowerCase();
-  if (mode === "stock" || env(RUNTIME_DIR_ENV)) return false;
-  return supportsNetSplit(pin.version) && denoSupportsNetSplit(deno);
+  const version = buildRuntimeVersion(env, pin.version);
+  return version !== null && supportsNetSplit(version) && denoSupportsNetSplit(deno);
 }
 
 /**

@@ -27,7 +27,7 @@
 
 import { bufferedRequest, readCappedBody, STALLED, TOO_LARGE } from "../body.ts";
 import { captchaRefusal } from "./captcha.ts";
-import { emailKey } from "./email-key.ts";
+import { lookupEmailKey } from "./email-key.ts";
 import { emitAuthEvent } from "./events.ts";
 import {
   authTrustsProxy,
@@ -171,8 +171,9 @@ async function storedCredential(
   const adapter = ctx.options.adapter;
   // The same key the adapters and the emailed flows use — so `a@bücher.de` finds the record
   // a magic link created as `a@xn--bcher-kva.de`, through a custom adapter too.
-  const address = emailKey(email);
-  if (address === "" || !adapter?.getCredential) return undefined;
+  // An address holding a control character is never stored, so it names nobody.
+  const address = lookupEmailKey(email);
+  if (!address || !adapter?.getCredential) return undefined;
   // An SSO user signs in through its identity provider only: here it is an unknown address.
   const user = nonSsoUser(await adapter.getUserByEmail(address));
   const hash = user ? await adapter.getCredential(user.id) : undefined;

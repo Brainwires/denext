@@ -2,10 +2,112 @@
   "$comment": "High / critical npm advisories `deno task audit:npm` (scripts/npm-audit.ts) lets pass while the fixed version is under Deno's minimum dependency age. Each entry: the GHSA id, the package, the reason and `until` (YYYY-MM-DD, UTC), the last day it applies; set it to the day the fix clears the hold and lock the fix then.",
   "allow": [
     {
-      "id": "GHSA-fc5q-39xc-vjpf",
-      "package": "picomatch",
-      "reason": "No fixed picomatch exists yet (latest 4.0.7; the advisory's range widened to <=4.0.7 on 2026-11-17). Reached only at build time through @tanstack/router-plugin (tinyglobby, fdir) and sass's @parcel/watcher, matching glob patterns from the project's own config against its own files; no request or user input reaches a pattern, so the ReDoS is not attacker-reachable in denext or a built app. Lock the fixed version once one is published and clears the dependency-age hold.",
-      "until": "2026-12-01"
+      "id": "GHSA-wpwg-r92p-fjjh",
+      "package": "tar",
+      "reason": "Fixed only in tar 8 (8.0.0 / 8.0.2, a major that needs Node >= 22); no 7.x release has the fix. tar reaches examples/clerk, examples/mobile and examples/native-views only through @capacitor/cli, and every @capacitor/cli release (8.6.0 through 8.6.3 and 9.0.0, the latest, 2026-11-30) depends on tar ^7.5.3, so no compatible parent exists yet; those locks hold tar 7.5.24, the newest 7.x. It runs only in the examples' Capacitor CLI dev tooling (cap add / cap sync unpacking Capacitor's own templates), never in denext or a built app. Tracked: move to the first @capacitor/cli that takes tar >= 8.0.2 once it clears the dependency-age hold; re-check on or before this date.",
+      "until": "2026-12-18"
+    },
+    {
+      "id": "GHSA-qv2w-fc3h-pm27",
+      "package": "tar",
+      "reason": "Fixed only in tar 8 (8.0.0 / 8.0.2, a major that needs Node >= 22); no 7.x release has the fix. tar reaches examples/clerk, examples/mobile and examples/native-views only through @capacitor/cli, and every @capacitor/cli release (8.6.0 through 8.6.3 and 9.0.0, the latest, 2026-11-30) depends on tar ^7.5.3, so no compatible parent exists yet; those locks hold tar 7.5.24, the newest 7.x. It runs only in the examples' Capacitor CLI dev tooling (cap add / cap sync unpacking Capacitor's own templates), never in denext or a built app. Tracked: move to the first @capacitor/cli that takes tar >= 8.0.2 once it clears the dependency-age hold; re-check on or before this date.",
+      "until": "2026-12-18"
+    },
+    {
+      "id": "GHSA-mpg7-vg3p-wc3m",
+      "package": "tar",
+      "reason": "Fixed only in tar 8 (8.0.0 / 8.0.2, a major that needs Node >= 22); no 7.x release has the fix. tar reaches examples/clerk, examples/mobile and examples/native-views only through @capacitor/cli, and every @capacitor/cli release (8.6.0 through 8.6.3 and 9.0.0, the latest, 2026-11-30) depends on tar ^7.5.3, so no compatible parent exists yet; those locks hold tar 7.5.24, the newest 7.x. It runs only in the examples' Capacitor CLI dev tooling (cap add / cap sync unpacking Capacitor's own templates), never in denext or a built app. Tracked: move to the first @capacitor/cli that takes tar >= 8.0.2 once it clears the dependency-age hold; re-check on or before this date.",
+      "until": "2026-12-18"
+    },
+    {
+      "id": "GHSA-mhqm-9wj8-w7r4",
+      "package": "tar",
+      "reason": "Fixed only in tar 8 (8.0.0 / 8.0.2, a major that needs Node >= 22); no 7.x release has the fix. tar reaches examples/clerk, examples/mobile and examples/native-views only through @capacitor/cli, and every @capacitor/cli release (8.6.0 through 8.6.3 and 9.0.0, the latest, 2026-11-30) depends on tar ^7.5.3, so no compatible parent exists yet; those locks hold tar 7.5.24, the newest 7.x. It runs only in the examples' Capacitor CLI dev tooling (cap add / cap sync unpacking Capacitor's own templates), never in denext or a built app. Tracked: move to the first @capacitor/cli that takes tar >= 8.0.2 once it clears the dependency-age hold; re-check on or before this date.",
+      "until": "2026-12-18"
+    },
+    {
+      "id": "GHSA-hqgx-p3r3-2cfg",
+      "package": "tar",
+      "reason": "Fixed only in tar 8 (8.0.0 / 8.0.2, a major that needs Node >= 22); no 7.x release has the fix. tar reaches examples/clerk, examples/mobile and examples/native-views only through @capacitor/cli, and every @capacitor/cli release (8.6.0 through 8.6.3 and 9.0.0, the latest, 2026-11-30) depends on tar ^7.5.3, so no compatible parent exists yet; those locks hold tar 7.5.24, the newest 7.x. It runs only in the examples' Capacitor CLI dev tooling (cap add / cap sync unpacking Capacitor's own templates), never in denext or a built app. Tracked: move to the first @capacitor/cli that takes tar >= 8.0.2 once it clears the dependency-age hold; re-check on or before this date.",
+      "until": "2026-12-18"
+    },
+    {
+      "id": "GHSA-gvrf-jx37-rjv5",
+      "package": "tar",
+      "reason": "Fixed only in tar 8 (8.0.0 / 8.0.2, a major that needs Node >= 22); no 7.x release has the fix. tar reaches examples/clerk, examples/mobile and examples/native-views only through @capacitor/cli, and every @capacitor/cli release (8.6.0 through 8.6.3 and 9.0.0, the latest, 2026-11-30) depends on tar ^7.5.3, so no compatible parent exists yet; those locks hold tar 7.5.24, the newest 7.x. It runs only in the examples' Capacitor CLI dev tooling (cap add / cap sync unpacking Capacitor's own templates), never in denext or a built app. Tracked: move to the first @capacitor/cli that takes tar >= 8.0.2 once it clears the dependency-age hold; re-check on or before this date.",
+      "until": "2026-12-18"
+    },
+    {
+      "id": "GHSA-ffhw-4r4q-5cwv",
+      "package": "tar",
+      "reason": "Fixed only in tar 8 (8.0.0 / 8.0.2, a major that needs Node >= 22); no 7.x release has the fix. tar reaches examples/clerk, examples/mobile and examples/native-views only through @capacitor/cli, and every @capacitor/cli release (8.6.0 through 8.6.3 and 9.0.0, the latest, 2026-11-30) depends on tar ^7.5.3, so no compatible parent exists yet; those locks hold tar 7.5.24, the newest 7.x. It runs only in the examples' Capacitor CLI dev tooling (cap add / cap sync unpacking Capacitor's own templates), never in denext or a built app. Tracked: move to the first @capacitor/cli that takes tar >= 8.0.2 once it clears the dependency-age hold; re-check on or before this date.",
+      "until": "2026-12-18"
+    },
+    {
+      "id": "GHSA-xm6h-2993-3ch9",
+      "package": "tar",
+      "reason": "Fixed only in tar 8 (8.0.0 / 8.0.2, a major that needs Node >= 22); no 7.x release has the fix. tar reaches examples/clerk, examples/mobile and examples/native-views only through @capacitor/cli, and every @capacitor/cli release (8.6.0 through 8.6.3 and 9.0.0, the latest, 2026-11-30) depends on tar ^7.5.3, so no compatible parent exists yet; those locks hold tar 7.5.24, the newest 7.x. It runs only in the examples' Capacitor CLI dev tooling (cap add / cap sync unpacking Capacitor's own templates), never in denext or a built app. Tracked: move to the first @capacitor/cli that takes tar >= 8.0.2 once it clears the dependency-age hold; re-check on or before this date.",
+      "until": "2026-12-18"
+    },
+    {
+      "id": "GHSA-9hmx-4f52-v64x",
+      "package": "tar",
+      "reason": "Fixed only in tar 8 (8.0.0 / 8.0.2, a major that needs Node >= 22); no 7.x release has the fix. tar reaches examples/clerk, examples/mobile and examples/native-views only through @capacitor/cli, and every @capacitor/cli release (8.6.0 through 8.6.3 and 9.0.0, the latest, 2026-11-30) depends on tar ^7.5.3, so no compatible parent exists yet; those locks hold tar 7.5.24, the newest 7.x. It runs only in the examples' Capacitor CLI dev tooling (cap add / cap sync unpacking Capacitor's own templates), never in denext or a built app. Tracked: move to the first @capacitor/cli that takes tar >= 8.0.2 once it clears the dependency-age hold; re-check on or before this date.",
+      "until": "2026-12-18"
+    },
+    {
+      "id": "GHSA-7c32-79xj-j3jp",
+      "package": "tar",
+      "reason": "Fixed only in tar 8 (8.0.0 / 8.0.2, a major that needs Node >= 22); no 7.x release has the fix. tar reaches examples/clerk, examples/mobile and examples/native-views only through @capacitor/cli, and every @capacitor/cli release (8.6.0 through 8.6.3 and 9.0.0, the latest, 2026-11-30) depends on tar ^7.5.3, so no compatible parent exists yet; those locks hold tar 7.5.24, the newest 7.x. It runs only in the examples' Capacitor CLI dev tooling (cap add / cap sync unpacking Capacitor's own templates), never in denext or a built app. Tracked: move to the first @capacitor/cli that takes tar >= 8.0.2 once it clears the dependency-age hold; re-check on or before this date.",
+      "until": "2026-12-18"
+    },
+    {
+      "id": "GHSA-rgjp-p5j7-w36x",
+      "package": "tar",
+      "reason": "Fixed only in tar 8 (8.0.0 / 8.0.2, a major that needs Node >= 22); no 7.x release has the fix. tar reaches examples/clerk, examples/mobile and examples/native-views only through @capacitor/cli, and every @capacitor/cli release (8.6.0 through 8.6.3 and 9.0.0, the latest, 2026-11-30) depends on tar ^7.5.3, so no compatible parent exists yet; those locks hold tar 7.5.24, the newest 7.x. It runs only in the examples' Capacitor CLI dev tooling (cap add / cap sync unpacking Capacitor's own templates), never in denext or a built app. Tracked: move to the first @capacitor/cli that takes tar >= 8.0.2 once it clears the dependency-age hold; re-check on or before this date.",
+      "until": "2026-12-18"
+    },
+    {
+      "id": "GHSA-25mm-r35j-6hgm",
+      "package": "tar",
+      "reason": "Fixed only in tar 8 (8.0.0 / 8.0.2, a major that needs Node >= 22); no 7.x release has the fix. tar reaches examples/clerk, examples/mobile and examples/native-views only through @capacitor/cli, and every @capacitor/cli release (8.6.0 through 8.6.3 and 9.0.0, the latest, 2026-11-30) depends on tar ^7.5.3, so no compatible parent exists yet; those locks hold tar 7.5.24, the newest 7.x. It runs only in the examples' Capacitor CLI dev tooling (cap add / cap sync unpacking Capacitor's own templates), never in denext or a built app. Tracked: move to the first @capacitor/cli that takes tar >= 8.0.2 once it clears the dependency-age hold; re-check on or before this date.",
+      "until": "2026-12-18"
+    },
+    {
+      "id": "GHSA-6wwr-g865-f46r",
+      "package": "tar",
+      "reason": "Fixed only in tar 8 (8.0.0 / 8.0.2, a major that needs Node >= 22); no 7.x release has the fix. tar reaches examples/clerk, examples/mobile and examples/native-views only through @capacitor/cli, and every @capacitor/cli release (8.6.0 through 8.6.3 and 9.0.0, the latest, 2026-11-30) depends on tar ^7.5.3, so no compatible parent exists yet; those locks hold tar 7.5.24, the newest 7.x. It runs only in the examples' Capacitor CLI dev tooling (cap add / cap sync unpacking Capacitor's own templates), never in denext or a built app. Tracked: move to the first @capacitor/cli that takes tar >= 8.0.2 once it clears the dependency-age hold; re-check on or before this date.",
+      "until": "2026-12-18"
+    },
+    {
+      "id": "GHSA-98v3-7xjr-fg83",
+      "package": "tar",
+      "reason": "Fixed only in tar 8 (8.0.0 / 8.0.2, a major that needs Node >= 22); no 7.x release has the fix. tar reaches examples/clerk, examples/mobile and examples/native-views only through @capacitor/cli, and every @capacitor/cli release (8.6.0 through 8.6.3 and 9.0.0, the latest, 2026-11-30) depends on tar ^7.5.3, so no compatible parent exists yet; those locks hold tar 7.5.24, the newest 7.x. It runs only in the examples' Capacitor CLI dev tooling (cap add / cap sync unpacking Capacitor's own templates), never in denext or a built app. Tracked: move to the first @capacitor/cli that takes tar >= 8.0.2 once it clears the dependency-age hold; re-check on or before this date.",
+      "until": "2026-12-18"
+    },
+    {
+      "id": "GHSA-72fp-85cc-g945",
+      "package": "tar",
+      "reason": "Fixed only in tar 8 (8.0.0 / 8.0.2, a major that needs Node >= 22); no 7.x release has the fix. tar reaches examples/clerk, examples/mobile and examples/native-views only through @capacitor/cli, and every @capacitor/cli release (8.6.0 through 8.6.3 and 9.0.0, the latest, 2026-11-30) depends on tar ^7.5.3, so no compatible parent exists yet; those locks hold tar 7.5.24, the newest 7.x. It runs only in the examples' Capacitor CLI dev tooling (cap add / cap sync unpacking Capacitor's own templates), never in denext or a built app. Tracked: move to the first @capacitor/cli that takes tar >= 8.0.2 once it clears the dependency-age hold; re-check on or before this date.",
+      "until": "2026-12-18"
+    },
+    {
+      "id": "GHSA-jmj2-9c5q-vw73",
+      "package": "tar",
+      "reason": "Fixed only in tar 8 (8.0.0 / 8.0.2, a major that needs Node >= 22); no 7.x release has the fix. tar reaches examples/clerk, examples/mobile and examples/native-views only through @capacitor/cli, and every @capacitor/cli release (8.6.0 through 8.6.3 and 9.0.0, the latest, 2026-11-30) depends on tar ^7.5.3, so no compatible parent exists yet; those locks hold tar 7.5.24, the newest 7.x. It runs only in the examples' Capacitor CLI dev tooling (cap add / cap sync unpacking Capacitor's own templates), never in denext or a built app. Tracked: move to the first @capacitor/cli that takes tar >= 8.0.2 once it clears the dependency-age hold; re-check on or before this date.",
+      "until": "2026-12-18"
+    },
+    {
+      "id": "GHSA-4pf9-5fpx-xmr6",
+      "package": "tar",
+      "reason": "Fixed only in tar 8 (8.0.0 / 8.0.2, a major that needs Node >= 22); no 7.x release has the fix. tar reaches examples/clerk, examples/mobile and examples/native-views only through @capacitor/cli, and every @capacitor/cli release (8.6.0 through 8.6.3 and 9.0.0, the latest, 2026-11-30) depends on tar ^7.5.3, so no compatible parent exists yet; those locks hold tar 7.5.24, the newest 7.x. It runs only in the examples' Capacitor CLI dev tooling (cap add / cap sync unpacking Capacitor's own templates), never in denext or a built app. Tracked: move to the first @capacitor/cli that takes tar >= 8.0.2 once it clears the dependency-age hold; re-check on or before this date.",
+      "until": "2026-12-18"
+    },
+    {
+      "id": "GHSA-3wwj-8j6r-q339",
+      "package": "tar",
+      "reason": "Fixed only in tar 8 (8.0.0 / 8.0.2, a major that needs Node >= 22); no 7.x release has the fix. tar reaches examples/clerk, examples/mobile and examples/native-views only through @capacitor/cli, and every @capacitor/cli release (8.6.0 through 8.6.3 and 9.0.0, the latest, 2026-11-30) depends on tar ^7.5.3, so no compatible parent exists yet; those locks hold tar 7.5.24, the newest 7.x. It runs only in the examples' Capacitor CLI dev tooling (cap add / cap sync unpacking Capacitor's own templates), never in denext or a built app. Tracked: move to the first @capacitor/cli that takes tar >= 8.0.2 once it clears the dependency-age hold; re-check on or before this date.",
+      "until": "2026-12-18"
     }
   ]
 }

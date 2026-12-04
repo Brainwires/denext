@@ -1925,6 +1925,7 @@ async function startDetachedChild(opts: {
   init?: Record<string, unknown>;
   firstAttachMs?: number;
   armFirstAttach?: (fire: () => void, ms: number) => ReturnType<typeof setTimeout>;
+  rotateLog?: (path: string, rotateBytes: number) => Promise<boolean>;
   writeRecord?: boolean;
   entry?: string;
 }) {
@@ -1943,6 +1944,7 @@ async function startDetachedChild(opts: {
     exit: (code) => exits.push(code),
     firstAttachMs: opts.firstAttachMs ?? 10_000,
     ...(opts.armFirstAttach ? { armFirstAttach: opts.armFirstAttach } : {}),
+    ...(opts.rotateLog ? { rotateLog: opts.rotateLog } : {}),
   });
   proc.emit("message", { t: "status" }); // not the init: ignored
   proc.emit("message", {
@@ -2127,9 +2129,12 @@ Deno.test("runDetachedSidecarChild: the global, attachments, ready() and an app-
     assertEquals((await s.closed).bye?.reason, "the app asked it to stop");
     assertEquals((await s.closed).bye?.code, 0);
     assertEquals(order, ["handler", "signal SIGTERM"]);
-    assertEquals(exits, [0]);
-    // The unconditional grace exit still fires (the process would be gone by then).
+    // Its own exit(0) came first; the unconditional grace exit (50 ms after the request) may
+    // already have fired too when timers run late, and fires regardless (the process would be
+    // gone by then).
+    assertEquals(exits[0], 0);
     assert(await waitFor(() => exits.length === 2, 2000));
+    assertEquals(exits, [0, 0]);
   } finally {
     console.error = realError;
     clearDetachedChildGlobal();
@@ -2211,6 +2216,42 @@ Deno.test("runDetachedSidecarChild: its log is rotated while it runs, not only a
   }
 });
 
+Deno.test("runDetachedSidecarChild: a check that fires while a rotation still runs starts no second one", async () => {
+  const dir = await tempDir("child-log-overlap");
+  try {
+    // A rotation that takes many 1 ms ticks: had a tick started another, it would have seen the
+    // old size and copied the just-emptied log over the `.1` the first one wrote.
+    let running = 0;
+    let most = 0;
+    let calls = 0;
+    const release = Promise.withResolvers<void>();
+    const { exits, key, control } = await startDetachedChild({
+      dir,
+      init: { logFile: join(dir, "sidecar-d.log"), logRotateBytes: 32, logCheckMs: 1 },
+      rotateLog: async () => {
+        calls++;
+        most = Math.max(most, ++running);
+        await release.promise;
+        running--;
+        return true;
+      },
+    });
+    assert(await waitFor(() => calls === 1, 2000), "a first check");
+    await sleep(50); // ~50 ticks while it runs
+    assertEquals(calls, 1, "no tick starts a check while one runs");
+    release.resolve();
+    assert(await waitFor(() => calls > 1, 2000), "checks resume once it ends");
+    assertEquals(most, 1);
+    const s = await connectDetachedControl({ port: control.port, key, name: "d" });
+    assert(s);
+    assert(await s.shutdown(20));
+    assert(await waitFor(() => exits.length === 2, 2000));
+  } finally {
+    clearDetachedChildGlobal();
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
 Deno.test("runDetachedSidecarChild: a record another start replaced ends it at the next check", async () => {
   const dir = await tempDir("child-replaced");
   try {
@@ -2246,8 +2287,18 @@ Deno.test("runDetachedSidecarChild: a record that cannot be read just now does n
     assert(s);
     // The read fails with something other than NotFound (here: a folder in its place, as a
     // scanner holding the file or no free descriptors would): checked again, never an end.
-    await Deno.remove(recordPath);
-    await Deno.mkdir(recordPath);
+    // The swap must leave no moment without an entry at the path, or a check landing in between
+    // reads NotFound, which does end it: a symlink to a folder renamed over the file (one
+    // rename), or on Windows (no symlink without the privilege) two synchronous calls no timer
+    // runs between.
+    if (Deno.build.os === "windows") {
+      Deno.removeSync(recordPath);
+      Deno.mkdirSync(recordPath);
+    } else {
+      await Deno.mkdir(`${recordPath}.dir`);
+      await Deno.symlink(`${recordPath}.dir`, `${recordPath}.lnk`);
+      await Deno.rename(`${recordPath}.lnk`, recordPath);
+    }
     await sleep(300);
     assertEquals(exits, []);
     assert(s.open);

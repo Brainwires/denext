@@ -40,6 +40,7 @@ import { readCappedBody, STALLED } from "../body.ts";
 import { applyCors, corsOriginAllowed, isPreflight, preflightResponse } from "../cors.ts";
 import { currentContext } from "../request-context.ts";
 import { getSession, type SessionOptions } from "../session.ts";
+import { hasControlCharacter } from "./email-key.ts";
 import { emitAuthEvent } from "./events.ts";
 import { hasVerifiedFactor, userFactors } from "./factors.ts";
 import { mfaPendingFor, recentlyAuthenticated } from "./mfa.ts";
@@ -392,6 +393,15 @@ async function verifiedIdToken(
   }
 }
 
+/**
+ * Whether an id_token's profile can sign in: it names a subject, and neither the subject nor the
+ * email holds a control character (refused before either is looked up or stored).
+ */
+function usableProfile(profile: { id: string; email?: string }): boolean {
+  return !!profile.id && !hasControlCharacter(profile.id) &&
+    !hasControlCharacter(profile.email ?? "");
+}
+
 /** Create or link the account for a verified id_token, then start the native session. */
 async function signInWithIdToken(
   ctx: AuthRouteContext,
@@ -402,7 +412,7 @@ async function signInWithIdToken(
   verified: VerifiedNativeIdToken,
 ): Promise<Response> {
   const profile = oidcClaimProfile({ tokens: {}, claims: verified.claims });
-  if (!profile.id) return await refusedSignIn(ctx, id, "invalid_token");
+  if (!usableProfile(profile)) return await refusedSignIn(ctx, id, "invalid_token");
   profile.name ??= cleanName(fields.name);
   const account: Omit<AdapterAccount, "userId"> = {
     provider: id,

@@ -868,6 +868,14 @@ Deno.test("entries: canonical text, one per version, and the committed file is c
   }
   assertEquals(withEntry([a], b).added, true);
   assertEquals(withEntry([a], a).added, false);
+  // `--security` raises the flag on a listed release, and nothing lowers it.
+  const raised = withEntry([a], { ...a, security: true });
+  assertEquals(raised.added, false);
+  assertEquals(raised.markedSecurity, true);
+  assertEquals(raised.entries[0].security, true);
+  const kept = withEntry(raised.entries, a);
+  assertEquals(kept.markedSecurity, false);
+  assertEquals(kept.entries[0].security, true);
   const committed = await Deno.readTextFile(new URL("security/runtime-channel.json", ROOT));
   assertEquals(committed, entriesText(readEntries(JSON.parse(committed))));
   // A published release the entries leave out is refused; with no published index nothing is.

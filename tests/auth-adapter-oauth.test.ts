@@ -494,3 +494,69 @@ Deno.test("no adapter: the session id is the provider's own id, exactly as befor
     assertEquals(log.names, ["signIn"]);
   });
 });
+
+// ---- a profile email or id holding a control character --------------------
+//
+// node:sqlite (stock Deno and the Denext-Deno fork through 3.0.0-denext.37) reads a TEXT value
+// back cut at an embedded NUL, so an identity provider asserting `victim@x.test\0anything`
+// would end up keyed as the victim's address after any update. Every sign-in path refuses it.
+
+/** Values no profile may carry: NUL, a line break, DEL. */
+const CONTROL_SUFFIXES = ["\0evil", "\nevil", "\x7f"];
+
+Deno.test("OAuth: a profile email holding a control character is refused before anything is stored", async () => {
+  for (const suffix of CONTROL_SUFFIXES) {
+    for (const adapter of [inMemoryAuthAdapter(), undefined]) {
+      const { config, log } = harness([fakeProvider("acme")], adapter);
+      const login = await oauthLogin(config, "acme", {
+        acme: idp("sub-1", `victim@x.test${suffix}`, true),
+      });
+      assertEquals(login.res!.status, 303);
+      assertEquals(login.res!.headers.get("location"), "/?error=oauth_failed");
+      assertEquals(await sessionUser(config, login.ctx), null);
+      assertEquals(log.signedIn.length, 0);
+      assertEquals(log.failed.at(-1), { provider: "acme", reason: "oauth_failed" });
+      if (adapter) {
+        assertEquals(await adapter.getUserByEmail("victim@x.test"), undefined);
+        assertEquals(await adapter.listUsers!({ page: 1, perPage: 10 }), { users: [], total: 0 });
+      }
+    }
+  }
+});
+
+Deno.test("OAuth: a profile id (provider account id) holding a control character is refused", async () => {
+  for (const suffix of CONTROL_SUFFIXES) {
+    const adapter = inMemoryAuthAdapter();
+    const { config } = harness([fakeProvider("acme")], adapter);
+    const login = await oauthLogin(config, "acme", {
+      acme: idp(`sub-1${suffix}`, "ada@x.test", true),
+    });
+    assertEquals(login.res!.headers.get("location"), "/?error=oauth_failed");
+    assertEquals(await adapter.getUserByEmail("ada@x.test"), undefined);
+  }
+});
+
+Deno.test("credentials: an authorize() user whose email or id holds a control character gets the generic 401", async () => {
+  for (const suffix of CONTROL_SUFFIXES) {
+    for (const field of ["email", "id"] as const) {
+      const adapter = inMemoryAuthAdapter();
+      const { config, log } = harness([
+        credentials({
+          authorize: () => ({
+            id: field === "id" ? `local-1${suffix}` : "local-1",
+            email: field === "email" ? `victim@x.test${suffix}` : "ada@x.test",
+            emailVerified: true,
+          }),
+        }),
+      ], adapter);
+      const { res, ctx } = await run(
+        credentialsPost({ email: "a@x.test", password: "pw" }),
+        config,
+      );
+      assertEquals(res!.status, 401);
+      assertEquals(await sessionUser(config, ctx), null);
+      assertEquals(log.signedIn.length, 0);
+      assertEquals(await adapter.listUsers!({ page: 1, perPage: 10 }), { users: [], total: 0 });
+    }
+  }
+});

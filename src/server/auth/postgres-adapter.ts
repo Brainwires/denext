@@ -44,11 +44,12 @@ import {
   SSO_SESSION_MAP,
   toRow,
   USER_MAP,
+  userPatchColumns,
   VERIFICATION_MAP,
   withDomains,
   withUserId,
 } from "./adapter-rows.ts";
-import { emailKey } from "./email-key.ts";
+import { assertNoControlCharacter, emailKey, lookupEmailKey } from "./email-key.ts";
 import { type AuthDb, authDb, type PostgresAuthStoreOptions } from "./postgres-schema.ts";
 import { pgRateLimitStore } from "./postgres-rate-limit.ts";
 import { pgSessionStore } from "./postgres-session-store.ts";
@@ -58,7 +59,7 @@ import {
   type SqlOAuthServerGroups,
   sqlOAuthServerGroups,
 } from "./sql-adapter-oauth-server.ts";
-import { type SqlClient, type SqlRow, toNumber } from "../postgres.ts";
+import type { SqlClient, SqlRow } from "../postgres.ts";
 
 /** Options for {@linkcode postgresAuthAdapter}. */
 export interface PostgresAuthAdapterOptions extends PostgresAuthStoreOptions {
@@ -198,8 +199,12 @@ function userMethods(
       const [row] = await db.rows(`SELECT count(*) AS n FROM ${users}`, []);
       return { users: list, total: Number(row?.n ?? 0) };
     },
-    getUserByEmail: (email) =>
-      db.record(USER_MAP, `SELECT * FROM ${users} WHERE email_lc = $1`, [emailKey(email)]),
+    getUserByEmail(email) {
+      const key = lookupEmailKey(email);
+      return key === undefined
+        ? undefined
+        : db.record(USER_MAP, `SELECT * FROM ${users} WHERE email_lc = $1`, [key]);
+    },
     getUserByAccount: (ref) =>
       db.record(
         USER_MAP,
@@ -210,7 +215,17 @@ function userMethods(
     async updateUser(patch) {
       const [row] = await db.rows(`SELECT * FROM ${users} WHERE id = $1`, [patch.id]);
       const next = patchUser(row, patch, "postgresAuthAdapter");
-      return saveUser(db, next, toNumber(row.created_at) ?? db.now());
+      // Only the patched columns are written, and the email key is re-derived only from an
+      // email the caller supplied — never from the value read back.
+      const sets = userPatchColumns(patch);
+      if (sets.length) {
+        await db.run(
+          `UPDATE ${users} SET ${sets.map(([c], i) => `${c} = $${i + 1}`).join(", ")} ` +
+            `WHERE id = $${sets.length + 1}`,
+          [...sets.map(([, v]) => v), patch.id],
+        );
+      }
+      return next;
     },
   };
 }
@@ -229,11 +244,14 @@ function accountAndTokenMethods(
   const accounts = db.t("auth_accounts");
   const tokens = db.t("auth_verification_tokens");
   return {
-    linkAccount: (account) =>
-      db.upsert("auth_accounts", {
+    async linkAccount(account) {
+      assertNoControlCharacter(account.providerAccountId, "provider account id");
+      assertNoControlCharacter(account.email, "email address");
+      await db.upsert("auth_accounts", {
         ...toRow(ACCOUNT_MAP, account),
         created_at: account.createdAt ?? db.now(),
-      }, ["provider", "provider_account_id"]),
+      }, ["provider", "provider_account_id"]);
+    },
     unlinkAccount: (ref) =>
       db.run(`DELETE FROM ${accounts} WHERE provider = $1 AND provider_account_id = $2`, [
         ref.provider,

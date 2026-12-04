@@ -8,6 +8,57 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [4.24.1] - 2026-12-04
+
+### Changed
+
+- **Runtime 3.0.0-denext.36.** The bundled Deno toolchain and Desktop runtime move to
+  3.0.0-denext.36 (rollback 3.0.0-denext.30), the newest runtime with every published security
+  fix; a release never bundles a runtime with a known vulnerability. Installs on an older runtime
+  can also move with `denext runtime upgrade`.
+
+### Fixed
+
+- **A detached sidecar's log rotation no longer loses the rotated log.** Its periodic check could
+  start while the previous rotation was still copying, see the old size, and copy the
+  just-emptied log over the `.1` file. A check now waits for the previous one to finish.
+- **`createTestApp` applies the app's proxy and origin settings.** `trustForwardedHeaders`,
+  `canonicalOrigin`, `rateLimitHeader`, `rateLimitTrustedProxies` and `rateLimitLocalAddresses`
+  (or their `DENEXT_*` env vars) were ignored in tests, so `x-forwarded-for`, `clientIp()`,
+  per-address limits and the same-origin checks behaved as if the app had none. They now resolve
+  as under `denext start`.
+- **A local Deno Desktop runtime build gets its version's launch policies.** Packaging with
+  `DENEXT_DESKTOP_RUNTIME_DIR` treated the build as of unknown version, so the packaged
+  `laufey-launch.json` lost every version-gated key: `strictPolicy`, the macOS
+  `activationPolicy` (a tray app with `desktop.app.dock: "while-window-open"` started regular and
+  showed a second Dock icon), media capture and the rest. The version now comes from the build's
+  `BUILD_INFO.json`, and a build without one is named in the packaging log with what it loses.
+- **"Needs a newer denext" names the command that upgrades yours.** `denext runtime list` /
+  `upgrade` and a refused runtime pin said `run "denext upgrade"`, which moves a project's pins
+  and never the `denext` command. They now name the install's own upgrade: the install script
+  again, `brew upgrade denext`, `scoop update denext`, `winget upgrade Brainwires.denext`, or
+  `deno install -A -g -f -n denext jsr:@denext/denext/cli` (then `denext upgrade` for a project).
+  Getting started and the README say that `deno install` writes its own launcher in
+  `~/.deno/bin` (which must be on PATH) and doesn't replace an `install.sh` binary.
+
+### Security
+
+- **An identity provider can no longer take over another user's email address with a control
+  character.** Deno's node:sqlite reads a text value back cut short at a NUL character, and
+  `sqliteAuthAdapter` wrote a user's whole row back on every update, re-deriving the email
+  lookup key from the shortened address. An account an OAuth / OIDC / SAML provider created
+  for `victim@example.com` followed by a NUL and more text became `victim@example.com` at its
+  first update (verifying the address, signing out everywhere, linking a provider), and the
+  real owner's later magic link or email-matched sign-in then reached the attacker's account.
+  Every way an email address or provider account id enters denext auth now refuses one holding
+  a control character (NUL, line breaks, DEL) or a broken UTF-16 sequence: OAuth / OIDC
+  profiles, SAML assertions, native and `/auth/v1` id_tokens, credentials sign-ins, `/auth/v1`
+  sign-up and admin writes, `denext db` user creation and the Auth.js adapter bridge. The
+  bundled adapters (SQLite, Postgres, in-memory, and `@denext/backend`'s) refuse such values
+  too, and their `updateUser` writes only the fields it is given, so the email key changes only
+  when a new email is passed. The punycode re-key of older SQLite rows skips any row whose
+  address doesn't read back intact.
+
 ## [4.24.0] - 2026-11-29
 
 ### Added
@@ -23449,7 +23500,8 @@ reconciler, the router, the middleware runner, **and** the linter together.
   `notFound()`, middleware, client navigation, and the lint plugin — 75 passing.
   Ships a tiny in-memory DOM shim so reconciler tests need no third-party DOM.
 
-[Unreleased]: https://github.com/Brainwires/denext/compare/v4.24.0...development
+[Unreleased]: https://github.com/Brainwires/denext/compare/v4.24.1...development
+[4.24.1]: https://jsr.io/@denext/denext@4.24.1
 [4.24.0]: https://jsr.io/@denext/denext@4.24.0
 [4.23.0]: https://jsr.io/@denext/denext@4.23.0
 [4.22.0]: https://jsr.io/@denext/denext@4.22.0

@@ -7,6 +7,7 @@
  */
 
 import type { AdapterUser } from "../adapter.ts";
+import { hasControlCharacter } from "../email-key.ts";
 import { isNativeIdTokenProvider, verifyNativeIdToken } from "../native-idtoken.ts";
 import {
   credentialsLimiter,
@@ -365,7 +366,10 @@ async function idTokenGrant(
     throw new GoTrueError(400, "bad_oauth_callback", "Bad ID token");
   }
   const sub = typeof claims.sub === "string" ? claims.sub : "";
-  if (!sub) throw new GoTrueError(400, "bad_oauth_callback", "Bad ID token");
+  // A subject holding a control character is never looked up or stored as an account id.
+  if (!sub || hasControlCharacter(sub)) {
+    throw new GoTrueError(400, "bad_oauth_callback", "Bad ID token");
+  }
   const email = typeof claims.email === "string" && claims.email_verified !== false &&
       claims.email_verified !== "false"
     ? normalizeEmail(claims.email)

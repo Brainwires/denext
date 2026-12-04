@@ -103,6 +103,8 @@ export interface RunDetachedChildOptions {
    * their own to fire it at a moment they choose.
    */
   readonly armFirstAttach?: (fire: () => void, ms: number) => ReturnType<typeof setTimeout>;
+  /** Rotates the log on each check (default {@linkcode rotateDetachedLog}); tests pass a slow one. */
+  readonly rotateLog?: (path: string, rotateBytes: number) => Promise<boolean>;
 }
 
 /**
@@ -204,14 +206,21 @@ export async function rotateDetachedLog(path: string, rotateBytes: number): Prom
  * ordinary sidecar's in-app log sink does on every write: a check every `logCheckMs`, on a timer
  * that never keeps the process alive. None without a log file.
  */
-function startLogRotation(init: DetachedChildInit): ReturnType<typeof setInterval> | undefined {
+function startLogRotation(
+  init: DetachedChildInit,
+  rotate: (path: string, rotateBytes: number) => Promise<boolean> = rotateDetachedLog,
+): ReturnType<typeof setInterval> | undefined {
   const logFile = init.logFile;
   if (logFile === undefined) return undefined;
   const rotateBytes = init.logRotateBytes ?? LOG_ROTATE_BYTES;
-  const timer = setInterval(
-    () => void rotateDetachedLog(logFile, rotateBytes),
-    init.logCheckMs ?? 10_000,
-  );
+  // One check at a time: a tick that fired while a rotation still copied would see the old size,
+  // and copy the just-emptied log over the `.1` the first one wrote.
+  let checking = false;
+  const timer = setInterval(() => {
+    if (checking) return;
+    checking = true;
+    void rotate(logFile, rotateBytes).finally(() => checking = false);
+  }, init.logCheckMs ?? 10_000);
   Deno.unrefTimer(timer as unknown as number);
   return timer;
 }
@@ -260,7 +269,7 @@ export async function runDetachedSidecarChild(options: RunDetachedChildOptions):
   let ending = false;
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
   let pollTimer: ReturnType<typeof setInterval> | undefined;
-  const logTimer = startLogRotation(init);
+  const logTimer = startLogRotation(init, options.rotateLog);
   /** Armed once the endpoint serves: no app attaching within the budget ends the process. */
   // `number` too: with Node's types loaded (a packaged app's check), the global setTimeout and
   // ReturnType<typeof setTimeout> name different timer types.

@@ -954,6 +954,57 @@ const SSO_CASES: Record<string, Case> = {
   },
 };
 
+/** Addresses and ids no adapter may store: NUL, a line break, DEL, a lone surrogate. */
+const UNSAFE_IDENTITIES = [
+  "victim@x.test\0evil",
+  "victim@x.test\nevil",
+  "victim@x.test\x7f",
+  "v\ud800@x.test",
+];
+
+const IDENTITY_CASES: Record<string, Case> = {
+  "an email holding a control character is never stored, and looks up as nobody": async (
+    adapter,
+  ) => {
+    const ada = await adapter.createUser({ email: "ada@x.test" });
+    for (const email of UNSAFE_IDENTITIES) {
+      await assertRejects(async () => await adapter.createUser({ email }));
+      await assertRejects(async () => await adapter.updateUser({ id: ada.id, email }));
+      assertEquals(await adapter.getUserByEmail(email), undefined);
+    }
+    assertEquals(
+      (await adapter.getUser(ada.id))?.email,
+      "ada@x.test",
+      "the refusals wrote nothing",
+    );
+    assertEquals(await adapter.getUserByEmail("victim@x.test"), undefined);
+  },
+  "a provider account id holding a control character is never linked": async (adapter) => {
+    const ada = await adapter.createUser({ email: "ada@x.test" });
+    for (const providerAccountId of UNSAFE_IDENTITIES) {
+      await assertRejects(async () =>
+        await adapter.linkAccount({
+          userId: ada.id,
+          provider: "google",
+          providerAccountId,
+          type: "oidc",
+        })
+      );
+    }
+    assertEquals(await adapter.listAccounts!(ada.id), []);
+  },
+  "updateUser without an email keeps the address and its key": async (adapter) => {
+    const ada = await adapter.createUser({ email: "Ada@X.test" });
+    await adapter.updateUser({ id: ada.id, emailVerified: at(0), name: "Ada" });
+    assertEquals((await adapter.getUserByEmail("ada@x.test"))?.id, ada.id);
+    assertEquals((await adapter.getUser(ada.id))?.email, "Ada@X.test");
+    // A new address the caller supplies moves the key.
+    await adapter.updateUser({ id: ada.id, email: "ada@y.test" });
+    assertEquals((await adapter.getUserByEmail("ada@y.test"))?.id, ada.id);
+    assertEquals(await adapter.getUserByEmail("ada@x.test"), undefined);
+  },
+};
+
 const LIFECYCLE_CASES: Record<string, Case> = {
   "close() is idempotent": async (adapter) => {
     await adapter.createUser({ email: "ada@x.test" });
@@ -1011,6 +1062,7 @@ export async function adapterContract(
   await runCases(t, make, SESSION_CASES);
   await runCases(t, make, PROFILE_CASES);
   await runCases(t, make, SSO_CASES);
+  await runCases(t, make, IDENTITY_CASES);
   await runCases(t, make, LIFECYCLE_CASES);
   await runCases(t, make, OAUTH_SERVER_CASES);
 }

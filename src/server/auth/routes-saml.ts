@@ -221,7 +221,9 @@ async function verifiedAssertion(
 /** The `?error=` an SSO account rule maps to. */
 function ruleRefusal(error: unknown): SignInFailedReason | null {
   if (!(error instanceof GoTrueError)) return null;
-  return error.code === "signup_disabled" ? "access_denied" : "account_not_linked";
+  if (error.code === "signup_disabled") return "access_denied";
+  // An assertion carrying a NameID or email with a control character.
+  return error.code === "validation_failed" ? "invalid_token" : "account_not_linked";
 }
 
 /**

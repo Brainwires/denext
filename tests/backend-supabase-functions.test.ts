@@ -11,6 +11,7 @@
 
 import { assertEquals, assertInstanceOf } from "@std/assert";
 import { cookieFor, functionsApp, ORIGIN } from "./_functions-app.ts";
+import { tamperToken } from "./helpers/tamper-token.ts";
 
 const enabled = Deno.env.get("DENEXT_TEST_SUPABASE_JS") === "1";
 const USER = "6d1c4c6e-7a1e-4d43-9a0f-3c1f0c0a0002";
@@ -225,7 +226,7 @@ Deno.serve((req) => Response.json({
       for (
         const refused of [
           client("sb_publishable_wrong"),
-          client(PUBLISHABLE, { Authorization: `Bearer ${token.slice(0, -2)}xx` }),
+          client(PUBLISHABLE, { Authorization: `Bearer ${tamperToken(token)}` }),
         ]
       ) {
         const { error } = await refused.functions.invoke("whoami");

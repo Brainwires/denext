@@ -3480,3 +3480,13 @@ What the first-party auth layer still does not do — the full ledger is
 - **An email address's local part must be ASCII**: the emailed flows refuse an SMTPUTF8 local
   part. An internationalised domain is accepted and carried in its punycode form
   (`ada@bücher.de` is `ada@xn--bcher-kva.de`).
+- **An email address or provider account id never carries a control character.** Every way an
+  address or account id enters the auth layer — an OAuth / OIDC profile, a SAML assertion, a
+  native or `/auth/v1` id_token, a credentials `authorize()` result, a `/auth/v1` sign-up or
+  admin write, an adapter's `createUser` / `updateUser` / `linkAccount` — refuses one holding a
+  C0 control character (NUL and line breaks included), DEL or a lone UTF-16 surrogate: the
+  OAuth callback answers `?error=oauth_failed`, a credentials sign-in the generic `401`, a
+  SAML sign-in `?error=invalid_token`, and `/auth/v1` `email_address_invalid`. Some stores read
+  such a value back cut short (node:sqlite stops a TEXT value at a NUL), and an address cut
+  short is someone else's. For the same reason a bundled adapter's `updateUser` writes only the
+  fields the patch carries, and re-derives the email key only from an email the caller passed.

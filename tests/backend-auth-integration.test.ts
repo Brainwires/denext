@@ -34,6 +34,7 @@ import { backend, backendAuthAdapter } from "../packages/backend/mod.ts";
 import { db } from "../packages/backend/server.ts";
 import { installPostgres, rlsReady } from "../packages/backend/src/postgres.ts";
 import { postgresEnvironment as environment } from "./helpers/postgres-env.ts";
+import { tamperToken } from "./helpers/tamper-token.ts";
 
 const URL_ = Deno.env.get("DENEXT_TEST_POSTGRES_URL") || undefined;
 const SQL = builtinSql();
@@ -216,7 +217,7 @@ Deno.test({
       const forged = await call("/rest/v1/notes", {
         method: "POST",
         body: { owner: ada.id, body: "forged" },
-        headers: { ...bearer, authorization: `${bearer.authorization.slice(0, -2)}xx` },
+        headers: { ...bearer, authorization: tamperToken(bearer.authorization) },
       });
       assertEquals([forged.status, (await forged.json()).code], [403, "42501"], "anon is refused");
       assertEquals(
