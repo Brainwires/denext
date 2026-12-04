@@ -1079,7 +1079,7 @@ line, and denext's runtime is the forward line. The Deno release a runtime is bu
 the pin's `deno` field (2.9.8 from `3.0.0-rc.4`, 2.9.7 before), and that is still the stock
 `deno desktop` it packages with. denext compares runtime versions by semver with one exception: on
 the `3.0.0` core a `denext.N` release ranks above every `rc.N` one, where plain semver would put it
-below, so `2.9.7-denext.22` < `3.0.0-rc.1` < `3.0.0-rc.6` < `3.0.0-denext.1` < `3.0.0-denext.2` < `3.0.0-denext.3` < `3.0.0-denext.5` < `3.0.0-denext.6` < `3.0.0-denext.7` < `3.0.0-denext.8` < `3.0.0-denext.10` < `3.0.0-denext.12` < `3.0.0-denext.13` < `3.0.0-denext.16` < `3.0.0-denext.17` < `3.0.0-denext.18` < `3.0.0-denext.21` < `3.0.0-denext.22` < `3.0.0-denext.23` < `3.0.0-denext.24` < `3.0.0-denext.25` < `3.0.0-denext.30` < `3.0.0-denext.31` < `3.0.0-denext.32` < `3.0.0-denext.34` < `3.0.0-denext.36` < `3.0.0-denext.37`.
+below, so `2.9.7-denext.22` < `3.0.0-rc.1` < `3.0.0-rc.6` < `3.0.0-denext.1` < `3.0.0-denext.2` < `3.0.0-denext.3` < `3.0.0-denext.5` < `3.0.0-denext.6` < `3.0.0-denext.7` < `3.0.0-denext.8` < `3.0.0-denext.10` < `3.0.0-denext.12` < `3.0.0-denext.13` < `3.0.0-denext.16` < `3.0.0-denext.17` < `3.0.0-denext.18` < `3.0.0-denext.21` < `3.0.0-denext.22` < `3.0.0-denext.23` < `3.0.0-denext.24` < `3.0.0-denext.25` < `3.0.0-denext.27` < `3.0.0-denext.28` < `3.0.0-denext.30` < `3.0.0-denext.31` < `3.0.0-denext.32` < `3.0.0-denext.34` < `3.0.0-denext.36` < `3.0.0-denext.37`.
 From `3.0.0-rc.3` denext tells its own Deno from stock Deno by an identity marker rather than the version: `Deno.build.denext` and a
 `denext <version> (Brainwires)` line in `deno --version` (see the
 [toolchain notes](/docs/toolchain#identity)).
