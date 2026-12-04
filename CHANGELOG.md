@@ -47,6 +47,13 @@ and this project adheres to
   when a new email is passed. The punycode re-key of older SQLite rows skips any row whose
   address doesn't read back intact.
 
+### Changed
+
+- **Runtime 3.0.0-denext.36.** The bundled Deno toolchain and Desktop runtime move to
+  3.0.0-denext.36 (rollback 3.0.0-denext.30), the newest runtime with every published security
+  fix; a release never bundles a runtime with a known vulnerability. Installs on an older runtime
+  can also move with `denext runtime upgrade`.
+
 ## [4.24.0] - 2026-11-29
 
 ### Added
