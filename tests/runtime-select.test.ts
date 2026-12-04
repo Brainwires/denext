@@ -65,8 +65,12 @@ import {
 
 const BUNDLED = BUNDLED_RUNTIME.toolchain.version!;
 const ROLLBACK = BUNDLED_RUNTIME.toolchain.rollback!.version;
-const NEWER = "3.0.0-denext.31";
-const NEWEST = "3.0.0-denext.33";
+/** The runtime release `n` releases after the bundled one (before it, for a negative `n`). */
+const afterBundled = (n: number) => BUNDLED.replace(/\d+$/, (m) => String(Number(m) + n));
+// Releases newer than the bundled one, whatever the pin is.
+const NEWER = afterBundled(1);
+const NEWEST = afterBundled(3);
+const NEWER_PIN = afterBundled(4);
 const OLD = "3.0.0-denext.20";
 
 /** An env reader over `vars` (nothing else is set). */
@@ -485,7 +489,7 @@ Deno.test("resolve: a project pin is a lock — cached, the bundled release, or 
     const own = resolveRuntimeReleaseSync(o);
     assertEquals([own.source, own.toolchain], ["project", BUNDLED_RUNTIME.toolchain]);
     // Not installed (nor bundled): an error naming the install.
-    await pinProject(project, { version: "3.0.0-denext.40", integrity: lock.integrity });
+    await pinProject(project, { version: NEWER_PIN, integrity: lock.integrity });
     const err = assertThrows(() => resolveRuntimeReleaseSync(o), RuntimeSelectError);
     assertStringIncludes(err.message, "denext runtime install");
     // A pinned hash that no longer matches the cached copy is not used.
@@ -801,7 +805,7 @@ Deno.test("activeRuntimeRelease: a child follows its parent's marker + integrity
       assertEquals([r.source, r.toolchain], ["inherited", BUNDLED_RUNTIME.toolchain]);
     }
     // A broken selection with nothing handed down throws; handed down, the child still runs.
-    await pinProject(project, { version: "3.0.0-denext.40", integrity: top.integrity });
+    await pinProject(project, { version: NEWER_PIN, integrity: top.integrity });
     assertThrows(() => activeRuntimeRelease(envOf(), o), RuntimeSelectError);
     const handed = activeRuntimeRelease(
       envOf({ DENEXT_TOOLCHAIN_ACTIVE: NEWER, DENEXT_RUNTIME_INTEGRITY: mid.integrity }),
@@ -864,7 +868,7 @@ Deno.test("activeRuntimeRelease: a pin file in the environment wins over a remem
 Deno.test("activeDesktopRuntimePinOrBundled: a broken selection reads as the bundled pin", async () => {
   await withDirs(async (root, project) => {
     await pinProject(project, {
-      version: "3.0.0-denext.40",
+      version: NEWER_PIN,
       integrity: releaseIntegrity("d".repeat(64)),
     });
     const env = envOf({ DENO_DIR: root });

@@ -51,9 +51,12 @@ import { toBase64 } from "../src/build/ota-signing.ts";
 import { sha256Hex, spkiSha256 } from "../src/build/signed-envelope.ts";
 
 const BUNDLED = BUNDLED_RUNTIME.toolchain.version!;
-const V31 = "3.0.0-denext.31";
-const V32 = "3.0.0-denext.32";
-const V33 = "3.0.0-denext.33";
+/** The runtime release `n` releases after the bundled one (before it, for a negative `n`). */
+const afterBundled = (n: number) => BUNDLED.replace(/\d+$/, (m) => String(Number(m) + n));
+// Releases newer than the bundled one, whatever the pin is.
+const V31 = afterBundled(1);
+const V32 = afterBundled(2);
+const V33 = afterBundled(3);
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const TARGET = "test-target";
@@ -335,7 +338,7 @@ Deno.test("runtime upgrade: takes the newest compatible release past the hold, i
     const out = text(w.out);
     assertStringIncludes(out, `runtime ${V31} is now your default (was ${BUNDLED})`);
     // The held release is explained the way `denext upgrade` explains a held version.
-    assertMatch(out, /runtime 3\.0\.0-denext\.33 was published 1 h ago; your dependency-age rule/);
+    assertStringIncludes(out, `runtime ${V33} was published 1 h ago; your dependency-age rule`);
     assertStringIncludes(out, `Took ${V31} for now — run "denext runtime upgrade" after that.`);
     // The document is cached where the resolver reads a lock's document from.
     const selected = resolveRuntimeReleaseSync({
@@ -846,7 +849,7 @@ Deno.test("runtime list: offline the channel is unavailable, installed releases 
     assertEquals(await run(w, ["list"]), 0);
     const out = text(w.out);
     assertStringIncludes(out, "channel: unavailable (the runtime channel is unavailable");
-    assertMatch(out, /3\.0\.0-denext\.31\s+installed/);
+    assertMatch(out, new RegExp(`${V31.replaceAll(".", "\\.")}\\s+installed`));
     assertMatch(
       out,
       new RegExp(`\\* ${BUNDLED.replaceAll(".", "\\.")}`),
