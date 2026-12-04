@@ -46,7 +46,12 @@ import type {
   SsoProviderWrite,
 } from "./adapter.ts";
 import type { SsoIndexMethods, SsoMethods } from "./memory-sso.ts";
-import { emailKey } from "./email-key.ts";
+import {
+  assertNoControlCharacter,
+  emailKey,
+  hasControlCharacter,
+  lookupEmailKey,
+} from "./email-key.ts";
 import {
   OAUTH_SERVER_SQLITE_TABLES,
   OAUTH_SERVER_USER_TABLES,
@@ -75,6 +80,7 @@ import {
   SSO_SESSION_MAP,
   toRow as sharedToRow,
   USER_MAP,
+  userPatchColumns,
   VERIFICATION_MAP,
   withDomains,
   withUserId,
@@ -530,7 +536,13 @@ function rekeyInternationalisedEmails(db: SqliteDb): void {
   );
   for (const row of rows) {
     try {
-      db.exec("UPDATE auth_users SET email_lc = ? WHERE id = ?", [emailKey(row.email), row.id]);
+      // Re-keyed only when the address read back is the stored one, byte for byte: a value
+      // node:sqlite cut at a NUL (or any address holding a control character) keeps its key.
+      if (hasControlCharacter(row.email)) continue;
+      db.exec(
+        "UPDATE auth_users SET email_lc = ? WHERE id = ? AND CAST(email AS BLOB) = CAST(? AS BLOB)",
+        [emailKey(row.email), row.id, row.email],
+      );
     } catch (error) {
       const key = `rekey:${row.id}`;
       if (reportedIndexFailures.has(key)) continue;
@@ -677,8 +689,12 @@ function userMethods(
       const [{ n }] = state.db().query<{ n: number }>("SELECT count(*) AS n FROM auth_users");
       return { users, total: Number(n) };
     },
-    getUserByEmail: (email) =>
-      read("SELECT * FROM auth_users WHERE email_lc = ?", [emailKey(email)]),
+    getUserByEmail(email) {
+      const key = lookupEmailKey(email);
+      return key === undefined
+        ? undefined
+        : read("SELECT * FROM auth_users WHERE email_lc = ?", [key]);
+    },
     getUserByAccount: (ref) =>
       read(
         "SELECT u.* FROM auth_users u JOIN auth_accounts a ON a.user_id = u.id " +
@@ -688,11 +704,20 @@ function userMethods(
     updateUser(patch) {
       const row = one(state.db(), "SELECT * FROM auth_users WHERE id = ?", [patch.id]);
       const next = patchUser(row, patch, "sqliteAuthAdapter");
-      return saveUser(
-        state,
-        next,
-        typeof row?.created_at === "number" ? row.created_at : state.now(),
-      );
+      // Only the patched columns are written: a value read back from the row (which
+      // node:sqlite may have cut at a NUL) never overwrites the stored one, and the email
+      // key is re-derived only from an email the caller supplied.
+      const sets = userPatchColumns(patch);
+      if (sets.length) {
+        state.db().exec(
+          `UPDATE auth_users SET ${sets.map(([c]) => `${c} = ?`).join(", ")} WHERE id = ?`,
+          [
+            ...sets.map(([, v]) => (typeof v === "boolean" ? (v ? 1 : 0) : v) as SqlValue),
+            patch.id,
+          ],
+        );
+      }
+      return next;
     },
   };
 }
@@ -703,6 +728,8 @@ function accountMethods(
 ): Pick<AuthAdapter, "linkAccount" | "unlinkAccount" | "listAccounts"> {
   return {
     linkAccount(account) {
+      assertNoControlCharacter(account.providerAccountId, "provider account id");
+      assertNoControlCharacter(account.email, "email address");
       put(state.db(), "auth_accounts", {
         ...toRow(ACCOUNT_MAP, account),
         created_at: account.createdAt ?? state.now(),

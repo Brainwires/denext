@@ -29,6 +29,24 @@ and this project adheres to
   Getting started and the README say that `deno install` writes its own launcher in
   `~/.deno/bin` (which must be on PATH) and doesn't replace an `install.sh` binary.
 
+### Security
+
+- **An identity provider can no longer take over another user's email address with a control
+  character.** Deno's node:sqlite reads a text value back cut short at a NUL character, and
+  `sqliteAuthAdapter` wrote a user's whole row back on every update, re-deriving the email
+  lookup key from the shortened address. An account an OAuth / OIDC / SAML provider created
+  for `victim@example.com` followed by a NUL and more text became `victim@example.com` at its
+  first update (verifying the address, signing out everywhere, linking a provider), and the
+  real owner's later magic link or email-matched sign-in then reached the attacker's account.
+  Every way an email address or provider account id enters denext auth now refuses one holding
+  a control character (NUL, line breaks, DEL) or a broken UTF-16 sequence: OAuth / OIDC
+  profiles, SAML assertions, native and `/auth/v1` id_tokens, credentials sign-ins, `/auth/v1`
+  sign-up and admin writes, `denext db` user creation and the Auth.js adapter bridge. The
+  bundled adapters (SQLite, Postgres, in-memory, and `@denext/backend`'s) refuse such values
+  too, and their `updateUser` writes only the fields it is given, so the email key changes only
+  when a new email is passed. The punycode re-key of older SQLite rows skips any row whose
+  address doesn't read back intact.
+
 ## [4.24.0] - 2026-11-29
 
 ### Added

@@ -15,7 +15,7 @@
 
 import type { SqlClient } from "../../server/postgres.ts";
 import { hashPassword } from "../../server/auth/password.ts";
-import { emailKey } from "../../server/auth/email-key.ts";
+import { emailKey, hasControlCharacter } from "../../server/auth/email-key.ts";
 import {
   DB_BAN_DURATIONS,
   DB_MAX_PASSWORD,
@@ -375,7 +375,10 @@ export async function userAction(
 /** A loose check that `email` is one address (the auth layer does the real one at sign-in). */
 function checkEmail(email: unknown): string {
   const value = typeof email === "string" ? email.trim() : "";
-  if (value.length > 320 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
+  if (
+    value.length > 320 || hasControlCharacter(value) ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)
+  ) {
     throw new AdminRefusal("bad_request", "enter one email address");
   }
   return value;

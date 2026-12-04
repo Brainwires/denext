@@ -9,6 +9,7 @@ import { readCappedBody, STALLED, TOO_LARGE } from "../../body.ts";
 import type { AdapterUser, AuthAdapter } from "../adapter.ts";
 import { bearerTokenOf } from "../bearer-header.ts";
 import { captchaRemoteIp, usableCaptchaToken, verifyCaptcha } from "../captcha.ts";
+import { hasControlCharacter } from "../email-key.ts";
 import { resolveAuthOptions } from "../options.ts";
 import { normalizePhoneNumber } from "../phone.ts";
 import {
@@ -394,11 +395,19 @@ export function normalizePhone(input: string | undefined): string | undefined {
   return e164;
 }
 
-/** A plausible email address, lower-cased domain; `undefined` when absent. */
+/**
+ * A plausible email address, lower-cased domain; `undefined` when absent. An address holding a
+ * control character (NUL, a line break, DEL) or a lone surrogate is refused like any malformed
+ * one: some stores read such a value back cut short, and an address cut short is another
+ * person's.
+ */
 export function normalizeEmail(input: string | undefined): string | undefined {
   if (!input) return undefined;
   const email = input.trim();
-  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  if (
+    email.length > 254 || hasControlCharacter(input) ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+  ) {
     throw new GoTrueError(
       400,
       "email_address_invalid",

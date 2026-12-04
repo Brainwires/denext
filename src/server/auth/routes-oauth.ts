@@ -44,7 +44,7 @@ import {
   resolveProviderEndpoints,
 } from "./discovery.ts";
 import { evictUnprovenAccess } from "./email.ts";
-import { emailKey } from "./email-key.ts";
+import { assertNoControlCharacter, emailKey, hasControlCharacter } from "./email-key.ts";
 import { emitAuthEvent } from "./events.ts";
 import {
   exchangeCodeForTokens,
@@ -489,6 +489,13 @@ export async function resolveSessionUser(
   profile: AuthUser,
   account: Omit<AdapterAccount, "userId">,
 ): Promise<ResolvedSignIn | undefined> {
+  if (unsafeIdentity(profile, account)) {
+    ctx.options.logger.error(
+      `denextAuth: refused the "${provider.id}" sign-in: its email or account id holds a ` +
+        "control character",
+    );
+    return undefined;
+  }
   try {
     // The linking rules read only the two fields `LinkingProvider` names, which is what
     // lets the credentials route — whose provider has neither concept — share them.
@@ -507,6 +514,18 @@ export async function resolveSessionUser(
     );
     return undefined;
   }
+}
+
+/**
+ * Whether a sign-in's email, profile id or provider account id holds a control character
+ * ({@link hasControlCharacter}) — refused on every path, with or without an adapter, since
+ * some stores read such a value back cut short (a NUL) and an address cut short is another
+ * person's.
+ */
+function unsafeIdentity(profile: AuthUser, account: Omit<AdapterAccount, "userId">): boolean {
+  return [profile.email, profile.id, account.providerAccountId].some((value) =>
+    typeof value === "string" && hasControlCharacter(value)
+  );
 }
 
 /**
@@ -660,6 +679,10 @@ export async function fetchOAuthProfile(
   const profile = await provider.profile(
     params.callbackParams ? { ...input, callbackParams: params.callbackParams } : input,
   );
+  // A profile id or email holding a control character is refused before anything is
+  // looked up or stored under it (the callback answers `?error=oauth_failed`).
+  assertNoControlCharacter(profile.id, "provider account id");
+  assertNoControlCharacter(profile.email, "email address");
   return { profile, tokens };
 }
 

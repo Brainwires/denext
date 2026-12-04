@@ -19,6 +19,7 @@ import type {
   SsoSessionRecord,
   VerificationTokenRecord,
 } from "./adapter.ts";
+import { emailKey } from "./email-key.ts";
 import { toNumber } from "../postgres.ts";
 
 /** How one record field crosses the SQL boundary in both directions. */
@@ -294,6 +295,35 @@ export function patchUser(
     if (value !== undefined) Reflect.set(next, key, value);
   }
   return next;
+}
+
+/**
+ * The `column = value` pairs an `updateUser` patch sets: only the fields the caller supplied
+ * (`undefined` skipped; `id` and `createdAt` never change), plus the derived `email_lc` key
+ * when — and only when — the patch carries an `email`.
+ *
+ * Writing back only what the caller changed is the point. A store that hands back a value
+ * other than the one it was given (node:sqlite before the Denext-Deno fork's
+ * 3.0.0-denext.38 cut TEXT at an embedded NUL on read) must never have that value — or a key
+ * derived from it — written over the stored one by an unrelated update such as marking the
+ * address verified.
+ *
+ * @param patch The `updateUser` patch.
+ * @returns The pairs, in field order, with `email_lc` last when present.
+ * @throws {./email-key.ts | InvalidIdentityError} When the patch's email holds a control
+ *   character.
+ */
+export function userPatchColumns(
+  patch: Partial<AdapterUser> & { id: string },
+): Array<[column: string, value: unknown]> {
+  const out: Array<[string, unknown]> = [];
+  for (const [field, spec] of Object.entries(USER_MAP) as Array<[string, [string, Codec]]>) {
+    if (field === "id" || field === "createdAt") continue;
+    const value = (patch as Record<string, unknown>)[field];
+    if (value !== undefined) out.push([spec[0], spec[1].to(value)]);
+  }
+  if (patch.email !== undefined) out.push(["email_lc", patch.email ? emailKey(patch.email) : null]);
+  return out;
 }
 
 /**

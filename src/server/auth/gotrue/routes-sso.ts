@@ -17,6 +17,7 @@
 
 import { readCappedBody, STALLED, TOO_LARGE } from "../../body.ts";
 import type { AdapterUser, SsoAttributeMapping } from "../adapter.ts";
+import { hasControlCharacter } from "../email-key.ts";
 import { sha256Hex } from "../hash.ts";
 import { nativeAdapterOf } from "../native.ts";
 import { randomToken } from "../oauth.ts";
@@ -355,13 +356,33 @@ function mapped(
   return out;
 }
 
-function emailOf(
+/** The refusal of an assertion whose NameID or email holds a control character. */
+function unsafeAssertion(): GoTrueError {
+  return new GoTrueError(
+    400,
+    "validation_failed",
+    "The identity provider asserted a value holding a control character",
+  );
+}
+
+/** The address an assertion carries, as asserted: the mapped field, the NameID, `email`, `mail`. */
+function rawEmailOf(
   fields: Record<string, unknown>,
   assertion: { nameId: string; attributes: Record<string, string[]> },
 ): string | undefined {
   const mappedEmail = typeof fields.email === "string" ? fields.email : undefined;
-  const raw = mappedEmail ?? (assertion.nameId.includes("@") ? assertion.nameId : undefined) ??
+  return mappedEmail ?? (assertion.nameId.includes("@") ? assertion.nameId : undefined) ??
     assertion.attributes.email?.[0] ?? assertion.attributes.mail?.[0];
+}
+
+function emailOf(
+  fields: Record<string, unknown>,
+  assertion: { nameId: string; attributes: Record<string, string[]> },
+): string | undefined {
+  const raw = rawEmailOf(fields, assertion);
+  // An asserted address holding a control character refuses the sign-in outright: dropping it
+  // would sign in an account the identity provider did not mean.
+  if (raw !== undefined && hasControlCharacter(raw)) throw unsafeAssertion();
   try {
     return normalizeEmail(raw);
   } catch {
@@ -400,6 +421,7 @@ export async function ssoUser(
   assertion: { nameId: string; attributes: Record<string, string[]> },
 ): Promise<{ user: AdapterUser; isNewUser: boolean }> {
   const providerId = `sso:${provider.id}`;
+  if (hasControlCharacter(assertion.nameId)) throw unsafeAssertion();
   const fields = mapped(provider, assertion.attributes);
   const asserted = emailOf(fields, assertion);
   const domainOwned = !!asserted && provider.domains.some((d) => asserted.endsWith(`@${d}`));

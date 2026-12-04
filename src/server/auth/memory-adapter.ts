@@ -45,7 +45,7 @@ import type {
   VerificationTokenRef,
 } from "./adapter.ts";
 import { pageWindow } from "./adapter-rows.ts";
-import { emailKey } from "./email-key.ts";
+import { assertNoControlCharacter, emailKey, lookupEmailKey } from "./email-key.ts";
 import { constantTimeEqualHex } from "./hash.ts";
 import { memoryOAuthServerGroups } from "./memory-adapter-oauth-server.ts";
 import { inMemorySessionStore, type SessionStore } from "./session-store.ts";
@@ -260,7 +260,8 @@ function assertEmailFree(state: MemoryState, key: string, userId: string): void 
 
 /** Resolve the email index, healing an entry whose user was evicted. */
 function userByEmail(state: MemoryState, email: string): AdapterUser | undefined {
-  const key = emailKey(email);
+  const key = lookupEmailKey(email);
+  if (key === undefined) return undefined;
   const id = state.emails.get(key);
   if (id === undefined) return undefined;
   const user = state.users.get(id);
@@ -319,6 +320,12 @@ function userMethods(
       for (const [key, value] of Object.entries(patch)) {
         if (value !== undefined) Reflect.set(next, key, value);
       }
+      // The email index moves only for an email the caller supplied — never re-derived from
+      // the stored record by an unrelated update (the SQL adapters hold the same rule).
+      if (patch.email === undefined) {
+        state.users.set(next.id, { ...next });
+        return { ...next };
+      }
       return saveUser(state, next);
     },
   };
@@ -330,6 +337,8 @@ function accountMethods(
 ): Pick<AuthAdapter, "linkAccount" | "unlinkAccount" | "listAccounts"> {
   return {
     linkAccount(account) {
+      assertNoControlCharacter(account.providerAccountId, "provider account id");
+      assertNoControlCharacter(account.email, "email address");
       state.accounts.set(accountKey(account), {
         ...account,
         createdAt: account.createdAt ?? state.now(),
