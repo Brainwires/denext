@@ -33,6 +33,7 @@ import { credentials } from "../src/server/auth/providers.ts";
 import type { OAuthProvider } from "../src/server/auth/types.ts";
 import { type CallInit, inRequest, Jar, ORIGIN, request } from "./helpers/next-auth-harness.ts";
 import { isRedirect } from "../src/runtime/error-boundary.ts";
+import { tamperToken } from "./helpers/tamper-token.ts";
 
 const SECRET = "next-auth-shim-test-secret-at-least-32-chars";
 
@@ -244,7 +245,7 @@ Deno.test("next-auth/jwt: encode/decode round-trip, tamper, wrong secret, rotati
   const claims = await decode({ token, secret: SECRET });
   assertEquals(claims?.sub, "u1");
   assertEquals(claims?.role, "admin");
-  const flipped = token.slice(0, -2) + (token.endsWith("A") ? "BA" : "AA");
+  const flipped = tamperToken(token);
   assertEquals(await decode({ token: flipped, secret: SECRET }), null);
   assertEquals(await decode({ token, secret: "another-secret-another-secret-12345" }), null);
   assertEquals(await decode({ token, secret: SECRET, salt: "other" }), null);

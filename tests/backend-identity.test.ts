@@ -43,6 +43,7 @@ import {
   tokenClaims,
 } from "../packages/backend/src/supabase.ts";
 import { fakeSqlClient } from "./helpers/fake-sql-client.ts";
+import { tamperToken } from "./helpers/tamper-token.ts";
 
 const load = ((path: string) => import(path)) as unknown as ModuleLoader;
 const ORIGIN = "https://app.test";
@@ -165,7 +166,7 @@ Deno.test("keys: publishable → anon, secret → service_role, a bad key → 40
       )).role,
       "anon",
     );
-    for (const bad of ["sb_publishable_forged", "nope", f.anonJwt.slice(0, -2) + "xx"]) {
+    for (const bad of ["sb_publishable_forged", "nope", tamperToken(f.anonJwt)]) {
       const error = await assertRejects(
         () => inRequest({ apikey: bad }, () => resolveIdentity()),
         IdentityError,

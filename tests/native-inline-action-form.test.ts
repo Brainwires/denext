@@ -21,6 +21,7 @@ import { serverModuleIdFor } from "../src/build/boundary-ids.ts";
 import { inlineActionModuleKey } from "../src/build/inline-server-action.ts";
 import { buildInChild, exportInChild } from "./helpers/bounded-build.ts";
 import { watchTests } from "./helpers/watchdog.ts";
+import { tamperToken } from "./helpers/tamper-token.ts";
 
 // A test that installs a build secret or sets DENEXT_ACTION_ID_SECRET hands the next one the
 // state as it found it, even when it fails half-way.
@@ -225,7 +226,7 @@ Deno.test({
       }
       // An edited token is an unknown action: nothing is added.
       const [base, token] = closure.split(".");
-      const edited = token.slice(0, -2) + (token.endsWith("A") ? "BB" : "AA");
+      const edited = tamperToken(token);
       const tampered = await postForm(server.origin, `${base}.${edited}`, "evil");
       assertEquals(tampered.status, 409);
       await tampered.body?.cancel();

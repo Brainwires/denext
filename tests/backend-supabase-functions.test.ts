@@ -44,6 +44,7 @@ Deno.test({
     const app = await functionsApp({
       "functions/echo/index.ts": `
 import { corsHeaders } from "../_shared/cors.ts";
+import { tamperToken } from "./helpers/tamper-token.ts";
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   const type = req.headers.get("content-type") ?? "";
@@ -225,7 +226,7 @@ Deno.serve((req) => Response.json({
       for (
         const refused of [
           client("sb_publishable_wrong"),
-          client(PUBLISHABLE, { Authorization: `Bearer ${token.slice(0, -2)}xx` }),
+          client(PUBLISHABLE, { Authorization: `Bearer ${tamperToken(token)}` }),
         ]
       ) {
         const { error } = await refused.functions.invoke("whoami");
