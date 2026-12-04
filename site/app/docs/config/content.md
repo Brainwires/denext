@@ -487,7 +487,7 @@ See [Writing a plugin](/docs/plugins).
   opens in the user's browser; needs the pinned runtime). The rest of `desktop`:
   `sidecars` ([backends next to the window](/docs/desktop#desktop-sidecars)),
   `preload`, `inspectable`, the first window (`window`, whose `macosHiddenMode`
-  picks how macOS hides it, `titleBar`, `backdrop`, `minSize`, `maxSize`), `menu` (the backend's "Window" submenu: `newWindow`,
+  picks how macOS hides it, `titleBar`, `backdrop`, `vibrancy` (the vibrancy's `state` and `cornerRadius`), `minSize`, `maxSize`), `menu` (the backend's "Window" submenu: `newWindow`,
   `reopenClosed`, `list`, `items`; and `menus`, the app's own top-level menus beside the
   managed ones: [custom menus](/docs/desktop#desktop-custom-menus)), `tray` (a tray icon the backend owns), `permissions`
   (`"default"` or `"strict"`, which scopes the baked `--allow-read` / `--allow-env`),

@@ -132,11 +132,13 @@ class FakeWindow extends EventTarget {
     this.#rec("setBackgroundMaterial", [m]);
     return m !== "none";
   }
-  setVibrancy(m: string | null) {
+  setVibrancy(...args: unknown[]) {
+    const m = args[0];
     if (m !== null && m !== "under-window" && m !== "sidebar") {
       throw new TypeError(`Unknown vibrancy material: ${m}`);
     }
-    this.#rec("setVibrancy", [m]);
+    // Every argument as given: a call without options must stay one argument long.
+    this.#rec("setVibrancy", args);
     return m !== null;
   }
   startDrag(item: { files: string[]; icon?: Uint8Array }) {
@@ -274,6 +276,91 @@ Deno.test("window: backdrops — vibrancy (default material), Windows materials,
     DesktopCapError,
   );
   assertEquals(worse.code, "validation");
+});
+
+Deno.test("window: vibrancy forwards state / cornerRadius only when given", async () => {
+  const { win, call } = setup();
+  // Neither option: exactly the one-argument call an older runtime knows.
+  await call("setBackdrop", { backdrop: "vibrancy", material: "sidebar" });
+  assertEquals(win.calls.at(-1), ["setVibrancy", ["sidebar"]]);
+  assertEquals(await call("setBackdrop", { backdrop: "vibrancy", state: "active" }), {
+    applied: true,
+  });
+  assertEquals(win.calls.at(-1), ["setVibrancy", ["under-window", { state: "active" }]]);
+  await call("setBackdrop", { backdrop: "vibrancy", cornerRadius: 12.5 });
+  assertEquals(win.calls.at(-1), ["setVibrancy", ["under-window", { cornerRadius: 12.5 }]]);
+  await call("setBackdrop", {
+    backdrop: "vibrancy",
+    material: "sidebar",
+    state: "followsWindow",
+    cornerRadius: 0,
+  });
+  assertEquals(win.calls.at(-1), [
+    "setVibrancy",
+    ["sidebar", { state: "followsWindow", cornerRadius: 0 }],
+  ]);
+  await call("setBackdrop", { backdrop: "vibrancy", state: "inactive", cornerRadius: 10_000 });
+  assertEquals(win.calls.at(-1), [
+    "setVibrancy",
+    ["under-window", { state: "inactive", cornerRadius: 10_000 }],
+  ]);
+  // Another backdrop ignores them (not validated, not forwarded).
+  await call("setBackdrop", { backdrop: "mica", state: "bogus", cornerRadius: -1 });
+  assertEquals(win.calls.at(-1), ["setBackgroundMaterial", ["mica"]]);
+});
+
+Deno.test("window: invalid vibrancy options are a validation error before the window is touched", async () => {
+  const { win, call } = setup();
+  for (
+    const [args, message] of [
+      [{ state: "always" }, "state must be one of"],
+      [{ state: 1 }, "state must be one of"],
+      [{ cornerRadius: -1 }, "cornerRadius must be"],
+      [{ cornerRadius: 10_001 }, "cornerRadius must be"],
+      [{ cornerRadius: Infinity }, "cornerRadius must be"],
+      [{ cornerRadius: NaN }, "cornerRadius must be"],
+      [{ cornerRadius: "8" }, "cornerRadius must be"],
+    ] as const
+  ) {
+    const err = await assertRejects(
+      () => call("setBackdrop", { backdrop: "vibrancy", ...args }),
+      DesktopCapError,
+    );
+    assertEquals(err.code, "validation", JSON.stringify(args));
+    assert(err.message.includes(message), err.message);
+  }
+  assertEquals(win.calls, []);
+});
+
+Deno.test("window: vibrancyState / vibrancyCornerRadius come from the runtime's report, else false", async () => {
+  const absent = await setup().call("capabilities") as Record<string, unknown>;
+  assertEquals([absent.vibrancyState, absent.vibrancyCornerRadius], [false, false]);
+  const reported = await setup({
+    api: fakeApi({
+      windowCapabilities: () => ({
+        vibrancy: true,
+        vibrancyState: true,
+        vibrancyCornerRadius: true,
+      }),
+    }),
+  }).call("capabilities") as Record<string, unknown>;
+  assertEquals([reported.vibrancyState, reported.vibrancyCornerRadius], [true, true]);
+  const partial = await setup({
+    api: fakeApi({
+      windowCapabilities: () => ({
+        vibrancy: true,
+        vibrancyState: true,
+        vibrancyCornerRadius: false,
+      }),
+    }),
+  }).call("capabilities") as Record<string, unknown>;
+  assertEquals([partial.vibrancyState, partial.vibrancyCornerRadius], [true, false]);
+  // No runtime report at all (the stock runtime): both false.
+  const stock = createWindowController({ window: new StockWindow(), emit: () => {} });
+  const caps = await Promise.resolve().then(() =>
+    stock.capability.methods.capabilities.handler({}, ctx())
+  ) as Record<string, unknown>;
+  assertEquals([caps.vibrancyState, caps.vibrancyCornerRadius], [false, false]);
 });
 
 Deno.test("window: arguments are validated before the window is touched", async () => {
@@ -1115,6 +1202,49 @@ Deno.test("window settings: applied to the pinned runtime's window", () => {
   const vib = new FakeWindow();
   applyDesktopWindowSettings(vib, { backdrop: "vibrancy", titleBar: "default" }, () => {});
   assertEquals(vib.calls, [["setVibrancy", ["under-window"]]]);
+});
+
+Deno.test("window settings: desktop.vibrancy is resolved, checked and passed with the vibrancy", () => {
+  assertEquals(
+    resolveDesktopWindowSettings({
+      backdrop: "vibrancy",
+      vibrancy: { state: "active", cornerRadius: 12, extra: true },
+    }),
+    { backdrop: "vibrancy", vibrancy: { state: "active", cornerRadius: 12 } },
+  );
+  assertEquals(resolveDesktopWindowSettings({ vibrancy: {} }), { vibrancy: {} });
+  assertEquals(resolveDesktopWindowSettings({ vibrancy: { cornerRadius: 0 } }), {
+    vibrancy: { cornerRadius: 0 },
+  });
+  for (
+    const [bad, key] of [
+      [{ vibrancy: "active" }, "desktop.vibrancy:"],
+      [{ vibrancy: null }, "desktop.vibrancy:"],
+      [{ vibrancy: [] }, "desktop.vibrancy:"],
+      [{ vibrancy: { state: "always" } }, "desktop.vibrancy.state"],
+      [{ vibrancy: { cornerRadius: -0.5 } }, "desktop.vibrancy.cornerRadius"],
+      [{ vibrancy: { cornerRadius: 20_000 } }, "desktop.vibrancy.cornerRadius"],
+    ] as const
+  ) {
+    assertThrows(() => resolveDesktopWindowSettings(bad), Error, key);
+  }
+  // Applied with the vibrancy; with no option given the call keeps its one argument.
+  const both = new FakeWindow();
+  applyDesktopWindowSettings(both, {
+    backdrop: "vibrancy",
+    vibrancy: { state: "inactive", cornerRadius: 8 },
+  }, () => {});
+  assertEquals(both.calls, [[
+    "setVibrancy",
+    ["under-window", { state: "inactive", cornerRadius: 8 }],
+  ]]);
+  const empty = new FakeWindow();
+  applyDesktopWindowSettings(empty, { backdrop: "vibrancy", vibrancy: {} }, () => {});
+  assertEquals(empty.calls, [["setVibrancy", ["under-window"]]]);
+  // Another backdrop ignores the options.
+  const mica = new FakeWindow();
+  applyDesktopWindowSettings(mica, { backdrop: "mica", vibrancy: { state: "active" } }, () => {});
+  assertEquals(mica.calls, [["setBackgroundMaterial", ["mica"]]]);
 });
 
 /** A window the OS placed at (67, 62) on a 1280×800 display whose taskbar leaves 1280×752. */

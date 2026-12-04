@@ -14,7 +14,11 @@
  * @module
  */
 
-import type { DesktopWindowButtonPosition, DesktopWindowLevel } from "../server/config.ts";
+import type {
+  DesktopVibrancyState,
+  DesktopWindowButtonPosition,
+  DesktopWindowLevel,
+} from "../server/config.ts";
 import { windowKeyProblem } from "./window-store.ts";
 
 /** A window size in CSS pixels. */
@@ -47,6 +51,8 @@ export interface DesktopWindowSettings {
   readonly titleBar?: "default" | "hidden" | "hiddenInset";
   /** The backdrop material (`desktop.backdrop`). */
   readonly backdrop?: "none" | "mica" | "acrylic" | "vibrancy";
+  /** The vibrancy options (`desktop.vibrancy`), used with `backdrop: "vibrancy"` only. */
+  readonly vibrancy?: VibrancyOptions;
   /** The smallest window size (`desktop.minSize`). */
   readonly minSize?: DesktopWindowSize;
   /** The largest window size (`desktop.maxSize`). */
@@ -215,6 +221,90 @@ function oneOf<T extends string>(
   if (value === undefined) return undefined;
   if (!allowed.includes(value as T)) throw bad(key, `must be one of ${allowed.join(", ")}`);
   return value as T;
+}
+
+/** When macOS vibrancy blurs: the runtime's `VibrancyState`. */
+const VIBRANCY_STATES: readonly DesktopVibrancyState[] = [
+  "active",
+  "inactive",
+  "followsWindow",
+];
+
+/** The largest vibrancy corner radius denext forwards, in CSS pixels. */
+const MAX_VIBRANCY_CORNER_RADIUS = 10_000;
+
+/** The options of the runtime's `setVibrancy(material, options)`. */
+export interface VibrancyOptions {
+  /** When the vibrancy blurs (honoured where the runtime reports `vibrancyState`). */
+  readonly state?: DesktopVibrancyState;
+  /** The corner radius in CSS pixels (exact where the runtime reports `vibrancyCornerRadius`). */
+  readonly cornerRadius?: number;
+}
+
+/**
+ * Why a vibrancy `state` / `cornerRadius` pair is invalid, as `[key, message]`, or `null`. Either
+ * may be `undefined` (left out). Shared by `desktop.vibrancy`, the config validator and the page's
+ * `setWindowBackdrop`.
+ *
+ * @param state The `state` option.
+ * @param cornerRadius The `cornerRadius` option.
+ * @returns The problem, or `null`.
+ */
+export function vibrancyOptionsProblem(
+  state: unknown,
+  cornerRadius: unknown,
+): readonly [string, string] | null {
+  if (state !== undefined && !VIBRANCY_STATES.includes(state as DesktopVibrancyState)) {
+    return ["state", `must be one of ${VIBRANCY_STATES.join(", ")}`];
+  }
+  if (
+    cornerRadius !== undefined &&
+    (typeof cornerRadius !== "number" || !Number.isFinite(cornerRadius) || cornerRadius < 0 ||
+      cornerRadius > MAX_VIBRANCY_CORNER_RADIUS)
+  ) {
+    return [
+      "cornerRadius",
+      `must be a number of CSS pixels from 0 to ${MAX_VIBRANCY_CORNER_RADIUS}`,
+    ];
+  }
+  return null;
+}
+
+/**
+ * The arguments of the runtime's `setVibrancy`: `[material]` when no option is given (exactly the
+ * call an older runtime knows), else `[material, { state?, cornerRadius? }]` with only the given
+ * options.
+ *
+ * @param material The vibrancy material.
+ * @param options The (validated) options.
+ * @returns The argument list.
+ */
+export function vibrancyCallArgs(
+  material: string,
+  options: VibrancyOptions | undefined,
+): [string] | [string, VibrancyOptions] {
+  const opts = givenVibrancyOptions(options);
+  return Object.keys(opts).length === 0 ? [material] : [material, opts];
+}
+
+/** The options that are set (`undefined` ones left out). */
+function givenVibrancyOptions(options: VibrancyOptions | undefined): VibrancyOptions {
+  return {
+    ...(options?.state !== undefined ? { state: options.state } : {}),
+    ...(options?.cornerRadius !== undefined ? { cornerRadius: options.cornerRadius } : {}),
+  };
+}
+
+/** `desktop.vibrancy`, checked, or `undefined` when absent. */
+function vibrancySetting(value: unknown): VibrancyOptions | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw bad("vibrancy", "must be { state?, cornerRadius? }");
+  }
+  const v = value as { state?: unknown; cornerRadius?: unknown };
+  const problem = vibrancyOptionsProblem(v.state, v.cornerRadius);
+  if (problem) throw bad(`vibrancy.${problem[0]}`, problem[1]);
+  return givenVibrancyOptions(v as VibrancyOptions);
 }
 
 /** The largest window button offset, in points (the runtime's own bound). */
@@ -571,11 +661,13 @@ export function resolveDesktopWindowSettings(desktop: unknown): DesktopWindowSet
     window?: unknown;
     titleBar?: unknown;
     backdrop?: unknown;
+    vibrancy?: unknown;
     minSize?: unknown;
     maxSize?: unknown;
   };
   const titleBar = oneOf(d.titleBar, TITLE_BARS, "titleBar");
   const backdrop = oneOf(d.backdrop, BACKDROPS, "backdrop");
+  const vibrancy = vibrancySetting(d.vibrancy);
   const minSize = size(d.minSize, "minSize");
   const maxSize = size(d.maxSize, "maxSize");
   if (minSize && maxSize && (minSize.width > maxSize.width || minSize.height > maxSize.height)) {
@@ -588,6 +680,7 @@ export function resolveDesktopWindowSettings(desktop: unknown): DesktopWindowSet
     ...window,
     ...(titleBar !== undefined ? { titleBar } : {}),
     ...(backdrop !== undefined ? { backdrop } : {}),
+    ...(vibrancy ? { vibrancy } : {}),
     ...(minSize ? { minSize } : {}),
     ...(maxSize ? { maxSize } : {}),
   };
@@ -609,7 +702,7 @@ interface ConfigurableWindow {
   setToolbarStyle?(style: string): boolean;
   setWindowButtonPosition?(position: DesktopWindowButtonPosition | null): boolean;
   setBackgroundMaterial?(material: string): boolean;
-  setVibrancy?(material: string | null): boolean;
+  setVibrancy?(material: string | null, options?: VibrancyOptions): boolean;
   setAlwaysOnTop?(flag: boolean, level?: string): void;
   setOpacity?(opacity: number): void;
   setSkipTaskbar?(skip: boolean): void;
@@ -683,16 +776,27 @@ function tryCall(
   }
 }
 
-/** Apply `desktop.backdrop`: Mica / Acrylic on Windows 11, vibrancy on macOS. */
+/**
+ * Apply `desktop.backdrop`: Mica / Acrylic on Windows 11, vibrancy on macOS (with
+ * `desktop.vibrancy`'s options; another backdrop ignores them).
+ */
 function applyBackdrop(
   window: ConfigurableWindow,
   backdrop: NonNullable<DesktopWindowSettings["backdrop"]>,
   warn: (message: string) => void,
+  vibrancy?: VibrancyOptions,
 ): void {
   // The runtime answers `false` where this OS / backend has no such backdrop (documented: Mica and
   // Acrylic are Windows 11, vibrancy macOS), which is not an error.
-  if (backdrop === "vibrancy") tryCall(window, "setVibrancy", "backdrop", warn, DEFAULT_VIBRANCY);
-  else if (backdrop !== "none") {
+  if (backdrop === "vibrancy") {
+    tryCall(
+      window,
+      "setVibrancy",
+      "backdrop",
+      warn,
+      ...vibrancyCallArgs(DEFAULT_VIBRANCY, vibrancy),
+    );
+  } else if (backdrop !== "none") {
     tryCall(window, "setBackgroundMaterial", "backdrop", warn, backdrop);
   }
 }
@@ -778,7 +882,9 @@ export function applyDesktopWindowSettings(
   if (settings.windowButtonPosition !== undefined && settings.frameless !== true) {
     applyWindowButtonPosition(win, settings.windowButtonPosition, warn);
   }
-  if (settings.backdrop !== undefined) applyBackdrop(win, settings.backdrop, warn);
+  if (settings.backdrop !== undefined) {
+    applyBackdrop(win, settings.backdrop, warn, settings.vibrancy);
+  }
   applyOverlaySettings(win, settings, warn);
 }
 
