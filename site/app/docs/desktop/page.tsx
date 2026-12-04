@@ -6189,6 +6189,17 @@ sc.ready();`}
           <code>expose</code>, <code>proxy</code> and <code>permissions</code> keep their meaning.
         </li>
         <li>
+          Its log file (<code>{"<app data>/logs/sidecar-<name>.log"}</code>) keeps the same 5 MB
+          bound as an ordinary sidecar&apos;s, for as long as the process runs (days, across
+          reattaches): a log over 5 MB when the app starts it is renamed to <code>.1</code>{" "}
+          first, and the sidecar itself checks its log every 10 seconds, one check at a time. A log
+          past 5 MB is copied to <code>.1</code>{" "}
+          (replacing the previous one) and then truncated in place, not renamed, because the process
+          keeps writing through the descriptor the app opened for it in append mode; its next write
+          lands at the start of the emptied file. Output written while the copy itself runs may be
+          lost.
+        </li>
+        <li>
           Quitting the app does not stop it: the app only closes its control connection. The next
           launch finds it in the app&apos;s registry and reattaches:{" "}
           <code>sidecar(name).status</code> has <code>detached: true</code> and{" "}
