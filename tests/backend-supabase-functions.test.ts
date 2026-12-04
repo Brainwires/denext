@@ -11,6 +11,7 @@
 
 import { assertEquals, assertInstanceOf } from "@std/assert";
 import { cookieFor, functionsApp, ORIGIN } from "./_functions-app.ts";
+import { tamperToken } from "./helpers/tamper-token.ts";
 
 const enabled = Deno.env.get("DENEXT_TEST_SUPABASE_JS") === "1";
 const USER = "6d1c4c6e-7a1e-4d43-9a0f-3c1f0c0a0002";
@@ -44,7 +45,6 @@ Deno.test({
     const app = await functionsApp({
       "functions/echo/index.ts": `
 import { corsHeaders } from "../_shared/cors.ts";
-import { tamperToken } from "./helpers/tamper-token.ts";
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   const type = req.headers.get("content-type") ?? "";
