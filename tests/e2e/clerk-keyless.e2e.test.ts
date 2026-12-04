@@ -38,11 +38,23 @@ async function keyPair(): Promise<{ privateKey: CryptoKey; pem: string }> {
   return { privateKey, pem: `-----BEGIN PUBLIC KEY-----\n${body}\n-----END PUBLIC KEY-----` };
 }
 
+/**
+ * The JOSE header `cat` (token category) Clerk's FAPI stamps on every session token. From
+ * @clerk/backend 3.3x a header token without it is refused as `token-type-mismatch` (an absent
+ * `cat` is non-session: src/tokens/jwtCategories.ts, `JWT_CATEGORY_SESSION_TOKEN`, AISEC-21).
+ */
+const CLERK_SESSION_TOKEN_CATEGORY = "cl_B7d4PD111AAA";
+
 /** A Clerk-shaped session token (RS256 JWT) signed with `key`. */
 async function sessionToken(key: CryptoKey, claims: Record<string, unknown>): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
   const enc = (o: unknown) => encodeBase64Url(new TextEncoder().encode(JSON.stringify(o)));
-  const head = enc({ alg: "RS256", typ: "JWT", kid: "ins_denext_e2e" });
+  const head = enc({
+    alg: "RS256",
+    typ: "JWT",
+    kid: "ins_denext_e2e",
+    cat: CLERK_SESSION_TOKEN_CATEGORY,
+  });
   const payload = enc({
     iss: `https://${FAPI}`,
     sub: "user_denext_e2e",
