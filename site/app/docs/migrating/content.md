@@ -349,7 +349,10 @@ It writes, beside the usual files:
   config, the Expo app config, `desktop.app.identifier`, or (a placeholder, with a
   review item) the package name (`@acme/web` → `com.acme.web`); `appName` from the
   page title (the package name for App Router); `webDir: "out"`. A hand-authored
-  `capacitor.config.*` is kept, and a `webDir` other than `out` is a review item.
+  `capacitor.config.*` is kept, and a `webDir` other than `out` is a review item. An Expo
+  app that keeps its own `ios/` / `android/` (prebuild, EAS, the dev client) gets
+  `ios.path` / `android.path` under `capacitor/` (`--capacitor-dir <dir>` picks another
+  folder): [Expo's native folders](/docs/react-native#expos-native-folders-and-the-capacitor-shell).
 - **the config keys the shell needs**: `spa.precompress: false` (the webview loads
   files as they are; the App Router export never precompresses) and `mobile.icon`,
   the app icon `denext mobile assets` / `mobile build` generate from.

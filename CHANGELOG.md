@@ -8,6 +8,32 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Changed
+
+- **`denext migrate --from expo` keeps Expo's native folders.** An Expo app with its own `ios/`
+  or `android/` (from `expo prebuild` or the bare workflow), an `eas.json` or `expo-dev-client`
+  now gets its Capacitor shell under `capacitor/ios` and `capacitor/android`
+  (`ios.path` / `android.path` in the generated `capacitor.config.ts`), so `npx expo start`, the
+  dev client, `expo prebuild`, `expo run` and EAS Build / Submit / Update keep using `ios/` and
+  `android/`, and `npx cap add` no longer needs them moved aside. Apps without those signs, and
+  apps whose shell an earlier migration added at `ios/` / `android/`, keep Capacitor's default
+  folders. A kept `capacitor.config.*` that points the shell at Expo's folders is listed for
+  review.
+
+### Added
+
+- **`denext migrate --capacitor-dir <dir>`.** Places an Expo app's Capacitor shell in
+  `<dir>/ios` and `<dir>/android`.
+- **`denext mobile doctor` shows who owns the native folders.** For an Expo app with its own
+  `ios/` / `android/` it prints the layout, and its `native-layout` check is an error when the
+  Capacitor config points the shell at one of Expo's folders.
+
+### Fixed
+
+- **`denext upgrade`'s native template report reads the shell where `ios.path` /
+  `android.path` put it.** It scanned only `ios/` and `android/`, so a shell elsewhere was never
+  reported, and an Expo app's own `ios/` could be.
+
 ## [4.24.1] - 2026-12-04
 
 ### Changed

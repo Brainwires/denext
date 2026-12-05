@@ -944,6 +944,9 @@ tabs on `denext/navigation`, Reanimated needs no Babel plugin, and popular nativ
 implementations (`reactNative: { aliases: { "<pkg>": false } }` restores one).
 `Platform.OS` stays `"web"`; read `Platform.constants.denextShell`. `reactNative.desktopPackage: "react-native-macos" | "react-native-windows"` builds the app's own `react-native` imports as that desktop package. `denext migrate --from expo`
 writes the `deno.json`, the config and a `capacitor.config.ts`, and reports native-only packages;
+an app with its own `ios/` / `android/` (prebuild, bare), `eas.json` or `expo-dev-client` keeps
+them for Expo's tooling and gets the shell under `capacitor/ios` / `capacitor/android`
+(`ios.path` / `android.path`, which every `denext mobile` command follows; `--capacitor-dir`);
 `denext mobile add app-config` carries the app config's usage strings, Android permissions and
 `expo-build-properties` into the shell, and the shims over a plugin have their capability
 (`text-to-speech`, `contacts`, `calendar`, `print`, `brightness`, `intent-launcher`; migrate

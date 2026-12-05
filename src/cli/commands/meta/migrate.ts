@@ -52,6 +52,15 @@ export const migrateMeta: CommandMeta = {
       help: "With --enable-capacitor: export, then run `npx cap add` for these platforms",
     },
     {
+      name: "capacitor-dir",
+      type: "string",
+      valueName: "<dir>",
+      help: "Expo apps: put the Capacitor shell's native projects in <dir>/ios and " +
+        "<dir>/android (ios.path / android.path), leaving ios/ and android/ to Expo's prebuild, " +
+        "dev client and EAS. Default: capacitor/ when the app has its own ios/ or android/, an " +
+        "eas.json or expo-dev-client; else Capacitor's ios/ and android/",
+    },
+    {
       name: "backend",
       type: "string",
       valueName: "<url>",

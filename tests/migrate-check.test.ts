@@ -456,7 +456,7 @@ Deno.test("migrate --check: React Router v7 framework mode", async () => {
   assert(r.changes.every((c) => !c.path.startsWith("app/")));
 });
 
-Deno.test("migrate --check: Expo — native-only packages and prebuild output are findings", async () => {
+Deno.test("migrate --check: Expo — native-only packages are findings; prebuild output stays Expo's", async () => {
   const r = await checkAndCompare({
     "package.json": {
       name: "expo-app",
@@ -478,7 +478,9 @@ Deno.test("migrate --check: Expo — native-only packages and prebuild output ar
   });
   assertEquals(r.source, "expo");
   assert(r.changes.some((c) => c.path === "capacitor.config.ts" && c.action === "create"));
-  assert(r.review.some((f) => f.item === "ios/"), JSON.stringify(r.review));
+  // ios/ stays Expo's (the shell goes under capacitor/): nothing to move, nothing written there.
+  assert(!r.review.some((f) => f.item === "ios/"), JSON.stringify(r.review));
+  assert(!r.changes.some((c) => c.path.startsWith("ios/")), JSON.stringify(r.changes));
   assert(r.review.some((f) => f.item === "react-native-web"));
 });
 

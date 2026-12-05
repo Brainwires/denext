@@ -73,7 +73,33 @@ It writes three files and changes no source:
   runtime), `spa.head` setting [`__DENEXT_EXPO_CONFIG__`](#expo-apis) from the app config, and
   `spa.precompress: false` (the Capacitor shell loads files as they are).
 - **`capacitor.config.ts`**: `appId` from `ios.bundleIdentifier` (else `android.package`),
-  `appName` from `name`, `webDir: "out"`.
+  `appName` from `name`, `webDir: "out"`, and, when the app uses Expo's native tooling,
+  `ios.path: "capacitor/ios"` / `android.path: "capacitor/android"`
+  ([Expo's native folders](#expos-native-folders-and-the-capacitor-shell)).
+
+### Expo's native folders and the Capacitor shell
+
+An Expo app that has its own native projects keeps them. When the app has an `ios/` or
+`android/` folder (from `expo prebuild`, or the bare workflow), an `eas.json`, or
+`expo-dev-client`, migrate puts the Capacitor shell's native projects under `capacitor/`
+(Capacitor's `ios.path` / `android.path`) and leaves `ios/` and `android/` alone:
+
+| Folder                                 | Owned by | Used by                                                                                                                                                    |
+| -------------------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ios/`, `android/`                     | Expo     | `npx expo start` with Expo Go or the dev client, `expo prebuild` (`--clean` included), `expo run:ios` / `run:android`, EAS Build / Submit / Update         |
+| `capacitor/ios/`, `capacitor/android/` | denext   | `npx cap add` / `cap sync`, `denext mobile build`, `dev`, `add`, `add-ota`, `assets`, `doctor`, `privacy`, `fingerprint`, `submit`, and the fastlane lanes |
+| `out/`                                 | denext   | the static export (`denext export`) that `cap sync` copies into the shell                                                                                  |
+
+Metro keeps building the app for Expo, and denext builds the same source for the web and the
+shell, so both workflows run side by side. Every denext command reads `ios.path` /
+`android.path` from `capacitor.config.ts`, so it edits only the shell's projects
+(`capacitor/ios/App/App/Info.plist`, `capacitor/android/app/src/main/AndroidManifest.xml`), and
+`npx cap add ios` creates the shell there. `--capacitor-dir <dir>` puts it under another folder
+(`<dir>/ios`, `<dir>/android`); an app without any of those signs keeps Capacitor's defaults
+(`ios/`, `android/`), as does an app whose shell an earlier migration already added there.
+`denext mobile doctor` prints which folder belongs to which tool, and reports an error when
+the Capacitor config points the shell at Expo's own `ios/` or `android/` (a kept, hand-written
+`capacitor.config.*`, which migrate also lists for review).
 
 When the app depends on `react-native-macos` or `react-native-windows`, the config gets
 `reactNative: { desktopPackage: "<that package>" }` ([Options](#options)); with both, it keeps

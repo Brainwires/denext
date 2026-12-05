@@ -11,7 +11,7 @@ import { join } from "@std/path";
 import { mfs } from "./migrate-io.ts";
 import { exists, firstExisting } from "./migrate-fs.ts";
 import { CAPACITOR_CONFIGS, readCapacitorConfig } from "./capacitor-config.ts";
-import { nativeDirsOf } from "./capacitor-native-dirs.ts";
+import { type NativeDirs, nativeDirsOf } from "./capacitor-native-dirs.ts";
 import { CAPACITOR_VERSION, capacitorBuildIgnores, YARN_NO_SCRIPTS_ENV } from "./capacitor-pins.ts";
 import type { CommandRunner, PlannedCommand } from "./mobile-capabilities.ts";
 import { assertCapacitorCli, capCommand, capSubcommand } from "./capacitor-cli.ts";
@@ -220,7 +220,16 @@ async function desktopIdentifier(dir: string): Promise<string | undefined> {
  * native folders its capacitor.config.* names (`ios.path` / `android.path`), else the defaults.
  */
 export async function capacitorIgnoresFor(dir: string): Promise<string[]> {
-  return capacitorBuildIgnores(nativeDirsOf((await existingConfig(dir))?.values));
+  return capacitorBuildIgnores(await capacitorNativeDirsFor(dir));
+}
+
+/**
+ * The native folders (`ios.path` / `android.path`) the capacitor.config.* of the project at `dir`
+ * names, else Capacitor's defaults. Read through migrate's file layer, so `--check` sees the
+ * config the migration would write.
+ */
+export async function capacitorNativeDirsFor(dir: string): Promise<NativeDirs> {
+  return nativeDirsOf((await existingConfig(dir))?.values);
 }
 
 async function existingConfig(
