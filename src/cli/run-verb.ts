@@ -22,6 +22,7 @@ import {
   parseRunCommandLine,
   pinnedConfigArgs,
   pinnedDenextCli,
+  projectConfigForShim,
   revocationCheckFor,
   runtimeNoticeFor,
   servesInProcess,
@@ -564,7 +565,7 @@ async function toolchainChildFlags(
         ...cliNpmModeArgs(dir),
         ...minDepAgeArgs(),
       ],
-      await toolchainConfigArgs(entrypointArg(entryUrl())),
+      await toolchainConfigArgs(entrypointArg(entryUrl()), ownCommandLine, Deno.cwd(), dir),
     ),
   ];
 }
@@ -735,6 +736,30 @@ async function maybeReexecForModules(
 }
 
 /**
+ * Re-run a published CLI under the project's deno.json when a `deno install -g` shim started it
+ * with the shim's own config ({@linkcode projectConfigForShim}): loaded under that config,
+ * `denext.config.ts` and every app module fail with "not a dependency". The toolchain re-exec
+ * already hands its child the project's config; this covers a CLI that started on denext's Deno
+ * itself, so no toolchain re-exec ran.
+ */
+async function maybeReexecForProjectConfig(
+  dir: string,
+  limits: ChildLimits = NO_LIMITS,
+): Promise<boolean> {
+  if (Deno.env.get("DENEXT_MODULE_ACTIVE") || Deno.env.get("DENEXT_CSS_ACTIVE")) return false;
+  if (isStandaloneBinary() || runsFromCheckout(entryUrl())) return false;
+  const project = projectConfigForShim(await ownCommandLine(), dir);
+  if (project === null) return false;
+  return await reexecWithConfig(
+    project,
+    "DENEXT_MODULE_ACTIVE",
+    undefined,
+    limits,
+    appUnstableFlags(dir),
+  );
+}
+
+/**
  * Refuse, with the way out, a module re-exec this process may not spawn: a least-privilege run
  * (no `--allow-run`) of a source checkout's CLI whose app maps keys the CLI's config cannot
  * resolve would otherwise die on an opaque `NotCapable` from `Deno.Command`.
@@ -792,6 +817,7 @@ async function moduleGate(command: CommandSpec, ctx: CommandContext): Promise<bo
   if (await maybeReexecPinned(dir, { ...pinnedEnv, ...handOff.env })) return true;
   const css = hopLimits(LIMIT_HOPS.css, marker, configured);
   const modules = hopLimits(LIMIT_HOPS.modules, marker, configured);
+  if (await maybeReexecForProjectConfig(dir, modules)) return true;
   await loadEnv({ dir, mode: envTierFor(command) });
   // `dev` builds unminified CSS; the other module verbs minify (matching 1.x).
   // `doctor` reports leaked css-shim entries instead of silently healing them.

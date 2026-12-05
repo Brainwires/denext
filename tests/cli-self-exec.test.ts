@@ -8,6 +8,7 @@ import { join } from "@std/path";
 import {
   configArgsFor,
   discoveredConfig,
+  isInstallShimConfig,
   maybeReexecPinned,
   mergeRunFlags,
   nearestConfig,
@@ -15,6 +16,7 @@ import {
   pinnedConfigArgs,
   pinnedDenextCli,
   pinnedVersion,
+  projectConfigForShim,
   type ReexecPinnedDeps,
   samePin,
   toolchainConfigArgs,
@@ -523,6 +525,59 @@ Deno.test("toolchainConfigArgs: the toolchain child resolves the config its pare
     assertEquals(await toolchainConfigArgs(localCli, none, app), []);
     // The real reader works on this host (or reports nothing).
     assert(Array.isArray(await toolchainConfigArgs(url)));
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("a `deno install -g` shim's own --config never reaches project code", async () => {
+  // The reported bug: `deno install -g -n denext jsr:@denext/denext/cli` writes a shim that runs
+  // `deno run --config ~/.deno/bin/.denext/deno.json jsr:…/cli`; the toolchain child inherited
+  // that config, and `denext start` / `build` failed on `Import "denext" not a dependency`.
+  const root = await tree({
+    "home/.deno/bin/.denext/deno.json": '{ "workspace": [] }',
+    "app/deno.json": '{ "imports": { "denext": "jsr:@denext/denext@^4.24.0" } }',
+    "app/app/page.tsx": "",
+    "other/deno.json": "{}",
+  });
+  const argv = (...a: string[]) => () => Promise.resolve(["/bin/deno", "run", ...a]);
+  const url = "https://jsr.io/@denext/denext/4.24.1/cli.ts";
+  const jsr = "jsr:@denext/denext/cli";
+  try {
+    const shim = join(root, "home", ".deno", "bin", ".denext", "deno.json");
+    const app = join(root, "app");
+    const cfg = join(app, "deno.json");
+    assert(isInstallShimConfig(shim));
+    assert(isInstallShimConfig(join(root, "bin", ".denext41", "deno.jsonc")));
+    assert(!isInstallShimConfig(cfg));
+    assert(!isInstallShimConfig(join(root, "bin", "deno.json")), "a project in a bin/ folder");
+    assert(!isInstallShimConfig(join(root, "bin", ".denext", "other.json")));
+    assert(!isInstallShimConfig(join(root, "x", ".denext", "deno.json")));
+    // The toolchain child gets the project's config instead, from the working directory or a
+    // project directory named on the command line (`denext start app`).
+    assertEquals(await toolchainConfigArgs(url, argv("-A", "--config", shim, jsr, "start"), app), [
+      "--config",
+      cfg,
+    ]);
+    assertEquals(
+      await toolchainConfigArgs(url, argv("-A", `--config=${shim}`, jsr), root, app),
+      ["--config", cfg],
+    );
+    // Outside a project, the child discovers nothing either.
+    assertEquals(await toolchainConfigArgs(url, argv("-c", shim, jsr), join(root, "home")), []);
+    // An explicit config that is not a shim's is still the user's choice.
+    const other = join(root, "other", "deno.json");
+    assertEquals(await toolchainConfigArgs(url, argv("-c", other, jsr), app), ["--config", other]);
+
+    // A CLI already on denext's Deno (no toolchain re-exec) re-runs under the project's config.
+    const line = (...a: string[]) => ["/bin/deno", "run", ...a];
+    assertEquals(projectConfigForShim(line("-A", "--config", shim, jsr, "start", "."), app), cfg);
+    assertEquals(projectConfigForShim(line("-A", "-c", shim, jsr), join(app, "app"), root), cfg);
+    assertEquals(projectConfigForShim(line("-A", "--config", cfg, jsr), app), null);
+    assertEquals(projectConfigForShim(line("-A", jsr, "start"), app), null);
+    assertEquals(projectConfigForShim(line("--no-config", jsr), app), null);
+    assertEquals(projectConfigForShim(null, app), null);
+    assertEquals(projectConfigForShim(line("-c", shim, jsr), join(root, "home")), null);
   } finally {
     await Deno.remove(root, { recursive: true });
   }

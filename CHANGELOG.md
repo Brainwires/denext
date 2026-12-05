@@ -29,6 +29,12 @@ and this project adheres to
   Windows store, a write goes through the PasswordVault, which refuses writes on a fresh profile until
   the credential service has started. The write was tried once more after a second; it is now retried
   after 1, 2 and 4 seconds before it fails `store_failed`.
+- **A CLI installed with `deno install -g` runs the project under the project's deno.json.** The
+  shim Deno writes runs the CLI with `--config` naming its own install config, and the verbs that
+  load project code kept that config: `denext start` answered every request with `Import "denext"
+  not a dependency`, and `denext build` failed to load a `denext.config.ts` importing a package
+  the project maps. They now resolve the project's imports from its own deno.json (`denext start
+  <dir>` included), as `denext task …` and the compiled binary already did.
 
 ## [4.24.1] - 2026-12-04
 
