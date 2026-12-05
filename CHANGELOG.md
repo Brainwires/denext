@@ -8,6 +8,21 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **macOS vibrancy takes `state` and `cornerRadius`.**
+  `setWindowBackdrop("vibrancy", { material, state, cornerRadius })` from `denext/desktop/window`
+  and the first window's `desktop.vibrancy: { state, cornerRadius }` (with
+  `desktop.backdrop: "vibrancy"`) pass them to the runtime: `state: "active"` keeps a window that
+  is not key (an overlay, a `focusable: false` panel) frosted, `"inactive"` never blurs, and
+  `"followsWindow"` is the OS default; `cornerRadius` (CSS pixels, 0 to 10000) rounds the backdrop
+  and the page. `windowCapabilities()` reports `vibrancyState` and `vibrancyCornerRadius` where
+  the runtime and backend honour them (`false` elsewhere); a runtime that can't applies the
+  vibrancy without them, and other backdrops ignore them. An invalid value is a `validation`
+  error from the page and a config error at launch. With neither option the runtime is called as
+  before. The new `VibrancyState` and `WindowBackdropOptions` types are exported beside
+  `VibrancyMaterial`.
+
 ## [4.24.1] - 2026-12-04
 
 ### Changed

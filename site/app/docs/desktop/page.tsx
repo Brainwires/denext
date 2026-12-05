@@ -2946,12 +2946,21 @@ onCloseRequested(({ reason }) => {
           (<a href="#desktop-title-options">native title options</a>),{" "}
           <code>setWindowBackdrop</code> (<code>"mica"</code>, <code>"acrylic"</code>,{" "}
           <code>"tabbed"</code> on Windows 11; <code>"vibrancy"</code>{" "}
-          on macOS; none on the CEF backend), each resolving whether it applied, plus{" "}
-          <code>setWindowTitle</code>, <code>setWindowResizable</code>, <code>setAlwaysOnTop</code>,
+          on macOS; none on the CEF backend), each resolving whether it applied. Vibrancy also takes
           {" "}
-          <code>showWindow</code> / <code>hideWindow</code> / <code>focusWindow</code>.{" "}
-          <code>makeWindowDraggable(element)</code> turns a toolbar into a drag region: CSS{" "}
-          <code>app-region: drag</code>{" "}
+          <code>state</code> (<code>"active"</code> keeps a window that is not key — an overlay, a
+          {" "}
+          <code>focusable: false</code> panel — frosted; <code>"inactive"</code> never blurs;{" "}
+          <code>"followsWindow"</code>, the OS default, blurs while the window is key) and{" "}
+          <code>cornerRadius</code>{" "}
+          (CSS pixels, 0 to 10000, rounding the backdrop and the page). They are honoured where{" "}
+          <code>windowCapabilities()</code> reports <code>vibrancyState</code> /{" "}
+          <code>vibrancyCornerRadius</code>; elsewhere the vibrancy is applied without them, and any
+          other backdrop ignores them. Each call replaces the window&apos;s whole vibrancy setup.
+          Also <code>setWindowTitle</code>, <code>setWindowResizable</code>,{" "}
+          <code>setAlwaysOnTop</code>, <code>showWindow</code> / <code>hideWindow</code> /{" "}
+          <code>focusWindow</code>. <code>makeWindowDraggable(element)</code>{" "}
+          turns a toolbar into a drag region: CSS <code>app-region: drag</code>{" "}
           (native on CEF) and, on the system WebView backends, the window follows the pointer and a
           double click does what a double click on a title bar does for this user (maximize /
           restore, minimize, or nothing). Buttons, links and inputs inside it keep working.
@@ -3019,6 +3028,7 @@ onCloseRequested(({ reason }) => {
     window: { width: 1200, height: 800, title: "Notes", resizable: true },
     titleBar: "hiddenInset", // macOS: the page under the title bar, the traffic lights inset
     backdrop: "vibrancy", // or "mica" / "acrylic" (Windows 11), "none"
+    vibrancy: { state: "active", cornerRadius: 12 }, // backdrop: "vibrancy" only
     minSize: { width: 640, height: 480 },
     maxSize: { width: 2560, height: 1600 },
   },

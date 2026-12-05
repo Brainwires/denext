@@ -119,6 +119,35 @@ Deno.test("window client: calls carry their arguments; results are shaped", asyn
   });
 });
 
+Deno.test("window client: setWindowBackdrop sends state / cornerRadius only when given", async () => {
+  await inDesktop({
+    window: {
+      setBackdrop: () => ({ applied: true }),
+      capabilities: () => ({ vibrancy: true, vibrancyState: true, vibrancyCornerRadius: false }),
+    },
+  }, async (rt) => {
+    assertEquals(await setWindowBackdrop("vibrancy"), true);
+    await setWindowBackdrop("vibrancy", { state: "active" });
+    await setWindowBackdrop("vibrancy", { cornerRadius: 12 });
+    await setWindowBackdrop("vibrancy", {
+      material: "hud",
+      state: "followsWindow",
+      cornerRadius: 0,
+    });
+    await setWindowBackdrop("mica", { state: "inactive" });
+    assertEquals(rt.calls.map((c) => c.args), [
+      { backdrop: "vibrancy" },
+      { backdrop: "vibrancy", state: "active" },
+      { backdrop: "vibrancy", cornerRadius: 12 },
+      { backdrop: "vibrancy", material: "hud", state: "followsWindow", cornerRadius: 0 },
+      // Passed through; the backend ignores the options for any backdrop but vibrancy.
+      { backdrop: "mica", state: "inactive" },
+    ]);
+    const caps = await windowCapabilities();
+    assertEquals([caps.vibrancyState, caps.vibrancyCornerRadius], [true, false]);
+  });
+});
+
 Deno.test("window client: off desktop every call rejects unavailable without a request", async () => {
   const prev = globalThis.fetch;
   const urls: string[] = [];
