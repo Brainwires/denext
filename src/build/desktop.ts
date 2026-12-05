@@ -111,6 +111,7 @@ export type {
   DesktopToolbarStyle,
   DesktopWindowSettings,
   DesktopWindowSize,
+  VibrancyOptions,
 } from "../desktop/window-config.ts";
 /** Where the macOS traffic lights sit (`desktop.window.windowButtonPosition`). */
 export type { DesktopWindowButtonPosition } from "../server/config.ts";
