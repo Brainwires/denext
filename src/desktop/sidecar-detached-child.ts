@@ -103,6 +103,11 @@ export interface RunDetachedChildOptions {
    * their own to fire it at a moment they choose.
    */
   readonly armFirstAttach?: (fire: () => void, ms: number) => ReturnType<typeof setTimeout>;
+  /**
+   * Arms the idle exit (`exitAfterMs`): calls `fire` after `ms` (default `setTimeout`). Tests pass
+   * their own to fire it at a moment they choose.
+   */
+  readonly armIdleExit?: (fire: () => void, ms: number) => ReturnType<typeof setTimeout>;
   /** Rotates the log on each check (default {@linkcode rotateDetachedLog}); tests pass a slow one. */
   readonly rotateLog?: (path: string, rotateBytes: number) => Promise<boolean>;
 }
@@ -314,7 +319,7 @@ export async function runDetachedSidecarChild(options: RunDetachedChildOptions):
   const lastDetached = (): void => {
     void checkRecord();
     if (init.exitAfterMs === undefined || idleTimer !== undefined) return;
-    idleTimer = setTimeout(
+    idleTimer = (options.armIdleExit ?? setTimeout)(
       () => void shutdown(graceMs, `no app attached for ${init.exitAfterMs} ms`),
       init.exitAfterMs,
     );

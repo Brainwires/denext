@@ -1925,6 +1925,7 @@ async function startDetachedChild(opts: {
   init?: Record<string, unknown>;
   firstAttachMs?: number;
   armFirstAttach?: (fire: () => void, ms: number) => ReturnType<typeof setTimeout>;
+  armIdleExit?: (fire: () => void, ms: number) => ReturnType<typeof setTimeout>;
   rotateLog?: (path: string, rotateBytes: number) => Promise<boolean>;
   writeRecord?: boolean;
   entry?: string;
@@ -1944,6 +1945,7 @@ async function startDetachedChild(opts: {
     exit: (code) => exits.push(code),
     firstAttachMs: opts.firstAttachMs ?? 10_000,
     ...(opts.armFirstAttach ? { armFirstAttach: opts.armFirstAttach } : {}),
+    ...(opts.armIdleExit ? { armIdleExit: opts.armIdleExit } : {}),
     ...(opts.rotateLog ? { rotateLog: opts.rotateLog } : {}),
   });
   proc.emit("message", { t: "status" }); // not the init: ignored
@@ -1968,6 +1970,24 @@ async function startDetachedChild(opts: {
 function clearDetachedChildGlobal(): void {
   delete (globalThis as { denextSidecar?: unknown }).denextSidecar;
   delete (globalThis as { __detachedChildLoaded?: unknown }).__detachedChildLoaded;
+}
+
+/**
+ * End a child a test started, if it still runs, and wait for its shutdown's two exits (the grace
+ * timer's and the shutdown's own), so none of its timers lands in the next test.
+ */
+async function endDetachedChild(child: {
+  exits: number[];
+  key: string;
+  control: { port: number };
+}): Promise<void> {
+  if (child.exits.length === 0) {
+    const s = await connectDetachedControl({ port: child.control.port, key: child.key, name: "d" });
+    // `null`: its endpoint already closed, so a shutdown is under way.
+    if (s) await s.shutdown(0);
+    s?.close();
+  }
+  await waitFor(() => child.exits.length >= 2, 2000);
 }
 
 Deno.test("runDetachedSidecarChild: no IPC channel, a late, dropped, bad or foreign init is refused", async () => {
@@ -2336,32 +2356,53 @@ Deno.test("runDetachedSidecarChild: a missing record ends it once the last app d
 
 Deno.test("runDetachedSidecarChild: exitAfterMs ends it once no app was attached that long; a re-attach resets it", async () => {
   const dir = await tempDir("child-idle");
+  // The idle exit is armed through a hook the test fires itself: a real 250 ms timer raced the
+  // re-attach, which a loaded runner can delay past it. Each arming holds a timer that never
+  // fires on its own, so the child clearing it is all that cancels it.
+  const armed: Array<{ fire: () => void; ms: number; timer: ReturnType<typeof setTimeout> }> = [];
+  const armIdleExit = (fire: () => void, ms: number) => {
+    const timer = setTimeout(() => {}, 3_600_000);
+    armed.push({ fire, ms, timer });
+    return timer;
+  };
+  let child: Awaited<ReturnType<typeof startDetachedChild>> | undefined;
+  const sessions: Array<{ close(): void }> = [];
   try {
-    const { exits, key, control, sidecar } = await startDetachedChild({
-      dir,
-      init: { exitAfterMs: 250 },
-    });
+    child = await startDetachedChild({ dir, init: { exitAfterMs: 250 }, armIdleExit });
+    const { exits, key, control, sidecar } = child;
     const changes: boolean[] = [];
     sidecar.detached.onAttachedChange((now: boolean) => changes.push(now));
     const s = await connectDetachedControl({ port: control.port, key, name: "d" });
     assert(s);
+    sessions.push(s);
     assert(await waitFor(() => changes.length === 1, 2000));
+    assertEquals(armed.length, 0);
     s.close();
     assert(await waitFor(() => changes.length === 2, 2000));
-    // Re-attached before the idle budget ran out: the idle exit is cancelled.
+    // The last app detached: the idle exit is armed with the budget.
+    assertEquals(armed.map((a) => a.ms), [250]);
+    // Re-attached before it fired: the idle exit is cancelled (cleared, so the next detach arms
+    // a new one instead of keeping the old).
     const s2 = await connectDetachedControl({ port: control.port, key, name: "d" });
     assert(s2);
+    sessions.push(s2);
     assert(await waitFor(() => changes.length === 3, 2000));
-    await sleep(400);
-    assertEquals(exits, []);
-    const detachedAt = Date.now();
+    assertEquals(armed.length, 1);
     s2.close();
+    assert(await waitFor(() => changes.length === 4, 2000));
+    assertEquals(armed.map((a) => a.ms), [250, 250]);
+    assertEquals(exits, []);
+    // The budget runs out: it ends, with 0.
+    armed[1].fire();
     assert(await waitFor(() => exits.length >= 1, 3000));
-    assert(Date.now() - detachedAt >= 200, "ended before exitAfterMs");
     assertEquals(changes, [true, false, true, false]);
     assertEquals(exits[0], 0);
     assert(await waitFor(() => exits.length === 2, 2000));
   } finally {
+    // Even after a failed assertion: no timer or session of this child outlives the test.
+    for (const a of armed) clearTimeout(a.timer);
+    for (const session of sessions) session.close();
+    if (child) await endDetachedChild(child);
     clearDetachedChildGlobal();
     await Deno.remove(dir, { recursive: true });
   }
