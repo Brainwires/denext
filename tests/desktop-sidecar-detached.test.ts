@@ -1774,9 +1774,12 @@ Deno.test({
       const log = await Deno.readTextFile(join(data, "logs", "sidecar-daemon.log"));
       assertMatch(log, /"secrets":\["token"\]/);
       assertMatch(log, /"bootstrap":\{"hello":"world"\}/);
+      // The first app's attachment is a change event when the module starts before the app
+      // attaches, or the `attached` the module starts with when the app attached first (the
+      // daemon's `started` line); either way: attached, then detached, then the second app.
       assertMatch(
         log,
-        /attached true[\s\S]*attached false[\s\S]*attached true[\s\S]*shutdown handler/,
+        /(attached true|"attached":true)[\s\S]*attached false[\s\S]*attached true[\s\S]*shutdown handler/,
       );
     }),
 });
