@@ -742,15 +742,16 @@ async function maybeReexecForModules(
  * already hands its child the project's config; this covers a CLI that started on denext's Deno
  * itself, so no toolchain re-exec ran.
  */
-async function maybeReexecForProjectConfig(
+export async function maybeReexecForProjectConfig(
   dir: string,
   limits: ChildLimits = NO_LIMITS,
+  deps: ProjectConfigReexecDeps = PROJECT_CONFIG_REEXEC_DEPS,
 ): Promise<boolean> {
-  if (Deno.env.get("DENEXT_MODULE_ACTIVE") || Deno.env.get("DENEXT_CSS_ACTIVE")) return false;
-  if (isStandaloneBinary() || runsFromCheckout(entryUrl())) return false;
-  const project = projectConfigForShim(await ownCommandLine(), dir);
+  if (deps.env("DENEXT_MODULE_ACTIVE") || deps.env("DENEXT_CSS_ACTIVE")) return false;
+  if (deps.standalone() || deps.fromCheckout()) return false;
+  const project = projectConfigForShim(await deps.commandLine(), dir);
   if (project === null) return false;
-  return await reexecWithConfig(
+  return await deps.reexec(
     project,
     "DENEXT_MODULE_ACTIVE",
     undefined,
@@ -758,6 +759,34 @@ async function maybeReexecForProjectConfig(
     appUnstableFlags(dir),
   );
 }
+
+/** The process seams {@linkcode maybeReexecForProjectConfig} reads and spawns through. */
+export interface ProjectConfigReexecDeps {
+  /** Reads an environment variable. */
+  env(name: string): string | undefined;
+  /** Whether this is a compiled `denext` binary. */
+  standalone(): boolean;
+  /** Whether the CLI runs from a source checkout. */
+  fromCheckout(): boolean;
+  /** This process's own command line, or `null` when it can't be read. */
+  commandLine(): Promise<string[] | null>;
+  /** Re-runs the CLI under `configPath` ({@linkcode reexecWithConfig}); never returns in production. */
+  reexec(
+    configPath: string,
+    activeEnv: string,
+    cleanup: (() => Promise<void>) | undefined,
+    limits: ChildLimits,
+    unstable: readonly string[],
+  ): Promise<boolean>;
+}
+
+const PROJECT_CONFIG_REEXEC_DEPS: ProjectConfigReexecDeps = {
+  env: (name) => Deno.env.get(name),
+  standalone: isStandaloneBinary,
+  fromCheckout: () => runsFromCheckout(entryUrl()),
+  commandLine: ownCommandLine,
+  reexec: reexecWithConfig,
+};
 
 /**
  * Refuse, with the way out, a module re-exec this process may not spawn: a least-privilege run
