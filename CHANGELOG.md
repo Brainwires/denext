@@ -23,6 +23,13 @@ and this project adheres to
   before. The new `VibrancyState` and `WindowBackdropOptions` types are exported beside
   `VibrancyMaterial`.
 
+### Fixed
+
+- **A Windows secure-store write survives a slow credential service.** Without the runtime's own
+  Windows store, a write goes through the PasswordVault, which refuses writes on a fresh profile until
+  the credential service has started. The write was tried once more after a second; it is now retried
+  after 1, 2 and 4 seconds before it fails `store_failed`.
+
 ## [4.24.1] - 2026-12-04
 
 ### Changed
