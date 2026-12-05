@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [4.25.0] - 2026-12-05
+
 ### Added
 
 - **macOS vibrancy takes `state` and `cornerRadius`.**
@@ -27,7 +29,6 @@ and this project adheres to
 - **`denext mobile doctor` shows who owns the native folders.** For an Expo app with its own
   `ios/` / `android/` it prints the layout, and its `native-layout` check is an error when the
   Capacitor config points the shell at one of Expo's folders.
-
 - **`windowCapabilities().alwaysOnTopLevelChange`.** `true` where the level of an open window can
   be raised and lowered (`setAlwaysOnTop(true, "status")`, then `setAlwaysOnTop(true,
   "floating")`): macOS today, on a runtime with window levels. On Windows and Linux every on-top
@@ -69,7 +70,6 @@ and this project adheres to
 - **`denext upgrade`'s native template report reads the shell where `ios.path` /
   `android.path` put it.** It scanned only `ios/` and `android/`, so a shell elsewhere was never
   reported, and an Expo app's own `ios/` could be.
-
 - **`setAlwaysOnTop(true)` brings a raised window back down.** On macOS a window put at
   `"status"` or above with `setAlwaysOnTop(true, level)` from `denext/desktop/window` stayed there
   when it was set to `"floating"` again (`setAlwaysOnTop(true)` or `setAlwaysOnTop(true,
@@ -23567,7 +23567,8 @@ reconciler, the router, the middleware runner, **and** the linter together.
   `notFound()`, middleware, client navigation, and the lint plugin — 75 passing.
   Ships a tiny in-memory DOM shim so reconciler tests need no third-party DOM.
 
-[Unreleased]: https://github.com/Brainwires/denext/compare/v4.24.1...development
+[Unreleased]: https://github.com/Brainwires/denext/compare/v4.25.0...development
+[4.25.0]: https://jsr.io/@denext/denext@4.25.0
 [4.24.1]: https://jsr.io/@denext/denext@4.24.1
 [4.24.0]: https://jsr.io/@denext/denext@4.24.0
 [4.23.0]: https://jsr.io/@denext/denext@4.23.0

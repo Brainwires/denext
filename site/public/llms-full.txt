@@ -1832,7 +1832,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `useWindowSize(): WindowSize` — Track the viewport size, re-rendering on resize.
 - `type ValueResult<R> = [Exclude<R, Response | Err<unknown, unknown>>] extends [never] ? unknown : Exclude<R, Response | Err<unknown, unknown>>` — A defineApi handler's returned VALUE type: a returned Response carries no body type, and a returned err(...) is an error envelope, not a body.
 - `class Variable<T>` — A value scoped to an async control flow. Set it for the duration of a callback with run, read the innermost enclosing value with get.
-- `VERSION: "4.24.1"` — The denext framework version.
+- `VERSION: "4.25.0"` — The denext framework version.
 - `interface ViewabilityConfig` — React Native's ViewabilityConfig.
 - `interface ViewabilityConfigCallbackPair<T>` — A viewabilityConfigCallbackPairs entry.
 - `interface ViewableItemsChanged<T>` — What onViewableItemsChanged receives.
@@ -2105,6 +2105,8 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface DesktopTrayPanelConfig` — The tray panel (DesktopTrayConfig.panel).
 - `interface DesktopUiUpdateConfig` — DesktopUpdateConfig.ui: the signed UI overlay's feed.
 - `interface DesktopUpdateConfig` — DesktopConfig.update: full-app self-update.
+- `interface DesktopVibrancyConfig` — The vibrancy options (DesktopConfig.vibrancy), used with backdrop: "vibrancy".
+- `type DesktopVibrancyState = "active" | "inactive" | "followsWindow"` — When macOS vibrancy blurs: "followsWindow" (the OS default) only while the window is key, so a window that never becomes key (focusable: false) shows the flat inactive material; "active" always (an overlay); "inactive" never.
 - `interface DesktopWebViewsConfig` — desktop.webViews: the embedded web views a window may host.
 - `interface DesktopWindowButtonPosition` — A macOS window button position (DesktopWindowConfig.windowButtonPosition).
 - `interface DesktopWindowConfig` — The initial window (DesktopConfig.window), applied when the runtime adopts it.
@@ -3258,6 +3260,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `desktopVcRedistUrl(arch: DesktopWindowsArch): string` — The VC++ 2015-2022 redistributable installer for arch.
 - `interface DesktopVcRuntimeDeps` — What bundleDesktopVcRuntime reads the machine and files through (tests stub them).
 - `desktopVersionProblem(format: "msi" | "deb" | "rpm", version: string | undefined): string | undefined` — Why version (deno.json version) cannot be the package version of format — MSI packs major.minor.build into 8/8/16 bits, Debian and RPM need a leading digit and a small character set — or undefined when it can (see msiProductVersion / linuxPackageVersion).
+- `type DesktopVibrancyState = "active" | "inactive" | "followsWindow"` — When macOS vibrancy blurs: "followsWindow" (the OS default) only while the window is key, so a window that never becomes key (focusable: false) shows the flat inactive material; "active" always (an overlay); "inactive" never.
 - `interface DesktopWebViewSettings` — desktop.webViews as resolved.
 - `interface DesktopWillNavigateEvent` — A top-level navigation about to happen (DesktopWillNavigateHandler).
 - `type DesktopWillNavigateHandler = (event: DesktopWillNavigateEvent) => void` — A will-navigate hook: decide synchronously (a returned promise is not waited for).
@@ -3366,6 +3369,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface TrayModifiers` — The modifier keys held during a tray event.
 - `interface TrayMouseDetail` — What a tray mouse event carries (the runtime's TrayMouseEvent, where it has one).
 - `V8_ENTITLEMENTS: Readonly<Record<string, boolean>>` — The entitlements the main executable is signed with by default: it hosts V8 (Deno). Deno signs its own release binary with these (cli/entitlements.plist in denoland/deno, applied by tools/release/promote_to_release.ts); its other two keys there, allow-dyld-environment-variables and disable-executable-page-protection, are left out: V8 needs neither, and both widen what can be injected into a signed app.
+- `interface VibrancyOptions` — The options of the runtime's setVibrancy(material, options).
 - `interface WebViewBounds` — A web view's rectangle: CSS pixels, relative to the top-left of the window's page viewport.
 - `type WebViewDownloadAction = "save" | "saveAs" | "cancel" | "pause" | "resume"` — What a download item's control calls send the runtime.
 - `interface WebViewDownloadDestination` — Where WebViewDownloadItem.save writes a download from the page: a file in one of the app's folders (directory "data", "cache" or "documents", path relative to it, missing folders created), or a writable picked item ({ picked: handle } from saveFile — the file itself, path "" — or from pickFolder, path relative to the folder). The same rules as the fs capability's and startFileDrag's: no absolute path, no .. or symlink out of the folder, never the runtime's own folders, and a read-only handle refused.
