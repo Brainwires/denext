@@ -8,6 +8,14 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Changed
+
+- **Runtime 3.0.0-denext.39.** The bundled Deno toolchain and Desktop runtime move to
+  3.0.0-denext.39 (rollback 3.0.0-denext.36): V8 15.8 (Chrome 158 Stable), laufey 0.11 (macOS
+  vibrancy `state` / `cornerRadius` take effect), a TLS server that picks its certificate per host
+  name works again with tokio 1.54, rtci 0.6.5, and `setAlwaysOnTop(true)` lowers a raised window
+  from `desktop.ts` too. Installs on an older runtime can also move with `denext runtime upgrade`.
+
 ### Fixed
 
 - **A desktop OS lock released with `release()` is free when it returns.** It was freed by closing
