@@ -351,6 +351,8 @@ export {
   type DesktopTrayPanelConfig,
   type DesktopUiUpdateConfig,
   type DesktopUpdateConfig,
+  type DesktopVibrancyConfig,
+  type DesktopVibrancyState,
   type DesktopWebViewsConfig,
   type DesktopWindowButtonPosition,
   type DesktopWindowConfig,

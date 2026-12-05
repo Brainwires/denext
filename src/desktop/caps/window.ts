@@ -63,7 +63,14 @@ import { platformFacts } from "./platform.ts";
 import { confineRelative, refuseReservedDataPath } from "../path-scope.ts";
 import { PickedPaths } from "../picked-paths.ts";
 import type { DesktopEventAppendOptions } from "../bridge-events.ts";
-import { applyWindowLevel, DEFAULT_VIBRANCY } from "../window-config.ts";
+import {
+  applyWindowLevel,
+  DEFAULT_VIBRANCY,
+  hasWindowLevelOp,
+  vibrancyCallArgs,
+  type VibrancyOptions,
+  vibrancyOptionsProblem,
+} from "../window-config.ts";
 import type { CreateWebViewOptions, WebViewHandle } from "../webview.ts";
 import type { DesktopWebViewSettings } from "../webview-config.ts";
 import { createWebViewHost, type WebViewHost } from "./webview.ts";
@@ -153,7 +160,7 @@ interface BrowserWindowLike {
   setToolbarStyle?(style: string): boolean;
   setWindowButtonPosition?(position: { x: number; y: number } | null): boolean;
   setBackgroundMaterial?(material: string): boolean;
-  setVibrancy?(material: string | null): boolean;
+  setVibrancy?(material: string | null, options?: VibrancyOptions): boolean;
   startDrag?(item: { files: string[]; icon?: Uint8Array }): Promise<string>;
   share?(data: {
     title?: string;
@@ -415,6 +422,9 @@ async function reportedCapabilities(
     acrylic: false,
     tabbed: false,
     vibrancy: false,
+    // Reported by the runtime's windowCapabilities() where setVibrancy honours its options.
+    vibrancyState: false,
+    vibrancyCornerRadius: false,
     normalBounds: false,
     keepAlive: false,
     setPosition: has("setPosition"),
@@ -461,6 +471,8 @@ function overlayCapabilities(
     skipTaskbar: has("setSkipTaskbar"),
     opacity: has("setOpacity"),
     alwaysOnTopLevels: false,
+    // The runtime's private level op raises and lowers an open window's level (macOS today).
+    alwaysOnTopLevelChange: hasWindowLevelOp(win),
     transparent: win !== undefined && Deno.build.os !== "windows" && !cef,
     nonActivating: win !== undefined,
     focusEvents: win !== undefined,
@@ -790,27 +802,43 @@ function setBounds(s: WindowState, args: unknown): null {
   return null;
 }
 
-/** `setBackdrop`: vibrancy (macOS), Mica / Acrylic / tabbed (Windows), or none. */
+/**
+ * Vibrancy (macOS) in `material`, with `state` and `cornerRadius` validated and forwarded only when
+ * given (no option: the one-argument call an older runtime knows).
+ */
+function setVibrancyBackdrop(s: WindowState, a: Record<string, unknown>): { applied: boolean } {
+  const material = typeof a.material === "string" ? a.material : DEFAULT_VIBRANCY;
+  const problem = vibrancyOptionsProblem(a.state, a.cornerRadius);
+  if (problem) throw invalid(`${problem[0]} ${problem[1]}`);
+  const options = { state: a.state, cornerRadius: a.cornerRadius } as VibrancyOptions;
+  try {
+    const callArgs = vibrancyCallArgs(material, options);
+    return { applied: call(s, "setVibrancy", "show vibrancy", ...callArgs) === true };
+  } catch (err) {
+    if (err instanceof TypeError) throw invalid(`unknown vibrancy material`);
+    throw err;
+  }
+}
+
+/** Remove the backdrop through whichever API the runtime has (vibrancy, a background material). */
+function clearBackdrop(s: WindowState): { applied: boolean } {
+  const w = need(s);
+  const cleared = [
+    typeof w.setVibrancy === "function" ? w.setVibrancy(null) : false,
+    typeof w.setBackgroundMaterial === "function" ? w.setBackgroundMaterial("none") : false,
+  ];
+  return { applied: cleared.some((c) => c === true) };
+}
+
+/**
+ * `setBackdrop`: vibrancy (macOS), Mica / Acrylic / tabbed (Windows), or none. Vibrancy takes
+ * `state` and `cornerRadius` (validated, forwarded only when given); another backdrop ignores them.
+ */
 function setBackdrop(s: WindowState, args: unknown): { applied: boolean } {
   const a = argsOf(args);
   const backdrop = a.backdrop;
-  if (backdrop === "vibrancy") {
-    const material = typeof a.material === "string" ? a.material : DEFAULT_VIBRANCY;
-    try {
-      return { applied: call(s, "setVibrancy", "show vibrancy", material) === true };
-    } catch (err) {
-      if (err instanceof TypeError) throw invalid(`unknown vibrancy material`);
-      throw err;
-    }
-  }
-  if (backdrop === "none") {
-    const w = need(s);
-    const cleared = [
-      typeof w.setVibrancy === "function" ? w.setVibrancy(null) : false,
-      typeof w.setBackgroundMaterial === "function" ? w.setBackgroundMaterial("none") : false,
-    ];
-    return { applied: cleared.some((c) => c === true) };
-  }
+  if (backdrop === "vibrancy") return setVibrancyBackdrop(s, a);
+  if (backdrop === "none") return clearBackdrop(s);
   if (backdrop !== "mica" && backdrop !== "acrylic" && backdrop !== "tabbed") {
     throw invalid('backdrop must be "none", "mica", "acrylic", "tabbed" or "vibrancy"');
   }
@@ -1094,8 +1122,13 @@ const MAX_HIT_RECTS = 64;
 function setAlwaysOnTop(s: WindowState, args: unknown): null {
   const a = argsOf(args);
   const on = bool(a.alwaysOnTop, "alwaysOnTop");
-  if (a.level === undefined || a.level === "floating" || !on) {
-    return act(s, "setAlwaysOnTop", "stay on top", on);
+  if (!on) return act(s, "setAlwaysOnTop", "stay on top", on);
+  if (a.level === undefined || a.level === "floating") {
+    act(s, "setAlwaysOnTop", "stay on top", on);
+    // A window already on top keeps its level through the native op: set `"floating"` again so a
+    // window raised to `"status"` or above comes back down.
+    applyWindowLevel(need(s), "floating");
+    return null;
   }
   if (!LEVELS.has(a.level as string)) {
     throw invalid('level must be "floating", "status", "pop-up-menu" or "screen-saver"');

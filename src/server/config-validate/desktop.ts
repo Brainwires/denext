@@ -13,7 +13,7 @@ import {
 } from "../../desktop/app-origin.ts";
 import { desktopDenoFlagError } from "../../desktop/deno-flags.ts";
 import { desktopBackendProblem } from "../../desktop/engine-backend.ts";
-import { maxWindowsProblem } from "../../desktop/window-config.ts";
+import { maxWindowsProblem, vibrancyOptionsProblem } from "../../desktop/window-config.ts";
 import { permissionListError } from "../../desktop/permission-entries.ts";
 import {
   desktopPermissionsMode,
@@ -337,9 +337,17 @@ function validateDesktopTray(tray: unknown, fail: Fail): void {
   if (problem) fail(`desktop.${problem[0]}`, problem[1]);
 }
 
+/** `desktop.vibrancy`: `{ state?, cornerRadius? }` (the options of `backdrop: "vibrancy"`). */
+function validateDesktopVibrancy(v: unknown, fail: Fail): void {
+  if (v === undefined) return;
+  if (!isPlainObject(v)) return fail("desktop.vibrancy", "must be { state?, cornerRadius? }");
+  const problem = vibrancyOptionsProblem(v.state, v.cornerRadius);
+  if (problem) fail(`desktop.vibrancy.${problem[0]}`, problem[1]);
+}
+
 /**
- * The window-shape keys: window, titleBar, backdrop, minSize ≤ maxSize, inspectable, preload,
- * webViews.
+ * The window-shape keys: window, titleBar, backdrop, vibrancy, minSize ≤ maxSize, inspectable,
+ * preload, webViews.
  */
 function validateDesktopWindowing(d: Record<string, unknown>, fail: Fail): void {
   validateDesktopWindow(d.window, fail);
@@ -349,6 +357,7 @@ function validateDesktopWindowing(d: Record<string, unknown>, fail: Fail): void 
   oneOf(d.titleBar, ["default", "hidden", "hiddenInset"], "desktop.titleBar", fail);
   validateDesktopTitleOptions(d, fail);
   oneOf(d.backdrop, ["none", "mica", "acrylic", "vibrancy"], "desktop.backdrop", fail);
+  validateDesktopVibrancy(d.vibrancy, fail);
   validateDesktopSize(d.minSize, "desktop.minSize", fail);
   validateDesktopSize(d.maxSize, "desktop.maxSize", fail);
   const min = d.minSize as { width: number; height: number } | undefined;

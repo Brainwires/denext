@@ -13,6 +13,7 @@ import {
   type MigrateFinding,
 } from "../../build/migrate-check.ts";
 import { runCodemod } from "../../build/codemod.ts";
+import { describeNativeLayout } from "../../build/expo-native-layout.ts";
 import {
   type CapacitorMigrateInfo,
   type CapacitorStepsOutcome,
@@ -434,6 +435,25 @@ function expoNextSteps(e: NonNullable<MigrateResult["expo"]>, capacitor: boolean
   ];
 }
 
+/** Who owns `ios/` / `android/`: Expo's tooling, the Capacitor shell, or (a problem) both. */
+function reportNativeLayout(e: NonNullable<MigrateResult["expo"]>): void {
+  const { capacitor, signals, shared } = e.nativeLayout;
+  console.log(`    native folders: ${describeNativeLayout(e.prebuildFolders, capacitor)}`);
+  if (capacitor.ios !== "ios" && signals.length) {
+    console.log(
+      `      (${signals.join(", ")}: ios/ and android/ stay Expo's for expo prebuild, ` +
+        "expo run, the dev client and EAS)",
+    );
+  }
+  if (shared.length) {
+    console.log(
+      `    ⚠️  ${shared.map((f) => `${f}/`).join(" and ")}: Expo's native project, which the ` +
+        "kept Capacitor config also names — set ios.path / android.path to capacitor/ios and " +
+        "capacitor/android before `npx cap add`.",
+    );
+  }
+}
+
 /** The Capacitor shell and the next steps. */
 function reportExpoShell(e: NonNullable<MigrateResult["expo"]>, capacitor: boolean): void {
   const c = e.capacitor;
@@ -442,12 +462,7 @@ function reportExpoShell(e: NonNullable<MigrateResult["expo"]>, capacitor: boole
       `${c.appId}${c.placeholderId ? " (placeholder: set it)" : ""} · appName ` +
       JSON.stringify(c.appName),
   );
-  if (e.prebuildFolders.length) {
-    console.log(
-      `    ⚠️  ${e.prebuildFolders.join("/ and ")}/ exist (Expo prebuild output): Capacitor ` +
-        "creates its own — move them aside before `npx cap add`.",
-    );
-  }
+  reportNativeLayout(e);
   const steps = expoNextSteps(e, capacitor);
   console.log("    next steps:");
   steps.forEach((step, i) => console.log(`      ${i + 1}. ${step}`));
@@ -456,7 +471,8 @@ function reportExpoShell(e: NonNullable<MigrateResult["expo"]>, capacitor: boole
   if (plist.length) {
     console.log(
       "    the app's iOS usage strings — `mobile add app-config` writes them into " +
-        "ios/App/App/Info.plist (each only when the key is absent; a computed one by hand):",
+        `${e.nativeLayout.capacitor.ios}/App/App/Info.plist (each only when the key is ` +
+        "absent; a computed one by hand):",
     );
     for (const [k, v] of plist) {
       console.log(`      ${k} = ${v === null ? "(computed in code)" : JSON.stringify(v)}`);
@@ -645,6 +661,7 @@ function migrateOptions(ctx: CommandContext): MigrateOptions {
     capacitor: ctx.flags["enable-capacitor"] === true,
     appId: ctx.flags["app-id"] as string | undefined,
     platforms: listFlag(ctx.flags.platform),
+    capacitorDir: ctx.flags["capacitor-dir"] as string | undefined,
     prismaAdapter: prismaAdapterFlag(ctx.flags["prisma-adapter"]),
   };
 }

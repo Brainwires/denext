@@ -7,6 +7,7 @@
 // binary, so `denext upgrade` lists the families behind, with that command.
 
 import { join } from "@std/path";
+import { loadNativeDirs } from "./capacitor-native-dirs.ts";
 import { ACCESSIBILITY_TEMPLATE_VERSION } from "./accessibility-native-templates.ts";
 import { APP_EXTENSION_TEMPLATE_VERSION } from "./app-extension-native-templates.ts";
 import { AUTH_SESSION_TEMPLATE_VERSION } from "./auth-session-native-templates.ts";
@@ -128,14 +129,17 @@ async function markedFiles(
 
 /**
  * The native template families in the Capacitor project at `root` (its `ios/` and `android/`
- * folders) whose files are an older generation than this denext writes, with the command that
- * refreshes each. Empty for a project with no native folders.
+ * folders, or wherever `ios.path` / `android.path` put them) whose files are an older
+ * generation than this denext writes, with the command that refreshes each. Empty for a project
+ * with no native folders.
  *
  * @param root The project directory.
  * @returns The stale families, by family name.
  */
 export async function staleNativeTemplates(root: string): Promise<StaleNativeTemplate[]> {
-  const found = [...await markedFiles(root, "ios"), ...await markedFiles(root, "android")];
+  // The shells under capacitor.config's `ios.path` / `android.path` (default `ios` / `android`).
+  const dirs = await loadNativeDirs(root);
+  const found = [...await markedFiles(root, dirs.ios), ...await markedFiles(root, dirs.android)];
   const byFamily = new Map<string, { generation: number; files: string[] }>();
   for (const { file, family, generation } of found) {
     if (!Object.hasOwn(FAMILIES, family)) continue;

@@ -104,7 +104,8 @@ export interface ResolvedDesktop {
   readonly pickedPaths: PickedPaths;
   /**
    * The initial-window settings (`desktop.window`, `desktop.titleBar`, `desktop.backdrop`,
-   * `desktop.minSize`, `desktop.maxSize`) `runDesktop` applies to the window it adopts.
+   * `desktop.vibrancy`, `desktop.minSize`, `desktop.maxSize`) `runDesktop` applies to the window
+   * it adopts.
    */
   readonly window: DesktopWindowSettings;
   /** `desktop.webViews`: the per-window web view limit and allowed origins. */

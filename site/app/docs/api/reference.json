@@ -7805,7 +7805,7 @@
           "name": "VERSION",
           "slug": "VERSION",
           "kind": "variable",
-          "signature": "VERSION: \"4.24.1\"",
+          "signature": "VERSION: \"4.25.0\"",
           "doc": "The denext framework version.",
           "docFull": "The denext framework version.",
           "params": [],
@@ -17218,6 +17218,12 @@
             },
             {
               "kind": "property",
+              "name": "vibrancy",
+              "signature": "vibrancy?: DesktopVibrancyConfig",
+              "doc": "Options for `backdrop: \"vibrancy\"` (macOS): when it blurs and the corner radius. Ignored with\nany other backdrop. An option the runtime or backend cannot honour is ignored and the\nvibrancy is still applied (`vibrancyState` / `vibrancyCornerRadius` in `windowCapabilities()`\nfrom `denext/desktop/window` say which hold)."
+            },
+            {
+              "kind": "property",
               "name": "minSize",
               "signature": "minSize?: DesktopSize",
               "doc": "The smallest window size the user can resize to. Needs denext's pinned runtime."
@@ -18609,6 +18615,44 @@
               "doc": "The signed UI overlay: a newer static export served in place of the bundled one, without a new\napp build (`denext ota manifest out --sign`, the mobile OTA format). `runDesktop` serves the\nactive overlay (rolled back if it never boots), and `denext desktop add updates` lets the page\ninstall one (`applyUpdates` from `denext/updates`). Needs {@link DesktopConfig.app}'s\n`identifier`: the overlay is kept in the app's own data folder."
             }
           ]
+        },
+        {
+          "name": "DesktopVibrancyConfig",
+          "slug": "DesktopVibrancyConfig",
+          "kind": "interface",
+          "signature": "interface DesktopVibrancyConfig",
+          "doc": "The vibrancy options (DesktopConfig.vibrancy), used with backdrop: \"vibrancy\".",
+          "docFull": "The vibrancy options ({@link DesktopConfig.vibrancy}), used with `backdrop: \"vibrancy\"`.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "state",
+              "signature": "state?: DesktopVibrancyState",
+              "doc": "When the vibrancy blurs. Honoured where the runtime reports `vibrancyState`; elsewhere\nignored."
+            },
+            {
+              "kind": "property",
+              "name": "cornerRadius",
+              "signature": "cornerRadius?: number",
+              "doc": "Round the backdrop and the page to this many CSS pixels (`0`: square; one larger than half\nthe window's shorter side is clamped to it); left out, the OS's own corners. Exact where the\nruntime reports `vibrancyCornerRadius`; elsewhere ignored."
+            }
+          ]
+        },
+        {
+          "name": "DesktopVibrancyState",
+          "slug": "DesktopVibrancyState",
+          "kind": "typeAlias",
+          "signature": "type DesktopVibrancyState = \"active\" | \"inactive\" | \"followsWindow\"",
+          "doc": "When macOS vibrancy blurs: \"followsWindow\" (the OS default) only while the window is key, so a window that never becomes key (focusable: false) shows the flat inactive material; \"active\" always (an overlay); \"inactive\" never.",
+          "docFull": "When macOS vibrancy blurs: `\"followsWindow\"` (the OS default) only while the window is key, so a\nwindow that never becomes key (`focusable: false`) shows the flat inactive material; `\"active\"`\nalways (an overlay); `\"inactive\"` never.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
         },
         {
           "name": "DesktopWebViewsConfig",
@@ -50693,6 +50737,18 @@
           "denextOnly": true
         },
         {
+          "name": "DesktopVibrancyState",
+          "slug": "DesktopVibrancyState",
+          "kind": "typeAlias",
+          "signature": "type DesktopVibrancyState = \"active\" | \"inactive\" | \"followsWindow\"",
+          "doc": "When macOS vibrancy blurs: \"followsWindow\" (the OS default) only while the window is key, so a window that never becomes key (focusable: false) shows the flat inactive material; \"active\" always (an overlay); \"inactive\" never.",
+          "docFull": "When macOS vibrancy blurs: `\"followsWindow\"` (the OS default) only while the window is key, so a\nwindow that never becomes key (`focusable: false`) shows the flat inactive material; `\"active\"`\nalways (an overlay); `\"inactive\"` never.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
           "name": "DesktopWebViewSettings",
           "slug": "DesktopWebViewSettings",
           "kind": "interface",
@@ -51278,6 +51334,12 @@
               "name": "backdrop",
               "signature": "readonly backdrop?: \"none\" | \"mica\" | \"acrylic\" | \"vibrancy\"",
               "doc": "The backdrop material (`desktop.backdrop`)."
+            },
+            {
+              "kind": "property",
+              "name": "vibrancy",
+              "signature": "readonly vibrancy?: VibrancyOptions",
+              "doc": "The vibrancy options (`desktop.vibrancy`), used with `backdrop: \"vibrancy\"` only."
             },
             {
               "kind": "property",
@@ -52739,7 +52801,7 @@
               "kind": "property",
               "name": "window",
               "signature": "readonly window: DesktopWindowSettings",
-              "doc": "The initial-window settings (`desktop.window`, `desktop.titleBar`, `desktop.backdrop`,\n`desktop.minSize`, `desktop.maxSize`) `runDesktop` applies to the window it adopts."
+              "doc": "The initial-window settings (`desktop.window`, `desktop.titleBar`, `desktop.backdrop`,\n`desktop.vibrancy`, `desktop.minSize`, `desktop.maxSize`) `runDesktop` applies to the window\nit adopts."
             },
             {
               "kind": "property",
@@ -54313,6 +54375,32 @@
           "returns": "",
           "examples": [],
           "denextOnly": true
+        },
+        {
+          "name": "VibrancyOptions",
+          "slug": "VibrancyOptions",
+          "kind": "interface",
+          "signature": "interface VibrancyOptions",
+          "doc": "The options of the runtime's setVibrancy(material, options).",
+          "docFull": "The options of the runtime's `setVibrancy(material, options)`.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "state",
+              "signature": "readonly state?: DesktopVibrancyState",
+              "doc": "When the vibrancy blurs (honoured where the runtime reports `vibrancyState`)."
+            },
+            {
+              "kind": "property",
+              "name": "cornerRadius",
+              "signature": "readonly cornerRadius?: number",
+              "doc": "The corner radius in CSS pixels (exact where the runtime reports `vibrancyCornerRadius`)."
+            }
+          ]
         },
         {
           "name": "WebViewBounds",
@@ -59113,9 +59201,9 @@
           "name": "setWindowBackdrop",
           "slug": "setWindowBackdrop",
           "kind": "function",
-          "signature": "setWindowBackdrop(backdrop: WindowBackdrop, options: { readonly material?: VibrancyMaterial }): Promise<boolean>",
+          "signature": "setWindowBackdrop(backdrop: WindowBackdrop, options?: WindowBackdropOptions): Promise<boolean>",
           "doc": "Put a backdrop behind the page: Mica / Acrylic / tabbed Mica on Windows 11, vibrancy on macOS. It shows where the page's background is transparent; \"none\" removes it.",
-          "docFull": "Put a backdrop behind the page: Mica / Acrylic / tabbed Mica on Windows 11, vibrancy on macOS. It\nshows where the page's background is transparent; `\"none\"` removes it.",
+          "docFull": "Put a backdrop behind the page: Mica / Acrylic / tabbed Mica on Windows 11, vibrancy on macOS. It\nshows where the page's background is transparent; `\"none\"` removes it.\n\nThe options apply to `\"vibrancy\"` only (another backdrop ignores them). Each call replaces the\nwindow's whole vibrancy setup, so an option left out undoes an earlier call's. An option this\nruntime or backend cannot honour (`vibrancyState` / `vibrancyCornerRadius` false in\n{@linkcode windowCapabilities}) is ignored: the backdrop is still applied. An invalid `state` or\n`cornerRadius` rejects with a `validation` error.",
           "params": [
             {
               "name": "backdrop",
@@ -59123,11 +59211,13 @@
             },
             {
               "name": "options",
-              "doc": "material: the macOS vibrancy material (default \"under-window\")."
+              "doc": "material: the macOS vibrancy material (default \"under-window\"); state: when it blurs; cornerRadius: the corner radius in CSS pixels."
             }
           ],
           "returns": "Whether this OS / backend applied it (false elsewhere, and on the CEF backend).",
-          "examples": [],
+          "examples": [
+            "A rounded overlay that stays frosted while it is not the key window\n```ts\nimport { setWindowBackdrop } from \"denext/desktop/window\";\nawait setWindowBackdrop(\"vibrancy\", { material: \"hud\", state: \"active\", cornerRadius: 12 });\n```"
+          ],
           "denextOnly": true
         },
         {
@@ -59465,6 +59555,18 @@
           "signature": "type VibrancyMaterial = \"titlebar\" | \"selection\" | \"menu\" | \"popover\" | \"sidebar\" | \"header\" | \"sheet\" | \"window\" | \"hud\" | \"fullscreen-ui\" | \"tooltip\" | \"content\" | \"under-window\" | \"under-page\"",
           "doc": "A macOS vibrancy material (NSVisualEffectMaterial, Electron's names).",
           "docFull": "A macOS vibrancy material (`NSVisualEffectMaterial`, Electron's names).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "VibrancyState",
+          "slug": "VibrancyState",
+          "kind": "typeAlias",
+          "signature": "type VibrancyState = \"active\" | \"inactive\" | \"followsWindow\"",
+          "doc": "When macOS vibrancy blurs (NSVisualEffectState): \"followsWindow\" (the OS default) only while the window is key, so a window that never becomes key (focusable: false) shows the flat inactive material; \"active\" always (an overlay); \"inactive\" never.",
+          "docFull": "When macOS vibrancy blurs (`NSVisualEffectState`): `\"followsWindow\"` (the OS default) only while\nthe window is key, so a window that never becomes key (`focusable: false`) shows the flat\ninactive material; `\"active\"` always (an overlay); `\"inactive\"` never.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -60561,6 +60663,38 @@
           "denextOnly": true
         },
         {
+          "name": "WindowBackdropOptions",
+          "slug": "WindowBackdropOptions",
+          "kind": "interface",
+          "signature": "interface WindowBackdropOptions",
+          "doc": "The options of setWindowBackdrop.",
+          "docFull": "The options of {@linkcode setWindowBackdrop}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "material",
+              "signature": "readonly material?: VibrancyMaterial",
+              "doc": "The macOS vibrancy material (default `\"under-window\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "state",
+              "signature": "readonly state?: VibrancyState",
+              "doc": "When the vibrancy blurs. Honoured where {@linkcode windowCapabilities} reports\n`vibrancyState`; elsewhere the backdrop is applied without it."
+            },
+            {
+              "kind": "property",
+              "name": "cornerRadius",
+              "signature": "readonly cornerRadius?: number",
+              "doc": "Round the backdrop and the page to this many CSS pixels (a finite number from 0 to 10000;\n`0` is square, one larger than half the window's shorter side is clamped to it); left out,\nthe OS's own corners. Exact where {@linkcode windowCapabilities} reports\n`vibrancyCornerRadius`; elsewhere the backdrop is applied without it."
+            }
+          ]
+        },
+        {
           "name": "WindowBounds",
           "slug": "WindowBounds",
           "kind": "interface",
@@ -60702,6 +60836,18 @@
             },
             {
               "kind": "property",
+              "name": "vibrancyState",
+              "signature": "readonly vibrancyState: boolean",
+              "doc": "{@linkcode setWindowBackdrop}`(\"vibrancy\", { state })` is honoured (macOS, on a runtime and\nbackend that can); elsewhere the backdrop is applied and `state` ignored."
+            },
+            {
+              "kind": "property",
+              "name": "vibrancyCornerRadius",
+              "signature": "readonly vibrancyCornerRadius: boolean",
+              "doc": "{@linkcode setWindowBackdrop}`(\"vibrancy\", { cornerRadius })` rounds the backdrop and the page\nto exactly that radius (macOS, on a runtime and backend that can); elsewhere the backdrop is\napplied and `cornerRadius` ignored."
+            },
+            {
+              "kind": "property",
               "name": "normalBounds",
               "signature": "readonly normalBounds: boolean",
               "doc": "`normalBounds` tracks the bounds to return to."
@@ -60801,6 +60947,12 @@
               "name": "alwaysOnTopLevels",
               "signature": "readonly alwaysOnTopLevels: boolean",
               "doc": "{@linkcode setAlwaysOnTop} honours a level above `\"floating\"`."
+            },
+            {
+              "kind": "property",
+              "name": "alwaysOnTopLevelChange",
+              "signature": "readonly alwaysOnTopLevelChange: boolean",
+              "doc": "The level of an open window can be raised and lowered: {@linkcode setAlwaysOnTop} at\n`\"status\"`, then at `\"floating\"`, brings the window back down (macOS today; on Windows and\nLinux every on-top level is the same)."
             },
             {
               "kind": "property",

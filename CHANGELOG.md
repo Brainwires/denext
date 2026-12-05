@@ -8,6 +8,73 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [4.25.0] - 2026-12-05
+
+### Added
+
+- **macOS vibrancy takes `state` and `cornerRadius`.**
+  `setWindowBackdrop("vibrancy", { material, state, cornerRadius })` from `denext/desktop/window`
+  and the first window's `desktop.vibrancy: { state, cornerRadius }` (with
+  `desktop.backdrop: "vibrancy"`) pass them to the runtime: `state: "active"` keeps a window that
+  is not key (an overlay, a `focusable: false` panel) frosted, `"inactive"` never blurs, and
+  `"followsWindow"` is the OS default; `cornerRadius` (CSS pixels, 0 to 10000) rounds the backdrop
+  and the page. `windowCapabilities()` reports `vibrancyState` and `vibrancyCornerRadius` where
+  the runtime and backend honour them (`false` elsewhere); a runtime that can't applies the
+  vibrancy without them, and other backdrops ignore them. An invalid value is a `validation`
+  error from the page and a config error at launch. With neither option the runtime is called as
+  before. The new `VibrancyState` and `WindowBackdropOptions` types are exported beside
+  `VibrancyMaterial`.
+- **`denext migrate --capacitor-dir <dir>`.** Places an Expo app's Capacitor shell in
+  `<dir>/ios` and `<dir>/android`.
+- **`denext mobile doctor` shows who owns the native folders.** For an Expo app with its own
+  `ios/` / `android/` it prints the layout, and its `native-layout` check is an error when the
+  Capacitor config points the shell at one of Expo's folders.
+- **`windowCapabilities().alwaysOnTopLevelChange`.** `true` where the level of an open window can
+  be raised and lowered (`setAlwaysOnTop(true, "status")`, then `setAlwaysOnTop(true,
+  "floating")`): macOS today, on a runtime with window levels. On Windows and Linux every on-top
+  level is the same.
+
+### Changed
+
+- **`denext migrate --from expo` keeps Expo's native folders.** An Expo app with its own `ios/`
+  or `android/` (from `expo prebuild` or the bare workflow), an `eas.json` or `expo-dev-client`
+  now gets its Capacitor shell under `capacitor/ios` and `capacitor/android`
+  (`ios.path` / `android.path` in the generated `capacitor.config.ts`), so `npx expo start`, the
+  dev client, `expo prebuild`, `expo run` and EAS Build / Submit / Update keep using `ios/` and
+  `android/`, and `npx cap add` no longer needs them moved aside. Apps without those signs, and
+  apps whose shell an earlier migration added at `ios/` / `android/`, keep Capacitor's default
+  folders. A kept `capacitor.config.*` that points the shell at Expo's folders is listed for
+  review.
+
+### Fixed
+
+- **A source checkout's CLI resolves a project's dependencies at the versions its `deno.lock`
+  pins.** When the project's `deno.json` needs the merged framework and app config (`npm:`
+  imports, a manual `node_modules`, app-only import-map keys), the re-run CLI resolved against an
+  empty lockfile beside that config, so its `npm:` and `jsr:` ranges took the newest matching
+  versions, unchecked against the lockfile's integrity hashes, and on a cold cache downloaded them
+  while the project's verbs were being discovered, which could exceed the discovery budget
+  (`unknown command`). It now resolves with a copy of the project's lockfile (the workspace root's
+  for a workspace member); the project's own file is never written, and `"lock": false` keeps
+  locking off.
+- **A Windows secure-store write survives a slow credential service.** Without the runtime's own
+  Windows store, a write goes through the PasswordVault, which refuses writes on a fresh profile until
+  the credential service has started. The write was tried once more after a second; it is now retried
+  after 1, 2 and 4 seconds before it fails `store_failed`.
+- **A CLI installed with `deno install -g` runs the project under the project's deno.json.** The
+  shim Deno writes runs the CLI with `--config` naming its own install config, and the verbs that
+  load project code kept that config: `denext start` answered every request with `Import "denext"
+  not a dependency`, and `denext build` failed to load a `denext.config.ts` importing a package
+  the project maps. They now resolve the project's imports from its own deno.json (`denext start
+  <dir>` included), as `denext task …` and the compiled binary already did.
+- **`denext upgrade`'s native template report reads the shell where `ios.path` /
+  `android.path` put it.** It scanned only `ios/` and `android/`, so a shell elsewhere was never
+  reported, and an Expo app's own `ios/` could be.
+- **`setAlwaysOnTop(true)` brings a raised window back down.** On macOS a window put at
+  `"status"` or above with `setAlwaysOnTop(true, level)` from `denext/desktop/window` stayed there
+  when it was set to `"floating"` again (`setAlwaysOnTop(true)` or `setAlwaysOnTop(true,
+  "floating")`). It now returns to the floating level.
+
 ## [4.24.1] - 2026-12-04
 
 ### Changed
@@ -23500,7 +23567,8 @@ reconciler, the router, the middleware runner, **and** the linter together.
   `notFound()`, middleware, client navigation, and the lint plugin — 75 passing.
   Ships a tiny in-memory DOM shim so reconciler tests need no third-party DOM.
 
-[Unreleased]: https://github.com/Brainwires/denext/compare/v4.24.1...development
+[Unreleased]: https://github.com/Brainwires/denext/compare/v4.25.0...development
+[4.25.0]: https://jsr.io/@denext/denext@4.25.0
 [4.24.1]: https://jsr.io/@denext/denext@4.24.1
 [4.24.0]: https://jsr.io/@denext/denext@4.24.0
 [4.23.0]: https://jsr.io/@denext/denext@4.23.0

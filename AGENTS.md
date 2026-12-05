@@ -156,7 +156,8 @@ export function GET(_req: Request): Response {
 `denext export` (Next's `output: "export"`; also `mobile build` and desktop packaging) writes a
 route handler's GET to a file only when the module marks it static: `export const dynamic =
 "force-static"` (or a `revalidate` of `false` or a positive number). Any other handler is skipped
-and listed, never run at build time.
+and listed, never run at build time. `--out <dir>` writes elsewhere than `out/` and `--config <file>`
+exports with another denext config (`denext export --config denext.config.web.ts --out out-web`).
 
 **A validated route handler + calling it with end-to-end types (no tRPC):** `defineApi`
 takes Standard Schemas (Zod/Valibot/ArkType/TypeBox/hand-rolled) for `params` / `query` /
@@ -239,7 +240,9 @@ responses; a thrown `ApiError(status, code, { data })` is a typed JSON error env
 method it guards: its preflight is answered before `middleware.ts`, and it replaces the route's
 and the app's policy there) and `csrf()` (a cookie-carrying cross-origin mutation is a 403
 `csrf_failed`, the Server Actions rule; `{ doubleSubmit: true }` also wants an `x-csrf-token`
-header echoing its `denext-csrf` cookie).
+header echoing its `denext-csrf` cookie); `withResponseHook(mw, onResponse)` gives one an
+`onResponse` hook that runs after the handler, innermost first, and may replace the response (sign
+it, add headers; `() => undefined` as `mw` for an on-the-way-out-only middleware).
 
 **Typed live data (validated subscription + server push):**
 
@@ -941,6 +944,9 @@ tabs on `denext/navigation`, Reanimated needs no Babel plugin, and popular nativ
 implementations (`reactNative: { aliases: { "<pkg>": false } }` restores one).
 `Platform.OS` stays `"web"`; read `Platform.constants.denextShell`. `reactNative.desktopPackage: "react-native-macos" | "react-native-windows"` builds the app's own `react-native` imports as that desktop package. `denext migrate --from expo`
 writes the `deno.json`, the config and a `capacitor.config.ts`, and reports native-only packages;
+an app with its own `ios/` / `android/` (prebuild, bare), `eas.json` or `expo-dev-client` keeps
+them for Expo's tooling and gets the shell under `capacitor/ios` / `capacitor/android`
+(`ios.path` / `android.path`, which every `denext mobile` command follows; `--capacitor-dir`);
 `denext mobile add app-config` carries the app config's usage strings, Android permissions and
 `expo-build-properties` into the shell, and the shims over a plugin have their capability
 (`text-to-speech`, `contacts`, `calendar`, `print`, `brightness`, `intent-launcher`; migrate
@@ -1262,6 +1268,8 @@ const res = await client.submit(
 `createTestApp` also runs the plugins' prepare and build steps (emitted files are served),
 registers `jobs/` (`runJob(name)` works) and starts `services/`; `await using app = await
 createTestApp(dir)` stops them (`{ services: false }`, `jobs` or `buildSteps` leaves one out).
+`createTestClient(app, { remoteAddr: "203.0.113.7" })` gives every request a socket peer (a
+request's own `remoteAddr` overrides it), so `clientIp()` and per-address limits are testable.
 
 **Testing a component (hooks/effects/events, no browser):**
 
@@ -1305,7 +1313,9 @@ SPA Vite build parity (`denext migrate` sets what vite.config had): `spa.assetsD
 serves and exports the client under `/assets/` as `name-HASH8.ext`; `spa.viteManifest: true`
 writes `.vite/manifest.json`; `spa.tanstackRouter: { autoCodeSplitting: true }` splits routes;
 a failed chunk load dispatches cancelable `vite:preloadError` (+ `denext:chunkError`); a plugin
-build step's `emitFile()` (or `viteEmitterPlugin(vitePlugin)`) publishes files at the site root.
+build step's `emitFile()` (or `viteEmitterPlugin(vitePlugin)`) publishes files at the site root;
+top-level `basePath: "/docs"` (Vite's `base`) serves the SPA under a sub-path (`<Link href="/about">`
+goes to `/docs/about`, `import.meta.env.BASE_URL` is `"/docs/"`).
 
 **Writing a plugin:** a `DenextPlugin` (`{ name, setup(ctx) }` from
 `denext/plugin-kit`, the semver-stable toolkit) hooks six seams — `addRouteSynthesizer` (add/adjust routes),

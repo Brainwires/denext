@@ -662,6 +662,11 @@ host, path, `Secure` and Public Suffix List rules. The OAuth sign-in's back-chan
 ID token keys, userinfo) share one such jar per sign-in when the runtime has it; elsewhere they keep
 no cookies, as before.
 
+Redirects keep the caller's credentials on the original origin only: the `Authorization`, `Cookie`
+and `Proxy-Authorization` you pass in `headers` go out on each hop until the chain first reaches
+another origin, and stay off every later hop, even one that comes back to the original origin (as
+the fetch standard has it). Each hop's address is checked and pinned like the first one.
+
 For fixed, trusted URLs plain `fetch` is fine. Keep using `fetch`/`cachedFetch`
 for your **own** backends (internal services, `localhost`) — those are exactly
 the addresses `safeFetch` deliberately blocks.

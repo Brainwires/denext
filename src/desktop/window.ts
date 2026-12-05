@@ -169,6 +169,17 @@ export interface WindowCapabilities {
   readonly tabbed: boolean;
   /** macOS vibrancy. */
   readonly vibrancy: boolean;
+  /**
+   * {@linkcode setWindowBackdrop}`("vibrancy", { state })` is honoured (macOS, on a runtime and
+   * backend that can); elsewhere the backdrop is applied and `state` ignored.
+   */
+  readonly vibrancyState: boolean;
+  /**
+   * {@linkcode setWindowBackdrop}`("vibrancy", { cornerRadius })` rounds the backdrop and the page
+   * to exactly that radius (macOS, on a runtime and backend that can); elsewhere the backdrop is
+   * applied and `cornerRadius` ignored.
+   */
+  readonly vibrancyCornerRadius: boolean;
   /** `normalBounds` tracks the bounds to return to. */
   readonly normalBounds: boolean;
   /**
@@ -217,6 +228,12 @@ export interface WindowCapabilities {
   readonly opacity: boolean;
   /** {@linkcode setAlwaysOnTop} honours a level above `"floating"`. */
   readonly alwaysOnTopLevels: boolean;
+  /**
+   * The level of an open window can be raised and lowered: {@linkcode setAlwaysOnTop} at
+   * `"status"`, then at `"floating"`, brings the window back down (macOS today; on Windows and
+   * Linux every on-top level is the same).
+   */
+  readonly alwaysOnTopLevelChange: boolean;
   /**
    * A `transparent` window shows the desktop where the page is transparent (macOS and Linux with
    * the system WebView; not WebView2 or CEF).
@@ -341,6 +358,31 @@ export type VibrancyMaterial =
   | "content"
   | "under-window"
   | "under-page";
+
+/**
+ * When macOS vibrancy blurs (`NSVisualEffectState`): `"followsWindow"` (the OS default) only while
+ * the window is key, so a window that never becomes key (`focusable: false`) shows the flat
+ * inactive material; `"active"` always (an overlay); `"inactive"` never.
+ */
+export type VibrancyState = "active" | "inactive" | "followsWindow";
+
+/** The options of {@linkcode setWindowBackdrop}. */
+export interface WindowBackdropOptions {
+  /** The macOS vibrancy material (default `"under-window"`). */
+  readonly material?: VibrancyMaterial;
+  /**
+   * When the vibrancy blurs. Honoured where {@linkcode windowCapabilities} reports
+   * `vibrancyState`; elsewhere the backdrop is applied without it.
+   */
+  readonly state?: VibrancyState;
+  /**
+   * Round the backdrop and the page to this many CSS pixels (a finite number from 0 to 10000;
+   * `0` is square, one larger than half the window's shorter side is clamped to it); left out,
+   * the OS's own corners. Exact where {@linkcode windowCapabilities} reports
+   * `vibrancyCornerRadius`; elsewhere the backdrop is applied without it.
+   */
+  readonly cornerRadius?: number;
+}
 
 /** One file dropped on the window. */
 export interface DroppedFile {
@@ -758,17 +800,32 @@ export async function setWindowButtonPosition(
  * Put a backdrop behind the page: Mica / Acrylic / tabbed Mica on Windows 11, vibrancy on macOS. It
  * shows where the page's background is transparent; `"none"` removes it.
  *
+ * The options apply to `"vibrancy"` only (another backdrop ignores them). Each call replaces the
+ * window's whole vibrancy setup, so an option left out undoes an earlier call's. An option this
+ * runtime or backend cannot honour (`vibrancyState` / `vibrancyCornerRadius` false in
+ * {@linkcode windowCapabilities}) is ignored: the backdrop is still applied. An invalid `state` or
+ * `cornerRadius` rejects with a `validation` error.
+ *
+ * @example A rounded overlay that stays frosted while it is not the key window
+ * ```ts
+ * import { setWindowBackdrop } from "denext/desktop/window";
+ * await setWindowBackdrop("vibrancy", { material: "hud", state: "active", cornerRadius: 12 });
+ * ```
+ *
  * @param backdrop The backdrop.
- * @param options `material`: the macOS vibrancy material (default `"under-window"`).
+ * @param options `material`: the macOS vibrancy material (default `"under-window"`); `state`:
+ *   when it blurs; `cornerRadius`: the corner radius in CSS pixels.
  * @returns Whether this OS / backend applied it (`false` elsewhere, and on the CEF backend).
  */
 export async function setWindowBackdrop(
   backdrop: WindowBackdrop,
-  options: { readonly material?: VibrancyMaterial } = {},
+  options: WindowBackdropOptions = {},
 ): Promise<boolean> {
   return await applied("setBackdrop", {
     backdrop,
     ...(options.material !== undefined ? { material: options.material } : {}),
+    ...(options.state !== undefined ? { state: options.state } : {}),
+    ...(options.cornerRadius !== undefined ? { cornerRadius: options.cornerRadius } : {}),
   });
 }
 

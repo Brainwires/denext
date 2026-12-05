@@ -51,6 +51,43 @@ export default function Avatar() {
         </li>
       </ul>
 
+      <h2>Local sources behind middleware</h2>
+      <p>
+        When the app has a{" "}
+        <code>middleware.ts</code>, the optimizer reads a local source (a path such as{" "}
+        <code>/me.jpg</code> or{" "}
+        <code>/api/me/avatar</code>) through the app itself, as Next.js does: a <code>GET</code>
+        {" "}
+        of that path runs the app's pipeline, middleware included, with the visitor's own headers
+        (cookie,{" "}
+        <code>Authorization</code>, forwarded address) and socket address. The middleware decides
+        exactly as it would for a direct request, so an image the visitor could not fetch themselves
+        is a 404 from the optimizer too. Without a middleware file the source is read from{" "}
+        <code>public/</code> directly.
+      </p>
+      <ul>
+        <li>
+          The optimized image is <code>private, max-age=…</code>{" "}
+          when the visitor's request carried a cookie or{" "}
+          <code>Authorization</code>, keeps the source's own <code>Cache-Control</code>{" "}
+          when the app answered it <code>private</code> or <code>no-store</code>, and is{" "}
+          <code>public, immutable</code>{" "}
+          otherwise, so no shared cache holds an image the middleware let one visitor alone see.
+        </li>
+        <li>
+          A source that may answer per visitor (fetched with a cookie or{" "}
+          <code>Authorization</code>, answered <code>private</code> or{" "}
+          <code>no-store</code>, or with a <code>Vary</code> naming <code>Cookie</code> or{" "}
+          <code>Authorization</code>) is cached on the server under its URL and a SHA-256 of the
+          bytes the app answered for this request, never under its URL alone. Two visitors whose
+          avatars differ get their own variants; two who receive the same bytes share one encode.
+        </li>
+        <li>
+          The source is fetched for each request (the app decides every time), and read and hashed
+          inside the optimizer's concurrency limit.
+        </li>
+      </ul>
+
       <h2>Priority images (LCP)</h2>
       <p>
         Mark your largest above-the-fold image{" "}

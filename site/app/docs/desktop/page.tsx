@@ -2946,12 +2946,21 @@ onCloseRequested(({ reason }) => {
           (<a href="#desktop-title-options">native title options</a>),{" "}
           <code>setWindowBackdrop</code> (<code>"mica"</code>, <code>"acrylic"</code>,{" "}
           <code>"tabbed"</code> on Windows 11; <code>"vibrancy"</code>{" "}
-          on macOS; none on the CEF backend), each resolving whether it applied, plus{" "}
-          <code>setWindowTitle</code>, <code>setWindowResizable</code>, <code>setAlwaysOnTop</code>,
+          on macOS; none on the CEF backend), each resolving whether it applied. Vibrancy also takes
           {" "}
-          <code>showWindow</code> / <code>hideWindow</code> / <code>focusWindow</code>.{" "}
-          <code>makeWindowDraggable(element)</code> turns a toolbar into a drag region: CSS{" "}
-          <code>app-region: drag</code>{" "}
+          <code>state</code> (<code>"active"</code> keeps a window that is not key — an overlay, a
+          {" "}
+          <code>focusable: false</code> panel — frosted; <code>"inactive"</code> never blurs;{" "}
+          <code>"followsWindow"</code>, the OS default, blurs while the window is key) and{" "}
+          <code>cornerRadius</code>{" "}
+          (CSS pixels, 0 to 10000, rounding the backdrop and the page). They are honoured where{" "}
+          <code>windowCapabilities()</code> reports <code>vibrancyState</code> /{" "}
+          <code>vibrancyCornerRadius</code>; elsewhere the vibrancy is applied without them, and any
+          other backdrop ignores them. Each call replaces the window&apos;s whole vibrancy setup.
+          Also <code>setWindowTitle</code>, <code>setWindowResizable</code>,{" "}
+          <code>setAlwaysOnTop</code>, <code>showWindow</code> / <code>hideWindow</code> /{" "}
+          <code>focusWindow</code>. <code>makeWindowDraggable(element)</code>{" "}
+          turns a toolbar into a drag region: CSS <code>app-region: drag</code>{" "}
           (native on CEF) and, on the system WebView backends, the window follows the pointer and a
           double click does what a double click on a title bar does for this user (maximize /
           restore, minimize, or nothing). Buttons, links and inputs inside it keep working.
@@ -3019,6 +3028,7 @@ onCloseRequested(({ reason }) => {
     window: { width: 1200, height: 800, title: "Notes", resizable: true },
     titleBar: "hiddenInset", // macOS: the page under the title bar, the traffic lights inset
     backdrop: "vibrancy", // or "mica" / "acrylic" (Windows 11), "none"
+    vibrancy: { state: "active", cornerRadius: 12 }, // backdrop: "vibrancy" only
     minSize: { width: 640, height: 480 },
     maxSize: { width: 2560, height: 1600 },
   },
@@ -3144,9 +3154,13 @@ DENEXT_DESKTOP_HEADLESS=1 LAUFEY_HEADLESS=1 LAUFEY_ACTIVATION_POLICY=accessory \
         <code>visibleOnAllWorkspaces</code>, <code>skipTaskbar</code>,{" "}
         <code>alwaysOnTopLevels</code>, <code>focusEvents</code>, <code>visibleOnFullScreen</code>,
         {" "}
-        <code>layerShell</code>,{" "}
-        <code>activationPolicy</code>). Click-through, hit regions, every-workspace visibility (with
+        <code>layerShell</code>, <code>activationPolicy</code>); <code>alwaysOnTopLevelChange</code>
         {" "}
+        says an open window&apos;s level can be raised and lowered again (<code>
+          setAlwaysOnTop(true, "status")
+        </code>, then <code>setAlwaysOnTop(true)</code> back at{" "}
+        <code>"floating"</code>), macOS today. Click-through, hit regions, every-workspace
+        visibility (with{" "}
         <code>visibleOnFullScreen</code>, over other apps&apos; full-screen windows on macOS at a
         {" "}
         <code>"status"</code> level or above), the taskbar setter and levels above{" "}
@@ -6187,6 +6201,17 @@ sc.ready();`}
           {" "}
           <code>ready.stdout</code>: its output never reaches the app), <code>restart</code>,{" "}
           <code>expose</code>, <code>proxy</code> and <code>permissions</code> keep their meaning.
+        </li>
+        <li>
+          Its log file (<code>{"<app data>/logs/sidecar-<name>.log"}</code>) keeps the same 5 MB
+          bound as an ordinary sidecar&apos;s, for as long as the process runs (days, across
+          reattaches): a log over 5 MB when the app starts it is renamed to <code>.1</code>{" "}
+          first, and the sidecar itself checks its log every 10 seconds, one check at a time. A log
+          past 5 MB is copied to <code>.1</code>{" "}
+          (replacing the previous one) and then truncated in place, not renamed, because the process
+          keeps writing through the descriptor the app opened for it in append mode; its next write
+          lands at the start of the emptied file. Output written while the copy itself runs may be
+          lost.
         </li>
         <li>
           Quitting the app does not stop it: the app only closes its control connection. The next

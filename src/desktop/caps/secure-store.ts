@@ -299,6 +299,11 @@ export interface SecureStoreDeps {
    */
   readonly legacy?: boolean;
   /**
+   * Windows without the runtime's own store: the pauses before each retry of a refused write
+   * (default 1, 2 and 4 s). Tests pass short ones.
+   */
+  readonly windowsWriteRetryDelaysMs?: readonly number[];
+  /**
    * The Deno Desktop runtime's version (default `Deno.version.deno`): decides the declared method
    * permissions ({@linkcode secureStorePermissionSet}), as the package scripts decide what to bake.
    */
@@ -474,8 +479,12 @@ function runtimeBackend(
   };
 }
 
-/** How long a refused Windows write waits before its one retry. */
-const WINDOWS_SET_RETRY_MS = 1_000;
+/**
+ * The pauses before each retry of a refused Windows write: a fresh profile's PasswordVault refuses
+ * writes until the credential service has started, which took more than a second on a CI image
+ * (2026-12-04). Seven seconds at most, well inside the bridge's 30 s per-method budget.
+ */
+const WINDOWS_SET_RETRY_DELAYS_MS: readonly number[] = [1_000, 2_000, 4_000];
 
 /** Resolve after `ms`, or as soon as `signal` aborts. */
 function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
@@ -512,7 +521,12 @@ export function writeRejected(stderr = ""): DesktopCapError {
  * @param run The CLI runner.
  * @returns The backend.
  */
-function cliBackend(os: Exclude<Os, "linux">, service: string, run: SecureRunner): SecureBackend {
+function cliBackend(
+  os: Exclude<Os, "linux">,
+  service: string,
+  run: SecureRunner,
+  retryDelaysMs: readonly number[] = WINDOWS_SET_RETRY_DELAYS_MS,
+): SecureBackend {
   const exec = (
     op: "get" | "set" | "delete",
     key: string,
@@ -530,10 +544,11 @@ function cliBackend(os: Exclude<Os, "linux">, service: string, run: SecureRunner
     },
     set: async (key, b64, signal) => {
       let r = await exec("set", key, b64, signal);
-      if (os === "windows" && r.code !== 0 && !signal.aborted) {
-        // A fresh Windows profile's PasswordVault can refuse the first write while the credential
-        // service starts (CI, 2026-10-14): one more try after a pause, then the error.
-        await abortableDelay(WINDOWS_SET_RETRY_MS, signal);
+      // A fresh Windows profile's PasswordVault can refuse writes while the credential service
+      // starts (CI, 2026-10-14 and 2026-12-04): try again after each pause, then the error.
+      for (const pause of os === "windows" ? retryDelaysMs : []) {
+        if (r.code === 0 || signal.aborted) break;
+        await abortableDelay(pause, signal);
         r = await exec("set", key, b64, signal);
       }
       // `security -i` exits 0 whatever its commands did, so on macOS read the value back.
@@ -1136,7 +1151,9 @@ function secureBackends(deps: SecureStoreDeps, os: Os, run: SecureRunner): Secur
   const plain = (ns: string, store: RuntimeSecureStore | undefined): SecureBackend => {
     if (store) return runtimeBackend(store, ns, answerMs);
     if (os === "windows") {
-      if (!windowsRuntime) return cliBackend("windows", ns, run);
+      if (!windowsRuntime) {
+        return cliBackend("windows", ns, run, deps.windowsWriteRetryDelaysMs);
+      }
       throw noWindowsStoreError();
     }
     if (os === "darwin" && legacy) return cliBackend("darwin", ns, run);

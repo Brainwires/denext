@@ -377,6 +377,27 @@ Deno.test("config validation: the new window, app and tray keys", () => {
   assertThrows(() => validateDesktop({ tray: { icon: "tray.png" } }), Error, "desktop.tray.icon");
 });
 
+Deno.test("config validation: desktop.vibrancy takes a state and a corner radius", () => {
+  validateDesktop({ backdrop: "vibrancy", vibrancy: { state: "active", cornerRadius: 12 } });
+  validateDesktop({ vibrancy: { state: "followsWindow" } });
+  validateDesktop({ vibrancy: { cornerRadius: 0 } });
+  validateDesktop({ vibrancy: { cornerRadius: 10_000 } });
+  validateDesktop({ vibrancy: {} });
+  for (
+    const [vibrancy, field] of [
+      ["active", "desktop.vibrancy"],
+      [[], "desktop.vibrancy"],
+      [{ state: "always" }, "desktop.vibrancy.state"],
+      [{ cornerRadius: -1 }, "desktop.vibrancy.cornerRadius"],
+      [{ cornerRadius: 10_001 }, "desktop.vibrancy.cornerRadius"],
+      [{ cornerRadius: Number.NaN }, "desktop.vibrancy.cornerRadius"],
+      [{ cornerRadius: "12" }, "desktop.vibrancy.cornerRadius"],
+    ] as const
+  ) {
+    assertThrows(() => validateDesktop({ vibrancy }), Error, field);
+  }
+});
+
 Deno.test("resolveDesktopCapabilities: hands runDesktop the app settings and the config tray", async () => {
   const resolved = await resolveDesktopCapabilities({
     desktop: {

@@ -681,8 +681,8 @@ export async function heapFlagNotice(
 
 /**
  * The resolution flags the toolchain child needs to resolve exactly what this process resolved —
- * Deno offers no API for either. The config: an explicit `--config` (absolute), none after
- * `--no-config`, else the file this process's own discovery found ({@linkcode discoveredConfig}
+ * Deno offers no API for either. The config: an explicit `--config` (absolute; a `deno install -g`
+ * shim's own config is replaced by the project's), none after `--no-config`, else the file this process's own discovery found ({@linkcode discoveredConfig}
  * of the script it was started on), passed only when the child's discovery would differ
  * ({@linkcode configArgsFor}). Then the lock / import-map / npm-mode / vendor / dependency-age
  * flags it was started with, verbatim (the child's working directory is the same). Read from this
@@ -692,22 +692,72 @@ export async function heapFlagNotice(
  * @param childScript The child's main module (`entrypointArg(import.meta.url)` of `cli.ts`).
  * @param readArgv Reads the command line (tests pass a fake).
  * @param cwd The working directory, shared by both processes.
+ * @param projectDir The project directory the verb targets: whose config replaces a
+ *   `deno install -g` shim's ({@linkcode isInstallShimConfig}).
  * @returns The flags, to go before the child's script.
  */
 export async function toolchainConfigArgs(
   childScript: string,
   readArgv: () => Promise<string[] | null> = ownCommandLine,
   cwd: string = Deno.cwd(),
+  projectDir: string = cwd,
 ): Promise<string[]> {
   const argv = await readArgv();
   const line = argv ? parseRunCommandLine(argv) : undefined;
   const assumed = /^[a-z][a-z0-9+.-]+:\/\//i.test(childScript) ? "jsr:" : childScript;
+  const explicit = line?.config === undefined ? undefined : resolve(cwd, line.config);
   const config = line?.noConfig
     ? null
-    : line?.config !== undefined
-    ? resolve(cwd, line.config)
+    : explicit !== undefined && !isInstallShimConfig(explicit)
+    ? explicit
+    // A `deno install -g` shim's own config is no project's: the child reads the project's.
+    : explicit !== undefined
+    ? nearestConfig(projectDir)
     : discoveredConfig(line?.script ?? assumed, cwd);
   return [...configArgsFor(config, childScript, cwd), ...line?.resolution ?? []];
+}
+
+/**
+ * Whether `path` is the config `deno install -g` writes for a global shim: the shim runs
+ * `deno run --config <root>/bin/.<name>/deno.json <script>`, a config holding only the install's
+ * own lockfile settings (`{ "workspace": [] }`). It is never a project's, so a verb that runs project
+ * code must not resolve the project's modules under it: every app import would be "not a
+ * dependency".
+ *
+ * @param path An absolute config path.
+ * @returns Whether it lies where `deno install -g` puts a shim's config.
+ */
+export function isInstallShimConfig(path: string): boolean {
+  const dir = dirname(path);
+  const name = path.slice(dir.length + 1);
+  return (CONFIG_NAMES as readonly string[]).includes(name) &&
+    /^\.[^.]/.test(dir.slice(dirname(dir).length + 1)) &&
+    dirname(dir).slice(dirname(dirname(dir)).length + 1) === "bin";
+}
+
+/**
+ * The project config a published CLI started by a `deno install -g` shim re-runs itself under
+ * before it loads project code: the shim's `--config` ({@linkcode isInstallShimConfig}) maps
+ * none of the project's imports, so `denext.config.ts` and every app module would fail with
+ * "not a dependency". `null` when this process already resolves under another config (a project's
+ * own, `--no-config`, or none named), or the project has no deno.json.
+ *
+ * @param argv This process's command line ({@linkcode ownCommandLine}), or null when unreadable.
+ * @param projectDir The project directory the verb targets.
+ * @param cwd The working directory a relative `--config` is resolved from.
+ * @returns The project's config path to re-run under, or null.
+ */
+export function projectConfigForShim(
+  argv: readonly string[] | null,
+  projectDir: string,
+  cwd: string = Deno.cwd(),
+): string | null {
+  const line = argv ? parseRunCommandLine(argv) : undefined;
+  if (line?.config === undefined || line.noConfig) return null;
+  const explicit = resolve(cwd, line.config);
+  if (!isInstallShimConfig(explicit)) return null;
+  const project = nearestConfig(projectDir);
+  return project === null || project === explicit ? null : project;
 }
 
 /**

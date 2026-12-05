@@ -1352,6 +1352,13 @@ export interface DesktopConfig {
    * other OSes and on the CEF backend. Needs denext's pinned runtime.
    */
   backdrop?: "none" | "mica" | "acrylic" | "vibrancy";
+  /**
+   * Options for `backdrop: "vibrancy"` (macOS): when it blurs and the corner radius. Ignored with
+   * any other backdrop. An option the runtime or backend cannot honour is ignored and the
+   * vibrancy is still applied (`vibrancyState` / `vibrancyCornerRadius` in `windowCapabilities()`
+   * from `denext/desktop/window` say which hold).
+   */
+  vibrancy?: DesktopVibrancyConfig;
   /** The smallest window size the user can resize to. Needs denext's pinned runtime. */
   minSize?: DesktopSize;
   /** The largest window size the user can resize to. Needs denext's pinned runtime. */
@@ -2109,6 +2116,31 @@ export interface DesktopTrayPanelConfig {
 
 /** How far above other windows an always-on-top window floats (Electron's level names). */
 export type DesktopWindowLevel = "floating" | "status" | "pop-up-menu" | "screen-saver";
+
+/**
+ * When macOS vibrancy blurs: `"followsWindow"` (the OS default) only while the window is key, so a
+ * window that never becomes key (`focusable: false`) shows the flat inactive material; `"active"`
+ * always (an overlay); `"inactive"` never.
+ */
+export type DesktopVibrancyState = "active" | "inactive" | "followsWindow";
+
+/** The vibrancy options ({@link DesktopConfig.vibrancy}), used with `backdrop: "vibrancy"`. */
+export interface DesktopVibrancyConfig {
+  /**
+   * When the vibrancy blurs. Honoured where the runtime reports `vibrancyState`; elsewhere
+   * ignored.
+   */
+  state?: DesktopVibrancyState;
+  /**
+   * Round the backdrop and the page to this many CSS pixels (`0`: square; one larger than half
+   * the window's shorter side is clamped to it); left out, the OS's own corners. Exact where the
+   * runtime reports `vibrancyCornerRadius`; elsewhere ignored.
+   *
+   * @minimum 0
+   * @maximum 10000
+   */
+  cornerRadius?: number;
+}
 
 /** A macOS window button position ({@link DesktopWindowConfig.windowButtonPosition}). */
 export interface DesktopWindowButtonPosition {

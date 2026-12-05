@@ -124,6 +124,9 @@ function migrateCommandLine(options: MigrateOptions): string {
   if (options.backend) parts.push(`--backend ${options.backend}`);
   if (options.proxyPrefixes?.length) parts.push(`--proxy ${options.proxyPrefixes.join(",")}`);
   parts.push(...capacitorFlags(options));
+  if (options.capacitorDir) {
+    parts.push(`--capacitor-dir ${shellPathArg(options.capacitorDir, Deno.build.os)}`);
+  }
   if (options.denextLocalPath) {
     const path = options.denextLocalPath;
     parts.push(`--denext-local-path ${shellPathArg(path, Deno.build.os)}`);
@@ -280,10 +283,11 @@ function expoFindings(r: MigrateResult): { wont: MigrateFinding[]; review: Migra
   }
   const review: MigrateFinding[] = [
     ...e.missingPackages.map((p) => ({ item: p, reason: "the web build needs it; install it" })),
-    ...e.prebuildFolders.map((f) => ({
+    ...e.nativeLayout.shared.map((f) => ({
       item: `${f}/`,
-      reason:
-        "Expo prebuild output; Capacitor creates its own, so move it aside before `npx cap add`",
+      reason: `Expo's native project, which the kept Capacitor config also names (ios.path ` +
+        `${e.nativeLayout.capacitor.ios} · android.path ${e.nativeLayout.capacitor.android}); ` +
+        `point ios.path / android.path at capacitor/ios and capacitor/android before \`npx cap add\``,
     })),
     ...(e.capacitor.placeholderId
       ? [{ item: "capacitor.config.ts", reason: `placeholder appId ${e.capacitor.appId}; set it` }]
@@ -293,7 +297,8 @@ function expoFindings(r: MigrateResult): { wont: MigrateFinding[]; review: Migra
       : []),
     ...Object.keys(e.mobile.manualPlist).map((key) => ({
       item: `Info.plist: ${key}`,
-      reason: "an iOS usage string no capability writes; copy it into ios/App/App/Info.plist",
+      reason: "an iOS usage string no capability writes; copy it into " +
+        `${e.nativeLayout.capacitor.ios}/App/App/Info.plist`,
     })),
     ...e.mobile.manualLinks.map((reason) => ({ item: "deep links", reason })),
     ...e.mobile.manualPermissions.map((perm) => ({

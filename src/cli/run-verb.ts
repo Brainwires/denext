@@ -22,6 +22,7 @@ import {
   parseRunCommandLine,
   pinnedConfigArgs,
   pinnedDenextCli,
+  projectConfigForShim,
   revocationCheckFor,
   runtimeNoticeFor,
   servesInProcess,
@@ -564,7 +565,7 @@ async function toolchainChildFlags(
         ...cliNpmModeArgs(dir),
         ...minDepAgeArgs(),
       ],
-      await toolchainConfigArgs(entrypointArg(entryUrl())),
+      await toolchainConfigArgs(entrypointArg(entryUrl()), ownCommandLine, Deno.cwd(), dir),
     ),
   ];
 }
@@ -735,6 +736,59 @@ async function maybeReexecForModules(
 }
 
 /**
+ * Re-run a published CLI under the project's deno.json when a `deno install -g` shim started it
+ * with the shim's own config ({@linkcode projectConfigForShim}): loaded under that config,
+ * `denext.config.ts` and every app module fail with "not a dependency". The toolchain re-exec
+ * already hands its child the project's config; this covers a CLI that started on denext's Deno
+ * itself, so no toolchain re-exec ran.
+ */
+export async function maybeReexecForProjectConfig(
+  dir: string,
+  limits: ChildLimits = NO_LIMITS,
+  deps: ProjectConfigReexecDeps = PROJECT_CONFIG_REEXEC_DEPS,
+): Promise<boolean> {
+  if (deps.env("DENEXT_MODULE_ACTIVE") || deps.env("DENEXT_CSS_ACTIVE")) return false;
+  if (deps.standalone() || deps.fromCheckout()) return false;
+  const project = projectConfigForShim(await deps.commandLine(), dir);
+  if (project === null) return false;
+  return await deps.reexec(
+    project,
+    "DENEXT_MODULE_ACTIVE",
+    undefined,
+    limits,
+    appUnstableFlags(dir),
+  );
+}
+
+/** The process seams {@linkcode maybeReexecForProjectConfig} reads and spawns through. */
+export interface ProjectConfigReexecDeps {
+  /** Reads an environment variable. */
+  env(name: string): string | undefined;
+  /** Whether this is a compiled `denext` binary. */
+  standalone(): boolean;
+  /** Whether the CLI runs from a source checkout. */
+  fromCheckout(): boolean;
+  /** This process's own command line, or `null` when it can't be read. */
+  commandLine(): Promise<string[] | null>;
+  /** Re-runs the CLI under `configPath` ({@linkcode reexecWithConfig}); never returns in production. */
+  reexec(
+    configPath: string,
+    activeEnv: string,
+    cleanup: (() => Promise<void>) | undefined,
+    limits: ChildLimits,
+    unstable: readonly string[],
+  ): Promise<boolean>;
+}
+
+const PROJECT_CONFIG_REEXEC_DEPS: ProjectConfigReexecDeps = {
+  env: (name) => Deno.env.get(name),
+  standalone: isStandaloneBinary,
+  fromCheckout: () => runsFromCheckout(entryUrl()),
+  commandLine: ownCommandLine,
+  reexec: reexecWithConfig,
+};
+
+/**
  * Refuse, with the way out, a module re-exec this process may not spawn: a least-privilege run
  * (no `--allow-run`) of a source checkout's CLI whose app maps keys the CLI's config cannot
  * resolve would otherwise die on an opaque `NotCapable` from `Deno.Command`.
@@ -792,6 +846,7 @@ async function moduleGate(command: CommandSpec, ctx: CommandContext): Promise<bo
   if (await maybeReexecPinned(dir, { ...pinnedEnv, ...handOff.env })) return true;
   const css = hopLimits(LIMIT_HOPS.css, marker, configured);
   const modules = hopLimits(LIMIT_HOPS.modules, marker, configured);
+  if (await maybeReexecForProjectConfig(dir, modules)) return true;
   await loadEnv({ dir, mode: envTierFor(command) });
   // `dev` builds unminified CSS; the other module verbs minify (matching 1.x).
   // `doctor` reports leaked css-shim entries instead of silently healing them.

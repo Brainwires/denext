@@ -2297,14 +2297,15 @@ Deno.test("secureStore: an empty or foreign value reads as absent; a non-string 
   assertEquals(await call(cap, "delete", { key: "k" }), { ok: true }, "delete is idempotent");
 });
 
-Deno.test("secureStore (Windows): a refused write is tried once more; a second refusal names only the HRESULT", async () => {
-  const codes = [1, 0];
+Deno.test("secureStore (Windows): a refused write is retried after each pause; the last refusal names only the HRESULT", async () => {
+  const codes = [1, 1, 0];
   let sets = 0;
   const stderr = 'Exception 0x80070490: Element not found. Input: {"value":"c2VjcmV0"}';
   const cap = secureStoreCapability({
     service: "svc",
     os: "windows",
     runtimeVersion: POWERSHELL_STORE_RUNTIME,
+    windowsWriteRetryDelaysMs: [1, 1, 1],
     run: (_cmd, _args, stdin) => {
       // The pages' first calls also look for their namespace's marker (absent: code 1).
       if (JSON.parse(stdin ?? "{}").op !== "set") return Promise.resolve({ code: 1, stdout: "" });
@@ -2314,14 +2315,17 @@ Deno.test("secureStore (Windows): a refused write is tried once more; a second r
       return Promise.resolve({ code, stdout: "", stderr: code ? stderr : "" });
     },
   });
-  // The first write is refused (a fresh profile's vault still starting), the retry lands.
+  // Refused twice (a fresh profile's vault still starting), the third try lands.
   assertEquals(await call(cap, "set", { key: "k", value: "secret" }), { ok: true });
-  assertEquals(sets, 2);
-  // Refused twice: store_failed, with the Windows code and nothing else from stderr.
+  assertEquals(sets, 3);
+  // Refused every time: one try plus one per pause, then store_failed, with the Windows code and
+  // nothing else from stderr.
+  sets = 0;
   const err = await call(cap, "set", { key: "k", value: "secret" }).then(
     () => undefined,
     (e: DesktopCapError) => e,
   );
+  assertEquals(sets, 4);
   assertEquals(err?.code, "store_failed");
   assertEquals(err?.message, "the secure store rejected the write (0x80070490)");
   assertEquals(err?.data, { hresult: "0x80070490" });

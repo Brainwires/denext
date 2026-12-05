@@ -3,6 +3,7 @@
   "specifiers": {
     "jsr:@luca/esbuild-deno-loader@0.11": "0.11.1",
     "jsr:@std/bytes@^1.0.2": "1.0.6",
+    "jsr:@std/encoding@1": "1.0.11",
     "jsr:@std/encoding@^1.0.5": "1.0.11",
     "jsr:@std/fs@1": "1.0.24",
     "jsr:@std/http@1": "1.1.3",
@@ -13,6 +14,7 @@
     "jsr:@std/path@1": "1.1.6",
     "jsr:@std/path@^1.0.6": "1.1.6",
     "jsr:@std/path@^1.1.5": "1.1.6",
+    "jsr:@std/yaml@1": "1.3.0",
     "npm:@mdx-js/mdx@3": "3.1.1",
     "npm:@pothos/core@^4.6.0": "4.13.1_graphql@16.14.2",
     "npm:@swc/wasm-web@^1.13.5": "1.16.1",
@@ -26,7 +28,7 @@
       "integrity": "dc020d16d75b591f679f6b9288b10f38bdb4f24345edb2f5732affa1d9885267",
       "dependencies": [
         "jsr:@std/bytes",
-        "jsr:@std/encoding",
+        "jsr:@std/encoding@^1.0.5",
         "jsr:@std/path@^1.0.6"
       ]
     },
@@ -66,6 +68,9 @@
       "dependencies": [
         "jsr:@std/internal"
       ]
+    },
+    "@std/yaml@1.3.0": {
+      "integrity": "b250103854378b8b36cbff0fe95aec017d3d9ce86b489c67605180c602fb4922"
     }
   },
   "npm": {
@@ -1236,24 +1241,24 @@
       "jsr:@denext/avif@0.2.0": {},
       "jsr:@denext/backend@0.8.1": {
         "dependencies": [
-          "jsr:@denext/denext@^4.24.1",
+          "jsr:@denext/denext@^4.25.0",
           "jsr:@std/path@1"
         ]
       },
       "jsr:@denext/content-collections@0.7.1": {
         "dependencies": [
-          "jsr:@denext/denext@^4.24.1",
+          "jsr:@denext/denext@^4.25.0",
           "jsr:@std/front-matter@1",
           "jsr:@std/fs@1",
           "jsr:@std/path@1",
           "jsr:@std/yaml@1"
         ]
       },
-      "jsr:@denext/denext@4.24.1": {
+      "jsr:@denext/denext@4.25.0": {
         "dependencies": [
           "jsr:@astral/astral@~0.5.3",
           "jsr:@b-fuze/deno-dom@0.1.56",
-          "jsr:@denext/docs-corpus@4.24.1",
+          "jsr:@denext/docs-corpus@4.25.0",
           "jsr:@denext/lightningcss@^1.0.0-rc.72",
           "jsr:@denext/swc@76",
           "jsr:@luca/esbuild-deno-loader@0.11",
@@ -1279,16 +1284,16 @@
           "npm:ws@8"
         ]
       },
-      "jsr:@denext/docs-corpus@4.24.1": {},
+      "jsr:@denext/docs-corpus@4.25.0": {},
       "jsr:@denext/effect@0.2.0": {
         "dependencies": [
-          "jsr:@denext/denext@^4.24.1",
+          "jsr:@denext/denext@^4.25.0",
           "npm:effect@^3.22.0"
         ]
       },
       "jsr:@denext/graphql@0.7.0": {
         "dependencies": [
-          "jsr:@denext/denext@^4.24.1",
+          "jsr:@denext/denext@^4.25.0",
           "jsr:@denext/openapi@0.7",
           "jsr:@std/path@1",
           "npm:graphql-yoga@^5.24.6",
@@ -1297,7 +1302,7 @@
       },
       "jsr:@denext/htmx@2.1.0": {
         "dependencies": [
-          "jsr:@denext/denext@^4.24.1",
+          "jsr:@denext/denext@^4.25.0",
           "jsr:@std/path@1"
         ]
       },
@@ -1305,20 +1310,20 @@
       "jsr:@denext/og@0.1.2": {},
       "jsr:@denext/openapi@0.7.0": {
         "dependencies": [
-          "jsr:@denext/denext@^4.24.1",
+          "jsr:@denext/denext@^4.25.0",
           "jsr:@std/path@1"
         ]
       },
       "jsr:@denext/pages-router@0.13.2": {
         "dependencies": [
-          "jsr:@denext/denext@^4.24.1",
+          "jsr:@denext/denext@^4.25.0",
           "jsr:@std/path@1"
         ]
       },
       "jsr:@denext/photon@0.3.6": {},
       "jsr:@denext/react-router@0.5.0": {
         "dependencies": [
-          "jsr:@denext/denext@^4.24.1",
+          "jsr:@denext/denext@^4.25.0",
           "jsr:@std/fs@1",
           "jsr:@std/path@1"
         ]
@@ -1326,7 +1331,7 @@
       "jsr:@denext/swc@76.0.1": {},
       "jsr:@denext/tanstack-start@0.2.0": {
         "dependencies": [
-          "jsr:@denext/denext@^4.24.1",
+          "jsr:@denext/denext@^4.25.0",
           "jsr:@std/path@1"
         ]
       }

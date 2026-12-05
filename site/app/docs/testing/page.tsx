@@ -66,6 +66,17 @@ await client.get("/api/ip"); // clientIp() === "203.0.113.7"
 await client.get("/api/ip", { remoteAddr: "2001:db8::1" }); // this request alone`}
       </Code>
       <p>
+        <code>createTestApp</code> resolves the app&apos;s proxy and origin settings as{" "}
+        <code>denext start</code> does: <code>trustForwardedHeaders</code>,{" "}
+        <code>canonicalOrigin</code>, <code>rateLimitHeader</code>,{" "}
+        <code>rateLimitTrustedProxies</code> and <code>rateLimitLocalAddresses</code> (from{" "}
+        <code>denext.config.ts</code>, or their <code>DENEXT_*</code>{" "}
+        variables). So a test that sends <code>x-forwarded-for</code>{" "}
+        from a trusted peer sees the address <code>clientIp()</code>{" "}
+        would report in production, per-address limits key on the same address, and the same-origin
+        checks see the app&apos;s configured origin.
+      </p>
+      <p>
         The <code>plugins</code> in <code>denext.config.ts</code> run as they do under{" "}
         <code>denext dev</code>: their prepare steps once, their route synthesizers over the scanned
         routes, and their request handlers for what the App Router doesn't match. A Pages Router app
