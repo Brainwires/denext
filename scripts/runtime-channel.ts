@@ -14,7 +14,9 @@
 //          archive against manifest.json and SHA256SUMS, hashed, `gh attestation verify` (the
 //          fork's release workflow, this tag) — nothing is signed unless they all pass;
 //       2. the compatibility proof: dispatch `runtime-compat.yml -f tag=<tag>` on Brainwires/denext
-//          and wait for it once (or read the finished run `--compat-run` names); every leg (the
+//          and wait for it once (or read the finished run `--compat-run` names, or take the newest
+//          green candidate run, `-f runtime_run_id=<fork run>`, whose fork run built the commit
+//          the tag names: the proof the auto-tagger required before tagging); every leg (the
 //          latest stable denext and the previous minor's last patch) must be green, and the oldest
 //          green leg is the entry's `minDenext`. `--bundled` skips it only for a release this
 //          checkout already compiles in (its pin or the pin's rollback), which shipped through
@@ -222,6 +224,21 @@ export function compatRunTitle(tag: string): string {
   return `runtime-compat ${tag}`;
 }
 
+/** The title runtime-compat.yml gives a candidate run (`-f runtime_run_id=<id>`). */
+export function compatCandidateTitle(runtimeRunId: string): string {
+  return `runtime-compat run ${runtimeRunId}`;
+}
+
+/**
+ * The Brainwires/deno run a candidate run's title names, or null (a tag's run or anything else).
+ *
+ * @param title A runtime-compat run's title.
+ * @returns The fork's `denext_runtime.yml` run id.
+ */
+export function compatCandidateRunId(title: string | undefined): string | null {
+  return /^runtime-compat run (\d+)$/.exec(title ?? "")?.[1] ?? null;
+}
+
 /** What `gh run view --json displayTitle,status,jobs,headBranch,event` says of a run. */
 export interface CompatRunView {
   readonly displayTitle?: string;
@@ -234,15 +251,22 @@ export interface CompatRunView {
 /**
  * Why a runtime-compat run can't prove `tag` (null when it can): it must be a finished
  * `workflow_dispatch` run on `development` (so its workflow is the reviewed one) titled exactly
- * for `tag`, every job green.
+ * for `tag` (or a candidate run the caller proved was of the commit `tag` names), every job green.
  *
  * @param id The run's id, for messages.
  * @param view The run.
  * @param tag The runtime release tag.
+ * @param sameCommit A candidate run whose fork run built the commit `tag` names (checked by the
+ *   caller: {@linkcode compatCandidateRunId}).
  * @returns The refusal, or null.
  */
-export function compatRunRefusal(id: string, view: CompatRunView, tag: string): string | null {
-  if (view.displayTitle !== compatRunTitle(tag)) {
+export function compatRunRefusal(
+  id: string,
+  view: CompatRunView,
+  tag: string,
+  sameCommit = false,
+): string | null {
+  if (!sameCommit && view.displayTitle !== compatRunTitle(tag)) {
     return `run ${id} is not a ${COMPAT_WORKFLOW} run for ${tag} (${view.displayTitle})`;
   }
   if (view.event !== "workflow_dispatch" || view.headBranch !== COMPAT_BRANCH) {
@@ -290,12 +314,64 @@ async function dispatchedRun(deps: ChannelDeps, tag: string, since: number): Pro
   return fail(`the ${COMPAT_WORKFLOW} dispatch for ${tag} never appeared`);
 }
 
+/** The commit a fork run (`denext_runtime.yml`) built. */
+async function forkRunCommit(deps: ChannelDeps, runId: string): Promise<string> {
+  return (await gh(deps, [
+    "api",
+    `repos/${CHANNEL_REPOSITORY}/actions/runs/${runId}`,
+    "--jq",
+    ".head_sha",
+  ], `reading the fork run ${runId}`)).trim();
+}
+
 /**
- * The compatibility proof through `gh`: the run `--compat-run` names, else a fresh dispatch of
- * runtime-compat.yml for `tag`, waited for once.
+ * The newest green candidate run on `development` (`runtime-compat run <fork run>`) whose fork
+ * run built `commit`, or undefined. Its jobs are judged afterwards like any run's.
+ */
+async function candidateCompatRun(deps: ChannelDeps, commit: string): Promise<string | undefined> {
+  const out = await gh(deps, [
+    "run",
+    "list",
+    "--repo",
+    DENEXT_REPO,
+    "--workflow",
+    COMPAT_WORKFLOW,
+    "--event",
+    "workflow_dispatch",
+    "--branch",
+    COMPAT_BRANCH,
+    "--status",
+    "success",
+    "--limit",
+    "30",
+    "--json",
+    "databaseId,displayTitle",
+  ], "listing the runtime-compat runs");
+  const runs = JSON.parse(out || "[]") as { databaseId: number; displayTitle: string }[];
+  for (const run of runs) {
+    const fork = compatCandidateRunId(run.displayTitle);
+    if (fork && await forkRunCommit(deps, fork) === commit) return String(run.databaseId);
+  }
+  return undefined;
+}
+
+/**
+ * The compatibility proof through `gh`: the run `--compat-run` names, else the newest green
+ * candidate run of the commit `tag` names, else a fresh dispatch of runtime-compat.yml for `tag`,
+ * waited for once.
  */
 async function realCompat(deps: ChannelDeps, tag: string, flags: Flags): Promise<CompatLeg[]> {
-  let id = str(flags, "compat-run");
+  // The commit the tag names (an annotated tag dereferenced): a candidate run counts only for it.
+  const commit = (await gh(deps, [
+    "api",
+    `repos/${CHANNEL_REPOSITORY}/commits/${tag}`,
+    "--jq",
+    ".sha",
+  ], `reading the commit of ${tag}`)).trim();
+  let id = str(flags, "compat-run") ?? await candidateCompatRun(deps, commit);
+  if (id && !str(flags, "compat-run")) {
+    deps.log(`${COMPAT_WORKFLOW} run ${id} proved ${commit} before the tag: not dispatching`);
+  }
   if (!id) {
     const since = deps.now().getTime();
     await gh(deps, [
@@ -324,7 +400,9 @@ async function realCompat(deps: ChannelDeps, tag: string, flags: Flags): Promise
       "displayTitle,status,jobs,headBranch,event",
     ], `reading ${COMPAT_WORKFLOW} run ${id}`),
   ) as CompatRunView;
-  const refusal = compatRunRefusal(id, view, tag);
+  const fork = compatCandidateRunId(view.displayTitle);
+  const sameCommit = fork !== null && await forkRunCommit(deps, fork) === commit;
+  const refusal = compatRunRefusal(id, view, tag, sameCommit);
   if (refusal) fail(refusal);
   return [...runtimeCompatVerdict(view.jobs ?? []).legs];
 }

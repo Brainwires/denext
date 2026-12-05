@@ -629,6 +629,15 @@ the checkout, and published: the release document first, then the index, to the 
 commit to the mirror. `--security` marks a release that fixes a security problem; the release gate
 will refuse a bundled pin older than the newest such release.
 
+**Proving a candidate before its tag.** A runtime tag is an immutable release, so the compatibility
+proof runs on the candidate first: `runtime-compat.yml -f runtime_run_id=<id>` (instead of `tag`)
+takes a green fork `denext_runtime.yml` release build (`release_version: true`, on `train/*`,
+`rel/*` or `development-denext`) and runs the same legs on that run's `manifest` and `cli-<target>`
+artifacts (`scripts/ci/runtime-candidate-pin.ts`); the run summary names the fork commit. The
+fork's auto-tagger (`fork-auto-tag.sh`) requires such a green run before it tags. `runtime:publish`
+then takes the newest green candidate run on `development` whose fork run built the commit the tag
+names instead of dispatching a new one (`--compat-run` still names a run explicitly).
+
 A release whose fork release assets are listed in the channel must keep them forever: a project lock
 names its document, and the document names those assets. Never delete a listed release's assets or
 re-tag it, and keep that rule in the fork's tag-ruleset notes.

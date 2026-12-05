@@ -12,6 +12,8 @@ import {
   CHANNEL_KEYCHAIN_SERVICE,
   type ChannelDeps,
   channelMinSequenceIn,
+  compatCandidateRunId,
+  compatCandidateTitle,
   type CompatLeg,
   compatLegs,
   compatRunRefusal,
@@ -811,6 +813,45 @@ Deno.test("compatRunRefusal: only a finished, green dispatch on development titl
   assertStringIncludes(
     compatRunRefusal("7", { ...run, jobs: green.slice(0, 2) }, tag)!,
     "is not green",
+  );
+});
+
+Deno.test("compatRunRefusal: a candidate run counts only once proven of the tag's commit", () => {
+  const tag = "denext-runtime-v3.0.0-denext.39";
+  const run = {
+    displayTitle: compatCandidateTitle("47464966019"),
+    status: "completed",
+    event: "workflow_dispatch",
+    headBranch: "development",
+    jobs: [
+      { name: "pick legs and runners", conclusion: "success" },
+      { name: "compat (denext 4.24.1)", conclusion: "success" },
+      { name: "compat (denext 4.23.4)", conclusion: "success" },
+    ],
+  };
+  assertEquals(compatCandidateRunId(run.displayTitle), "47464966019");
+  assertEquals(compatCandidateRunId(compatRunTitle(tag)), null);
+  assertEquals(compatCandidateRunId("runtime-compat run 4746x"), null);
+  assertEquals(compatCandidateRunId(undefined), null);
+  // Not proven (another commit, or not checked): refused like any other title.
+  assertStringIncludes(compatRunRefusal("7", run, tag)!, "is not a runtime-compat.yml run for");
+  assertEquals(compatRunRefusal("7", run, tag, true), null);
+  // Proven, but every other rule still holds.
+  assertStringIncludes(
+    compatRunRefusal("7", { ...run, headBranch: "feat/compat-candidate" }, tag, true)!,
+    "not a dispatch on development",
+  );
+  assertStringIncludes(
+    compatRunRefusal("7", { ...run, jobs: run.jobs.slice(0, 2) }, tag, true)!,
+    "is not green",
+  );
+  // The workflow titles a candidate run as publish reads it.
+  const wf = Deno.readTextFileSync(
+    new URL("../.github/workflows/runtime-compat.yml", import.meta.url),
+  );
+  assertStringIncludes(
+    wf,
+    "run-name: runtime-compat ${{ inputs.tag || format('run {0}', inputs.runtime_run_id) }}",
   );
 });
 

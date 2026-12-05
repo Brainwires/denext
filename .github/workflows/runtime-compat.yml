@@ -15,23 +15,40 @@
 # schedule.
 #
 #   gh workflow run runtime-compat.yml --ref development -f tag=denext-runtime-v3.0.0-denext.31
+#
+# `runtime_run_id` (instead of `tag`) proves an UNTAGGED candidate: a successful Brainwires/deno
+# `denext_runtime.yml` release build (a `release_version` dispatch on `train/*`, `rel/*` or
+# `development-denext`, the builds its tag reuses). The legs take that run's `manifest` artifact and
+# this host's `cli-<target>` artifact (CLI + denort zips) instead of the release
+# (scripts/ci/runtime-candidate-pin.ts), and the summary names the run's commit. A green candidate
+# run on `development` for the commit a tag is later cut from is what `runtime:publish` accepts in
+# place of a fresh run (scripts/runtime-channel.ts); the fork's auto-tagger requires one first.
+#
+#   gh workflow run runtime-compat.yml --ref development -f runtime_run_id=47464966019
 
 name: Runtime compat
-run-name: runtime-compat ${{ inputs.tag }}
+# A candidate's title (`runtime-compat run <id>`) is what runtime:publish and the auto-tagger match.
+run-name: runtime-compat ${{ inputs.tag || format('run {0}', inputs.runtime_run_id) }}
 
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "The runtime release tag (denext-runtime-v<version>)"
-        required: true
+        description: "The runtime release tag (denext-runtime-v<version>); or runtime_run_id"
+        required: false
         type: string
+        default: ""
+      runtime_run_id:
+        description: "An untagged candidate instead: a Brainwires/deno denext_runtime.yml release-build run id"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
 concurrency:
-  group: runtime-compat-${{ github.ref }}-${{ inputs.tag }}
+  group: runtime-compat-${{ github.ref }}-${{ inputs.tag }}${{ inputs.runtime_run_id }}
   cancel-in-progress: false
 
 jobs:
@@ -49,7 +66,21 @@ jobs:
       legs: ${{ steps.legs.outputs.legs }}
       plan: ${{ steps.pick.outputs.plan }}
     steps:
+      - name: Check the inputs (a tag or a runtime run, exactly one)
+        env:
+          TAG: ${{ inputs.tag }}
+          RUN_ID: ${{ inputs.runtime_run_id }}
+        run: |
+          if [ -n "$TAG" ] && [ -n "$RUN_ID" ]; then
+            echo "::error::give tag or runtime_run_id, not both"; exit 1
+          fi
+          if [ -z "$TAG" ] && [ -z "$RUN_ID" ]; then
+            echo "::error::give tag (a runtime release) or runtime_run_id (a candidate build)"; exit 1
+          fi
+          case "$RUN_ID" in *[!0-9]*) echo "::error::not a run id: $RUN_ID"; exit 1 ;; esac
+
       - name: Check the tag
+        if: inputs.tag != ''
         env:
           TAG: ${{ inputs.tag }}
         run: |
@@ -57,6 +88,40 @@ jobs:
             denext-runtime-v3.0.0-denext.[0-9]*) ;;
             *) echo "::error::not a runtime release tag: $TAG"; exit 1 ;;
           esac
+
+      - name: Check the runtime run
+        # A finished, green denext_runtime.yml run of Brainwires/deno itself (never a fork's head),
+        # on a release branch; its manifest must carry a release version (a `release_version`
+        # dispatch: a branch build stamps `+ci.N`), which the legs check again.
+        if: inputs.runtime_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.runtime_run_id }}
+        run: |
+          set -euo pipefail
+          run=$(gh api "repos/Brainwires/deno/actions/runs/$RUN_ID")
+          field() { jq -r "$1" <<<"$run"; }
+          problems=()
+          [ "$(field .path)" = .github/workflows/denext_runtime.yml ] ||
+            problems+=("not a denext_runtime.yml run ($(field .path))")
+          [ "$(field .repository.full_name)/$(field .head_repository.full_name)" = Brainwires/deno/Brainwires/deno ] ||
+            problems+=("not a run of Brainwires/deno's own branches")
+          [ "$(field .status)/$(field .conclusion)" = completed/success ] ||
+            problems+=("not finished green ($(field .status)/$(field .conclusion))")
+          branch=$(field .head_branch)
+          case "$branch" in train/*|rel/*|development-denext) ;; *) problems+=("on $branch, not train/*, rel/* or development-denext") ;; esac
+          if [ ${#problems[@]} -gt 0 ]; then
+            for p in "${problems[@]}"; do echo "::error::runtime run $RUN_ID: $p"; done
+            exit 1
+          fi
+          {
+            echo "### Runtime candidate"
+            echo
+            echo "- run: [$RUN_ID]($(field .html_url)) ($(field .event), $(field .display_title))"
+            echo "- ref: \`$branch\`"
+            echo "- commit: \`$(field .head_sha)\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "runtime run $RUN_ID: $branch $(field .head_sha)"
 
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -83,6 +148,9 @@ jobs:
     if: ${{ !cancelled() && needs.runners.outputs.legs != '' && needs.runners.outputs.legs != '[]' }}
     runs-on: ${{ fromJSON(needs.runners.outputs.plan || '{}')[matrix.slot] || 'ubuntu-latest' }}
     timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read # a candidate's artifacts (runtime_run_id)
     strategy:
       fail-fast: false
       matrix:
@@ -117,14 +185,32 @@ jobs:
           java-version: "21.0.13"
           check-latest: false
 
+      - name: Download the candidate's archives
+        # runtime_run_id: the run's manifest + SHA256SUMS and this host's CLI and denort zips.
+        if: inputs.runtime_run_id != ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          repository: Brainwires/deno
+          run-id: ${{ inputs.runtime_run_id }}
+          github-token: ${{ github.token }}
+          pattern: "{manifest,cli-${{ runner.arch == 'ARM64' && 'aarch64' || 'x86_64' }}-unknown-linux-gnu}"
+          merge-multiple: true
+          path: ${{ runner.temp }}/candidate
+
       - name: Write the candidate's toolchain pin
         working-directory: tooling
         env:
           TAG: ${{ inputs.tag }}
+          RUN_ID: ${{ inputs.runtime_run_id }}
         run: |
           pin="$RUNNER_TEMP/candidate-toolchain-pin.json"
-          deno run -A scripts/runtime-channel.ts release-doc "$TAG" --unverified \
-            --toolchain-pin-out "$pin"
+          if [ -n "$RUN_ID" ]; then
+            deno run -A scripts/ci/runtime-candidate-pin.ts "$RUNNER_TEMP/candidate" \
+              --toolchain-pin-out "$pin" --deno-dir "$(deno info --json | jq -r .denoDir)"
+          else
+            deno run -A scripts/runtime-channel.ts release-doc "$TAG" --unverified \
+              --toolchain-pin-out "$pin"
+          fi
           {
             echo "DENEXT_TOOLCHAIN_PIN_FILE=$pin"
             # Hermetic: no test reaches the live revoked-runtimes list or runtime channel (their
