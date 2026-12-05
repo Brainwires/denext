@@ -170,12 +170,14 @@ function slotClient(options: {
   walLevel?: string;
   batches?: Uint8Array[][];
   failRead?: () => boolean;
+  /** Held until it resolves: a read still in flight. */
+  holdRead?: () => Promise<void>;
   failCreate?: boolean;
   noReserve?: boolean;
 }) {
   const conns: FakeConn[] = [];
   const batches = options.batches ?? [];
-  const query = <T>(rows: unknown[] | (() => unknown[])): SqlQuery<T> => {
+  const query = <T>(rows: unknown[] | (() => unknown[] | Promise<unknown[]>)): SqlQuery<T> => {
     const p = Promise.resolve().then(() => typeof rows === "function" ? rows() : rows) as Promise<
       T[]
     >;
@@ -197,7 +199,8 @@ function slotClient(options: {
           });
         }
         if (text.includes("pg_logical_slot_get_binary_changes")) {
-          return query<T>(() => {
+          return query<T>(async () => {
+            await options.holdRead?.();
             if (options.failRead?.()) throw new Error("terminating connection");
             return (batches.shift() ?? []).map((data) => ({ data }));
           });
@@ -212,14 +215,14 @@ function slotClient(options: {
   return { sql, conns };
 }
 
-function source(sql: SqlClient, emit: (e: LogicalEvent) => void, resync = () => {}) {
+function source(sql: SqlClient, emit: (e: LogicalEvent) => void, resync = () => {}, pollMs = 5) {
   return new LogicalSource({
     client: () => sql,
     publications: () => ["denext_realtime", "supabase_realtime"],
     tableOf: (schema, name) => (schema === "public" && name === "notes" ? NOTES : null),
     emit,
     resync,
-    pollMs: 5,
+    pollMs,
     maxChanges: 2,
   });
 }
@@ -300,5 +303,37 @@ Deno.test({
     } finally {
       console.error = errors;
     }
+  },
+});
+
+Deno.test({
+  name: "logical source: a stop during a read resolves at once — the loop never sleeps after it",
+  async fn() {
+    // stop() lands while a read is in flight: there is no sleep to wake yet. The loop used to
+    // start its unref'd poll sleep after that read anyway, so stop() waited the whole poll — and
+    // with nothing else alive (a test's teardown, a draining server) the event loop ended under it
+    // ("Promise resolution is still pending but the event loop has already resolved").
+    let release = () => {};
+    let reading = false;
+    const { sql, conns } = slotClient({
+      holdRead: () => {
+        reading = true;
+        return new Promise((resolve) => release = resolve);
+      },
+    });
+    const s = source(sql, () => {}, () => {}, 60_000);
+    await s.start();
+    await until(() => reading);
+    const stopped = s.stop();
+    release();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const outcome = await Promise.race([
+      stopped.then(() => "stopped"),
+      new Promise<string>((resolve) => timer = setTimeout(() => resolve("timed out"), 5_000)),
+    ]);
+    clearTimeout(timer);
+    assertEquals(outcome, "stopped", "stop() did not wait out the 60 s poll");
+    assertEquals(s.reads, 1, "no read after the stop");
+    assertEquals(conns[0].released, 1);
   },
 });

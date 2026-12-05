@@ -8,6 +8,31 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [4.25.1] - 2026-12-05
+
+### Changed
+
+- **Runtime 3.0.0-denext.39.** The bundled Deno toolchain and Desktop runtime move to
+  3.0.0-denext.39 (rollback 3.0.0-denext.36): V8 15.8 (Chrome 158 Stable), laufey 0.11 (macOS
+  vibrancy `state` / `cornerRadius` take effect), a TLS server that picks its certificate per host
+  name works again with tokio 1.54, rtci 0.6.5, and `setAlwaysOnTop(true)` lowers a raised window
+  from `desktop.ts` too. Installs on an older runtime can also move with `denext runtime upgrade`.
+
+### Fixed
+
+- **A desktop OS lock released with `release()` is free when it returns.** It was freed by closing
+  its file only, and a close frees a `flock` only once no other descriptor of the open file is
+  left: a child process forked at that moment (any `Deno.Command` in the process) holds one until
+  its `exec`, so the lock could outlive the release and a local IPC server or detached sidecar
+  starting right after read it as held (`AddrInUse`). `release()` now unlocks before it closes, as
+  `releaseAsync()` does.
+- **Realtime's logical source stops when a read is in flight.** With
+  `realtime({ source: "logical" })`, a stop (the plugin teardown at shutdown) that landed during a
+  slot read found no poll sleep to wake, and the loop then started one on an unref'd timer: the
+  teardown waited out the poll, and with nothing else alive the event loop ended under it, so the
+  slot was never dropped and the connection never returned. The loop no longer sleeps once
+  stopped.
+
 ## [4.25.0] - 2026-12-05
 
 ### Added
@@ -23567,7 +23592,8 @@ reconciler, the router, the middleware runner, **and** the linter together.
   `notFound()`, middleware, client navigation, and the lint plugin — 75 passing.
   Ships a tiny in-memory DOM shim so reconciler tests need no third-party DOM.
 
-[Unreleased]: https://github.com/Brainwires/denext/compare/v4.25.0...development
+[Unreleased]: https://github.com/Brainwires/denext/compare/v4.25.1...development
+[4.25.1]: https://jsr.io/@denext/denext@4.25.1
 [4.25.0]: https://jsr.io/@denext/denext@4.25.0
 [4.24.1]: https://jsr.io/@denext/denext@4.24.1
 [4.24.0]: https://jsr.io/@denext/denext@4.24.0

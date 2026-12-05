@@ -103,6 +103,11 @@ export interface RunDetachedChildOptions {
    * their own to fire it at a moment they choose.
    */
   readonly armFirstAttach?: (fire: () => void, ms: number) => ReturnType<typeof setTimeout>;
+  /**
+   * Arms the idle exit (`exitAfterMs`): calls `fire` after `ms` (default `setTimeout`). Tests pass
+   * their own to fire it at a moment they choose.
+   */
+  readonly armIdleExit?: (fire: () => void, ms: number) => ReturnType<typeof setTimeout>;
   /** Rotates the log on each check (default {@linkcode rotateDetachedLog}); tests pass a slow one. */
   readonly rotateLog?: (path: string, rotateBytes: number) => Promise<boolean>;
 }
@@ -267,7 +272,7 @@ export async function runDetachedSidecarChild(options: RunDetachedChildOptions):
   let attached = false;
   let everAttached = false;
   let ending = false;
-  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let idleTimer: ReturnType<typeof setTimeout> | number | undefined;
   let pollTimer: ReturnType<typeof setInterval> | undefined;
   const logTimer = startLogRotation(init, options.rotateLog);
   /** Armed once the endpoint serves: no app attaching within the budget ends the process. */
@@ -314,7 +319,7 @@ export async function runDetachedSidecarChild(options: RunDetachedChildOptions):
   const lastDetached = (): void => {
     void checkRecord();
     if (init.exitAfterMs === undefined || idleTimer !== undefined) return;
-    idleTimer = setTimeout(
+    idleTimer = (options.armIdleExit ?? setTimeout)(
       () => void shutdown(graceMs, `no app attached for ${init.exitAfterMs} ms`),
       init.exitAfterMs,
     );

@@ -1,7 +1,8 @@
 // The desktop runtime's OS advisory lock (src/desktop/os-lock.ts): a held lock refuses a second
 // opener (two opens in one process are separate owners), a waiter takes it once the holder lets go,
 // a timeout answers `null`, release is idempotent (and `using` releases), releaseAsync frees the
-// lock before it resolves, the lock file is created
+// lock before it resolves, both releases free the lock even while another descriptor of its file
+// outlives the close (a child forked at that moment holds one until its exec), the lock file is created
 // `0600` and kept, and a failing lock call closes the file before it rethrows.
 
 import { assert, assertEquals, assertRejects } from "@std/assert";
@@ -164,4 +165,64 @@ Deno.test("os-lock: release swallows a close that throws (the descriptor is alre
     const next = await acquireOsLock(path, { timeoutMs: 0 });
     assert(next, "the lock was released all the same");
     next.release();
+  }));
+
+/**
+ * Run `fn` while `close()` on any `Deno.FsFile` leaves the descriptor open, as when another
+ * descriptor of the same open file outlives it: a child process forked at that moment (`fork`
+ * copies every descriptor until the child's `exec`; another test file's `Deno.Command` under
+ * `deno test --parallel` was how CI met it), or a runtime async op in flight on the file. The
+ * deferred closes run afterwards.
+ */
+async function withCloseOutlived(fn: () => Promise<void>): Promise<void> {
+  const proto = Deno.FsFile.prototype;
+  const close = proto.close;
+  const deferred: Deno.FsFile[] = [];
+  proto.close = function (this: Deno.FsFile) {
+    deferred.push(this);
+  };
+  try {
+    await fn();
+  } finally {
+    proto.close = close;
+    for (const file of deferred) close.call(file);
+  }
+}
+
+Deno.test("os-lock: release frees the lock even while another descriptor of its file stays open", () =>
+  withDir(async (dir) => {
+    const path = join(dir, "app.lock");
+    await withCloseOutlived(async () => {
+      for (let i = 0; i < 3; i++) {
+        const lock = await acquireOsLock(path, { timeoutMs: 0 });
+        assert(lock, `round ${i}: free after the previous release returned`);
+        lock.release();
+      }
+      const lock = await acquireOsLock(path, { timeoutMs: 0 });
+      assert(lock);
+      await lock.releaseAsync();
+      const after = await acquireOsLock(path, { timeoutMs: 0 });
+      assert(after, "free after releaseAsync resolved");
+      after.release();
+    });
+  }));
+
+Deno.test("os-lock: a release whose unlock throws still closes the file, which frees the lock", () =>
+  withDir(async (dir) => {
+    const path = join(dir, "app.lock");
+    const proto = Deno.FsFile.prototype;
+    const unlockSync = proto.unlockSync;
+    proto.unlockSync = () => {
+      throw new Deno.errors.Busy("file busy");
+    };
+    try {
+      const lock = await acquireOsLock(path, { timeoutMs: 0 });
+      assert(lock);
+      lock.release(); // does not throw
+    } finally {
+      proto.unlockSync = unlockSync;
+    }
+    const after = await acquireOsLock(path, { timeoutMs: 0 });
+    assert(after, "closed: free again");
+    after.release();
   }));
