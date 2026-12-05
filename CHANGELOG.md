@@ -24,6 +24,12 @@ and this project adheres to
   its `exec`, so the lock could outlive the release and a local IPC server or detached sidecar
   starting right after read it as held (`AddrInUse`). `release()` now unlocks before it closes, as
   `releaseAsync()` does.
+- **Realtime's logical source stops when a read is in flight.** With
+  `realtime({ source: "logical" })`, a stop (the plugin teardown at shutdown) that landed during a
+  slot read found no poll sleep to wake, and the loop then started one on an unref'd timer: the
+  teardown waited out the poll, and with nothing else alive the event loop ended under it, so the
+  slot was never dropped and the connection never returned. The loop no longer sleeps once
+  stopped.
 
 ## [4.25.0] - 2026-12-05
 

@@ -695,6 +695,23 @@ function usesIndex(text: string, index: string): boolean {
   return new RegExp(`(Index (Only )?Scan using|Bitmap Index Scan on) ${index}\\b`).test(text);
 }
 
+/**
+ * `work`, or a clear failure after `ms`: a ref'd deadline, so a teardown that can never finish
+ * (an await on an unref'd timer, a stuck query) fails the test by name instead of ending the
+ * event loop under it.
+ */
+async function within<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`timed out after ${ms} ms: ${what}`)), ms);
+  });
+  try {
+    return await Promise.race([work, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** A query as `plan`'s arguments. */
 function spread(query: { text: string; params: unknown[] }): [string, unknown[]] {
   return [query.text, query.params];
@@ -737,7 +754,7 @@ Deno.test({
       );
       assertEquals(triggers.length, 0, "no trigger on the write path");
     } finally {
-      await uninstall(hub);
+      await within(uninstall(hub), 10_000, "the teardown (the logical source's stop)");
       await env.drop();
     }
   },
@@ -800,7 +817,7 @@ Deno.test({
       );
       assertEquals(slots[0].n, 1, "only the live slot is left");
     } finally {
-      await source?.stop();
+      if (source) await within(source.stop(), 10_000, "the logical source's stop");
       for (const conn of held) await conn.release();
       console.error = error;
       await env.drop();

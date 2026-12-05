@@ -446,8 +446,13 @@ export class LogicalSource {
     return rows.length;
   }
 
-  /** Wait `ms` (unref'd), or until {@linkcode stop} wakes it. */
+  /**
+   * Wait `ms` (unref'd), or until {@linkcode stop} wakes it. After a stop it returns at once: a
+   * stop that lands while a read is in flight finds no sleep to wake, and the loop must not then
+   * start one — on an unref'd timer, with nothing else alive, stop() would never resolve.
+   */
   #sleep(ms: number): Promise<void> {
+    if (this.#stopped) return Promise.resolve();
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         this.#wake = null;
