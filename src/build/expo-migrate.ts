@@ -21,6 +21,7 @@ import { unwrap } from "./config-edit.ts";
 import { type ExpoAppConfig, PLUGIN_USAGE_STRINGS, readJsonFile } from "./expo-app-config.ts";
 import { hasAppearance, resolveAppearance } from "./expo-appearance.ts";
 import { MOBILE_CAPABILITIES } from "./mobile-capabilities.ts";
+import type { NativeDirs } from "./capacitor-native-dirs.ts";
 import { type Node, swcParse } from "./swc-ast.ts";
 
 // --- the entry ----------------------------------------------------------------------------
@@ -959,6 +960,27 @@ function tsLiteral(value: unknown, indent: string): string {
 }
 
 /**
+ * The `ios` / `android` sections naming the native shells' folders (each with the section's
+ * other keys from `extra`, which are then left out of `rest`), under a comment saying why; none
+ * without `dirs`.
+ */
+function nativePathLines(
+  dirs: NativeDirs | undefined,
+  extra: Record<string, unknown>,
+): { lines: string; rest: Record<string, unknown> } {
+  if (!dirs) return { lines: "", rest: extra };
+  const { ios, android, ...rest } = extra;
+  const section = (path: string, more: unknown) =>
+    tsLiteral({ path, ...(more && typeof more === "object" ? more : {}) }, "  ");
+  return {
+    lines: "  // Expo keeps ios/ and android/ (expo prebuild, expo run, EAS Build, the dev " +
+      "client);\n  // the Capacitor shell's native projects live here instead.\n" +
+      `  ios: ${section(dirs.ios, ios)},\n  android: ${section(dirs.android, android)},\n`,
+    rest,
+  };
+}
+
+/**
  * The generated `capacitor.config.ts`: the app's id and name, the static export as the web
  * directory. Shared by the Expo path and `denext migrate --enable-capacitor`.
  *
@@ -967,17 +989,21 @@ function tsLiteral(value: unknown, indent: string): string {
  * @param placeholderNote Why a placeholder id is one (the TODO comment above it).
  * @param extra More top-level keys (an Expo app's colours and SplashScreen settings,
  *   ./expo-appearance.ts), written after `webDir` under a comment saying where they came from.
+ * @param nativeDirs Where the native shells go (`ios.path` / `android.path`), when not
+ *   Capacitor's default `ios/` / `android/` (an Expo app that keeps those for Expo's tooling).
  */
 export function capacitorConfigSource(
   marker: string,
   identity: { appId: string; appName: string; placeholderId: boolean },
   placeholderNote = "the app config's bundle identifier could not be read",
   extra: Record<string, unknown> = {},
+  nativeDirs?: NativeDirs,
 ): string {
   const todo = identity.placeholderId ? `  // TODO: a placeholder — ${placeholderNote}.\n` : "";
-  const extraLines = Object.keys(extra).length === 0 ? "" : "  // The app config's launch and " +
+  const { lines: nativeLines, rest } = nativePathLines(nativeDirs, extra);
+  const extraLines = Object.keys(rest).length === 0 ? "" : "  // The app config's launch and " +
     "background colours (the native splash is held until the app's first frame).\n" +
-    Object.entries(extra).map(([k, v]) => `  ${k}: ${tsLiteral(v, "  ")},\n`).join("");
+    Object.entries(rest).map(([k, v]) => `  ${k}: ${tsLiteral(v, "  ")},\n`).join("");
   return `${marker}
 import type { CapacitorConfig } from "@capacitor/cli";
 
@@ -986,7 +1012,7 @@ ${todo}  appId: ${JSON.stringify(identity.appId)},
   appName: ${JSON.stringify(identity.appName)},
   // denext's static export (\`deno task export\`) writes here; Capacitor bundles it.
   webDir: "out",
-${extraLines}};
+${nativeLines}${extraLines}};
 
 export default config;
 `;
@@ -1002,15 +1028,4 @@ export function expoConfigScript(runtimeConfig: Record<string, unknown>): string
   const json = JSON.stringify(runtimeConfig).replace(/</g, "\\u003c")
     .replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
   return `<script>globalThis.__DENEXT_EXPO_CONFIG__=${json}</script>`;
-}
-
-/** Folders Expo's prebuild writes that a Capacitor shell would also claim. */
-export async function prebuildFolders(dir: string): Promise<string[]> {
-  const found: string[] = [];
-  for (const name of ["ios", "android"]) {
-    try {
-      if ((await Deno.stat(join(dir, name))).isDirectory) found.push(name);
-    } catch { /* absent */ }
-  }
-  return found;
 }

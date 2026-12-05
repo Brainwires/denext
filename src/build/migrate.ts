@@ -107,9 +107,18 @@ import {
   expoWebEntry,
   type MetroResolution,
   type MobilePlan,
-  prebuildFolders,
   readMetroResolution,
 } from "./expo-migrate.ts";
+import {
+  capacitorDirsUnder,
+  EXPO_CAPACITOR_DIR,
+  type ExpoNativeUsage,
+  expoNativeUsage,
+  type NativePlatform,
+  normalizeCapacitorDir,
+  sharedNativeFolders,
+} from "./expo-native-layout.ts";
+import type { NativeDirs } from "./capacitor-native-dirs.ts";
 import { type ExpoAppConfig, readExpoAppConfig } from "./expo-app-config.ts";
 import {
   capacitorAppearanceConfig,
@@ -121,6 +130,7 @@ import {
   appRouterServerFiles,
   capacitorIgnoresFor,
   type CapacitorMigrateInfo,
+  capacitorNativeDirsFor,
   type CapacitorOptions,
   type CapacitorPlan,
   capacitorTasks,
@@ -454,6 +464,13 @@ export interface MigrateOptions {
   /** `--platform`: run `cap add` for these platforms after the install. */
   platforms?: string[];
   /**
+   * `--capacitor-dir`: an Expo app's Capacitor shell goes in `<dir>/ios` and `<dir>/android`
+   * (`ios.path` / `android.path`), leaving `ios/` / `android/` to Expo. Without it the shell
+   * moves to `capacitor/` only when the app uses Expo's native tooling (an `ios/` / `android/`
+   * project, `eas.json`, `expo-dev-client`). Expo apps only.
+   */
+  capacitorDir?: string;
+  /**
    * `--prisma-adapter`: the driver adapter a Prisma app's SQLite or Postgres datasource is wired
    * to. `"deno-sql"` is `denext/prisma-adapter` (Prisma over `Deno.SQL`, no npm driver; needs
    * denext's Deno runtime 3.0.0-rc.1+), `"npm"` Prisma's own `@prisma/adapter-better-sqlite3`
@@ -658,8 +675,23 @@ export interface ExpoMigrateInfo {
   mobile: MobilePlan;
   /** The `expo-*` shim status and the native-only packages. */
   deps: ExpoDependencyReport;
-  /** `ios/` / `android/` folders from an Expo prebuild, which the Capacitor shell also claims. */
-  prebuildFolders: string[];
+  /**
+   * The app's own native projects at `ios/` / `android/` (`expo prebuild`, the bare workflow),
+   * which stay Expo's: Metro, the dev client, `expo prebuild` and EAS keep using them.
+   */
+  prebuildFolders: NativePlatform[];
+  /** Who owns which native folder after the migration. */
+  nativeLayout: {
+    /** The Capacitor shell's folders (`ios.path` / `android.path`). */
+    capacitor: NativeDirs;
+    /** What showed the app uses Expo's native tooling (`ios/`, `eas.json`, `expo-dev-client`). */
+    signals: readonly string[];
+    /**
+     * Expo native folders a kept capacitor.config.* still points the shell at (both would own
+     * them); empty when the layout is clean.
+     */
+    shared: NativePlatform[];
+  };
   /** The Tailwind stylesheet the app compiles through uniwind / NativeWind, when detected. */
   tailwindInput?: string;
   /** npm packages the web build needs that the app has not installed. */
@@ -1382,10 +1414,11 @@ async function migrateNonNextProject(
   options: MigrateOptions,
 ): Promise<MigrateResult | null> {
   const from = options.from;
-  if (from === "next") return null;
   if (from === "expo" || (!from && await isExpoApp(dir, deps))) {
     return await migrateExpoProject(dir, deps, options);
   }
+  refuseCapacitorDir(options);
+  if (from === "next") return null;
   // Before the SPA family: a Start app has a vite.config too.
   if (from === "tanstack-start" || (!from && await isTanstackStartApp(dir, deps))) {
     return await migrateTanstackStartProject(dir, deps, options);
@@ -1601,8 +1634,9 @@ export async function migrateProject(
   options: MigrateOptions = {},
 ): Promise<MigrateResult> {
   checkCapacitorFlags(options);
+  const checked = withCapacitorDir(options);
   // A cloned repository's symlinks never redirect a write out of the project.
-  return await confineWrites(dir, () => migrateConfined(dir, options));
+  return await confineWrites(dir, () => migrateConfined(dir, checked));
 }
 
 /** {@link migrateProject} inside the project's write confinement. */
@@ -1652,6 +1686,12 @@ function checkCapacitorFlags(options: MigrateOptions): void {
   validateCapacitorOptions(capacitorOptionsOf(options));
 }
 
+/** `options` with `--capacitor-dir` normalized (throws on one outside the project). */
+function withCapacitorDir(options: MigrateOptions): MigrateOptions {
+  if (options.capacitorDir === undefined) return options;
+  return { ...options, capacitorDir: normalizeCapacitorDir(options.capacitorDir) };
+}
+
 /** The `--enable-capacitor` options from the migrate options. */
 function capacitorOptionsOf(options: MigrateOptions): CapacitorOptions {
   return { appId: options.appId, platforms: options.platforms };
@@ -1672,14 +1712,25 @@ function capacitorSkipReason(r: MigrateResult): string {
     "which it does not cover yet";
 }
 
+/** Refuse `--capacitor-dir` on a migration that is not an Expo app's (before it writes). */
+function refuseCapacitorDir(options: MigrateOptions): void {
+  if (options.capacitorDir !== undefined) {
+    throw new Error(
+      "--capacitor-dir places an Expo app's Capacitor shell; this is not an Expo app",
+    );
+  }
+}
+
 /** The migration for whichever framework `dir` holds. */
 async function migrateAnyProject(dir: string, options: MigrateOptions): Promise<MigrateResult> {
   // Fresh apps are Deno projects (no package.json), so they are recognized first.
   if (options.from === "fresh" || (!options.from && await detectFresh(dir))) {
+    refuseCapacitorDir(options);
     return await migrateFreshProject(dir, options);
   }
   // So are Lustre apps (a Gleam project; any package.json only carries tooling).
   if (options.from === "lustre" || (!options.from && await detectLustre(dir))) {
+    refuseCapacitorDir(options);
     return await migrateLustreProject(dir, options);
   }
   const deps = await readAppDeps(dir);
@@ -1811,6 +1862,7 @@ async function writeCapacitorConfig(
   plan: CapacitorPlan | undefined,
   written: string[],
   extra?: Record<string, unknown>,
+  nativeDirs?: NativeDirs,
 ): Promise<CapacitorMigrateInfo | undefined> {
   if (!plan) return undefined;
   const configWritten = plan.writeConfig &&
@@ -1822,6 +1874,7 @@ async function writeCapacitorConfig(
           plan.info,
           placeholderNote(plan.info.appIdSource),
           extra,
+          nativeDirs,
         ),
       written,
     );
@@ -3788,6 +3841,7 @@ async function migrateExpoProject(
   const icon = await migrateAppIcon(dir, true);
   const facts = expoSpaFacts(entry.entry, title, config, appearance, desktopPackages, icon);
   const configWritten = await writeSpaConfig(dir, facts, written);
+  const native = await expoNativeUsage(dir, deps);
   const shell = await writeExpoShell(
     dir,
     {
@@ -3798,6 +3852,7 @@ async function migrateExpoProject(
       pkg,
       identity,
       capacitorExtra: capacitorAppearanceConfig(appearance.ios, appearance.android),
+      nativeDirs: expoShellDirs(native, options),
     },
     written,
   );
@@ -3821,12 +3876,24 @@ async function migrateExpoProject(
     expo: await expoMigrationReport(dir, deps, pkg, {
       config,
       entry,
+      native,
       shellExpo: shell.expo,
       tailwindInput,
       missingPackages,
       desktopPackages,
     }),
   };
+}
+
+/**
+ * Where an Expo app's Capacitor shell goes: `--capacitor-dir`, else `capacitor/` when the app
+ * uses Expo's native tooling (so `ios/` / `android/` stay Expo's), else Capacitor's defaults
+ * (`undefined`). A shell an earlier migration already added at `ios/` / `android/` stays put.
+ */
+function expoShellDirs(native: ExpoNativeUsage, options: MigrateOptions): NativeDirs | undefined {
+  if (options.capacitorDir !== undefined) return capacitorDirsUnder(options.capacitorDir);
+  if (native.signals.length === 0 || native.capacitorAtDefaults) return undefined;
+  return capacitorDirsUnder(EXPO_CAPACITOR_DIR);
 }
 
 /** What the app config says about the app: its title, Capacitor identity, colours and desktop. */
@@ -3970,6 +4037,7 @@ async function expoMigrationReport(
   parts: {
     config: Awaited<ReturnType<typeof readExpoAppConfig>>;
     entry: NonNullable<Awaited<ReturnType<typeof expoWebEntry>>>;
+    native: ExpoNativeUsage;
     shellExpo: Awaited<ReturnType<typeof writeExpoShell>>["expo"];
     tailwindInput: string | undefined;
     missingPackages: string[];
@@ -3989,11 +4057,25 @@ async function expoMigrationReport(
       dir,
       (pkg.dependencies ?? {}) as Record<string, string>,
     ),
-    prebuildFolders: await prebuildFolders(dir),
+    prebuildFolders: [...parts.native.folders],
+    nativeLayout: await expoNativeLayout(dir, parts.native),
     tailwindInput: parts.tailwindInput,
     missingPackages: parts.missingPackages,
     metro: await readMetroResolution(dir, deps),
     desktopPackages: parts.desktopPackages,
+  };
+}
+
+/** The native folders' owners after the migration (the config as written, or as kept). */
+async function expoNativeLayout(
+  dir: string,
+  native: ExpoNativeUsage,
+): Promise<ExpoMigrateInfo["nativeLayout"]> {
+  const capacitor = await capacitorNativeDirsFor(dir);
+  return {
+    capacitor,
+    signals: native.signals,
+    shared: sharedNativeFolders(native.folders, capacitor),
   };
 }
 
@@ -4031,6 +4113,8 @@ async function writeExpoShell(
     identity: { appId: string; appName: string; placeholderId: boolean };
     /** The app config's colours and SplashScreen settings (./expo-appearance.ts). */
     capacitorExtra: Record<string, unknown>;
+    /** The shell's native folders when Expo keeps `ios/` / `android/` ({@link expoShellDirs}). */
+    nativeDirs?: NativeDirs;
   },
   written: string[],
 ): Promise<{ expo: ExpoMigrateInfo["capacitor"]; capacitor?: CapacitorMigrateInfo }> {
@@ -4038,7 +4122,8 @@ async function writeExpoShell(
   if (!app.options.capacitor) {
     const configWritten = await writeIfWritable(
       join(dir, "capacitor.config.ts"),
-      () => capacitorConfigSource(GEN_MARKER, identity, undefined, app.capacitorExtra),
+      () =>
+        capacitorConfigSource(GEN_MARKER, identity, undefined, app.capacitorExtra, app.nativeDirs),
       written,
     );
     return { expo: { ...identity, configWritten } };
@@ -4055,7 +4140,13 @@ async function writeExpoShell(
     appConfigId: { appId: identity.appId, placeholder: identity.placeholderId },
     options: capacitorOptionsOf(app.options),
   });
-  const capacitor = (await writeCapacitorConfig(dir, plan, written, app.capacitorExtra))!;
+  const capacitor = (await writeCapacitorConfig(
+    dir,
+    plan,
+    written,
+    app.capacitorExtra,
+    app.nativeDirs,
+  ))!;
   const { appId, appName, placeholderId, configWritten } = capacitor;
   return { expo: { appId, appName, placeholderId, configWritten }, capacitor };
 }

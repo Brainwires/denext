@@ -46,6 +46,12 @@ import {
   TRANSFER_TEMPLATE_VERSION,
 } from "./transfer-native-templates.ts";
 import { loadNativeDirs, nativeJoin, nativeRel, nativeText } from "./capacitor-native-dirs.ts";
+import {
+  describeNativeLayout,
+  expoNativeFolders,
+  type NativePlatform,
+  sharedNativeFolders,
+} from "./expo-native-layout.ts";
 
 /** Which question the doctor answers. */
 export type MobileDoctorProfile = "store" | "release";
@@ -88,6 +94,11 @@ export interface MobileDoctorReport {
   /** The checks that ran, in order. */
   readonly checks: readonly string[];
   readonly findings: readonly MobileDoctorFinding[];
+  /**
+   * Who owns the native folders, for an Expo app with its own `ios/` / `android/` (`Expo native
+   * projects at ios/ and android/ · Capacitor shell at capacitor/ios/ and capacitor/android/`).
+   */
+  readonly layout?: string;
 }
 
 /** Options for {@linkcode runMobileDoctor}. */
@@ -121,6 +132,8 @@ interface MobileProject {
   readonly androidManifest: string | null;
   readonly hasIos: boolean;
   readonly hasAndroid: boolean;
+  /** An Expo app's own native projects at `ios/` / `android/` (not Capacitor's). */
+  readonly expoFolders: readonly NativePlatform[];
 }
 
 const INFO_PLIST = "ios/App/App/Info.plist";
@@ -197,6 +210,9 @@ async function readMobileProject(root: string, appDir = root): Promise<MobilePro
     androidManifest: await readText(nativeJoin(root, ANDROID_MANIFEST)),
     hasIos: await isDir(nativeJoin(root, "ios")),
     hasAndroid: await isDir(nativeJoin(root, "android")),
+    expoFolders: (await packageDependencies([root, appDir])).has("expo")
+      ? await expoNativeFolders(root)
+      : [],
   };
 }
 
@@ -210,6 +226,11 @@ interface Check {
     p: MobileProject,
     profile: MobileDoctorProfile,
   ) => Promise<MobileDoctorFinding[]> | MobileDoctorFinding[];
+  /**
+   * The findings name real paths (Expo's `ios/` beside the shell's), so they are not moved into
+   * the shell's `ios.path` / `android.path` layout as other findings are.
+   */
+  readonly literalPaths?: boolean;
 }
 
 /** The value at `path` in a config, or undefined. */
@@ -1045,8 +1066,13 @@ const SOURCE_FILE = /\.(?:tsx?|jsx?|mjs)$/;
  */
 function nativeSourceSkips(p: MobileProject): Set<string> {
   const skips = new Set<string>();
-  for (const platform of ["ios", "android"]) {
-    const rel = posixRelative(p.appDir, nativeJoin(p.root, platform));
+  const dirs = [
+    ...["ios", "android"].map((platform) => nativeJoin(p.root, platform)),
+    // An Expo app's own native projects (Pods, Gradle builds) are not its source either.
+    ...p.expoFolders.map((folder) => join(p.root, folder)),
+  ];
+  for (const dir of dirs) {
+    const rel = posixRelative(p.appDir, dir);
     if (rel !== "" && rel !== ".." && !rel.startsWith("../")) skips.add(rel);
   }
   return skips;
@@ -1157,9 +1183,14 @@ async function hasDurableStore(p: MobileProject): Promise<boolean> {
 }
 
 /** The dependency names of the project's (and the app's) `package.json`. */
-async function dependencies(p: MobileProject): Promise<Set<string>> {
+function dependencies(p: MobileProject): Promise<Set<string>> {
+  return packageDependencies([p.root, p.appDir]);
+}
+
+/** The dependency names (dev ones included) of the `package.json` in each of `dirs`. */
+async function packageDependencies(dirs: readonly string[]): Promise<Set<string>> {
   const names = new Set<string>();
-  for (const dir of new Set([p.root, p.appDir])) {
+  for (const dir of new Set(dirs)) {
     const text = await readText(join(dir, "package.json"));
     try {
       const pkg = JSON.parse(text ?? "{}") as Record<string, unknown>;
@@ -1666,8 +1697,40 @@ const androidRouteProcessor: Check = {
   },
 };
 
+/** The shell's native folders as capacitor.config.* names them (`ios.path` / `android.path`). */
+function shellDirs(root: string): { ios: string; android: string } {
+  return { ios: nativeRel(root, "ios"), android: nativeRel(root, "android") };
+}
+
+/**
+ * An Expo app keeps `ios/` / `android/` for Expo's own tooling (expo prebuild, expo run, the
+ * dev client, EAS); a Capacitor shell pointed at the same folder would overwrite it (`cap add`,
+ * `cap sync`, `denext mobile add`'s native edits) or be overwritten by it (`expo prebuild
+ * --clean`).
+ */
+const nativeLayout: Check = {
+  id: "native-layout",
+  profiles: ["store", "release"],
+  applies: (p) => Promise.resolve(p.expoFolders.length > 0),
+  literalPaths: true,
+  run: (p) => {
+    const dirs = shellDirs(p.root);
+    return sharedNativeFolders(p.expoFolders, dirs).map((folder) => ({
+      check: "native-layout",
+      level: "error",
+      message: `${folder}/ is Expo's native project (expo prebuild / the bare workflow), and ` +
+        `the Capacitor config's ${folder}.path (${dirs[folder]}) points the shell at it too: ` +
+        "`cap sync` and `denext mobile add` would edit Expo's project, and `expo prebuild " +
+        "--clean` would delete the shell",
+      fix: `set ${folder}: { path: "capacitor/${folder}" } in capacitor.config.ts (and the ` +
+        "other platform's likewise), then `npx cap add` the shell there",
+    }));
+  },
+};
+
 /** Every check, in report order. */
 const CHECKS: readonly Check[] = [
+  nativeLayout,
   serverUrl,
   placeholderAppId,
   webviewDebugging,
@@ -1728,14 +1791,24 @@ export async function runMobileDoctor(opts: MobileDoctorOptions): Promise<Mobile
   for (const check of checks) {
     for (const finding of await check.run(project, opts.profile)) {
       // A path in Capacitor's default layout, named in the project's own (ios.path / android.path).
-      findings.push({
-        ...finding,
-        message: nativeText(opts.root, finding.message),
-        fix: nativeText(opts.root, finding.fix),
-      });
+      findings.push(
+        check.literalPaths ? finding : {
+          ...finding,
+          message: nativeText(opts.root, finding.message),
+          fix: nativeText(opts.root, finding.fix),
+        },
+      );
     }
   }
-  return { root: opts.root, profile: opts.profile, checks: checks.map((c) => c.id), findings };
+  return {
+    root: opts.root,
+    profile: opts.profile,
+    checks: checks.map((c) => c.id),
+    findings,
+    ...(project.expoFolders.length
+      ? { layout: describeNativeLayout(project.expoFolders, shellDirs(opts.root)) }
+      : {}),
+  };
 }
 
 /**
@@ -1745,5 +1818,6 @@ export async function runMobileDoctor(opts: MobileDoctorOptions): Promise<Mobile
  * @returns The text, without a trailing newline.
  */
 export function formatMobileDoctor(report: MobileDoctorReport): string {
-  return formatDoctorFindings(report.checks, report.findings).join("\n");
+  const lines = formatDoctorFindings(report.checks, report.findings);
+  return (report.layout ? [`  native folders: ${report.layout}`, "", ...lines] : lines).join("\n");
 }
