@@ -8,6 +8,20 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **`windowCapabilities().alwaysOnTopLevelChange`.** `true` where the level of an open window can
+  be raised and lowered (`setAlwaysOnTop(true, "status")`, then `setAlwaysOnTop(true,
+  "floating")`): macOS today, on a runtime with window levels. On Windows and Linux every on-top
+  level is the same.
+
+### Fixed
+
+- **`setAlwaysOnTop(true)` brings a raised window back down.** On macOS a window put at
+  `"status"` or above with `setAlwaysOnTop(true, level)` from `denext/desktop/window` stayed there
+  when it was set to `"floating"` again (`setAlwaysOnTop(true)` or `setAlwaysOnTop(true,
+  "floating")`). It now returns to the floating level.
+
 ## [4.24.1] - 2026-12-04
 
 ### Changed

@@ -628,10 +628,10 @@ const FUTURE_METHODS = new Set<keyof ConfigurableWindow>([
 ]);
 
 /**
- * laufey's `LAUFEY_WINDOW_LEVEL_*` codes for the levels above `"floating"` (the runtime's
- * `window_level_code`).
+ * laufey's `LAUFEY_WINDOW_LEVEL_*` codes for the on-top levels (the runtime's `window_level_code`).
  */
 const LEVEL_CODES: Readonly<Record<string, number>> = {
+  floating: 1,
   status: 2,
   "pop-up-menu": 3,
   "screen-saver": 4,
@@ -641,21 +641,37 @@ const LEVEL_CODES: Readonly<Record<string, number>> = {
 const PRIVATE_WINDOW_LEVEL = Symbol.for("Deno_privateDesktopWindowLevel");
 
 /**
- * Raise a window that `setAlwaysOnTop(true, level)` has put on top to `level` through the
+ * Whether the runtime's `BrowserWindow` has the private level op, which can raise an open window
+ * above `"floating"` and lower it back (`windowCapabilities().alwaysOnTopLevelChange`).
+ *
+ * @param win The `Deno.BrowserWindow`, if any.
+ * @returns `true` when the op is there.
+ */
+export function hasWindowLevelOp(win: unknown): boolean {
+  return typeof win === "object" && win !== null &&
+    typeof (win as Record<symbol, unknown>)[PRIVATE_WINDOW_LEVEL] === "function";
+}
+
+/**
+ * Set the level of a window that `setAlwaysOnTop(true, level)` has put on top through the
  * runtime's own level op. The runtime defines `setAlwaysOnTop(flag, level)` in JS over its native
  * op, but on macOS (3.0.0-denext.6) the window's prototype still holds the native one, which drops
- * the level: every level ended at `"floating"`. Setting the level again is harmless where the
- * wrapper did take effect. A runtime without the op, or a level at or below `"floating"`, is left
- * alone.
+ * the level: every level ended at `"floating"`. And neither one lowers a window already on top:
+ * the native op only sets the level when the window was not on top, and the wrapper calls the level
+ * op only above `"floating"`, so a window raised to `"status"` stayed there. Setting the level
+ * again is harmless where the wrapper did take effect. A runtime without the op, or an unknown
+ * level, is left alone.
  *
  * @param win The `Deno.BrowserWindow` (already on top).
- * @param level The Electron level name.
+ * @param level The Electron level name (`"floating"` and above).
  */
 export function applyWindowLevel(win: unknown, level: string): void {
   const code = LEVEL_CODES[level];
-  if (code === undefined || typeof win !== "object" || win === null) return;
-  const op = (win as Record<symbol, unknown>)[PRIVATE_WINDOW_LEVEL];
-  if (typeof op === "function") op.call(win, code);
+  if (code === undefined || !hasWindowLevelOp(win)) return;
+  ((win as Record<symbol, unknown>)[PRIVATE_WINDOW_LEVEL] as (code: number) => unknown).call(
+    win,
+    code,
+  );
 }
 
 /** Call `window[name](...args)` when the runtime has it; `false` (and a warning) when it hasn't. */

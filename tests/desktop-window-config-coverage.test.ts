@@ -13,6 +13,7 @@ import {
   applyWindowButtonPosition,
   applyWindowLevel,
   applyWindowOverlaySettings,
+  hasWindowLevelOp,
   resolveDesktopWindowSettings,
 } from "../src/desktop/window-config.ts";
 
@@ -81,18 +82,23 @@ Deno.test("window-config: a throwing runtime method is a warning, its message or
   ]);
 });
 
-Deno.test("window-config: applyWindowLevel calls the private op only for a known level", () => {
+Deno.test("window-config: applyWindowLevel calls the private op only for a known on-top level", () => {
   const codes: number[] = [];
   const win = {
     [Symbol.for("Deno_privateDesktopWindowLevel")](code: number) {
       codes.push(code);
     },
   };
-  applyWindowLevel(win, "floating"); // at or below floating: left alone
-  applyWindowLevel(win, "no-such-level");
   applyWindowLevel(win, "screen-saver");
+  applyWindowLevel(win, "floating"); // lowers a raised window
+  applyWindowLevel(win, "normal"); // not an on-top level: left alone
+  applyWindowLevel(win, "no-such-level");
   applyWindowLevel({}, "status"); // a runtime without the op
-  assertEquals(codes, [4]);
+  applyWindowLevel(null, "status");
+  assertEquals(codes, [4, 1]);
+  assertEquals(hasWindowLevelOp(win), true);
+  assertEquals(hasWindowLevelOp({}), false);
+  assertEquals(hasWindowLevelOp(undefined), false);
 });
 
 Deno.test("window-config: a level the runtime can't put on top skips the level op", () => {

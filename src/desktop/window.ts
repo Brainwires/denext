@@ -218,6 +218,12 @@ export interface WindowCapabilities {
   /** {@linkcode setAlwaysOnTop} honours a level above `"floating"`. */
   readonly alwaysOnTopLevels: boolean;
   /**
+   * The level of an open window can be raised and lowered: {@linkcode setAlwaysOnTop} at
+   * `"status"`, then at `"floating"`, brings the window back down (macOS today; on Windows and
+   * Linux every on-top level is the same).
+   */
+  readonly alwaysOnTopLevelChange: boolean;
+  /**
    * A `transparent` window shows the desktop where the page is transparent (macOS and Linux with
    * the system WebView; not WebView2 or CEF).
    */

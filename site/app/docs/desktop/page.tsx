@@ -3144,9 +3144,13 @@ DENEXT_DESKTOP_HEADLESS=1 LAUFEY_HEADLESS=1 LAUFEY_ACTIVATION_POLICY=accessory \
         <code>visibleOnAllWorkspaces</code>, <code>skipTaskbar</code>,{" "}
         <code>alwaysOnTopLevels</code>, <code>focusEvents</code>, <code>visibleOnFullScreen</code>,
         {" "}
-        <code>layerShell</code>,{" "}
-        <code>activationPolicy</code>). Click-through, hit regions, every-workspace visibility (with
+        <code>layerShell</code>, <code>activationPolicy</code>); <code>alwaysOnTopLevelChange</code>
         {" "}
+        says an open window&apos;s level can be raised and lowered again (<code>
+          setAlwaysOnTop(true, "status")
+        </code>, then <code>setAlwaysOnTop(true)</code> back at{" "}
+        <code>"floating"</code>), macOS today. Click-through, hit regions, every-workspace
+        visibility (with{" "}
         <code>visibleOnFullScreen</code>, over other apps&apos; full-screen windows on macOS at a
         {" "}
         <code>"status"</code> level or above), the taskbar setter and levels above{" "}

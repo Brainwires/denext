@@ -63,7 +63,7 @@ import { platformFacts } from "./platform.ts";
 import { confineRelative, refuseReservedDataPath } from "../path-scope.ts";
 import { PickedPaths } from "../picked-paths.ts";
 import type { DesktopEventAppendOptions } from "../bridge-events.ts";
-import { applyWindowLevel, DEFAULT_VIBRANCY } from "../window-config.ts";
+import { applyWindowLevel, DEFAULT_VIBRANCY, hasWindowLevelOp } from "../window-config.ts";
 import type { CreateWebViewOptions, WebViewHandle } from "../webview.ts";
 import type { DesktopWebViewSettings } from "../webview-config.ts";
 import { createWebViewHost, type WebViewHost } from "./webview.ts";
@@ -461,6 +461,8 @@ function overlayCapabilities(
     skipTaskbar: has("setSkipTaskbar"),
     opacity: has("setOpacity"),
     alwaysOnTopLevels: false,
+    // The runtime's private level op raises and lowers an open window's level (macOS today).
+    alwaysOnTopLevelChange: hasWindowLevelOp(win),
     transparent: win !== undefined && Deno.build.os !== "windows" && !cef,
     nonActivating: win !== undefined,
     focusEvents: win !== undefined,
@@ -1094,8 +1096,13 @@ const MAX_HIT_RECTS = 64;
 function setAlwaysOnTop(s: WindowState, args: unknown): null {
   const a = argsOf(args);
   const on = bool(a.alwaysOnTop, "alwaysOnTop");
-  if (a.level === undefined || a.level === "floating" || !on) {
-    return act(s, "setAlwaysOnTop", "stay on top", on);
+  if (!on) return act(s, "setAlwaysOnTop", "stay on top", on);
+  if (a.level === undefined || a.level === "floating") {
+    act(s, "setAlwaysOnTop", "stay on top", on);
+    // A window already on top keeps its level through the native op: set `"floating"` again so a
+    // window raised to `"status"` or above comes back down.
+    applyWindowLevel(need(s), "floating");
+    return null;
   }
   if (!LEVELS.has(a.level as string)) {
     throw invalid('level must be "floating", "status", "pop-up-menu" or "screen-saver"');
