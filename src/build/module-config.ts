@@ -13,7 +13,14 @@ import { layeredFrameworkImports } from "./local-checkout-imports.ts";
 import { ensureDir } from "@std/fs";
 import { parse as parseJsonc } from "@std/jsonc";
 import { denoExecutable, minDepAgeConfig, readFrameworkJson } from "./bundle.ts";
-import { supplyChainConfig, type WorkspaceImports, workspaceImports } from "./workspace-imports.ts";
+import {
+  CONFIG_NAMES,
+  supplyChainConfig,
+  type WorkspaceImports,
+  workspaceImports,
+  workspaceOf,
+} from "./workspace-imports.ts";
+import { lockfilePath } from "./app-framework-root.ts";
 
 /** A minimal view of a deno config's fields relevant to module resolution. */
 export interface DenoConfigView {
@@ -395,6 +402,76 @@ async function linkFrameworkNodeModules(outDir: string, nm: string): Promise<boo
   }
 }
 
+/** A parsed `deno.lock`, or null when it is absent or unreadable (with a warning). */
+async function readLockfile(path: string): Promise<Record<string, unknown> | null> {
+  let text: string;
+  try {
+    text = await Deno.readTextFile(path);
+  } catch {
+    return null; // none written yet
+  }
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch { /* reported below */ }
+  console.warn(`denext: could not parse ${path}; its pinned versions are not applied.`);
+  return null;
+}
+
+/**
+ * The config whose lockfile the app resolves with: its workspace root's when the app is a member
+ * (Deno keeps one lockfile per workspace, at the root), else its own.
+ */
+async function lockOwnerConfig(appConfigPath: string): Promise<string> {
+  const appDir = dirname(resolve(appConfigPath));
+  const ws = await workspaceOf(appDir);
+  if (!ws || ws.root === appDir) return appConfigPath;
+  for (const name of CONFIG_NAMES) {
+    const path = join(ws.root, name);
+    if (await Deno.stat(path).then((s) => s.isFile, () => false)) return path;
+  }
+  return appConfigPath;
+}
+
+/**
+ * Seed `<outDir>/deno.lock` — the lockfile Deno uses for the merged config beside it — with a copy
+ * of the app's lockfile, and return the merged config's `lock` value. Without it the re-exec'd
+ * child resolved every `npm:` / `jsr:` range afresh into an empty lockfile there: newer versions
+ * than the app's `deno.lock` pins (unvetted, never checked against its integrity hashes),
+ * downloaded on a cold cache while the project's verbs were being discovered under their budget.
+ *
+ * As for `build --compile` (./compile-lock.ts), the copy drops the `workspace` section: it
+ * describes the app's config, and Deno would drop the locked entries of every dependency the
+ * merged config does not list. The app's `frozen` flag is not carried (the merged config adds the
+ * framework's own dependencies, which the app's lock need not hold), and the app's file is never
+ * written. Lockfiles are not merged: a bare dependency name in one means the only version of that
+ * package it locks, which a union with the framework's would make ambiguous. A previous run's copy
+ * is replaced, so an updated app lock takes effect; an app with no lockfile yet gets an empty one,
+ * and one that turns locking off (`"lock": false`) keeps it off.
+ *
+ * @param appConfigPath The app's own `deno.json`.
+ * @param outDir The directory of the merged config.
+ * @returns `"./deno.lock"`, or `false` when the app uses no lockfile.
+ */
+async function seedModuleLock(
+  appConfigPath: string,
+  outDir: string,
+): Promise<string | false> {
+  const ownerPath = await lockOwnerConfig(appConfigPath);
+  const appLock = lockfilePath(ownerPath, (await readConfig(ownerPath)).lock);
+  if (appLock === undefined) return false;
+  const path = join(outDir, "deno.lock");
+  // Remove-then-create, as for the config itself: never write through a planted symlink.
+  await Deno.remove(path).catch(() => {});
+  const seed = await readLockfile(appLock);
+  if (seed === null) return "./deno.lock";
+  delete seed.workspace;
+  await Deno.writeTextFile(path, `${JSON.stringify(seed, null, 2)}\n`);
+  return "./deno.lock";
+}
+
 /**
  * Write the merged framework+app config into `outDir` and return its path. A manual
  * `node_modules` app additionally needs the framework's own build deps beside this
@@ -429,6 +506,7 @@ export async function writeMergedModuleConfig(
   // the project's npm supply-chain policy (paranoid, advisoryCheck, the jail) holds in the child
   Object.assign(merged, await supplyChainConfig(appConfigPath));
   await ensureDir(outDir);
+  merged.lock = await seedModuleLock(appConfigPath, outDir);
   carryLinks(merged, appCfg, dirname(appConfigPath), outDir);
   const configPath = join(outDir, "module-config.json");
   // Remove any pre-existing entry before writing: Deno.writeTextFile follows a

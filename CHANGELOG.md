@@ -42,6 +42,15 @@ and this project adheres to
 
 ### Fixed
 
+- **A source checkout's CLI resolves a project's dependencies at the versions its `deno.lock`
+  pins.** When the project's `deno.json` needs the merged framework and app config (`npm:`
+  imports, a manual `node_modules`, app-only import-map keys), the re-run CLI resolved against an
+  empty lockfile beside that config, so its `npm:` and `jsr:` ranges took the newest matching
+  versions, unchecked against the lockfile's integrity hashes, and on a cold cache downloaded them
+  while the project's verbs were being discovered, which could exceed the discovery budget
+  (`unknown command`). It now resolves with a copy of the project's lockfile (the workspace root's
+  for a workspace member); the project's own file is never written, and `"lock": false` keeps
+  locking off.
 - **A Windows secure-store write survives a slow credential service.** Without the runtime's own
   Windows store, a write goes through the PasswordVault, which refuses writes on a fresh profile until
   the credential service has started. The write was tried once more after a second; it is now retried
