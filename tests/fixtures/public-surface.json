@@ -2069,6 +2069,7 @@
     "DesktopUiFiles:interface",
     "DesktopUpdaterConfig:interface",
     "DesktopVcRuntimeDeps:interface",
+    "DesktopVibrancyState:typeAlias",
     "DesktopWebViewSettings:interface",
     "DesktopWillNavigateEvent:interface",
     "DesktopWillNavigateHandler:typeAlias",
