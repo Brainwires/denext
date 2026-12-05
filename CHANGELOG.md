@@ -28,6 +28,11 @@ and this project adheres to
   `ios/` / `android/` it prints the layout, and its `native-layout` check is an error when the
   Capacitor config points the shell at one of Expo's folders.
 
+- **`windowCapabilities().alwaysOnTopLevelChange`.** `true` where the level of an open window can
+  be raised and lowered (`setAlwaysOnTop(true, "status")`, then `setAlwaysOnTop(true,
+  "floating")`): macOS today, on a runtime with window levels. On Windows and Linux every on-top
+  level is the same.
+
 ### Changed
 
 - **`denext migrate --from expo` keeps Expo's native folders.** An Expo app with its own `ios/`
@@ -64,6 +69,11 @@ and this project adheres to
 - **`denext upgrade`'s native template report reads the shell where `ios.path` /
   `android.path` put it.** It scanned only `ios/` and `android/`, so a shell elsewhere was never
   reported, and an Expo app's own `ios/` could be.
+
+- **`setAlwaysOnTop(true)` brings a raised window back down.** On macOS a window put at
+  `"status"` or above with `setAlwaysOnTop(true, level)` from `denext/desktop/window` stayed there
+  when it was set to `"floating"` again (`setAlwaysOnTop(true)` or `setAlwaysOnTop(true,
+  "floating")`). It now returns to the floating level.
 
 ## [4.24.1] - 2026-12-04
 

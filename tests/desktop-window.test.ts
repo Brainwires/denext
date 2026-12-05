@@ -996,8 +996,42 @@ Deno.test("window: setAlwaysOnTop with a level reaches the runtime's level op pa
   await call("setAlwaysOnTop", { alwaysOnTop: true, level: "screen-saver" });
   await call("setAlwaysOnTop", { alwaysOnTop: true, level: "floating" });
   await call("setAlwaysOnTop", { alwaysOnTop: false, level: "status" });
-  assertEquals(levels, [2, 3, 4]);
+  // "floating" is set again (1): the native op leaves a window already on top at its level.
+  assertEquals(levels, [2, 3, 4, 1]);
   assertEquals(win.calls.filter(([m]) => m === "setAlwaysOnTop").length, 5);
+});
+
+Deno.test("window: a window raised to status comes back down to floating; off sets no level", async () => {
+  const { win, call } = setup();
+  const levels: number[] = [];
+  Object.defineProperty(win, Symbol.for("Deno_privateDesktopWindowLevel"), {
+    value: (code: number) => void levels.push(code),
+  });
+  await call("setAlwaysOnTop", { alwaysOnTop: true, level: "status" });
+  await call("setAlwaysOnTop", { alwaysOnTop: true, level: "floating" });
+  await call("setAlwaysOnTop", { alwaysOnTop: true, level: "status" });
+  await call("setAlwaysOnTop", { alwaysOnTop: true });
+  await call("setAlwaysOnTop", { alwaysOnTop: false });
+  assertEquals(levels, [2, 1, 2, 1]);
+  assertEquals(win.calls.filter(([m]) => m === "setAlwaysOnTop").map(([, a]) => a[0]), [
+    true,
+    true,
+    true,
+    true,
+    false,
+  ]);
+});
+
+Deno.test("window: alwaysOnTopLevelChange reflects the runtime's level op", async () => {
+  const without = setup();
+  const before = await without.call("capabilities") as Record<string, boolean>;
+  assertEquals(before.alwaysOnTopLevelChange, false);
+  const withOp = setup();
+  Object.defineProperty(withOp.win, Symbol.for("Deno_privateDesktopWindowLevel"), {
+    value: () => {},
+  });
+  const after = await withOp.call("capabilities") as Record<string, boolean>;
+  assertEquals(after.alwaysOnTopLevelChange, true);
 });
 
 Deno.test("window: a window without bounds APIs reports null bounds; a throwing report is ignored", async () => {
