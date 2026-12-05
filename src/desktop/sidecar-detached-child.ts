@@ -272,7 +272,7 @@ export async function runDetachedSidecarChild(options: RunDetachedChildOptions):
   let attached = false;
   let everAttached = false;
   let ending = false;
-  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let idleTimer: ReturnType<typeof setTimeout> | number | undefined;
   let pollTimer: ReturnType<typeof setInterval> | undefined;
   const logTimer = startLogRotation(init, options.rotateLog);
   /** Armed once the endpoint serves: no app attaching within the budget ends the process. */
