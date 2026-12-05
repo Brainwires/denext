@@ -13,7 +13,12 @@ import {
   parseInspectRendererAddr,
 } from "../src/build/desktop-inspect-renderer.ts";
 
+// A fixed pick is only ever paired with an injected `portTaken`: 45555 is an odd port inside
+// Linux's ephemeral range, which is where the kernel puts every `listen({ port: 0 })`, so under the
+// parallel pass another test's server can hold it, and the real check would then refuse the same
+// port five times ("no free loopback port in 5 picks").
 const fixed = () => 45555;
+const notTaken = () => false;
 
 Deno.test("parseInspectRendererAddr: the bare flag and every address shape", () => {
   assertEquals(parseInspectRendererAddr(true), { host: "127.0.0.1", port: 0 });
@@ -91,6 +96,7 @@ Deno.test("inspectRendererLaunch: a bare flag picks a free port and prints the e
     backend: "cef",
     os: "linux",
     pickPort: fixed,
+    portTaken: notTaken,
   });
   assertEquals(addr, { host: "127.0.0.1", port: 45555 });
   assertEquals(plan.env, { LAUFEY_REMOTE_DEBUGGING_PORT: "45555" });
@@ -160,6 +166,33 @@ Deno.test("inspectRendererLaunch: a picked port another process holds is picked 
     Error,
     "no free loopback port in 5 picks",
   );
+});
+
+Deno.test("inspectRendererLaunch: a fixed pick with an injected portTaken never asks the OS", () => {
+  // Regression: the bare-flag test once checked its fixed port against the real loopback, and
+  // failed whenever a parallel test's server held it. Hold the picked port for real here: the
+  // injected check is the only one asked, so the result does not depend on the machine.
+  const held = Deno.listen({ hostname: "127.0.0.1", port: 0 });
+  try {
+    const port = (held.addr as Deno.NetAddr).port;
+    assertEquals(loopbackPortTaken(port), true);
+    const asked: number[] = [];
+    const { addr } = inspectRendererLaunch({
+      value: true,
+      allowRemote: false,
+      backend: "cef",
+      os: "linux",
+      pickPort: () => port,
+      portTaken: (p) => {
+        asked.push(p);
+        return false;
+      },
+    });
+    assertEquals(addr.port, port);
+    assertEquals(asked, [port]);
+  } finally {
+    held.close();
+  }
 });
 
 Deno.test("freeLoopbackPort returns a port that can be bound", () => {
