@@ -16,13 +16,15 @@
 
 /** A held lock: {@linkcode OsLock.release} (or exit) frees it. */
 export interface OsLock extends Disposable {
-  /** Release the lock (idempotent): close its file, which frees the OS lock with it. */
+  /**
+   * Release the lock (idempotent): drop it explicitly (`flock(LOCK_UN)` / `UnlockFileEx`), then
+   * close its file, so it is free when this returns.
+   */
   release(): void;
   /**
-   * Release the lock and resolve once the OS has freed it (idempotent): the lock is dropped
-   * explicitly (`flock(LOCK_UN)` / `UnlockFileEx`) before the file closes, so it is free when the
-   * promise resolves even if another reference to the descriptor outlives the close for a moment.
-   * A caller that hands the lock on (a server restarting on the same path) awaits this.
+   * Release the lock and resolve once the OS has freed it (idempotent): as
+   * {@linkcode OsLock.release}, through the runtime's async unlock. A caller that hands the lock
+   * on (a server restarting on the same path) awaits this.
    */
   releaseAsync(): Promise<void>;
 }
@@ -33,14 +35,24 @@ function openLockFile(path: string): Promise<Deno.FsFile> {
   return Deno.open(path, { write: true, create: true, mode: 0o600 });
 }
 
-/** The lock over an open, locked `file`. */
+/**
+ * The lock over an open, locked `file`. Both releases unlock before they close: closing a
+ * descriptor frees a `flock` only once no other descriptor refers to the same open file, and a
+ * child process started at that moment holds one (`fork` copies every descriptor, close-on-exec
+ * ones included, until the child's `exec`; any `Deno.Command` in the process, another test file's
+ * included under `deno test --parallel`), as does a runtime async op still in flight on the file.
+ * The lock would then outlive the close, and a server restarting on the path read it as held.
+ */
 function heldLock(file: Deno.FsFile): OsLock {
   let released = false;
   const release = () => {
     if (released) return;
     released = true;
     try {
-      file.close(); // closing the descriptor releases the OS lock
+      file.unlockSync();
+    } catch { /* already closed, or busy: the close below frees it with the last descriptor */ }
+    try {
+      file.close();
     } catch { /* already closed */ }
   };
   const releaseAsync = async () => {

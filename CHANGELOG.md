@@ -8,6 +8,15 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- **A desktop OS lock released with `release()` is free when it returns.** It was freed by closing
+  its file only, and a close frees a `flock` only once no other descriptor of the open file is
+  left: a child process forked at that moment (any `Deno.Command` in the process) holds one until
+  its `exec`, so the lock could outlive the release and a local IPC server or detached sidecar
+  starting right after read it as held (`AddrInUse`). `release()` now unlocks before it closes, as
+  `releaseAsync()` does.
+
 ## [4.25.0] - 2026-12-05
 
 ### Added
