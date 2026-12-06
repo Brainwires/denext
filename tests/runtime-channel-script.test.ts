@@ -343,7 +343,8 @@ Deno.test("publish --bundled: only for the checked-out pin or its rollback, with
     await assertRejects(
       () =>
         main(
-          ["publish", "denext-runtime-v3.0.0-denext.40", "--bundled", "--min-denext", "4.18.0"],
+          // a release no pin will ever name (a real next version turns into the pin one day)
+          ["publish", "denext-runtime-v3.0.0-denext.9999", "--bundled", "--min-denext", "4.18.0"],
           w.deps,
         ),
       Error,
