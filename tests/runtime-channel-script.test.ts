@@ -687,8 +687,20 @@ Deno.test("pin: a published document becomes the bundled pin, the old pin kept a
       ["publish", `denext-runtime-v${next}`, "--first", "--out", join(w.dir, "out")],
       w.deps,
     );
-    await main(["pin", next], w.deps);
+    // ci.yml's backend-integration download follows the pin (tests/deno-toolchain.test.ts checks it).
+    const ciWorkflow = join(w.dir, "ci.yml");
+    await Deno.writeTextFile(
+      ciWorkflow,
+      "    env:\n      DENEXT_DENO_RELEASE: old\n      DENEXT_DENO_ZIP: old.zip\n      DENEXT_DENO_SHA256: 00\n\n    steps:\n",
+    );
+    await main(["pin", next], { ...w.deps, pinFiles: { ...w.deps.pinFiles!, ciWorkflow } });
     const toolchain = JSON.parse(await Deno.readTextFile(w.deps.pinFiles!.toolchain));
+    const linux = toolchain.targets["linux-x86_64"];
+    assertEquals(
+      await Deno.readTextFile(ciWorkflow),
+      `    env:\n      DENEXT_DENO_RELEASE: ${toolchain.tag}\n      DENEXT_DENO_ZIP: ${linux.file}\n` +
+        `      DENEXT_DENO_SHA256: ${linux.sha256}\n\n    steps:\n`,
+    );
     const desktop = JSON.parse(await Deno.readTextFile(w.deps.pinFiles!.desktop));
     assertEquals([toolchain.version, desktop.version], [next, next]);
     assertEquals([toolchain.rollback.version, desktop.rollback.version], [VERSION, VERSION]);
