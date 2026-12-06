@@ -1,7 +1,7 @@
 // scripts/gen-package-manifests.ts: the Homebrew formula, Scoop manifest and winget set the
 // release job generates from SHA256SUMS. Their URLs and digests must be exactly the release's.
 
-import { assertEquals, assertStringIncludes, assertThrows } from "@std/assert";
+import { assert, assertEquals, assertStringIncludes, assertThrows } from "@std/assert";
 import { parse as parseYaml } from "@std/yaml";
 import {
   archiveName,
@@ -37,6 +37,15 @@ Deno.test("manifests: the Homebrew formula pins every unix archive by digest", (
   }
   assertStringIncludes(rb, 'bin.install "denext"');
   assertStringIncludes(rb, '"denext #{version} (binary)"');
+});
+
+Deno.test("manifests: the description passes Homebrew's audit; nothing asks for a separate Deno", () => {
+  const rb = homebrewFormula(RELEASE);
+  const desc = rb.match(/^ {2}desc "(.*)"$/m)?.[1] ?? "";
+  assert(desc.length > 0 && desc.length <= 80, `desc is ${desc.length} characters`);
+  assert(!/^(?:the|an?|denext)\b/i.test(desc), "desc starts with an article or the name");
+  assert(!rb.includes("brew install deno"), "the CLI brings its own Deno");
+  assertEquals(JSON.parse(scoopManifest(RELEASE)).suggest, undefined);
 });
 
 Deno.test("manifests: Scoop and winget name the Windows zips (x64 + arm64) and digests", () => {
