@@ -52,8 +52,10 @@ patches both binaries for the Nix store, and hands the toolchain to `denext` thr
 `deno --version` is the pinned build. You need no separate `deno` install.
 
 Upgrading the package upgrades the toolchain with it: `DENEXT_RUNTIME`, a project's runtime pin
-and `denext runtime use` do not apply to a Nix-installed denext. Set `DENEXT_DENO=<path>` to run
-another Deno explicitly.
+and `denext runtime use` do not apply to a Nix-installed denext (a notice says so when one names
+another version), and when denext's revoked-runtimes list revokes the packaged toolchain it warns
+and names the fix, `nix profile upgrade denext`. Set `DENEXT_DENO=<path>` to run another Deno
+explicitly.
 
 Known gaps (also in denext's
 [KNOWN-LIMITATIONS.md](https://github.com/Brainwires/denext/blob/main/KNOWN-LIMITATIONS.md)):

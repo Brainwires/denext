@@ -2,6 +2,9 @@
 // manager (Nix) installed. It runs with no download and no hash, but only when its `deno --version`
 // is denext's Deno of exactly the pinned version; anything else refuses with the fix. The explicit
 // `DENEXT_DENO` choices win over it, and `status` / the esbuild and TypeScript lookups follow it.
+// A revoked packaged version still runs, with a warning naming the package's upgrade (the list is
+// signed with a TEST key through the test-only DENEXT_REVOCATION_KEYS_FILE seam), and a runtime
+// selection naming another version is ignored with one notice.
 
 import { assert, assertEquals, assertRejects, assertStringIncludes } from "@std/assert";
 import { join } from "@std/path";
@@ -20,6 +23,20 @@ import {
   PACKAGED_TOOLCHAIN_ENV,
   packagedToolchainDir,
 } from "../src/build/packaged-toolchain.ts";
+import { cliUpgradeCommand } from "../src/build/cli-upgrade-hint.ts";
+import {
+  freshRevocationList,
+  honourRevocationKeysFileForTests,
+  REVOCATION_KEYS_FILE_ENV,
+  REVOCATION_NOTICED_ENV,
+  revocationKeySetId,
+  type RuntimeRevocation,
+  signRevocationList,
+} from "../src/build/runtime-revocations.ts";
+import { toBase64 } from "../src/build/ota-signing.ts";
+
+// The keys file is honoured only under this test-only switch (never by the variable alone).
+honourRevocationKeysFileForTests();
 
 const TARGET = "linux-x86_64";
 const VERSION = "9.9.9-denext.1";
@@ -211,5 +228,152 @@ Deno.test("packaged toolchain: checkPackagedToolchain returns the binary it chec
     assertEquals(deno, join(dir, "deno"));
   } finally {
     await Deno.remove(dir, { recursive: true });
+  }
+});
+
+/** A cache root holding a revoked-runtimes list signed by a fresh test key, and its keys file. */
+async function signedList(revoked: RuntimeRevocation[]): Promise<{ root: string; keys: string }> {
+  const root = await Deno.makeTempDir({ prefix: "denext-packaged-revoke-" });
+  const pair = await crypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" },
+    true,
+    ["sign", "verify"],
+  );
+  const pub = toBase64(new Uint8Array(await crypto.subtle.exportKey("spki", pair.publicKey)));
+  const keys = join(root, "test-keys.json");
+  await Deno.writeTextFile(keys, JSON.stringify([pub]));
+  const list = freshRevocationList(revoked, new Date());
+  await Deno.writeTextFile(
+    join(root, "revocations.json"),
+    JSON.stringify(await signRevocationList(list, pair.privateKey)),
+  );
+  await Deno.writeTextFile(
+    join(root, "revocations.state.json"),
+    JSON.stringify({
+      schema: 1,
+      keys: await revocationKeySetId([pub]),
+      sequence: list.sequence,
+      fetchedAt: Date.now(),
+    }),
+  );
+  return { root, keys };
+}
+
+const noFetch: typeof fetch = () => Promise.reject(new Error("must not fetch"));
+
+Deno.test("packaged toolchain: a revoked packaged version runs, with a warning naming the upgrade", async () => {
+  const dir = await packagedDir();
+  const project = await Deno.makeTempDir();
+  const revoked = await signedList([{
+    component: "cli",
+    version: VERSION,
+    targets: ["x86_64-unknown-linux-gnu"],
+    reason: "crashes on start",
+    fixedIn: "denext 9.9.10",
+  }]);
+  const clean = await signedList([]);
+  try {
+    const resolveWith = (list: { root: string; keys: string }, vars = {}) => {
+      const { opts } = options(dir, list.root, denextOutput(VERSION), {
+        [REVOCATION_KEYS_FILE_ENV]: list.keys,
+        ...vars,
+      });
+      return resolveDenoToolchain({
+        ...opts,
+        projectDir: project,
+        revocations: { mode: "cache-only", fetch: noFetch },
+      });
+    };
+    const hit = await resolveWith(revoked);
+    assert(hit.kind === "toolchain" && hit.warning);
+    assertEquals([hit.deno, hit.version], [join(dir, "deno"), VERSION]);
+    assertEquals(hit.revocation?.revoked, true);
+    assertStringIncludes(hit.warning, `packaged Deno toolchain ${VERSION} is revoked`);
+    assertStringIncludes(hit.warning, "crashes on start");
+    assertStringIncludes(hit.warning, `(\`${cliUpgradeCommand()}\`)`);
+    assertStringIncludes(hit.warning, "fixed in denext 9.9.10");
+    // A parent process said it already: the child stays quiet, the status still says revoked.
+    const told = await resolveWith(revoked, { [REVOCATION_NOTICED_ENV]: "1" });
+    assert(told.kind === "toolchain");
+    assertEquals([told.warning, told.revocation?.revoked], [undefined, true]);
+    const fine = await resolveWith(clean);
+    assert(fine.kind === "toolchain");
+    assertEquals([fine.warning, fine.revocation?.revoked], [undefined, false]);
+  } finally {
+    for (const d of [dir, project, revoked.root, clean.root]) {
+      await Deno.remove(d, { recursive: true });
+    }
+  }
+});
+
+const PACKAGED = "3.0.0-denext.40";
+const PIN40: DenoToolchainPin = { ...PIN, version: PACKAGED };
+const lock = (version: string) => ({ version, integrity: `sha256-${"a".repeat(64)}` });
+
+Deno.test("packaged toolchain: a runtime selection naming another version is ignored, with a notice", async () => {
+  const dir = await packagedDir();
+  const cache = await Deno.makeTempDir();
+  const project = await Deno.makeTempDir();
+  const plain = await Deno.makeTempDir();
+  try {
+    await Deno.writeTextFile(
+      join(project, "deno.json"),
+      JSON.stringify({ denext: { runtime: lock("3.0.0-denext.38") } }),
+    );
+    await Deno.writeTextFile(join(plain, "deno.json"), "{}");
+    const warningOf = async (projectDir: string, vars: Record<string, string> = {}) => {
+      const { opts } = options(dir, cache, denextOutput(PACKAGED), vars);
+      const choice = await resolveDenoToolchain({ ...opts, pin: PIN40, projectDir });
+      assert(choice.kind === "toolchain");
+      assertEquals(choice.version, PACKAGED);
+      return choice.warning;
+    };
+    const pinned = await warningOf(project);
+    assertStringIncludes(pinned ?? "", "the runtime pin 3.0.0-denext.38 in");
+    assertStringIncludes(pinned ?? "", `packaged Deno toolchain ${PACKAGED} runs instead`);
+    // DENEXT_RUNTIME decides before the project pin; `bundled` or the same version selects nothing.
+    const env = await warningOf(project, { DENEXT_RUNTIME: "3.0.0-denext.37" });
+    assertStringIncludes(env ?? "", "DENEXT_RUNTIME=3.0.0-denext.37 is ignored");
+    assertEquals(await warningOf(plain, { DENEXT_RUNTIME: "bundled" }), undefined);
+    assertEquals(await warningOf(plain, { DENEXT_RUNTIME: PACKAGED }), undefined);
+    assertEquals(await warningOf(plain), undefined);
+    // A held user default (`denext runtime use`) is ignored too; an older unheld one decides nothing.
+    const writeDefault = (version: string, held: boolean) =>
+      Deno.writeTextFile(
+        join(cache, "default.json"),
+        JSON.stringify({ schema: 1, ...lock(version), held }),
+      );
+    await writeDefault("3.0.0-denext.36", true);
+    assertStringIncludes(await warningOf(plain) ?? "", "your default runtime 3.0.0-denext.36");
+    await writeDefault("3.0.0-denext.36", false);
+    assertEquals(await warningOf(plain), undefined);
+  } finally {
+    for (const d of [dir, cache, project, plain]) await Deno.remove(d, { recursive: true });
+  }
+});
+
+Deno.test("packaged toolchain: the ignored-selection notice is said once per process", async () => {
+  const dir = await packagedDir();
+  const cache = await Deno.makeTempDir();
+  const plain = await Deno.makeTempDir();
+  const saved = [PACKAGED_TOOLCHAIN_ENV, "DENEXT_RUNTIME"].map((k) => [k, Deno.env.get(k)]);
+  try {
+    await Deno.writeTextFile(join(plain, "deno.json"), "{}");
+    // The process's own environment (no `env` seam): what the CLI resolves with.
+    Deno.env.set(PACKAGED_TOOLCHAIN_ENV, dir);
+    Deno.env.set("DENEXT_RUNTIME", "3.0.0-denext.35");
+    const { opts } = options(dir, cache, denextOutput(PACKAGED));
+    const { env: _seam, ...processOpts } = opts;
+    const resolveOnce = () =>
+      resolveDenoToolchain({ ...processOpts, pin: PIN40, projectDir: plain });
+    const first = await resolveOnce();
+    assert(first.kind === "toolchain");
+    assertStringIncludes(first.warning ?? "", "DENEXT_RUNTIME=3.0.0-denext.35 is ignored");
+    const second = await resolveOnce();
+    assert(second.kind === "toolchain");
+    assertEquals(second.warning, undefined);
+  } finally {
+    for (const [k, v] of saved) v === undefined ? Deno.env.delete(k!) : Deno.env.set(k!, v);
+    for (const d of [dir, cache, plain]) await Deno.remove(d, { recursive: true });
   }
 });

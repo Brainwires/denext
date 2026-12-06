@@ -272,7 +272,12 @@ The [Nix package](/docs/getting-started) works this way, because on NixOS no dow
 binary runs (there is no `/lib64` loader): it fetches the pinned toolchain by its URL and SHA-256,
 patches it for the Nix store and sets the variable in `denext`'s wrapper. Upgrading the package
 upgrades the toolchain with it, so `DENEXT_RUNTIME`, a project's runtime pin and
-`denext runtime use` don't apply there; an explicit `DENEXT_DENO=stock | <path>` still wins.
+`denext runtime use` don't apply there: when one of them names another version, the command says
+once that it is ignored and the packaged toolchain runs. An explicit `DENEXT_DENO=stock | <path>`
+still wins. The [revoked-runtimes list](#revoked-runtimes) is consulted as on every other path
+(the cached list, refreshed only when it is stale): a packaged version it revokes still runs, since
+the package installed no other, with a warning (once per command) naming the reason and the fix,
+the package's own upgrade (`nix profile upgrade denext`).
 
 ## Revoked runtimes
 

@@ -152,8 +152,8 @@ What denext **can't** do (the OS, platform, browser or an upstream forbids it), 
   `denort` on first use, and the executable it writes is for ordinary Linux distributions: on
   NixOS it needs `patchelf` (or `autoPatchelfHook` in a derivation) first. A Nix-installed denext
   runs the toolchain its package carries, so `DENEXT_RUNTIME`, a project's runtime pin and
-  `denext runtime use` don't apply to it, and the revoked-runtimes list is not consulted for it
-  (upgrading the package is the fix). See
+  `denext runtime use` don't apply to it (a notice says so), and a revoked packaged toolchain has
+  no rollback to run: it runs with a warning, and upgrading the package is the fix. See
   [the toolchain › Packaged toolchain](https://denext.dev/docs/toolchain#packaged-toolchain).
 
 ### Islands, resumability and Cache Components

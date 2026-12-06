@@ -79,13 +79,16 @@ import {
   resolveRuntimeRelease,
   type RuntimeRelease,
   RuntimeSelectError,
+  userRuntimeDefaultFile,
 } from "./runtime-select.ts";
 import { assertLinuxLibc, type LinuxLibc, minGlibcFor } from "./linux-libc.ts";
 import {
   checkPackagedToolchain,
+  ignoredSelectionNotice,
   isFile,
   PACKAGED_TOOLCHAIN_ENV,
   packagedDeno,
+  packagedRevocationNotice,
   packagedToolchainDir,
 } from "./packaged-toolchain.ts";
 import {
@@ -1343,6 +1346,50 @@ async function queryMissingGrants(cacheRoot: string): Promise<string[]> {
   return missing;
 }
 
+/**
+ * What the revoked-runtimes list says about a packaged toolchain: the list the pinned path reads
+ * (the same cache and mode: the cached list, refreshed only when stale and the mode allows), and a
+ * warning when it revokes the version, unless a parent process said so already.
+ */
+async function packagedRevocation(
+  version: string,
+  env: EnvGet,
+  options: ResolveDenoToolchainOptions,
+): Promise<{ revocation?: RuntimeRevocationStatus; warning?: string }> {
+  const cacheRoot = options.cacheRoot ?? denoToolchainCacheRoot(env);
+  const loaded = await loadRuntimeRevocations({ ...options.revocations, env, cacheRoot });
+  if (!loaded.configured) return {};
+  const triple = toolchainTargetTriple(options.target ?? denoToolchainTarget());
+  const decision = decideRevocation(loaded.list, [
+    { component: "cli", version, rollback: null, triple },
+  ]);
+  const revocation = revocationStatus(loaded, decision, version, null);
+  if (!decision.hit || env(REVOCATION_NOTICED_ENV) === "1") return { revocation };
+  return { revocation, warning: packagedRevocationNotice(decision.hit, decision.triple) };
+}
+
+/** The ignored-selection notices this process printed already ({@linkcode selectionNoticeOnce}). */
+const selectionNoticed = new Set<string>();
+
+/**
+ * {@linkcode ignoredSelectionNotice} for this resolution, said once per process: a resolution
+ * with the process's own environment remembers it (one with an `env` seam, a test's, never does).
+ */
+function selectionNoticeOnce(
+  version: string,
+  env: EnvGet,
+  options: ResolveDenoToolchainOptions,
+): string | undefined {
+  const notice = ignoredSelectionNotice(version, {
+    env,
+    projectDir: options.projectDir ?? ".",
+    defaultFile: userRuntimeDefaultFile(env, options.cacheRoot),
+  });
+  if (notice === null || selectionNoticed.has(notice)) return undefined;
+  if (!options.env) selectionNoticed.add(notice);
+  return notice;
+}
+
 /** `--allow-run` when this process lacks it: all a packaged toolchain needs (queried, never prompted). */
 async function missingRunGrant(): Promise<string[]> {
   const state = await Deno.permissions.query({ name: "run" }).then((s) => s.state, () => "denied");
@@ -1488,7 +1535,9 @@ const errText = (err: unknown) => err instanceof Error ? err.message : String(er
  * `DENEXT_PACKAGED_TOOLCHAIN=<dir>`: the toolchain a package manager installed, when its
  * `deno --version` is this denext's pinned toolchain (src/build/packaged-toolchain.ts). Neither
  * downloaded nor hashed, and no runtime selection or revocation rollback applies: the package
- * manager owns the installed version. A process without `--allow-run` gets the grants refusal.
+ * manager owns the installed version. A selection naming another version is ignored with a notice
+ * (once per process), and a revoked packaged version runs with a warning (once per process tree,
+ * like the pinned path's). A process without `--allow-run` gets the grants refusal.
  */
 async function packagedChoice(
   dir: string,
@@ -1512,15 +1561,38 @@ async function packagedChoice(
       options.versionOutput ?? denoVersionOutput,
       options.os ?? Deno.build.os,
     );
-    return { kind: "toolchain", deno, version: pin.version! };
+    return await packagedToolchainChoice(deno, pin.version!, env, options);
   } catch (err) {
     throw new DenoToolchainRequiredError(errText(err));
   }
 }
 
+/** A checked packaged toolchain's choice: the ignored-selection notice and the revocation warning. */
+async function packagedToolchainChoice(
+  deno: string,
+  version: string,
+  env: EnvGet,
+  options: ResolveDenoToolchainOptions,
+): Promise<DenoToolchainChoice> {
+  const { revocation, warning } = revocationsApply(env, options)
+    ? await packagedRevocation(version, env, options)
+    : {};
+  const warnings = joinedWarning(
+    { notices: [selectionNoticeOnce(version, env, options) ?? []].flat() },
+    warning,
+  );
+  return {
+    kind: "toolchain",
+    deno,
+    version,
+    ...(warnings ? { warning: warnings } : {}),
+    ...(revocation ? { revocation } : {}),
+  };
+}
+
 /** The selected release's notices and the revocation warning, as one warning. */
 function joinedWarning(
-  release: RuntimeRelease | null,
+  release: Pick<RuntimeRelease, "notices"> | null,
   warning: string | undefined,
 ): string | undefined {
   const lines = [...release?.notices ?? [], ...warning ? [warning] : []];
