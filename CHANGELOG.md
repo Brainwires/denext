@@ -8,6 +8,16 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Changed
+
+- **Runtime 3.0.0-denext.40.** The bundled Deno toolchain and Desktop runtime move to
+  3.0.0-denext.40 (rollback 3.0.0-denext.39): `Deno.Command` takes Node's `windowsHide`
+  (`Deno.Command.supportsWindowsHide`), and a packaged Windows app with no console starts console
+  programs (git, `.cmd` shims) without flashing a console window; laufey 0.12, whose embedded web
+  views report WebAuthn support as `webViewCapabilities().webauthn` (`"platform"`,
+  `"security-key"` or `false`). Installs on an older runtime can also move with
+  `denext runtime upgrade`.
+
 ## [4.25.1] - 2026-12-05
 
 ### Changed
