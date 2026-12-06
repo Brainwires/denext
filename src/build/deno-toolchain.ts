@@ -31,6 +31,8 @@
 // the fork's patches (`Deno.SQL`) like the toolchain itself.
 //
 // `DENEXT_DENO=stock` opts out; `DENEXT_DENO=<path>` uses that binary unverified (a warning).
+// `DENEXT_PACKAGED_TOOLCHAIN=<dir>` runs the toolchain a package manager installed (Nix), checked
+// by its `deno --version` instead of its hash (src/build/packaged-toolchain.ts).
 // Which release's pin is "the pin" is src/build/runtime-select.ts's decision:
 // `DENEXT_TOOLCHAIN_PIN_FILE=<json>` (tests and fork development), `DENEXT_RUNTIME`, the project
 // pin, the user default, else the built-in pin.
@@ -79,6 +81,13 @@ import {
   RuntimeSelectError,
 } from "./runtime-select.ts";
 import { assertLinuxLibc, type LinuxLibc, minGlibcFor } from "./linux-libc.ts";
+import {
+  checkPackagedToolchain,
+  isFile,
+  PACKAGED_TOOLCHAIN_ENV,
+  packagedDeno,
+  packagedToolchainDir,
+} from "./packaged-toolchain.ts";
 import {
   decideRevocation,
   type LoadRevocationsOptions,
@@ -1334,6 +1343,12 @@ async function queryMissingGrants(cacheRoot: string): Promise<string[]> {
   return missing;
 }
 
+/** `--allow-run` when this process lacks it: all a packaged toolchain needs (queried, never prompted). */
+async function missingRunGrant(): Promise<string[]> {
+  const state = await Deno.permissions.query({ name: "run" }).then((s) => s.state, () => "denied");
+  return state === "granted" ? [] : ["--allow-run"];
+}
+
 /** A pinned tool's status under a `<NAME>=<path>` override (`DENEXT_GLEAM`, `DENEXT_FASTLANE`). */
 export interface PathOverrideStatus {
   readonly mode: "path";
@@ -1450,6 +1465,8 @@ export async function resolveDenoToolchain(
   if (mode.mode === "path") {
     return await pathChoice(mode.path, options.versionOutput ?? denoVersionOutput);
   }
+  const packaged = packagedToolchainDir(env);
+  if (packaged !== null) return await packagedChoice(packaged, env, options);
   if (options.pin) return await pinnedChoice(options.pin, env, options, null);
   let release: RuntimeRelease;
   try {
@@ -1466,6 +1483,40 @@ export async function resolveDenoToolchain(
 }
 
 const errText = (err: unknown) => err instanceof Error ? err.message : String(err);
+
+/**
+ * `DENEXT_PACKAGED_TOOLCHAIN=<dir>`: the toolchain a package manager installed, when its
+ * `deno --version` is this denext's pinned toolchain (src/build/packaged-toolchain.ts). Neither
+ * downloaded nor hashed, and no runtime selection or revocation rollback applies: the package
+ * manager owns the installed version. A process without `--allow-run` gets the grants refusal.
+ */
+async function packagedChoice(
+  dir: string,
+  env: EnvGet,
+  options: ResolveDenoToolchainOptions,
+): Promise<DenoToolchainChoice> {
+  try {
+    const pin = options.pin ?? loadDenoToolchainPin(env);
+    const deno = packagedDeno(dir, options.os ?? Deno.build.os);
+    const missing = await (options.missingGrants ?? missingRunGrant)(dir);
+    if (pin.version !== null && missing.length > 0) {
+      return {
+        kind: "stock",
+        reason: `this process lacks ${missing.join(" ")} (for ${deno})`,
+        refusal: grantsRefusal(pin.version, missing, dir),
+      };
+    }
+    await checkPackagedToolchain(
+      dir,
+      pin.version,
+      options.versionOutput ?? denoVersionOutput,
+      options.os ?? Deno.build.os,
+    );
+    return { kind: "toolchain", deno, version: pin.version! };
+  } catch (err) {
+    throw new DenoToolchainRequiredError(errText(err));
+  }
+}
 
 /** The selected release's notices and the revocation warning, as one warning. */
 function joinedWarning(
@@ -1857,6 +1908,13 @@ export async function denoToolchainStatus(
         runningText,
     };
   }
+  const packaged = packagedToolchainDir(env);
+  if (packaged !== null) {
+    return {
+      ...base,
+      ...await packagedStatus(packaged, options.os, `${pin.version}`, runningText),
+    };
+  }
   const root = options.cacheRoot ?? denoToolchainCacheRoot(env);
   const { state, path } = await cacheState(
     pin,
@@ -1874,6 +1932,45 @@ export async function denoToolchainStatus(
     detail: `${pin.version ? `toolchain ${pin.version} for ${target}` : "toolchain"}; ` +
       `${stateLine(state, standalone)}; ${runningText}`,
   };
+}
+
+/** {@linkcode denoToolchainStatus}'s fields for a `DENEXT_PACKAGED_TOOLCHAIN` directory. */
+async function packagedStatus(
+  dir: string,
+  os: string | undefined,
+  version: string,
+  runningText: string,
+): Promise<Pick<DenoToolchainStatus, "mode" | "state" | "path" | "ok" | "detail">> {
+  const path = packagedDeno(dir, os ?? Deno.build.os);
+  const exists = await isFile(path);
+  return {
+    mode: "pinned",
+    state: exists ? "cached" : "invalid",
+    path,
+    ok: exists,
+    detail: `toolchain ${version} packaged at ${dir} (${PACKAGED_TOOLCHAIN_ENV}: installed by a ` +
+      `package manager)${exists ? "" : " — NOT FOUND"}; ${runningText}`,
+  };
+}
+
+/** A packaged toolchain's directory, its pinned artifact and the host OS ({@linkcode packagedStep}). */
+interface PackagedStep {
+  readonly dir: string;
+  readonly artifact: DenoToolchainArtifact | undefined;
+  readonly os: string;
+}
+
+/**
+ * The packaged toolchain when `DENEXT_PACKAGED_TOOLCHAIN` decides the esbuild / TypeScript lookups
+ * (`DENEXT_DENO` unset or `pinned`), else `null`.
+ */
+function packagedStep(options: DenoToolchainStatusOptions): PackagedStep | null {
+  const env = options.env ?? processEnv;
+  const dir = toolchainMode(env).mode === "pinned" ? packagedToolchainDir(env) : null;
+  if (dir === null) return null;
+  const pin = options.pin ?? activeToolchainPin(env);
+  const artifact = pinnedTargetArtifact(pin, options.target ?? denoToolchainTarget());
+  return { dir, artifact, os: options.os ?? Deno.build.os };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1908,6 +2005,25 @@ export interface ToolchainEsbuildStatus {
 export async function toolchainEsbuild(
   options: DenoToolchainStatusOptions = {},
 ): Promise<ToolchainEsbuildStatus> {
+  const packaged = packagedStep(options);
+  return packaged ? await packagedEsbuild(packaged) : await cachedEsbuild(options);
+}
+
+/** A packaged toolchain's esbuild: present beside its `deno` and the version denext speaks. */
+async function packagedEsbuild(step: PackagedStep): Promise<ToolchainEsbuildStatus> {
+  const pinned = step.artifact?.esbuild;
+  const path = join(step.dir, esbuildExeName(step.os));
+  return pinned?.version === ESBUILD_VERSION && await isFile(path)
+    ? esbuildState("ok", pinned, `esbuild ${pinned.version} (packaged)`, path)
+    : esbuildState(
+      "none",
+      pinned ?? null,
+      "the packaged toolchain has no esbuild: the npm one runs",
+    );
+}
+
+/** {@linkcode toolchainEsbuild} for the toolchain in denext's cache. */
+async function cachedEsbuild(options: DenoToolchainStatusOptions): Promise<ToolchainEsbuildStatus> {
   const q = await stepQuery(options);
   if ("mode" in q) {
     return esbuildState("n/a", null, `${TOOLCHAIN_ENV}=${q.mode}: the npm esbuild runs`);
@@ -2026,7 +2142,7 @@ export interface ToolchainTsgoStatus {
 export function toolchainTsgo(
   options: DenoToolchainStatusOptions = {},
 ): Promise<ToolchainTsgoStatus> {
-  return toolchainTsRole(options, TS_CHECK, {
+  return toolchainTsStatus(options, TS_CHECK, {
     na: "that Deno's own type checker runs",
     none: "this toolchain type-checks with its in-process TypeScript",
     ok: (v) => `TypeScript ${v} (native, verified)`,
@@ -2046,18 +2162,50 @@ export function toolchainTsgo(
 export function toolchainTsgoLsp(
   options: DenoToolchainStatusOptions = {},
 ): Promise<ToolchainTsgoStatus> {
-  return toolchainTsRole(options, TS_LSP, {
+  return toolchainTsStatus(options, TS_LSP, {
     na: "that Deno's own language server runs",
     none: "this toolchain pins no TypeScript language server (`deno lsp` fetches its own)",
     ok: (v) => `TypeScript ${v} language server (native, verified)`,
   });
 }
 
+/** The TypeScript role's status: a packaged toolchain's, else the cached toolchain's. */
+async function toolchainTsStatus(
+  options: DenoToolchainStatusOptions,
+  role: TsRole,
+  text: TsRoleText,
+): Promise<ToolchainTsgoStatus> {
+  const packaged = packagedStep(options);
+  return packaged
+    ? await packagedTsRole(packaged, role, text)
+    : await toolchainTsRole(options, role, text);
+}
+
+/** A packaged toolchain's TypeScript build for `role`: present in its directory beside `deno`. */
+async function packagedTsRole(
+  step: PackagedStep,
+  role: TsRole,
+  text: TsRoleText,
+): Promise<ToolchainTsgoStatus> {
+  const pinned = step.artifact?.[role.key];
+  const path = join(step.dir, role.dir, tsgoExeName(step.os));
+  return pinned && await isFile(path)
+    ? tsgoState("ok", pinned, `${text.ok(pinned.version)}, packaged`, path)
+    : tsgoState("none", pinned ?? null, text.none);
+}
+
+/** A TypeScript role's report texts. */
+interface TsRoleText {
+  readonly na: string;
+  readonly none: string;
+  readonly ok: (version: string) => string;
+}
+
 /** {@linkcode toolchainTsgo} / {@linkcode toolchainTsgoLsp} for `role`, with its report texts. */
 async function toolchainTsRole(
   options: DenoToolchainStatusOptions,
   role: TsRole,
-  text: { na: string; none: string; ok: (version: string) => string },
+  text: TsRoleText,
 ): Promise<ToolchainTsgoStatus> {
   const q = await stepQuery(options);
   if ("mode" in q) return tsgoState("n/a", null, `${TOOLCHAIN_ENV}=${q.mode}: ${text.na}`);

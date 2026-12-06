@@ -406,9 +406,11 @@ downloaded and SHA-256-verified on first need. Four ways to get it:
    Windows, `irm https://denext.dev/install.ps1 | iex` in PowerShell does the same per-user, no
    admin (`%USERPROFILE%\.denext\bin`, added to your user `Path` and the current session's; uninstall with
    `& ([scriptblock]::Create((irm https://denext.dev/install.ps1))) -Uninstall`; Windows on Arm
-   gets a native Arm64 binary). Package managers: `brew install brainwires/denext/denext`
+   gets a native Arm64 binary). Package managers: `brew install brainwires/tap/denext`
    (Homebrew, macOS and Linux), `scoop bucket add denext https://github.com/Brainwires/scoop-denext`
-   then `scoop install denext/denext` (Scoop), `winget install Brainwires.denext` (winget).
+   then `scoop install denext/denext` (Scoop), `winget install Brainwires.denext` (winget),
+   `nix profile install github:Brainwires/nix-denext` (Nix, macOS and Linux, NixOS included; the
+   package carries denext's Deno toolchain, so nothing is downloaded on first use).
 2. `deno install -A -g -n denext jsr:@denext/denext/cli` — a launcher through your Deno in
    `~/.deno/bin`, which must be on PATH (then `denext runtime install` fetches the toolchain and
    caches every verb for offline use). It doesn't replace a binary from 1., which stays in
@@ -420,7 +422,7 @@ downloaded and SHA-256-verified on first need. Four ways to get it:
    `--no-config`: https://denext.dev/docs/security#untrusted-repositories
 
 Each upgrades the way it installed: the install script again, `brew upgrade denext`, `scoop update
-denext`, `winget upgrade Brainwires.denext`, or `deno install … -f`. `denext upgrade` moves a
+denext`, `winget upgrade Brainwires.denext`, `nix profile upgrade denext`, or `deno install … -f`. `denext upgrade` moves a
 project's pins, not the command.
 
 A project is a `deno.json` with the JSX settings, the import map and the lint plugin — no

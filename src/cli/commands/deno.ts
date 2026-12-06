@@ -22,6 +22,7 @@ import {
   type RuntimeRelease,
 } from "../../build/runtime-select.ts";
 import { warnStockDeprecation } from "../../build/stock-deprecation.ts";
+import { packagedToolchainDir } from "../../build/packaged-toolchain.ts";
 import { commandMeta } from "../command-meta.ts";
 
 /** The runtime release a command here runs, installed and verified. */
@@ -86,7 +87,8 @@ export async function requireRuntime(mode: RevocationMode = "fetch"): Promise<In
 
 /**
  * The binary `runtime path` / `link` / `crash-report test` name: the selected release (installed),
- * a `DENEXT_DENO=<path>` binary, or stock Deno under `DENEXT_DENO=stock`; else a refusal.
+ * a `DENEXT_DENO=<path>` binary, a `DENEXT_PACKAGED_TOOLCHAIN` one, or stock Deno under
+ * `DENEXT_DENO=stock`; else a refusal.
  *
  * @returns The `deno` and its marker (a version, `path`, or empty for stock Deno).
  */
@@ -96,7 +98,9 @@ export async function runtimeBinary(): Promise<{ deno: string; marker: string }>
     console.error(`denext: ${TOOLCHAIN_ENV}=stock — running stock Deno.`);
     return { deno: denoExecutable(), marker: "" };
   }
-  if (raw !== "" && raw.toLowerCase() !== "pinned") {
+  // A `DENEXT_DENO=<path>` binary, or the toolchain a package manager installed.
+  const packaged = packagedToolchainDir((name) => Deno.env.get(name)) !== null;
+  if (packaged || (raw !== "" && raw.toLowerCase() !== "pinned")) {
     const choice = await resolveDenoToolchain();
     if (choice.warning) console.error(choice.warning);
     if (choice.kind === "stock") Deno.exit(1); // a process without the grants to run it

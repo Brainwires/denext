@@ -257,6 +257,23 @@ The notice is printed once per process tree: the first one sets `DENEXT_STOCK_DE
 in the command's environment, so the processes it starts stay quiet.
 `DENEXT_NO_DEPRECATION_WARNINGS=1` hides it.
 
+## Packaged toolchain
+
+A package manager can install the toolchain itself and hand it to `denext`:
+`DENEXT_PACKAGED_TOOLCHAIN=<dir>` names a directory holding the pinned toolchain archive's contents
+(`deno`, and beside it the esbuild and native TypeScript directories the archive carries). denext
+then runs that `deno` with no download and no hashing (the package manager verified the archive,
+and may have changed the binary since), and takes esbuild and TypeScript from the same directory.
+What it does check, each time: `deno --version` must carry denext's identity line and be exactly
+the version this denext pins. Anything else is a broken package, and the command stops with the
+fix: upgrade or reinstall the package, or unset the variable to download the pinned toolchain.
+
+The [Nix package](/docs/getting-started) works this way, because on NixOS no downloaded Linux
+binary runs (there is no `/lib64` loader): it fetches the pinned toolchain by its URL and SHA-256,
+patches it for the Nix store and sets the variable in `denext`'s wrapper. Upgrading the package
+upgrades the toolchain with it, so `DENEXT_RUNTIME`, a project's runtime pin and
+`denext runtime use` don't apply there; an explicit `DENEXT_DENO=stock | <path>` still wins.
+
 ## Revoked runtimes
 
 A Deno toolchain or Deno Desktop runtime release that turns out to be broken (it crashes on start

@@ -26,6 +26,10 @@ Deno.test("cliUpgradeCommand: each install upgrades its own way", () => {
     ),
     "winget upgrade Brainwires.denext",
   );
+  assertEquals(
+    cliUpgradeCommand(binary("/nix/store/abc123-denext-4.25.1/bin/.denext-wrapped", "linux")),
+    "nix profile upgrade denext",
+  );
   // A JSR install runs through Deno; `deno install` needs -f to replace the launcher.
   assertEquals(
     cliUpgradeCommand({ standalone: false, execPath: "/opt/homebrew/bin/deno", os: "darwin" }),

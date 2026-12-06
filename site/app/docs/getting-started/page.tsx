@@ -36,10 +36,11 @@ export default function GettingStarted() {
         {`curl -fsSL https://denext.dev/install.sh | sh   # ~/.denext/bin/denext (macOS, Linux)
 irm https://denext.dev/install.ps1 | iex         # Windows PowerShell: %USERPROFILE%\\.denext\\bin
 # or through a package manager:
-brew install brainwires/denext/denext            # Homebrew (macOS, Linux)
+brew install brainwires/tap/denext               # Homebrew (macOS, Linux)
 scoop bucket add denext https://github.com/Brainwires/scoop-denext
 scoop install denext/denext                      # Scoop (Windows)
 winget install Brainwires.denext                 # winget (Windows)
+nix profile install github:Brainwires/nix-denext # Nix (macOS, Linux, NixOS)
 # or, with Deno already installed (a launcher in ~/.deno/bin, which must be on PATH):
 deno install -A -g -n denext jsr:@denext/denext/cli
 denext runtime install   # then: the toolchain, and every verb cached for offline use`}
@@ -182,14 +183,21 @@ curl -fsSL https://denext.dev/install.sh | sh -s -- --runtime=<version>
         works in that window at once (<code>-NoModifyPath</code> or{" "}
         <code>DENEXT_MODIFY_PATH=0</code> leaves both alone). Uninstall with{" "}
         <code>&amp; ([scriptblock]::Create((irm https://denext.dev/install.ps1))) -Uninstall</code>.
-        The Homebrew formula, the Scoop manifest and the winget manifests are generated from each
-        stable release&apos;s checksums and published to the <code>Brainwires/homebrew-denext</code>
+        The Homebrew formula, the Scoop manifest, the winget manifests and the Nix flake are
+        generated from each stable release&apos;s checksums and published to the{" "}
+        <code>Brainwires/homebrew-tap</code> tap, the <code>Brainwires/scoop-denext</code> bucket,
         {" "}
-        tap, the <code>Brainwires/scoop-denext</code> bucket and <code>microsoft/winget-pkgs</code>
+        <code>microsoft/winget-pkgs</code>{" "}
+        (where a new version appears once its pull request is merged) and the{" "}
+        <code>Brainwires/nix-denext</code>{" "}
+        flake; a release candidate is never published there. The Nix package also carries
+        denext&apos;s Deno toolchain, patched for the Nix store, and hands it to <code>denext</code>
         {" "}
-        (where a new version appears once its pull request is merged); a release candidate is never
-        published there. Each release attaches them too. The binary runs on denext&apos;s Deno
-        toolchain, which is built for every platform the binary is, Windows on Arm included.
+        through <code>DENEXT_PACKAGED_TOOLCHAIN</code>, so nothing is downloaded on first use (see
+        {" "}
+        <a href="/docs/toolchain#packaged-toolchain">the toolchain</a>). Each release attaches them
+        too. The binary runs on denext&apos;s Deno toolchain, which is built for every platform the
+        binary is, Windows on Arm included.
       </p>
 
       <h2>Create a project</h2>

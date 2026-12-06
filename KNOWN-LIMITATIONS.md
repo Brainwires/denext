@@ -146,6 +146,15 @@ What denext **can't** do (the OS, platform, browser or an upstream forbids it), 
   [Deployment targets › Idle memory trim](https://denext.dev/docs/deployment-targets#idle-memory-trim).
 - **A plain `deno task` runs a task's `deno` steps on the Deno that started it** (stock Deno);
   `denext task` is what puts the toolchain inside a task.
+- **The Nix package covers the CLI and its toolchain, not Deno Desktop.** On NixOS, `denext desktop
+  dev | run | package` download a Deno Desktop runtime that does not run there (no `/lib64`
+  loader), so desktop apps don't run on NixOS yet. `denext build --compile` still downloads its
+  `denort` on first use, and the executable it writes is for ordinary Linux distributions: on
+  NixOS it needs `patchelf` (or `autoPatchelfHook` in a derivation) first. A Nix-installed denext
+  runs the toolchain its package carries, so `DENEXT_RUNTIME`, a project's runtime pin and
+  `denext runtime use` don't apply to it, and the revoked-runtimes list is not consulted for it
+  (upgrading the package is the fix). See
+  [the toolchain › Packaged toolchain](https://denext.dev/docs/toolchain#packaged-toolchain).
 
 ### Islands, resumability and Cache Components
 
