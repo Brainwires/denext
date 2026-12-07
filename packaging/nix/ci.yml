@@ -70,9 +70,13 @@ jobs:
           "$denext" runtime version
           "$denext" build
           test -d .denext
-          # The toolchain came from the package: no `deno` was downloaded into denext's cache.
-          downloaded="$(find "${DENO_DIR:-$HOME/.cache/deno}/denext-deno" \
-            "$HOME/Library/Caches/deno/denext-deno" -type f -name deno 2>/dev/null || true)"
+          # The packaged toolchain was run, not downloaded: denext's cache holds no copy of its
+          # version. Another version may be there: for a day after a release, the dependency-age
+          # hold pins the app to an older denext, whose own runtime is downloaded as it should be.
+          toolchain="$(nix eval --raw --impure --expr \
+            "(builtins.fromJSON (builtins.readFile $GITHUB_WORKSPACE/sources.json)).toolchainVersion")"
+          downloaded="$(find "${DENO_DIR:-$HOME/.cache/deno}/denext-deno/$toolchain" \
+            "$HOME/Library/Caches/deno/denext-deno/$toolchain" -type f -name deno 2>/dev/null || true)"
           if [ -n "$downloaded" ]; then
             echo "$downloaded"
             echo "::error::denext downloaded its toolchain instead of running the packaged one"
