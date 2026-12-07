@@ -2,13 +2,16 @@
 // `openurl` / `openfile` / `secondinstance` feed the same queues, only declared schemes pass, a
 // pending auth session takes its callback before anything is queued, every take empties the queue
 // (no replay), opened files become READ-ONLY picked handles, and the scheme owner / claim methods
-// only touch declared schemes.
+// only touch declared schemes. A web browser's http(s) links go to their own `openUrls` queue and
+// the backend's `onOpenUrl` hooks, never to the deep-link queue or an auth session.
 
 import { assert, assertEquals, assertRejects } from "@std/assert";
 import { join } from "@std/path";
 import {
   createLaunchRouter,
+  createOpenUrlHooks,
   type DesktopAppApi,
+  type DesktopOpenUrlEvent,
   type LaunchRouter,
 } from "../src/desktop/launch-events.ts";
 import { PickedPaths } from "../src/desktop/picked-paths.ts";
@@ -200,7 +203,8 @@ Deno.test("launch router: owner / claim on a runtime without scheme registration
 Deno.test("launch router: no Deno.desktop (stock runtime) → install is a no-op", () => {
   const { router } = setup({ api: undefined }, undefined as unknown as ReturnType<typeof fakeApi>);
   router.install();
-  assert(router.capabilities.length === 2);
+  // deepLinks, openFiles and openUrls: registered whatever the runtime.
+  assert(router.capabilities.length === 3);
 });
 
 Deno.test("launch router: the default resolver accepts only real, existing regular files", async () => {
@@ -325,4 +329,111 @@ Deno.test("launch router: claim forces only against another app's registration",
     await call(router, "deepLinks", "claim", { scheme: "myapp" });
     assertEquals(registered, [["myapp", undefined], ["myapp", undefined]], owner);
   }
+});
+
+// --- a web browser's http(s) links (`desktop.app.webBrowser`) ------------------------------------
+
+Deno.test("launch router: without webBrowser, http(s) links are dropped like any undeclared scheme", async () => {
+  const web: DesktopOpenUrlEvent[] = [];
+  const { router, emitted } = setup({ onWebUrl: (e) => void web.push(e) });
+  router.acceptUrl("https://example.com/", false);
+  assertEquals(await call(router, "openUrls", "take"), []);
+  assertEquals(await call(router, "deepLinks", "take"), []);
+  assertEquals(web, []);
+  assertEquals(emitted, []);
+});
+
+Deno.test("launch router: a web browser queues http(s) links apart from deep links, cold and warm", async () => {
+  const api = fakeApi({ launchUrls: ["https://example.com/cold", "myapp://threads/1"] });
+  const web: DesktopOpenUrlEvent[] = [];
+  const { router, emitted } = setup({ webBrowser: true, onWebUrl: (e) => void web.push(e) }, api);
+  router.install();
+  api.fire("openurl", { url: "http://example.com/warm" });
+  api.fire("secondinstance", {
+    args: ["--", "HTTPS://Example.com/2nd"],
+    cwd: "/",
+    urls: ["HTTPS://Example.com/2nd"],
+    files: [],
+  });
+  api.fire("openurl", { url: "ftp://example.com/" }); // neither web nor declared
+  const expected = [
+    { url: "https://example.com/cold", launch: true },
+    { url: "http://example.com/warm", launch: false },
+    { url: "HTTPS://Example.com/2nd", launch: false },
+  ];
+  assertEquals(web, expected);
+  assertEquals(await call(router, "openUrls", "take"), expected);
+  assertEquals(await call(router, "openUrls", "take"), []);
+  // The deep-link queue has only the declared scheme's link.
+  assertEquals(await call(router, "deepLinks", "take"), [
+    { url: "myapp://threads/1", launch: true },
+  ]);
+  assertEquals(emitted.filter((e) => e === "openUrls.available").length, 3);
+});
+
+Deno.test("launch router: a web link is never offered to a pending auth session", async () => {
+  const offered: string[] = [];
+  const { router } = setup({
+    webBrowser: true,
+    claimAuthCallback: (url) => {
+      offered.push(url);
+      return true;
+    },
+  });
+  router.acceptUrl("https://example.com/auth/cb?code=c&state=s", false);
+  assertEquals(offered, []);
+  assertEquals(await call(router, "openUrls", "take"), [{
+    url: "https://example.com/auth/cb?code=c&state=s",
+    launch: false,
+  }]);
+});
+
+Deno.test("launch router: an over-long web link is dropped; the queue is bounded; a hook's throw is contained", async () => {
+  const { router } = setup({
+    webBrowser: true,
+    onWebUrl: () => {
+      throw new Error("hook failed");
+    },
+  });
+  router.acceptUrl(`https://example.com/${"a".repeat(9000)}`, false);
+  assertEquals(await call(router, "openUrls", "take"), []);
+  for (let i = 0; i < 70; i++) router.acceptUrl(`https://example.com/${i}`, false);
+  const taken = await call(router, "openUrls", "take") as DesktopOpenUrlEvent[];
+  assertEquals(taken.length, 64);
+  assertEquals(taken[0].url, "https://example.com/6");
+});
+
+Deno.test("open-url hooks: live links reach every hook; cold-start links are replayed to late ones", async () => {
+  const warnings: string[] = [];
+  const hooks = createOpenUrlHooks((m) => void warnings.push(m));
+  const early: DesktopOpenUrlEvent[] = [];
+  hooks.add((e) => void early.push(e));
+  hooks.deliver({ url: "https://example.com/cold", launch: true });
+  hooks.deliver({ url: "https://example.com/warm", launch: false });
+  assertEquals(early.map((e) => e.url), ["https://example.com/cold", "https://example.com/warm"]);
+
+  // A hook added later gets the cold-start link (only), on a microtask, then live ones in order.
+  const late: DesktopOpenUrlEvent[] = [];
+  const off = hooks.add((e) => void late.push(e));
+  assertEquals(late, []);
+  hooks.deliver({ url: "https://example.com/next", launch: false });
+  await Promise.resolve();
+  assertEquals(late, [
+    { url: "https://example.com/cold", launch: true },
+    { url: "https://example.com/next", launch: false },
+  ]);
+  off();
+  hooks.deliver({ url: "https://example.com/after", launch: false });
+  assertEquals(late.length, 2);
+
+  // A throwing or rejecting hook is reported and does not stop the others.
+  hooks.add(() => {
+    throw new Error("sync");
+  });
+  hooks.add(() => Promise.reject(new Error("async")));
+  await Promise.resolve();
+  await new Promise((r) => setTimeout(r, 0));
+  assert(warnings.some((w) => w.includes("sync")));
+  assert(warnings.some((w) => w.includes("async")));
+  assertEquals(early.at(-1)?.url, "https://example.com/after");
 });

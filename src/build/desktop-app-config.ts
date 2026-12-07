@@ -266,6 +266,95 @@ export function withActivationPolicy(
   return renderPlist({ kind: "dict", entries });
 }
 
+/**
+ * Whether the app is declared a web browser (`desktop.app.webBrowser: true`).
+ *
+ * @param config The project config.
+ * @returns `true` when it is.
+ */
+export function desktopWebBrowser(config: unknown): boolean {
+  return appBlock(config)?.webBrowser === true;
+}
+
+/** A plist string node. */
+function plistString(text: string): PlistNode {
+  return { kind: "string", text };
+}
+
+/** The strings of a plist array node (none for anything else). */
+function plistStrings(node: PlistNode | undefined): string[] {
+  if (node?.kind !== "array") return [];
+  return node.items.flatMap((i) => i.kind === "string" ? [i.text] : []);
+}
+
+/** A dict's value of `key`. */
+function plistValue(node: PlistNode, key: string): PlistNode | undefined {
+  return node.kind === "dict" ? node.entries.find(([k]) => k === key)?.[1] : undefined;
+}
+
+/**
+ * `Info.plist` text declaring the app a web browser, which LaunchServices requires before it offers
+ * the app as the default browser: `http` and `https` in `CFBundleURLTypes` (a "Web site URL" entry
+ * appended beside the deep-link schemes `deno desktop` wrote) and an HTML viewer in
+ * `CFBundleDocumentTypes` (`public.html`, `public.xhtml`). Schemes or a `public.html` type already
+ * declared are not added twice; every other entry stays as it was.
+ *
+ * @param text The bundle's `Contents/Info.plist` (XML).
+ * @returns The new text.
+ * @throws When the file is not an XML plist dict.
+ */
+export function withWebBrowserTypes(text: string): string {
+  const root = parsePlist(text);
+  if (root.kind !== "dict") throw new Error("Info.plist is not a dict");
+  const urlTypes = plistValue(root, "CFBundleURLTypes");
+  const urlItems = urlTypes?.kind === "array" ? [...urlTypes.items] : [];
+  const declared = new Set(
+    urlItems.flatMap((t) => plistStrings(plistValue(t, "CFBundleURLSchemes")))
+      .map((s) => s.toLowerCase()),
+  );
+  const missing = ["http", "https"].filter((s) => !declared.has(s));
+  if (missing.length > 0) {
+    urlItems.push({
+      kind: "dict",
+      entries: [
+        ["CFBundleURLName", plistString("Web site URL")],
+        ["CFBundleTypeRole", plistString("Viewer")],
+        ["CFBundleURLSchemes", { kind: "array", items: missing.map(plistString) }],
+      ],
+    });
+  }
+  const docTypes = plistValue(root, "CFBundleDocumentTypes");
+  const docItems = docTypes?.kind === "array" ? [...docTypes.items] : [];
+  const hasHtml = docItems.some((t) =>
+    plistStrings(plistValue(t, "LSItemContentTypes")).includes("public.html")
+  );
+  if (!hasHtml) {
+    docItems.push({
+      kind: "dict",
+      entries: [
+        ["CFBundleTypeName", plistString("HTML document")],
+        ["CFBundleTypeRole", plistString("Viewer")],
+        ["LSHandlerRank", plistString("Alternate")],
+        ["LSItemContentTypes", {
+          kind: "array",
+          items: [plistString("public.html"), plistString("public.xhtml")],
+        }],
+      ],
+    });
+  }
+  const entries = root.entries.filter(([k]) =>
+    k !== "CFBundleURLTypes" && k !== "CFBundleDocumentTypes"
+  );
+  return renderPlist({
+    kind: "dict",
+    entries: [
+      ...entries,
+      ["CFBundleURLTypes", { kind: "array", items: urlItems }],
+      ["CFBundleDocumentTypes", { kind: "array", items: docItems }],
+    ],
+  });
+}
+
 /** The `desktop.app` block of an untyped config value. */
 function appBlock(config: unknown): Record<string, unknown> | undefined {
   const desktop = (config as { desktop?: unknown } | undefined)?.desktop;
@@ -501,7 +590,8 @@ async function editInfoPlist(plist: string, edit: (text: string) => string): Pro
 
 /**
  * The macOS bundle's `Info.plist` keys the config sets: `NSUserActivityTypes`, the microphone /
- * camera usage descriptions and an accessory app's `LSUIElement`. Before code-signing.
+ * camera usage descriptions, an accessory app's `LSUIElement` and a web browser's URL and document
+ * types ({@linkcode withWebBrowserTypes}). Before code-signing.
  */
 async function writeMacBundleKeys(
   config: unknown,
@@ -524,6 +614,9 @@ async function writeMacBundleKeys(
   if (launch.activationPolicy === "accessory") {
     await editInfoPlist(plist, (text) => withActivationPolicy(text, "accessory"));
   }
+  // `desktop.app.webBrowser`: LaunchServices offers the app as the default browser only when the
+  // bundle claims http / https and HTML documents.
+  if (desktopWebBrowser(config)) await editInfoPlist(plist, withWebBrowserTypes);
 }
 
 /** Options for {@linkcode writeLaufeyLaunchConfig}. */

@@ -1192,6 +1192,18 @@ export interface DesktopConfig {
      */
     singleInstance?: boolean;
     /**
+     * The app is a web browser: the package declares it one, so the OS may make it the default for
+     * `http` / `https` links — the macOS `Info.plist` lists `http` and `https` in
+     * `CFBundleURLTypes` and HTML in `CFBundleDocumentTypes`, the Windows `.msi` registers it with
+     * Default Programs (`RegisteredApplications`, a `StartMenuInternet` entry with
+     * `URLAssociations`, a ProgID), and the Linux `.desktop` entry's `MimeType` claims
+     * `x-scheme-handler/http`, `x-scheme-handler/https` and `text/html`. The page then gets
+     * `isDefaultBrowser` / `setAsDefaultBrowser` (`denext/desktop/app`), `desktop.ts` the same from
+     * `denext/desktop`; packaging bakes an unscoped `--allow-sys`. Requires {@link identifier} (it
+     * names the registration). Needs denext's pinned runtime to read or set the default.
+     */
+    webBrowser?: boolean;
+    /**
      * Documents besides the app's own whose JavaScript may reach the window's native bridge
      * (`BrowserWindow.bind` handlers in `desktop.ts`), e.g. an identity provider's page the window
      * navigates to: each an origin (`"https://idp.example"`), `"<scheme>://*"` (every origin of a

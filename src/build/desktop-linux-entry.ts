@@ -24,6 +24,18 @@ export interface LinuxEntryKeys {
   readonly mimeTypes: readonly string[];
 }
 
+/**
+ * The MIME types a web browser's entry claims (`desktop.app.webBrowser`): the `http` / `https` URL
+ * handlers and HTML, what `xdg-settings set default-web-browser` and the desktops' default-apps
+ * panels look for.
+ */
+export const WEB_BROWSER_MIME_TYPES: readonly string[] = [
+  "x-scheme-handler/http",
+  "x-scheme-handler/https",
+  "text/html",
+  "application/xhtml+xml",
+];
+
 /** A freedesktop category: letters, digits and `-`. */
 const CATEGORY = /^[A-Za-z0-9-]+$/;
 /** A MIME type (RFC 6838 names). */
@@ -41,7 +53,8 @@ function str(v: unknown): string | undefined {
 
 /**
  * The Desktop Entry keys of `meta.desktopEntry` (`desktop.linux.desktopEntry`), with the defaults:
- * `Categories=Utility;` and nothing else. A category or MIME type that could break the line is
+ * `Categories=Utility;` and nothing else. A web browser (`meta.webBrowser`) also claims
+ * {@linkcode WEB_BROWSER_MIME_TYPES}. A category or MIME type that could break the line is
  * dropped (the config validation refuses it first).
  *
  * @param meta The package metadata.
@@ -55,7 +68,12 @@ export function linuxEntryKeys(meta: DesktopPackageMeta): LinuxEntryKeys {
     keywords: strings(e.keywords),
     genericName: str(e.genericName),
     startupWMClass: str(e.startupWMClass),
-    mimeTypes: strings(e.mimeTypes).filter((m) => MIME.test(m)),
+    mimeTypes: [
+      ...new Set([
+        ...strings(e.mimeTypes).filter((m) => MIME.test(m)),
+        ...(meta.webBrowser === true ? WEB_BROWSER_MIME_TYPES : []),
+      ]),
+    ],
   };
 }
 
@@ -209,7 +227,8 @@ export async function bundleDesktopEntryName(bundleDir: string): Promise<string 
  * (`desktop.app.name`, not the bundle directory's `<name>-<arch>`), `Comment` the description,
  * `Icon` the entry's own id with the bundle's `AppIcon.png` / `AppIcon.svg` copied beside it as
  * `<id>.png` / `<id>.svg` (no icon: no `Icon=`), and the `desktop.linux.desktopEntry` keys;
- * `MimeType` gains the configured file types (and `Exec` a `%F` when it had no field code). Every
+ * `MimeType` gains the configured file types (and `Exec` a `%F` when it had no field code; `%u` for
+ * a web browser, whose `http` / `https` types it gains too). Every
  * other line stays as the runtime wrote it.
  *
  * @param bundleDir The finished Linux bundle directory.
@@ -244,7 +263,9 @@ export async function finishLinuxBundleEntry(
     const merged = [...new Set([...have, ...keys.mimeTypes])];
     updates.MimeType = merged.map((m) => `${m};`).join("");
     const exec = entryValue(text, "Exec");
-    if (exec !== undefined && !/%[fFuU]/.test(exec)) updates.Exec = `${exec} %F`;
+    // A web browser takes the URL (`%u`, which also passes a file); other apps the files.
+    const code = meta.webBrowser === true ? "%u" : "%F";
+    if (exec !== undefined && !/%[fFuU]/.test(exec)) updates.Exec = `${exec} ${code}`;
   }
   await Deno.writeTextFile(path, rewriteDesktopEntry(text, updates));
   return path;

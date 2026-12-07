@@ -16,6 +16,13 @@
  * A link is accepted only with a scheme declared in `desktop.app.deepLinks` (the runtime filters
  * launch arguments already; `openurl` is filtered again here).
  *
+ * A web browser (`desktop.app.webBrowser`) also gets the `http` / `https` links the OS hands it
+ * (the runtime passes them through the same lists and events): they go to their own `openUrls`
+ * queue (the page's `onOpenUrl`) and to the backend's `onOpenUrl` hooks, never to the deep-link
+ * queue and never to a pending auth session — `http` / `https` are never deep-link or
+ * `openAuthSession` callback schemes. An HTML file the OS opens with it is an opened file like any
+ * other (`onOpenFile`, a read-only handle).
+ *
  * An opened file is untrusted input — any program of the same user can open any path with the app
  * — so the page never gets authority from its path: it gets a READ-ONLY picked handle
  * ({@link PickedPaths}), the same scoping model a file dialog uses.
@@ -395,6 +402,20 @@ interface QueuedOpenedFile {
   readonly launch: boolean;
 }
 
+/** One queued web link (`http` / `https`, a web browser's), as the page and the backend get it. */
+export interface DesktopOpenUrlEvent {
+  /** The URL as the OS delivered it (`http:` or `https:`). Untrusted input. */
+  readonly url: string;
+  /** `true` for a link that cold-started the app. */
+  readonly launch: boolean;
+}
+
+/** A backend hook on web links (`runDesktop({ onOpenUrl })`, `host.onOpenUrl`). */
+export type DesktopOpenUrlHandler = (event: DesktopOpenUrlEvent) => void | Promise<void>;
+
+/** The schemes of the links a web browser (`desktop.app.webBrowser`) is handed. */
+const WEB_URL_SCHEMES: readonly string[] = ["http", "https"];
+
 /** The longest URL accepted (bytes of a reasonable deep link; longer ones are dropped). */
 const MAX_URL_CHARS = 8 * 1024;
 /** How many untaken links / files are kept (oldest dropped past it). */
@@ -417,11 +438,22 @@ export interface LaunchRouterOptions {
   readonly api?: DesktopAppApi;
   /** Resolve a path to a real, existing file (default `Deno.realPath` + `Deno.stat`). */
   readonly resolveFile?: (path: string) => Promise<string | undefined>;
+  /**
+   * `desktop.app.webBrowser`: accept `http` / `https` links into the `openUrls` queue and hand them
+   * to {@linkcode LaunchRouterOptions.onWebUrl}. Without it they are dropped, as any undeclared
+   * scheme is.
+   */
+  readonly webBrowser?: boolean;
+  /** Called with every accepted web link (the backend's `onOpenUrl` hooks), before the page's. */
+  readonly onWebUrl?: (event: DesktopOpenUrlEvent) => void;
 }
 
 /** What {@linkcode createLaunchRouter} returns. */
 export interface LaunchRouter {
-  /** The bridge capabilities `deepLinks` (take / owner / claim) and `openFiles` (take). */
+  /**
+   * The bridge capabilities `deepLinks` (take / owner / claim), `openFiles` (take) and `openUrls`
+   * (take; a web browser's `http` / `https` links).
+   */
   readonly capabilities: DesktopCapability[];
   /** Subscribe to the runtime's events and queue the cold-start links and files (once). */
   install(): void;
@@ -438,6 +470,12 @@ function schemeOf(url: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** The lower-case scheme of a non-empty URL string within the size cap, else `undefined`. */
+function acceptableScheme(url: unknown): string | undefined {
+  if (typeof url !== "string" || url === "" || url.length > MAX_URL_CHARS) return undefined;
+  return schemeOf(url);
 }
 
 /** The default file resolver: the real path of an existing regular file, else `undefined`. */
@@ -513,14 +551,32 @@ export function createLaunchRouter(options: LaunchRouterOptions): LaunchRouter {
   /** The schemes `claim` has force-registered this launch (at most once each). */
   const forced = new Set<string>();
   const files: QueuedOpenedFile[] = [];
+  const webUrls: DesktopOpenUrlEvent[] = [];
   let installed = false;
 
+  /** A web browser's `http` / `https` link: its own queue and the backend's hooks, nothing else. */
+  const acceptWebUrl = (url: string, launch: boolean): void => {
+    if (options.webBrowser !== true) return;
+    const event: DesktopOpenUrlEvent = { url, launch };
+    try {
+      options.onWebUrl?.(event);
+    } catch (err) {
+      console.error("desktop: an onOpenUrl hook failed", err);
+    }
+    enqueue(webUrls, event);
+    options.emit("openUrls", "available", null);
+  };
+
   const acceptUrl = (url: unknown, launch: boolean): void => {
-    if (typeof url !== "string" || url === "" || url.length > MAX_URL_CHARS) return;
-    const scheme = schemeOf(url);
-    if (scheme === undefined || !schemes.includes(scheme)) return;
-    if (options.claimAuthCallback?.(url) === true) return;
-    enqueue(links, { url, launch });
+    const scheme = acceptableScheme(url);
+    if (scheme === undefined) return;
+    const link = url as string; // acceptableScheme answers only for a string URL
+    // Checked before the deep-link schemes: a web link never reaches an auth session's claim
+    // (`http` / `https` are reserved, so they are never declared deep-link schemes either).
+    if (WEB_URL_SCHEMES.includes(scheme)) return acceptWebUrl(link, launch);
+    if (!schemes.includes(scheme)) return;
+    if (options.claimAuthCallback?.(link) === true) return;
+    enqueue(links, { url: link, launch });
     options.emit("deepLinks", "available", null);
   };
 
@@ -579,9 +635,14 @@ export function createLaunchRouter(options: LaunchRouterOptions): LaunchRouter {
     methods: { take: { handler: take(files) } },
     events: ["available"],
   };
+  const openUrls: DesktopCapability = {
+    name: "openUrls",
+    methods: { take: { handler: take(webUrls) } },
+    events: ["available"],
+  };
 
   return {
-    capabilities: [deepLinks, openFiles],
+    capabilities: [deepLinks, openFiles, openUrls],
     acceptUrl,
     acceptFile,
     install: () => {
@@ -599,6 +660,73 @@ export function createLaunchRouter(options: LaunchRouterOptions): LaunchRouter {
         for (const url of strings(detail.urls)) acceptUrl(url, false);
         for (const path of strings(detail.files)) void acceptFile(path, false);
       });
+    },
+  };
+}
+
+/** The backend's hooks on web links (what {@linkcode createOpenUrlHooks} returns). */
+export interface OpenUrlHooks {
+  /**
+   * Subscribe `fn`: the links that cold-started the app reach it on a microtask (however late it
+   * subscribes), ahead of every later link. Returns the unsubscribe.
+   */
+  add(fn: DesktopOpenUrlHandler): () => void;
+  /** Hand `event` to every hook (the router's `onWebUrl`). */
+  deliver(event: DesktopOpenUrlEvent): void;
+}
+
+/** One backend hook, and the links it has yet to get behind its cold-start replay. */
+interface OpenUrlHookEntry {
+  readonly fn: DesktopOpenUrlHandler;
+  queued?: DesktopOpenUrlEvent[];
+}
+
+/**
+ * The backend's `onOpenUrl` hooks (`runDesktop({ onOpenUrl })`, `onOpenUrl` on its result, an
+ * extension's `host.onOpenUrl`). Every web link reaches every hook present; the cold-start links
+ * (`launch: true`, at most 64) are kept and replayed once to each hook that
+ * subscribes, on a microtask, so a hook added after `runDesktop` resolved still sees the link that
+ * started the app. A hook's throw or rejection is reported through `warn`.
+ *
+ * @param warn Where a failing hook is reported.
+ * @returns The hooks.
+ */
+export function createOpenUrlHooks(warn: (message: string) => void): OpenUrlHooks {
+  const hooks = new Set<OpenUrlHookEntry>();
+  const early: DesktopOpenUrlEvent[] = [];
+  const failed = (err: unknown): void =>
+    warn(`an onOpenUrl handler failed: ${err instanceof Error ? err.message : err}`);
+  const call = (fn: DesktopOpenUrlHandler, event: DesktopOpenUrlEvent): void => {
+    let out: void | Promise<void>;
+    try {
+      out = fn(event);
+    } catch (err) {
+      return failed(err);
+    }
+    // A thenable's rejection is reported too (`Promise.resolve` adopts it).
+    if (out !== undefined) Promise.resolve(out).catch(failed);
+  };
+  const flush = (entry: OpenUrlHookEntry) => {
+    const queued = entry.queued ?? [];
+    entry.queued = undefined;
+    for (const event of queued) if (hooks.has(entry)) call(entry.fn, event);
+  };
+  return {
+    add(fn) {
+      const entry: OpenUrlHookEntry = { fn };
+      hooks.add(entry);
+      if (early.length > 0) {
+        entry.queued = [...early];
+        queueMicrotask(() => flush(entry));
+      }
+      return () => void hooks.delete(entry);
+    },
+    deliver(event) {
+      if (event.launch) enqueue(early, event);
+      for (const entry of [...hooks]) {
+        if (entry.queued) entry.queued.push(event);
+        else call(entry.fn, event);
+      }
     },
   };
 }

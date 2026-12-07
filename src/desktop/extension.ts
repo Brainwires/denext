@@ -23,6 +23,7 @@ import type {
 import type { DesktopWindowMenuItemHandler } from "./window-menu.ts";
 import type { DesktopAppMenusApi } from "./app-menus.ts";
 import type { DesktopNotificationClickListener } from "./notification-clicks.ts";
+import type { DesktopOpenUrlHandler } from "./launch-events.ts";
 import type { DesktopNotifyOptions, DesktopPostedNotification } from "./notify.ts";
 import type { DesktopSetWebAuthnProvider } from "./webauthn-provider.ts";
 import type { DesktopAuthenticator } from "./authenticator.ts";
@@ -275,10 +276,11 @@ export interface DesktopConfirmOptions {
  * items, `setMenu` / `setMenuItemState` / `setWindowMenuAppItems` / `onAppMenuItem` drive the app's
  * own top-level menus and each window's Window-menu items, `setDockMenu` / `onDockMenuItem` the
  * app's own Dock menu (and every Dock-menu click), `getApplicationMenu` / `getDockMenu` read the
- * native menus back for self-tests, `onSecondInstance` hears the app launched again, `onWillNavigate` sees (and may refuse)
- * every top-level navigation, `setWebAuthnProvider` makes the app the pages' WebAuthn provider,
- * `authenticator` is the platform authenticator, and `windows()` lists the open windows now. Each
- * subscription returns its unsubscribe.
+ * native menus back for self-tests, `onSecondInstance` hears the app launched again, `onOpenUrl` a
+ * web browser's `http` / `https` links, `onWillNavigate` sees (and may refuse) every top-level
+ * navigation, `setWebAuthnProvider` makes the app the pages' WebAuthn provider, `authenticator` is
+ * the platform authenticator, and `windows()` lists the open windows now. Each subscription
+ * returns its unsubscribe.
  */
 export interface DesktopExtensionHost extends DesktopAppMenusApi {
   /**
@@ -369,6 +371,15 @@ export interface DesktopExtensionHost extends DesktopAppMenusApi {
    * unsubscribe.
    */
   onNotificationClick(fn: DesktopNotificationClickListener): () => void;
+  /**
+   * With `desktop.app.webBrowser` on: call `fn` with every `http` / `https` link the OS hands the
+   * app, `{ url, launch }`, as `runDesktop({ onOpenUrl })` is. The link that started the app reaches
+   * `fn` too (`launch: true`, on a microtask after it subscribed). The pages get the same links
+   * (`onOpenUrl` from `denext/desktop/app`); they never reach `onDeepLink` or an auth session. The
+   * URL is untrusted input. A throw or a rejection is logged. Never called without
+   * `desktop.app.webBrowser` and denext's pinned runtime. Returns the unsubscribe.
+   */
+  onOpenUrl(fn: DesktopOpenUrlHandler): () => void;
   /**
    * Post an OS notification now, as a page's `Notification` does and through the same path (the
    * `notifications` capability): `title`, and optionally `body`, `tag` (another with the same tag

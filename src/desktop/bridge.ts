@@ -76,6 +76,7 @@ import type { DesktopWillNavigateHandler } from "./will-navigate.ts";
 import type { DesktopNotificationClickListener } from "./notification-clicks.ts";
 import type { DesktopSetWebAuthnProvider } from "./webauthn-provider.ts";
 import { authenticator, type DesktopAuthenticator } from "./authenticator.ts";
+import type { DesktopOpenUrlHandler } from "./launch-events.ts";
 import { desktopBackendNotifier, type DesktopNotify } from "./notify.ts";
 import { readCapped, TIMED_OUT as BODY_TIMED_OUT } from "../utils/read-capped.ts";
 
@@ -204,6 +205,12 @@ export interface DesktopBridgeOptions {
    * `denext/desktop` exports).
    */
   readonly authenticator?: DesktopAuthenticator;
+  /**
+   * Subscribe to a web browser's `http` / `https` links (`desktop.app.webBrowser`): what
+   * {@link DesktopExtensionHost.onOpenUrl} delegates to. Without it (no desktop runtime, a test) a
+   * subscription is kept by nobody.
+   */
+  readonly onOpenUrl?: (fn: DesktopOpenUrlHandler) => () => void;
 }
 
 /**
@@ -650,6 +657,7 @@ export function createDesktopBridge(
     ...hostAppMenus(options.appMenus),
     onSecondInstance: (fn) => options.onSecondInstance?.(fn) ?? (() => {}),
     onNotificationClick: (fn) => options.onNotificationClick?.(fn) ?? (() => {}),
+    onOpenUrl: (fn) => options.onOpenUrl?.(fn) ?? (() => {}),
     notify,
     onWillNavigate: (fn) => options.onWillNavigate?.(fn) ?? (() => {}),
     setWebAuthnProvider: (handler, providerOptions) => {

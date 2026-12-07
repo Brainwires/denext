@@ -895,6 +895,68 @@ Deno.test("runDesktop (pinned runtime): runtime.notify posts through the notific
   }
 });
 
+Deno.test("runDesktop (pinned runtime): a web browser's http(s) links reach onOpenUrl, the extensions and the runtime, never the deep links", async () => {
+  const outDir = await exportDir();
+  FakeMenuWindow.all = [];
+  try {
+    const { desktop } = quittingDesktop(() => FakeMenuWindow.all);
+    Object.assign(desktop, { launchUrls: ["https://example.com/cold", "myapp://x"] });
+    const fromRunDesktop: unknown[] = [];
+    const fromHost: unknown[] = [];
+    const fromRuntime: unknown[] = [];
+    let host: DesktopExtensionHost | undefined;
+    const ext: DesktopCapability = { name: "ext", methods: {}, setup: (h) => void (host = h) };
+    const { runtime } = await boot({
+      outDir,
+      port: 1,
+      app: { webBrowser: true },
+      deepLinks: ["myapp"],
+      capabilities: [ext],
+      onOpenUrl: (event) => void fromRunDesktop.push(event),
+    }, { deno: { BrowserWindow: FakeMenuWindow, desktop, exit: () => {} } });
+    // Subscribed after runDesktop resolved: the cold-start link still arrives.
+    const offHost = host!.onOpenUrl((event) => void fromHost.push(event));
+    const offRuntime = runtime.onOpenUrl((event) => void fromRuntime.push(event));
+    await until(() => fromRuntime.length === 1 && fromHost.length === 1);
+    const cold = { url: "https://example.com/cold", launch: true };
+    assertEquals([fromRunDesktop, fromHost, fromRuntime], [[cold], [cold], [cold]]);
+    desktop.dispatchEvent(new CustomEvent("openurl", { detail: { url: "http://example.com/2" } }));
+    const warm = { url: "http://example.com/2", launch: false };
+    assertEquals([fromRunDesktop[1], fromHost[1], fromRuntime[1]], [warm, warm, warm]);
+    // A deep link is not a web link.
+    desktop.dispatchEvent(new CustomEvent("openurl", { detail: { url: "myapp://y" } }));
+    assertEquals([fromRunDesktop.length, fromHost.length, fromRuntime.length], [2, 2, 2]);
+    offHost();
+    offRuntime();
+  } finally {
+    FakeBrowserWindow.last = undefined;
+    FakeMenuWindow.all = [];
+    await Deno.remove(outDir, { recursive: true });
+  }
+});
+
+Deno.test("runDesktop (pinned runtime): without desktop.app.webBrowser no http(s) link reaches onOpenUrl", async () => {
+  const outDir = await exportDir();
+  FakeMenuWindow.all = [];
+  try {
+    const { desktop } = quittingDesktop(() => FakeMenuWindow.all);
+    Object.assign(desktop, { launchUrls: ["https://example.com/cold"] });
+    const got: unknown[] = [];
+    await boot({
+      outDir,
+      port: 1,
+      onOpenUrl: (event) => void got.push(event),
+    }, { deno: { BrowserWindow: FakeMenuWindow, desktop, exit: () => {} } });
+    desktop.dispatchEvent(new CustomEvent("openurl", { detail: { url: "https://example.com/" } }));
+    await new Promise((r) => setTimeout(r, 10));
+    assertEquals(got, []);
+  } finally {
+    FakeBrowserWindow.last = undefined;
+    FakeMenuWindow.all = [];
+    await Deno.remove(outDir, { recursive: true });
+  }
+});
+
 Deno.test("runDesktop: runtime.notify is not_enabled without the notifications capability", async () => {
   const outDir = await exportDir();
   FakeMenuWindow.all = [];
