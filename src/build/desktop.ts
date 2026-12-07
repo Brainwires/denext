@@ -387,6 +387,7 @@ export {
 // it, straight from the runtime's `Deno.desktop.defaultBrowser` (the page's twins are in
 // `denext/desktop/app`).
 export {
+  type DefaultBrowserOptions,
   type DefaultBrowserResult,
   type DefaultBrowserStatus,
   defaultBrowserStatus,

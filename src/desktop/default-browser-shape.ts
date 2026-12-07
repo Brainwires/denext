@@ -44,7 +44,9 @@ export type DefaultBrowserResult =
 
 /** What `setAsDefaultBrowser` resolves to: the result and the status afterwards. */
 export interface SetDefaultBrowserOutcome {
+  /** How the request ended (`"settings-opened"`: Windows, where the user picks in Settings). */
   readonly result: DefaultBrowserResult;
+  /** Whether the app is the default browser now, as `defaultBrowserStatus()` reports. */
   readonly status: DefaultBrowserStatus;
 }
 

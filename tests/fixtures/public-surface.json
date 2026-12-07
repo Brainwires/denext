@@ -1977,6 +1977,7 @@
     "DESKTOP_TREE_RESOURCE:variable",
     "DESKTOP_VC_RUNTIME_DLLS:variable",
     "DESKTOP_WS_URL_ENV:variable",
+    "DefaultBrowserOptions:interface",
     "DefaultBrowserResult:typeAlias",
     "DefaultBrowserStatus:interface",
     "DesktopAppDirs:interface",
