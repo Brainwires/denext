@@ -28,6 +28,17 @@ and this project adheres to
   reports everything `false` with a reason, `verifyUser()` resolves `unavailable` and the key calls
   reject `unsupported`. No `desktop add` capability and no baked permission.
 
+### Security
+
+- **`safeFetch` checks addresses at connect time on denext's Deno.** Where
+  `Deno.createHttpClient` takes `denyAddresses`, `safeFetch` (and the image optimizer's and
+  the OAuth / OIDC / SAML metadata fetches built on it) sends through one cached client that
+  denies its address policy: the runtime resolves the name, refuses any denied address, connects
+  only to the addresses it checked and checks the connected peer, on every redirect hop and for a
+  proxy's destination. The runtime's `metadata` preset also refuses cloud metadata endpoints
+  outside the private ranges. Its refusal is the same `SafeFetchError` (`blocked-address`), and
+  the options are unchanged; on stock Deno the userland resolve-check-pin path runs as before.
+
 ## [4.25.3] - 2026-12-07
 
 ### Added

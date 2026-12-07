@@ -471,7 +471,8 @@ export type FetchLike = (url: URL, init: RequestInit) => Promise<Response>;
  *
  * The default `fetchImpl` ({@linkcode pinnedFetch}) additionally resolves the host,
  * rejects it if any resolved address is internal, and connects to that pinned IP —
- * closing DNS rebinding (an allowlisted name pointed at an internal address).
+ * closing DNS rebinding (an allowlisted name pointed at an internal address). On denext's
+ * Deno the runtime makes that check at connect time (`Deno.createHttpClient({ denyAddresses })`).
  *
  * @param start The initial (already-parsed) source URL.
  * @param opts The optimizer options carrying the allowlist.
