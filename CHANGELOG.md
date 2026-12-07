@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [4.25.3] - 2026-12-07
+
 ### Added
 
 - **Nix package.** Each stable release publishes a Nix flake to `Brainwires/nix-denext`
@@ -23628,7 +23630,8 @@ reconciler, the router, the middleware runner, **and** the linter together.
   `notFound()`, middleware, client navigation, and the lint plugin — 75 passing.
   Ships a tiny in-memory DOM shim so reconciler tests need no third-party DOM.
 
-[Unreleased]: https://github.com/Brainwires/denext/compare/v4.25.2...development
+[Unreleased]: https://github.com/Brainwires/denext/compare/v4.25.3...development
+[4.25.3]: https://jsr.io/@denext/denext@4.25.3
 [4.25.2]: https://jsr.io/@denext/denext@4.25.2
 [4.25.1]: https://jsr.io/@denext/denext@4.25.1
 [4.25.0]: https://jsr.io/@denext/denext@4.25.0
