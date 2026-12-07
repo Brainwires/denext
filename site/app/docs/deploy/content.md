@@ -638,11 +638,12 @@ On denext's Deno toolchain the address check runs at connect time, inside the ru
 `safeFetch` sends through one cached `Deno.createHttpClient({ denyAddresses })` client built
 with the same policy, so the runtime resolves the name itself, refuses when any address is
 denied, connects only to the addresses it checked and checks the connected socket's peer — on
-every redirect hop, and for the destination behind an `HTTP_PROXY` / `HTTPS_PROXY` too (the hop
-to the proxy itself is not checked). A refusal is the same `SafeFetchError` with `code:
+every redirect hop. There `safeFetch` follows an `HTTP_PROXY` / `HTTPS_PROXY` from the
+environment, as `fetch` does, and the runtime checks the destination behind it (the hop to the
+proxy itself is not checked). A refusal is the same `SafeFetchError` with `code:
 "blocked-address"`. The client is built with the runtime's `loopback`, `private`, `link-local`
-and `metadata` presets as well, so cloud metadata endpoints outside those ranges (Azure's
-WireServer, for one) are refused there too. On a runtime without `denyAddresses`
+and `metadata` presets as well; the userland list also refuses Azure's WireServer
+(168.63.129.16), so both paths refuse the same cloud metadata endpoints. On a runtime without `denyAddresses`
 (`DENEXT_DENO=stock`) `safeFetch` resolves, checks and pins in userland as above, with the
 same options and errors.
 

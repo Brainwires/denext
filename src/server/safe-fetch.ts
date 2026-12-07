@@ -57,6 +57,8 @@ const FORBIDDEN_IPV4: readonly (readonly [string, number])[] = [
   ["198.51.100.0", 24],
   ["203.0.113.0", 24],
   ["224.0.0.0", 3],
+  // Azure's WireServer (instance metadata and agent channel), as the runtime's "metadata" preset.
+  ["168.63.129.16", 32],
 ];
 
 /** A dotted IPv4's four octets, or `null` when it is not four integers in 0-255. */
