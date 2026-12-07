@@ -8,6 +8,32 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [4.25.3] - 2026-12-07
+
+### Added
+
+- **Nix package.** Each stable release publishes a Nix flake to `Brainwires/nix-denext`
+  (`nix profile install github:Brainwires/nix-denext`) for Linux and macOS on x86_64 and arm64,
+  NixOS included. The package carries denext's Deno toolchain, patched for the Nix store, and
+  hands it over with the new `DENEXT_PACKAGED_TOOLCHAIN=<dir>`: denext runs a package manager's
+  toolchain with no download once its `deno --version` proves it is the pinned build, and refuses a
+  mismatched one with the fix. The upgrade hint of a Nix-installed denext is
+  `nix profile upgrade denext`. The Homebrew tap is now `brew install brainwires/tap/denext`.
+
+### Security
+
+- **Runtime 3.0.0-denext.41.** The bundled Deno toolchain and Desktop runtime move to
+  3.0.0-denext.41 (rollback 3.0.0-denext.40), a security release: its WebRTC engine (rtci 0.6.8)
+  no longer leaves the X25519MLKEM768 shared secret in freed memory, verifies DTLS 1.2 ECDSA
+  signatures with the certificate's own curve, adds SecP384r1MLKEM1024 key exchange and reports the
+  negotiated group as `RTCStatsReport`'s `tlsGroup`, and fixes NACK (a late retransmission no
+  longer silences NACKs for 10 s). Installs on an older runtime can also move with
+  `denext runtime upgrade`.
+- **`@denext/swc` 76.0.2 is rebuilt on serde_json 1.0.157** (RUSTSEC-2026-0649: a `RawValue`
+  read from a map skipped JSON validation; RUSTSEC-2026-0650: parsing deeply nested JSON could
+  overflow the stack). denext's build parses source with it; a project picks it up through
+  `^76.0.0` once its dependency-age hold lets 76.0.2 in.
+
 ## [4.25.2] - 2026-12-07
 
 ### Changed
@@ -23604,7 +23630,8 @@ reconciler, the router, the middleware runner, **and** the linter together.
   `notFound()`, middleware, client navigation, and the lint plugin — 75 passing.
   Ships a tiny in-memory DOM shim so reconciler tests need no third-party DOM.
 
-[Unreleased]: https://github.com/Brainwires/denext/compare/v4.25.2...development
+[Unreleased]: https://github.com/Brainwires/denext/compare/v4.25.3...development
+[4.25.3]: https://jsr.io/@denext/denext@4.25.3
 [4.25.2]: https://jsr.io/@denext/denext@4.25.2
 [4.25.1]: https://jsr.io/@denext/denext@4.25.1
 [4.25.0]: https://jsr.io/@denext/denext@4.25.0

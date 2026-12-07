@@ -1,0 +1,80 @@
+# CI of the Nix flake repository (Brainwires/nix-denext), kept in denext's tree at
+# packaging/nix/ci.yml and copied to the flake repository as .github/workflows/ci.yml.
+#
+# denext's release job commits flake.nix, package.nix and sources.json there for every stable
+# release (scripts/publish-package-manifests.ts); this checks each push: the flake evaluates and its
+# checks pass (`denext --version`, the packaged toolchain's `deno --version`), the package builds and
+# runs, and on Linux and macOS a fresh app scaffolds and builds with the packaged toolchain.
+
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  flake:
+    name: ${{ matrix.system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: x86_64-linux, runner: ubuntu-latest, smoke: true }
+          - { system: aarch64-linux, runner: ubuntu-24.04-arm, smoke: false }
+          - { system: aarch64-darwin, runner: macos-latest, smoke: true }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: nix flake check
+        run: nix flake check --print-build-logs
+
+      - name: nix build
+        run: |
+          nix build --print-build-logs .#denext
+          ls -l result/bin
+
+      - name: nix run . -- --version
+        run: |
+          out="$(nix run . -- --version)"
+          echo "$out"
+          version="$(nix eval --raw --impure --expr '(builtins.fromJSON (builtins.readFile ./sources.json)).version')"
+          echo "$out" | grep -F "denext $version (binary)"
+
+      # A fresh app, scaffolded with the default template and no prompts, built with the packaged
+      # toolchain: proves `denext` runs its project code on the Nix store's Deno (no download).
+      - name: Smoke - create and build an app
+        if: ${{ matrix.smoke }}
+        env:
+          DENEXT_NO_DEPRECATION_WARNINGS: "1"
+        run: |
+          set -eu
+          denext="$PWD/result/bin/denext"
+          cd "$RUNNER_TEMP"
+          "$denext" create smoke-app --yes --no-vscode
+          cd smoke-app
+          "$denext" runtime version
+          "$denext" build
+          test -d .denext
+          # The toolchain came from the package: no `deno` was downloaded into denext's cache.
+          downloaded="$(find "${DENO_DIR:-$HOME/.cache/deno}/denext-deno" \
+            "$HOME/Library/Caches/deno/denext-deno" -type f -name deno 2>/dev/null || true)"
+          if [ -n "$downloaded" ]; then
+            echo "$downloaded"
+            echo "::error::denext downloaded its toolchain instead of running the packaged one"
+            exit 1
+          fi

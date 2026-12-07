@@ -469,12 +469,17 @@ will publish. `publish.yml` is on `main` with `permissions: id-token: write`.
    generated manifests to the GitHub release (`scripts/gen-package-manifests.ts`,
    from its `SHA256SUMS`): `denext.rb` (Homebrew), `denext.json` (Scoop) and
    `Brainwires.denext.yaml` + `.installer.yaml` + `.locale.en-US.yaml` (winget),
-   each naming the Windows x64 and Arm64 archives where it applies. The
+   each naming the Windows x64 and Arm64 archives where it applies, and the Nix
+   flake: `flake.nix` + `package.nix` (the same every release) and `sources.json`
+   (the version, and per system the archive's and the tag's Deno toolchain zip's
+   URL and SRI hash; `scripts/gen-nix-package.ts`). The
    `package-managers` job of publish.yml then publishes them with
    `scripts/publish-package-manifests.ts`: `denext.rb` → the tap's
-   `Formula/denext.rb`, `denext.json` → the bucket's `bucket/denext.json` (both
-   committed to the default branch through the GitHub contents API; an unchanged
-   file is not re-committed), and the three YAML files → a pull request to
+   `Formula/denext.rb`, `denext.json` → the bucket's `bucket/denext.json`, the
+   three flake files → the root of the Nix flake repository (all committed to the
+   default branch through the GitHub contents API; an unchanged file is not
+   re-committed, so a release changes only `sources.json`), and the three YAML
+   files → a pull request to
    `microsoft/winget-pkgs` adding `manifests/b/Brainwires/denext/<version>/`, from
    a branch of the winget-pkgs fork (synced with upstream first; a version already
    merged or with an open pull request is not resubmitted). A release candidate
@@ -483,22 +488,30 @@ will publish. `publish.yml` is on `main` with `permissions: id-token: write`.
    stays green; a failed publish fails only that job, never the release, and
    re-running it is safe. Preview a run with
    `deno run -A scripts/publish-package-manifests.ts --version vX.Y.Z --dir <dir with the manifests> --dry-run`
-   (`gh release download vX.Y.Z -p denext.rb -p denext.json -p 'Brainwires.denext*.yaml' -D <dir>`
+   (`gh release download vX.Y.Z -p denext.rb -p denext.json -p 'Brainwires.denext*.yaml' -p flake.nix -p package.nix -p sources.json -D <dir>`
    fetches them). `install.sh` and `install.ps1` need nothing: they resolve the
    latest release themselves (the served copies under `site/public/` go live
    with the docs deploy).
 
    **One-time setup** (until it is done, the job only prints notices):
-   - **Homebrew tap:** create the public repo `Brainwires/homebrew-denext`,
-     initialized with a README (the `homebrew-` prefix is what makes
-     `brew install brainwires/denext/denext` find it). Create a fine-grained
-     personal access token (resource owner `Brainwires`, only that repository,
-     **Contents: Read and write**) and store it as the repository secret
-     `HOMEBREW_TAP_TOKEN` in `Brainwires/denext`.
+   - **Homebrew tap:** the public repo `Brainwires/homebrew-tap` (the
+     `homebrew-` prefix is what makes `brew install brainwires/tap/denext` find
+     it; the repository variable `HOMEBREW_TAP_REPO` is set to it, which is also
+     the default). Create a fine-grained personal access token (resource owner
+     `Brainwires`, only that repository, **Contents: Read and write**) and store
+     it as the repository secret `HOMEBREW_TAP_TOKEN` in `Brainwires/denext`.
    - **Scoop bucket:** create the public repo `Brainwires/scoop-denext`,
      initialized with a README, and a fine-grained token the same way (only
      that repository, **Contents: Read and write**) as `SCOOP_BUCKET_TOKEN`.
      Users add it with `scoop bucket add denext https://github.com/Brainwires/scoop-denext`.
+   - **Nix flake:** the public repo `Brainwires/nix-denext` (it exists, with a
+     README), and a fine-grained token the same way (only that repository,
+     **Contents: Read and write**) as `NIX_REPO_TOKEN`. Copy
+     `packaging/nix/README.md` to its `README.md` and `packaging/nix/ci.yml` to
+     its `.github/workflows/ci.yml`, and commit a `flake.lock` (`nix flake lock`)
+     once the first release's files are there; the release job never touches
+     those. Users install with
+     `nix profile install github:Brainwires/nix-denext`.
    - **winget:** fork `microsoft/winget-pkgs` (to `Brainwires/winget-pkgs` by
      default). A fine-grained token cannot open a pull request on a repository
      its owner doesn't own, so create a **classic** personal access token with
@@ -507,7 +520,7 @@ will publish. `publish.yml` is on `main` with `permissions: id-token: write`.
      which winget-pkgs moderators review by hand (sign the Microsoft CLA when
      their bot asks); later ones are `New version:`.
    - **Other repository names:** set the repository _variables_
-     `HOMEBREW_TAP_REPO`, `SCOOP_BUCKET_REPO` or `WINGET_FORK_REPO` (`owner/name`)
+     `HOMEBREW_TAP_REPO`, `SCOOP_BUCKET_REPO`, `WINGET_FORK_REPO` or `NIX_REPO` (`owner/name`)
      in `Brainwires/denext`; unset means the defaults above.
    - **Backfill:** a stable release cut before the setup was finished is
      published by re-running its `package-managers` job (`gh run rerun <id>

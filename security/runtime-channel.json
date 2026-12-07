@@ -1,6 +1,21 @@
 {
   "releases": [
     {
+      "version": "3.0.0-denext.41",
+      "tag": "denext-runtime-v3.0.0-denext.41",
+      "deno": "2.9.8",
+      "releasedAt": "2026-12-07T06:59:47Z",
+      "minDenext": "4.24.1",
+      "security": true,
+      "esbuild": "0.25.5",
+      "laufeyApi": 62,
+      "minGlibc": "2.27",
+      "doc": {
+        "sha256": "e691732a93f91a2803934c56f685868689120ae14ca0c3c4f58791741440e66f",
+        "size": 15056
+      }
+    },
+    {
       "version": "3.0.0-denext.40",
       "tag": "denext-runtime-v3.0.0-denext.40",
       "deno": "2.9.8",

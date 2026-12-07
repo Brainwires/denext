@@ -6,15 +6,20 @@
 //   Brainwires.denext.yaml                 the winget manifest set (Windows x64 + arm64, a portable zip:
 //   Brainwires.denext.installer.yaml         winget unpacks it and puts `denext` on PATH)
 //   Brainwires.denext.locale.en-US.yaml
+//   flake.nix, package.nix, sources.json   the Nix flake (Linux + macOS, arm64 + x86_64), with
+//                                          denext's Deno toolchain packaged beside the CLI
+//                                          (scripts/gen-nix-package.ts)
 //
 // Nothing here publishes them: scripts/publish-package-manifests.ts does, for a stable release
 // (`denext.rb` to the Homebrew tap, `denext.json` to the Scoop bucket, the winget set as a PR to
-// microsoft/winget-pkgs under manifests/b/Brainwires/denext/<version>/). See CONTRIBUTING.md →
-// "Package managers".
+// microsoft/winget-pkgs under manifests/b/Brainwires/denext/<version>/, the flake files to the
+// Nix flake repository). See CONTRIBUTING.md → "Package managers".
 //
-//   deno run -A scripts/gen-package-manifests.ts --version v3.0.2 --sums dist/SHA256SUMS --out dist
+//   deno run -A scripts/gen-package-manifests.ts --version v3.0.2 --sums dist/SHA256SUMS --out dist \
+//     [--toolchain-pin <deno-toolchain-pin.json>]   (default: this checkout's src/build/ pin)
 
 import { join } from "@std/path";
+import { nixFiles, nixSources, type NixToolchainPin } from "./gen-nix-package.ts";
 
 /** The repository the release assets live in. */
 export const REPO = "Brainwires/denext";
@@ -54,6 +59,8 @@ export interface ReleaseInfo {
   readonly tag: string;
   /** archive name → SHA-256 hex. */
   readonly sums: ReadonlyMap<string, string>;
+  /** The Deno toolchain pin the release was built with; the Nix flake is generated only with it. */
+  readonly toolchain?: NixToolchainPin;
 }
 
 /** The download URL of a release archive. */
@@ -183,12 +190,20 @@ export function wingetManifests(r: ReleaseInfo): Record<string, string> {
   };
 }
 
-/** Every manifest file: name → contents. */
+/** The Nix flake's files (`flake.nix`, `package.nix`, `sources.json`); needs `r.toolchain`. */
+export function nixManifests(r: ReleaseInfo): Record<string, string> {
+  if (!r.toolchain) throw new Error("the Nix flake needs the release's Deno toolchain pin");
+  const archive = (triple: string) => ({ url: url(r, triple), sha256: sha(r, triple) });
+  return nixFiles(nixSources(bare(r.tag), archive, r.toolchain), DESCRIPTION);
+}
+
+/** Every manifest file: name → contents (the Nix flake's when `r.toolchain` is given). */
 export function packageManifests(r: ReleaseInfo): Record<string, string> {
   return {
     "denext.rb": homebrewFormula(r),
     "denext.json": scoopManifest(r),
     ...wingetManifests(r),
+    ...(r.toolchain ? nixManifests(r) : {}),
   };
 }
 
@@ -209,8 +224,13 @@ if (import.meta.main) {
   const tag = arg(Deno.args, "version");
   const sums = parseSums(await Deno.readTextFile(arg(Deno.args, "sums")));
   const out = arg(Deno.args, "out");
+  const i = Deno.args.indexOf("--toolchain-pin");
+  const pinFile = i === -1
+    ? new URL("../src/build/deno-toolchain-pin.json", import.meta.url)
+    : Deno.args[i + 1];
+  const toolchain = JSON.parse(await Deno.readTextFile(pinFile)) as NixToolchainPin;
   await Deno.mkdir(out, { recursive: true });
-  for (const [name, text] of Object.entries(packageManifests({ tag, sums }))) {
+  for (const [name, text] of Object.entries(packageManifests({ tag, sums, toolchain }))) {
     await Deno.writeTextFile(join(out, name), text);
     console.log(`wrote ${join(out, name)}`);
   }

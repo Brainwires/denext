@@ -24,12 +24,16 @@ const MANIFESTS = {
   "Brainwires.denext.yaml": "PackageIdentifier: Brainwires.denext\n",
   "Brainwires.denext.installer.yaml": "Installers: []\n",
   "Brainwires.denext.locale.en-US.yaml": "PackageLocale: en-US\n",
+  "flake.nix": "{ outputs = _: { }; }\n",
+  "package.nix": "{ stdenv }: stdenv.mkDerivation { }\n",
+  "sources.json": '{ "version": "4.2.0" }\n',
 };
 
 const ALL_TOKENS: Record<string, string> = {
   HOMEBREW_TAP_TOKEN: "tap-token",
   SCOOP_BUCKET_TOKEN: "bucket-token",
   WINGET_TOKEN: "winget-token",
+  NIX_REPO_TOKEN: "nix-token",
 };
 
 const envOf = (vars: Record<string, string>) => (name: string) => vars[name] || undefined;
@@ -58,15 +62,16 @@ const NOT_FOUND: GhResult = { code: 1, stdout: "", stderr: "gh: Not Found (HTTP 
 const file = (text: string, sha = "abc123"): GhResult =>
   OK(JSON.stringify({ sha, content: encodeBase64(new TextEncoder().encode(text)) }));
 
-Deno.test("publish manifests: a stable release with every token publishes all three", () => {
+Deno.test("publish manifests: a stable release with every token publishes all four", () => {
   const plans = planPublish("v4.2.0", envOf(ALL_TOKENS), MANIFESTS);
   assertEquals(plans.map((p) => [p.id, p.action]), [
     ["homebrew", "publish"],
     ["scoop", "publish"],
     ["winget", "publish"],
+    ["nix", "publish"],
   ]);
-  const [brew, scoop, winget] = plans as Publish[];
-  assertEquals(brew.repo, "Brainwires/homebrew-denext");
+  const [brew, scoop, winget, nix] = plans as Publish[];
+  assertEquals(brew.repo, "Brainwires/homebrew-tap");
   assertEquals(Object.keys(brew.files), ["Formula/denext.rb"]);
   assertEquals(brew.message, "denext 4.2.0");
   assertEquals(scoop.repo, "Brainwires/scoop-denext");
@@ -78,6 +83,10 @@ Deno.test("publish manifests: a stable release with every token publishes all th
     "manifests/b/Brainwires/denext/4.2.0/Brainwires.denext.installer.yaml",
     "manifests/b/Brainwires/denext/4.2.0/Brainwires.denext.locale.en-US.yaml",
   ]);
+  assertEquals(nix.repo, "Brainwires/nix-denext");
+  assertEquals(nix.secret, "NIX_REPO_TOKEN");
+  assertEquals(Object.keys(nix.files), ["flake.nix", "package.nix", "sources.json"]);
+  assertEquals(nix.message, "denext 4.2.0");
   // No token ever enters a plan.
   assert(!JSON.stringify(plans).includes("tap-token"));
 });
@@ -86,7 +95,7 @@ Deno.test("publish manifests: a prerelease publishes nowhere, tokens or not", ()
   assert(isPrerelease("v4.2.0-rc.1"));
   assert(!isPrerelease("v4.2.0"));
   const plans = planPublish("v4.2.0-rc.1", envOf(ALL_TOKENS), {});
-  assertEquals(plans.map((p) => p.action), ["skip", "skip", "skip"]);
+  assertEquals(plans.map((p) => p.action), ["skip", "skip", "skip", "skip"]);
   for (const p of plans) assertStringIncludes(describePlan(p), "prerelease");
 });
 
@@ -96,9 +105,10 @@ Deno.test("publish manifests: a missing (or empty) token skips just that manager
     envOf({ HOMEBREW_TAP_TOKEN: "t", SCOOP_BUCKET_TOKEN: "" }),
     MANIFESTS,
   );
-  assertEquals(plans.map((p) => p.action), ["publish", "skip", "skip"]);
+  assertEquals(plans.map((p) => p.action), ["publish", "skip", "skip", "skip"]);
   assertStringIncludes(describePlan(plans[1]), "no SCOOP_BUCKET_TOKEN secret");
   assertStringIncludes(describePlan(plans[2]), "no WINGET_TOKEN secret");
+  assertStringIncludes(describePlan(plans[3]), "no NIX_REPO_TOKEN secret");
 });
 
 Deno.test("publish manifests: repository overrides come from the environment", () => {
@@ -108,6 +118,7 @@ Deno.test("publish manifests: repository overrides come from the environment", (
       ...ALL_TOKENS,
       HOMEBREW_TAP_REPO: "me/homebrew-x",
       WINGET_FORK_REPO: "me/winget-pkgs",
+      NIX_REPO: "me/nix-x",
     }),
     MANIFESTS,
   ) as Publish[];
@@ -115,6 +126,7 @@ Deno.test("publish manifests: repository overrides come from the environment", (
     "me/homebrew-x",
     "Brainwires/scoop-denext",
     "me/winget-pkgs",
+    "me/nix-x",
   ]);
 });
 
@@ -132,13 +144,14 @@ Deno.test("publish manifests: --dry-run prints the plan and calls nothing", asyn
   assert(ok);
   assertEquals(calls, []);
   assertEquals(lines, [
-    '[dry run] Homebrew: commit "denext 4.2.0" to Brainwires/homebrew-denext (Formula/denext.rb)',
+    '[dry run] Homebrew: commit "denext 4.2.0" to Brainwires/homebrew-tap (Formula/denext.rb)',
     "Scoop: skipped — no SCOOP_BUCKET_TOKEN secret is set",
     '[dry run] winget: pull request "New version: Brainwires.denext version 4.2.0" to ' +
     "microsoft/winget-pkgs from Brainwires/winget-pkgs:Brainwires.denext-4.2.0 adding " +
     "manifests/b/Brainwires/denext/4.2.0/Brainwires.denext.yaml, " +
     "manifests/b/Brainwires/denext/4.2.0/Brainwires.denext.installer.yaml, " +
     "manifests/b/Brainwires/denext/4.2.0/Brainwires.denext.locale.en-US.yaml",
+    "Nix: skipped — no NIX_REPO_TOKEN secret is set",
   ]);
 });
 
@@ -152,7 +165,7 @@ Deno.test("publish manifests: under Actions a skip is a notice, and the run stay
     log: (l) => lines.push(l),
   });
   assert(ok);
-  assertEquals(lines.length, 3);
+  assertEquals(lines.length, 4);
   for (const l of lines) assert(l.startsWith("::notice title="), l);
 });
 
@@ -163,12 +176,12 @@ Deno.test("publish manifests: the tap gets a new file, or an updated one, by its
   assertEquals(await executePlan(brew, fresh.gh, envOf(ALL_TOKENS)), "published");
   const put = fresh.calls.find((c) => c.args.includes("-X PUT"))!;
   assertEquals(put.token, "tap-token");
-  assertStringIncludes(put.args, "repos/Brainwires/homebrew-denext/contents/Formula/denext.rb");
+  assertStringIncludes(put.args, "repos/Brainwires/homebrew-tap/contents/Formula/denext.rb");
   assertStringIncludes(put.args, "message=denext 4.2.0");
   assertStringIncludes(put.args, `content=${encodeBase64(MANIFESTS["denext.rb"])}`);
   assert(!put.args.includes("sha="), put.args);
   // Existing and different: updated by its sha.
-  const old = fakeGh([[/^api repos\/Brainwires\/homebrew-denext\/contents\//, file("old", "s1")]]);
+  const old = fakeGh([[/^api repos\/Brainwires\/homebrew-tap\/contents\//, file("old", "s1")]]);
   assertEquals(await executePlan(brew, old.gh, envOf(ALL_TOKENS)), "published");
   assertStringIncludes(old.calls.at(-1)!.args, "sha=s1");
   // Existing and identical: no commit.
@@ -180,7 +193,7 @@ Deno.test("publish manifests: the tap gets a new file, or an updated one, by its
 Deno.test("publish manifests: a failed commit fails that manager, not the others", async () => {
   const lines: string[] = [];
   const { gh, calls } = fakeGh([
-    [/-X PUT repos\/Brainwires\/homebrew-denext/, { code: 1, stdout: "", stderr: "HTTP 403" }],
+    [/-X PUT repos\/Brainwires\/homebrew-tap/, { code: 1, stdout: "", stderr: "HTTP 403" }],
   ]);
   const ok = await run({
     tag: "v4.2.0",
@@ -192,7 +205,32 @@ Deno.test("publish manifests: a failed commit fails that manager, not the others
   assert(!ok);
   assert(lines.some((l) => l.startsWith("error: gh api -X PUT failed")), lines.join("\n"));
   assert(calls.some((c) => c.args.includes("-X PUT repos/Brainwires/scoop-denext")));
-  assertEquals(lines.at(-1), "winget: skipped — no WINGET_TOKEN secret is set");
+  assertEquals(lines.at(-2), "winget: skipped — no WINGET_TOKEN secret is set");
+});
+
+Deno.test("publish manifests: the flake repo gets only the files that changed", async () => {
+  const nix = (planPublish("v4.2.0", envOf(ALL_TOKENS), MANIFESTS) as Publish[])[3];
+  // flake.nix and package.nix are the same as the last release's; sources.json is new.
+  const { gh, calls } = fakeGh([
+    [/contents\/flake\.nix$/, file(MANIFESTS["flake.nix"], "f1")],
+    [/contents\/package\.nix$/, file(MANIFESTS["package.nix"], "p1")],
+    [/^api repos\/Brainwires\/nix-denext\/contents\/sources\.json$/, file("{}", "s1")],
+  ]);
+  assertEquals(await executePlan(nix, gh, envOf(ALL_TOKENS)), "published");
+  assert(calls.every((c) => c.token === "nix-token"));
+  const puts = calls.filter((c) => c.args.includes("-X PUT"));
+  assertEquals(puts.length, 1);
+  assertStringIncludes(puts[0].args, "repos/Brainwires/nix-denext/contents/sources.json");
+  assertStringIncludes(puts[0].args, "message=denext 4.2.0");
+  assertStringIncludes(puts[0].args, "sha=s1");
+  // A re-run against a repository that already has all three commits nothing.
+  const same = fakeGh([
+    [/contents\/flake\.nix$/, file(MANIFESTS["flake.nix"])],
+    [/contents\/package\.nix$/, file(MANIFESTS["package.nix"])],
+    [/contents\/sources\.json$/, file(MANIFESTS["sources.json"])],
+  ]);
+  assertEquals(await executePlan(nix, same.gh, envOf(ALL_TOKENS)), "unchanged");
+  assertEquals(same.calls.length, 3);
 });
 
 Deno.test("publish manifests: winget syncs the fork, branches, commits and opens the PR", async () => {
@@ -267,8 +305,15 @@ Deno.test("publish.yml runs the publisher after the release, stable tags only, t
     body,
     'scripts/publish-package-manifests.ts --version "$GITHUB_REF_NAME" --dir dist',
   );
-  for (const secret of ["HOMEBREW_TAP_TOKEN", "SCOOP_BUCKET_TOKEN", "WINGET_TOKEN"]) {
+  for (
+    const secret of ["HOMEBREW_TAP_TOKEN", "SCOOP_BUCKET_TOKEN", "WINGET_TOKEN", "NIX_REPO_TOKEN"]
+  ) {
     assertStringIncludes(body, `${secret}: \${{ secrets.${secret} }}`);
+  }
+  assertStringIncludes(body, "NIX_REPO: ${{ vars.NIX_REPO }}");
+  // The flake files are downloaded with the other manifests.
+  for (const name of ["flake.nix", "package.nix", "sources.json"]) {
+    assertStringIncludes(body, `-p ${name}`);
   }
   // The release job itself never holds a package-manager token.
   const release = workflow.slice(
@@ -276,4 +321,5 @@ Deno.test("publish.yml runs the publisher after the release, stable tags only, t
     workflow.indexOf("\n  package-managers:"),
   );
   assert(!release.includes("TAP_TOKEN") && !release.includes("WINGET_TOKEN"));
+  assert(!release.includes("NIX_REPO_TOKEN"));
 });
