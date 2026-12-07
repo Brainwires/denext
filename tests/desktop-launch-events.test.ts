@@ -203,7 +203,8 @@ Deno.test("launch router: owner / claim on a runtime without scheme registration
 Deno.test("launch router: no Deno.desktop (stock runtime) → install is a no-op", () => {
   const { router } = setup({ api: undefined }, undefined as unknown as ReturnType<typeof fakeApi>);
   router.install();
-  assert(router.capabilities.length === 2);
+  // deepLinks, openFiles and openUrls: registered whatever the runtime.
+  assert(router.capabilities.length === 3);
 });
 
 Deno.test("launch router: the default resolver accepts only real, existing regular files", async () => {

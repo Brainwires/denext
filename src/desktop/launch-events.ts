@@ -570,12 +570,13 @@ export function createLaunchRouter(options: LaunchRouterOptions): LaunchRouter {
   const acceptUrl = (url: unknown, launch: boolean): void => {
     const scheme = acceptableScheme(url);
     if (scheme === undefined) return;
+    const link = url as string; // acceptableScheme answers only for a string URL
     // Checked before the deep-link schemes: a web link never reaches an auth session's claim
     // (`http` / `https` are reserved, so they are never declared deep-link schemes either).
-    if (WEB_URL_SCHEMES.includes(scheme)) return acceptWebUrl(url as string, launch);
+    if (WEB_URL_SCHEMES.includes(scheme)) return acceptWebUrl(link, launch);
     if (!schemes.includes(scheme)) return;
-    if (options.claimAuthCallback?.(url) === true) return;
-    enqueue(links, { url, launch });
+    if (options.claimAuthCallback?.(link) === true) return;
+    enqueue(links, { url: link, launch });
     options.emit("deepLinks", "available", null);
   };
 
