@@ -94,6 +94,7 @@ import type {
 } from "../desktop/backend-tray.ts";
 import type { DesktopTraySettings } from "../desktop/tray-config.ts";
 import { createSpeechCapability } from "../desktop/caps/speech.ts";
+import { createDefaultBrowserCapability } from "../desktop/default-browser.ts";
 import { mergeSidecars, SIDECAR_CHILD_ENV, type SidecarDefinition } from "../desktop/sidecar.ts";
 import type { SidecarHandle } from "../desktop/sidecar-supervisor.ts";
 import type { SidecarHost } from "../desktop/sidecar-host.ts";
@@ -342,6 +343,18 @@ export {
   type LocalIpcPathOptions,
   type LocalIpcServer,
 } from "../desktop/local-ipc.ts";
+
+// The default web browser (`desktop.app.webBrowser`): whether the app is it, and asking to become
+// it, straight from the runtime's `Deno.desktop.defaultBrowser` (the page's twins are in
+// `denext/desktop/app`).
+export {
+  type DefaultBrowserResult,
+  type DefaultBrowserStatus,
+  defaultBrowserStatus,
+  isDefaultBrowser,
+  setAsDefaultBrowser,
+  type SetDefaultBrowserOutcome,
+} from "../desktop/default-browser.ts";
 
 // The packager's per-app files: `.deno-desktop/app.json` (+ `compile.include`) and the packaged
 // `laufey-launch.json`, called by the scaffolded `scripts/package-*.ts`.
@@ -2101,6 +2114,10 @@ export async function runDesktop(options: RunDesktopOptions = {}): Promise<Deskt
     ...appEvents.capabilities,
     ...windows.capabilities,
     ...(appWindow !== undefined ? [createSpeechCapability(desktopAppApi)] : []),
+    // `desktop.app.webBrowser`: the page may ask whether the app is the default browser.
+    ...(appWindow !== undefined && options.app?.webBrowser === true
+      ? [createDefaultBrowserCapability()]
+      : []),
     ...(sidecarHost ? [sidecarHost.capability] : []),
   ];
   // The capabilities' static window-lifecycle hooks (`onWindowOpened` is replayed for the main

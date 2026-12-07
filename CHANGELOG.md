@@ -8,6 +8,20 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **Default browser registration.** `desktop.app.webBrowser: true` declares a Deno Desktop app a
+  web browser: packaging writes the macOS `Info.plist` `http` / `https` URL types and an HTML
+  document type, the Windows `.msi`'s Default Programs registration (`RegisteredApplications`, a
+  `StartMenuInternet` entry with `URLAssociations` and a ProgID) and the Linux `.desktop` entry's
+  `x-scheme-handler/http`, `x-scheme-handler/https` and `text/html` types with a `%u` `Exec`, and
+  bakes an unscoped `--allow-sys`. `isDefaultBrowser()`, `defaultBrowserStatus()` and
+  `setAsDefaultBrowser()` (from `denext/desktop/app` for the page, `denext/desktop` for
+  `desktop.ts`) read the default and ask to become it: macOS confirms with the user, Windows opens
+  Settings › Default apps at the app (only the user chooses there), Linux sets it with
+  `xdg-settings`. They need a runtime with `Deno.desktop.defaultBrowser` and answer `unsupported`
+  elsewhere.
+
 ## [4.25.3] - 2026-12-07
 
 ### Added

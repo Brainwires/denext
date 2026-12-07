@@ -5179,6 +5179,58 @@ const state = await setLaunchAtLogin(true);
 if (state === "requires-approval") hint("Allow Acme in System Settings › Login Items");`}
       </Code>
 
+      <h3 id="desktop-default-browser">Default browser</h3>
+      <p>
+        A browser built on Deno Desktop sets <code>desktop.app.webBrowser: true</code> (with{" "}
+        <code>desktop.app.identifier</code>). The package scripts then declare it a web browser,
+        which every OS requires before it offers an app as the default: the macOS{" "}
+        <code>Info.plist</code> lists <code>http</code> and <code>https</code> in{" "}
+        <code>CFBundleURLTypes</code> and an HTML viewer in{" "}
+        <code>CFBundleDocumentTypes</code>, the Windows <code>.msi</code>{" "}
+        registers it with Default Programs (
+        <code>RegisteredApplications</code>, a <code>StartMenuInternet</code> entry whose{" "}
+        <code>URLAssociations</code> name a ProgID opening the URL), and the Linux{" "}
+        <code>.desktop</code> entry claims <code>x-scheme-handler/http</code>,{" "}
+        <code>x-scheme-handler/https</code> and <code>text/html</code> with an <code>Exec</code>
+        {" "}
+        that takes <code>%u</code>. Packaging bakes an unscoped <code>--allow-sys</code>.
+      </p>
+      <p>
+        <code>isDefaultBrowser()</code> / <code>defaultBrowserStatus()</code>{" "}
+        say whether the app handles both schemes and whether <code>setAsDefaultBrowser()</code>{" "}
+        can make it so (
+        <code>canSet</code>, with a <code>reason</code>{" "}
+        when not: an unpackaged run, a tarball or AppImage with no installed entry). Asking differs
+        per OS: macOS shows its own confirmation (
+        <code>declined</code>{" "}
+        when the user keeps the other browser); Windows lets only the user choose, so the call opens
+        Settings › Default apps at the app (<code>settings-opened</code>: read the status again once
+        the app is focused); Linux sets it with{" "}
+        <code>xdg-settings</code>. The page imports them from <code>denext/desktop/app</code> (
+        <code>setAsDefaultBrowser</code> must run in the user&apos;s click), <code>desktop.ts</code>
+        {" "}
+        from{" "}
+        <code>denext/desktop</code>. They need denext&apos;s pinned runtime (elsewhere they reject
+        {" "}
+        <code>unsupported</code>).
+      </p>
+      <Code lang="ts">
+        {`// denext.config.ts
+export default {
+  desktop: { app: { identifier: "com.acme.browser", webBrowser: true } },
+};
+
+// a page
+import { defaultBrowserStatus, setAsDefaultBrowser } from "denext/desktop/app";
+
+const { isDefault, canSet, reason } = await defaultBrowserStatus();
+makeDefaultButton.onclick = async () => {
+  const { result, status } = await setAsDefaultBrowser();
+  // "ok" | "declined" | "settings-opened" | "not-supported" | "failed"
+  if (result === "not-supported") hint(status.reason);
+};`}
+      </Code>
+
       <h3 id="desktop-media-capture">The microphone and camera</h3>
       <p>
         A page captures with the web&apos;s own <code>navigator.mediaDevices.getUserMedia</code>

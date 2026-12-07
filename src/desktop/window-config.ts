@@ -109,6 +109,11 @@ export interface DesktopAppSettings {
   readonly restoreWindows?: boolean;
   /** The most windows open at once besides the main window and the panel (`desktop.app.maxWindows`). */
   readonly maxWindows?: number;
+  /**
+   * The app is a web browser (`desktop.app.webBrowser`): the page gets the `defaultBrowser`
+   * capability (`isDefaultBrowser` / `setAsDefaultBrowser` in `denext/desktop/app`).
+   */
+  readonly webBrowser?: boolean;
 }
 
 /**
@@ -566,14 +571,16 @@ export function resolveDesktopAppSettings(desktop: unknown): DesktopAppSettings 
     activationPolicy?: unknown;
     restoreWindows?: unknown;
     maxWindows?: unknown;
+    webBrowser?: unknown;
   };
   const out: {
     keepAlive?: boolean;
     dock?: boolean | "while-window-open";
     restoreWindows?: boolean;
     maxWindows?: number;
+    webBrowser?: boolean;
   } = {};
-  for (const key of ["keepAlive", "restoreWindows"] as const) {
+  for (const key of ["keepAlive", "restoreWindows", "webBrowser"] as const) {
     if (a[key] === undefined) continue;
     if (typeof a[key] !== "boolean") throw bad(`app.${key}`, "must be a boolean");
     out[key] = a[key] as boolean;

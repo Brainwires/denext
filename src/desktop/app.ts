@@ -11,6 +11,9 @@
  * - {@linkcode setUserActivity} / {@linkcode onUserActivityContinued} (Handoff and Spotlight) go to
  *   the same capability and need a denext Deno Desktop runtime with user activities on macOS;
  *   elsewhere (and on an older runtime) `setUserActivity` resolves `false`.
+ * - {@linkcode isDefaultBrowser} / {@linkcode setAsDefaultBrowser} (the default web browser) go
+ *   to the `defaultBrowser` capability, which `runDesktop` registers when `desktop.app.webBrowser`
+ *   is on; they need denext's pinned runtime (elsewhere they reject `unsupported`).
  * - {@linkcode registerShortcut} needs `denext desktop add global-shortcuts`, and
  *   {@linkcode setLaunchAtLogin} `denext desktop add launch-at-login`; both need denext's pinned
  *   runtime (elsewhere they reject `unavailable`).
@@ -46,7 +49,13 @@
  */
 
 import { bytesToBase64 } from "../mobile/base64.ts";
-import { desktopRpc, subscribeDesktopEvent } from "./bridge-client.ts";
+import { desktopError, desktopRpc, subscribeDesktopEvent } from "./bridge-client.ts";
+import {
+  type DefaultBrowserStatus,
+  defaultBrowserStatusFrom,
+  type SetDefaultBrowserOutcome,
+  setDefaultBrowserOutcomeFrom,
+} from "./default-browser-shape.ts";
 import { type AppMenuClickInfo, onAppAction } from "./app-actions.ts";
 import type {
   DesktopMenuAnchor,
@@ -70,6 +79,11 @@ export {
 export type { TrayEventType, TrayModifiers, TrayMouseDetail } from "./tray-events.ts";
 export type { TrayIconSet, TrayIconVariant } from "./tray-icons.ts";
 export type { AppMenuClickInfo, AppMenuKeyWindow } from "./app-actions.ts";
+export type {
+  DefaultBrowserResult,
+  DefaultBrowserStatus,
+  SetDefaultBrowserOutcome,
+} from "./default-browser-shape.ts";
 export type {
   DesktopMenuAnchor,
   DesktopMenuItemSpec,
@@ -1045,6 +1059,63 @@ export async function getLaunchAtLogin(): Promise<LaunchAtLoginState> {
  */
 export async function setLaunchAtLogin(enabled: boolean): Promise<LaunchAtLoginState> {
   return loginState(await desktopRpc<{ state?: unknown }>("launchAtLogin", "set", { enabled }));
+}
+
+// --- default browser (cap "defaultBrowser", desktop.app.webBrowser) ----------------------------
+
+/**
+ * Whether the app is the OS's default web browser, and whether {@linkcode setAsDefaultBrowser} can
+ * make it so (`reason` says why not). Needs `desktop.app.webBrowser` and denext's pinned runtime.
+ *
+ * @returns The status. Rejects `unavailable` without `desktop.app.webBrowser` (or off desktop),
+ * `unsupported` on a runtime without the call.
+ */
+export async function defaultBrowserStatus(): Promise<DefaultBrowserStatus> {
+  return defaultBrowserStatusFrom(await desktopRpc<unknown>("defaultBrowser", "status", {}));
+}
+
+/**
+ * Whether the app is the OS's default web browser (it handles both `http` and `https`).
+ *
+ * @returns `true` when it is. Rejects as {@linkcode defaultBrowserStatus} does.
+ */
+export async function isDefaultBrowser(): Promise<boolean> {
+  return (await defaultBrowserStatus()).isDefault;
+}
+
+/**
+ * Ask to make the app the default web browser — from the user's click on a "Make default" button
+ * (where the webview reports user activation and there is none, it rejects
+ * `user_activation_required` without calling the runtime). macOS shows its own confirmation
+ * (`declined` when the user keeps the other browser); Windows lets only the user choose and opens
+ * Settings > Default apps at the app (`settings-opened`: read the status again once the app is
+ * focused); Linux sets it with `xdg-settings`.
+ *
+ * @returns The result and the status afterwards.
+ * @example
+ * ```ts
+ * import { setAsDefaultBrowser } from "denext/desktop/app";
+ *
+ * button.onclick = async () => {
+ *   const { result, status } = await setAsDefaultBrowser();
+ *   if (result === "not-supported") showHint(status.reason);
+ * };
+ * ```
+ */
+export async function setAsDefaultBrowser(): Promise<SetDefaultBrowserOutcome> {
+  const activation = (globalThis as { navigator?: { userActivation?: { isActive?: unknown } } })
+    .navigator?.userActivation;
+  if (activation !== undefined && activation.isActive !== true) {
+    throw desktopError(
+      "defaultBrowser",
+      "set",
+      "user_activation_required",
+      "call setAsDefaultBrowser from the user's click",
+    );
+  }
+  return setDefaultBrowserOutcomeFrom(
+    await desktopRpc<unknown>("defaultBrowser", "set", {}, { timeoutMs: false }),
+  );
 }
 
 /**

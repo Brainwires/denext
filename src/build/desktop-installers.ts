@@ -195,6 +195,12 @@ export interface DesktopPackageMeta {
   readonly deepLinks: string[];
   /** Whether the launcher turns the single-instance lock on (`desktop.app.singleInstance`). */
   readonly singleInstance: boolean;
+  /**
+   * Whether the app is declared a web browser (`desktop.app.webBrowser`): the `.msi` registers it
+   * with Default Programs ({@linkcode wixWebBrowser}) and the Linux entries claim `http`, `https`
+   * and HTML ({@linkcode linuxEntryKeys}).
+   */
+  readonly webBrowser?: boolean;
   /** deno.json `license` (the `.rpm` License tag), when it is a string. */
   readonly license?: string;
   /**
@@ -336,6 +342,7 @@ export function packageMetaFrom(
     identifier,
     deepLinks: schemes(denoApp.deepLinks ?? cfgApp.deepLinks),
     singleInstance: (denoApp.singleInstance ?? cfgApp.singleInstance) === true,
+    ...((cfgApp.webBrowser ?? denoApp.webBrowser) === true ? { webBrowser: true } : {}),
     license: str((deno as Obj | undefined)?.license),
     backend: resolveDesktopBackend(cfgDesktop.backend, os) ??
       str(field(deno, "desktop").backend) ?? "webview",
@@ -734,13 +741,92 @@ function wixScheme(scheme: string, i: number, identifier: string): string {
 }
 
 /**
+ * The ProgID a web browser's `http` / `https` links and HTML files open with
+ * ({@linkcode wixWebBrowser}): the identifier's letters, digits and dots (at most 34, starting with a
+ * letter) and `.HTML`, within the 39 characters a ProgID may have.
+ *
+ * @param identifier The app identifier (`desktop.app.identifier`).
+ * @returns The ProgID (`com.example.Browser.HTML`).
+ */
+export function webBrowserProgId(identifier: string): string {
+  let base = identifier.replace(/[^A-Za-z0-9.]/g, "").replace(/^[^A-Za-z]+/, "")
+    .slice(0, 34).replace(/\.+$/, "");
+  if (base === "") base = "App";
+  return `${base}.HTML`;
+}
+
+/**
+ * The web browser's Default Programs registration (`desktop.app.webBrowser`), in the install's own
+ * hive (`HKMU`: HKCU per-user, HKLM per-machine), named by the identifier as laufey looks it up:
+ * `Software\RegisteredApplications\<id>` pointing at
+ * `Software\Clients\StartMenuInternet\<id>\Capabilities`, whose `URLAssociations` (`http`,
+ * `https`) and `FileAssociations` (`.htm`, `.html`) name {@linkcode webBrowserProgId}, and that
+ * ProgID under `Software\Classes` opening `"<exe>" -- "%1"` (the `--` as for deep links). Settings
+ * > Default apps then lists the app; only the user can make it the default there.
+ *
+ * @param m The package metadata.
+ * @returns The `<Component>` text.
+ */
+export function wixWebBrowser(m: DesktopPackageMeta): string {
+  const id = xmlFormatted(m.identifier);
+  const progId = xmlFormatted(webBrowserProgId(m.identifier));
+  const name = xmlFormatted(m.name);
+  const icon = xml(`"[#MainExe]",0`);
+  const open = xml(WIX_SCHEME_COMMAND);
+  const client = `Software\\Clients\\StartMenuInternet\\${id}`;
+  return `      <Component Id="WebBrowser" Directory="INSTALLFOLDER">
+        <RegistryValue Root="HKMU" Key="Software\\RegisteredApplications" Name="${id}" Type="string" Value="${client}\\Capabilities" KeyPath="yes" />
+        <RegistryKey Root="HKMU" Key="${client}" ForceDeleteOnUninstall="yes">
+          <RegistryValue Type="string" Value="${name}" />
+          <RegistryKey Key="DefaultIcon">
+            <RegistryValue Type="string" Value="${icon}" />
+          </RegistryKey>
+          <RegistryKey Key="shell\\open\\command">
+            <RegistryValue Type="string" Value="${xml(`"[#MainExe]"`)}" />
+          </RegistryKey>
+          <RegistryKey Key="Capabilities">
+            <RegistryValue Name="ApplicationName" Type="string" Value="${name}" />
+            <RegistryValue Name="ApplicationDescription" Type="string" Value="${
+    xmlFormatted(m.description)
+  }" />
+            <RegistryValue Name="ApplicationIcon" Type="string" Value="${icon}" />
+            <RegistryKey Key="URLAssociations">
+              <RegistryValue Name="http" Type="string" Value="${progId}" />
+              <RegistryValue Name="https" Type="string" Value="${progId}" />
+            </RegistryKey>
+            <RegistryKey Key="FileAssociations">
+              <RegistryValue Name=".htm" Type="string" Value="${progId}" />
+              <RegistryValue Name=".html" Type="string" Value="${progId}" />
+            </RegistryKey>
+            <RegistryKey Key="StartMenu">
+              <RegistryValue Name="StartMenuInternet" Type="string" Value="${id}" />
+            </RegistryKey>
+          </RegistryKey>
+        </RegistryKey>
+        <RegistryKey Root="HKMU" Key="Software\\Classes\\${progId}" ForceDeleteOnUninstall="yes">
+          <RegistryValue Type="string" Value="${name} HTML Document" />
+          <RegistryValue Name="FriendlyTypeName" Type="string" Value="${name} HTML Document" />
+          <RegistryValue Name="URL Protocol" Type="string" Value="" />
+          <RegistryKey Key="DefaultIcon">
+            <RegistryValue Type="string" Value="${icon}" />
+          </RegistryKey>
+          <RegistryKey Key="shell\\open\\command">
+            <RegistryValue Type="string" Value="${open}" />
+          </RegistryKey>
+        </RegistryKey>
+      </Component>
+`;
+}
+
+/**
  * The WiX 5 source (`.wxs`) for a Windows bundle directory: a dual-purpose package
  * (`Scope="perUserOrMachine"`) that installs per-user into `%LOCALAPPDATA%\Programs\<App>` with no
  * elevation by default, and per-machine into `Program Files\<App>` with `ALLUSERS=1`; a major
  * upgrade keyed on the identifier's stable UpgradeCode (a newer version replaces the old one, a
  * same-version rebuild reinstalls, a downgrade is refused); a Start-menu shortcut; the deep-link
  * schemes under `Software\Classes` in the install's own hive, marked with `DenoDesktopAppId` as the
- * runtime marks its own registration; and the bundle's icon in Add/Remove Programs.
+ * runtime marks its own registration; a web browser's Default Programs registration
+ * ({@linkcode wixWebBrowser}); and the bundle's icon in Add/Remove Programs.
  *
  * @param o What to author.
  * @returns The `.wxs` text.
@@ -785,7 +871,9 @@ ${wixTree(o, ids)}      </Directory>
     xmlFormatted(m.name)
   }" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
       </Component>
-${m.deepLinks.map((s, i) => wixScheme(s, i, m.identifier)).join("")}    </Feature>
+${m.deepLinks.map((s, i) => wixScheme(s, i, m.identifier)).join("")}${
+    m.webBrowser === true ? wixWebBrowser(m) : ""
+  }    </Feature>
   </Package>
   <Fragment>
     <ComponentGroup Id="AppFiles">
@@ -960,8 +1048,12 @@ export function linuxDesktopEntry(meta: DesktopPackageMeta, icon = true): string
   const keys = linuxEntryKeys(meta);
   const values = linuxEntryValues(keys);
   const mime = [...meta.deepLinks.map((s) => `x-scheme-handler/${s}`), ...keys.mimeTypes];
-  // One field code: a deep link's URL (`%u`), else the opened files (`%F`).
-  const code = meta.deepLinks.length > 0 ? " %u" : keys.mimeTypes.length > 0 ? " %F" : "";
+  // One field code: a deep link's (or a web browser's) URL (`%u`), else the opened files (`%F`).
+  const code = meta.deepLinks.length > 0 || meta.webBrowser === true
+    ? " %u"
+    : keys.mimeTypes.length > 0
+    ? " %F"
+    : "";
   return [
     "[Desktop Entry]",
     "Type=Application",
