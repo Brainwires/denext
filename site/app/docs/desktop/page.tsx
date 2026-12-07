@@ -5230,6 +5230,39 @@ makeDefaultButton.onclick = async () => {
   if (result === "not-supported") hint(status.reason);
 };`}
       </Code>
+      <p id="desktop-default-browser-links">
+        <strong>What the app receives.</strong> Each <code>http</code> / <code>https</code>{" "}
+        link the OS hands the app — the one that started it, one opened while it runs (macOS) and
+        one a later launch forwards (<code>desktop.app.singleInstance</code>, Windows and Linux) —
+        reaches <code>onOpenUrl</code> as <code>{"{ url, launch }"}</code>: in the page from{" "}
+        <code>denext/desktop/app</code>, each link delivered once to the handlers present (the
+        cold-start one waits for the first), and in the backend as{" "}
+        <code>runDesktop({"{ onOpenUrl }"})</code>, <code>onOpenUrl(fn)</code>{" "}
+        on its result and an extension&apos;s <code>host.onOpenUrl(fn)</code>{" "}
+        (the cold-start link replayed to a hook added later). Both get every link, so handle each in
+        one place. Web links never reach <code>onDeepLink</code> and are never{" "}
+        <code>openAuthSession</code> callbacks: <code>http</code> and <code>https</code>{" "}
+        can&apos;t be listed in{" "}
+        <code>desktop.app.deepLinks</code>. An HTML file opened with the app (a double click, Open
+        With, a drop on the Dock icon) is an opened file like any other: <code>onOpenFile</code>
+        {" "}
+        from <code>denext/mobile</code>{" "}
+        gets a read-only handle. The URL is untrusted input (any program of the user can open one
+        with the app). Without <code>desktop.app.webBrowser</code>{" "}
+        web links are dropped; the runtime must pass them through (denext&apos;s pinned runtime does
+        once it carries the default-browser support).
+      </p>
+      <Code lang="ts">
+        {`// a page
+import { onOpenUrl } from "denext/desktop/app";
+onOpenUrl(({ url, launch }) => openTab(url, { focus: !launch }));
+
+// or desktop.ts
+await runDesktop({
+  ...(await resolveDesktopCapabilities(config, { base: import.meta.url })),
+  onOpenUrl: ({ url }) => console.log("open", url),
+});`}
+      </Code>
 
       <h3 id="desktop-media-capture">The microphone and camera</h3>
       <p>

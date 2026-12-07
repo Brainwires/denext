@@ -21,6 +21,15 @@ and this project adheres to
   Settings › Default apps at the app (only the user chooses there), Linux sets it with
   `xdg-settings`. They need a runtime with `Deno.desktop.defaultBrowser` and answer `unsupported`
   elsewhere.
+- **`onOpenUrl`: a web browser's links.** With `desktop.app.webBrowser` on, every `http` / `https`
+  link the OS hands the app (the one that started it, one opened while it runs on macOS, one a later
+  launch forwards under `desktop.app.singleInstance`) reaches `onOpenUrl` as `{ url, launch }`: in
+  the page from `denext/desktop/app` (each link delivered once, the cold-start one waiting for the
+  first handler), and in the backend as `runDesktop({ onOpenUrl })`, `onOpenUrl(fn)` on its result
+  and an extension's `host.onOpenUrl(fn)` (the cold-start link replayed to a late hook). Web links
+  never reach `onDeepLink` or an `openAuthSession` callback; an HTML file opened with the app
+  arrives at `onOpenFile` as a read-only handle, like any opened file. Needs a runtime that passes
+  `http` / `https` launch URLs through `Deno.desktop`.
 
 ## [4.25.3] - 2026-12-07
 

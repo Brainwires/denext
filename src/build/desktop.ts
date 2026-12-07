@@ -56,7 +56,14 @@ import {
   type DesktopEmitOptions,
   type DesktopSecureStore,
 } from "../desktop/extension.ts";
-import { createLaunchRouter, desktopAppApi } from "../desktop/launch-events.ts";
+import {
+  createLaunchRouter,
+  createOpenUrlHooks,
+  desktopAppApi,
+  type DesktopOpenUrlEvent,
+  type DesktopOpenUrlHandler,
+  type OpenUrlHooks,
+} from "../desktop/launch-events.ts";
 import { createSchemeAuthSessions } from "../desktop/scheme-auth-session.ts";
 import type { PickedPaths } from "../desktop/picked-paths.ts";
 import type { DesktopAppDirs } from "../desktop/app-dirs.ts";
@@ -114,6 +121,8 @@ export type {
   DesktopWindowSize,
   VibrancyOptions,
 } from "../desktop/window-config.ts";
+/** A web browser's `http` / `https` links (`runDesktop({ onOpenUrl })`, `desktop.app.webBrowser`). */
+export type { DesktopOpenUrlEvent, DesktopOpenUrlHandler } from "../desktop/launch-events.ts";
 /** Where the macOS traffic lights sit (`desktop.window.windowButtonPosition`). */
 export type { DesktopWindowButtonPosition } from "../server/config.ts";
 /** The vibrancy states `desktop.vibrancy.state` / `VibrancyOptions.state` take. */
@@ -894,6 +903,17 @@ export interface RunDesktopOptions {
    */
   onWillNavigate?: DesktopWillNavigateHandler;
   /**
+   * With `desktop.app.webBrowser` on: called with every `http` / `https` link the OS hands the app
+   * (it is the default browser, or a link was opened with it), `{ url, launch }` — the link that
+   * started the app (`launch: true`, also replayed to a hook added later), one opened while it runs
+   * (macOS) and one a later launch forwards (`desktop.app.singleInstance`, Windows and Linux). The
+   * pages get the same links (`onOpenUrl` from `denext/desktop/app`): handle each in one place.
+   * They never reach `onDeepLink` or an `openAuthSession` callback. An HTML file opened with the
+   * app reaches the pages' `onOpenFile` instead. The URL is untrusted input. A throw or a rejection
+   * is logged. Never called without `desktop.app.webBrowser` or denext's pinned runtime.
+   */
+  onOpenUrl?: DesktopOpenUrlHandler;
+  /**
    * Called for every click the runtime reports on one of the app's notifications, whatever posted
    * it — `scheduleNotification` / a page's `new Notification(…)` (still delivered to the pages as
    * well) or the backend itself through `Deno.desktop.notifications` — with its `tag`, the
@@ -1031,6 +1051,13 @@ export interface DesktopRuntime extends DesktopAppMenusApi {
    * called on a runtime without the hook (or in a sidecar's child).
    */
   onWillNavigate(fn: DesktopWillNavigateHandler): () => void;
+  /**
+   * Call `fn` with every `http` / `https` link the OS hands the app, as
+   * {@linkcode RunDesktopOptions.onOpenUrl} is (the link that started the app included, replayed on
+   * a microtask). Returns the unsubscribe; never called without `desktop.app.webBrowser` and
+   * denext's pinned runtime (or in a sidecar's child).
+   */
+  onOpenUrl(fn: DesktopOpenUrlHandler): () => void;
   /**
    * Call `fn` for every click on one of the app's notifications, as
    * {@linkcode RunDesktopOptions.onNotificationClick} is: any tag, the backend's own
@@ -1860,6 +1887,7 @@ function desktopAppEvents(
   options: RunDesktopOptions,
   emit: (cap: string, event: string, data: unknown) => void,
   preloadKey: string,
+  openUrls: OpenUrlHooks,
 ): { capabilities: DesktopCapability[]; install(): void } {
   const api = desktopAppApi();
   if (!api) return { capabilities: [], install: () => {} };
@@ -1876,6 +1904,10 @@ function desktopAppEvents(
     schemes,
     api,
     emit,
+    // `desktop.app.webBrowser`: `http` / `https` links go to `onOpenUrl` (backend and page), never
+    // to the deep-link schemes above or to an auth session.
+    webBrowser: options.app?.webBrowser === true,
+    onWebUrl: (event: DesktopOpenUrlEvent) => openUrls.deliver(event),
     ...(options.pickedPaths ? { picked: options.pickedPaths } : {}),
     ...(auth ? { claimAuthCallback: auth.claim } : {}),
   });
@@ -2069,7 +2101,10 @@ export async function runDesktop(options: RunDesktopOptions = {}): Promise<Deskt
     target?: string,
     emitOptions?: DesktopEventAppendOptions,
   ) => bridgeRef.bridge?.emit(cap, event, data, target, emitOptions);
-  const appEvents = desktopAppEvents(options, emitToPage, preloadKey);
+  // A web browser's `http` / `https` links (`desktop.app.webBrowser`): the backend's hooks.
+  const openUrls = createOpenUrlHooks((m) => console.warn(`desktop: ${m}`));
+  if (options.onOpenUrl) openUrls.add(options.onOpenUrl);
+  const appEvents = desktopAppEvents(options, emitToPage, preloadKey, openUrls);
   // The sidecars (`desktop.sidecars` + `runDesktop({ sidecars })`): ports and secrets are settled
   // now, so `spa.proxy` can point at the proxied one; they start once the server is up.
   const sidecarHost = await createSidecars(options, emitToPage);
@@ -2152,6 +2187,7 @@ export async function runDesktop(options: RunDesktopOptions = {}): Promise<Deskt
       appMenus: windows.appMenus,
       onSecondInstance: (fn) => windows.onSecondInstance(fn),
       onNotificationClick: (fn) => notificationClicks.add(fn),
+      onOpenUrl: (fn) => openUrls.add(fn),
       dev: devDecision.proxy,
       trust,
       ...(options.pickedPaths ? { pickedPaths: options.pickedPaths } : {}),
@@ -2219,6 +2255,7 @@ export async function runDesktop(options: RunDesktopOptions = {}): Promise<Deskt
     onDockReopen: (fn) => windows.onDockReopen(fn),
     onSecondInstance: (fn) => windows.onSecondInstance(fn),
     onWillNavigate: (fn) => navigation.add(fn),
+    onOpenUrl: (fn) => openUrls.add(fn),
     onNotificationClick: (fn) => notificationClicks.add(fn),
     notify: bridge.notify,
     trust,
@@ -2299,6 +2336,7 @@ async function runAsSidecarChild(options: RunDesktopOptions): Promise<DesktopRun
   return {
     window: undefined,
     ...noDesktopWindows(),
+    onOpenUrl: () => () => {},
     onNotificationClick: () => () => {},
     notify: () =>
       Promise.reject(

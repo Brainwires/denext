@@ -14,6 +14,8 @@
  * - {@linkcode isDefaultBrowser} / {@linkcode setAsDefaultBrowser} (the default web browser) go
  *   to the `defaultBrowser` capability, which `runDesktop` registers when `desktop.app.webBrowser`
  *   is on; they need denext's pinned runtime (elsewhere they reject `unsupported`).
+ *   {@linkcode onOpenUrl} hears the `http` / `https` links the OS hands such an app (the
+ *   `openUrls` queue); an HTML file opened with it reaches `onOpenFile` (`denext/mobile`).
  * - {@linkcode registerShortcut} needs `denext desktop add global-shortcuts`, and
  *   {@linkcode setLaunchAtLogin} `denext desktop add launch-at-login`; both need denext's pinned
  *   runtime (elsewhere they reject `unavailable`).
@@ -1116,6 +1118,47 @@ export async function setAsDefaultBrowser(): Promise<SetDefaultBrowserOutcome> {
   return setDefaultBrowserOutcomeFrom(
     await desktopRpc<unknown>("defaultBrowser", "set", {}, { timeoutMs: false }),
   );
+}
+
+/** An `http` / `https` link the OS handed the app ({@linkcode onOpenUrl}). */
+export interface OpenedWebUrl {
+  /** The URL as the OS delivered it (`http:` or `https:`). Untrusted input. */
+  readonly url: string;
+  /** `true` for the link that started the app. */
+  readonly launch: boolean;
+}
+
+/** One taken web link, or `undefined` for anything but an `http(s):` URL string. */
+function parseOpenedWebUrl(raw: unknown): OpenedWebUrl | undefined {
+  const r = (raw ?? {}) as { url?: unknown; launch?: unknown };
+  if (typeof r.url !== "string" || !/^https?:/i.test(r.url)) return undefined;
+  return { url: r.url, launch: r.launch === true };
+}
+
+const openedWebUrls = pullQueue("openUrls", "available", parseOpenedWebUrl);
+
+/**
+ * Call `handler` with each `http` / `https` link the OS hands the app — it is the default web
+ * browser, or a link was opened with it — when `desktop.app.webBrowser` is on: the link that
+ * started the app (`launch: true`, waiting for the first handler), one opened while it runs
+ * (macOS) and one a later launch forwards (`desktop.app.singleInstance`, Windows and Linux). Each
+ * link is delivered once, to the handlers present when it is taken (never replayed after a
+ * reload). Web links never reach `onDeepLink` or an `openAuthSession` callback, and an HTML file
+ * opened with the app arrives at `onOpenFile` (`denext/mobile`) as a read-only handle. The backend
+ * gets the same links (`runDesktop({ onOpenUrl })`): handle each in one place. Treat the URL as
+ * untrusted input. Needs denext's pinned runtime; never called elsewhere.
+ *
+ * @param handler Called with each link.
+ * @returns A function that unsubscribes.
+ * @example
+ * ```ts
+ * import { onOpenUrl } from "denext/desktop/app";
+ *
+ * onOpenUrl(({ url }) => openTab(url));
+ * ```
+ */
+export function onOpenUrl(handler: (event: OpenedWebUrl) => void): () => void {
+  return openedWebUrls(handler);
 }
 
 /**

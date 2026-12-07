@@ -749,7 +749,7 @@ exit 78 instead of running without Chromium's sandbox (a tarball / AppImage on U
 `desktop.windows.proxy: "direct"` keeps a Windows CEF window off a slow WPAD / PAC lookup (`"system"`, the
 default, warms the resolver up at launch). A window hands at most 3 refused navigations a second to the
 browser. `registerShortcut(accel, fn)`
-needs `global-shortcuts`; `setLaunchAtLogin(on)` needs `launch-at-login`. A browser sets `desktop.app.webBrowser: true` (packaging declares http / https / HTML per OS) for `isDefaultBrowser()` / `setAsDefaultBrowser()` (`denext/desktop/app`, `denext/desktop`; Windows opens Settings › Default apps). DevTools are on in
+needs `global-shortcuts`; `setLaunchAtLogin(on)` needs `launch-at-login`. A browser sets `desktop.app.webBrowser: true` (packaging declares http / https / HTML per OS) for `isDefaultBrowser()` / `setAsDefaultBrowser()` (`denext/desktop/app`, `denext/desktop`; Windows opens Settings › Default apps). Its `http` / `https` links reach `onOpenUrl(({ url, launch }) => …)` (the page's from `denext/desktop/app`; the backend's `runDesktop({ onOpenUrl })` / `onOpenUrl(fn)` on its result / `host.onOpenUrl(fn)`), never `onDeepLink` or an auth callback; an opened HTML file reaches `onOpenFile`. DevTools are on in
 `desktop dev` / `run` and off when packaged unless `desktop.inspectable: true`;
 `denext desktop dev --inspect-renderer[=<addr>]` opens the window's page to a CDP client (CEF,
 WebView2; a free loopback port by default, non-loopback refused). `denext desktop run` / `dev` build the app into a temp dir with the

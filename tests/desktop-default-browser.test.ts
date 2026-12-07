@@ -1,7 +1,7 @@
 // The default web browser (`desktop.app.webBrowser`): the status / outcome checks, the backend
 // calls over a fake `Deno.desktop.defaultBrowser` (and the `unsupported` / `forbidden` / `failed`
 // mapping), the `defaultBrowser` capability, the page calls through the fake runtime gate (user
-// activation for `setAsDefaultBrowser`), and what packaging writes: the Info.plist URL and document
+// activation for `setAsDefaultBrowser`, `onOpenUrl` over the `openUrls` queue), and what packaging writes: the Info.plist URL and document
 // types, the MSI's Default Programs registration, the Linux entry's MIME types and `%u`, the
 // `--allow-sys` grant, the config validation and the launch setting.
 
@@ -21,7 +21,11 @@ import {
 import { type DesktopCapCtx, DesktopCapError } from "../src/desktop/extension.ts";
 import * as pageApp from "../src/desktop/app.ts";
 import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
-import { createFakeDesktopRuntime, type FakeMethod } from "./helpers/desktop-fake-runtime.ts";
+import {
+  createFakeDesktopRuntime,
+  type FakeMethod,
+  until,
+} from "./helpers/desktop-fake-runtime.ts";
 import { desktopWebBrowser, withWebBrowserTypes } from "../src/build/desktop-app-config.ts";
 import { parsePlist, type PlistNode } from "../src/build/plist-value.ts";
 import {
@@ -188,6 +192,26 @@ Deno.test("default browser: the page reads the status and asks to become the def
       result: "settings-opened",
       status: { isDefault: false, canSet: true, schemes: { http: false, https: false } },
     });
+  });
+});
+
+Deno.test("default browser: onOpenUrl takes the openUrls queue; only http(s) URLs pass", async () => {
+  const queued: unknown[] = [
+    { url: "https://example.com/cold", launch: true },
+    { url: "myapp://x", launch: false }, // never a web link
+    { url: 42 },
+    { url: "HTTP://Example.com/", launch: "yes" },
+  ];
+  await inDesktop({ openUrls: { take: () => queued.splice(0) } }, async () => {
+    const got: unknown[] = [];
+    const stop = pageApp.onOpenUrl((e) => got.push(e));
+    await until(() => got.length === 2);
+    stop();
+    assertEquals(got, [
+      { url: "https://example.com/cold", launch: true },
+      { url: "HTTP://Example.com/", launch: false },
+    ]);
+    assertEquals(queued, []);
   });
 });
 
