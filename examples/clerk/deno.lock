@@ -2865,7 +2865,7 @@
           "jsr:@std/path@1"
         ]
       },
-      "jsr:@denext/swc@76.0.1": {},
+      "jsr:@denext/swc@76.0.2": {},
       "jsr:@denext/tanstack-start@0.2.0": {
         "dependencies": [
           "jsr:@denext/denext@^4.25.2",
