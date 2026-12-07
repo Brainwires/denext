@@ -7,7 +7,7 @@
 // selection naming another version is ignored with one notice.
 
 import { assert, assertEquals, assertRejects, assertStringIncludes } from "@std/assert";
-import { join } from "@std/path";
+import { join, resolve } from "@std/path";
 import {
   type DenoToolchainPin,
   DenoToolchainRequiredError,
@@ -104,7 +104,7 @@ Deno.test("packaged toolchain: the variable is trimmed and resolved; empty is un
   assertEquals(packagedToolchainDir(envOf({ [PACKAGED_TOOLCHAIN_ENV]: "  " })), null);
   assertEquals(
     packagedToolchainDir(envOf({ [PACKAGED_TOOLCHAIN_ENV]: " /nix/store/x-deno/libexec " })),
-    "/nix/store/x-deno/libexec",
+    resolve("/nix/store/x-deno/libexec"),
   );
 });
 
