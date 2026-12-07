@@ -24,6 +24,8 @@ import type { DesktopWindowMenuItemHandler } from "./window-menu.ts";
 import type { DesktopAppMenusApi } from "./app-menus.ts";
 import type { DesktopNotificationClickListener } from "./notification-clicks.ts";
 import type { DesktopNotifyOptions, DesktopPostedNotification } from "./notify.ts";
+import type { DesktopSetWebAuthnProvider } from "./webauthn-provider.ts";
+import type { DesktopAuthenticator } from "./authenticator.ts";
 
 export type { StandardSchemaV1 };
 
@@ -274,7 +276,9 @@ export interface DesktopConfirmOptions {
  * own top-level menus and each window's Window-menu items, `setDockMenu` / `onDockMenuItem` the
  * app's own Dock menu (and every Dock-menu click), `getApplicationMenu` / `getDockMenu` read the
  * native menus back for self-tests, `onSecondInstance` hears the app launched again, `onWillNavigate` sees (and may refuse)
- * every top-level navigation, and `windows()` lists the open windows now. Each subscription returns its unsubscribe.
+ * every top-level navigation, `setWebAuthnProvider` makes the app the pages' WebAuthn provider,
+ * `authenticator` is the platform authenticator, and `windows()` lists the open windows now. Each
+ * subscription returns its unsubscribe.
  */
 export interface DesktopExtensionHost extends DesktopAppMenusApi {
   /**
@@ -387,6 +391,27 @@ export interface DesktopExtensionHost extends DesktopAppMenusApi {
    * `Deno.desktop.navigationEvents`). Returns the unsubscribe.
    */
   onWillNavigate(fn: DesktopWillNavigateHandler): () => void;
+  /**
+   * Become the WebAuthn provider of the app's windows and embedded web views (or, with `null`,
+   * stop being it), as `runDesktop({ webAuthnProvider })` / `setWebAuthnProvider` on its result
+   * do: every `navigator.credentials.create()` / `.get()` a page starts reaches `handler` after the
+   * engine's browser checks, with the window's denext id (`request.window`) and, for a web view's
+   * page, the view's id (`request.webView`). One provider per app: a later call, from anywhere,
+   * replaces the earlier (its pending ceremonies are refused `NotAllowedError`). Returns whether
+   * the window backend calls it; `false`, installing nothing that is ever called, on a runtime
+   * without the hook (no `Deno.desktop.setWebAuthnProvider`, or a backend without it such as CEF),
+   * where the pages keep the engine's own WebAuthn. Throws a `TypeError` for a handler that is
+   * neither a function nor `null`. Never log a request or a credential.
+   */
+  setWebAuthnProvider: DesktopSetWebAuthnProvider;
+  /**
+   * The platform authenticator (`authenticator` from `denext/desktop`): the OS verifying the user
+   * and P-256 keys the OS holds, window ids denext's. On a runtime without
+   * `Deno.desktop.authenticator` `capabilities()` reports everything `false` with a `reason`,
+   * `verifyUser()` resolves `{ result: "unavailable" }` and the key calls reject `unsupported`.
+   * No `desktop add` capability enables it.
+   */
+  readonly authenticator: DesktopAuthenticator;
   /** The open windows now (the main window, the tray panel and the opened ones). */
   windows(): readonly DesktopWindowInfo[];
   /** The same store as {@linkcode DesktopCapCtx.secureStore}: this capability's own secrets. */

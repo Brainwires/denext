@@ -8,6 +8,7 @@ import {
   assert,
   assertEquals,
   assertRejects,
+  assertStrictEquals,
   assertStringIncludes,
   assertThrows,
 } from "@std/assert";
@@ -18,6 +19,7 @@ import {
   type DesktopExtensionHost,
 } from "../src/desktop/extension.ts";
 import { injectedGlobal } from "./helpers/desktop-bridge-server.ts";
+import { authenticator, bindAuthenticatorWindows } from "../src/desktop/authenticator.ts";
 import { notificationsCapability } from "../src/desktop/caps/notifications.ts";
 import {
   boot,
@@ -692,6 +694,97 @@ Deno.test("runDesktop (pinned runtime): onWillNavigate, the extensions' and the 
     go(main, "myapp://app/");
     assertEquals(seen, ["desktop.ts main myapp://app/"]);
   } finally {
+    FakeBrowserWindow.last = undefined;
+    FakeMenuWindow.all = [];
+    await Deno.remove(outDir, { recursive: true });
+  }
+});
+
+/** A pinned-runtime window with the runtime's numeric id (`BrowserWindow.windowId`). */
+class NumberedWindow extends FakeMenuWindow {
+  static next = 1;
+  readonly windowId = NumberedWindow.next++;
+}
+
+Deno.test("runDesktop (pinned runtime): webAuthnProvider, setWebAuthnProvider and the extensions' share one provider with denext window ids", async () => {
+  const outDir = await exportDir();
+  FakeMenuWindow.all = [];
+  NumberedWindow.next = 11;
+  try {
+    const { desktop } = quittingDesktop(() => FakeMenuWindow.all);
+    const installs: { handler: unknown; options: unknown }[] = [];
+    const verifies: unknown[] = [];
+    Object.assign(desktop, {
+      setWebAuthnProvider: (handler: unknown, options?: unknown) => {
+        installs.push({ handler, options });
+        return true;
+      },
+      authenticator: {
+        capabilities: () => Promise.resolve({}),
+        verifyUser: (o: unknown) => (verifies.push(o), Promise.resolve({ result: "verified" })),
+        keys: { sign: () => Promise.resolve(new Uint8Array()) },
+      },
+    });
+    const seen: string[] = [];
+    let host: DesktopExtensionHost | undefined;
+    const ext: DesktopCapability = { name: "ext", methods: {}, setup: (h) => void (host = h) };
+    const { runtime } = await boot({
+      outDir,
+      port: 1,
+      capabilities: [ext],
+      webAuthnProvider: {
+        handler: (
+          r,
+        ) => (seen.push(`desktop.ts ${r.window} ${r.webView ?? "-"}`), { type: "fallthrough" }),
+        platform: true,
+      },
+    }, { deno: { BrowserWindow: NumberedWindow, desktop, exit: () => {} } });
+    assertEquals(installs.length, 1);
+    assertEquals(installs[0].options, { platform: true });
+    const call = (windowId: number, webviewId = 0) =>
+      (installs.at(-1)!.handler as (r: Record<string, unknown>) => unknown)({
+        id: 1,
+        kind: "get",
+        windowId,
+        webviewId,
+        signal: new AbortController().signal,
+      });
+    const main = FakeMenuWindow.all[0] as NumberedWindow;
+    await call(main.windowId);
+    const opened = runtime.windows.open({ url: "/" });
+    const second = FakeMenuWindow.all.at(-1) as NumberedWindow;
+    await call(second.windowId, 4);
+    // The extension's call replaces desktop.ts's provider; then runtime's replaces the extension's.
+    assertEquals(
+      host!.setWebAuthnProvider((r) => (seen.push(`host ${r.window}`), { type: "fallthrough" })),
+      true,
+    );
+    await call(main.windowId);
+    assertEquals(
+      runtime.setWebAuthnProvider((r) => (seen.push(`runtime ${r.window}`), {
+        type: "fallthrough",
+      })),
+      true,
+    );
+    await call(second.windowId);
+    assertEquals(runtime.setWebAuthnProvider(null), true);
+    assertEquals(installs.at(-1)!.handler, null);
+    assertEquals(seen, [
+      "desktop.ts main -",
+      `desktop.ts ${opened.id} 4`,
+      "host main",
+      `runtime ${opened.id}`,
+    ]);
+    // The authenticator (the module's and the extension's) names windows by denext's id.
+    assertStrictEquals(host!.authenticator, authenticator);
+    await authenticator.verifyUser({ prompt: "Unlock", window: opened.id });
+    await host!.authenticator.verifyUser({ prompt: "Unlock", window: "main" });
+    assertEquals(verifies, [
+      { prompt: "Unlock", windowId: second.windowId },
+      { prompt: "Unlock", windowId: main.windowId },
+    ]);
+  } finally {
+    bindAuthenticatorWindows(undefined);
     FakeBrowserWindow.last = undefined;
     FakeMenuWindow.all = [];
     await Deno.remove(outDir, { recursive: true });

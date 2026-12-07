@@ -8,6 +8,26 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **Desktop: the app as its pages' WebAuthn provider, and the platform authenticator.**
+  `runDesktop({ webAuthnProvider: { handler, platform?, conditional? } })`,
+  `setWebAuthnProvider(handler | null, options?)` on its result and an extension's
+  `host.setWebAuthnProvider(…)` install one provider per app (a later call replaces the earlier):
+  every `navigator.credentials.create()` / `.get()` a page starts in the app's windows and embedded
+  web views, for any relying party, reaches the handler after the window engine's own browser
+  checks, with the engine's request (`origin`, `rpId`, `clientDataJSON`, `clientDataHash`,
+  `options`, a `signal`), the window's denext id (`request.window`) and the web view's id
+  (`request.webView`), and it answers a credential, a WebAuthn error or `fallthrough` to the
+  engine's own authenticators. `authenticator` from `denext/desktop` (and `host.authenticator`)
+  reaches the OS behind it: `capabilities()`, `verifyUser({ prompt, polkitAction?, timeoutMs?,
+  window? })` and ECDSA P-256 `keys.create / sign / get / delete / list` in the Secure Enclave or
+  TPM where present, else software keys, with denext window ids. Both are feature-detected
+  (`runtimeHasWebAuthnProvider()`, `runtimeHasAuthenticator()`): on a runtime without them
+  `setWebAuthnProvider` returns `false` and the pages keep the engine's WebAuthn, `capabilities()`
+  reports everything `false` with a reason, `verifyUser()` resolves `unavailable` and the key calls
+  reject `unsupported`. No `desktop add` capability and no baked permission.
+
 ## [4.25.3] - 2026-12-07
 
 ### Added

@@ -213,6 +213,36 @@ import {
   type DesktopWillNavigateHandler,
   type WillNavigateHooks,
 } from "../desktop/will-navigate.ts";
+export {
+  type DesktopSetWebAuthnProvider,
+  type DesktopWebAuthnCredential,
+  type DesktopWebAuthnProviderConfig,
+  type DesktopWebAuthnProviderHandler,
+  type DesktopWebAuthnProviderOptions,
+  type DesktopWebAuthnRequest,
+  type DesktopWebAuthnResponse,
+  runtimeHasWebAuthnProvider,
+} from "../desktop/webauthn-provider.ts";
+import {
+  createWebAuthnProvider,
+  type DesktopSetWebAuthnProvider,
+  type DesktopWebAuthnProviderConfig,
+  type WebAuthnProviderHost,
+} from "../desktop/webauthn-provider.ts";
+export {
+  authenticator,
+  type DesktopAuthenticator,
+  type DesktopAuthenticatorCapabilities,
+  type DesktopAuthenticatorKey,
+  type DesktopAuthenticatorKeyCreateOptions,
+  type DesktopAuthenticatorKeys,
+  type DesktopAuthenticatorKeySignOptions,
+  type DesktopUserVerification,
+  type DesktopUserVerificationResult,
+  type DesktopVerifyUserOptions,
+  runtimeHasAuthenticator,
+} from "../desktop/authenticator.ts";
+import { authenticator, bindAuthenticatorWindows } from "../desktop/authenticator.ts";
 export type {
   DesktopNotificationClick,
   DesktopNotificationClickListener,
@@ -881,6 +911,22 @@ export interface RunDesktopOptions {
    */
   onWillNavigate?: DesktopWillNavigateHandler;
   /**
+   * Make the app the WebAuthn provider of its windows and embedded web views from the start:
+   * every `navigator.credentials.create()` / `.get()` a page starts, for any relying party, reaches
+   * `handler` after the engine's own browser checks (the origin, a secure context, the RP ID), with
+   * the runtime's request (`origin`, `rpId`, `clientDataJSON`, `clientDataHash`, `options`, …,
+   * unchanged), the window's denext id as `request.window`, the web view's id as `request.webView`
+   * for a view's page, and a `signal` that aborts when the ceremony ends unanswered. It answers
+   * `{ type: "credential", credential }`, `{ type: "error", name }` or `{ type: "fallthrough" }`
+   * (the engine's own authenticators); a throw is `NotAllowedError`. `platform` / `conditional`
+   * say what the pages' `PublicKeyCredential` static methods report. One provider per app:
+   * {@linkcode DesktopRuntime.setWebAuthnProvider} or an extension's `host.setWebAuthnProvider`
+   * replaces it. On a runtime without the hook (no `Deno.desktop.setWebAuthnProvider`, or a backend
+   * without it such as CEF) it is never called and the pages keep the engine's WebAuthn. Never log
+   * a request or a credential.
+   */
+  webAuthnProvider?: DesktopWebAuthnProviderConfig;
+  /**
    * Called for every click the runtime reports on one of the app's notifications, whatever posted
    * it — `scheduleNotification` / a page's `new Notification(…)` (still delivered to the pages as
    * well) or the backend itself through `Deno.desktop.notifications` — with its `tag`, the
@@ -1018,6 +1064,16 @@ export interface DesktopRuntime extends DesktopAppMenusApi {
    * called on a runtime without the hook (or in a sidecar's child).
    */
   onWillNavigate(fn: DesktopWillNavigateHandler): () => void;
+  /**
+   * Become the WebAuthn provider of the app's windows and embedded web views, or with `null` stop
+   * being it, as {@linkcode RunDesktopOptions.webAuthnProvider} does. One provider per app: this
+   * replaces the earlier one, whoever installed it (its pending ceremonies are refused
+   * `NotAllowedError` and their `signal` aborts). Returns whether the window backend calls it;
+   * `false` on a runtime without the hook (or in a sidecar's child), where nothing throws and the
+   * pages keep the engine's own WebAuthn. Throws a `TypeError` for a handler that is neither a
+   * function nor `null`.
+   */
+  setWebAuthnProvider: DesktopSetWebAuthnProvider;
   /**
    * Call `fn` for every click on one of the app's notifications, as
    * {@linkcode RunDesktopOptions.onNotificationClick} is: any tag, the backend's own
@@ -2111,6 +2167,7 @@ export async function runDesktop(options: RunDesktopOptions = {}): Promise<Deskt
     if (cap.onSecondInstance) windows.onSecondInstance(cap.onSecondInstance);
   }
   const navigation = desktopNavigationHooks(windows, appWindow, options.onWillNavigate);
+  const webAuthn = desktopWebAuthnProvider(windows, appWindow, options.webAuthnProvider);
   const notificationClicks = desktopNotificationClickHooks(options.onNotificationClick);
   const bridge = createDesktopBridge(
     capabilities,
@@ -2135,6 +2192,8 @@ export async function runDesktop(options: RunDesktopOptions = {}): Promise<Deskt
       appMenus: windows.appMenus,
       onSecondInstance: (fn) => windows.onSecondInstance(fn),
       onNotificationClick: (fn) => notificationClicks.add(fn),
+      setWebAuthnProvider: webAuthn.set,
+      authenticator,
       dev: devDecision.proxy,
       trust,
       ...(options.pickedPaths ? { pickedPaths: options.pickedPaths } : {}),
@@ -2202,6 +2261,7 @@ export async function runDesktop(options: RunDesktopOptions = {}): Promise<Deskt
     onDockReopen: (fn) => windows.onDockReopen(fn),
     onSecondInstance: (fn) => windows.onSecondInstance(fn),
     onWillNavigate: (fn) => navigation.add(fn),
+    setWebAuthnProvider: webAuthn.set,
     onNotificationClick: (fn) => notificationClicks.add(fn),
     notify: bridge.notify,
     trust,
@@ -2239,6 +2299,46 @@ function desktopNavigationHooks(
   });
   if (first) navigation.add(first);
   return navigation;
+}
+
+/** The runtime's id of a window (`BrowserWindow.windowId`), or `undefined`. */
+function runtimeWindowIdOf(window: unknown): number | undefined {
+  try {
+    const id = (window as { windowId?: unknown } | null | undefined)?.windowId;
+    return typeof id === "number" ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The app's WebAuthn provider slot over its windows (the registry's, else the adopted one), with
+ * `runDesktop({ webAuthnProvider })` installed when given; it also binds the window lookup of the
+ * `authenticator` `denext/desktop` exports, so its `window` options name denext's window ids.
+ */
+function desktopWebAuthnProvider(
+  windows: DesktopWindowsSetup,
+  appWindow: unknown,
+  config: DesktopWebAuthnProviderConfig | undefined,
+): WebAuthnProviderHost {
+  const registry = windows.registry;
+  const windowFor = (id: string): unknown =>
+    registry?.get(id)?.window ?? (id === "main" ? appWindow : undefined);
+  bindAuthenticatorWindows((id) => runtimeWindowIdOf(windowFor(id)));
+  const provider = createWebAuthnProvider({
+    windowOf: (windowId) => {
+      const found = registry?.list().find((w) => runtimeWindowIdOf(w.window) === windowId);
+      if (found) return found.id;
+      return runtimeWindowIdOf(appWindow) === windowId ? "main" : undefined;
+    },
+  });
+  if (config) {
+    provider.set(config.handler, {
+      ...(config.platform !== undefined ? { platform: config.platform } : {}),
+      ...(config.conditional !== undefined ? { conditional: config.conditional } : {}),
+    });
+  }
+  return provider;
 }
 
 /**
@@ -2282,6 +2382,12 @@ async function runAsSidecarChild(options: RunDesktopOptions): Promise<DesktopRun
   return {
     window: undefined,
     ...noDesktopWindows(),
+    setWebAuthnProvider: (handler) => {
+      if (handler !== null && typeof handler !== "function") {
+        throw new TypeError("desktop: the WebAuthn provider must be a function or null");
+      }
+      return false;
+    },
     onNotificationClick: () => () => {},
     notify: () =>
       Promise.reject(

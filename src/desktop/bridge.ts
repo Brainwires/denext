@@ -74,6 +74,8 @@ import type {
 import { desktopConfirm } from "./message-box.ts";
 import type { DesktopWillNavigateHandler } from "./will-navigate.ts";
 import type { DesktopNotificationClickListener } from "./notification-clicks.ts";
+import type { DesktopSetWebAuthnProvider } from "./webauthn-provider.ts";
+import { authenticator, type DesktopAuthenticator } from "./authenticator.ts";
 import { desktopBackendNotifier, type DesktopNotify } from "./notify.ts";
 import { readCapped, TIMED_OUT as BODY_TIMED_OUT } from "../utils/read-capped.ts";
 
@@ -191,6 +193,17 @@ export interface DesktopBridgeOptions {
    * a test) a subscription is kept by nobody.
    */
   readonly onNotificationClick?: (fn: DesktopNotificationClickListener) => () => void;
+  /**
+   * The app's one WebAuthn provider slot: what {@link DesktopExtensionHost.setWebAuthnProvider}
+   * delegates to. Without it (no desktop runtime, a test) the call installs nothing and returns
+   * `false`.
+   */
+  readonly setWebAuthnProvider?: DesktopSetWebAuthnProvider;
+  /**
+   * The platform authenticator {@link DesktopExtensionHost.authenticator} is (default: the one
+   * `denext/desktop` exports).
+   */
+  readonly authenticator?: DesktopAuthenticator;
 }
 
 /**
@@ -639,6 +652,13 @@ export function createDesktopBridge(
     onNotificationClick: (fn) => options.onNotificationClick?.(fn) ?? (() => {}),
     notify,
     onWillNavigate: (fn) => options.onWillNavigate?.(fn) ?? (() => {}),
+    setWebAuthnProvider: (handler, providerOptions) => {
+      if (handler !== null && typeof handler !== "function") {
+        throw new TypeError("desktop: the WebAuthn provider must be a function or null");
+      }
+      return options.setWebAuthnProvider?.(handler, providerOptions) ?? false;
+    },
+    authenticator: options.authenticator ?? authenticator,
     windows: () => lifecycle.windows(),
     secureStore: secureStoreOf(cap),
     // A box up while the quit guards are asked stops their deadline (not a session end's).
