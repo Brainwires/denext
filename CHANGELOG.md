@@ -18,6 +18,13 @@ and this project adheres to
   mismatched one with the fix. The upgrade hint of a Nix-installed denext is
   `nix profile upgrade denext`. The Homebrew tap is now `brew install brainwires/tap/denext`.
 
+### Security
+
+- **`@denext/swc` 76.0.2 is rebuilt on serde_json 1.0.157** (RUSTSEC-2026-0649: a `RawValue`
+  read from a map skipped JSON validation; RUSTSEC-2026-0650: parsing deeply nested JSON could
+  overflow the stack). denext's build parses source with it; a project picks it up through
+  `^76.0.0` once its dependency-age hold lets 76.0.2 in.
+
 ## [4.25.2] - 2026-12-07
 
 ### Changed

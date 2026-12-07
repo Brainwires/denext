@@ -3,6 +3,12 @@
 `@denext/swc` uses its own semver, independent of upstream swc (see
 [README](./README.md#versioning)). Each entry records the `swc_core` version wrapped.
 
+## 76.0.2 — wraps swc_core 76.0.0
+
+- **Rebuilt on serde_json 1.0.157**, which fixes RUSTSEC-2026-0649 (a `RawValue` read from a
+  map skipped JSON validation) and RUSTSEC-2026-0650 (deeply nested JSON could overflow the
+  stack). No API change.
+
 ## 76.0.1 — wraps swc_core 76.0.0
 
 - **Documented, typed public surface.** `mod.ts` now exports documented wrapper
