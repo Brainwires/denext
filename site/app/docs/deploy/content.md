@@ -634,6 +634,18 @@ anything else where the user names the host: `safeFetch` resolves + validates
 the host, refuses internal addresses, pins the connection (closing DNS
 rebinding), and bounds time and size.
 
+On denext's Deno toolchain the address check runs at connect time, inside the runtime:
+`safeFetch` sends through one cached `Deno.createHttpClient({ denyAddresses })` client built
+with the same policy, so the runtime resolves the name itself, refuses when any address is
+denied, connects only to the addresses it checked and checks the connected socket's peer — on
+every redirect hop, and for the destination behind an `HTTP_PROXY` / `HTTPS_PROXY` too (the hop
+to the proxy itself is not checked). A refusal is the same `SafeFetchError` with `code:
+"blocked-address"`. The client is built with the runtime's `loopback`, `private`, `link-local`
+and `metadata` presets as well, so cloud metadata endpoints outside those ranges (Azure's
+WireServer, for one) are refused there too. On a runtime without `denyAddresses`
+(`DENEXT_DENO=stock`) `safeFetch` resolves, checks and pins in userland as above, with the
+same options and errors.
+
 ```ts
 import { safeFetch, SafeFetchError } from "denext/server";
 
@@ -650,8 +662,8 @@ try {
 
 Requests carry `User-Agent: denext` unless `headers` sets one; `userAgent: "my-app/1"` replaces
 that default and `userAgent: false` sends none (some servers refuse a request without one). These
-are the values `Deno.createHttpClient({ userAgent })` takes on a runtime that has that option, but
-`safeFetch` writes its own request, so the option works on every runtime.
+are the values `Deno.createHttpClient({ userAgent })` takes on a runtime that has that option, and
+`safeFetch` sets the header itself, so the option works on every runtime.
 
 `cookieJar` gives the calls a cookie session: each redirect hop's `Set-Cookie` is stored and the
 matching cookies go out on the next hop and on later calls with the same jar (a `Cookie` in
