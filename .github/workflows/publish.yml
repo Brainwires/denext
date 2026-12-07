@@ -517,7 +517,8 @@ jobs:
           subject-checksums: dist/SHA256SUMS
 
       # The package-manager manifests, from the SHA256SUMS just verified: a Homebrew formula
-      # (denext.rb), a Scoop manifest (denext.json) and the winget set (Brainwires.denext*.yaml).
+      # (denext.rb), a Scoop manifest (denext.json), the winget set (Brainwires.denext*.yaml) and
+      # the Nix flake (flake.nix, package.nix, sources.json; with this tag's toolchain pin).
       # The `package-managers` job publishes them once the release exists (CONTRIBUTING.md →
       # "Package managers"). Generated after SHA256SUMS, so SHA256SUMS lists only the archives
       # install.sh / install.ps1 download.
@@ -535,8 +536,8 @@ jobs:
           files: dist/*
           fail_on_unmatched_files: true
 
-  # The manifests the release carries, published to the Homebrew tap, the Scoop bucket and (as a
-  # pull request) microsoft/winget-pkgs by scripts/publish-package-manifests.ts. Stable releases
+  # The manifests the release carries, published to the Homebrew tap, the Scoop bucket, (as a
+  # pull request) microsoft/winget-pkgs and the Nix flake repo by scripts/publish-package-manifests.ts. Stable releases
   # only; the script skips them for a prerelease too. Each manager needs its own token secret, and
   # one that is not set is skipped with a notice, so this job stays green until the maintainer
   # creates the repos and tokens. A separate job, after the release: a failure here (a revoked
@@ -561,19 +562,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release download "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" -D dist \
-            -p denext.rb -p denext.json -p 'Brainwires.denext*.yaml'
+            -p denext.rb -p denext.json -p 'Brainwires.denext*.yaml' \
+            -p flake.nix -p package.nix -p sources.json
           ls -l dist
 
-      - name: Publish to Homebrew, Scoop and winget
+      - name: Publish to Homebrew, Scoop, winget and Nix
         env:
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           SCOOP_BUCKET_TOKEN: ${{ secrets.SCOOP_BUCKET_TOKEN }}
           WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
-          # Optional repository variables; unset means Brainwires/homebrew-denext,
-          # Brainwires/scoop-denext and Brainwires/winget-pkgs.
+          NIX_REPO_TOKEN: ${{ secrets.NIX_REPO_TOKEN }}
+          # Optional repository variables; unset means Brainwires/homebrew-tap,
+          # Brainwires/scoop-denext, Brainwires/winget-pkgs and Brainwires/nix-denext.
           HOMEBREW_TAP_REPO: ${{ vars.HOMEBREW_TAP_REPO }}
           SCOOP_BUCKET_REPO: ${{ vars.SCOOP_BUCKET_REPO }}
           WINGET_FORK_REPO: ${{ vars.WINGET_FORK_REPO }}
+          NIX_REPO: ${{ vars.NIX_REPO }}
         run: deno run -A scripts/publish-package-manifests.ts --version "$GITHUB_REF_NAME" --dir dist
 
   # The Windows Arm64 binary is cross-compiled on Linux; this runs the RELEASED one on an Arm64

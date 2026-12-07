@@ -1265,10 +1265,13 @@ cache uses Deno's built-in `node:sqlite`.)
 - **Installers for the CLI** — `install.sh` and, on Windows, `install.ps1`
   (per-user, no admin) verify the release archive against `SHA256SUMS`; binaries
   for macOS and Linux (arm64, x64) and Windows (x64, Arm64). Each stable release
-  publishes its Homebrew formula to the `Brainwires/homebrew-denext` tap, its
-  Scoop manifest to the `Brainwires/scoop-denext` bucket and its winget manifests
-  as a pull request to `microsoft/winget-pkgs`. — `scripts/install.ps1`,
-  `scripts/gen-package-manifests.ts`, `scripts/publish-package-manifests.ts`.
+  publishes its Homebrew formula to the `Brainwires/homebrew-tap` tap, its
+  Scoop manifest to the `Brainwires/scoop-denext` bucket, its winget manifests
+  as a pull request to `microsoft/winget-pkgs` and its Nix flake to
+  `Brainwires/nix-denext` (the toolchain packaged beside the CLI and handed over
+  with `DENEXT_PACKAGED_TOOLCHAIN`, so it runs on NixOS). — `scripts/install.ps1`,
+  `scripts/gen-package-manifests.ts`, `scripts/gen-nix-package.ts`,
+  `scripts/publish-package-manifests.ts`, `src/build/packaged-toolchain.ts`.
 - **A generated first-party package catalog** (`src/plugin/catalog.json`): every
   `@denext/*` package's version, `jsr:` range, plugin-or-library kind, factory
   export, CLI verb, option keys and an options JSON Schema, emitted from the

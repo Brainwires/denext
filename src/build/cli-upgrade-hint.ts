@@ -1,6 +1,7 @@
 // The command that upgrades the `denext` the user is running, for messages that need a newer
 // denext. `denext upgrade` moves a project's pins and never the command itself, and each install
-// (install.sh / install.ps1, Homebrew, Scoop, winget, `deno install` from JSR) upgrades its own way.
+// (install.sh / install.ps1, Homebrew, Scoop, winget, Nix, `deno install` from JSR) upgrades its own
+// way.
 
 /** What decides the install's upgrade command; defaults to the running process. */
 export interface CliInstall {
@@ -33,6 +34,8 @@ export function cliUpgradeCommand(install: CliInstall = currentInstall()): strin
   if (path.includes("/cellar/") || path.includes("/homebrew/")) return "brew upgrade denext";
   if (path.includes("/scoop/")) return "scoop update denext";
   if (path.includes("/winget/")) return "winget upgrade Brainwires.denext";
+  // A Nix store path is read-only and owned by the profile (or the flake / channel) that put it there.
+  if (path.startsWith("/nix/store/")) return "nix profile upgrade denext";
   return install.os === "windows"
     ? "irm https://denext.dev/install.ps1 | iex"
     : "curl -fsSL https://denext.dev/install.sh | sh";

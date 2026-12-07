@@ -2,15 +2,17 @@
 // (the `package-managers` job of .github/workflows/publish.yml runs it once the release exists):
 //
 //   Homebrew  denext.rb               → <HOMEBREW_TAP_REPO>/Formula/denext.rb
-//             (`brew install brainwires/denext/denext`)
+//             (`brew install brainwires/tap/denext`)
 //   Scoop     denext.json             → <SCOOP_BUCKET_REPO>/bucket/denext.json
 //             (`scoop bucket add denext https://github.com/Brainwires/scoop-denext`)
 //   winget    Brainwires.denext*.yaml → a pull request to microsoft/winget-pkgs, from a branch of
 //             <WINGET_FORK_REPO>, adding manifests/b/Brainwires/denext/<version>/
+//   Nix       flake.nix, package.nix, → <NIX_REPO>/ (the flake at the repository's root)
+//             sources.json              (`nix profile install github:Brainwires/nix-denext`)
 //
 // Only a stable release is published: a tag with a prerelease suffix (`v4.2.0-rc.1`, the rule
 // publish.yml uses for `prerelease:`) is skipped whole. Each target needs its own token
-// (HOMEBREW_TAP_TOKEN, SCOOP_BUCKET_TOKEN, WINGET_TOKEN); a missing one skips that target with a
+// (HOMEBREW_TAP_TOKEN, SCOOP_BUCKET_TOKEN, WINGET_TOKEN, NIX_REPO_TOKEN); a missing one skips that target with a
 // notice, never a failure, so the release stays green until the maintainer sets the repos up
 // (CONTRIBUTING.md → "Package managers"). Everything goes through `gh api` / `gh pr create` with
 // the target's token in GH_TOKEN: no clone, and a token never appears on a command line or in the
@@ -25,9 +27,10 @@ import { requiredArg } from "./gen-package-manifests.ts";
 
 /** Where each manifest goes, unless the environment names another repository. */
 export const DEFAULT_REPOS = {
-  homebrew: "Brainwires/homebrew-denext",
+  homebrew: "Brainwires/homebrew-tap",
   scoop: "Brainwires/scoop-denext",
   winget: "Brainwires/winget-pkgs",
+  nix: "Brainwires/nix-denext",
 } as const;
 
 /** The repository winget pull requests target. */
@@ -50,6 +53,7 @@ const MANAGERS: Record<ManagerId, Manager> = {
   homebrew: { label: "Homebrew", secret: "HOMEBREW_TAP_TOKEN", repoVar: "HOMEBREW_TAP_REPO" },
   scoop: { label: "Scoop", secret: "SCOOP_BUCKET_TOKEN", repoVar: "SCOOP_BUCKET_REPO" },
   winget: { label: "winget", secret: "WINGET_TOKEN", repoVar: "WINGET_FORK_REPO" },
+  nix: { label: "Nix", secret: "NIX_REPO_TOKEN", repoVar: "NIX_REPO" },
 };
 
 /** What happens to one package manager. */
@@ -85,6 +89,7 @@ export const MANIFEST_FILES = {
   homebrew: ["denext.rb"],
   scoop: ["denext.json"],
   winget: [`${WINGET_ID}.yaml`, `${WINGET_ID}.installer.yaml`, `${WINGET_ID}.locale.en-US.yaml`],
+  nix: ["flake.nix", "package.nix", "sources.json"],
 } as const;
 
 /** Where a manager's manifest files go in its repository. */
@@ -100,6 +105,7 @@ function repoFiles(
   };
   if (id === "homebrew") return { "Formula/denext.rb": read("denext.rb") };
   if (id === "scoop") return { "bucket/denext.json": read("denext.json") };
+  if (id === "nix") return Object.fromEntries(MANIFEST_FILES.nix.map((n) => [n, read(n)]));
   return Object.fromEntries(
     MANIFEST_FILES.winget.map((name) => [`${WINGET_DIR}/${version}/${name}`, read(name)]),
   );
@@ -107,7 +113,7 @@ function repoFiles(
 
 /** The commit message of a manager's update (the winget pull request's title too). */
 function commitMessage(id: ManagerId, version: string, newPackage = false): string {
-  if (id === "homebrew") return `denext ${version}`;
+  if (id === "homebrew" || id === "nix") return `denext ${version}`;
   if (id === "scoop") return `denext: Update to version ${version}`;
   return `${newPackage ? "New package" : "New version"}: ${WINGET_ID} version ${version}`;
 }
@@ -121,7 +127,7 @@ export type EnvGet = (name: string) => string | undefined;
  * @param tag The release tag (`v4.2.0`).
  * @param env Env reader (tokens and repository overrides).
  * @param manifests Manifest file name → contents (only needed for the managers that publish).
- * @returns One plan per manager, in Homebrew, Scoop, winget order.
+ * @returns One plan per manager, in Homebrew, Scoop, winget, Nix order.
  */
 export function planPublish(
   tag: string,
@@ -236,7 +242,10 @@ async function putFile(
   await must(gh, token, args);
 }
 
-/** Homebrew / Scoop: commit the file to the tap / bucket's default branch unless it is current. */
+/**
+ * Homebrew / Scoop / Nix: commit each file to the tap / bucket / flake repository's default
+ * branch unless it is current (a release changes only the flake's sources.json).
+ */
 async function publishToRepo(
   plan: Extract<TargetPlan, { action: "publish" }>,
   gh: GhRunner,

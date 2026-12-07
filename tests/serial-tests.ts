@@ -100,6 +100,9 @@ export const SERIAL_TESTS: readonly string[] = [
   "tests/npm-audit.test.ts",
   "tests/ota-app-binding.test.ts",
   "tests/ota-manifest.test.ts",
+  // Sets DENEXT_PACKAGED_TOOLCHAIN and DENEXT_RUNTIME in the process environment: the once-per-process
+  // notice reads the real environment, not the injected one.
+  "tests/packaged-toolchain.test.ts",
   // Both set and restore DENEXT_BOOT_DDL around each case (the boot-DDL opt-out every Postgres
   // store reads when it starts): a parallel test starting a store would see the other value.
   "tests/postgres-boot-integration.test.ts",

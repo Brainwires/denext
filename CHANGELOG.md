@@ -8,6 +8,16 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **Nix package.** Each stable release publishes a Nix flake to `Brainwires/nix-denext`
+  (`nix profile install github:Brainwires/nix-denext`) for Linux and macOS on x86_64 and arm64,
+  NixOS included. The package carries denext's Deno toolchain, patched for the Nix store, and
+  hands it over with the new `DENEXT_PACKAGED_TOOLCHAIN=<dir>`: denext runs a package manager's
+  toolchain with no download once its `deno --version` proves it is the pinned build, and refuses a
+  mismatched one with the fix. The upgrade hint of a Nix-installed denext is
+  `nix profile upgrade denext`. The Homebrew tap is now `brew install brainwires/tap/denext`.
+
 ## [4.25.2] - 2026-12-07
 
 ### Changed
