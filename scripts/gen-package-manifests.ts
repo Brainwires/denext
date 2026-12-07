@@ -29,8 +29,8 @@ export const MANIFEST_TARGETS = {
   windowsArm: "aarch64-pc-windows-msvc",
 } as const;
 
-const DESCRIPTION =
-  "The denext CLI: Next.js's App Router for Deno, for the web, the desktop and mobile";
+// Homebrew's audit: at most 80 characters, no leading article, not the formula's own name.
+const DESCRIPTION = "Write-once framework for Deno: web, iOS, Android and desktop from one app";
 const HOMEPAGE = "https://denext.dev";
 
 /** The archive name of a target (`.zip` on Windows, `.tar.gz` elsewhere). */
@@ -109,8 +109,8 @@ ${block(t.linuxIntel)}
 
   def caveats
     <<~EOS
-      denext runs every verb that loads a project (dev, build, start, ...) in a \`deno\` child:
-        brew install deno
+      denext brings its own Deno: the first verb that needs it downloads and verifies it
+      (fetch it ahead with \`denext runtime install\`). No \`deno\` install is needed.
     EOS
   end
 
@@ -137,7 +137,6 @@ export function scoopManifest(r: ReleaseInfo): string {
       arm64: { url: url(r, a), hash: sha(r, a) },
     },
     bin: "denext.exe",
-    suggest: { deno: "deno" },
     checkver: { github: `https://github.com/${REPO}` },
     autoupdate: {
       architecture: { "64bit": { url: download(w) }, arm64: { url: download(a) } },

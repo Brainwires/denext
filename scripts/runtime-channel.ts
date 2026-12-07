@@ -123,7 +123,10 @@ const FLOOR_RE = /(export const RUNTIME_CHANNEL_MIN_SEQUENCE: number = )(\d+);/;
 const PIN_FILES = {
   toolchain: fromFileUrl(new URL("../src/build/deno-toolchain-pin.json", import.meta.url)),
   desktop: fromFileUrl(new URL("../src/build/desktop-runtime-pin.json", import.meta.url)),
+  ciWorkflow: fromFileUrl(new URL("../.github/workflows/ci.yml", import.meta.url)),
 };
+/** The ci.yml env lines naming backend-integration's toolchain download (tests/deno-toolchain.test.ts). */
+const CI_TOOLCHAIN_TARGET = "linux-x86_64";
 
 type Flags = Record<string, string | boolean>;
 
@@ -155,7 +158,12 @@ export interface ChannelDeps {
   /** The oldest release `pin` keeps as the rollback (default {@linkcode MIN_RUNTIME}). */
   readonly minRuntime?: string;
   /** The bundled pin files `pin` writes and `--bundled` reads (default: the checkout's). */
-  readonly pinFiles?: { readonly toolchain: string; readonly desktop: string };
+  readonly pinFiles?: {
+    readonly toolchain: string;
+    readonly desktop: string;
+    /** The workflow whose backend-integration job downloads the pinned toolchain (none: skipped). */
+    readonly ciWorkflow?: string;
+  };
   /** The entries file (default {@linkcode ENTRIES_FILE}). */
   readonly entriesFile?: string;
   /** Pause `ms` (the dispatch poll; default a timer). */
@@ -1187,8 +1195,28 @@ async function pin(deps: ChannelDeps, version: string, flags: Flags) {
   );
   await Deno.writeTextFile(files.toolchain, toolchain.text);
   await Deno.writeTextFile(files.desktop, desktop.text);
+  if (files.ciWorkflow) await repinCiWorkflow(files.ciWorkflow, doc.toolchain);
   const rb = toolchain.rollback ? `, rollback ${toolchain.rollback.version}` : "";
   deps.log(`pinned ${version}${rb} (${files.toolchain}, ${files.desktop})`);
+}
+
+/** ci.yml's backend-integration downloads the toolchain itself: its release, zip and hash follow the pin. */
+async function repinCiWorkflow(file: string, toolchain: RuntimeReleaseDocument["toolchain"]) {
+  const target = toolchain.targets[CI_TOOLCHAIN_TARGET] ??
+    fail(`the release document has no ${CI_TOOLCHAIN_TARGET} toolchain for ${file}`);
+  let text = await Deno.readTextFile(file);
+  for (
+    const [name, value] of [
+      ["DENEXT_DENO_RELEASE", toolchain.tag ?? `denext-runtime-v${toolchain.version}`],
+      ["DENEXT_DENO_ZIP", target.file],
+      ["DENEXT_DENO_SHA256", target.sha256],
+    ]
+  ) {
+    const line = new RegExp(`^([ \\t]+${name}:[ \\t]*)\\S+[ \\t]*$`, "m");
+    if (!line.test(text)) fail(`${file} has no ${name} line to re-pin`);
+    text = text.replace(line, `$1${value}`);
+  }
+  await Deno.writeTextFile(file, text);
 }
 
 /** `release-doc <tag>`: the document (and its toolchain pin) to files. */
