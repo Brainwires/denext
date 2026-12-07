@@ -20,6 +20,13 @@ and this project adheres to
 
 ### Security
 
+- **Runtime 3.0.0-denext.41.** The bundled Deno toolchain and Desktop runtime move to
+  3.0.0-denext.41 (rollback 3.0.0-denext.40), a security release: its WebRTC engine (rtci 0.6.8)
+  no longer leaves the X25519MLKEM768 shared secret in freed memory, verifies DTLS 1.2 ECDSA
+  signatures with the certificate's own curve, adds SecP384r1MLKEM1024 key exchange and reports the
+  negotiated group as `RTCStatsReport`'s `tlsGroup`, and fixes NACK (a late retransmission no
+  longer silences NACKs for 10 s). Installs on an older runtime can also move with
+  `denext runtime upgrade`.
 - **`@denext/swc` 76.0.2 is rebuilt on serde_json 1.0.157** (RUSTSEC-2026-0649: a `RawValue`
   read from a map skipped JSON validation; RUSTSEC-2026-0650: parsing deeply nested JSON could
   overflow the stack). denext's build parses source with it; a project picks it up through
