@@ -241,17 +241,23 @@ export interface DesktopAuthenticatorHostOptions {
 
 /** The window lookup `runDesktop` installs for the module's {@linkcode authenticator}. */
 let boundWindows: ((id: string) => number | undefined) | undefined;
+let boundDesktop: unknown;
 
 /**
  * Install how the module's {@linkcode authenticator} maps a denext window id to the runtime's
- * (`runDesktop` calls it once its windows are set up). Internal; not part of `denext/desktop`.
+ * and which `Deno.desktop` it calls (`runDesktop` calls it once its windows are set up, with the
+ * runtime it started on). Internal; not part of `denext/desktop`.
  *
- * @param lookup The runtime id of an open window, or `undefined` to forget the lookup.
+ * @param lookup The runtime id of an open window, or `undefined` to forget the lookup (and the
+ *   bound runtime).
+ * @param desktop The `Deno.desktop` to call; omitted, the global one at each call.
  */
 export function bindAuthenticatorWindows(
   lookup: ((id: string) => number | undefined) | undefined,
+  desktop?: unknown,
 ): void {
   boundWindows = lookup;
+  boundDesktop = lookup === undefined ? undefined : desktop;
 }
 
 /** The `unsupported` error a key call rejects with on a runtime without the authenticator. */
@@ -304,7 +310,8 @@ function runtimeOptions(
 export function createDesktopAuthenticator(
   options: DesktopAuthenticatorHostOptions = {},
 ): DesktopAuthenticator {
-  const desktopOf = options.desktop ?? runtimeDesktop;
+  const desktopOf = options.desktop ??
+    (() => boundDesktop !== undefined ? boundDesktop : runtimeDesktop());
   const runtime = () => runtimeAuthenticatorOf(desktopOf());
   const lookup = (id: string) => (options.runtimeWindowId ?? boundWindows)?.(id);
   /** A key call on the runtime, or the `unsupported` rejection without one. */

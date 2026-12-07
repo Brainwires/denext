@@ -2324,8 +2324,16 @@ function desktopWebAuthnProvider(
   const registry = windows.registry;
   const windowFor = (id: string): unknown =>
     registry?.get(id)?.window ?? (id === "main" ? appWindow : undefined);
-  bindAuthenticatorWindows((id) => runtimeWindowIdOf(windowFor(id)));
+  // The runtime runDesktop started on: Deno.desktop doesn't change while the app runs.
+  let desktop: unknown;
+  try {
+    desktop = (Deno as unknown as { desktop?: unknown }).desktop;
+  } catch {
+    desktop = undefined;
+  }
+  bindAuthenticatorWindows((id) => runtimeWindowIdOf(windowFor(id)), desktop);
   const provider = createWebAuthnProvider({
+    desktop: () => desktop,
     windowOf: (windowId) => {
       const found = registry?.list().find((w) => runtimeWindowIdOf(w.window) === windowId);
       if (found) return found.id;
