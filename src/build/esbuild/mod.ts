@@ -161,6 +161,9 @@ async function startService(): Promise<Service> {
   // Settles once the child has exited and its pipes are closed.
   const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
   const stop = () => {
+    // Fail the calls still waiting for an answer: with stdout destroyed its "end" never comes,
+    // and a call left pending (its child unref'd once stopped) would never settle.
+    afterClose(null);
     stdin.destroy();
     stdout.destroy();
     // Wait for the exit with the child referenced: an unref'd child's exit would not keep the

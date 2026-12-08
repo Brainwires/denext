@@ -108,6 +108,12 @@ export interface SpaDevState extends DevInspectState {
   readonly unbundledOptIn: boolean;
   unbundled: UnbundledDev | null;
   unbundledReady: Promise<boolean> | null;
+  /**
+   * Set on the abort that stops the server: settles once the warm build services and the
+   * unbundled loop's background work have stopped (see dev-watch.ts). The server's `finished`
+   * waits for it.
+   */
+  shutdown: Promise<void> | null;
   /** The unbundled loop's stylesheet per target, for generation {@linkcode unbundledCssGen}. */
   readonly unbundledCss: Map<Platform, string>;
   unbundledCssGen: number;
@@ -150,6 +156,7 @@ export function createSpaDevState(options: SpaDevServerOptions): SpaDevState {
     unbundledOptIn: unbundledOptIn(options),
     unbundled: null,
     unbundledReady: null,
+    shutdown: null,
     unbundledCss: new Map(),
     unbundledCssGen: -1,
     pluginsReady: Promise.resolve(),

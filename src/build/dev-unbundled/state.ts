@@ -357,6 +357,12 @@ export interface UnbundledState {
   npmCheckedEpoch: number;
   /** React Native: how many times the dependency bundle was rebuilt under a live page. */
   npmLiveRebuilds: number;
+  /**
+   * Set by the dev server's shutdown: no background work (the graph crawl, a dependency bundle
+   * nothing awaits) starts another esbuild call, which would start a new esbuild child after
+   * the service was stopped.
+   */
+  stopped: boolean;
 }
 
 /** Create the shared state for one project (dirs under `<outDir>/dev-unbundled/`). */
@@ -397,6 +403,7 @@ export function createUnbundledState(opts: UnbundledDevOptions): UnbundledState 
     graphEpoch: 0,
     npmCheckedEpoch: -1,
     npmLiveRebuilds: 0,
+    stopped: false,
   };
 }
 

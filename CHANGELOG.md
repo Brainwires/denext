@@ -49,6 +49,16 @@ and this project adheres to
   arrives at `onOpenFile` as a read-only handle, like any opened file. Needs a runtime that passes
   `http` / `https` launch URLs through `Deno.desktop`.
 
+### Fixed
+
+- **A stopped dev server leaves no esbuild child behind.** The unbundled loop's shutdown stopped
+  esbuild while its background crawl of the app's import graph (compat mode, started with the
+  page's entry) was still transforming, and the crawl's next module started a new esbuild child
+  after the server had finished. The shutdown now stops the crawl, waits for it and for a
+  dependency bundle nothing awaits, then stops esbuild; the SPA and App Router dev servers'
+  `finished` settles only after that. A call still waiting on esbuild when its service is stopped
+  is now rejected ("The service was stopped") instead of staying pending.
+
 ### Security
 
 - **`safeFetch` checks addresses at connect time on denext's Deno.** Where
