@@ -437,3 +437,20 @@ Deno.test("open-url hooks: live links reach every hook; cold-start links are rep
   assert(warnings.some((w) => w.includes("async")));
   assertEquals(early.at(-1)?.url, "https://example.com/after");
 });
+
+Deno.test("open-url hooks: a non-Error throw or rejection is reported as is; an unsubscribed late hook gets no replay", async () => {
+  const warnings: string[] = [];
+  const hooks = createOpenUrlHooks((m) => void warnings.push(m));
+  hooks.deliver({ url: "https://example.com/cold", launch: true });
+  hooks.add(() => {
+    throw "plain string";
+  });
+  hooks.add(() => Promise.reject(42));
+  const got: DesktopOpenUrlEvent[] = [];
+  const off = hooks.add((e) => void got.push(e));
+  off(); // gone before its replay microtask runs
+  await new Promise((r) => setTimeout(r, 0));
+  assertEquals(got, []);
+  assert(warnings.includes("an onOpenUrl handler failed: plain string"), warnings.join("\n"));
+  assert(warnings.includes("an onOpenUrl handler failed: 42"), warnings.join("\n"));
+});

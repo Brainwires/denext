@@ -322,3 +322,104 @@ Deno.test("an injected transport, allowLocalIP or a GET with a body keeps the us
     assertEquals(fake.calls.length, 0);
   });
 });
+
+Deno.test("a probe client whose close throws still reads as a runtime without denyAddresses", async () => {
+  const runtime: RuntimeHttp = {
+    createHttpClient: () => ({
+      close() {
+        throw new Error("already closed");
+      },
+    }),
+    fetch: () => Promise.reject(new Error("never called")),
+  };
+  await withRuntime(runtime, async () => {
+    const ac = new AbortController();
+    ac.abort();
+    const err = await assertRejects(
+      () => makePinnedFetch()(new URL("http://93.184.216.34/"), { signal: ac.signal }),
+      SafeFetchError,
+      "aborted",
+    );
+    assertEquals(err.code, "network");
+  });
+});
+
+Deno.test("a runtime that takes denyAddresses but fails to build the client falls back to userland", async () => {
+  let built = 0;
+  const runtime: RuntimeHttp = {
+    createHttpClient: (options) => {
+      const deny = options.denyAddresses as unknown[];
+      if (deny.some((e) => typeof e !== "string")) throw new TypeError("entry 0 is not a string");
+      built++;
+      throw new Error("no TLS roots");
+    },
+    fetch: () => Promise.reject(new Error("never called")),
+  };
+  await withRuntime(runtime, async () => {
+    const ac = new AbortController();
+    ac.abort();
+    const err = await assertRejects(
+      () => makePinnedFetch()(new URL("http://93.184.216.34/"), { signal: ac.signal }),
+      SafeFetchError,
+      "aborted",
+    );
+    assertEquals(err.code, "network");
+    assertEquals(built, 1, "the client build was tried once");
+  });
+});
+
+Deno.test("a SafeFetchError from the runtime fetch is passed through unchanged", async () => {
+  const own = new SafeFetchError("bad-response", "made up by the runtime fake");
+  const fake = fakeRuntime({ denext: true, respond: () => Promise.reject(own) });
+  await withRuntime(fake.runtime, async () => {
+    const err = await assertRejects(() => safeFetch("https://example.com/"), SafeFetchError);
+    assertStrictEquals(err, own);
+    assertEquals(fake.created[0].closed, true, "the client is closed after a failure too");
+  });
+});
+
+Deno.test("a bodiless runtime status keeps no body; a client close that throws is ignored", async () => {
+  const fake = fakeRuntime({
+    denext: true,
+    respond: (url) =>
+      Promise.resolve(
+        new Response(null, {
+          status: url.pathname === "/304" ? 304 : 204,
+          headers: { "x-k": "1" },
+        }),
+      ),
+  });
+  const runtime: RuntimeHttp = {
+    createHttpClient: (options) => {
+      const client = fake.runtime.createHttpClient!(options);
+      return {
+        close() {
+          client.close();
+          throw new Error("closed twice");
+        },
+      };
+    },
+    fetch: fake.runtime.fetch,
+  };
+  await withRuntime(runtime, async () => {
+    for (const path of ["/204", "/304"]) {
+      const res = await safeFetch(`https://example.com${path}`);
+      assertEquals(res.status, path === "/204" ? 204 : 304);
+      assertEquals(res.body, null, path);
+      assertEquals(res.headers.get("x-k"), "1");
+    }
+    assertEquals(fake.created.length, 2);
+    assert(fake.created.every((c) => c.closed), "each client was closed before close threw");
+  });
+});
+
+Deno.test("the live runtime's createHttpClient serves the guard (no fake installed)", async () => {
+  setRuntimeHttpForTesting();
+  // `localhost.` is not caught by the literal check; the runtime (or the userland resolver on a
+  // runtime without denyAddresses) refuses or fails it. Port 1: nothing listens there anyway.
+  const err = await assertRejects(
+    () => makePinnedFetch()(new URL("http://localhost.:1/"), {}),
+    SafeFetchError,
+  );
+  assert(["blocked-address", "dns", "network"].includes(err.code), err.code);
+});
