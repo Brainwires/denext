@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [4.26.0] - 2026-12-08
+
 ### Added
 
 - **Desktop: the app as its pages' WebAuthn provider, and the platform authenticator.**
@@ -27,7 +29,6 @@ and this project adheres to
   `setWebAuthnProvider` returns `false` and the pages keep the engine's WebAuthn, `capabilities()`
   reports everything `false` with a reason, `verifyUser()` resolves `unavailable` and the key calls
   reject `unsupported`. No `desktop add` capability and no baked permission.
-
 - **Default browser registration.** `desktop.app.webBrowser: true` declares a Deno Desktop app a
   web browser: packaging writes the macOS `Info.plist` `http` / `https` URL types and an HTML
   document type, the Windows `.msi`'s Default Programs registration (`RegisteredApplications`, a
@@ -23698,7 +23699,8 @@ reconciler, the router, the middleware runner, **and** the linter together.
   `notFound()`, middleware, client navigation, and the lint plugin — 75 passing.
   Ships a tiny in-memory DOM shim so reconciler tests need no third-party DOM.
 
-[Unreleased]: https://github.com/Brainwires/denext/compare/v4.25.3...development
+[Unreleased]: https://github.com/Brainwires/denext/compare/v4.26.0...development
+[4.26.0]: https://jsr.io/@denext/denext@4.26.0
 [4.25.3]: https://jsr.io/@denext/denext@4.25.3
 [4.25.2]: https://jsr.io/@denext/denext@4.25.2
 [4.25.1]: https://jsr.io/@denext/denext@4.25.1

@@ -7805,7 +7805,7 @@
           "name": "VERSION",
           "slug": "VERSION",
           "kind": "variable",
-          "signature": "VERSION: \"4.25.3\"",
+          "signature": "VERSION: \"4.26.0\"",
           "doc": "The denext framework version.",
           "docFull": "The denext framework version.",
           "params": [],
@@ -17153,7 +17153,7 @@
             {
               "kind": "property",
               "name": "app",
-              "signature": "app?: { identifier?: string; name?: string; icons?: DesktopAppIcons; origin?: string; deepLinks?: string[]; singleInstance?: boolean; bridgeOrigins?: string[]; allowedNavigationOrigins?: string[]; keepAlive?: boolean; dock?: boolean | \"while-window-open\"; activationPolicy?: \"regular\" | \"accessory\"; restoreWindows?: boolean; maxWindows?: number }",
+              "signature": "app?: { identifier?: string; name?: string; icons?: DesktopAppIcons; origin?: string; deepLinks?: string[]; singleInstance?: boolean; webBrowser?: boolean; bridgeOrigins?: string[]; allowedNavigationOrigins?: string[]; keepAlive?: boolean; dock?: boolean | \"while-window-open\"; activationPolicy?: \"regular\" | \"accessory\"; restoreWindows?: boolean; maxWindows?: number }",
               "doc": "App identity for the RUNTIME. Its `identifier` keys the OS app-support/cache/documents folders\nand the `secureStore` keychain SERVICE, so it MUST be unique per app — a reverse-DNS id such as\n`\"com.example.myapp\"`. Without it, `secureStore`/`fs`/`sqlite` refuse to start (they would\notherwise share one folder and one keychain service across every denext desktop app, letting\none app read another's data and secrets). Keep it equal to `deno.json`'s `desktop.app.identifier`\n(which `deno desktop` uses for the bundle id); the scaffold writes both."
             },
             {
@@ -32418,7 +32418,7 @@
           "kind": "variable",
           "signature": "safeFetch: (url: string | URL, opts?: SafeFetchOptions) => Promise<Response>",
           "doc": "SSRF-safe fetch for **untrusted / user-supplied URLs** (link previews, \"import from URL\", avatar-by-URL, webhooks). Use it instead of fetch() whenever the destination is influenced by an end user.",
-          "docFull": "SSRF-safe `fetch` for **untrusted / user-supplied URLs** (link previews, \"import\nfrom URL\", avatar-by-URL, webhooks). Use it instead of `fetch()` whenever the\ndestination is influenced by an end user.\n\nIt resolves the host and refuses the request if any resolved address is\nloopback/private/link-local/CGNAT/multicast, then connects to that pinned IP with\nthe original Host/SNI (closing DNS rebinding). Redirects are followed only after\nre-validating each hop; the download is time- and size-bounded. Pass `signal`\n(from an `AbortController`) to cancel; it is combined with `timeoutMs`.\n\nA refused or failed request throws {@linkcode SafeFetchError} (inspect `.code`);\na real HTTP response — including 4xx/5xx from the origin — is returned for you to\nhandle. Do **not** use this to reach your own internal services — that's what\n`fetch`/`cachedFetch` are for.",
+          "docFull": "SSRF-safe `fetch` for **untrusted / user-supplied URLs** (link previews, \"import\nfrom URL\", avatar-by-URL, webhooks). Use it instead of `fetch()` whenever the\ndestination is influenced by an end user.\n\nIt resolves the host and refuses the request if any resolved address is\nloopback/private/link-local/CGNAT/multicast, then connects to that pinned IP with\nthe original Host/SNI (closing DNS rebinding). On denext's Deno the runtime does that check\nat connect time instead (`Deno.createHttpClient({ denyAddresses })`, after its own lookup and\non the connected socket's peer). Redirects are followed only after\nre-validating each hop; the download is time- and size-bounded. Pass `signal`\n(from an `AbortController`) to cancel; it is combined with `timeoutMs`.\n\nA refused or failed request throws {@linkcode SafeFetchError} (inspect `.code`);\na real HTTP response — including 4xx/5xx from the origin — is returned for you to\nhandle. Do **not** use this to reach your own internal services — that's what\n`fetch`/`cachedFetch` are for.",
           "params": [
             {
               "name": "url",
@@ -46339,6 +46339,95 @@
           "denextOnly": true
         },
         {
+          "name": "DefaultBrowserOptions",
+          "slug": "DefaultBrowserOptions",
+          "kind": "interface",
+          "signature": "interface DefaultBrowserOptions",
+          "doc": "Deno.desktop for these calls (tests pass a fake).",
+          "docFull": "`Deno.desktop` for these calls (tests pass a fake).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "api",
+              "signature": "readonly api?: unknown",
+              "doc": "`Deno.desktop` (default the runtime's at call time)."
+            }
+          ]
+        },
+        {
+          "name": "DefaultBrowserResult",
+          "slug": "DefaultBrowserResult",
+          "kind": "typeAlias",
+          "signature": "type DefaultBrowserResult = \"ok\" | \"declined\" | \"settings-opened\" | \"not-supported\" | \"failed\"",
+          "doc": "How asking to become the default ended:",
+          "docFull": "How asking to become the default ended:\n\n- `ok` — the app is the default now (or already was).\n- `declined` — the user kept the other browser in the OS's confirmation (macOS), or the default\n  didn't change.\n- `settings-opened` — Windows: Settings > Default apps opened at the app; the user picks it there\n  (read the status again when the app is activated).\n- `not-supported` — the app isn't declared a browser as packaged (`status.reason` says what is\n  missing: `desktop.app.webBrowser`, an installed package).\n- `failed` — the OS call failed (`status.reason`).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "defaultBrowserStatus",
+          "slug": "defaultBrowserStatus-fn",
+          "kind": "function",
+          "signature": "defaultBrowserStatus(options?: DefaultBrowserOptions): Promise<DefaultBrowserStatus>",
+          "doc": "Whether the app is the default web browser, and whether setAsDefaultBrowser can make it so (with the reason when not). Asks the OS (on Linux it runs xdg-settings).",
+          "docFull": "Whether the app is the default web browser, and whether {@linkcode setAsDefaultBrowser} can make\nit so (with the reason when not). Asks the OS (on Linux it runs `xdg-settings`).",
+          "params": [
+            {
+              "name": "options",
+              "doc": "Deno.desktop (tests)."
+            }
+          ],
+          "returns": "The status. Rejects unsupported on a runtime without the call.",
+          "examples": [
+            "```ts\nimport { defaultBrowserStatus } from \"denext/desktop\";\n\nconst { isDefault, canSet, reason } = await defaultBrowserStatus();\n```"
+          ],
+          "denextOnly": true
+        },
+        {
+          "name": "DefaultBrowserStatus",
+          "slug": "DefaultBrowserStatus-iface",
+          "kind": "interface",
+          "signature": "interface DefaultBrowserStatus",
+          "doc": "Whether the app is the OS's default web browser, as the OS reports it.",
+          "docFull": "Whether the app is the OS's default web browser, as the OS reports it.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "isDefault",
+              "signature": "readonly isDefault: boolean",
+              "doc": "The app handles both `http` and `https` links."
+            },
+            {
+              "kind": "property",
+              "name": "canSet",
+              "signature": "readonly canSet: boolean",
+              "doc": "{@linkcode SetDefaultBrowserOutcome | setAsDefaultBrowser} can make it so. Always `false` on\nWindows, where only the user chooses (it opens Settings instead)."
+            },
+            {
+              "kind": "property",
+              "name": "reason",
+              "signature": "readonly reason?: string",
+              "doc": "Why `canSet` is `false` (what the package or the OS is missing), in a sentence."
+            },
+            {
+              "kind": "property",
+              "name": "schemes",
+              "signature": "readonly schemes: { readonly http: boolean; readonly https: boolean }",
+              "doc": "Each scheme on its own (a desktop can split them)."
+            }
+          ]
+        },
+        {
           "name": "defineDesktopExtension",
           "slug": "defineDesktopExtension",
           "kind": "function",
@@ -46692,6 +46781,12 @@
               "name": "maxWindows",
               "signature": "readonly maxWindows?: number",
               "doc": "The most windows open at once besides the main window and the panel (`desktop.app.maxWindows`)."
+            },
+            {
+              "kind": "property",
+              "name": "webBrowser",
+              "signature": "readonly webBrowser?: boolean",
+              "doc": "The app is a web browser (`desktop.app.webBrowser`): the page gets the `defaultBrowser`\ncapability (`isDefaultBrowser` / `setAsDefaultBrowser` in `denext/desktop/app`)."
             }
           ]
         },
@@ -47945,7 +48040,7 @@
           "kind": "interface",
           "signature": "interface DesktopExtensionHost extends DesktopAppMenusApi",
           "doc": "What an extension's DesktopCapability.setup receives once, when the app starts: the process-level counterpart of DesktopCapCtx, for work the extension (or desktop.ts) starts on its own — a tray-started job, a file watcher — that streams to the page with no page call in flight. Keep it at module scope and use it for the life of the app.",
-          "docFull": "What an extension's {@linkcode DesktopCapability.setup} receives once, when the app starts: the\nprocess-level counterpart of {@linkcode DesktopCapCtx}, for work the extension (or `desktop.ts`)\nstarts on its own — a tray-started job, a file watcher — that streams to the page with no page\ncall in flight. Keep it at module scope and use it for the life of the app.\n\nThe window lifecycle is here too: `onWindowOpened` / `onWindowClosed` / `onAppQuit` subscribe\nto what the static {@linkcode DesktopCapability.onWindowOpened} hooks receive, `onBeforeQuit`\ncan refuse a quit, `quit()` quits again, `onWindowMenuItem` takes the app's own Window-menu\nitems, `setMenu` / `setMenuItemState` / `setWindowMenuAppItems` / `onAppMenuItem` drive the app's\nown top-level menus and each window's Window-menu items, `setDockMenu` / `onDockMenuItem` the\napp's own Dock menu (and every Dock-menu click), `getApplicationMenu` / `getDockMenu` read the\nnative menus back for self-tests, `onSecondInstance` hears the app launched again, `onWillNavigate` sees (and may refuse)\nevery top-level navigation, `setWebAuthnProvider` makes the app the pages' WebAuthn provider,\n`authenticator` is the platform authenticator, and `windows()` lists the open windows now. Each\nsubscription returns its unsubscribe.",
+          "docFull": "What an extension's {@linkcode DesktopCapability.setup} receives once, when the app starts: the\nprocess-level counterpart of {@linkcode DesktopCapCtx}, for work the extension (or `desktop.ts`)\nstarts on its own — a tray-started job, a file watcher — that streams to the page with no page\ncall in flight. Keep it at module scope and use it for the life of the app.\n\nThe window lifecycle is here too: `onWindowOpened` / `onWindowClosed` / `onAppQuit` subscribe\nto what the static {@linkcode DesktopCapability.onWindowOpened} hooks receive, `onBeforeQuit`\ncan refuse a quit, `quit()` quits again, `onWindowMenuItem` takes the app's own Window-menu\nitems, `setMenu` / `setMenuItemState` / `setWindowMenuAppItems` / `onAppMenuItem` drive the app's\nown top-level menus and each window's Window-menu items, `setDockMenu` / `onDockMenuItem` the\napp's own Dock menu (and every Dock-menu click), `getApplicationMenu` / `getDockMenu` read the\nnative menus back for self-tests, `onSecondInstance` hears the app launched again, `onOpenUrl` a\nweb browser's `http` / `https` links, `onWillNavigate` sees (and may refuse) every top-level\nnavigation, `setWebAuthnProvider` makes the app the pages' WebAuthn provider, `authenticator` is\nthe platform authenticator, and `windows()` lists the open windows now. Each subscription\nreturns its unsubscribe.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -48040,6 +48135,12 @@
               "name": "onNotificationClick",
               "signature": "onNotificationClick(fn: DesktopNotificationClickListener): () => void",
               "doc": "Call `fn` for every click the runtime reports on one of the app's notifications, with its\n`tag`, the `action` button (`null` for the notification itself), its `data` and `launch`:\nany tag, including notifications the extension posted itself through\n`Deno.desktop.notifications` (the pages still get the clicks on theirs). The click that\nlaunched the app reaches `fn` too (`launch: true`, on a microtask after it subscribed). A throw\nor a rejection is logged. Never called without denext's pinned runtime. Returns the\nunsubscribe."
+            },
+            {
+              "kind": "method",
+              "name": "onOpenUrl",
+              "signature": "onOpenUrl(fn: DesktopOpenUrlHandler): () => void",
+              "doc": "With `desktop.app.webBrowser` on: call `fn` with every `http` / `https` link the OS hands the\napp, `{ url, launch }`, as `runDesktop({ onOpenUrl })` is. The link that started the app reaches\n`fn` too (`launch: true`, on a microtask after it subscribed). The pages get the same links\n(`onOpenUrl` from `denext/desktop/app`); they never reach `onDeepLink` or an auth session. The\nURL is untrusted input. A throw or a rejection is logged. Never called without\n`desktop.app.webBrowser` and denext's pinned runtime. Returns the unsubscribe."
             },
             {
               "kind": "method",
@@ -49042,6 +49143,44 @@
           "denextOnly": true
         },
         {
+          "name": "DesktopOpenUrlEvent",
+          "slug": "DesktopOpenUrlEvent",
+          "kind": "interface",
+          "signature": "interface DesktopOpenUrlEvent",
+          "doc": "One queued web link (http / https, a web browser's), as the page and the backend get it.",
+          "docFull": "One queued web link (`http` / `https`, a web browser's), as the page and the backend get it.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "url",
+              "signature": "readonly url: string",
+              "doc": "The URL as the OS delivered it (`http:` or `https:`). Untrusted input."
+            },
+            {
+              "kind": "property",
+              "name": "launch",
+              "signature": "readonly launch: boolean",
+              "doc": "`true` for a link that cold-started the app."
+            }
+          ]
+        },
+        {
+          "name": "DesktopOpenUrlHandler",
+          "slug": "DesktopOpenUrlHandler",
+          "kind": "typeAlias",
+          "signature": "type DesktopOpenUrlHandler = (event: DesktopOpenUrlEvent) => void | Promise<void>",
+          "doc": "A backend hook on web links (runDesktop({ onOpenUrl }), host.onOpenUrl).",
+          "docFull": "A backend hook on web links (`runDesktop({ onOpenUrl })`, `host.onOpenUrl`).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
           "name": "DesktopOpenWindowOptions",
           "slug": "DesktopOpenWindowOptions",
           "kind": "interface",
@@ -49477,6 +49616,12 @@
             },
             {
               "kind": "property",
+              "name": "webBrowser",
+              "signature": "readonly webBrowser?: boolean",
+              "doc": "Whether the app is declared a web browser (`desktop.app.webBrowser`): the `.msi` registers it\nwith Default Programs ({@linkcode wixWebBrowser}) and the Linux entries claim `http`, `https`\nand HTML ({@linkcode linuxEntryKeys})."
+            },
+            {
+              "kind": "property",
               "name": "license",
               "signature": "readonly license?: string",
               "doc": "deno.json `license` (the `.rpm` License tag), when it is a string."
@@ -49884,6 +50029,12 @@
               "name": "onWillNavigate",
               "signature": "onWillNavigate(fn: DesktopWillNavigateHandler): () => void",
               "doc": "Call `fn` before every top-level navigation of every window, as\n{@linkcode RunDesktopOptions.onWillNavigate} is (after it). Returns the unsubscribe; never\ncalled on a runtime without the hook (or in a sidecar's child)."
+            },
+            {
+              "kind": "method",
+              "name": "onOpenUrl",
+              "signature": "onOpenUrl(fn: DesktopOpenUrlHandler): () => void",
+              "doc": "Call `fn` with every `http` / `https` link the OS hands the app, as\n{@linkcode RunDesktopOptions.onOpenUrl} is (the link that started the app included, replayed on\na microtask). Returns the unsubscribe; never called without `desktop.app.webBrowser` and\ndenext's pinned runtime (or in a sidecar's child)."
             },
             {
               "kind": "method",
@@ -52234,6 +52385,23 @@
           "denextOnly": true
         },
         {
+          "name": "isDefaultBrowser",
+          "slug": "isDefaultBrowser",
+          "kind": "function",
+          "signature": "isDefaultBrowser(options?: DefaultBrowserOptions): Promise<boolean>",
+          "doc": "Whether the app is the OS's default web browser (it handles both http and https).",
+          "docFull": "Whether the app is the OS's default web browser (it handles both `http` and `https`).",
+          "params": [
+            {
+              "name": "options",
+              "doc": "Deno.desktop (tests)."
+            }
+          ],
+          "returns": "true when it is. Rejects unsupported on a runtime without the call.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
           "name": "isDenoCliExecPath",
           "slug": "isDenoCliExecPath",
           "kind": "function",
@@ -53700,6 +53868,12 @@
             },
             {
               "kind": "property",
+              "name": "onOpenUrl",
+              "signature": "onOpenUrl?: DesktopOpenUrlHandler",
+              "doc": "With `desktop.app.webBrowser` on: called with every `http` / `https` link the OS hands the app\n(it is the default browser, or a link was opened with it), `{ url, launch }` — the link that\nstarted the app (`launch: true`, also replayed to a hook added later), one opened while it runs\n(macOS) and one a later launch forwards (`desktop.app.singleInstance`, Windows and Linux). The\npages get the same links (`onOpenUrl` from `denext/desktop/app`): handle each in one place.\nThey never reach `onDeepLink` or an `openAuthSession` callback. An HTML file opened with the\napp reaches the pages' `onOpenFile` instead. The URL is untrusted input. A throw or a rejection\nis logged. Never called without `desktop.app.webBrowser` or denext's pinned runtime."
+            },
+            {
+              "kind": "property",
               "name": "onNotificationClick",
               "signature": "onNotificationClick?: DesktopNotificationClickListener",
               "doc": "Called for every click the runtime reports on one of the app's notifications, whatever posted\nit — `scheduleNotification` / a page's `new Notification(…)` (still delivered to the pages as\nwell) or the backend itself through `Deno.desktop.notifications` — with its `tag`, the\n`action` button (`null` for the notification itself), its `data` and `launch`. The click that\nlaunched the app arrives too (`launch: true`), right after `runDesktop` subscribed. A throw or\na rejection is logged. Never called without denext's pinned runtime (or in a sidecar's child)."
@@ -53833,6 +54007,51 @@
           "returns": "Whether the hook exists.",
           "examples": [],
           "denextOnly": true
+        },
+        {
+          "name": "setAsDefaultBrowser",
+          "slug": "setAsDefaultBrowser",
+          "kind": "function",
+          "signature": "setAsDefaultBrowser(options?: DefaultBrowserOptions): Promise<SetDefaultBrowserOutcome>",
+          "doc": "Ask to make the app the default web browser. macOS shows its own confirmation (declined when the user keeps the other browser); Windows lets only the user choose, so it opens Settings > Default apps at the app (settings-opened); Linux sets it with xdg-settings. Call it only when the user asks (a \"Make default\" button).",
+          "docFull": "Ask to make the app the default web browser. macOS shows its own confirmation (`declined` when\nthe user keeps the other browser); Windows lets only the user choose, so it opens Settings >\nDefault apps at the app (`settings-opened`); Linux sets it with `xdg-settings`. Call it only when\nthe user asks (a \"Make default\" button).",
+          "params": [
+            {
+              "name": "options",
+              "doc": "Deno.desktop (tests)."
+            }
+          ],
+          "returns": "The result and the status afterwards. Rejects unsupported on a runtime without the call.",
+          "examples": [
+            "```ts\nimport { setAsDefaultBrowser } from \"denext/desktop\";\n\nconst { result, status } = await setAsDefaultBrowser();\nif (result === \"not-supported\") console.warn(status.reason);\n```"
+          ],
+          "denextOnly": true
+        },
+        {
+          "name": "SetDefaultBrowserOutcome",
+          "slug": "SetDefaultBrowserOutcome",
+          "kind": "interface",
+          "signature": "interface SetDefaultBrowserOutcome",
+          "doc": "What setAsDefaultBrowser resolves to: the result and the status afterwards.",
+          "docFull": "What `setAsDefaultBrowser` resolves to: the result and the status afterwards.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "result",
+              "signature": "readonly result: DefaultBrowserResult",
+              "doc": "How the request ended (`\"settings-opened\"`: Windows, where the user picks in Settings)."
+            },
+            {
+              "kind": "property",
+              "name": "status",
+              "signature": "readonly status: DefaultBrowserStatus",
+              "doc": "Whether the app is the default browser now, as `defaultBrowserStatus()` reports."
+            }
+          ]
         },
         {
           "name": "shouldInjectDesktopToken",
@@ -62535,6 +62754,68 @@
           "denextOnly": true
         },
         {
+          "name": "DefaultBrowserResult",
+          "slug": "DefaultBrowserResult",
+          "kind": "typeAlias",
+          "signature": "type DefaultBrowserResult = \"ok\" | \"declined\" | \"settings-opened\" | \"not-supported\" | \"failed\"",
+          "doc": "How asking to become the default ended:",
+          "docFull": "How asking to become the default ended:\n\n- `ok` — the app is the default now (or already was).\n- `declined` — the user kept the other browser in the OS's confirmation (macOS), or the default\n  didn't change.\n- `settings-opened` — Windows: Settings > Default apps opened at the app; the user picks it there\n  (read the status again when the app is activated).\n- `not-supported` — the app isn't declared a browser as packaged (`status.reason` says what is\n  missing: `desktop.app.webBrowser`, an installed package).\n- `failed` — the OS call failed (`status.reason`).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "defaultBrowserStatus",
+          "slug": "defaultBrowserStatus-fn",
+          "kind": "function",
+          "signature": "defaultBrowserStatus(): Promise<DefaultBrowserStatus>",
+          "doc": "Whether the app is the OS's default web browser, and whether setAsDefaultBrowser can make it so (reason says why not). Needs desktop.app.webBrowser and denext's pinned runtime.",
+          "docFull": "Whether the app is the OS's default web browser, and whether {@linkcode setAsDefaultBrowser} can\nmake it so (`reason` says why not). Needs `desktop.app.webBrowser` and denext's pinned runtime.",
+          "params": [],
+          "returns": "The status. Rejects unavailable without desktop.app.webBrowser (or off desktop), unsupported on a runtime without the call.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "DefaultBrowserStatus",
+          "slug": "DefaultBrowserStatus-iface",
+          "kind": "interface",
+          "signature": "interface DefaultBrowserStatus",
+          "doc": "Whether the app is the OS's default web browser, as the OS reports it.",
+          "docFull": "Whether the app is the OS's default web browser, as the OS reports it.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "isDefault",
+              "signature": "readonly isDefault: boolean",
+              "doc": "The app handles both `http` and `https` links."
+            },
+            {
+              "kind": "property",
+              "name": "canSet",
+              "signature": "readonly canSet: boolean",
+              "doc": "{@linkcode SetDefaultBrowserOutcome | setAsDefaultBrowser} can make it so. Always `false` on\nWindows, where only the user chooses (it opens Settings instead)."
+            },
+            {
+              "kind": "property",
+              "name": "reason",
+              "signature": "readonly reason?: string",
+              "doc": "Why `canSet` is `false` (what the package or the OS is missing), in a sentence."
+            },
+            {
+              "kind": "property",
+              "name": "schemes",
+              "signature": "readonly schemes: { readonly http: boolean; readonly https: boolean }",
+              "doc": "Each scheme on its own (a desktop can split them)."
+            }
+          ]
+        },
+        {
           "name": "DesktopBridgeError",
           "slug": "DesktopBridgeError",
           "kind": "interface",
@@ -62882,6 +63163,18 @@
           "denextOnly": true
         },
         {
+          "name": "isDefaultBrowser",
+          "slug": "isDefaultBrowser",
+          "kind": "function",
+          "signature": "isDefaultBrowser(): Promise<boolean>",
+          "doc": "Whether the app is the OS's default web browser (it handles both http and https).",
+          "docFull": "Whether the app is the OS's default web browser (it handles both `http` and `https`).",
+          "params": [],
+          "returns": "true when it is. Rejects as defaultBrowserStatus does.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
           "name": "isDesktopBridgeError",
           "slug": "isDesktopBridgeError",
           "kind": "function",
@@ -63042,6 +63335,25 @@
           "denextOnly": true
         },
         {
+          "name": "onOpenUrl",
+          "slug": "onOpenUrl",
+          "kind": "function",
+          "signature": "onOpenUrl(handler: (event: OpenedWebUrl) => void): () => void",
+          "doc": "Call handler with each http / https link the OS hands the app — it is the default web browser, or a link was opened with it — when desktop.app.webBrowser is on: the link that started the app (launch: true, waiting for the first handler), one opened while it runs (macOS) and one a later launch forwards (desktop.app.singleInstance, Windows and Linux). Each link is delivered once, to the handlers present when it is taken (never replayed after a reload). Web links never reach onDeepLink or an openAuthSession callback, and an HTML file opened with the app arrives at onOpenFile (denext/mobile) as a read-only handle. The backend gets the same links (runDesktop({ onOpenUrl })): handle each in one place. Treat the URL as untrusted input. Needs denext's pinned runtime; never called elsewhere.",
+          "docFull": "Call `handler` with each `http` / `https` link the OS hands the app — it is the default web\nbrowser, or a link was opened with it — when `desktop.app.webBrowser` is on: the link that\nstarted the app (`launch: true`, waiting for the first handler), one opened while it runs\n(macOS) and one a later launch forwards (`desktop.app.singleInstance`, Windows and Linux). Each\nlink is delivered once, to the handlers present when it is taken (never replayed after a\nreload). Web links never reach `onDeepLink` or an `openAuthSession` callback, and an HTML file\nopened with the app arrives at `onOpenFile` (`denext/mobile`) as a read-only handle. The backend\ngets the same links (`runDesktop({ onOpenUrl })`): handle each in one place. Treat the URL as\nuntrusted input. Needs denext's pinned runtime; never called elsewhere.",
+          "params": [
+            {
+              "name": "handler",
+              "doc": "Called with each link."
+            }
+          ],
+          "returns": "A function that unsubscribes.",
+          "examples": [
+            "```ts\nimport { onOpenUrl } from \"denext/desktop/app\";\n\nonOpenUrl(({ url }) => openTab(url));\n```"
+          ],
+          "denextOnly": true
+        },
+        {
           "name": "onUserActivityContinued",
           "slug": "onUserActivityContinued",
           "kind": "function",
@@ -63057,6 +63369,32 @@
           "returns": "A function that unsubscribes.",
           "examples": [],
           "denextOnly": true
+        },
+        {
+          "name": "OpenedWebUrl",
+          "slug": "OpenedWebUrl",
+          "kind": "interface",
+          "signature": "interface OpenedWebUrl",
+          "doc": "An http / https link the OS handed the app (onOpenUrl).",
+          "docFull": "An `http` / `https` link the OS handed the app ({@linkcode onOpenUrl}).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "url",
+              "signature": "readonly url: string",
+              "doc": "The URL as the OS delivered it (`http:` or `https:`). Untrusted input."
+            },
+            {
+              "kind": "property",
+              "name": "launch",
+              "signature": "readonly launch: boolean",
+              "doc": "`true` for the link that started the app."
+            }
+          ]
         },
         {
           "name": "PlatformUnknown",
@@ -63168,6 +63506,20 @@
           "denextOnly": true
         },
         {
+          "name": "setAsDefaultBrowser",
+          "slug": "setAsDefaultBrowser",
+          "kind": "function",
+          "signature": "setAsDefaultBrowser(): Promise<SetDefaultBrowserOutcome>",
+          "doc": "Ask to make the app the default web browser — from the user's click on a \"Make default\" button (where the webview reports user activation and there is none, it rejects user_activation_required without calling the runtime). macOS shows its own confirmation (declined when the user keeps the other browser); Windows lets only the user choose and opens Settings > Default apps at the app (settings-opened: read the status again once the app is focused); Linux sets it with xdg-settings.",
+          "docFull": "Ask to make the app the default web browser — from the user's click on a \"Make default\" button\n(where the webview reports user activation and there is none, it rejects\n`user_activation_required` without calling the runtime). macOS shows its own confirmation\n(`declined` when the user keeps the other browser); Windows lets only the user choose and opens\nSettings > Default apps at the app (`settings-opened`: read the status again once the app is\nfocused); Linux sets it with `xdg-settings`.",
+          "params": [],
+          "returns": "The result and the status afterwards.",
+          "examples": [
+            "```ts\nimport { setAsDefaultBrowser } from \"denext/desktop/app\";\n\nbutton.onclick = async () => {\n  const { result, status } = await setAsDefaultBrowser();\n  if (result === \"not-supported\") showHint(status.reason);\n};\n```"
+          ],
+          "denextOnly": true
+        },
+        {
           "name": "setBadge",
           "slug": "setBadge",
           "kind": "function",
@@ -63183,6 +63535,32 @@
           "returns": "A promise that settles once it is shown.",
           "examples": [],
           "denextOnly": true
+        },
+        {
+          "name": "SetDefaultBrowserOutcome",
+          "slug": "SetDefaultBrowserOutcome",
+          "kind": "interface",
+          "signature": "interface SetDefaultBrowserOutcome",
+          "doc": "What setAsDefaultBrowser resolves to: the result and the status afterwards.",
+          "docFull": "What `setAsDefaultBrowser` resolves to: the result and the status afterwards.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "result",
+              "signature": "readonly result: DefaultBrowserResult",
+              "doc": "How the request ended (`\"settings-opened\"`: Windows, where the user picks in Settings)."
+            },
+            {
+              "kind": "property",
+              "name": "status",
+              "signature": "readonly status: DefaultBrowserStatus",
+              "doc": "Whether the app is the default browser now, as `defaultBrowserStatus()` reports."
+            }
+          ]
         },
         {
           "name": "setDockVisible",
