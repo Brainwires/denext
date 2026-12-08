@@ -7805,7 +7805,7 @@
           "name": "VERSION",
           "slug": "VERSION",
           "kind": "variable",
-          "signature": "VERSION: \"4.25.3\"",
+          "signature": "VERSION: \"4.26.0\"",
           "doc": "The denext framework version.",
           "docFull": "The denext framework version.",
           "params": [],
@@ -17153,7 +17153,7 @@
             {
               "kind": "property",
               "name": "app",
-              "signature": "app?: { identifier?: string; name?: string; icons?: DesktopAppIcons; origin?: string; deepLinks?: string[]; singleInstance?: boolean; bridgeOrigins?: string[]; allowedNavigationOrigins?: string[]; keepAlive?: boolean; dock?: boolean | \"while-window-open\"; activationPolicy?: \"regular\" | \"accessory\"; restoreWindows?: boolean; maxWindows?: number }",
+              "signature": "app?: { identifier?: string; name?: string; icons?: DesktopAppIcons; origin?: string; deepLinks?: string[]; singleInstance?: boolean; webBrowser?: boolean; bridgeOrigins?: string[]; allowedNavigationOrigins?: string[]; keepAlive?: boolean; dock?: boolean | \"while-window-open\"; activationPolicy?: \"regular\" | \"accessory\"; restoreWindows?: boolean; maxWindows?: number }",
               "doc": "App identity for the RUNTIME. Its `identifier` keys the OS app-support/cache/documents folders\nand the `secureStore` keychain SERVICE, so it MUST be unique per app — a reverse-DNS id such as\n`\"com.example.myapp\"`. Without it, `secureStore`/`fs`/`sqlite` refuse to start (they would\notherwise share one folder and one keychain service across every denext desktop app, letting\none app read another's data and secrets). Keep it equal to `deno.json`'s `desktop.app.identifier`\n(which `deno desktop` uses for the bundle id); the scaffold writes both."
             },
             {
@@ -32418,7 +32418,7 @@
           "kind": "variable",
           "signature": "safeFetch: (url: string | URL, opts?: SafeFetchOptions) => Promise<Response>",
           "doc": "SSRF-safe fetch for **untrusted / user-supplied URLs** (link previews, \"import from URL\", avatar-by-URL, webhooks). Use it instead of fetch() whenever the destination is influenced by an end user.",
-          "docFull": "SSRF-safe `fetch` for **untrusted / user-supplied URLs** (link previews, \"import\nfrom URL\", avatar-by-URL, webhooks). Use it instead of `fetch()` whenever the\ndestination is influenced by an end user.\n\nIt resolves the host and refuses the request if any resolved address is\nloopback/private/link-local/CGNAT/multicast, then connects to that pinned IP with\nthe original Host/SNI (closing DNS rebinding). Redirects are followed only after\nre-validating each hop; the download is time- and size-bounded. Pass `signal`\n(from an `AbortController`) to cancel; it is combined with `timeoutMs`.\n\nA refused or failed request throws {@linkcode SafeFetchError} (inspect `.code`);\na real HTTP response — including 4xx/5xx from the origin — is returned for you to\nhandle. Do **not** use this to reach your own internal services — that's what\n`fetch`/`cachedFetch` are for.",
+          "docFull": "SSRF-safe `fetch` for **untrusted / user-supplied URLs** (link previews, \"import\nfrom URL\", avatar-by-URL, webhooks). Use it instead of `fetch()` whenever the\ndestination is influenced by an end user.\n\nIt resolves the host and refuses the request if any resolved address is\nloopback/private/link-local/CGNAT/multicast, then connects to that pinned IP with\nthe original Host/SNI (closing DNS rebinding). On denext's Deno the runtime does that check\nat connect time instead (`Deno.createHttpClient({ denyAddresses })`, after its own lookup and\non the connected socket's peer). Redirects are followed only after\nre-validating each hop; the download is time- and size-bounded. Pass `signal`\n(from an `AbortController`) to cancel; it is combined with `timeoutMs`.\n\nA refused or failed request throws {@linkcode SafeFetchError} (inspect `.code`);\na real HTTP response — including 4xx/5xx from the origin — is returned for you to\nhandle. Do **not** use this to reach your own internal services — that's what\n`fetch`/`cachedFetch` are for.",
           "params": [
             {
               "name": "url",
@@ -45795,6 +45795,18 @@
           "denextOnly": true
         },
         {
+          "name": "authenticator",
+          "slug": "authenticator",
+          "kind": "variable",
+          "signature": "authenticator: DesktopAuthenticator",
+          "doc": "The platform authenticator, for desktop.ts (extensions get the same one as host.authenticator): the OS verifying the user and P-256 keys the OS holds, to be a real authenticator behind the app's WebAuthn provider. Window ids are denext's (\"main\", \"panel\", an id windows.open returned). On a runtime without Deno.desktop.authenticator capabilities() reports everything false with a reason, verifyUser() resolves { result: \"unavailable\", reason } and the key calls reject with an unsupported DesktopCapError. No desktop add capability and no baked permission.",
+          "docFull": "The platform authenticator, for `desktop.ts` (extensions get the same one as\n`host.authenticator`): the OS verifying the user and P-256 keys the OS holds, to be a real\nauthenticator behind the app's WebAuthn provider. Window ids are denext's (`\"main\"`, `\"panel\"`,\nan id `windows.open` returned). On a runtime without `Deno.desktop.authenticator`\n`capabilities()` reports everything `false` with a `reason`, `verifyUser()` resolves\n`{ result: \"unavailable\", reason }` and the key calls reject with an `unsupported`\n{@linkcode DesktopCapError}. No `desktop add` capability and no baked permission.\n\n```ts\nimport { authenticator, runDesktop } from \"denext/desktop\";\nconst caps = await authenticator.capabilities();\nconst app = await runDesktop({ importMetaUrl: import.meta.url });\napp.setWebAuthnProvider(myProvider, { platform: caps.userVerification && caps.keys });\n```",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
           "name": "buildDesktopAppImage",
           "slug": "buildDesktopAppImage",
           "kind": "function",
@@ -46327,6 +46339,95 @@
           "denextOnly": true
         },
         {
+          "name": "DefaultBrowserOptions",
+          "slug": "DefaultBrowserOptions",
+          "kind": "interface",
+          "signature": "interface DefaultBrowserOptions",
+          "doc": "Deno.desktop for these calls (tests pass a fake).",
+          "docFull": "`Deno.desktop` for these calls (tests pass a fake).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "api",
+              "signature": "readonly api?: unknown",
+              "doc": "`Deno.desktop` (default the runtime's at call time)."
+            }
+          ]
+        },
+        {
+          "name": "DefaultBrowserResult",
+          "slug": "DefaultBrowserResult",
+          "kind": "typeAlias",
+          "signature": "type DefaultBrowserResult = \"ok\" | \"declined\" | \"settings-opened\" | \"not-supported\" | \"failed\"",
+          "doc": "How asking to become the default ended:",
+          "docFull": "How asking to become the default ended:\n\n- `ok` — the app is the default now (or already was).\n- `declined` — the user kept the other browser in the OS's confirmation (macOS), or the default\n  didn't change.\n- `settings-opened` — Windows: Settings > Default apps opened at the app; the user picks it there\n  (read the status again when the app is activated).\n- `not-supported` — the app isn't declared a browser as packaged (`status.reason` says what is\n  missing: `desktop.app.webBrowser`, an installed package).\n- `failed` — the OS call failed (`status.reason`).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "defaultBrowserStatus",
+          "slug": "defaultBrowserStatus-fn",
+          "kind": "function",
+          "signature": "defaultBrowserStatus(options?: DefaultBrowserOptions): Promise<DefaultBrowserStatus>",
+          "doc": "Whether the app is the default web browser, and whether setAsDefaultBrowser can make it so (with the reason when not). Asks the OS (on Linux it runs xdg-settings).",
+          "docFull": "Whether the app is the default web browser, and whether {@linkcode setAsDefaultBrowser} can make\nit so (with the reason when not). Asks the OS (on Linux it runs `xdg-settings`).",
+          "params": [
+            {
+              "name": "options",
+              "doc": "Deno.desktop (tests)."
+            }
+          ],
+          "returns": "The status. Rejects unsupported on a runtime without the call.",
+          "examples": [
+            "```ts\nimport { defaultBrowserStatus } from \"denext/desktop\";\n\nconst { isDefault, canSet, reason } = await defaultBrowserStatus();\n```"
+          ],
+          "denextOnly": true
+        },
+        {
+          "name": "DefaultBrowserStatus",
+          "slug": "DefaultBrowserStatus-iface",
+          "kind": "interface",
+          "signature": "interface DefaultBrowserStatus",
+          "doc": "Whether the app is the OS's default web browser, as the OS reports it.",
+          "docFull": "Whether the app is the OS's default web browser, as the OS reports it.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "isDefault",
+              "signature": "readonly isDefault: boolean",
+              "doc": "The app handles both `http` and `https` links."
+            },
+            {
+              "kind": "property",
+              "name": "canSet",
+              "signature": "readonly canSet: boolean",
+              "doc": "{@linkcode SetDefaultBrowserOutcome | setAsDefaultBrowser} can make it so. Always `false` on\nWindows, where only the user chooses (it opens Settings instead)."
+            },
+            {
+              "kind": "property",
+              "name": "reason",
+              "signature": "readonly reason?: string",
+              "doc": "Why `canSet` is `false` (what the package or the OS is missing), in a sentence."
+            },
+            {
+              "kind": "property",
+              "name": "schemes",
+              "signature": "readonly schemes: { readonly http: boolean; readonly https: boolean }",
+              "doc": "Each scheme on its own (a desktop can split them)."
+            }
+          ]
+        },
+        {
           "name": "defineDesktopExtension",
           "slug": "defineDesktopExtension",
           "kind": "function",
@@ -46680,6 +46781,12 @@
               "name": "maxWindows",
               "signature": "readonly maxWindows?: number",
               "doc": "The most windows open at once besides the main window and the panel (`desktop.app.maxWindows`)."
+            },
+            {
+              "kind": "property",
+              "name": "webBrowser",
+              "signature": "readonly webBrowser?: boolean",
+              "doc": "The app is a web browser (`desktop.app.webBrowser`): the page gets the `defaultBrowser`\ncapability (`isDefaultBrowser` / `setAsDefaultBrowser` in `denext/desktop/app`)."
             }
           ]
         },
@@ -46764,6 +46871,252 @@
           "returns": "The version, or undefined when neither file has one.",
           "examples": [],
           "denextOnly": true
+        },
+        {
+          "name": "DesktopAuthenticator",
+          "slug": "DesktopAuthenticator",
+          "kind": "interface",
+          "signature": "interface DesktopAuthenticator",
+          "doc": "The platform authenticator (./authenticator.ts): capabilities(), verifyUser() and keys. On a runtime without Deno.desktop.authenticator, capabilities() reports everything false with a reason, verifyUser() resolves { result: \"unavailable\", reason } and the key calls reject with an unsupported DesktopCapError.",
+          "docFull": "The platform authenticator ({@link ./authenticator.ts}): `capabilities()`, `verifyUser()` and\n`keys`. On a runtime without `Deno.desktop.authenticator`, `capabilities()` reports everything\n`false` with a `reason`, `verifyUser()` resolves `{ result: \"unavailable\", reason }` and the key\ncalls reject with an `unsupported` {@linkcode DesktopCapError}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "keys",
+              "signature": "readonly keys: DesktopAuthenticatorKeys",
+              "doc": "The app's keys."
+            },
+            {
+              "kind": "method",
+              "name": "capabilities",
+              "signature": "capabilities(): Promise<DesktopAuthenticatorCapabilities>",
+              "doc": "What exists here, and why something is missing. Asks the OS: call it once at start-up."
+            },
+            {
+              "kind": "method",
+              "name": "verifyUser",
+              "signature": "verifyUser(options: DesktopVerifyUserOptions): Promise<DesktopUserVerification>",
+              "doc": "Ask the OS to verify the user (Touch ID / the password, Windows Hello, polkit's agent)."
+            }
+          ]
+        },
+        {
+          "name": "DesktopAuthenticatorCapabilities",
+          "slug": "DesktopAuthenticatorCapabilities",
+          "kind": "interface",
+          "signature": "interface DesktopAuthenticatorCapabilities",
+          "doc": "What DesktopAuthenticator.capabilities resolves with.",
+          "docFull": "What {@linkcode DesktopAuthenticator.capabilities} resolves with.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "userVerification",
+              "signature": "userVerification: boolean",
+              "doc": "`verifyUser()` can ask the user now (macOS LocalAuthentication, Windows Hello set up, polkit's\nauthority on the Linux system bus)."
+            },
+            {
+              "kind": "property",
+              "name": "keys",
+              "signature": "keys: boolean",
+              "doc": "The key calls work."
+            },
+            {
+              "kind": "property",
+              "name": "secureEnclave",
+              "signature": "secureEnclave: boolean",
+              "doc": "`keys.create()` makes Secure Enclave keys (macOS, the app signed with an access group)."
+            },
+            {
+              "kind": "property",
+              "name": "tpm",
+              "signature": "tpm: boolean",
+              "doc": "`keys.create()` makes TPM keys (Windows, the Platform Crypto Provider with P-256)."
+            },
+            {
+              "kind": "property",
+              "name": "boundUserVerification",
+              "signature": "boundUserVerification: boolean",
+              "doc": "`requireUserVerification` is enforced by the OS on the key itself (`userVerification: \"os\"`);\nelsewhere the backend verifies the user before each signature (`\"app\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "reason",
+              "signature": "reason?: string",
+              "doc": "Why user verification or hardware keys are missing; absent when nothing is."
+            }
+          ]
+        },
+        {
+          "name": "DesktopAuthenticatorKey",
+          "slug": "DesktopAuthenticatorKey",
+          "kind": "interface",
+          "signature": "interface DesktopAuthenticatorKey",
+          "doc": "A key of DesktopAuthenticator.keys (binary members unpadded base64url).",
+          "docFull": "A key of {@linkcode DesktopAuthenticator.keys} (binary members unpadded base64url).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "tag",
+              "signature": "tag: string",
+              "doc": "The tag the app named it by."
+            },
+            {
+              "kind": "property",
+              "name": "protection",
+              "signature": "protection: \"secure-enclave\" | \"tpm\" | \"software\"",
+              "doc": "Where the private key lives: a Secure Enclave or TPM key never leaves the hardware; a software\nkey is kept from other apps, not from the app that made it."
+            },
+            {
+              "kind": "property",
+              "name": "userVerification",
+              "signature": "userVerification: \"none\" | \"os\" | \"app\"",
+              "doc": "`\"none\"`; `\"os\"`: the OS refuses the key until the user is verified; `\"app\"`: the backend\nverifies the user before each signature."
+            },
+            {
+              "kind": "property",
+              "name": "algorithm",
+              "signature": "algorithm: number",
+              "doc": "The COSE algorithm: `-7` (ES256)."
+            },
+            {
+              "kind": "property",
+              "name": "publicKey",
+              "signature": "publicKey: string",
+              "doc": "The SEC1 uncompressed point (65 bytes)."
+            },
+            {
+              "kind": "property",
+              "name": "cosePublicKey",
+              "signature": "cosePublicKey: string",
+              "doc": "The same key as a `COSE_Key`: what a registration's attested credential data carries."
+            }
+          ]
+        },
+        {
+          "name": "DesktopAuthenticatorKeyCreateOptions",
+          "slug": "DesktopAuthenticatorKeyCreateOptions",
+          "kind": "interface",
+          "signature": "interface DesktopAuthenticatorKeyCreateOptions",
+          "doc": "Options of keys.create().",
+          "docFull": "Options of `keys.create()`.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "requireUserVerification",
+              "signature": "requireUserVerification?: boolean",
+              "doc": "Every signature needs the user verified."
+            },
+            {
+              "kind": "property",
+              "name": "hardwareOnly",
+              "signature": "hardwareOnly?: boolean",
+              "doc": "Secure Enclave or TPM only: `Deno.errors.NotSupported` instead of a software key."
+            }
+          ]
+        },
+        {
+          "name": "DesktopAuthenticatorKeys",
+          "slug": "DesktopAuthenticatorKeys",
+          "kind": "interface",
+          "signature": "interface DesktopAuthenticatorKeys",
+          "doc": "The authenticator's keys, named by a tag the app picks (1 to 128 of A-Z a-z 0-9 . _ -).",
+          "docFull": "The authenticator's keys, named by a `tag` the app picks (1 to 128 of `A-Z a-z 0-9 . _ -`).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "method",
+              "name": "create",
+              "signature": "create(tag: string, options?: DesktopAuthenticatorKeyCreateOptions): Promise<DesktopAuthenticatorKey>",
+              "doc": "Make the key `tag`: Secure Enclave or TPM when present, else software (reported as such),\nunless `hardwareOnly`. A taken tag rejects with `Deno.errors.AlreadyExists`."
+            },
+            {
+              "kind": "method",
+              "name": "sign",
+              "signature": "sign(tag: string, data: Uint8Array, options?: DesktopAuthenticatorKeySignOptions): Promise<Uint8Array>",
+              "doc": "Sign `data` (1 to 65536 bytes) with the key `tag`: ECDSA over its SHA-256. For a WebAuthn\nassertion, `authenticatorData || clientDataHash` (the request's hash, decoded)."
+            },
+            {
+              "kind": "method",
+              "name": "get",
+              "signature": "get(tag: string): Promise<DesktopAuthenticatorKey>",
+              "doc": "The key's document (`Deno.errors.NotFound` for a missing one)."
+            },
+            {
+              "kind": "method",
+              "name": "delete",
+              "signature": "delete(tag: string): Promise<void>",
+              "doc": "Delete the key for good."
+            },
+            {
+              "kind": "method",
+              "name": "list",
+              "signature": "list(prefix?: string): Promise<DesktopAuthenticatorKey[]>",
+              "doc": "The app's keys whose tag starts with `prefix` (absent or `\"\"`: all), sorted by tag."
+            }
+          ]
+        },
+        {
+          "name": "DesktopAuthenticatorKeySignOptions",
+          "slug": "DesktopAuthenticatorKeySignOptions",
+          "kind": "interface",
+          "signature": "interface DesktopAuthenticatorKeySignOptions",
+          "doc": "Options of keys.sign().",
+          "docFull": "Options of `keys.sign()`.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "format",
+              "signature": "format?: \"der\" | \"raw\"",
+              "doc": "`\"der\"` (default, what a WebAuthn ES256 `signature` is) or `\"raw\"` (`r || s`, 64 bytes)."
+            },
+            {
+              "kind": "property",
+              "name": "prompt",
+              "signature": "prompt?: string",
+              "doc": "The verification prompt, for a key that needs the user verified."
+            },
+            {
+              "kind": "property",
+              "name": "polkitAction",
+              "signature": "polkitAction?: string",
+              "doc": "Linux: the polkit action for that verification."
+            },
+            {
+              "kind": "property",
+              "name": "timeoutMs",
+              "signature": "timeoutMs?: number",
+              "doc": "The verification's timeout in milliseconds (`0` or absent: 120 s)."
+            },
+            {
+              "kind": "property",
+              "name": "window",
+              "signature": "window?: string",
+              "doc": "The denext id of the window that owns the verification prompt where the OS has one. Absent,\nor a window that is not open: the app's foreground or first visible window."
+            }
+          ]
         },
         {
           "name": "desktopBackendArgs",
@@ -47687,7 +48040,7 @@
           "kind": "interface",
           "signature": "interface DesktopExtensionHost extends DesktopAppMenusApi",
           "doc": "What an extension's DesktopCapability.setup receives once, when the app starts: the process-level counterpart of DesktopCapCtx, for work the extension (or desktop.ts) starts on its own — a tray-started job, a file watcher — that streams to the page with no page call in flight. Keep it at module scope and use it for the life of the app.",
-          "docFull": "What an extension's {@linkcode DesktopCapability.setup} receives once, when the app starts: the\nprocess-level counterpart of {@linkcode DesktopCapCtx}, for work the extension (or `desktop.ts`)\nstarts on its own — a tray-started job, a file watcher — that streams to the page with no page\ncall in flight. Keep it at module scope and use it for the life of the app.\n\nThe window lifecycle is here too: `onWindowOpened` / `onWindowClosed` / `onAppQuit` subscribe\nto what the static {@linkcode DesktopCapability.onWindowOpened} hooks receive, `onBeforeQuit`\ncan refuse a quit, `quit()` quits again, `onWindowMenuItem` takes the app's own Window-menu\nitems, `setMenu` / `setMenuItemState` / `setWindowMenuAppItems` / `onAppMenuItem` drive the app's\nown top-level menus and each window's Window-menu items, `setDockMenu` / `onDockMenuItem` the\napp's own Dock menu (and every Dock-menu click), `getApplicationMenu` / `getDockMenu` read the\nnative menus back for self-tests, `onSecondInstance` hears the app launched again, `onWillNavigate` sees (and may refuse)\nevery top-level navigation, and `windows()` lists the open windows now. Each subscription returns its unsubscribe.",
+          "docFull": "What an extension's {@linkcode DesktopCapability.setup} receives once, when the app starts: the\nprocess-level counterpart of {@linkcode DesktopCapCtx}, for work the extension (or `desktop.ts`)\nstarts on its own — a tray-started job, a file watcher — that streams to the page with no page\ncall in flight. Keep it at module scope and use it for the life of the app.\n\nThe window lifecycle is here too: `onWindowOpened` / `onWindowClosed` / `onAppQuit` subscribe\nto what the static {@linkcode DesktopCapability.onWindowOpened} hooks receive, `onBeforeQuit`\ncan refuse a quit, `quit()` quits again, `onWindowMenuItem` takes the app's own Window-menu\nitems, `setMenu` / `setMenuItemState` / `setWindowMenuAppItems` / `onAppMenuItem` drive the app's\nown top-level menus and each window's Window-menu items, `setDockMenu` / `onDockMenuItem` the\napp's own Dock menu (and every Dock-menu click), `getApplicationMenu` / `getDockMenu` read the\nnative menus back for self-tests, `onSecondInstance` hears the app launched again, `onOpenUrl` a\nweb browser's `http` / `https` links, `onWillNavigate` sees (and may refuse) every top-level\nnavigation, `setWebAuthnProvider` makes the app the pages' WebAuthn provider, `authenticator` is\nthe platform authenticator, and `windows()` lists the open windows now. Each subscription\nreturns its unsubscribe.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -47704,6 +48057,18 @@
               "name": "os",
               "signature": "readonly os: \"darwin\" | \"windows\" | \"linux\"",
               "doc": "The running OS."
+            },
+            {
+              "kind": "property",
+              "name": "setWebAuthnProvider",
+              "signature": "setWebAuthnProvider: DesktopSetWebAuthnProvider",
+              "doc": "Become the WebAuthn provider of the app's windows and embedded web views (or, with `null`,\nstop being it), as `runDesktop({ webAuthnProvider })` / `setWebAuthnProvider` on its result\ndo: every `navigator.credentials.create()` / `.get()` a page starts reaches `handler` after the\nengine's browser checks, with the window's denext id (`request.window`) and, for a web view's\npage, the view's id (`request.webView`). One provider per app: a later call, from anywhere,\nreplaces the earlier (its pending ceremonies are refused `NotAllowedError`). Returns whether\nthe window backend calls it; `false`, installing nothing that is ever called, on a runtime\nwithout the hook (no `Deno.desktop.setWebAuthnProvider`, or a backend without it such as CEF),\nwhere the pages keep the engine's own WebAuthn. Throws a `TypeError` for a handler that is\nneither a function nor `null`. Never log a request or a credential."
+            },
+            {
+              "kind": "property",
+              "name": "authenticator",
+              "signature": "readonly authenticator: DesktopAuthenticator",
+              "doc": "The platform authenticator (`authenticator` from `denext/desktop`): the OS verifying the user\nand P-256 keys the OS holds, window ids denext's. On a runtime without\n`Deno.desktop.authenticator` `capabilities()` reports everything `false` with a `reason`,\n`verifyUser()` resolves `{ result: \"unavailable\" }` and the key calls reject `unsupported`.\nNo `desktop add` capability enables it."
             },
             {
               "kind": "property",
@@ -47770,6 +48135,12 @@
               "name": "onNotificationClick",
               "signature": "onNotificationClick(fn: DesktopNotificationClickListener): () => void",
               "doc": "Call `fn` for every click the runtime reports on one of the app's notifications, with its\n`tag`, the `action` button (`null` for the notification itself), its `data` and `launch`:\nany tag, including notifications the extension posted itself through\n`Deno.desktop.notifications` (the pages still get the clicks on theirs). The click that\nlaunched the app reaches `fn` too (`launch: true`, on a microtask after it subscribed). A throw\nor a rejection is logged. Never called without denext's pinned runtime. Returns the\nunsubscribe."
+            },
+            {
+              "kind": "method",
+              "name": "onOpenUrl",
+              "signature": "onOpenUrl(fn: DesktopOpenUrlHandler): () => void",
+              "doc": "With `desktop.app.webBrowser` on: call `fn` with every `http` / `https` link the OS hands the\napp, `{ url, launch }`, as `runDesktop({ onOpenUrl })` is. The link that started the app reaches\n`fn` too (`launch: true`, on a microtask after it subscribed). The pages get the same links\n(`onOpenUrl` from `denext/desktop/app`); they never reach `onDeepLink` or an auth session. The\nURL is untrusted input. A throw or a rejection is logged. Never called without\n`desktop.app.webBrowser` and denext's pinned runtime. Returns the unsubscribe."
             },
             {
               "kind": "method",
@@ -48772,6 +49143,44 @@
           "denextOnly": true
         },
         {
+          "name": "DesktopOpenUrlEvent",
+          "slug": "DesktopOpenUrlEvent",
+          "kind": "interface",
+          "signature": "interface DesktopOpenUrlEvent",
+          "doc": "One queued web link (http / https, a web browser's), as the page and the backend get it.",
+          "docFull": "One queued web link (`http` / `https`, a web browser's), as the page and the backend get it.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "url",
+              "signature": "readonly url: string",
+              "doc": "The URL as the OS delivered it (`http:` or `https:`). Untrusted input."
+            },
+            {
+              "kind": "property",
+              "name": "launch",
+              "signature": "readonly launch: boolean",
+              "doc": "`true` for a link that cold-started the app."
+            }
+          ]
+        },
+        {
+          "name": "DesktopOpenUrlHandler",
+          "slug": "DesktopOpenUrlHandler",
+          "kind": "typeAlias",
+          "signature": "type DesktopOpenUrlHandler = (event: DesktopOpenUrlEvent) => void | Promise<void>",
+          "doc": "A backend hook on web links (runDesktop({ onOpenUrl }), host.onOpenUrl).",
+          "docFull": "A backend hook on web links (`runDesktop({ onOpenUrl })`, `host.onOpenUrl`).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
           "name": "DesktopOpenWindowOptions",
           "slug": "DesktopOpenWindowOptions",
           "kind": "interface",
@@ -49207,6 +49616,12 @@
             },
             {
               "kind": "property",
+              "name": "webBrowser",
+              "signature": "readonly webBrowser?: boolean",
+              "doc": "Whether the app is declared a web browser (`desktop.app.webBrowser`): the `.msi` registers it\nwith Default Programs ({@linkcode wixWebBrowser}) and the Linux entries claim `http`, `https`\nand HTML ({@linkcode linuxEntryKeys})."
+            },
+            {
+              "kind": "property",
               "name": "license",
               "signature": "readonly license?: string",
               "doc": "deno.json `license` (the `.rpm` License tag), when it is a string."
@@ -49557,6 +49972,12 @@
             },
             {
               "kind": "property",
+              "name": "setWebAuthnProvider",
+              "signature": "setWebAuthnProvider: DesktopSetWebAuthnProvider",
+              "doc": "Become the WebAuthn provider of the app's windows and embedded web views, or with `null` stop\nbeing it, as {@linkcode RunDesktopOptions.webAuthnProvider} does. One provider per app: this\nreplaces the earlier one, whoever installed it (its pending ceremonies are refused\n`NotAllowedError` and their `signal` aborts). Returns whether the window backend calls it;\n`false` on a runtime without the hook (or in a sidecar's child), where nothing throws and the\npages keep the engine's own WebAuthn. Throws a `TypeError` for a handler that is neither a\nfunction nor `null`."
+            },
+            {
+              "kind": "property",
               "name": "notify",
               "signature": "readonly notify: DesktopNotify",
               "doc": "Post an OS notification now, as a page's `Notification` does and through the same path (the\n`notifications` capability, which must be enabled): `notify({ title, body?, tag?, data?,\nactions?, silent? })` resolves `{ tag, close() }`, and its clicks reach\n{@linkcode RunDesktopOptions.onNotificationClick} / {@linkcode DesktopRuntime.onNotificationClick}\nwith that tag and data, never a page. Rejects with a `DesktopCapError`: `not_enabled` while the\ncapability is off, `unsupported` where the Deno Desktop runtime has no native notifications\n(and in a sidecar's child), `validation` for bad options."
@@ -49608,6 +50029,12 @@
               "name": "onWillNavigate",
               "signature": "onWillNavigate(fn: DesktopWillNavigateHandler): () => void",
               "doc": "Call `fn` before every top-level navigation of every window, as\n{@linkcode RunDesktopOptions.onWillNavigate} is (after it). Returns the unsubscribe; never\ncalled on a runtime without the hook (or in a sidecar's child)."
+            },
+            {
+              "kind": "method",
+              "name": "onOpenUrl",
+              "signature": "onOpenUrl(fn: DesktopOpenUrlHandler): () => void",
+              "doc": "Call `fn` with every `http` / `https` link the OS hands the app, as\n{@linkcode RunDesktopOptions.onOpenUrl} is (the link that started the app included, replayed on\na microtask). Returns the unsubscribe; never called without `desktop.app.webBrowser` and\ndenext's pinned runtime (or in a sidecar's child)."
             },
             {
               "kind": "method",
@@ -49858,6 +50285,18 @@
               "doc": "Its last saved bounds, if any."
             }
           ]
+        },
+        {
+          "name": "DesktopSetWebAuthnProvider",
+          "slug": "DesktopSetWebAuthnProvider",
+          "kind": "typeAlias",
+          "signature": "type DesktopSetWebAuthnProvider = (handler: DesktopWebAuthnProviderHandler | null, options?: DesktopWebAuthnProviderOptions) => boolean",
+          "doc": "Install (or with null, remove) the app's WebAuthn provider. One per app: a later call replaces the earlier, whoever made it. Returns whether the window backend calls the provider; false on a runtime without the hook (or a backend without it, such as CEF), where the pages keep the engine's own WebAuthn. Throws a TypeError for a handler that is neither a function nor null.",
+          "docFull": "Install (or with `null`, remove) the app's WebAuthn provider. One per app: a later call replaces\nthe earlier, whoever made it. Returns whether the window backend calls the provider; `false` on\na runtime without the hook (or a backend without it, such as CEF), where the pages keep the\nengine's own WebAuthn. Throws a `TypeError` for a handler that is neither a function nor `null`.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
         },
         {
           "name": "desktopSignMacosDmg",
@@ -50643,6 +51082,44 @@
           ]
         },
         {
+          "name": "DesktopUserVerification",
+          "slug": "DesktopUserVerification",
+          "kind": "interface",
+          "signature": "interface DesktopUserVerification",
+          "doc": "What verifyUser() resolves with: how it ended and, when the user wasn't verified, why.",
+          "docFull": "What `verifyUser()` resolves with: how it ended and, when the user wasn't verified, why.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "result",
+              "signature": "result: DesktopUserVerificationResult",
+              "doc": "How it ended."
+            },
+            {
+              "kind": "property",
+              "name": "reason",
+              "signature": "reason?: string",
+              "doc": "Why the user wasn't verified, when the OS or the runtime said."
+            }
+          ]
+        },
+        {
+          "name": "DesktopUserVerificationResult",
+          "slug": "DesktopUserVerificationResult",
+          "kind": "typeAlias",
+          "signature": "type DesktopUserVerificationResult = \"verified\" | \"cancelled\" | \"unavailable\" | \"failed\"",
+          "doc": "How verifyUser() ended: the OS verified the user; the prompt was dismissed or timed out; nothing here can verify; or not verified (a wrong password, too many attempts).",
+          "docFull": "How `verifyUser()` ended: the OS verified the user; the prompt was dismissed or timed out;\nnothing here can verify; or not verified (a wrong password, too many attempts).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
           "name": "desktopVcRedistUrl",
           "slug": "desktopVcRedistUrl",
           "kind": "function",
@@ -50716,6 +51193,44 @@
           ]
         },
         {
+          "name": "DesktopVerifyUserOptions",
+          "slug": "DesktopVerifyUserOptions",
+          "kind": "interface",
+          "signature": "interface DesktopVerifyUserOptions",
+          "doc": "Options of DesktopAuthenticator.verifyUser.",
+          "docFull": "Options of {@linkcode DesktopAuthenticator.verifyUser}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "prompt",
+              "signature": "prompt: string",
+              "doc": "Shown in the OS's prompt (non-empty)."
+            },
+            {
+              "kind": "property",
+              "name": "polkitAction",
+              "signature": "polkitAction?: string",
+              "doc": "Linux: the polkit action the app installs. Ignored elsewhere; on Linux without it the result\nis `\"unavailable\"`."
+            },
+            {
+              "kind": "property",
+              "name": "timeoutMs",
+              "signature": "timeoutMs?: number",
+              "doc": "Gives up with `\"cancelled\"` after this many milliseconds (`0` or absent: 120 s; at most 600 s)."
+            },
+            {
+              "kind": "property",
+              "name": "window",
+              "signature": "window?: string",
+              "doc": "The denext id of the window that owns the prompt where the OS has one (Windows Hello's\ndialog): `\"main\"`, `\"panel\"` or an id `windows.open` returned. Absent, or a window that is not\nopen: the app's foreground or first visible window."
+            }
+          ]
+        },
+        {
           "name": "desktopVersionProblem",
           "slug": "desktopVersionProblem",
           "kind": "function",
@@ -50743,6 +51258,248 @@
           "signature": "type DesktopVibrancyState = \"active\" | \"inactive\" | \"followsWindow\"",
           "doc": "When macOS vibrancy blurs: \"followsWindow\" (the OS default) only while the window is key, so a window that never becomes key (focusable: false) shows the flat inactive material; \"active\" always (an overlay); \"inactive\" never.",
           "docFull": "When macOS vibrancy blurs: `\"followsWindow\"` (the OS default) only while the window is key, so a\nwindow that never becomes key (`focusable: false`) shows the flat inactive material; `\"active\"`\nalways (an overlay); `\"inactive\"` never.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "DesktopWebAuthnCredential",
+          "slug": "DesktopWebAuthnCredential",
+          "kind": "interface",
+          "signature": "interface DesktopWebAuthnCredential",
+          "doc": "A credential the provider made: WebAuthn's RegistrationResponseJSON (create) or AuthenticationResponseJSON (get), binary members unpadded base64url. The window backend checks it (the RP ID hash and user presence in authenticatorData, the attested credential data and attestationObject for create, the signature and a userHandle of at most 64 bytes for get) and refuses one that fails as NotAllowedError.",
+          "docFull": "A credential the provider made: WebAuthn's `RegistrationResponseJSON` (`create`) or\n`AuthenticationResponseJSON` (`get`), binary members unpadded base64url. The window backend checks\nit (the RP ID hash and user presence in `authenticatorData`, the attested credential data and\n`attestationObject` for `create`, the `signature` and a `userHandle` of at most 64 bytes for\n`get`) and refuses one that fails as `NotAllowedError`.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "index",
+              "name": "",
+              "signature": "[member: string]: unknown",
+              "doc": "Other members."
+            },
+            {
+              "kind": "property",
+              "name": "id",
+              "signature": "id: string",
+              "doc": "`rawId`'s base64url."
+            },
+            {
+              "kind": "property",
+              "name": "rawId",
+              "signature": "rawId: string",
+              "doc": "The credential id, base64url."
+            },
+            {
+              "kind": "property",
+              "name": "type",
+              "signature": "type: \"public-key\"",
+              "doc": "Always `\"public-key\"`."
+            },
+            {
+              "kind": "property",
+              "name": "authenticatorAttachment",
+              "signature": "authenticatorAttachment?: \"platform\" | \"cross-platform\"",
+              "doc": "`\"platform\"` or `\"cross-platform\"`."
+            },
+            {
+              "kind": "property",
+              "name": "response",
+              "signature": "response: { [member: string]: unknown; authenticatorData: string; attestationObject?: string; publicKeyAlgorithm?: number; publicKey?: string; transports?: string[]; signature?: string; userHandle?: string }",
+              "doc": "The authenticator's response."
+            },
+            {
+              "kind": "property",
+              "name": "clientExtensionResults",
+              "signature": "clientExtensionResults: Record<string, unknown>",
+              "doc": "The client extension results."
+            }
+          ]
+        },
+        {
+          "name": "DesktopWebAuthnProviderConfig",
+          "slug": "DesktopWebAuthnProviderConfig",
+          "kind": "interface",
+          "signature": "interface DesktopWebAuthnProviderConfig extends DesktopWebAuthnProviderOptions",
+          "doc": "runDesktop({ webAuthnProvider }): the handler installed at start, with its options.",
+          "docFull": "`runDesktop({ webAuthnProvider })`: the handler installed at start, with its options.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "handler",
+              "signature": "handler: DesktopWebAuthnProviderHandler",
+              "doc": "The handler ({@linkcode DesktopWebAuthnProviderHandler})."
+            }
+          ],
+          "extends": [
+            {
+              "type": "DesktopWebAuthnProviderOptions",
+              "ref": "denext-desktop/DesktopWebAuthnProviderOptions"
+            }
+          ]
+        },
+        {
+          "name": "DesktopWebAuthnProviderHandler",
+          "slug": "DesktopWebAuthnProviderHandler",
+          "kind": "typeAlias",
+          "signature": "type DesktopWebAuthnProviderHandler = (request: DesktopWebAuthnRequest) => DesktopWebAuthnResponse | PromiseLike<DesktopWebAuthnResponse>",
+          "doc": "The provider's handler: it returns, or resolves with, one answer. A throw, a rejection or a value of another shape answers the page NotAllowedError (and is not logged: it may carry the request).",
+          "docFull": "The provider's handler: it returns, or resolves with, one answer. A throw, a rejection or a value\nof another shape answers the page `NotAllowedError` (and is not logged: it may carry the request).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "DesktopWebAuthnProviderOptions",
+          "slug": "DesktopWebAuthnProviderOptions",
+          "kind": "interface",
+          "signature": "interface DesktopWebAuthnProviderOptions",
+          "doc": "What the provider is, as a page sees it through PublicKeyCredential's static methods.",
+          "docFull": "What the provider is, as a page sees it through `PublicKeyCredential`'s static methods.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "platform",
+              "signature": "platform?: boolean",
+              "doc": "A user-verifying platform authenticator: `isUserVerifyingPlatformAuthenticatorAvailable()`\nresolves `true` in the pages. Set it from `authenticator.capabilities()`. Default `false`."
+            },
+            {
+              "kind": "property",
+              "name": "conditional",
+              "signature": "conditional?: boolean",
+              "doc": "Answer `mediation: \"conditional\"` requests (`isConditionalMediationAvailable()` resolves\n`true`; without it a conditional `get` is `NotSupportedError`). Default `false`."
+            }
+          ]
+        },
+        {
+          "name": "DesktopWebAuthnRequest",
+          "slug": "DesktopWebAuthnRequest",
+          "kind": "interface",
+          "signature": "interface DesktopWebAuthnRequest",
+          "doc": "A WebAuthn ceremony a page started (navigator.credentials.create() or .get()) in one of the app's windows or embedded web views, as the provider's handler receives it: the runtime's request (binary members unpadded base64url) with the window's denext id added.",
+          "docFull": "A WebAuthn ceremony a page started (`navigator.credentials.create()` or `.get()`) in one of the\napp's windows or embedded web views, as the provider's handler receives it: the runtime's\nrequest (binary members unpadded base64url) with the window's denext id added.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "id",
+              "signature": "readonly id: number",
+              "doc": "The ceremony's id (the window backend's)."
+            },
+            {
+              "kind": "property",
+              "name": "kind",
+              "signature": "readonly kind: \"create\" | \"get\"",
+              "doc": "`\"create\"` (a registration) or `\"get\"` (an authentication)."
+            },
+            {
+              "kind": "property",
+              "name": "origin",
+              "signature": "readonly origin: string",
+              "doc": "The requesting document's origin, as the engine knows it (never the page's say-so)."
+            },
+            {
+              "kind": "property",
+              "name": "topOrigin",
+              "signature": "readonly topOrigin: string",
+              "doc": "The top-level document's origin."
+            },
+            {
+              "kind": "property",
+              "name": "sameOriginWithAncestors",
+              "signature": "readonly sameOriginWithAncestors: boolean",
+              "doc": "Every ancestor is same-origin (the backend refuses sub-frames it can't tell about)."
+            },
+            {
+              "kind": "property",
+              "name": "rpId",
+              "signature": "readonly rpId: string",
+              "doc": "The relying party id the backend decided and checked against the origin."
+            },
+            {
+              "kind": "property",
+              "name": "clientDataJSON",
+              "signature": "readonly clientDataJSON: string",
+              "doc": "The exact `clientDataJSON` the backend built, unpadded base64url."
+            },
+            {
+              "kind": "property",
+              "name": "clientDataHash",
+              "signature": "readonly clientDataHash: string",
+              "doc": "SHA-256 of `clientDataJSON`, unpadded base64url: sign over `authenticatorData || hash`."
+            },
+            {
+              "kind": "property",
+              "name": "mediation",
+              "signature": "readonly mediation: \"optional\" | \"conditional\" | \"required\" | \"silent\"",
+              "doc": "The page's mediation (`\"optional\"` when it gave none). A `\"conditional\"` request arrives only\nwhen the provider was installed with `conditional: true`."
+            },
+            {
+              "kind": "property",
+              "name": "timeout",
+              "signature": "readonly timeout: number",
+              "doc": "The clamped timeout in milliseconds (`0` for a conditional request)."
+            },
+            {
+              "kind": "property",
+              "name": "windowId",
+              "signature": "readonly windowId: number",
+              "doc": "The runtime's id of the window whose page, or whose web view, asked."
+            },
+            {
+              "kind": "property",
+              "name": "webviewId",
+              "signature": "readonly webviewId: number",
+              "doc": "The runtime's id of the web view that asked; `0` for a window's own page."
+            },
+            {
+              "kind": "property",
+              "name": "window",
+              "signature": "readonly window: string",
+              "doc": "That window's denext id: `\"main\"`, `\"panel\"`, or the id `windows.open` returned (what\n`onWillNavigate`'s `event.window` names); `\"\"` for a window the app does not track."
+            },
+            {
+              "kind": "property",
+              "name": "webView",
+              "signature": "readonly webView?: string",
+              "doc": "The web view's id as `createWebView` reports it, when a web view's page asked."
+            },
+            {
+              "kind": "property",
+              "name": "options",
+              "signature": "readonly options: Record<string, unknown>",
+              "doc": "`PublicKeyCredentialCreationOptionsJSON` (`create`) or `PublicKeyCredentialRequestOptionsJSON`\n(`get`) with the backend's defaults filled in; binary members unpadded base64url.\n`extensions` and `hints` are the page's own: untrusted input."
+            },
+            {
+              "kind": "property",
+              "name": "signal",
+              "signature": "readonly signal: AbortSignal",
+              "doc": "Aborted when the ceremony ends unanswered: the page aborted or navigated, the view closed, the\ntimeout passed, or the provider was replaced or removed. An answer after that is dropped."
+            }
+          ]
+        },
+        {
+          "name": "DesktopWebAuthnResponse",
+          "slug": "DesktopWebAuthnResponse",
+          "kind": "typeAlias",
+          "signature": "type DesktopWebAuthnResponse = { type: \"credential\"; credential: DesktopWebAuthnCredential } | { type: \"error\"; name: string; message?: string } | { type: \"fallthrough\" }",
+          "doc": "The provider's answer: a credential; a WebAuthn error for the page (name one of NotAllowedError, InvalidStateError, NotSupportedError, SecurityError, AbortError, ConstraintError; any other reaches the page as NotAllowedError); or fallthrough, which hands the ceremony to the window backend's own authenticators as if no provider were installed.",
+          "docFull": "The provider's answer: a credential; a WebAuthn error for the page (`name` one of\n`NotAllowedError`, `InvalidStateError`, `NotSupportedError`, `SecurityError`, `AbortError`,\n`ConstraintError`; any other reaches the page as `NotAllowedError`); or `fallthrough`, which hands\nthe ceremony to the window backend's own authenticators as if no provider were installed.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -51624,6 +52381,23 @@
             }
           ],
           "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "isDefaultBrowser",
+          "slug": "isDefaultBrowser",
+          "kind": "function",
+          "signature": "isDefaultBrowser(options?: DefaultBrowserOptions): Promise<boolean>",
+          "doc": "Whether the app is the OS's default web browser (it handles both http and https).",
+          "docFull": "Whether the app is the OS's default web browser (it handles both `http` and `https`).",
+          "params": [
+            {
+              "name": "options",
+              "doc": "Deno.desktop (tests)."
+            }
+          ],
+          "returns": "true when it is. Rejects unsupported on a runtime without the call.",
           "examples": [],
           "denextOnly": true
         },
@@ -53088,6 +53862,18 @@
             },
             {
               "kind": "property",
+              "name": "webAuthnProvider",
+              "signature": "webAuthnProvider?: DesktopWebAuthnProviderConfig",
+              "doc": "Make the app the WebAuthn provider of its windows and embedded web views from the start:\nevery `navigator.credentials.create()` / `.get()` a page starts, for any relying party, reaches\n`handler` after the engine's own browser checks (the origin, a secure context, the RP ID), with\nthe runtime's request (`origin`, `rpId`, `clientDataJSON`, `clientDataHash`, `options`, …,\nunchanged), the window's denext id as `request.window`, the web view's id as `request.webView`\nfor a view's page, and a `signal` that aborts when the ceremony ends unanswered. It answers\n`{ type: \"credential\", credential }`, `{ type: \"error\", name }` or `{ type: \"fallthrough\" }`\n(the engine's own authenticators); a throw is `NotAllowedError`. `platform` / `conditional`\nsay what the pages' `PublicKeyCredential` static methods report. One provider per app:\n{@linkcode DesktopRuntime.setWebAuthnProvider} or an extension's `host.setWebAuthnProvider`\nreplaces it. On a runtime without the hook (no `Deno.desktop.setWebAuthnProvider`, or a backend\nwithout it such as CEF) it is never called and the pages keep the engine's WebAuthn. Never log\na request or a credential."
+            },
+            {
+              "kind": "property",
+              "name": "onOpenUrl",
+              "signature": "onOpenUrl?: DesktopOpenUrlHandler",
+              "doc": "With `desktop.app.webBrowser` on: called with every `http` / `https` link the OS hands the app\n(it is the default browser, or a link was opened with it), `{ url, launch }` — the link that\nstarted the app (`launch: true`, also replayed to a hook added later), one opened while it runs\n(macOS) and one a later launch forwards (`desktop.app.singleInstance`, Windows and Linux). The\npages get the same links (`onOpenUrl` from `denext/desktop/app`): handle each in one place.\nThey never reach `onDeepLink` or an `openAuthSession` callback. An HTML file opened with the\napp reaches the pages' `onOpenFile` instead. The URL is untrusted input. A throw or a rejection\nis logged. Never called without `desktop.app.webBrowser` or denext's pinned runtime."
+            },
+            {
+              "kind": "property",
               "name": "onNotificationClick",
               "signature": "onNotificationClick?: DesktopNotificationClickListener",
               "doc": "Called for every click the runtime reports on one of the app's notifications, whatever posted\nit — `scheduleNotification` / a page's `new Notification(…)` (still delivered to the pages as\nwell) or the backend itself through `Deno.desktop.notifications` — with its `tag`, the\n`action` button (`null` for the notification itself), its `data` and `launch`. The click that\nlaunched the app arrives too (`launch: true`), right after `runDesktop` subscribed. A throw or\na rejection is logged. Never called without denext's pinned runtime (or in a sidecar's child)."
@@ -53172,6 +53958,23 @@
           "denextOnly": true
         },
         {
+          "name": "runtimeHasAuthenticator",
+          "slug": "runtimeHasAuthenticator",
+          "kind": "function",
+          "signature": "runtimeHasAuthenticator(desktop?: unknown): boolean",
+          "doc": "Whether the running runtime has the platform authenticator (Deno.desktop.authenticator). Feature-detected; whether the OS can verify or hold keys is capabilities()'s answer.",
+          "docFull": "Whether the running runtime has the platform authenticator (`Deno.desktop.authenticator`).\nFeature-detected; whether the OS can verify or hold keys is `capabilities()`'s answer.",
+          "params": [
+            {
+              "name": "desktop",
+              "doc": "Deno.desktop (default: the running runtime's)."
+            }
+          ],
+          "returns": "Whether the runtime has it.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
           "name": "runtimeHasNavigationEvents",
           "slug": "runtimeHasNavigationEvents",
           "kind": "function",
@@ -53187,6 +53990,68 @@
           "returns": "Whether the hook can fire.",
           "examples": [],
           "denextOnly": true
+        },
+        {
+          "name": "runtimeHasWebAuthnProvider",
+          "slug": "runtimeHasWebAuthnProvider",
+          "kind": "function",
+          "signature": "runtimeHasWebAuthnProvider(desktop?: unknown): boolean",
+          "doc": "Whether the running runtime has the WebAuthn provider hook (Deno.desktop.setWebAuthnProvider is a function). Feature-detected; the stock runtime, a denext runtime without the hook and the Deno CLI answer false. A runtime with the hook may still run on a window backend that never calls it (CEF): setWebAuthnProvider returns false there.",
+          "docFull": "Whether the running runtime has the WebAuthn provider hook (`Deno.desktop.setWebAuthnProvider`\nis a function). Feature-detected; the stock runtime, a denext runtime without the hook and the\nDeno CLI answer `false`. A runtime with the hook may still run on a window backend that never\ncalls it (CEF): `setWebAuthnProvider` returns `false` there.",
+          "params": [
+            {
+              "name": "desktop",
+              "doc": "Deno.desktop (default: the running runtime's)."
+            }
+          ],
+          "returns": "Whether the hook exists.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "setAsDefaultBrowser",
+          "slug": "setAsDefaultBrowser",
+          "kind": "function",
+          "signature": "setAsDefaultBrowser(options?: DefaultBrowserOptions): Promise<SetDefaultBrowserOutcome>",
+          "doc": "Ask to make the app the default web browser. macOS shows its own confirmation (declined when the user keeps the other browser); Windows lets only the user choose, so it opens Settings > Default apps at the app (settings-opened); Linux sets it with xdg-settings. Call it only when the user asks (a \"Make default\" button).",
+          "docFull": "Ask to make the app the default web browser. macOS shows its own confirmation (`declined` when\nthe user keeps the other browser); Windows lets only the user choose, so it opens Settings >\nDefault apps at the app (`settings-opened`); Linux sets it with `xdg-settings`. Call it only when\nthe user asks (a \"Make default\" button).",
+          "params": [
+            {
+              "name": "options",
+              "doc": "Deno.desktop (tests)."
+            }
+          ],
+          "returns": "The result and the status afterwards. Rejects unsupported on a runtime without the call.",
+          "examples": [
+            "```ts\nimport { setAsDefaultBrowser } from \"denext/desktop\";\n\nconst { result, status } = await setAsDefaultBrowser();\nif (result === \"not-supported\") console.warn(status.reason);\n```"
+          ],
+          "denextOnly": true
+        },
+        {
+          "name": "SetDefaultBrowserOutcome",
+          "slug": "SetDefaultBrowserOutcome",
+          "kind": "interface",
+          "signature": "interface SetDefaultBrowserOutcome",
+          "doc": "What setAsDefaultBrowser resolves to: the result and the status afterwards.",
+          "docFull": "What `setAsDefaultBrowser` resolves to: the result and the status afterwards.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "result",
+              "signature": "readonly result: DefaultBrowserResult",
+              "doc": "How the request ended (`\"settings-opened\"`: Windows, where the user picks in Settings)."
+            },
+            {
+              "kind": "property",
+              "name": "status",
+              "signature": "readonly status: DefaultBrowserStatus",
+              "doc": "Whether the app is the default browser now, as `defaultBrowserStatus()` reports."
+            }
+          ]
         },
         {
           "name": "shouldInjectDesktopToken",
@@ -61889,6 +62754,68 @@
           "denextOnly": true
         },
         {
+          "name": "DefaultBrowserResult",
+          "slug": "DefaultBrowserResult",
+          "kind": "typeAlias",
+          "signature": "type DefaultBrowserResult = \"ok\" | \"declined\" | \"settings-opened\" | \"not-supported\" | \"failed\"",
+          "doc": "How asking to become the default ended:",
+          "docFull": "How asking to become the default ended:\n\n- `ok` — the app is the default now (or already was).\n- `declined` — the user kept the other browser in the OS's confirmation (macOS), or the default\n  didn't change.\n- `settings-opened` — Windows: Settings > Default apps opened at the app; the user picks it there\n  (read the status again when the app is activated).\n- `not-supported` — the app isn't declared a browser as packaged (`status.reason` says what is\n  missing: `desktop.app.webBrowser`, an installed package).\n- `failed` — the OS call failed (`status.reason`).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "defaultBrowserStatus",
+          "slug": "defaultBrowserStatus-fn",
+          "kind": "function",
+          "signature": "defaultBrowserStatus(): Promise<DefaultBrowserStatus>",
+          "doc": "Whether the app is the OS's default web browser, and whether setAsDefaultBrowser can make it so (reason says why not). Needs desktop.app.webBrowser and denext's pinned runtime.",
+          "docFull": "Whether the app is the OS's default web browser, and whether {@linkcode setAsDefaultBrowser} can\nmake it so (`reason` says why not). Needs `desktop.app.webBrowser` and denext's pinned runtime.",
+          "params": [],
+          "returns": "The status. Rejects unavailable without desktop.app.webBrowser (or off desktop), unsupported on a runtime without the call.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "DefaultBrowserStatus",
+          "slug": "DefaultBrowserStatus-iface",
+          "kind": "interface",
+          "signature": "interface DefaultBrowserStatus",
+          "doc": "Whether the app is the OS's default web browser, as the OS reports it.",
+          "docFull": "Whether the app is the OS's default web browser, as the OS reports it.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "isDefault",
+              "signature": "readonly isDefault: boolean",
+              "doc": "The app handles both `http` and `https` links."
+            },
+            {
+              "kind": "property",
+              "name": "canSet",
+              "signature": "readonly canSet: boolean",
+              "doc": "{@linkcode SetDefaultBrowserOutcome | setAsDefaultBrowser} can make it so. Always `false` on\nWindows, where only the user chooses (it opens Settings instead)."
+            },
+            {
+              "kind": "property",
+              "name": "reason",
+              "signature": "readonly reason?: string",
+              "doc": "Why `canSet` is `false` (what the package or the OS is missing), in a sentence."
+            },
+            {
+              "kind": "property",
+              "name": "schemes",
+              "signature": "readonly schemes: { readonly http: boolean; readonly https: boolean }",
+              "doc": "Each scheme on its own (a desktop can split them)."
+            }
+          ]
+        },
+        {
           "name": "DesktopBridgeError",
           "slug": "DesktopBridgeError",
           "kind": "interface",
@@ -62236,6 +63163,18 @@
           "denextOnly": true
         },
         {
+          "name": "isDefaultBrowser",
+          "slug": "isDefaultBrowser",
+          "kind": "function",
+          "signature": "isDefaultBrowser(): Promise<boolean>",
+          "doc": "Whether the app is the OS's default web browser (it handles both http and https).",
+          "docFull": "Whether the app is the OS's default web browser (it handles both `http` and `https`).",
+          "params": [],
+          "returns": "true when it is. Rejects as defaultBrowserStatus does.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
           "name": "isDesktopBridgeError",
           "slug": "isDesktopBridgeError",
           "kind": "function",
@@ -62396,6 +63335,25 @@
           "denextOnly": true
         },
         {
+          "name": "onOpenUrl",
+          "slug": "onOpenUrl",
+          "kind": "function",
+          "signature": "onOpenUrl(handler: (event: OpenedWebUrl) => void): () => void",
+          "doc": "Call handler with each http / https link the OS hands the app — it is the default web browser, or a link was opened with it — when desktop.app.webBrowser is on: the link that started the app (launch: true, waiting for the first handler), one opened while it runs (macOS) and one a later launch forwards (desktop.app.singleInstance, Windows and Linux). Each link is delivered once, to the handlers present when it is taken (never replayed after a reload). Web links never reach onDeepLink or an openAuthSession callback, and an HTML file opened with the app arrives at onOpenFile (denext/mobile) as a read-only handle. The backend gets the same links (runDesktop({ onOpenUrl })): handle each in one place. Treat the URL as untrusted input. Needs denext's pinned runtime; never called elsewhere.",
+          "docFull": "Call `handler` with each `http` / `https` link the OS hands the app — it is the default web\nbrowser, or a link was opened with it — when `desktop.app.webBrowser` is on: the link that\nstarted the app (`launch: true`, waiting for the first handler), one opened while it runs\n(macOS) and one a later launch forwards (`desktop.app.singleInstance`, Windows and Linux). Each\nlink is delivered once, to the handlers present when it is taken (never replayed after a\nreload). Web links never reach `onDeepLink` or an `openAuthSession` callback, and an HTML file\nopened with the app arrives at `onOpenFile` (`denext/mobile`) as a read-only handle. The backend\ngets the same links (`runDesktop({ onOpenUrl })`): handle each in one place. Treat the URL as\nuntrusted input. Needs denext's pinned runtime; never called elsewhere.",
+          "params": [
+            {
+              "name": "handler",
+              "doc": "Called with each link."
+            }
+          ],
+          "returns": "A function that unsubscribes.",
+          "examples": [
+            "```ts\nimport { onOpenUrl } from \"denext/desktop/app\";\n\nonOpenUrl(({ url }) => openTab(url));\n```"
+          ],
+          "denextOnly": true
+        },
+        {
           "name": "onUserActivityContinued",
           "slug": "onUserActivityContinued",
           "kind": "function",
@@ -62411,6 +63369,32 @@
           "returns": "A function that unsubscribes.",
           "examples": [],
           "denextOnly": true
+        },
+        {
+          "name": "OpenedWebUrl",
+          "slug": "OpenedWebUrl",
+          "kind": "interface",
+          "signature": "interface OpenedWebUrl",
+          "doc": "An http / https link the OS handed the app (onOpenUrl).",
+          "docFull": "An `http` / `https` link the OS handed the app ({@linkcode onOpenUrl}).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "url",
+              "signature": "readonly url: string",
+              "doc": "The URL as the OS delivered it (`http:` or `https:`). Untrusted input."
+            },
+            {
+              "kind": "property",
+              "name": "launch",
+              "signature": "readonly launch: boolean",
+              "doc": "`true` for the link that started the app."
+            }
+          ]
         },
         {
           "name": "PlatformUnknown",
@@ -62522,6 +63506,20 @@
           "denextOnly": true
         },
         {
+          "name": "setAsDefaultBrowser",
+          "slug": "setAsDefaultBrowser",
+          "kind": "function",
+          "signature": "setAsDefaultBrowser(): Promise<SetDefaultBrowserOutcome>",
+          "doc": "Ask to make the app the default web browser — from the user's click on a \"Make default\" button (where the webview reports user activation and there is none, it rejects user_activation_required without calling the runtime). macOS shows its own confirmation (declined when the user keeps the other browser); Windows lets only the user choose and opens Settings > Default apps at the app (settings-opened: read the status again once the app is focused); Linux sets it with xdg-settings.",
+          "docFull": "Ask to make the app the default web browser — from the user's click on a \"Make default\" button\n(where the webview reports user activation and there is none, it rejects\n`user_activation_required` without calling the runtime). macOS shows its own confirmation\n(`declined` when the user keeps the other browser); Windows lets only the user choose and opens\nSettings > Default apps at the app (`settings-opened`: read the status again once the app is\nfocused); Linux sets it with `xdg-settings`.",
+          "params": [],
+          "returns": "The result and the status afterwards.",
+          "examples": [
+            "```ts\nimport { setAsDefaultBrowser } from \"denext/desktop/app\";\n\nbutton.onclick = async () => {\n  const { result, status } = await setAsDefaultBrowser();\n  if (result === \"not-supported\") showHint(status.reason);\n};\n```"
+          ],
+          "denextOnly": true
+        },
+        {
           "name": "setBadge",
           "slug": "setBadge",
           "kind": "function",
@@ -62537,6 +63535,32 @@
           "returns": "A promise that settles once it is shown.",
           "examples": [],
           "denextOnly": true
+        },
+        {
+          "name": "SetDefaultBrowserOutcome",
+          "slug": "SetDefaultBrowserOutcome",
+          "kind": "interface",
+          "signature": "interface SetDefaultBrowserOutcome",
+          "doc": "What setAsDefaultBrowser resolves to: the result and the status afterwards.",
+          "docFull": "What `setAsDefaultBrowser` resolves to: the result and the status afterwards.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "result",
+              "signature": "readonly result: DefaultBrowserResult",
+              "doc": "How the request ended (`\"settings-opened\"`: Windows, where the user picks in Settings)."
+            },
+            {
+              "kind": "property",
+              "name": "status",
+              "signature": "readonly status: DefaultBrowserStatus",
+              "doc": "Whether the app is the default browser now, as `defaultBrowserStatus()` reports."
+            }
+          ]
         },
         {
           "name": "setDockVisible",

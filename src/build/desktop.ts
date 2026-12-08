@@ -56,7 +56,14 @@ import {
   type DesktopEmitOptions,
   type DesktopSecureStore,
 } from "../desktop/extension.ts";
-import { createLaunchRouter, desktopAppApi } from "../desktop/launch-events.ts";
+import {
+  createLaunchRouter,
+  createOpenUrlHooks,
+  desktopAppApi,
+  type DesktopOpenUrlEvent,
+  type DesktopOpenUrlHandler,
+  type OpenUrlHooks,
+} from "../desktop/launch-events.ts";
 import { createSchemeAuthSessions } from "../desktop/scheme-auth-session.ts";
 import type { PickedPaths } from "../desktop/picked-paths.ts";
 import type { DesktopAppDirs } from "../desktop/app-dirs.ts";
@@ -94,6 +101,7 @@ import type {
 } from "../desktop/backend-tray.ts";
 import type { DesktopTraySettings } from "../desktop/tray-config.ts";
 import { createSpeechCapability } from "../desktop/caps/speech.ts";
+import { createDefaultBrowserCapability } from "../desktop/default-browser.ts";
 import { mergeSidecars, SIDECAR_CHILD_ENV, type SidecarDefinition } from "../desktop/sidecar.ts";
 import type { SidecarHandle } from "../desktop/sidecar-supervisor.ts";
 import type { SidecarHost } from "../desktop/sidecar-host.ts";
@@ -113,6 +121,8 @@ export type {
   DesktopWindowSize,
   VibrancyOptions,
 } from "../desktop/window-config.ts";
+/** A web browser's `http` / `https` links (`runDesktop({ onOpenUrl })`, `desktop.app.webBrowser`). */
+export type { DesktopOpenUrlEvent, DesktopOpenUrlHandler } from "../desktop/launch-events.ts";
 /** Where the macOS traffic lights sit (`desktop.window.windowButtonPosition`). */
 export type { DesktopWindowButtonPosition } from "../server/config.ts";
 /** The vibrancy states `desktop.vibrancy.state` / `VibrancyOptions.state` take. */
@@ -213,6 +223,36 @@ import {
   type DesktopWillNavigateHandler,
   type WillNavigateHooks,
 } from "../desktop/will-navigate.ts";
+export {
+  type DesktopSetWebAuthnProvider,
+  type DesktopWebAuthnCredential,
+  type DesktopWebAuthnProviderConfig,
+  type DesktopWebAuthnProviderHandler,
+  type DesktopWebAuthnProviderOptions,
+  type DesktopWebAuthnRequest,
+  type DesktopWebAuthnResponse,
+  runtimeHasWebAuthnProvider,
+} from "../desktop/webauthn-provider.ts";
+import {
+  createWebAuthnProvider,
+  type DesktopSetWebAuthnProvider,
+  type DesktopWebAuthnProviderConfig,
+  type WebAuthnProviderHost,
+} from "../desktop/webauthn-provider.ts";
+export {
+  authenticator,
+  type DesktopAuthenticator,
+  type DesktopAuthenticatorCapabilities,
+  type DesktopAuthenticatorKey,
+  type DesktopAuthenticatorKeyCreateOptions,
+  type DesktopAuthenticatorKeys,
+  type DesktopAuthenticatorKeySignOptions,
+  type DesktopUserVerification,
+  type DesktopUserVerificationResult,
+  type DesktopVerifyUserOptions,
+  runtimeHasAuthenticator,
+} from "../desktop/authenticator.ts";
+import { authenticator, bindAuthenticatorWindows } from "../desktop/authenticator.ts";
 export type {
   DesktopNotificationClick,
   DesktopNotificationClickListener,
@@ -342,6 +382,19 @@ export {
   type LocalIpcPathOptions,
   type LocalIpcServer,
 } from "../desktop/local-ipc.ts";
+
+// The default web browser (`desktop.app.webBrowser`): whether the app is it, and asking to become
+// it, straight from the runtime's `Deno.desktop.defaultBrowser` (the page's twins are in
+// `denext/desktop/app`).
+export {
+  type DefaultBrowserOptions,
+  type DefaultBrowserResult,
+  type DefaultBrowserStatus,
+  defaultBrowserStatus,
+  isDefaultBrowser,
+  setAsDefaultBrowser,
+  type SetDefaultBrowserOutcome,
+} from "../desktop/default-browser.ts";
 
 // The packager's per-app files: `.deno-desktop/app.json` (+ `compile.include`) and the packaged
 // `laufey-launch.json`, called by the scaffolded `scripts/package-*.ts`.
@@ -881,6 +934,33 @@ export interface RunDesktopOptions {
    */
   onWillNavigate?: DesktopWillNavigateHandler;
   /**
+   * Make the app the WebAuthn provider of its windows and embedded web views from the start:
+   * every `navigator.credentials.create()` / `.get()` a page starts, for any relying party, reaches
+   * `handler` after the engine's own browser checks (the origin, a secure context, the RP ID), with
+   * the runtime's request (`origin`, `rpId`, `clientDataJSON`, `clientDataHash`, `options`, …,
+   * unchanged), the window's denext id as `request.window`, the web view's id as `request.webView`
+   * for a view's page, and a `signal` that aborts when the ceremony ends unanswered. It answers
+   * `{ type: "credential", credential }`, `{ type: "error", name }` or `{ type: "fallthrough" }`
+   * (the engine's own authenticators); a throw is `NotAllowedError`. `platform` / `conditional`
+   * say what the pages' `PublicKeyCredential` static methods report. One provider per app:
+   * {@linkcode DesktopRuntime.setWebAuthnProvider} or an extension's `host.setWebAuthnProvider`
+   * replaces it. On a runtime without the hook (no `Deno.desktop.setWebAuthnProvider`, or a backend
+   * without it such as CEF) it is never called and the pages keep the engine's WebAuthn. Never log
+   * a request or a credential.
+   */
+  webAuthnProvider?: DesktopWebAuthnProviderConfig;
+  /**
+   * With `desktop.app.webBrowser` on: called with every `http` / `https` link the OS hands the app
+   * (it is the default browser, or a link was opened with it), `{ url, launch }` — the link that
+   * started the app (`launch: true`, also replayed to a hook added later), one opened while it runs
+   * (macOS) and one a later launch forwards (`desktop.app.singleInstance`, Windows and Linux). The
+   * pages get the same links (`onOpenUrl` from `denext/desktop/app`): handle each in one place.
+   * They never reach `onDeepLink` or an `openAuthSession` callback. An HTML file opened with the
+   * app reaches the pages' `onOpenFile` instead. The URL is untrusted input. A throw or a rejection
+   * is logged. Never called without `desktop.app.webBrowser` or denext's pinned runtime.
+   */
+  onOpenUrl?: DesktopOpenUrlHandler;
+  /**
    * Called for every click the runtime reports on one of the app's notifications, whatever posted
    * it — `scheduleNotification` / a page's `new Notification(…)` (still delivered to the pages as
    * well) or the backend itself through `Deno.desktop.notifications` — with its `tag`, the
@@ -1018,6 +1098,23 @@ export interface DesktopRuntime extends DesktopAppMenusApi {
    * called on a runtime without the hook (or in a sidecar's child).
    */
   onWillNavigate(fn: DesktopWillNavigateHandler): () => void;
+  /**
+   * Become the WebAuthn provider of the app's windows and embedded web views, or with `null` stop
+   * being it, as {@linkcode RunDesktopOptions.webAuthnProvider} does. One provider per app: this
+   * replaces the earlier one, whoever installed it (its pending ceremonies are refused
+   * `NotAllowedError` and their `signal` aborts). Returns whether the window backend calls it;
+   * `false` on a runtime without the hook (or in a sidecar's child), where nothing throws and the
+   * pages keep the engine's own WebAuthn. Throws a `TypeError` for a handler that is neither a
+   * function nor `null`.
+   */
+  setWebAuthnProvider: DesktopSetWebAuthnProvider;
+  /**
+   * Call `fn` with every `http` / `https` link the OS hands the app, as
+   * {@linkcode RunDesktopOptions.onOpenUrl} is (the link that started the app included, replayed on
+   * a microtask). Returns the unsubscribe; never called without `desktop.app.webBrowser` and
+   * denext's pinned runtime (or in a sidecar's child).
+   */
+  onOpenUrl(fn: DesktopOpenUrlHandler): () => void;
   /**
    * Call `fn` for every click on one of the app's notifications, as
    * {@linkcode RunDesktopOptions.onNotificationClick} is: any tag, the backend's own
@@ -1847,6 +1944,7 @@ function desktopAppEvents(
   options: RunDesktopOptions,
   emit: (cap: string, event: string, data: unknown) => void,
   preloadKey: string,
+  openUrls: OpenUrlHooks,
 ): { capabilities: DesktopCapability[]; install(): void } {
   const api = desktopAppApi();
   if (!api) return { capabilities: [], install: () => {} };
@@ -1863,6 +1961,10 @@ function desktopAppEvents(
     schemes,
     api,
     emit,
+    // `desktop.app.webBrowser`: `http` / `https` links go to `onOpenUrl` (backend and page), never
+    // to the deep-link schemes above or to an auth session.
+    webBrowser: options.app?.webBrowser === true,
+    onWebUrl: (event: DesktopOpenUrlEvent) => openUrls.deliver(event),
     ...(options.pickedPaths ? { picked: options.pickedPaths } : {}),
     ...(auth ? { claimAuthCallback: auth.claim } : {}),
   });
@@ -2056,7 +2158,10 @@ export async function runDesktop(options: RunDesktopOptions = {}): Promise<Deskt
     target?: string,
     emitOptions?: DesktopEventAppendOptions,
   ) => bridgeRef.bridge?.emit(cap, event, data, target, emitOptions);
-  const appEvents = desktopAppEvents(options, emitToPage, preloadKey);
+  // A web browser's `http` / `https` links (`desktop.app.webBrowser`): the backend's hooks.
+  const openUrls = createOpenUrlHooks((m) => console.warn(`desktop: ${m}`));
+  if (options.onOpenUrl) openUrls.add(options.onOpenUrl);
+  const appEvents = desktopAppEvents(options, emitToPage, preloadKey, openUrls);
   // The sidecars (`desktop.sidecars` + `runDesktop({ sidecars })`): ports and secrets are settled
   // now, so `spa.proxy` can point at the proxied one; they start once the server is up.
   const sidecarHost = await createSidecars(options, emitToPage);
@@ -2101,6 +2206,10 @@ export async function runDesktop(options: RunDesktopOptions = {}): Promise<Deskt
     ...appEvents.capabilities,
     ...windows.capabilities,
     ...(appWindow !== undefined ? [createSpeechCapability(desktopAppApi)] : []),
+    // `desktop.app.webBrowser`: the page may ask whether the app is the default browser.
+    ...(appWindow !== undefined && options.app?.webBrowser === true
+      ? [createDefaultBrowserCapability()]
+      : []),
     ...(sidecarHost ? [sidecarHost.capability] : []),
   ];
   // The capabilities' static window-lifecycle hooks (`onWindowOpened` is replayed for the main
@@ -2111,6 +2220,7 @@ export async function runDesktop(options: RunDesktopOptions = {}): Promise<Deskt
     if (cap.onSecondInstance) windows.onSecondInstance(cap.onSecondInstance);
   }
   const navigation = desktopNavigationHooks(windows, appWindow, options.onWillNavigate);
+  const webAuthn = desktopWebAuthnProvider(windows, appWindow, options.webAuthnProvider);
   const notificationClicks = desktopNotificationClickHooks(options.onNotificationClick);
   const bridge = createDesktopBridge(
     capabilities,
@@ -2135,6 +2245,9 @@ export async function runDesktop(options: RunDesktopOptions = {}): Promise<Deskt
       appMenus: windows.appMenus,
       onSecondInstance: (fn) => windows.onSecondInstance(fn),
       onNotificationClick: (fn) => notificationClicks.add(fn),
+      setWebAuthnProvider: webAuthn.set,
+      authenticator,
+      onOpenUrl: (fn) => openUrls.add(fn),
       dev: devDecision.proxy,
       trust,
       ...(options.pickedPaths ? { pickedPaths: options.pickedPaths } : {}),
@@ -2202,6 +2315,8 @@ export async function runDesktop(options: RunDesktopOptions = {}): Promise<Deskt
     onDockReopen: (fn) => windows.onDockReopen(fn),
     onSecondInstance: (fn) => windows.onSecondInstance(fn),
     onWillNavigate: (fn) => navigation.add(fn),
+    setWebAuthnProvider: webAuthn.set,
+    onOpenUrl: (fn) => openUrls.add(fn),
     onNotificationClick: (fn) => notificationClicks.add(fn),
     notify: bridge.notify,
     trust,
@@ -2239,6 +2354,54 @@ function desktopNavigationHooks(
   });
   if (first) navigation.add(first);
   return navigation;
+}
+
+/** The runtime's id of a window (`BrowserWindow.windowId`), or `undefined`. */
+function runtimeWindowIdOf(window: unknown): number | undefined {
+  try {
+    const id = (window as { windowId?: unknown } | null | undefined)?.windowId;
+    return typeof id === "number" ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The app's WebAuthn provider slot over its windows (the registry's, else the adopted one), with
+ * `runDesktop({ webAuthnProvider })` installed when given; it also binds the window lookup of the
+ * `authenticator` `denext/desktop` exports, so its `window` options name denext's window ids.
+ */
+function desktopWebAuthnProvider(
+  windows: DesktopWindowsSetup,
+  appWindow: unknown,
+  config: DesktopWebAuthnProviderConfig | undefined,
+): WebAuthnProviderHost {
+  const registry = windows.registry;
+  const windowFor = (id: string): unknown =>
+    registry?.get(id)?.window ?? (id === "main" ? appWindow : undefined);
+  // The runtime runDesktop started on: Deno.desktop doesn't change while the app runs.
+  let desktop: unknown;
+  try {
+    desktop = (Deno as unknown as { desktop?: unknown }).desktop;
+  } catch {
+    desktop = undefined;
+  }
+  bindAuthenticatorWindows((id) => runtimeWindowIdOf(windowFor(id)), desktop);
+  const provider = createWebAuthnProvider({
+    desktop: () => desktop,
+    windowOf: (windowId) => {
+      const found = registry?.list().find((w) => runtimeWindowIdOf(w.window) === windowId);
+      if (found) return found.id;
+      return runtimeWindowIdOf(appWindow) === windowId ? "main" : undefined;
+    },
+  });
+  if (config) {
+    provider.set(config.handler, {
+      ...(config.platform !== undefined ? { platform: config.platform } : {}),
+      ...(config.conditional !== undefined ? { conditional: config.conditional } : {}),
+    });
+  }
+  return provider;
 }
 
 /**
@@ -2282,6 +2445,13 @@ async function runAsSidecarChild(options: RunDesktopOptions): Promise<DesktopRun
   return {
     window: undefined,
     ...noDesktopWindows(),
+    setWebAuthnProvider: (handler) => {
+      if (handler !== null && typeof handler !== "function") {
+        throw new TypeError("desktop: the WebAuthn provider must be a function or null");
+      }
+      return false;
+    },
+    onOpenUrl: () => () => {},
     onNotificationClick: () => () => {},
     notify: () =>
       Promise.reject(

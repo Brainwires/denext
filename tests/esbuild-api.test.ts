@@ -112,6 +112,40 @@ Deno.test("esbuild API: a stop() made while another is stopping the child waits 
   await esbuild.stop();
 });
 
+Deno.test("esbuild API: a call still waiting for the child when stop() runs is rejected, never left pending", async () => {
+  // stop() destroys the child's stdout, so its "end" (which failed the pending calls) never
+  // came: a build in flight stayed pending forever, and a dev server's shutdown that awaited
+  // its background work (the unbundled loop's graph crawl) never finished.
+  const { promise: loading, resolve: loaded } = Promise.withResolvers<void>();
+  const { promise: release, resolve: releaseLoad } = Promise.withResolvers<void>();
+  const build = esbuild.build({
+    stdin: { contents: "import 'virtual:slow'" },
+    bundle: true,
+    write: false,
+    logLevel: "silent",
+    plugins: [{
+      name: "slow",
+      setup(b) {
+        b.onResolve({ filter: /^virtual:/ }, (a) => ({ path: a.path, namespace: "v" }));
+        b.onLoad({ filter: /.*/, namespace: "v" }, async () => {
+          loaded();
+          await release;
+          return { contents: "export {}" };
+        });
+      },
+    }],
+  });
+  const outcome = build.then(() => null, (err: Error) => err);
+  await loading; // the build is now waiting on the plugin, inside the child
+  await esbuild.stop();
+  // Rejected by the stop itself, before the plugin answers (whose write to the closed stdin
+  // would fail it too): nothing else is left to settle it.
+  const err = await outcome;
+  releaseLoad();
+  assert(err instanceof Error, "the build was rejected");
+  assertStringIncludes(err.message, "The service was stopped");
+});
+
 Deno.test("esbuild API: initialize once, browser-only options refused, sync APIs absent", async () => {
   try {
     await assertRejects(

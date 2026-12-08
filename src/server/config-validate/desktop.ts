@@ -204,10 +204,16 @@ function validateDesktopApp(app: unknown, fail: Fail): void {
   validateDeepLinks(a.deepLinks, fail);
   validateBridgeOrigins(a.bridgeOrigins, fail);
   validateNavigationOrigins(a.allowedNavigationOrigins, fail);
-  for (const key of ["singleInstance", "keepAlive", "restoreWindows"]) {
+  for (const key of ["singleInstance", "keepAlive", "restoreWindows", "webBrowser"]) {
     if (a[key] !== undefined && typeof a[key] !== "boolean") {
       fail(`desktop.app.${key}`, "must be a boolean");
     }
+  }
+  if (a.webBrowser === true && (typeof a.identifier !== "string" || a.identifier.trim() === "")) {
+    fail(
+      "desktop.app.webBrowser",
+      "is true, which needs desktop.app.identifier (it names the app's browser registration)",
+    );
   }
   validateDock(a, fail);
   if (a.maxWindows !== undefined) {

@@ -4,4 +4,4 @@
 // checks that the two agree.
 
 /** The denext framework version (the same value as `VERSION` from `denext`). */
-export const VERSION = "4.25.3";
+export const VERSION = "4.26.0";

@@ -225,6 +225,26 @@ Deno.test("setup: the host's onSecondInstance is desktop.ts's subscription, a no
   bare!.onSecondInstance(() => {})();
 });
 
+Deno.test("setup: the host's onOpenUrl is desktop.ts's subscription, a no-op without it", () => {
+  const subscribed: unknown[] = [];
+  let unsubscribed = 0;
+  let host: DesktopExtensionHost | undefined;
+  createDesktopBridge([{ name: "web", methods: {}, setup: (h) => void (host = h) }], {
+    onOpenUrl: (fn) => {
+      subscribed.push(fn);
+      return () => void unsubscribed++;
+    },
+  });
+  const fn = () => {};
+  const off = host!.onOpenUrl(fn);
+  assertEquals(subscribed, [fn]);
+  off();
+  assertEquals(unsubscribed, 1);
+  let bare: DesktopExtensionHost | undefined;
+  createDesktopBridge([{ name: "x", methods: {}, setup: (h) => void (bare = h) }]);
+  bare!.onOpenUrl(() => {})();
+});
+
 Deno.test("setup: the host's onNotificationClick is desktop.ts's subscription, a no-op without it", () => {
   const subscribed: unknown[] = [];
   let unsubscribed = 0;

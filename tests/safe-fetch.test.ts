@@ -771,3 +771,263 @@ Deno.test("safeFetch userAgent: false omits it, a string replaces it, a header s
   );
   assertEquals(sent.length, 5, "a refused userAgent sends nothing");
 });
+
+// --- the injected-path edges -----------------------------------------------------------------
+
+const publicResolver: Resolver = () => Promise.resolve(["93.184.216.34"]);
+
+Deno.test("parser: a header line without a colon is skipped", () => {
+  const r = parseHttpResponse(enc.encode("HTTP/1.1 200 OK\r\nnot-a-header\r\nx-a: 1\r\n\r\nok"));
+  assertEquals(r.headers.get("x-a"), "1");
+  assertEquals([...r.headers.keys()], ["x-a"]);
+});
+
+Deno.test("pinnedFetch keeps a caller's Accept header and adds no default one", async () => {
+  let sent = "";
+  const transport: Transport = (opts) => {
+    sent = dec.decode(opts.request);
+    return Promise.resolve(rawResponse(200, {}, ""));
+  };
+  await makePinnedFetch({ resolver: publicResolver, transport })(
+    new URL("https://example.com/"),
+    { headers: { Accept: "image/png" } },
+  );
+  assertStringIncludes(sent.toLowerCase(), "accept: image/png\r\n");
+  assert(!sent.includes("*/*"), sent);
+});
+
+Deno.test("pinnedFetch connects to an IPv6 address when no IPv4 resolves", async () => {
+  const { transport, calls } = recordingTransport(rawResponse(200, {}, ""));
+  const resolver: Resolver = () => Promise.resolve(["2606:2800:220:1::1", "2606:2800:220:1::2"]);
+  await makePinnedFetch({ resolver, transport })(new URL("https://example.com/"), {});
+  assertEquals(calls[0].ip, "2606:2800:220:1::1");
+});
+
+Deno.test("pinnedFetch passes a transport's SafeFetchError through and maps resolver failures", async () => {
+  const own = new SafeFetchError("too-many-redirects", "from the transport");
+  const failing: Transport = () => Promise.reject(own);
+  const err = await assertRejects(
+    () =>
+      makePinnedFetch({ resolver: publicResolver, transport: failing })(
+        new URL("https://example.com/"),
+        {},
+      ),
+    SafeFetchError,
+  );
+  assertEquals(err, own);
+
+  const { transport } = recordingTransport(rawResponse(200, {}, ""));
+  const broken: Resolver = () => Promise.reject(new Error("SERVFAIL"));
+  const dns = await assertRejects(
+    () => makePinnedFetch({ resolver: broken, transport })(new URL("https://example.com/"), {}),
+    SafeFetchError,
+    "SERVFAIL",
+  );
+  assertEquals(dns.code, "dns");
+});
+
+Deno.test("pinnedFetch turns an unparseable response into bad-response", async () => {
+  const { transport } = recordingTransport(enc.encode("garbage without a terminator"));
+  const err = await assertRejects(
+    () =>
+      makePinnedFetch({ resolver: publicResolver, transport })(new URL("https://example.com/"), {}),
+    SafeFetchError,
+    "malformed response from example.com",
+  );
+  assertEquals(err.code, "bad-response");
+});
+
+Deno.test("safeFetch takes a URL object, keeps a cookie session and refuses a bad Location", async () => {
+  const seen: string[] = [];
+  let hop = 0;
+  const transport: Transport = (opts) => {
+    seen.push(dec.decode(opts.request));
+    hop++;
+    if (hop === 1) {
+      return Promise.resolve(
+        rawResponse(302, { location: "/next", "set-cookie": "sid=abc; Path=/" }, ""),
+      );
+    }
+    if (hop === 2) return Promise.resolve(rawResponse(200, {}, "done"));
+    return Promise.resolve(rawResponse(302, { location: "http://[::1" }, ""));
+  };
+  const cookies = new Map<string, string>();
+  const jar = {
+    getCookieString: () =>
+      cookies.size === 0 ? null : [...cookies].map(([k, v]) => `${k}=${v}`).join("; "),
+    setCookie: (setCookie: string) => {
+      const [pair] = setCookie.split(";");
+      const [k, v] = pair.split("=");
+      cookies.set(k.trim(), v.trim());
+    },
+  };
+  const sf = makeSafeFetch({ resolver: publicResolver, transport });
+  const res = await sf(new URL("https://example.com/start"), { cookieJar: jar });
+  assertEquals(await res.text(), "done");
+  assert(!seen[0].toLowerCase().includes("cookie:"), "no cookie before the first response");
+  assertStringIncludes(seen[1].toLowerCase(), "cookie: sid=abc\r\n");
+
+  const err = await assertRejects(
+    () => sf(new URL("https://example.com/again")),
+    SafeFetchError,
+    "invalid redirect location",
+  );
+  assertEquals(err.code, "bad-response");
+});
+
+// --- the default resolver and socket transport (loopback only) ---------------------------------
+
+/** A loopback HTTP server for the default transport; `handler` answers each request. */
+async function withLoopback(
+  handler: (req: Request) => Response | Promise<Response>,
+  fn: (port: number) => Promise<void>,
+): Promise<void> {
+  const server = Deno.serve({ hostname: "127.0.0.1", port: 0, onListen: () => {} }, handler);
+  try {
+    await fn(server.addr.port);
+  } finally {
+    await server.shutdown();
+  }
+}
+
+Deno.test("the default transport fetches over a real socket (allowLocalIP, loopback)", async () => {
+  await withLoopback((req) => new Response(`got ${new URL(req.url).pathname}`), async (port) => {
+    const pinned = makePinnedFetch({ allowLocalIP: true });
+    const res = await pinned(new URL(`http://127.0.0.1:${port}/hello?x=1`), {});
+    assertEquals(res.status, 200);
+    assertEquals(await res.text(), "got /hello");
+    const ac = new AbortController();
+    const res2 = await pinned(new URL(`http://127.0.0.1:${port}/again`), { signal: ac.signal });
+    assertEquals(await res2.text(), "got /again");
+  });
+});
+
+Deno.test("the default transport refuses a response over the byte cap", async () => {
+  await withLoopback(() => new Response("x".repeat(200 * 1024)), async (port) => {
+    const err = await assertRejects(
+      () =>
+        makePinnedFetch({ allowLocalIP: true, maxBytes: 16 })(
+          new URL(`http://127.0.0.1:${port}/big`),
+          {},
+        ),
+      SafeFetchError,
+      "response too large",
+    );
+    assertEquals(err.code, "network");
+  });
+});
+
+Deno.test("the default transport closes the socket when TLS fails against a plain server", async () => {
+  await withLoopback(() => new Response("plain"), async (port) => {
+    const err = await assertRejects(
+      () => makePinnedFetch({ allowLocalIP: true })(new URL(`https://127.0.0.1:${port}/`), {}),
+      SafeFetchError,
+    );
+    assertEquals(err.code, "network");
+  });
+});
+
+Deno.test("the default transport closes the socket when the signal aborts mid-response", async () => {
+  let release = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  await withLoopback(async () => {
+    await gate;
+    return new Response("late");
+  }, async (port) => {
+    const ac = new AbortController();
+    const pending = makePinnedFetch({ allowLocalIP: true })(
+      new URL(`http://127.0.0.1:${port}/slow`),
+      { signal: ac.signal },
+    );
+    setTimeout(() => ac.abort(), 50);
+    const err = await assertRejects(() => pending, SafeFetchError);
+    assertEquals(err.code, "network");
+    release();
+  });
+});
+
+Deno.test("the default resolver: a name with no records is refused before any connect", async () => {
+  const { transport, calls } = recordingTransport(rawResponse(200, {}, ""));
+  // `.invalid` never resolves (RFC 6761): both lookups fail and nothing is connected. A filtering
+  // resolver may answer it with a sinkhole address instead (0.0.0.0), which is refused.
+  const err = await assertRejects(
+    () => makePinnedFetch({ transport })(new URL("http://no-such-host.invalid/"), {}),
+    SafeFetchError,
+  );
+  assert(["dns", "blocked-address"].includes(err.code), err.code);
+  assertEquals(calls.length, 0);
+});
+
+Deno.test("M1: connectWithAbort passes a failed connect through and tolerates a throwing close", async () => {
+  // No abort: the connect's own failure is the result.
+  const ac = new AbortController();
+  await assertRejects(
+    () => connectWithAbort(Promise.reject(new Error("refused")), ac.signal),
+    Error,
+    "refused",
+  );
+
+  // Aborted, then the connect fails: still just "aborted", the late failure is swallowed.
+  let failConnect: (e: Error) => void = () => {};
+  const failing = new Promise<{ close(): void }>((_, rej) => (failConnect = rej));
+  const ac2 = new AbortController();
+  const raced = connectWithAbort(failing, ac2.signal);
+  ac2.abort();
+  await assertRejects(() => raced, Error, "aborted");
+  failConnect(new Error("late refusal"));
+  await Promise.resolve();
+
+  // Aborted, then a socket lands whose close throws: the throw is contained.
+  let land: (c: { close(): void }) => void = () => {};
+  const landing = new Promise<{ close(): void }>((r) => (land = r));
+  const ac3 = new AbortController();
+  const raced3 = connectWithAbort(landing, ac3.signal);
+  ac3.abort();
+  await assertRejects(() => raced3, Error, "aborted");
+  let tried = false;
+  land({
+    close: () => {
+      tried = true;
+      throw new Error("already closed");
+    },
+  });
+  await new Promise((r) => setTimeout(r, 0));
+  assert(tried, "the late socket's close was attempted");
+
+  // Pre-aborted with a socket whose close throws.
+  const ac4 = new AbortController();
+  ac4.abort();
+  await assertRejects(
+    () =>
+      connectWithAbort(
+        Promise.resolve({
+          close: () => {
+            throw new Error("already closed");
+          },
+        }),
+        ac4.signal,
+      ),
+    Error,
+    "aborted",
+  );
+  await new Promise((r) => setTimeout(r, 0));
+});
+
+Deno.test("isForbiddenAddress refuses every malformed IPv6 literal (fail closed)", () => {
+  for (
+    const ip of [
+      "[1::2::3]", // two "::"
+      "[::1.2.3.4:5]", // embedded IPv4 not trailing
+      "[::1.2.3]", // short embedded IPv4
+      "[::1.2.3.256]", // embedded octet out of range
+      "[::zzzz]", // bad hextet in the tail
+      "[zzzz::1]", // bad hextet in the head
+      "[1:2:3:4:5:6:7]", // seven groups, no "::"
+      "[1:2:3:4:5:6:7:8:9::]", // too many groups around "::"
+      "[1:2:3:4:5:6:7:8::9]",
+    ]
+  ) assert(isForbiddenAddress(ip), ip);
+  // A zone id is dropped; a full public address passes.
+  assert(isForbiddenAddress("[fe80::1%en0]"));
+  assert(!isForbiddenAddress("[2606:2800:220:1:248:1893:25c8:1946]"));
+});

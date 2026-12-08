@@ -28,10 +28,9 @@
 // @module
 
 import { devPlatformOf, type Platform } from "./platform-extensions.ts";
-import * as esbuild from "./esbuild/mod.ts";
 import type { RouteManifest } from "../router/manifest.ts";
 import type { BoundaryManifest } from "./module-graph.ts";
-import { ensureDeps, refreshReactNativeDeps } from "./dev-unbundled/deps.ts";
+import { ensureDeps, refreshReactNativeDeps, stopUnbundledWork } from "./dev-unbundled/deps.ts";
 import {
   entryUrlFor,
   serveFlightEntry,
@@ -101,9 +100,8 @@ export function createUnbundledDev(opts: UnbundledDevOptions) {
       st.cache.clear();
       st.graphEpoch++;
     },
-    stop: async (): Promise<void> => {
-      await esbuild.stop().catch(() => {});
-    },
+    /** Shutdown: the background work in flight settles, then the esbuild service exits. */
+    stop: (): Promise<void> => stopUnbundledWork(st),
     // exposed for tests
     _internal: {
       transform: (abs: string, platform: Platform = "web") => transform(st, abs, platform),

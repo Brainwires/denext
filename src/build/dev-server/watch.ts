@@ -15,7 +15,7 @@ import { withBuildDirLock } from "../project-locks.ts";
 import { outsideLockTasks } from "../file-lock.ts";
 import type { PluginPrepareContext } from "../../plugin/mod.ts";
 import { basename, extname, join, SEPARATOR } from "@std/path";
-import { typeCheck } from "./dev-endpoints.ts";
+import { trackBackground, typeCheck } from "./dev-endpoints.ts";
 import { getUnbundled } from "./manifest.ts";
 import { reactNativeOptions } from "../../server/config.ts";
 import { broadcast, broadcastUpdate, closeReloadClients } from "./reload.ts";
@@ -302,8 +302,9 @@ export async function watch(st: DevState): Promise<void> {
       watcher.close();
     } catch { /* already closed */ }
     closeReloadClients(st);
-    // Release the unbundled dev loop's esbuild service (no-op if it never started).
-    void st.unbundled?.stop();
+    // Release the unbundled dev loop's esbuild service (no-op if it never started), once its
+    // background graph crawl has settled; the server's `finished` waits for it.
+    if (st.unbundled) trackBackground(st, st.unbundled.stop());
   });
   try {
     for await (const event of watcher) queue(event.paths);

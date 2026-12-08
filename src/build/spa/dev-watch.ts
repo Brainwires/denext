@@ -61,9 +61,14 @@ function installShutdown(st: SpaDevState, watcher: Deno.FsWatcher): void {
     }
     st.reloadClients.clear();
     // Dev rebuilds keep the esbuild service warm (see bundleSpaInto); stop it once here
-    // on shutdown. A no-op if the plain `deno bundle` path was used.
-    void stopNextCompat();
-    void st.unbundled?.stop();
+    // on shutdown. A no-op if the plain `deno bundle` path was used. The unbundled loop's
+    // stop goes first: it waits for its background graph crawl, which would otherwise start a
+    // new esbuild child after this one exited. The server's `finished` waits for both.
+    const unbundled = st.unbundled;
+    st.shutdown = (async () => {
+      await unbundled?.stop();
+      await stopNextCompat().catch(() => {});
+    })();
   });
 }
 

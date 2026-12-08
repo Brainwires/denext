@@ -11,6 +11,11 @@
  * - {@linkcode setUserActivity} / {@linkcode onUserActivityContinued} (Handoff and Spotlight) go to
  *   the same capability and need a denext Deno Desktop runtime with user activities on macOS;
  *   elsewhere (and on an older runtime) `setUserActivity` resolves `false`.
+ * - {@linkcode isDefaultBrowser} / {@linkcode setAsDefaultBrowser} (the default web browser) go
+ *   to the `defaultBrowser` capability, which `runDesktop` registers when `desktop.app.webBrowser`
+ *   is on; they need denext's pinned runtime (elsewhere they reject `unsupported`).
+ *   {@linkcode onOpenUrl} hears the `http` / `https` links the OS hands such an app (the
+ *   `openUrls` queue); an HTML file opened with it reaches `onOpenFile` (`denext/mobile`).
  * - {@linkcode registerShortcut} needs `denext desktop add global-shortcuts`, and
  *   {@linkcode setLaunchAtLogin} `denext desktop add launch-at-login`; both need denext's pinned
  *   runtime (elsewhere they reject `unavailable`).
@@ -46,7 +51,13 @@
  */
 
 import { bytesToBase64 } from "../mobile/base64.ts";
-import { desktopRpc, subscribeDesktopEvent } from "./bridge-client.ts";
+import { desktopError, desktopRpc, subscribeDesktopEvent } from "./bridge-client.ts";
+import {
+  type DefaultBrowserStatus,
+  defaultBrowserStatusFrom,
+  type SetDefaultBrowserOutcome,
+  setDefaultBrowserOutcomeFrom,
+} from "./default-browser-shape.ts";
 import { type AppMenuClickInfo, onAppAction } from "./app-actions.ts";
 import type {
   DesktopMenuAnchor,
@@ -70,6 +81,11 @@ export {
 export type { TrayEventType, TrayModifiers, TrayMouseDetail } from "./tray-events.ts";
 export type { TrayIconSet, TrayIconVariant } from "./tray-icons.ts";
 export type { AppMenuClickInfo, AppMenuKeyWindow } from "./app-actions.ts";
+export type {
+  DefaultBrowserResult,
+  DefaultBrowserStatus,
+  SetDefaultBrowserOutcome,
+} from "./default-browser-shape.ts";
 export type {
   DesktopMenuAnchor,
   DesktopMenuItemSpec,
@@ -1045,6 +1061,104 @@ export async function getLaunchAtLogin(): Promise<LaunchAtLoginState> {
  */
 export async function setLaunchAtLogin(enabled: boolean): Promise<LaunchAtLoginState> {
   return loginState(await desktopRpc<{ state?: unknown }>("launchAtLogin", "set", { enabled }));
+}
+
+// --- default browser (cap "defaultBrowser", desktop.app.webBrowser) ----------------------------
+
+/**
+ * Whether the app is the OS's default web browser, and whether {@linkcode setAsDefaultBrowser} can
+ * make it so (`reason` says why not). Needs `desktop.app.webBrowser` and denext's pinned runtime.
+ *
+ * @returns The status. Rejects `unavailable` without `desktop.app.webBrowser` (or off desktop),
+ * `unsupported` on a runtime without the call.
+ */
+export async function defaultBrowserStatus(): Promise<DefaultBrowserStatus> {
+  return defaultBrowserStatusFrom(await desktopRpc<unknown>("defaultBrowser", "status", {}));
+}
+
+/**
+ * Whether the app is the OS's default web browser (it handles both `http` and `https`).
+ *
+ * @returns `true` when it is. Rejects as {@linkcode defaultBrowserStatus} does.
+ */
+export async function isDefaultBrowser(): Promise<boolean> {
+  return (await defaultBrowserStatus()).isDefault;
+}
+
+/**
+ * Ask to make the app the default web browser — from the user's click on a "Make default" button
+ * (where the webview reports user activation and there is none, it rejects
+ * `user_activation_required` without calling the runtime). macOS shows its own confirmation
+ * (`declined` when the user keeps the other browser); Windows lets only the user choose and opens
+ * Settings > Default apps at the app (`settings-opened`: read the status again once the app is
+ * focused); Linux sets it with `xdg-settings`.
+ *
+ * @returns The result and the status afterwards.
+ * @example
+ * ```ts
+ * import { setAsDefaultBrowser } from "denext/desktop/app";
+ *
+ * button.onclick = async () => {
+ *   const { result, status } = await setAsDefaultBrowser();
+ *   if (result === "not-supported") showHint(status.reason);
+ * };
+ * ```
+ */
+export async function setAsDefaultBrowser(): Promise<SetDefaultBrowserOutcome> {
+  const activation = (globalThis as { navigator?: { userActivation?: { isActive?: unknown } } })
+    .navigator?.userActivation;
+  if (activation !== undefined && activation.isActive !== true) {
+    throw desktopError(
+      "defaultBrowser",
+      "set",
+      "user_activation_required",
+      "call setAsDefaultBrowser from the user's click",
+    );
+  }
+  return setDefaultBrowserOutcomeFrom(
+    await desktopRpc<unknown>("defaultBrowser", "set", {}, { timeoutMs: false }),
+  );
+}
+
+/** An `http` / `https` link the OS handed the app ({@linkcode onOpenUrl}). */
+export interface OpenedWebUrl {
+  /** The URL as the OS delivered it (`http:` or `https:`). Untrusted input. */
+  readonly url: string;
+  /** `true` for the link that started the app. */
+  readonly launch: boolean;
+}
+
+/** One taken web link, or `undefined` for anything but an `http(s):` URL string. */
+function parseOpenedWebUrl(raw: unknown): OpenedWebUrl | undefined {
+  const r = (raw ?? {}) as { url?: unknown; launch?: unknown };
+  if (typeof r.url !== "string" || !/^https?:/i.test(r.url)) return undefined;
+  return { url: r.url, launch: r.launch === true };
+}
+
+const openedWebUrls = pullQueue("openUrls", "available", parseOpenedWebUrl);
+
+/**
+ * Call `handler` with each `http` / `https` link the OS hands the app — it is the default web
+ * browser, or a link was opened with it — when `desktop.app.webBrowser` is on: the link that
+ * started the app (`launch: true`, waiting for the first handler), one opened while it runs
+ * (macOS) and one a later launch forwards (`desktop.app.singleInstance`, Windows and Linux). Each
+ * link is delivered once, to the handlers present when it is taken (never replayed after a
+ * reload). Web links never reach `onDeepLink` or an `openAuthSession` callback, and an HTML file
+ * opened with the app arrives at `onOpenFile` (`denext/mobile`) as a read-only handle. The backend
+ * gets the same links (`runDesktop({ onOpenUrl })`): handle each in one place. Treat the URL as
+ * untrusted input. Needs denext's pinned runtime; never called elsewhere.
+ *
+ * @param handler Called with each link.
+ * @returns A function that unsubscribes.
+ * @example
+ * ```ts
+ * import { onOpenUrl } from "denext/desktop/app";
+ *
+ * onOpenUrl(({ url }) => openTab(url));
+ * ```
+ */
+export function onOpenUrl(handler: (event: OpenedWebUrl) => void): () => void {
+  return openedWebUrls(handler);
 }
 
 /**

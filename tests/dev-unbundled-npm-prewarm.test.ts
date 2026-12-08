@@ -7,7 +7,11 @@ import { assert, assertEquals } from "@std/assert";
 import { dirname, join } from "@std/path";
 import * as esbuild from "../src/build/esbuild/mod.ts";
 import { createUnbundledState, depSlug } from "../src/build/dev-unbundled/state.ts";
-import { ensureNpmBundle, prewarmNpmBundle } from "../src/build/dev-unbundled/deps.ts";
+import {
+  ensureNpmBundle,
+  prewarmNpmBundle,
+  stopUnbundledWork,
+} from "../src/build/dev-unbundled/deps.ts";
 
 const pkg = (name: string) => ({
   [`node_modules/${name}/package.json`]: JSON.stringify({ name, main: "index.js" }),
@@ -90,6 +94,30 @@ Deno.test("compat dev: packages found after the page loaded rebuild once and rel
     assertEquals(reloads(), 1, "one reload");
   } finally {
     await esbuild.stop();
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+// The dev server's shutdown stopped esbuild while the background crawl was still transforming:
+// its next transform started a new esbuild child after the server had finished, and Deno's
+// sanitizers reported the child (CI: tests/spa-base-path.test.ts, unbundled loop). No
+// `esbuild.stop()` in this test's `finally`: the shutdown alone must leave no child running.
+Deno.test("compat dev: the shutdown waits for the graph crawl, so no esbuild child outlives it", async () => {
+  const { dir, st } = await project();
+  const main = join(dir, "src/main.ts");
+  try {
+    prewarmNpmBundle(st, [main]);
+    // Stop while the crawl's first transform is in flight (its children not yet reached).
+    while (!st.known.has(main)) await new Promise((r) => setTimeout(r, 1));
+    await stopUnbundledWork(st);
+    assertEquals(st.npmCrawl, null, "the crawl settled before the shutdown returned");
+    // Nothing starts esbuild again after the shutdown.
+    prewarmNpmBundle(st, [join(dir, "src/two/lazy.ts")]);
+    assertEquals(st.npmCrawl, null, "no crawl after the shutdown");
+    st.npmSpecs.add("pkg-late");
+    await ensureNpmBundle(st);
+    assertEquals(st.npmBuilds, 0, "no dependency bundle after the shutdown");
+  } finally {
     await Deno.remove(dir, { recursive: true });
   }
 });

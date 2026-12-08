@@ -8,6 +8,7 @@ import {
   assert,
   assertEquals,
   assertRejects,
+  assertStrictEquals,
   assertStringIncludes,
   assertThrows,
 } from "@std/assert";
@@ -18,6 +19,7 @@ import {
   type DesktopExtensionHost,
 } from "../src/desktop/extension.ts";
 import { injectedGlobal } from "./helpers/desktop-bridge-server.ts";
+import { authenticator, bindAuthenticatorWindows } from "../src/desktop/authenticator.ts";
 import { notificationsCapability } from "../src/desktop/caps/notifications.ts";
 import {
   boot,
@@ -698,6 +700,97 @@ Deno.test("runDesktop (pinned runtime): onWillNavigate, the extensions' and the 
   }
 });
 
+/** A pinned-runtime window with the runtime's numeric id (`BrowserWindow.windowId`). */
+class NumberedWindow extends FakeMenuWindow {
+  static next = 1;
+  readonly windowId = NumberedWindow.next++;
+}
+
+Deno.test("runDesktop (pinned runtime): webAuthnProvider, setWebAuthnProvider and the extensions' share one provider with denext window ids", async () => {
+  const outDir = await exportDir();
+  FakeMenuWindow.all = [];
+  NumberedWindow.next = 11;
+  try {
+    const { desktop } = quittingDesktop(() => FakeMenuWindow.all);
+    const installs: { handler: unknown; options: unknown }[] = [];
+    const verifies: unknown[] = [];
+    Object.assign(desktop, {
+      setWebAuthnProvider: (handler: unknown, options?: unknown) => {
+        installs.push({ handler, options });
+        return true;
+      },
+      authenticator: {
+        capabilities: () => Promise.resolve({}),
+        verifyUser: (o: unknown) => (verifies.push(o), Promise.resolve({ result: "verified" })),
+        keys: { sign: () => Promise.resolve(new Uint8Array()) },
+      },
+    });
+    const seen: string[] = [];
+    let host: DesktopExtensionHost | undefined;
+    const ext: DesktopCapability = { name: "ext", methods: {}, setup: (h) => void (host = h) };
+    const { runtime } = await boot({
+      outDir,
+      port: 1,
+      capabilities: [ext],
+      webAuthnProvider: {
+        handler: (
+          r,
+        ) => (seen.push(`desktop.ts ${r.window} ${r.webView ?? "-"}`), { type: "fallthrough" }),
+        platform: true,
+      },
+    }, { deno: { BrowserWindow: NumberedWindow, desktop, exit: () => {} } });
+    assertEquals(installs.length, 1);
+    assertEquals(installs[0].options, { platform: true });
+    const call = (windowId: number, webviewId = 0) =>
+      (installs.at(-1)!.handler as (r: Record<string, unknown>) => unknown)({
+        id: 1,
+        kind: "get",
+        windowId,
+        webviewId,
+        signal: new AbortController().signal,
+      });
+    const main = FakeMenuWindow.all[0] as NumberedWindow;
+    await call(main.windowId);
+    const opened = runtime.windows.open({ url: "/" });
+    const second = FakeMenuWindow.all.at(-1) as NumberedWindow;
+    await call(second.windowId, 4);
+    // The extension's call replaces desktop.ts's provider; then runtime's replaces the extension's.
+    assertEquals(
+      host!.setWebAuthnProvider((r) => (seen.push(`host ${r.window}`), { type: "fallthrough" })),
+      true,
+    );
+    await call(main.windowId);
+    assertEquals(
+      runtime.setWebAuthnProvider((r) => (seen.push(`runtime ${r.window}`), {
+        type: "fallthrough",
+      })),
+      true,
+    );
+    await call(second.windowId);
+    assertEquals(runtime.setWebAuthnProvider(null), true);
+    assertEquals(installs.at(-1)!.handler, null);
+    assertEquals(seen, [
+      "desktop.ts main -",
+      `desktop.ts ${opened.id} 4`,
+      "host main",
+      `runtime ${opened.id}`,
+    ]);
+    // The authenticator (the module's and the extension's) names windows by denext's id.
+    assertStrictEquals(host!.authenticator, authenticator);
+    await authenticator.verifyUser({ prompt: "Unlock", window: opened.id });
+    await host!.authenticator.verifyUser({ prompt: "Unlock", window: "main" });
+    assertEquals(verifies, [
+      { prompt: "Unlock", windowId: second.windowId },
+      { prompt: "Unlock", windowId: main.windowId },
+    ]);
+  } finally {
+    bindAuthenticatorWindows(undefined);
+    FakeBrowserWindow.last = undefined;
+    FakeMenuWindow.all = [];
+    await Deno.remove(outDir, { recursive: true });
+  }
+});
+
 Deno.test("runDesktop (pinned runtime): a second launch reaches onSecondInstance, the extensions and still the deep links", async () => {
   const outDir = await exportDir();
   FakeMenuWindow.all = [];
@@ -795,6 +888,68 @@ Deno.test("runDesktop (pinned runtime): runtime.notify posts through the notific
     );
     await until(() => clicks.length === 1);
     assertEquals(clicks, [{ tag: "sync-1", action: null, data: { n: 1 }, launch: false }]);
+  } finally {
+    FakeBrowserWindow.last = undefined;
+    FakeMenuWindow.all = [];
+    await Deno.remove(outDir, { recursive: true });
+  }
+});
+
+Deno.test("runDesktop (pinned runtime): a web browser's http(s) links reach onOpenUrl, the extensions and the runtime, never the deep links", async () => {
+  const outDir = await exportDir();
+  FakeMenuWindow.all = [];
+  try {
+    const { desktop } = quittingDesktop(() => FakeMenuWindow.all);
+    Object.assign(desktop, { launchUrls: ["https://example.com/cold", "myapp://x"] });
+    const fromRunDesktop: unknown[] = [];
+    const fromHost: unknown[] = [];
+    const fromRuntime: unknown[] = [];
+    let host: DesktopExtensionHost | undefined;
+    const ext: DesktopCapability = { name: "ext", methods: {}, setup: (h) => void (host = h) };
+    const { runtime } = await boot({
+      outDir,
+      port: 1,
+      app: { webBrowser: true },
+      deepLinks: ["myapp"],
+      capabilities: [ext],
+      onOpenUrl: (event) => void fromRunDesktop.push(event),
+    }, { deno: { BrowserWindow: FakeMenuWindow, desktop, exit: () => {} } });
+    // Subscribed after runDesktop resolved: the cold-start link still arrives.
+    const offHost = host!.onOpenUrl((event) => void fromHost.push(event));
+    const offRuntime = runtime.onOpenUrl((event) => void fromRuntime.push(event));
+    await until(() => fromRuntime.length === 1 && fromHost.length === 1);
+    const cold = { url: "https://example.com/cold", launch: true };
+    assertEquals([fromRunDesktop, fromHost, fromRuntime], [[cold], [cold], [cold]]);
+    desktop.dispatchEvent(new CustomEvent("openurl", { detail: { url: "http://example.com/2" } }));
+    const warm = { url: "http://example.com/2", launch: false };
+    assertEquals([fromRunDesktop[1], fromHost[1], fromRuntime[1]], [warm, warm, warm]);
+    // A deep link is not a web link.
+    desktop.dispatchEvent(new CustomEvent("openurl", { detail: { url: "myapp://y" } }));
+    assertEquals([fromRunDesktop.length, fromHost.length, fromRuntime.length], [2, 2, 2]);
+    offHost();
+    offRuntime();
+  } finally {
+    FakeBrowserWindow.last = undefined;
+    FakeMenuWindow.all = [];
+    await Deno.remove(outDir, { recursive: true });
+  }
+});
+
+Deno.test("runDesktop (pinned runtime): without desktop.app.webBrowser no http(s) link reaches onOpenUrl", async () => {
+  const outDir = await exportDir();
+  FakeMenuWindow.all = [];
+  try {
+    const { desktop } = quittingDesktop(() => FakeMenuWindow.all);
+    Object.assign(desktop, { launchUrls: ["https://example.com/cold"] });
+    const got: unknown[] = [];
+    await boot({
+      outDir,
+      port: 1,
+      onOpenUrl: (event) => void got.push(event),
+    }, { deno: { BrowserWindow: FakeMenuWindow, desktop, exit: () => {} } });
+    desktop.dispatchEvent(new CustomEvent("openurl", { detail: { url: "https://example.com/" } }));
+    await new Promise((r) => setTimeout(r, 10));
+    assertEquals(got, []);
   } finally {
     FakeBrowserWindow.last = undefined;
     FakeMenuWindow.all = [];

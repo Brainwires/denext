@@ -50,5 +50,10 @@ export function startSpaDevServer(options: SpaDevServerOptions): Deno.HttpServer
   const cleanup = () => removeDevInfo(outDir);
   options.signal?.addEventListener("abort", cleanup, { once: true });
   server.finished.then(cleanup);
-  return server;
+  // A stopped server is finished once its shutdown has stopped the esbuild service and the
+  // unbundled loop's background work (a graph crawl still transforming) has settled: a caller
+  // (a test under Deno's sanitizers) must not see a child process still running after it.
+  return Object.assign(server, {
+    finished: server.finished.then(() => st.shutdown ?? undefined),
+  });
 }

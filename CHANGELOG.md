@@ -8,6 +8,75 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [4.26.0] - 2026-12-08
+
+### Added
+
+- **Desktop: the app as its pages' WebAuthn provider, and the platform authenticator.**
+  `runDesktop({ webAuthnProvider: { handler, platform?, conditional? } })`,
+  `setWebAuthnProvider(handler | null, options?)` on its result and an extension's
+  `host.setWebAuthnProvider(…)` install one provider per app (a later call replaces the earlier):
+  every `navigator.credentials.create()` / `.get()` a page starts in the app's windows and embedded
+  web views, for any relying party, reaches the handler after the window engine's own browser
+  checks, with the engine's request (`origin`, `rpId`, `clientDataJSON`, `clientDataHash`,
+  `options`, a `signal`), the window's denext id (`request.window`) and the web view's id
+  (`request.webView`), and it answers a credential, a WebAuthn error or `fallthrough` to the
+  engine's own authenticators. `authenticator` from `denext/desktop` (and `host.authenticator`)
+  reaches the OS behind it: `capabilities()`, `verifyUser({ prompt, polkitAction?, timeoutMs?,
+  window? })` and ECDSA P-256 `keys.create / sign / get / delete / list` in the Secure Enclave or
+  TPM where present, else software keys, with denext window ids. Both are feature-detected
+  (`runtimeHasWebAuthnProvider()`, `runtimeHasAuthenticator()`): on a runtime without them
+  `setWebAuthnProvider` returns `false` and the pages keep the engine's WebAuthn, `capabilities()`
+  reports everything `false` with a reason, `verifyUser()` resolves `unavailable` and the key calls
+  reject `unsupported`. No `desktop add` capability and no baked permission.
+- **Default browser registration.** `desktop.app.webBrowser: true` declares a Deno Desktop app a
+  web browser: packaging writes the macOS `Info.plist` `http` / `https` URL types and an HTML
+  document type, the Windows `.msi`'s Default Programs registration (`RegisteredApplications`, a
+  `StartMenuInternet` entry with `URLAssociations` and a ProgID) and the Linux `.desktop` entry's
+  `x-scheme-handler/http`, `x-scheme-handler/https` and `text/html` types with a `%u` `Exec`, and
+  bakes an unscoped `--allow-sys`. `isDefaultBrowser()`, `defaultBrowserStatus()` and
+  `setAsDefaultBrowser()` (from `denext/desktop/app` for the page, `denext/desktop` for
+  `desktop.ts`) read the default and ask to become it: macOS confirms with the user, Windows opens
+  Settings › Default apps at the app (only the user chooses there), Linux sets it with
+  `xdg-settings`. They need a runtime with `Deno.desktop.defaultBrowser` and answer `unsupported`
+  elsewhere.
+- **`onOpenUrl`: a web browser's links.** With `desktop.app.webBrowser` on, every `http` / `https`
+  link the OS hands the app (the one that started it, one opened while it runs on macOS, one a later
+  launch forwards under `desktop.app.singleInstance`) reaches `onOpenUrl` as `{ url, launch }`: in
+  the page from `denext/desktop/app` (each link delivered once, the cold-start one waiting for the
+  first handler), and in the backend as `runDesktop({ onOpenUrl })`, `onOpenUrl(fn)` on its result
+  and an extension's `host.onOpenUrl(fn)` (the cold-start link replayed to a late hook). Web links
+  never reach `onDeepLink` or an `openAuthSession` callback; an HTML file opened with the app
+  arrives at `onOpenFile` as a read-only handle, like any opened file. Needs a runtime that passes
+  `http` / `https` launch URLs through `Deno.desktop`.
+
+### Fixed
+
+- **A stopped dev server leaves no esbuild child behind.** The unbundled loop's shutdown stopped
+  esbuild while its background crawl of the app's import graph (compat mode, started with the
+  page's entry) was still transforming, and the crawl's next module started a new esbuild child
+  after the server had finished. The shutdown now stops the crawl, waits for it and for a
+  dependency bundle nothing awaits, then stops esbuild; the SPA and App Router dev servers'
+  `finished` settles only after that. A call still waiting on esbuild when its service is stopped
+  is now rejected ("The service was stopped") instead of staying pending.
+
+### Security
+
+- **Runtime 3.0.0-denext.42.** The bundled Deno toolchain and Desktop runtime move to
+  3.0.0-denext.42 (rollback 3.0.0-denext.41). Its serde_json is 1.0.157 (RUSTSEC-2026-0649: a
+  `RawValue` read from a map skipped JSON validation; RUSTSEC-2026-0650: parsing deeply nested JSON
+  could overflow the stack), and its desktop backend adds the WebAuthn provider hook and the
+  platform authenticator that `runDesktop({ webAuthnProvider })` and `authenticator` use. Installs
+  on an older runtime can also move with `denext runtime upgrade`.
+- **`safeFetch` checks addresses at connect time on denext's Deno.** Where
+  `Deno.createHttpClient` takes `denyAddresses`, `safeFetch` (and the image optimizer's and
+  the OAuth / OIDC / SAML metadata fetches built on it) sends each request through its own client that
+  denies its address policy: the runtime resolves the name, refuses any denied address, connects
+  only to the addresses it checked and checks the connected peer, on every redirect hop and for a
+  proxy's destination. The runtime's `metadata` preset also refuses cloud metadata endpoints
+  outside the private ranges. Its refusal is the same `SafeFetchError` (`blocked-address`), and
+  the options are unchanged; on stock Deno the userland resolve-check-pin path runs as before.
+
 ## [4.25.3] - 2026-12-07
 
 ### Added
@@ -23630,7 +23699,8 @@ reconciler, the router, the middleware runner, **and** the linter together.
   `notFound()`, middleware, client navigation, and the lint plugin — 75 passing.
   Ships a tiny in-memory DOM shim so reconciler tests need no third-party DOM.
 
-[Unreleased]: https://github.com/Brainwires/denext/compare/v4.25.3...development
+[Unreleased]: https://github.com/Brainwires/denext/compare/v4.26.0...development
+[4.26.0]: https://jsr.io/@denext/denext@4.26.0
 [4.25.3]: https://jsr.io/@denext/denext@4.25.3
 [4.25.2]: https://jsr.io/@denext/denext@4.25.2
 [4.25.1]: https://jsr.io/@denext/denext@4.25.1

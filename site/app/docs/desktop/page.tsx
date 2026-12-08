@@ -1654,6 +1654,178 @@ export default {
         </li>
       </ul>
 
+      <h3 id="desktop-webauthn-provider">The app as a WebAuthn provider</h3>
+      <p>
+        A desktop app can answer the WebAuthn ceremonies its own pages start, the way a browser
+        extension or a password manager does: every <code>navigator.credentials.create()</code> /
+        {" "}
+        <code>.get()</code> in the app&apos;s windows and in its{" "}
+        <a href="#desktop-web-views">embedded web views</a>, for any relying party, reaches a
+        handler in <code>desktop.ts</code>{" "}
+        after the window engine has made the browser&apos;s checks (a secure context, the document's
+        origin, the RP ID against it and the Public Suffix List, the timeout). Pass{" "}
+        <code>runDesktop({"{ webAuthnProvider: { handler, platform?, conditional? } }"})</code>, or
+        install one later with <code>setWebAuthnProvider(handler, options?)</code> on{" "}
+        <code>runDesktop</code>&apos;s result or <code>host.setWebAuthnProvider(…)</code>{" "}
+        in an extension. There is one provider per app: a later call, from anywhere, replaces the
+        earlier one (its pending ceremonies are refused <code>NotAllowedError</code> and their{" "}
+        <code>signal</code> aborts), and <code>null</code> removes it.
+      </p>
+      <Code lang="ts">
+        {`import { authenticator, runDesktop } from "denext/desktop";
+
+const caps = await authenticator.capabilities(); // asks the OS: once, at start-up
+await runDesktop({
+  importMetaUrl: import.meta.url,
+  webAuthnProvider: {
+    platform: caps.userVerification && caps.keys,
+    handler: async (request) => {
+      if (request.kind !== "get") return { type: "fallthrough" };
+      const credential = await myVault.assert(request, request.signal); // your own store
+      return credential
+        ? { type: "credential", credential }
+        : { type: "error", name: "NotAllowedError" };
+    },
+  },
+});`}
+      </Code>
+      <ul>
+        <li>
+          The request is the engine&apos;s: <code>kind</code> (<code>"create"</code> /{" "}
+          <code>"get"</code>), <code>origin</code>, <code>topOrigin</code>, <code>rpId</code>,{" "}
+          <code>clientDataJSON</code> and <code>clientDataHash</code> (unpadded base64url; sign over
+          {" "}
+          <code>authenticatorData || clientDataHash</code>), <code>mediation</code>,{" "}
+          <code>timeout</code>, the page&apos;s <code>options</code>{" "}
+          (<code>PublicKeyCredentialCreationOptionsJSON</code> /{" "}
+          <code>PublicKeyCredentialRequestOptionsJSON</code>), the runtime&apos;s numeric{" "}
+          <code>windowId</code> / <code>webviewId</code>, and a <code>signal</code>{" "}
+          that aborts when the ceremony ends unanswered (the page aborted or navigated, the view
+          closed, the timeout passed, the provider was replaced). denext adds{" "}
+          <code>request.window</code>, the window&apos;s own id (<code>"main"</code>,{" "}
+          <code>"panel"</code>, the id <code>windows.open</code> returned, as{" "}
+          <code>onWillNavigate</code>&apos;s{" "}
+          <code>event.window</code>), and for a web view&apos;s page{" "}
+          <code>request.webView</code>, the view&apos;s id as <code>createWebView</code> reports it.
+        </li>
+        <li>
+          The handler answers <code>{'{ type: "credential", credential }'}</code> (a{" "}
+          <code>RegistrationResponseJSON</code> /{" "}
+          <code>AuthenticationResponseJSON</code>, which the engine checks before the page sees it),
+          {" "}
+          <code>{'{ type: "error", name }'}</code> (<code>NotAllowedError</code>,{" "}
+          <code>InvalidStateError</code>, <code>NotSupportedError</code>,{" "}
+          <code>SecurityError</code>, <code>AbortError</code>, <code>ConstraintError</code>) or{" "}
+          <code>{'{ type: "fallthrough" }'}</code>, which hands the ceremony to the engine&apos;s
+          own authenticators as if no provider were installed. A throw, a rejection or another shape
+          is <code>NotAllowedError</code>. <code>platform: true</code> makes the pages&apos;{" "}
+          <code>isUserVerifyingPlatformAuthenticatorAvailable()</code> resolve <code>true</code>;
+          {" "}
+          <code>conditional: true</code> answers <code>mediation: "conditional"</code>{" "}
+          requests (passkey autofill).
+        </li>
+        <li>
+          It needs a Deno Desktop runtime with the hook (one with{" "}
+          <code>Deno.desktop.setWebAuthnProvider</code>; <code>runtimeHasWebAuthnProvider()</code>
+          {" "}
+          from <code>denext/desktop</code>{" "}
+          tells) on a window engine that calls it: WebKitGTK, WKWebView and WebView2, never CEF.
+          {" "}
+          <code>setWebAuthnProvider</code> returns whether it will be called. Elsewhere it returns
+          {" "}
+          <code>false</code>, nothing throws, and the pages keep the engine&apos;s own WebAuthn.
+        </li>
+        <li>
+          <strong>Security.</strong> <code>origin</code>, <code>topOrigin</code>, <code>rpId</code>,
+          {" "}
+          <code>clientDataJSON</code> and <code>clientDataHash</code>{" "}
+          come from the engine, never from the page: decide on them, and only them.{" "}
+          <code>options.extensions</code> and <code>options.hints</code>{" "}
+          are the page&apos;s own, untrusted input. Never log a request (it carries the challenge
+          and the client data), a credential, a signature or key material; denext logs none of them,
+          and a handler&apos;s throw is answered without being logged.
+        </li>
+      </ul>
+
+      <h3 id="desktop-platform-authenticator">The platform authenticator</h3>
+      <p>
+        To be a real authenticator behind that provider (the <code>UV</code>{" "}
+        flag set because the OS verified the user, a key that never leaves the machine),{" "}
+        <code>authenticator</code> from <code>denext/desktop</code> (and{" "}
+        <code>host.authenticator</code> in an extension, the same object) reaches the OS:{" "}
+        <code>capabilities()</code>,{" "}
+        <code>verifyUser({"{ prompt, polkitAction?, timeoutMs?, window? }"})</code>{" "}
+        (Touch ID or the account password on macOS, Windows Hello, polkit&apos;s agent on Linux;
+        resolves <code>{"{ result, reason? }"}</code>, <code>result</code> one of{" "}
+        <code>"verified"</code>, <code>"cancelled"</code>, <code>"unavailable"</code>,{" "}
+        <code>"failed"</code>) and ECDSA P-256 keys named by a tag the app picks:{" "}
+        <code>keys.create(tag, {"{ requireUserVerification?, hardwareOnly? }"})</code>,{" "}
+        <code>
+          keys.sign(tag, data, {"{ format?, prompt?, polkitAction?, timeoutMs?, window? }"})
+        </code>{" "}
+        (a DER signature by default, what a WebAuthn ES256 <code>signature</code> is),{" "}
+        <code>keys.get</code>, <code>keys.delete</code> and{" "}
+        <code>keys.list(prefix?)</code>. A key document carries its <code>publicKey</code> and the
+        {" "}
+        <code>cosePublicKey</code> a registration&apos;s attested credential data needs.{" "}
+        <code>window</code>{" "}
+        is denext&apos;s window id; the prompt belongs to that window where the OS has one (Windows
+        Hello&apos;s dialog), and absent, or naming a window that is not open, it goes to the
+        app&apos;s foreground window.
+      </p>
+      <Code lang="ts">
+        {`import { authenticator } from "denext/desktop";
+
+const key = await authenticator.keys.create("vault.default", { requireUserVerification: true });
+// key.protection: "secure-enclave" | "tpm" | "software"
+const signature = await authenticator.keys.sign("vault.default", authDataAndHash, {
+  prompt: "Sign in to example.com",
+  window: "main",
+});`}
+      </Code>
+      <ul>
+        <li>
+          It needs a Deno Desktop runtime that has <code>Deno.desktop.authenticator</code>{" "}
+          (<code>runtimeHasAuthenticator()</code>{" "}
+          tells) on the WebView backend. Elsewhere (CEF, an older runtime, a sidecar&apos;s child)
+          {" "}
+          <code>capabilities()</code> reports everything <code>false</code> with a{" "}
+          <code>reason</code>, <code>verifyUser()</code> resolves{" "}
+          <code>{'{ result: "unavailable", reason }'}</code>, and every key call rejects with an
+          {" "}
+          <code>unsupported</code>{" "}
+          <code>DesktopCapError</code>. The runtime&apos;s own errors pass through:{" "}
+          <code>Deno.errors.NotFound</code>, <code>AlreadyExists</code> (a tag is never replaced),
+          {" "}
+          <code>NotSupported</code> (no Secure Enclave for{" "}
+          <code>hardwareOnly</code>, no Secret Service, a locked keyring), an{" "}
+          <code>AbortError</code> when the user dismissed the verification, an <code>Error</code>
+          {" "}
+          for a failed OS call.
+        </li>
+        <li>
+          No <code>denext desktop add</code>{" "}
+          capability enables it, and packaging bakes no permission for it: the runtime needs none.
+          {" "}
+          <code>capabilities()</code>{" "}
+          asks the OS and may take a few seconds; call it once at start-up. On Linux user
+          verification goes through a polkit action the app installs (<code>polkitAction</code>);
+          without one <code>verifyUser()</code> is <code>"unavailable"</code>.
+        </li>
+        <li>
+          <strong>Software keys versus hardware.</strong> A <code>"secure-enclave"</code> or{" "}
+          <code>"tpm"</code> key never leaves the hardware (<code>hardwareOnly: true</code>{" "}
+          refuses anything else). A <code>"software"</code>{" "}
+          key (the Keychain, the Windows Software Key Storage Provider, the Secret Service on Linux)
+          is kept from other apps, not from code running in the app&apos;s own process.{" "}
+          <code>userVerification: "os"</code>{" "}
+          means the OS refuses the key until the user is verified; <code>"app"</code>{" "}
+          means the runtime verifies the user before each signature, a promise of the app, not of
+          the hardware. On macOS a rebuilt unsigned or ad-hoc signed app is another app to the login
+          keychain. Never log the data you sign, a signature or a key.
+        </li>
+      </ul>
+
       <h2 id="desktop-updates">Desktop UI self-updates</h2>
       <p>
         <code>denext/desktop/updater</code> does for a Deno Desktop app what{" "}
@@ -5177,6 +5349,91 @@ const { globalShortcuts, userBinds } = await shortcutCapabilities(); // userBind
 
 const state = await setLaunchAtLogin(true);
 if (state === "requires-approval") hint("Allow Acme in System Settings › Login Items");`}
+      </Code>
+
+      <h3 id="desktop-default-browser">Default browser</h3>
+      <p>
+        A browser built on Deno Desktop sets <code>desktop.app.webBrowser: true</code> (with{" "}
+        <code>desktop.app.identifier</code>). The package scripts then declare it a web browser,
+        which every OS requires before it offers an app as the default: the macOS{" "}
+        <code>Info.plist</code> lists <code>http</code> and <code>https</code> in{" "}
+        <code>CFBundleURLTypes</code> and an HTML viewer in{" "}
+        <code>CFBundleDocumentTypes</code>, the Windows <code>.msi</code>{" "}
+        registers it with Default Programs (
+        <code>RegisteredApplications</code>, a <code>StartMenuInternet</code> entry whose{" "}
+        <code>URLAssociations</code> name a ProgID opening the URL), and the Linux{" "}
+        <code>.desktop</code> entry claims <code>x-scheme-handler/http</code>,{" "}
+        <code>x-scheme-handler/https</code> and <code>text/html</code> with an <code>Exec</code>
+        {" "}
+        that takes <code>%u</code>. Packaging bakes an unscoped <code>--allow-sys</code>.
+      </p>
+      <p>
+        <code>isDefaultBrowser()</code> / <code>defaultBrowserStatus()</code>{" "}
+        say whether the app handles both schemes and whether <code>setAsDefaultBrowser()</code>{" "}
+        can make it so (
+        <code>canSet</code>, with a <code>reason</code>{" "}
+        when not: an unpackaged run, a tarball or AppImage with no installed entry). Asking differs
+        per OS: macOS shows its own confirmation (
+        <code>declined</code>{" "}
+        when the user keeps the other browser); Windows lets only the user choose, so the call opens
+        Settings › Default apps at the app (<code>settings-opened</code>: read the status again once
+        the app is focused); Linux sets it with{" "}
+        <code>xdg-settings</code>. The page imports them from <code>denext/desktop/app</code> (
+        <code>setAsDefaultBrowser</code> must run in the user&apos;s click), <code>desktop.ts</code>
+        {" "}
+        from{" "}
+        <code>denext/desktop</code>. They need denext&apos;s pinned runtime (elsewhere they reject
+        {" "}
+        <code>unsupported</code>).
+      </p>
+      <Code lang="ts">
+        {`// denext.config.ts
+export default {
+  desktop: { app: { identifier: "com.acme.browser", webBrowser: true } },
+};
+
+// a page
+import { defaultBrowserStatus, setAsDefaultBrowser } from "denext/desktop/app";
+
+const { isDefault, canSet, reason } = await defaultBrowserStatus();
+makeDefaultButton.onclick = async () => {
+  const { result, status } = await setAsDefaultBrowser();
+  // "ok" | "declined" | "settings-opened" | "not-supported" | "failed"
+  if (result === "not-supported") hint(status.reason);
+};`}
+      </Code>
+      <p id="desktop-default-browser-links">
+        <strong>What the app receives.</strong> Each <code>http</code> / <code>https</code>{" "}
+        link the OS hands the app — the one that started it, one opened while it runs (macOS) and
+        one a later launch forwards (<code>desktop.app.singleInstance</code>, Windows and Linux) —
+        reaches <code>onOpenUrl</code> as <code>{"{ url, launch }"}</code>: in the page from{" "}
+        <code>denext/desktop/app</code>, each link delivered once to the handlers present (the
+        cold-start one waits for the first), and in the backend as{" "}
+        <code>runDesktop({"{ onOpenUrl }"})</code>, <code>onOpenUrl(fn)</code>{" "}
+        on its result and an extension&apos;s <code>host.onOpenUrl(fn)</code>{" "}
+        (the cold-start link replayed to a hook added later). Both get every link, so handle each in
+        one place. Web links never reach <code>onDeepLink</code> and are never{" "}
+        <code>openAuthSession</code> callbacks: <code>http</code> and <code>https</code>{" "}
+        can&apos;t be listed in{" "}
+        <code>desktop.app.deepLinks</code>. An HTML file opened with the app (a double click, Open
+        With, a drop on the Dock icon) is an opened file like any other: <code>onOpenFile</code>
+        {" "}
+        from <code>denext/mobile</code>{" "}
+        gets a read-only handle. The URL is untrusted input (any program of the user can open one
+        with the app). Without <code>desktop.app.webBrowser</code>{" "}
+        web links are dropped; the runtime must pass them through (denext&apos;s pinned runtime does
+        once it carries the default-browser support).
+      </p>
+      <Code lang="ts">
+        {`// a page
+import { onOpenUrl } from "denext/desktop/app";
+onOpenUrl(({ url, launch }) => openTab(url, { focus: !launch }));
+
+// or desktop.ts
+await runDesktop({
+  ...(await resolveDesktopCapabilities(config, { base: import.meta.url })),
+  onOpenUrl: ({ url }) => console.log("open", url),
+});`}
       </Code>
 
       <h3 id="desktop-media-capture">The microphone and camera</h3>

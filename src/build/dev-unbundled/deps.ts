@@ -227,7 +227,7 @@ function npmBundleCurrent(st: UnbundledState): boolean {
  * crawl runs in the background; {@link ensureNpmBundle} waits for it. Each root is crawled once.
  */
 export function prewarmNpmBundle(st: UnbundledState, roots: readonly string[]): void {
-  if (!st.compat) return;
+  if (!st.compat || st.stopped) return;
   const fresh = roots.map(norm).filter((abs) => !st.npmCrawledRoots.has(abs));
   if (fresh.length === 0) return;
   for (const abs of fresh) st.npmCrawledRoots.add(abs);
@@ -239,11 +239,29 @@ export function prewarmNpmBundle(st: UnbundledState, roots: readonly string[]): 
   const previous = st.npmCrawl;
   const crawl: Promise<void> = (async () => {
     await previous;
-    await crawlModuleGraph(fresh, (abs) => transform(st, abs));
+    // After the shutdown no module is transformed: each would start esbuild again.
+    await crawlModuleGraph(
+      fresh,
+      (abs) => st.stopped ? Promise.resolve({ deps: [] }) : transform(st, abs),
+    );
   })().catch(() => {}).finally(() => {
     if (st.npmCrawl === crawl) st.npmCrawl = null;
   });
   st.npmCrawl = crawl;
+}
+
+/**
+ * The unbundled loop's shutdown: stop starting background work, wait for what is in flight (the
+ * graph crawl {@linkcode prewarmNpmBundle} started, a dependency bundle nothing awaits), then
+ * stop the esbuild service and wait for its exit. Stopping esbuild first left the crawl running:
+ * its next transform started a new esbuild child after the server had finished.
+ */
+export async function stopUnbundledWork(st: UnbundledState): Promise<void> {
+  st.stopped = true;
+  while (st.npmCrawl || st.npmBuilding) {
+    await (st.npmCrawl ?? st.npmBuilding)!.catch(() => {});
+  }
+  await esbuild.stop().catch(() => {});
 }
 
 /** The npm bundle's entry points: one per specifier, named by its slug. */
@@ -449,6 +467,8 @@ export async function ensureNpmBundle(st: UnbundledState): Promise<void> {
   // The graph crawl first: the bundle then builds once with everything it found.
   while (st.npmCrawl) await st.npmCrawl;
   while (st.npmBuilding) await st.npmBuilding;
+  // A build nothing awaits (React Native mode's, started with the entry) after the shutdown.
+  if (st.stopped) return;
   if (st.opts.reactNative) {
     // React Native mode: re-checked once per batch of edits (a new specifier or name).
     if (st.npmCheckedEpoch === st.graphEpoch && st.npmBuiltSig !== null) return;

@@ -788,11 +788,13 @@ interface DesktopFlagConfig {
       readonly ui?: unknown;
     };
     /**
-     * Deep-link schemes: claiming one back (`registerScheme({ force })`) needs `--allow-sys`.
+     * Deep-link schemes: claiming one back (`registerScheme({ force })`) needs `--allow-sys`, as
+     * reading and setting the default web browser (`webBrowser`) does.
      * `restoreWindows`: the window frames are written to the app-support folder.
      */
     readonly app?: {
       readonly deepLinks?: unknown;
+      readonly webBrowser?: unknown;
       readonly identifier?: unknown;
       readonly restoreWindows?: unknown;
     };
@@ -1810,6 +1812,9 @@ export function desktopBuildFlags(
   if (Array.isArray(cfg.desktop?.app?.deepLinks) && cfg.desktop.app.deepLinks.length > 0) {
     sys.add("*");
   }
+  // `desktop.app.webBrowser`: `Deno.desktop.defaultBrowser` asks the OS (LaunchServices, the
+  // association registry, xdg-settings) under the same unscoped --allow-sys.
+  if (cfg.desktop?.app?.webBrowser === true) sys.add("*");
   // `"*"` grants the whole kind (an unscoped `--allow-ffi`): a Node-API addon extracted from the
   // compiled app's virtual file system has no path that can be named at package time.
   const listFlag = (kind: string, set: Set<string>): string[] =>
