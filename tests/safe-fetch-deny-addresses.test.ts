@@ -124,7 +124,7 @@ Deno.test("safeFetch builds one denyAddresses client with the policy and sends t
   });
 });
 
-Deno.test("safeFetch reuses the cached client across calls and redirect hops", async () => {
+Deno.test("safeFetch gives every request (each redirect hop too) its own client and closes it", async () => {
   let hop = 0;
   const fake = fakeRuntime({
     denext: true,
@@ -140,18 +140,18 @@ Deno.test("safeFetch reuses the cached client across calls and redirect hops", a
     assertEquals(await first.text(), "done");
     await (await safeFetch("https://example.com/c")).body?.cancel();
     await (await makePinnedFetch()(new URL("https://example.com/d"), {})).body?.cancel();
-    assertEquals(fake.created.length, 1, "one client for every call");
     assertEquals(fake.calls.length, 4);
-    for (const call of fake.calls) assertStrictEquals(call.init.client, fake.created[0]);
+    assertEquals(fake.created.length, 4, "one client per request");
+    fake.calls.forEach((call, i) => assertStrictEquals(call.init.client, fake.created[i]));
     assertEquals(fake.calls.map((c) => c.url.href), [
       "https://example.com/a",
       "https://cdn.example.com/b",
       "https://example.com/c",
       "https://example.com/d",
     ]);
-    assertEquals(fake.created[0].closed, false, "the cached client stays open");
+    // Closed as soon as each body was read: nothing outlives the call (no leaked resource).
+    for (const client of fake.created) assertEquals(client.closed, true);
   });
-  assertEquals(fake.created[0].closed, true, "resetting the runtime closes it");
 });
 
 Deno.test("safeFetch maps the runtime's ERR_ADDRESS_DENIED to blocked-address", async () => {

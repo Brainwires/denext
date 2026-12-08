@@ -16,7 +16,7 @@
 // real network access.
 //
 // On a runtime whose `Deno.createHttpClient` takes `denyAddresses` (denext's Deno), the default
-// pinned fetch goes through one cached client built with the same address policy instead: the
+// pinned fetch goes through a client built with the same address policy instead (one per request): the
 // runtime resolves the name itself, refuses when any address is denied, connects only to the
 // addresses it checked and checks the connected socket's peer, on every redirect hop and through
 // a proxy's destination too — the guard runs at connect time. Everywhere else (stock Deno, an
@@ -583,7 +583,10 @@ let runtimeHttpOverride: RuntimeHttp | undefined;
  * where the runtime can't build one (the userland path runs then). One client serves every
  * request, since there is one policy ({@linkcode DENY_ADDRESSES}); it lives as long as the process.
  */
-let denyClient: RuntimeHttpClient | null | undefined;
+// Whether the runtime's createHttpClient takes denyAddresses: probed once. The client itself is
+// made per request and closed once its body is read (a process-lifetime client would be a
+// resource nothing closes: Deno's test sanitizer and a host's shutdown would both see it).
+let denyAddressesSupported: boolean | undefined;
 
 function runtimeHttp(): RuntimeHttp {
   return runtimeHttpOverride ?? liveRuntimeHttp();
@@ -591,15 +594,12 @@ function runtimeHttp(): RuntimeHttp {
 
 /**
  * Replace the runtime calls with `fake` (or restore the live ones with no argument), closing and
- * forgetting the cached client so the next request probes again. For tests only.
+ * forgetting whether the runtime takes `denyAddresses`, so the next request probes again. For tests only.
  *
  * @param fake The fake `createHttpClient` / `fetch`, or nothing for the live runtime.
  */
 export function setRuntimeHttpForTesting(fake?: RuntimeHttp): void {
-  try {
-    denyClient?.close();
-  } catch { /* already closed */ }
-  denyClient = undefined;
+  denyAddressesSupported = undefined;
   runtimeHttpOverride = fake;
 }
 
@@ -622,18 +622,21 @@ function takesDenyAddresses(create: NonNullable<RuntimeHttp["createHttpClient"]>
   return false;
 }
 
-/** The cached `denyAddresses` client, built on first use; `null` where the runtime has none. */
+/**
+ * A new `denyAddresses` client for one request (the caller closes it), or `null` where the
+ * runtime has none.
+ */
 function denyAddressesClient(): RuntimeHttpClient | null {
-  if (denyClient !== undefined) return denyClient;
   const create = runtimeHttp().createHttpClient;
-  denyClient = null;
-  if (create && takesDenyAddresses(create)) {
-    try {
-      // `userAgent: false`: the request carries safeFetch's own `User-Agent` (or none).
-      denyClient = create({ denyAddresses: [...DENY_ADDRESSES], userAgent: false });
-    } catch { /* the userland path runs */ }
+  if (!create) return null;
+  denyAddressesSupported ??= takesDenyAddresses(create);
+  if (!denyAddressesSupported) return null;
+  try {
+    // `userAgent: false`: the request carries safeFetch's own `User-Agent` (or none).
+    return create({ denyAddresses: [...DENY_ADDRESSES], userAgent: false });
+  } catch {
+    return null; // the userland path runs
   }
-  return denyClient;
 }
 
 /** The caller's headers minus the managed ones, with safeFetch's defaults filled in. */
@@ -807,8 +810,8 @@ export interface PinnedFetchConfig {
  * status) is returned.
  *
  * With no resolver, transport or `allowLocalIP` given, a runtime whose
- * `Deno.createHttpClient` takes `denyAddresses` (denext's Deno) sends the request through one
- * cached client built with {@linkcode DENY_ADDRESSES} instead, so the address check runs at
+ * `Deno.createHttpClient` takes `denyAddresses` (denext's Deno) sends the request through a
+ * client built with {@linkcode DENY_ADDRESSES} for it (closed once the body is read) instead, so the address check runs at
  * connect time; its refusal is the same `blocked-address` error.
  *
  * @param cfg Resolver/transport/size overrides.
@@ -829,7 +832,15 @@ export function makePinnedFetch(
     const method = (init.method ?? "GET").toUpperCase();
     const body = bodyBytes(init.body);
     const client = runtimeGuardFor(guarded, url, method, body);
-    if (client) return await runtimeFetch(client, url, init, { method, body, maxBytes, userAgent });
+    if (client) {
+      try {
+        return await runtimeFetch(client, url, init, { method, body, maxBytes, userAgent });
+      } finally {
+        try {
+          client.close(); // the response is buffered: nothing reads from the client after this
+        } catch { /* already closed */ }
+      }
+    }
     const tls = url.protocol === "https:";
     const port = url.port ? Number(url.port) : (tls ? 443 : 80);
     const ips = await resolvePinned(resolver, url.hostname, allowLocalIP);

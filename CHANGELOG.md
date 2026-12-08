@@ -53,7 +53,7 @@ and this project adheres to
 
 - **`safeFetch` checks addresses at connect time on denext's Deno.** Where
   `Deno.createHttpClient` takes `denyAddresses`, `safeFetch` (and the image optimizer's and
-  the OAuth / OIDC / SAML metadata fetches built on it) sends through one cached client that
+  the OAuth / OIDC / SAML metadata fetches built on it) sends each request through its own client that
   denies its address policy: the runtime resolves the name, refuses any denied address, connects
   only to the addresses it checked and checks the connected peer, on every redirect hop and for a
   proxy's destination. The runtime's `metadata` preset also refuses cloud metadata endpoints

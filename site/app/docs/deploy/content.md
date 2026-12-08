@@ -635,7 +635,7 @@ the host, refuses internal addresses, pins the connection (closing DNS
 rebinding), and bounds time and size.
 
 On denext's Deno toolchain the address check runs at connect time, inside the runtime:
-`safeFetch` sends through one cached `Deno.createHttpClient({ denyAddresses })` client built
+`safeFetch` sends each request through its own `Deno.createHttpClient({ denyAddresses })` client built
 with the same policy, so the runtime resolves the name itself, refuses when any address is
 denied, connects only to the addresses it checked and checks the connected socket's peer — on
 every redirect hop. There `safeFetch` follows an `HTTP_PROXY` / `HTTPS_PROXY` from the
