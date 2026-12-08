@@ -61,6 +61,12 @@ and this project adheres to
 
 ### Security
 
+- **Runtime 3.0.0-denext.42.** The bundled Deno toolchain and Desktop runtime move to
+  3.0.0-denext.42 (rollback 3.0.0-denext.41). Its serde_json is 1.0.157 (RUSTSEC-2026-0649: a
+  `RawValue` read from a map skipped JSON validation; RUSTSEC-2026-0650: parsing deeply nested JSON
+  could overflow the stack), and its desktop backend adds the WebAuthn provider hook and the
+  platform authenticator that `runDesktop({ webAuthnProvider })` and `authenticator` use. Installs
+  on an older runtime can also move with `denext runtime upgrade`.
 - **`safeFetch` checks addresses at connect time on denext's Deno.** Where
   `Deno.createHttpClient` takes `denyAddresses`, `safeFetch` (and the image optimizer's and
   the OAuth / OIDC / SAML metadata fetches built on it) sends each request through its own client that
