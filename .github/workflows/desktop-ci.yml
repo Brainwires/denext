@@ -491,8 +491,8 @@ jobs:
       - name: Linux — a display, a D-Bus session and the WebKitGTK runtime
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          sudo apt-get -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o Acquire::Retries=3 install -y --no-install-recommends \
             xvfb xauth dbus dbus-x11 libwebkit2gtk-4.1-0 libgtk-3-0 libsoup-3.0-0
       # tar keeps the archive's modes: a launcher packed without its executable bit fails here.
       # Windows: the system bsdtar reads a .zip (Git Bash's GNU tar, first on PATH, does not).
@@ -562,8 +562,8 @@ jobs:
       - name: Linux — a display, a D-Bus session and the WebKitGTK runtime
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          sudo apt-get -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o Acquire::Retries=3 install -y --no-install-recommends \
             xvfb xauth dbus dbus-x11 libwebkit2gtk-4.1-0 libgtk-3-0 libsoup-3.0-0
       - name: Install examples/native's npm packages
         working-directory: examples/native
@@ -633,8 +633,8 @@ jobs:
           done
           ldconfig -p | grep 'libwebkit2gtk-4\.1\.so\.0' >/dev/null || missing+=(libwebkit2gtk-4.1-0 libgtk-3-0 libsoup-3.0-0)
           if [ "${#missing[@]}" -gt 0 ]; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends dbus-x11 "${missing[@]}"
+            sudo apt-get -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o Acquire::Retries=3 update
+            sudo apt-get -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o Acquire::Retries=3 install -y --no-install-recommends dbus-x11 "${missing[@]}"
           fi
       - name: appimagetool (pinned, SHA-256-checked)
         run: bash scripts/ci/desktop-appimage-smoke.sh appimagetool
@@ -692,7 +692,7 @@ jobs:
 
   installers-linux:
     name: installers (ubuntu-latest — .deb via apt, .rpm via dnf)
-    # Stays on GitHub-hosted: it `sudo apt-get install`s the .deb and runs dnf in `docker run` (no sudo, no Docker socket on the self-hosted Linux pool).
+    # Stays on GitHub-hosted: it `sudo apt-get -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o Acquire::Retries=3 install`s the .deb and runs dnf in `docker run` (no sudo, no Docker socket on the self-hosted Linux pool).
     runs-on: ubuntu-latest
     timeout-minutes: 45
     defaults:
@@ -704,7 +704,7 @@ jobs:
         with:
           deno-version: "2.9.8"
       - name: rpmbuild
-        run: sudo apt-get update && sudo apt-get install -y rpm desktop-file-utils
+        run: sudo apt-get -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o Acquire::Retries=3 update && sudo apt-get install -y rpm desktop-file-utils
       # A deep link, and secure-store (the packages then depend on libsecret, which the runtime
       # loads: libsecret-1-0 / libsecret, not the secret-tool CLI).
       - name: A deep link and secure-store
@@ -734,7 +734,7 @@ jobs:
           dpkg-deb --info dist/denext-native-x64.deb
           dpkg-deb -f dist/denext-native-x64.deb Depends | grep -q 'libsecret-1-0'
           test -z "$(dpkg-deb -f dist/denext-native-x64.deb Depends | grep libsecret-tools || true)"
-          sudo apt-get install -y ./dist/denext-native-x64.deb
+          sudo apt-get -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o Acquire::Retries=3 install -y ./dist/denext-native-x64.deb
           dpkg -s libsecret-1-0 | grep -q 'Status: install ok installed'
           test "$(readlink -f /usr/bin/denext-native)" = /usr/lib/denext-native/denext-native-x64
           desktop-file-validate /usr/share/applications/$id.desktop
@@ -790,7 +790,7 @@ jobs:
       - name: .deb — the app launches under headless Wayland (Weston)
         run: |
           set -eux
-          sudo apt-get install -y ./dist/denext-native-x64.deb weston dbus
+          sudo apt-get -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o Acquire::Retries=3 install -y ./dist/denext-native-x64.deb weston dbus
           bash ../../scripts/ci/desktop-linux-launch-smoke.sh wayland /usr/bin/denext-native
           sudo apt-get remove -y denext-native
       # The CEF backend's .deb: its setuid sandbox helper installs root-owned with mode 4755, and
@@ -804,7 +804,7 @@ jobs:
           sed -i 's|capabilities: { secureStore: true }|capabilities: { secureStore: true }, linux: { requireSandbox: true }|' denext.config.ts
           grep -q 'requireSandbox: true' denext.config.ts
           deno run -A scripts/package-linux.ts --no-export --format deb
-          sudo apt-get install -y ./dist/denext-native-x64.deb
+          sudo apt-get -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o Acquire::Retries=3 install -y ./dist/denext-native-x64.deb
           test "$(readlink -f /usr/bin/denext-native)" = /usr/lib/denext-native/denext-native-x64
           test "$(stat -c '%a %U %G' /usr/lib/denext-native/chrome-sandbox)" = "4755 root root"
           grep -q '"requireSandbox": true' /usr/lib/denext-native/laufey-launch.json
