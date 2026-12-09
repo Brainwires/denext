@@ -76,6 +76,11 @@ import type { DesktopWillNavigateHandler } from "./will-navigate.ts";
 import type { DesktopNotificationClickListener } from "./notification-clicks.ts";
 import type { DesktopSetWebAuthnProvider } from "./webauthn-provider.ts";
 import type { DesktopAutofillRefusedEvent, DesktopSetAutofillHandler } from "./autofill.ts";
+import type {
+  DesktopFedcmCancelEvent,
+  DesktopFedcmRefusedEvent,
+  DesktopSetFedcmHandler,
+} from "./fedcm.ts";
 import { authenticator, type DesktopAuthenticator } from "./authenticator.ts";
 import type { DesktopOpenUrlHandler } from "./launch-events.ts";
 import { desktopBackendNotifier, type DesktopNotify } from "./notify.ts";
@@ -212,6 +217,15 @@ export interface DesktopBridgeOptions {
    * by nobody.
    */
   readonly onAutofillRefused?: (fn: (event: DesktopAutofillRefusedEvent) => void) => () => void;
+  /**
+   * The app's one FedCM slot: what {@link DesktopExtensionHost.setFedcmHandler} delegates to.
+   * Without it (no desktop runtime, a test) the call installs nothing and returns `false`.
+   */
+  readonly setFedcmHandler?: DesktopSetFedcmHandler;
+  /** What {@link DesktopExtensionHost.onFedcmRefused} delegates to (without it: kept by nobody). */
+  readonly onFedcmRefused?: (fn: (event: DesktopFedcmRefusedEvent) => void) => () => void;
+  /** What {@link DesktopExtensionHost.onFedcmCancel} delegates to (without it: kept by nobody). */
+  readonly onFedcmCancel?: (fn: (event: DesktopFedcmCancelEvent) => void) => () => void;
   /**
    * The platform authenticator {@link DesktopExtensionHost.authenticator} is (default: the one
    * `denext/desktop` exports).
@@ -685,6 +699,14 @@ export function createDesktopBridge(
       return options.setAutofillHandler?.(handler) ?? false;
     },
     onAutofillRefused: (fn) => options.onAutofillRefused?.(fn) ?? (() => {}),
+    setFedcmHandler: (handler) => {
+      if (handler !== null && typeof handler !== "function") {
+        throw new TypeError("desktop: the FedCM handler must be a function or null");
+      }
+      return options.setFedcmHandler?.(handler) ?? false;
+    },
+    onFedcmRefused: (fn) => options.onFedcmRefused?.(fn) ?? (() => {}),
+    onFedcmCancel: (fn) => options.onFedcmCancel?.(fn) ?? (() => {}),
     authenticator: options.authenticator ?? authenticator,
     windows: () => lifecycle.windows(),
     secureStore: secureStoreOf(cap),
