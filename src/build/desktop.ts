@@ -209,6 +209,17 @@ export type {
   WebViewPermissions,
   WebViewState,
 } from "../desktop/webview.ts";
+/**
+ * Content blocking in those web views: the rule list calls `desktop.ts`'s window refs carry
+ * (`win.compileContentRules` …, the page's functions of the same names in
+ * `denext/desktop/window`).
+ */
+export type {
+  ContentRuleAction,
+  ContentRulesCompileResult,
+  DesktopContentRulesApi,
+  WebViewTarget,
+} from "../desktop/webview-content-rules.ts";
 
 /** The gated capability bridge {@linkcode createDesktopHandler} dispatches to (re-exported so the
  * handler's signature has no private type). */
@@ -245,6 +256,30 @@ import {
   type DesktopWebAuthnProviderConfig,
   type WebAuthnProviderHost,
 } from "../desktop/webauthn-provider.ts";
+export {
+  autofillCapabilities,
+  type DesktopAutofillAccount,
+  type DesktopAutofillAnswer,
+  type DesktopAutofillCapabilities,
+  type DesktopAutofillConfig,
+  type DesktopAutofillEvent,
+  type DesktopAutofillEventBase,
+  type DesktopAutofillEventKind,
+  type DesktopAutofillField,
+  type DesktopAutofillForm,
+  type DesktopAutofillFrame,
+  type DesktopAutofillHandler,
+  type DesktopAutofillRefusedEvent,
+  type DesktopSetAutofillHandler,
+  runtimeHasAutofill,
+} from "../desktop/autofill.ts";
+import {
+  createAutofillHost,
+  type DesktopAutofillConfig,
+  type DesktopAutofillHost,
+  type DesktopAutofillRefusedEvent,
+  type DesktopSetAutofillHandler,
+} from "../desktop/autofill.ts";
 export {
   authenticator,
   type DesktopAuthenticator,
@@ -956,6 +991,20 @@ export interface RunDesktopOptions {
    */
   webAuthnProvider?: DesktopWebAuthnProviderConfig;
   /**
+   * Make the app the password manager of its windows' and embedded web views' pages from the
+   * start: every event of a page's login forms (`"form-found"`, `"focus"`, `"key-icon"`, `"pick"`,
+   * `"submit"`) reaches `handler` with the runtime's event (`kind`, `partition`, `frame`, the
+   * kind's fields, unchanged), the window's denext id as `event.window` and, for a web view's
+   * page, the view's id as `event.webView`. It answers `{ kind: "offer", fields, accounts }`,
+   * `{ kind: "fill", values }` (only to a `"key-icon"` / `"pick"` whose `userActivation` is true),
+   * `{ kind: "none" }` or `undefined`; the runtime draws the key icon and chooser and fills the
+   * fields. One handler per app: {@linkcode DesktopRuntime.setAutofillHandler} or an extension's
+   * `host.setAutofillHandler` replaces it. On a runtime without the hook (no
+   * `Deno.desktop.setAutofillHandler`, or a backend without it such as WebView2 or CEF) it is never
+   * called. Never log an event or an answer: a `"submit"` and a `fill` carry the fields' values.
+   */
+  autofill?: DesktopAutofillConfig;
+  /**
    * With `desktop.app.webBrowser` on: called with every `http` / `https` link the OS hands the app
    * (it is the default browser, or a link was opened with it), `{ url, launch }` — the link that
    * started the app (`launch: true`, also replayed to a hook added later), one opened while it runs
@@ -1114,6 +1163,21 @@ export interface DesktopRuntime extends DesktopAppMenusApi {
    * function nor `null`.
    */
   setWebAuthnProvider: DesktopSetWebAuthnProvider;
+  /**
+   * Become the password manager of the app's windows' and embedded web views' pages, or with
+   * `null` stop being it, as {@linkcode RunDesktopOptions.autofill} does. One handler per app: this
+   * replaces the earlier one, whoever installed it (the events it has not answered are answered
+   * `none`). Returns whether the window backend runs the hook; `false` on a runtime without it (or
+   * in a sidecar's child), where nothing throws and the handler is never called. Throws a
+   * `TypeError` for a handler that is neither a function nor `null`.
+   */
+  setAutofillHandler: DesktopSetAutofillHandler;
+  /**
+   * Call `fn` with every autofill answer the runtime refused as one the event can't take (values
+   * in an `offer`, a `fill` to anything but a user's click): `{ id, kind, answer }`, no values.
+   * Returns the unsubscribe; never called on a runtime without the hook (or in a sidecar's child).
+   */
+  onAutofillRefused(fn: (event: DesktopAutofillRefusedEvent) => void): () => void;
   /**
    * Call `fn` with every `http` / `https` link the OS hands the app, as
    * {@linkcode RunDesktopOptions.onOpenUrl} is (the link that started the app included, replayed on
@@ -2227,6 +2291,7 @@ export async function runDesktop(options: RunDesktopOptions = {}): Promise<Deskt
   }
   const navigation = desktopNavigationHooks(windows, appWindow, options.onWillNavigate);
   const webAuthn = desktopWebAuthnProvider(windows, appWindow, options.webAuthnProvider);
+  const autofill = desktopAutofill(windows, appWindow, options.autofill);
   const notificationClicks = desktopNotificationClickHooks(options.onNotificationClick);
   const bridge = createDesktopBridge(
     capabilities,
@@ -2252,6 +2317,8 @@ export async function runDesktop(options: RunDesktopOptions = {}): Promise<Deskt
       onSecondInstance: (fn) => windows.onSecondInstance(fn),
       onNotificationClick: (fn) => notificationClicks.add(fn),
       setWebAuthnProvider: webAuthn.set,
+      setAutofillHandler: autofill.set,
+      onAutofillRefused: (fn) => autofill.onRefused(fn),
       authenticator,
       onOpenUrl: (fn) => openUrls.add(fn),
       dev: devDecision.proxy,
@@ -2322,6 +2389,8 @@ export async function runDesktop(options: RunDesktopOptions = {}): Promise<Deskt
     onSecondInstance: (fn) => windows.onSecondInstance(fn),
     onWillNavigate: (fn) => navigation.add(fn),
     setWebAuthnProvider: webAuthn.set,
+    setAutofillHandler: autofill.set,
+    onAutofillRefused: (fn) => autofill.onRefused(fn),
     onOpenUrl: (fn) => openUrls.add(fn),
     onNotificationClick: (fn) => notificationClicks.add(fn),
     notify: bridge.notify,
@@ -2395,11 +2464,7 @@ function desktopWebAuthnProvider(
   bindAuthenticatorWindows((id) => runtimeWindowIdOf(windowFor(id)), desktop);
   const provider = createWebAuthnProvider({
     desktop: () => desktop,
-    windowOf: (windowId) => {
-      const found = registry?.list().find((w) => runtimeWindowIdOf(w.window) === windowId);
-      if (found) return found.id;
-      return runtimeWindowIdOf(appWindow) === windowId ? "main" : undefined;
-    },
+    windowOf: denextWindowIdOf(windows, appWindow),
   });
   if (config) {
     provider.set(config.handler, {
@@ -2408,6 +2473,45 @@ function desktopWebAuthnProvider(
     });
   }
   return provider;
+}
+
+/**
+ * The denext id of the window the runtime numbers `windowId` (the registry's, else the adopted
+ * main window), or `undefined` for a window the app does not track.
+ */
+function denextWindowIdOf(
+  windows: DesktopWindowsSetup,
+  appWindow: unknown,
+): (windowId: number) => string | undefined {
+  return (windowId) => {
+    const found = windows.registry?.list().find((w) => runtimeWindowIdOf(w.window) === windowId);
+    if (found) return found.id;
+    return runtimeWindowIdOf(appWindow) === windowId ? "main" : undefined;
+  };
+}
+
+/**
+ * The app's autofill slot over its windows (the registry's, else the adopted one), with
+ * `runDesktop({ autofill })` installed when given.
+ */
+function desktopAutofill(
+  windows: DesktopWindowsSetup,
+  appWindow: unknown,
+  config: DesktopAutofillConfig | undefined,
+): DesktopAutofillHost {
+  // The runtime runDesktop started on: Deno.desktop doesn't change while the app runs.
+  let desktop: unknown;
+  try {
+    desktop = (Deno as unknown as { desktop?: unknown }).desktop;
+  } catch {
+    desktop = undefined;
+  }
+  const host = createAutofillHost({
+    desktop: () => desktop,
+    windowOf: denextWindowIdOf(windows, appWindow),
+  });
+  if (config) host.set(config.handler);
+  return host;
 }
 
 /**
@@ -2457,6 +2561,13 @@ async function runAsSidecarChild(options: RunDesktopOptions): Promise<DesktopRun
       }
       return false;
     },
+    setAutofillHandler: (handler) => {
+      if (handler !== null && typeof handler !== "function") {
+        throw new TypeError("desktop: the autofill handler must be a function or null");
+      }
+      return false;
+    },
+    onAutofillRefused: () => () => {},
     onOpenUrl: () => () => {},
     onNotificationClick: () => () => {},
     notify: () =>

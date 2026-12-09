@@ -791,6 +791,87 @@ Deno.test("runDesktop (pinned runtime): webAuthnProvider, setWebAuthnProvider an
   }
 });
 
+Deno.test("runDesktop (pinned runtime): autofill, setAutofillHandler and the extensions' host share one handler with denext window ids", async () => {
+  const outDir = await exportDir();
+  FakeMenuWindow.all = [];
+  NumberedWindow.next = 21;
+  try {
+    const { desktop } = quittingDesktop(() => FakeMenuWindow.all);
+    const installs: unknown[] = [];
+    Object.assign(desktop, {
+      setAutofillHandler: (handler: unknown) => (installs.push(handler), true),
+      autofillCapabilities: () => ({ isolatedWorld: true }),
+    });
+    const seen: string[] = [];
+    let host: DesktopExtensionHost | undefined;
+    const ext: DesktopCapability = { name: "ext", methods: {}, setup: (h) => void (host = h) };
+    const { runtime } = await boot({
+      outDir,
+      port: 1,
+      capabilities: [ext],
+      autofill: {
+        handler: (e) => {
+          seen.push(`desktop.ts ${e.window} ${e.webView ?? "-"}`);
+          return { kind: "none" };
+        },
+      },
+    }, { deno: { BrowserWindow: NumberedWindow, desktop, exit: () => {} } });
+    assertEquals(installs.length, 1);
+    const call = (windowId: number, webviewId = 0) =>
+      (installs.at(-1) as (e: Record<string, unknown>) => unknown)({
+        id: 1,
+        kind: "focus",
+        windowId,
+        webviewId,
+        partition: webviewId === 0 ? null : "webview:default",
+        frame: {
+          origin: "https://a.test",
+          topOrigin: "https://a.test",
+          sameOriginWithAncestors: true,
+        },
+        formId: "f1",
+        fieldId: "p1",
+      });
+    const main = FakeMenuWindow.all[0] as NumberedWindow;
+    assertEquals(await call(main.windowId), { kind: "none" });
+    const opened = runtime.windows.open({ url: "/" });
+    const second = FakeMenuWindow.all.at(-1) as NumberedWindow;
+    await call(second.windowId, 6);
+    // The extension's call replaces desktop.ts's handler; then the runtime result's replaces it.
+    assertEquals(host!.setAutofillHandler((e) => void seen.push(`host ${e.window}`)), true);
+    await call(main.windowId);
+    assertEquals(runtime.setAutofillHandler((e) => void seen.push(`runtime ${e.window}`)), true);
+    await call(second.windowId);
+    assertEquals(runtime.setAutofillHandler(null), true);
+    assertEquals(installs.at(-1), null);
+    assertThrows(() => runtime.setAutofillHandler("no" as never), TypeError);
+    assertThrows(() => host!.setAutofillHandler(1 as never), TypeError);
+    assertEquals(seen, [
+      "desktop.ts main -",
+      `desktop.ts ${opened.id} 6`,
+      "host main",
+      `runtime ${opened.id}`,
+    ]);
+    // The refused-answer event reaches both subscriptions until each unsubscribes.
+    const refused: string[] = [];
+    const offRuntime = runtime.onAutofillRefused((e) => void refused.push(`runtime ${e.kind}`));
+    const offHost = host!.onAutofillRefused((e) => void refused.push(`host ${e.answer}`));
+    const refuse = () =>
+      desktop.dispatchEvent(
+        new CustomEvent("autofillrefused", { detail: { id: 9, kind: "focus", answer: "fill" } }),
+      );
+    refuse();
+    offRuntime();
+    offHost();
+    refuse();
+    assertEquals(refused, ["runtime focus", "host fill"]);
+  } finally {
+    FakeBrowserWindow.last = undefined;
+    FakeMenuWindow.all = [];
+    await Deno.remove(outDir, { recursive: true });
+  }
+});
+
 Deno.test("runDesktop (pinned runtime): a second launch reaches onSecondInstance, the extensions and still the deep links", async () => {
   const outDir = await exportDir();
   FakeMenuWindow.all = [];

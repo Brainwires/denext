@@ -25,6 +25,28 @@ and this project adheres to
   storage, service workers, history or saved passwords and resolves the kinds the engine could not
   clear. `webViewCapabilities()` reports `popupWindows` and `clearBrowsingData`; where either is
   `false` the call rejects `unsupported`.
+- **Desktop: content blocking in web views.** `compileContentRules(identifier, json)` from
+  `denext/desktop/window` compiles a rule list in Safari's content-blocker JSON format and installs
+  it under an identifier (resolving the actions this engine does not enforce; a refused list
+  rejects `validation` with `data.ruleIndex`), `setContentRules(webView, identifiers | null)` and
+  `setPartitionContentRules(partition, identifiers)` apply lists to a view or to every view of a
+  partition, `allowContentRulesSite(webView, hosts)` exempts the sites the user trusts,
+  `removeContentRules(identifier)` removes a list, and `contentBlockedCount(webView)` /
+  `contentRuleActions()` report what was blocked and which actions the engine enforces. A view is
+  its handle or its id; a page reaches the views it made, and `desktop.ts` (and an extension)
+  reaches any view through the same calls on its window handles, where the count and the actions
+  answer synchronously. `webViewCapabilities()` reports `contentBlocking` and
+  `contentBlockedCount`; without content blocking every call rejects `unsupported`.
+- **Desktop: the autofill hook.** `runDesktop({ autofill: { handler } })`,
+  `setAutofillHandler(handler | null)` on its result and an extension's `host.setAutofillHandler`
+  make the app the password manager of its windows' and web views' pages (one handler per app; a
+  later call replaces the earlier): each login-form event (`form-found`, `focus`, `key-icon`,
+  `pick`, `submit`) reaches the handler with the runtime's fields unchanged, the window's denext id
+  (`event.window`) and the web view's id (`event.webView`), and it answers an `offer`, a `fill`
+  (accepted only after a trusted click) or `none` while the runtime draws the key icon and chooser
+  and fills the fields. `onAutofillRefused(fn)` hears the answers the runtime refused,
+  `autofillCapabilities()` and `runtimeHasAutofill()` from `denext/desktop` say where the hook runs;
+  on a runtime or engine without it `setAutofillHandler` returns `false` and nothing throws.
 
 ### Security
 

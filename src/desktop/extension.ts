@@ -26,6 +26,7 @@ import type { DesktopNotificationClickListener } from "./notification-clicks.ts"
 import type { DesktopOpenUrlHandler } from "./launch-events.ts";
 import type { DesktopNotifyOptions, DesktopPostedNotification } from "./notify.ts";
 import type { DesktopSetWebAuthnProvider } from "./webauthn-provider.ts";
+import type { DesktopAutofillRefusedEvent, DesktopSetAutofillHandler } from "./autofill.ts";
 import type { DesktopAuthenticator } from "./authenticator.ts";
 
 export type { StandardSchemaV1 };
@@ -278,9 +279,10 @@ export interface DesktopConfirmOptions {
  * app's own Dock menu (and every Dock-menu click), `getApplicationMenu` / `getDockMenu` read the
  * native menus back for self-tests, `onSecondInstance` hears the app launched again, `onOpenUrl` a
  * web browser's `http` / `https` links, `onWillNavigate` sees (and may refuse) every top-level
- * navigation, `setWebAuthnProvider` makes the app the pages' WebAuthn provider, `authenticator` is
- * the platform authenticator, and `windows()` lists the open windows now. Each subscription
- * returns its unsubscribe.
+ * navigation, `setWebAuthnProvider` makes the app the pages' WebAuthn provider,
+ * `setAutofillHandler` / `onAutofillRefused` their password manager, `authenticator` is the
+ * platform authenticator, and `windows()` lists the open windows now. Each subscription returns
+ * its unsubscribe.
  */
 export interface DesktopExtensionHost extends DesktopAppMenusApi {
   /**
@@ -415,6 +417,24 @@ export interface DesktopExtensionHost extends DesktopAppMenusApi {
    * neither a function nor `null`. Never log a request or a credential.
    */
   setWebAuthnProvider: DesktopSetWebAuthnProvider;
+  /**
+   * Become the password manager of the app's windows' and embedded web views' pages (or, with
+   * `null`, stop being it), as `runDesktop({ autofill })` / `setAutofillHandler` on its result do:
+   * every event of a page's login forms reaches `handler` with the window's denext id
+   * (`event.window`) and, for a web view's page, the view's id (`event.webView`). One handler per
+   * app: a later call, from anywhere, replaces the earlier (the events it has not answered are
+   * answered `none`). Returns whether the window backend runs the hook; `false`, installing nothing
+   * that is ever called, on a runtime without it (no `Deno.desktop.setAutofillHandler`, or a
+   * backend without it such as WebView2 or CEF). Throws a `TypeError` for a handler that is neither
+   * a function nor `null`. Never log an event or an answer: they may carry the fields' values.
+   */
+  setAutofillHandler: DesktopSetAutofillHandler;
+  /**
+   * Call `fn` with every autofill answer the runtime refused as one the event can't take (values
+   * in an `offer`, a `fill` to anything but a user's click): `{ id, kind, answer }`. Returns the
+   * unsubscribe; never called on a runtime without the hook.
+   */
+  onAutofillRefused(fn: (event: DesktopAutofillRefusedEvent) => void): () => void;
   /**
    * The platform authenticator (`authenticator` from `denext/desktop`): the OS verifying the user
    * and P-256 keys the OS holds, window ids denext's. On a runtime without

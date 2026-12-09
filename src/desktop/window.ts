@@ -5,7 +5,8 @@
  * close that knows whether the app is quitting, quitting ({@linkcode onBeforeQuit}), files dragged
  * in ({@linkcode onFileDrop}) and out ({@linkcode startFileDrag}), the OS share sheet
  * ({@linkcode shareFromWindow}), and embedded web views of other sites ({@linkcode createWebView},
- * {@linkcode attachWebView}, {@linkcode clearBrowsingData}).
+ * {@linkcode attachWebView}, {@linkcode clearBrowsingData}) with content blocking
+ * ({@linkcode compileContentRules}, {@linkcode setContentRules}).
  *
  * Each call goes through the desktop runtime's `window` capability, which `runDesktop` registers
  * for every app (no `denext desktop add` needed). The basics (size, position, title, show / hide)
@@ -90,6 +91,19 @@ export {
   type WebViewPermissions,
   type WebViewState,
 } from "./webview.ts";
+// Content blocking in those views: rule lists compiled once, applied per view or partition.
+export {
+  allowContentRulesSite,
+  compileContentRules,
+  contentBlockedCount,
+  type ContentRuleAction,
+  contentRuleActions,
+  type ContentRulesCompileResult,
+  removeContentRules,
+  setContentRules,
+  setPartitionContentRules,
+  type WebViewTarget,
+} from "./webview-content-rules.ts";
 
 /** The capability every call goes to. */
 const CAP = "window";

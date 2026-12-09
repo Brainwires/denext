@@ -72,6 +72,7 @@ import type {
   WebViewHandle,
 } from "./webview.ts";
 import type { DesktopWebViewSettings } from "./webview-config.ts";
+import type { DesktopContentRulesApi } from "./webview-content-rules.ts";
 import {
   applyDesktopWindowSettings,
   type DesktopAppSettings,
@@ -79,8 +80,12 @@ import {
   withDefaultWindowSize,
 } from "./window-config.ts";
 
-/** One of the app's windows, as `desktop.ts` drives it (`DesktopRuntime.windows`). */
-export interface DesktopWindowRef {
+/**
+ * One of the app's windows, as `desktop.ts` drives it (`DesktopRuntime.windows`). It carries the
+ * app's content rules calls too (`compileContentRules` …, {@linkcode DesktopContentRulesApi}), which
+ * are the app's, not the window's.
+ */
+export interface DesktopWindowRef extends DesktopContentRulesApi {
   /** Its id (`"main"`, `"panel"`, `"window-1"`, …): what pages' handles name it by. */
   readonly id: string;
   /** What it is. */
@@ -638,6 +643,7 @@ function ref(st: SetupState, entry: RegisteredWindow): DesktopWindowRef {
     },
     createWebView: (options) => entry.controller.createWebView(options),
     clearBrowsingData: (options) => entry.controller.clearBrowsingData(options),
+    ...entry.controller.contentRules,
     onClosed: (handler) => {
       if (st.registry?.get(entry.id)?.window !== w) return () => {};
       let set = st.closedHandlers.get(entry.id);
