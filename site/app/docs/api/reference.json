@@ -46201,6 +46201,76 @@
           "denextOnly": true
         },
         {
+          "name": "ClearBrowsingDataKind",
+          "slug": "ClearBrowsingDataKind",
+          "kind": "typeAlias",
+          "signature": "type ClearBrowsingDataKind = \"cookies\" | \"cache\" | \"storage\" | \"serviceWorkers\" | \"history\" | \"passwords\"",
+          "doc": "A kind of browsing data clearBrowsingData clears: \"cookies\"; \"cache\" (the HTTP cache and the engine's other caches of fetched resources); \"storage\" (localStorage, sessionStorage, IndexedDB, Web SQL, the file system / OPFS); \"serviceWorkers\" (registrations and Cache Storage); \"history\" (the history the engine keeps, never a live view's back / forward list); \"passwords\" (saved passwords and autofill, where the engine stores them).",
+          "docFull": "A kind of browsing data {@linkcode clearBrowsingData} clears: `\"cookies\"`; `\"cache\"` (the HTTP\ncache and the engine's other caches of fetched resources); `\"storage\"` (localStorage,\nsessionStorage, IndexedDB, Web SQL, the file system / OPFS); `\"serviceWorkers\"` (registrations\nand Cache Storage); `\"history\"` (the history the engine keeps, never a live view's back /\nforward list); `\"passwords\"` (saved passwords and autofill, where the engine stores them).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "ClearBrowsingDataOptions",
+          "slug": "ClearBrowsingDataOptions",
+          "kind": "interface",
+          "signature": "interface ClearBrowsingDataOptions",
+          "doc": "What clearBrowsingData clears.",
+          "docFull": "What {@linkcode clearBrowsingData} clears.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "partition",
+              "signature": "partition?: string",
+              "doc": "The web view partition ({@linkcode CreateWebViewOptions.partition}; default\n`\"webview:default\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "kinds",
+              "signature": "kinds?: ClearBrowsingDataKind[] | \"all\"",
+              "doc": "What to clear: a non-empty list of kinds, or `\"all\"` (default)."
+            },
+            {
+              "kind": "property",
+              "name": "since",
+              "signature": "since?: Date | number",
+              "doc": "Clear only what was stored or changed at or after this time (a `Date` or milliseconds since\nthe UNIX epoch); absent or `0`: everything."
+            }
+          ]
+        },
+        {
+          "name": "ClearBrowsingDataResult",
+          "slug": "ClearBrowsingDataResult",
+          "kind": "interface",
+          "signature": "interface ClearBrowsingDataResult",
+          "doc": "What clearBrowsingData resolves.",
+          "docFull": "What {@linkcode clearBrowsingData} resolves.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "unsupported",
+              "signature": "unsupported: ClearBrowsingDataKind[]",
+              "doc": "The requested kinds this engine could not clear (for this partition now, or for `since`), left\nas they were; every other one was cleared. Empty when all were."
+            },
+            {
+              "kind": "property",
+              "name": "reason",
+              "signature": "reason?: string",
+              "doc": "Why those weren't cleared (absent when all were)."
+            }
+          ]
+        },
+        {
           "name": "connectLocalIpc",
           "slug": "connectLocalIpc",
           "kind": "function",
@@ -46291,8 +46361,8 @@
             {
               "kind": "property",
               "name": "allowPopups",
-              "signature": "allowPopups?: \"deny\" | \"same-view\" | \"browser\"",
-              "doc": "What `window.open` / a `target=\"_blank\"` link in the view does: `\"same-view\"` (default) loads\nit in this view, `\"browser\"` opens it in the system browser, `\"deny\"` opens nothing and fires\n`new-window`."
+              "signature": "allowPopups?: \"deny\" | \"same-view\" | \"browser\" | \"window\"",
+              "doc": "What `window.open` / a `target=\"_blank\"` link in the view does: `\"same-view\"` (default) loads\nit in this view, `\"browser\"` opens it in the system browser, `\"deny\"` opens nothing and fires\n`new-window`, `\"window\"` opens a popup the page opened on a user gesture in a window of its\nown with a web view of its own (where `webViewCapabilities().popupWindows`; elsewhere the\ncreate rejects `unsupported`), handed over on `new-window` (`disposition: \"popup-window\"`) as\na {@linkcode WebViewHandle}. A popup shares this view's options (its partition, so the same\ncookies and storage) and, where the engine keeps it, the page's `window.opener`; its page's\n`window.close()` closes it. A popup with no user gesture, or past 16 open at once, is not\nopened (`new-window` with `\"popup\"` / `\"tab\"`, as under `\"deny\"`). A link opened with\nCmd / Ctrl or the middle button is never a popup: it fires `new-window` with a tab disposition\nwhatever this says ({@linkcode WebViewNewWindowEvent})."
             },
             {
               "kind": "property",
@@ -51961,6 +52031,19 @@
                 }
               ],
               "returns": "Its handle (capture resolves a Blob). Rejects with a DesktopCapError: unsupported on a runtime without web views, not_allowed_url, limit, validation."
+            },
+            {
+              "kind": "method",
+              "name": "clearBrowsingData",
+              "signature": "clearBrowsingData(options?: ClearBrowsingDataOptions): Promise<ClearBrowsingDataResult>",
+              "doc": "Clear a web view partition's browsing data (the page's `clearBrowsingData` from\n`denext/desktop/window`): cookies, caches, storage, service workers, history, saved\npasswords, whether or not a view of the partition is open. Its views keep their pages and\nhistory; a reload sees the cleared state. Never the app's own storage. Not tied to this\nwindow: any window's ref clears the same partition.",
+              "params": [
+                {
+                  "name": "options",
+                  "doc": "The partition (default \"webview:default\"), the kinds (default \"all\") and since (a Date or epoch milliseconds: only what changed from then on)."
+                }
+              ],
+              "returns": "The kinds the engine could not clear (empty when all were). Rejects with a DesktopCapError: unsupported where webViewCapabilities().clearBrowsingData is false, validation, failed."
             }
           ]
         },
@@ -55306,6 +55389,26 @@
           ]
         },
         {
+          "name": "WebViewClosedEvent",
+          "slug": "WebViewClosedEvent",
+          "kind": "interface",
+          "signature": "interface WebViewClosedEvent",
+          "doc": "A web view's closed event (WebViewEventMap).",
+          "docFull": "A web view's `closed` event ({@linkcode WebViewEventMap}).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "openerId",
+              "signature": "openerId?: string",
+              "doc": "A popup's (`allowPopups: \"window\"`): the id of the view that opened it."
+            }
+          ]
+        },
+        {
           "name": "WebViewDownloadAction",
           "slug": "WebViewDownloadAction",
           "kind": "typeAlias",
@@ -55646,8 +55749,8 @@
             {
               "kind": "property",
               "name": "new-window",
-              "signature": "\"new-window\": { url: string; disposition: \"popup\" | \"tab\" }",
-              "doc": "A popup was refused (only with `allowPopups: \"deny\"`)."
+              "signature": "\"new-window\": WebViewNewWindowEvent",
+              "doc": "A popup, or a link the view didn't open in place: a refused popup, a link opened as a tab\n(Cmd / Ctrl or the middle button), or a popup opened in a window of its own\n(`allowPopups: \"window\"`). See {@linkcode WebViewNewWindowEvent}."
             },
             {
               "kind": "property",
@@ -55694,8 +55797,8 @@
             {
               "kind": "property",
               "name": "closed",
-              "signature": "closed: Record<string, never>",
-              "doc": "The view closed (its `close()`, or its window closed). Nothing follows it."
+              "signature": "closed: WebViewClosedEvent",
+              "doc": "The view closed (its `close()`, or its window closed; a popup's also when its page called\n`window.close()`). Nothing follows it. A popup's carries `openerId`, the id of the view that\nopened it."
             }
           ]
         },
@@ -55728,6 +55831,12 @@
               "name": "id",
               "signature": "readonly id: string",
               "doc": "Its id (the runtime's, as a string)."
+            },
+            {
+              "kind": "property",
+              "name": "openerId",
+              "signature": "readonly openerId?: string",
+              "doc": "A popup's (`allowPopups: \"window\"`, handed over on its opener's `new-window`): the id of the\nview whose page opened it. Absent for a view made with {@linkcode createWebView}."
             },
             {
               "kind": "method",
@@ -55956,6 +56065,30 @@
           "signature": "type WebViewLoadState = \"loading\" | \"interactive\" | \"complete\" | \"failed\"",
           "doc": "A web view's last load state.",
           "docFull": "A web view's last load state.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "WebViewNewWindowDisposition",
+          "slug": "WebViewNewWindowDisposition",
+          "kind": "typeAlias",
+          "signature": "type WebViewNewWindowDisposition = \"popup\" | \"tab\" | \"background-tab\" | \"foreground-tab\" | \"popup-window\"",
+          "doc": "Where a new-window link or popup was headed:",
+          "docFull": "Where a `new-window` link or popup was headed:\n\n- `\"popup\"` / `\"tab\"`: a popup the view didn't open (`allowPopups: \"deny\"`, or one `\"window\"`\n  could not open: no user gesture, or too many open); `\"popup\"` when the page asked for window\n  features.\n- `\"background-tab\"` / `\"foreground-tab\"`: the user opened a link with Cmd (macOS) / Ctrl\n  (Windows, Linux) held, or with the middle button; `\"foreground-tab\"` with Shift held too.\n  Nothing loads, whatever `allowPopups` says: the app opens `url` where it likes.\n- `\"popup-window\"` (`allowPopups: \"window\"`): the popup opened in a window of its own.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "WebViewNewWindowEvent",
+          "slug": "WebViewNewWindowEvent",
+          "kind": "typeAlias",
+          "signature": "type WebViewNewWindowEvent = { url: string; disposition: \"popup\" | \"tab\" | \"background-tab\" | \"foreground-tab\" } | { url: string; disposition: \"popup-window\"; windowId: number; webViewId: string; webView: WebViewHandle }",
+          "doc": "A web view's new-window event (WebViewEventMap). For \"popup-window\" the popup is already open in a window of its own, with a view of its own: webView is its handle (the same calls and events as a view from createWebView; its openerId is this view's id), whose closed ends only the popup. The popup's window is not one of the app's windows (getWindows() doesn't list it): windowId is the runtime's id for it. A popup handed over while nothing listens to the opener's new-window is closed at once.",
+          "docFull": "A web view's `new-window` event ({@linkcode WebViewEventMap}). For `\"popup-window\"` the popup is\nalready open in a window of its own, with a view of its own: `webView` is its handle (the same\ncalls and events as a view from {@linkcode createWebView}; its `openerId` is this view's id),\nwhose `closed` ends only the popup. The popup's window is not one of the app's windows\n(`getWindows()` doesn't list it): `windowId` is the runtime's id for it. A popup handed over\nwhile nothing listens to the opener's `new-window` is closed at once.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -58506,6 +58639,95 @@
           "denextOnly": true
         },
         {
+          "name": "clearBrowsingData",
+          "slug": "clearBrowsingData",
+          "kind": "function",
+          "signature": "clearBrowsingData(opts?: ClearBrowsingDataOptions): Promise<ClearBrowsingDataResult>",
+          "doc": "Clear a web view partition's browsing data (cookies, caches, storage, service workers, history, saved passwords), whether or not a view of it is open. The partition's views keep their pages and history: a reload sees the cleared state. Never the app's own storage.",
+          "docFull": "Clear a web view partition's browsing data (cookies, caches, storage, service workers, history,\nsaved passwords), whether or not a view of it is open. The partition's views keep their pages\nand history: a reload sees the cleared state. Never the app's own storage.",
+          "params": [
+            {
+              "name": "opts",
+              "doc": "The partition (default \"webview:default\"), the kinds (default \"all\") and since."
+            }
+          ],
+          "returns": "The kinds the engine could not clear (empty when all were). Rejects unsupported where webViewCapabilities().clearBrowsingData is false, validation for a bad partition, kind or since, failed when the engine failed (some kinds may have been cleared); off desktop unavailable.",
+          "examples": [
+            "```ts\nimport { clearBrowsingData, webViewCapabilities } from \"denext/desktop/window\";\n\nif ((await webViewCapabilities()).clearBrowsingData) {\n  const { unsupported } = await clearBrowsingData({\n    partition: \"mail\",\n    kinds: [\"cookies\", \"storage\"],\n  });\n  if (unsupported.length > 0) console.warn(\"not cleared:\", unsupported);\n}\n```"
+          ],
+          "denextOnly": true
+        },
+        {
+          "name": "ClearBrowsingDataKind",
+          "slug": "ClearBrowsingDataKind",
+          "kind": "typeAlias",
+          "signature": "type ClearBrowsingDataKind = \"cookies\" | \"cache\" | \"storage\" | \"serviceWorkers\" | \"history\" | \"passwords\"",
+          "doc": "A kind of browsing data clearBrowsingData clears: \"cookies\"; \"cache\" (the HTTP cache and the engine's other caches of fetched resources); \"storage\" (localStorage, sessionStorage, IndexedDB, Web SQL, the file system / OPFS); \"serviceWorkers\" (registrations and Cache Storage); \"history\" (the history the engine keeps, never a live view's back / forward list); \"passwords\" (saved passwords and autofill, where the engine stores them).",
+          "docFull": "A kind of browsing data {@linkcode clearBrowsingData} clears: `\"cookies\"`; `\"cache\"` (the HTTP\ncache and the engine's other caches of fetched resources); `\"storage\"` (localStorage,\nsessionStorage, IndexedDB, Web SQL, the file system / OPFS); `\"serviceWorkers\"` (registrations\nand Cache Storage); `\"history\"` (the history the engine keeps, never a live view's back /\nforward list); `\"passwords\"` (saved passwords and autofill, where the engine stores them).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "ClearBrowsingDataOptions",
+          "slug": "ClearBrowsingDataOptions",
+          "kind": "interface",
+          "signature": "interface ClearBrowsingDataOptions",
+          "doc": "What clearBrowsingData clears.",
+          "docFull": "What {@linkcode clearBrowsingData} clears.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "partition",
+              "signature": "partition?: string",
+              "doc": "The web view partition ({@linkcode CreateWebViewOptions.partition}; default\n`\"webview:default\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "kinds",
+              "signature": "kinds?: ClearBrowsingDataKind[] | \"all\"",
+              "doc": "What to clear: a non-empty list of kinds, or `\"all\"` (default)."
+            },
+            {
+              "kind": "property",
+              "name": "since",
+              "signature": "since?: Date | number",
+              "doc": "Clear only what was stored or changed at or after this time (a `Date` or milliseconds since\nthe UNIX epoch); absent or `0`: everything."
+            }
+          ]
+        },
+        {
+          "name": "ClearBrowsingDataResult",
+          "slug": "ClearBrowsingDataResult",
+          "kind": "interface",
+          "signature": "interface ClearBrowsingDataResult",
+          "doc": "What clearBrowsingData resolves.",
+          "docFull": "What {@linkcode clearBrowsingData} resolves.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "unsupported",
+              "signature": "unsupported: ClearBrowsingDataKind[]",
+              "doc": "The requested kinds this engine could not clear (for this partition now, or for `since`), left\nas they were; every other one was cleared. Empty when all were."
+            },
+            {
+              "kind": "property",
+              "name": "reason",
+              "signature": "reason?: string",
+              "doc": "Why those weren't cleared (absent when all were)."
+            }
+          ]
+        },
+        {
           "name": "CloseReason",
           "slug": "CloseReason",
           "kind": "typeAlias",
@@ -58619,8 +58841,8 @@
             {
               "kind": "property",
               "name": "allowPopups",
-              "signature": "allowPopups?: \"deny\" | \"same-view\" | \"browser\"",
-              "doc": "What `window.open` / a `target=\"_blank\"` link in the view does: `\"same-view\"` (default) loads\nit in this view, `\"browser\"` opens it in the system browser, `\"deny\"` opens nothing and fires\n`new-window`."
+              "signature": "allowPopups?: \"deny\" | \"same-view\" | \"browser\" | \"window\"",
+              "doc": "What `window.open` / a `target=\"_blank\"` link in the view does: `\"same-view\"` (default) loads\nit in this view, `\"browser\"` opens it in the system browser, `\"deny\"` opens nothing and fires\n`new-window`, `\"window\"` opens a popup the page opened on a user gesture in a window of its\nown with a web view of its own (where `webViewCapabilities().popupWindows`; elsewhere the\ncreate rejects `unsupported`), handed over on `new-window` (`disposition: \"popup-window\"`) as\na {@linkcode WebViewHandle}. A popup shares this view's options (its partition, so the same\ncookies and storage) and, where the engine keeps it, the page's `window.opener`; its page's\n`window.close()` closes it. A popup with no user gesture, or past 16 open at once, is not\nopened (`new-window` with `\"popup\"` / `\"tab\"`, as under `\"deny\"`). A link opened with\nCmd / Ctrl or the middle button is never a popup: it fires `new-window` with a tab disposition\nwhatever this says ({@linkcode WebViewNewWindowEvent})."
             },
             {
               "kind": "property",
@@ -60550,8 +60772,8 @@
           "slug": "webViewCapabilities-fn",
           "kind": "function",
           "signature": "webViewCapabilities(): Promise<WebViewCapabilities>",
-          "doc": "Whether this window can host web views, on which engine, and which of their features work (capture, evaluate, zOrder, zoom, find, devTools, contextMenu, print, clipboard, menuAccelerators, unhandledKeys, forwardKeys, blur, keyUp, forwardKeysBeforeMenu, downloadEvents, downloadPause, permissionRequests). On a runtime without web views it resolves supported: false and every feature false; a feature the engine or runtime lacks is false, and its call rejects unsupported.",
-          "docFull": "Whether this window can host web views, on which engine, and which of their features work\n(`capture`, `evaluate`, `zOrder`, `zoom`, `find`, `devTools`, `contextMenu`, `print`,\n`clipboard`, `menuAccelerators`, `unhandledKeys`, `forwardKeys`, `blur`, `keyUp`,\n`forwardKeysBeforeMenu`, `downloadEvents`, `downloadPause`, `permissionRequests`). On a runtime without web views it resolves `supported: false` and every feature\n`false`; a feature the engine or runtime lacks is `false`, and its call rejects `unsupported`.",
+          "doc": "Whether this window can host web views, on which engine, and which of their features work (capture, evaluate, zOrder, zoom, find, devTools, contextMenu, print, clipboard, menuAccelerators, unhandledKeys, forwardKeys, blur, keyUp, forwardKeysBeforeMenu, downloadEvents, downloadPause, permissionRequests, popupWindows, clearBrowsingData). On a runtime without web views it resolves supported: false and every feature false; a feature the engine or runtime lacks is false, and its call rejects unsupported.",
+          "docFull": "Whether this window can host web views, on which engine, and which of their features work\n(`capture`, `evaluate`, `zOrder`, `zoom`, `find`, `devTools`, `contextMenu`, `print`,\n`clipboard`, `menuAccelerators`, `unhandledKeys`, `forwardKeys`, `blur`, `keyUp`,\n`forwardKeysBeforeMenu`, `downloadEvents`, `downloadPause`, `permissionRequests`,\n`popupWindows`, `clearBrowsingData`). On a runtime without web views it resolves\n`supported: false` and every feature `false`; a feature the engine or runtime lacks is `false`,\nand its call rejects `unsupported`.",
           "params": [],
           "returns": "The capabilities. Off desktop it rejects unavailable.",
           "examples": [],
@@ -60688,6 +60910,38 @@
               "name": "permissionRequests",
               "signature": "permissionRequests: boolean",
               "doc": "Whether `permissions: \"app\"` works ({@linkcode WebViewHandle.setPermissionRequestHandler})."
+            },
+            {
+              "kind": "property",
+              "name": "popupWindows",
+              "signature": "popupWindows: boolean",
+              "doc": "Whether `allowPopups: \"window\"` works (popups in windows of their own)."
+            },
+            {
+              "kind": "property",
+              "name": "clearBrowsingData",
+              "signature": "clearBrowsingData: boolean",
+              "doc": "Whether {@linkcode clearBrowsingData} works."
+            }
+          ]
+        },
+        {
+          "name": "WebViewClosedEvent",
+          "slug": "WebViewClosedEvent",
+          "kind": "interface",
+          "signature": "interface WebViewClosedEvent",
+          "doc": "A web view's closed event (WebViewEventMap).",
+          "docFull": "A web view's `closed` event ({@linkcode WebViewEventMap}).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "openerId",
+              "signature": "openerId?: string",
+              "doc": "A popup's (`allowPopups: \"window\"`): the id of the view that opened it."
             }
           ]
         },
@@ -61044,8 +61298,8 @@
             {
               "kind": "property",
               "name": "new-window",
-              "signature": "\"new-window\": { url: string; disposition: \"popup\" | \"tab\" }",
-              "doc": "A popup was refused (only with `allowPopups: \"deny\"`)."
+              "signature": "\"new-window\": WebViewNewWindowEvent",
+              "doc": "A popup, or a link the view didn't open in place: a refused popup, a link opened as a tab\n(Cmd / Ctrl or the middle button), or a popup opened in a window of its own\n(`allowPopups: \"window\"`). See {@linkcode WebViewNewWindowEvent}."
             },
             {
               "kind": "property",
@@ -61092,8 +61346,8 @@
             {
               "kind": "property",
               "name": "closed",
-              "signature": "closed: Record<string, never>",
-              "doc": "The view closed (its `close()`, or its window closed). Nothing follows it."
+              "signature": "closed: WebViewClosedEvent",
+              "doc": "The view closed (its `close()`, or its window closed; a popup's also when its page called\n`window.close()`). Nothing follows it. A popup's carries `openerId`, the id of the view that\nopened it."
             }
           ]
         },
@@ -61126,6 +61380,12 @@
               "name": "id",
               "signature": "readonly id: string",
               "doc": "Its id (the runtime's, as a string)."
+            },
+            {
+              "kind": "property",
+              "name": "openerId",
+              "signature": "readonly openerId?: string",
+              "doc": "A popup's (`allowPopups: \"window\"`, handed over on its opener's `new-window`): the id of the\nview whose page opened it. Absent for a view made with {@linkcode createWebView}."
             },
             {
               "kind": "method",
@@ -61354,6 +61614,30 @@
           "signature": "type WebViewLoadState = \"loading\" | \"interactive\" | \"complete\" | \"failed\"",
           "doc": "A web view's last load state.",
           "docFull": "A web view's last load state.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "WebViewNewWindowDisposition",
+          "slug": "WebViewNewWindowDisposition",
+          "kind": "typeAlias",
+          "signature": "type WebViewNewWindowDisposition = \"popup\" | \"tab\" | \"background-tab\" | \"foreground-tab\" | \"popup-window\"",
+          "doc": "Where a new-window link or popup was headed:",
+          "docFull": "Where a `new-window` link or popup was headed:\n\n- `\"popup\"` / `\"tab\"`: a popup the view didn't open (`allowPopups: \"deny\"`, or one `\"window\"`\n  could not open: no user gesture, or too many open); `\"popup\"` when the page asked for window\n  features.\n- `\"background-tab\"` / `\"foreground-tab\"`: the user opened a link with Cmd (macOS) / Ctrl\n  (Windows, Linux) held, or with the middle button; `\"foreground-tab\"` with Shift held too.\n  Nothing loads, whatever `allowPopups` says: the app opens `url` where it likes.\n- `\"popup-window\"` (`allowPopups: \"window\"`): the popup opened in a window of its own.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "WebViewNewWindowEvent",
+          "slug": "WebViewNewWindowEvent",
+          "kind": "typeAlias",
+          "signature": "type WebViewNewWindowEvent = { url: string; disposition: \"popup\" | \"tab\" | \"background-tab\" | \"foreground-tab\" } | { url: string; disposition: \"popup-window\"; windowId: number; webViewId: string; webView: WebViewHandle }",
+          "doc": "A web view's new-window event (WebViewEventMap). For \"popup-window\" the popup is already open in a window of its own, with a view of its own: webView is its handle (the same calls and events as a view from createWebView; its openerId is this view's id), whose closed ends only the popup. The popup's window is not one of the app's windows (getWindows() doesn't list it): windowId is the runtime's id for it. A popup handed over while nothing listens to the opener's new-window is closed at once.",
+          "docFull": "A web view's `new-window` event ({@linkcode WebViewEventMap}). For `\"popup-window\"` the popup is\nalready open in a window of its own, with a view of its own: `webView` is its handle (the same\ncalls and events as a view from {@linkcode createWebView}; its `openerId` is this view's id),\nwhose `closed` ends only the popup. The popup's window is not one of the app's windows\n(`getWindows()` doesn't list it): `windowId` is the runtime's id for it. A popup handed over\nwhile nothing listens to the opener's `new-window` is closed at once.",
           "params": [],
           "returns": "",
           "examples": [],
