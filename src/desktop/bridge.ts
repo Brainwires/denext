@@ -75,6 +75,7 @@ import { desktopConfirm } from "./message-box.ts";
 import type { DesktopWillNavigateHandler } from "./will-navigate.ts";
 import type { DesktopNotificationClickListener } from "./notification-clicks.ts";
 import type { DesktopSetWebAuthnProvider } from "./webauthn-provider.ts";
+import type { DesktopAutofillRefusedEvent, DesktopSetAutofillHandler } from "./autofill.ts";
 import { authenticator, type DesktopAuthenticator } from "./authenticator.ts";
 import type { DesktopOpenUrlHandler } from "./launch-events.ts";
 import { desktopBackendNotifier, type DesktopNotify } from "./notify.ts";
@@ -200,6 +201,17 @@ export interface DesktopBridgeOptions {
    * `false`.
    */
   readonly setWebAuthnProvider?: DesktopSetWebAuthnProvider;
+  /**
+   * The app's one autofill slot: what {@link DesktopExtensionHost.setAutofillHandler} delegates
+   * to. Without it (no desktop runtime, a test) the call installs nothing and returns `false`.
+   */
+  readonly setAutofillHandler?: DesktopSetAutofillHandler;
+  /**
+   * Subscribe to the runtime's refused autofill answers: what
+   * {@link DesktopExtensionHost.onAutofillRefused} delegates to. Without it a subscription is kept
+   * by nobody.
+   */
+  readonly onAutofillRefused?: (fn: (event: DesktopAutofillRefusedEvent) => void) => () => void;
   /**
    * The platform authenticator {@link DesktopExtensionHost.authenticator} is (default: the one
    * `denext/desktop` exports).
@@ -666,6 +678,13 @@ export function createDesktopBridge(
       }
       return options.setWebAuthnProvider?.(handler, providerOptions) ?? false;
     },
+    setAutofillHandler: (handler) => {
+      if (handler !== null && typeof handler !== "function") {
+        throw new TypeError("desktop: the autofill handler must be a function or null");
+      }
+      return options.setAutofillHandler?.(handler) ?? false;
+    },
+    onAutofillRefused: (fn) => options.onAutofillRefused?.(fn) ?? (() => {}),
     authenticator: options.authenticator ?? authenticator,
     windows: () => lifecycle.windows(),
     secureStore: secureStoreOf(cap),

@@ -18,6 +18,7 @@
  *   `respondToPermissionRequest` `{ request, allow }` → `null`.
  * - `clearBrowsingData` `{ partition?, kinds?, since? }` (`kinds` `"all"` or a non-empty list,
  *   `since` milliseconds since the epoch) → `{ unsupported, reason? }`.
+ * - The content rules methods (`contentRulesCompile` …), described in `./webview-content-rules.ts`.
  * - Event `webview` `{ id, event, detail }` to the window's page, for each view the page made
  *   (`detail` the draft's `WebViewEventMap` shape); `closed` is the last one for an id (a
  *   popup's `{ openerId }`). A `new-window` with `disposition: "popup-window"` carries
@@ -53,6 +54,12 @@ import { type DesktopCapability, DesktopCapError } from "../extension.ts";
 import { confineRelative, refuseReservedDataPath } from "../path-scope.ts";
 import type { PickedPaths } from "../picked-paths.ts";
 import { runShellTool, shellPathCommand } from "./shell.ts";
+import {
+  type ContentRulesHost,
+  createContentRules,
+  type RuntimeContentRules,
+} from "./webview-content-rules.ts";
+import type { DesktopContentRulesApi } from "../webview-content-rules.ts";
 import type {
   ClearBrowsingDataKind,
   ClearBrowsingDataOptions,
@@ -212,11 +219,13 @@ export interface WebViewHostOptions {
   readonly window: { createWebView?(options: RuntimeWebViewOptions): unknown } | undefined;
   /**
    * `Deno.desktop` (`webViewCapabilities()` from the runtime that has web views,
-   * `clearBrowsingData()` from one that clears their data).
+   * `clearBrowsingData()` from one that clears their data, `contentRules` from one with content
+   * blocking).
    */
   readonly api: {
     webViewCapabilities?(): unknown;
     clearBrowsingData?(options: RuntimeClearBrowsingDataOptions): Promise<unknown>;
+    contentRules?: RuntimeContentRules;
   } | undefined;
   /** `desktop.webViews` as resolved (default: 8 per window, any http(s) origin). */
   readonly settings?: () => DesktopWebViewSettings;
@@ -260,6 +269,8 @@ export interface WebViewHost {
   create(options: CreateWebViewOptions): Promise<WebViewHandle>;
   /** `win.clearBrowsingData` for `desktop.ts`: the page's checks, then the runtime. */
   clearBrowsingData(options?: ClearBrowsingDataOptions): Promise<ClearBrowsingDataResult>;
+  /** `win.compileContentRules` … for `desktop.ts`: the page's checks, then the runtime. */
+  readonly contentRules: DesktopContentRulesApi;
   /** How many views the window has open (popups in windows of their own not counted). */
   count(): number;
   /**
@@ -630,11 +641,61 @@ function capabilitiesOf(h: HostState): WebViewCapabilities {
     permissionRequests: false,
     popupWindows: false,
     clearBrowsingData: false,
+    contentBlocking: false,
+    contentBlockedCount: false,
   };
   if (!supported) return out;
   const engine = caps.engine;
   if (typeof engine === "string" && ENGINES.has(engine)) out.engines = [engine as WebViewEngine];
-  return withPauseRule({ ...out, ...featuresOf(h, caps), clearBrowsingData: canClear(h, caps) });
+  return withPauseRule({
+    ...out,
+    ...featuresOf(h, caps),
+    clearBrowsingData: canClear(h, caps),
+    ...blockingOf(h, caps),
+  });
+}
+
+/** The `Deno.desktop.contentRules` members content blocking needs (`blockedCount` is the count's). */
+const CONTENT_RULES_MEMBERS = [
+  "compile",
+  "remove",
+  "set",
+  "setForPartition",
+  "allowSites",
+  "actions",
+];
+
+/**
+ * `contentBlocking` (the runtime's bit and its `Deno.desktop.contentRules` calls) and
+ * `contentBlockedCount` (blocking, the count's bit and `blockedCount`).
+ */
+function blockingOf(
+  h: HostState,
+  caps: Record<string, unknown>,
+): Pick<WebViewCapabilities, "contentBlocking" | "contentBlockedCount"> {
+  const rules = (h.options.api?.contentRules ?? {}) as Record<string, unknown>;
+  const has = (m: string) => typeof rules[m] === "function";
+  const contentBlocking = caps.contentBlocking === true && CONTENT_RULES_MEMBERS.every(has);
+  return {
+    contentBlocking,
+    contentBlockedCount: contentBlocking && caps.contentBlockedCount === true &&
+      has("blockedCount"),
+  };
+}
+
+/** The content rules calls of host `h`, over `Deno.desktop.contentRules`. */
+function contentRulesOf(h: HostState): ContentRulesHost {
+  return createContentRules({
+    rules: () => h.options.api?.contentRules,
+    enabled: () => capabilitiesOf(h).contentBlocking,
+    counts: () => capabilitiesOf(h).contentBlockedCount,
+    pageViewId: (id) => {
+      const entry = typeof id === "string" ? h.views.get(id) : undefined;
+      return entry && entry.owner === "page" && !entry.closed ? entry.view.id : undefined;
+    },
+    fail,
+    fromRuntime,
+  });
 }
 
 /** The runtime's `clearData` bit and its `Deno.desktop.clearBrowsingData` call. */
@@ -1371,8 +1432,10 @@ async function clearData(h: HostState, raw: unknown): Promise<ClearBrowsingDataR
  */
 export function createWebViewHost(options: WebViewHostOptions): WebViewHost {
   const h: HostState = { options, views: new Map() };
+  const rules = contentRulesOf(h);
   return {
     methods: {
+      ...rules.methods,
       webViewCapabilities: { handler: () => capabilitiesOf(h) },
       webViewCreate: {
         handler: (args) => ({ id: open(h, argsOf(args).options, "page").id }),
@@ -1398,6 +1461,7 @@ export function createWebViewHost(options: WebViewHostOptions): WebViewHost {
       }
     },
     clearBrowsingData: (opts) => clearData(h, opts ?? {}),
+    contentRules: rules.api,
     count: () => windowViewCount(h),
     windowClosed: () => {
       for (const entry of [...h.views.values()]) {

@@ -575,6 +575,17 @@ export interface WebViewCapabilities {
   popupWindows: boolean;
   /** Whether {@linkcode clearBrowsingData} works. */
   clearBrowsingData: boolean;
+  /**
+   * Whether content blocking works (`compileContentRules`, `setContentRules`,
+   * `setPartitionContentRules`, `allowContentRulesSite`, `removeContentRules`); which rule
+   * actions this engine enforces: `contentRuleActions()`.
+   */
+  contentBlocking: boolean;
+  /**
+   * Whether `contentBlockedCount` counts the requests a view's lists blocked (WebView2, CEF;
+   * WKWebView and WebKitGTK block inside WebKit and report nothing).
+   */
+  contentBlockedCount: boolean;
 }
 
 /** A web view (from {@linkcode createWebView}, or `win.createWebView` in `desktop.ts`). */
@@ -940,9 +951,9 @@ export async function createWebView(opts: CreateWebViewOptions): Promise<WebView
  * (`capture`, `evaluate`, `zOrder`, `zoom`, `find`, `devTools`, `contextMenu`, `print`,
  * `clipboard`, `menuAccelerators`, `unhandledKeys`, `forwardKeys`, `blur`, `keyUp`,
  * `forwardKeysBeforeMenu`, `downloadEvents`, `downloadPause`, `permissionRequests`,
- * `popupWindows`, `clearBrowsingData`). On a runtime without web views it resolves
- * `supported: false` and every feature `false`; a feature the engine or runtime lacks is `false`,
- * and its call rejects `unsupported`.
+ * `popupWindows`, `clearBrowsingData`, `contentBlocking`, `contentBlockedCount`). On a runtime
+ * without web views it resolves `supported: false` and every feature `false`; a feature the engine
+ * or runtime lacks is `false`, and its call rejects `unsupported`.
  *
  * @returns The capabilities. Off desktop it rejects `unavailable`.
  */
@@ -978,6 +989,8 @@ export async function webViewCapabilities(): Promise<WebViewCapabilities> {
     permissionRequests: flag("permissionRequests"),
     popupWindows: flag("popupWindows"),
     clearBrowsingData: flag("clearBrowsingData"),
+    contentBlocking: flag("contentBlocking"),
+    contentBlockedCount: flag("contentBlocking") && flag("contentBlockedCount"),
   };
 }
 

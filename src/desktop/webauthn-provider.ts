@@ -31,6 +31,8 @@
  * @module
  */
 
+import { withDenextIds } from "./runtime-ids.ts";
+
 /**
  * A WebAuthn ceremony a page started (`navigator.credentials.create()` or `.get()`) in one of the
  * app's windows or embedded web views, as the provider's handler receives it: the runtime's
@@ -235,26 +237,6 @@ export interface WebAuthnProviderHost {
   installed(): boolean;
 }
 
-/** The request the handler gets: the runtime's, every field unchanged, plus the denext ids. */
-function mapRequest(
-  raw: RuntimeWebAuthnRequest,
-  windowOf: ((windowId: number) => string | undefined) | undefined,
-): DesktopWebAuthnRequest {
-  const windowId = typeof raw.windowId === "number" ? raw.windowId : 0;
-  const webviewId = typeof raw.webviewId === "number" ? raw.webviewId : 0;
-  let window = "";
-  try {
-    window = windowOf?.(windowId) ?? "";
-  } catch {
-    window = "";
-  }
-  return Object.freeze({
-    ...raw,
-    window,
-    ...(webviewId !== 0 ? { webView: String(webviewId) } : {}),
-  }) as unknown as DesktopWebAuthnRequest;
-}
-
 /**
  * Create the app's WebAuthn provider slot over `Deno.desktop.setWebAuthnProvider`. `set` replaces
  * the handler (the runtime refuses the old one's pending ceremonies), and returns `false`, calling
@@ -281,7 +263,8 @@ export function createWebAuthnProvider(
       }
       const runtimeHandler = handler === null
         ? null
-        : (raw: RuntimeWebAuthnRequest) => handler(mapRequest(raw, options.windowOf));
+        : (raw: RuntimeWebAuthnRequest) =>
+          handler(withDenextIds<DesktopWebAuthnRequest>(raw, options.windowOf));
       const api = desktop as Required<RuntimeWebAuthnApi>;
       const installed =
         (providerOptions === undefined
