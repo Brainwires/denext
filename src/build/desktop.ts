@@ -182,8 +182,12 @@ export type { DesktopUpdaterConfig } from "../desktop/updater.ts";
  * `createWebView` in `denext/desktop/window`).
  */
 export type {
+  ClearBrowsingDataKind,
+  ClearBrowsingDataOptions,
+  ClearBrowsingDataResult,
   CreateWebViewOptions,
   WebViewBounds,
+  WebViewClosedEvent,
   WebViewDownloadAction,
   WebViewDownloadDestination,
   WebViewDownloadDone,
@@ -196,6 +200,8 @@ export type {
   WebViewHandle,
   WebViewKeyEvent,
   WebViewLoadState,
+  WebViewNewWindowDisposition,
+  WebViewNewWindowEvent,
   WebViewPermission,
   WebViewPermissionHandler,
   WebViewPermissionRequest,

@@ -8,6 +8,22 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **Desktop: web view popups in windows of their own, tab dispositions, and clearing browsing
+  data.** `createWebView({ allowPopups: "window" })` opens a popup the view's page opens on a user
+  gesture in a window of its own with a web view of its own, sharing the opener's partition; the
+  opener's `new-window` event hands it over with `disposition: "popup-window"`, the popup's handle
+  as `webView` (its `openerId` names the opener), `webViewId` and the runtime's `windowId`. The
+  popup's `closed` carries `{ openerId }`; a popup nothing listens for is closed at once; popups
+  don't count against `desktop.webViews.limit`. A link opened with Cmd / Ctrl or the middle button
+  fires `new-window` with `"background-tab"` or `"foreground-tab"` (Shift) whatever `allowPopups`
+  says. `clearBrowsingData({ partition?, kinds?, since? })` from `denext/desktop/window` (and
+  `win.clearBrowsingData` on `desktop.ts`'s window handles) clears a partition's cookies, caches,
+  storage, service workers, history or saved passwords and resolves the kinds the engine could not
+  clear. `webViewCapabilities()` reports `popupWindows` and `clearBrowsingData`; where either is
+  `false` the call rejects `unsupported`.
+
 ## [4.26.0] - 2026-12-08
 
 ### Added

@@ -16,8 +16,15 @@
  *   `{ script }` → `{ value }`; `controlDownload` `{ download, action, target? }` (`target`, for
  *   `"save"` only, a `{ directory, path }` destination resolved here, never an absolute path) and
  *   `respondToPermissionRequest` `{ request, allow }` → `null`.
+ * - `clearBrowsingData` `{ partition?, kinds?, since? }` (`kinds` `"all"` or a non-empty list,
+ *   `since` milliseconds since the epoch) → `{ unsupported, reason? }`.
  * - Event `webview` `{ id, event, detail }` to the window's page, for each view the page made
- *   (`detail` the draft's `WebViewEventMap` shape); `closed` is the last one for an id. The
+ *   (`detail` the draft's `WebViewEventMap` shape); `closed` is the last one for an id (a
+ *   popup's `{ openerId }`). A `new-window` with `disposition: "popup-window"` carries
+ *   `{ url, disposition, windowId, webViewId }` (the popup's runtime window id and its view id as
+ *   a string); the popup is registered here before it is sent, owned by the opener's owner and
+ *   driven by its id like any other view (outside `desktop.webViews.limit`: it is not in this
+ *   window). The
  *   runtime's `key` event is `keydown` or `keyup` by its `type`. `download` and
  *   `permission-request` (views made with `downloads: "app"` / `permissions: "app"`) go to the page
  *   as the runtime reports them; the page's handle decides them. A page load (a reload, a
@@ -47,6 +54,9 @@ import { confineRelative, refuseReservedDataPath } from "../path-scope.ts";
 import type { PickedPaths } from "../picked-paths.ts";
 import { runShellTool, shellPathCommand } from "./shell.ts";
 import type {
+  ClearBrowsingDataKind,
+  ClearBrowsingDataOptions,
+  ClearBrowsingDataResult,
   CreateWebViewOptions,
   WebViewBounds,
   WebViewCapabilities,
@@ -58,6 +68,8 @@ import type {
 } from "../webview.ts";
 import { DEFAULT_WEBVIEW_SETTINGS, type DesktopWebViewSettings } from "../webview-config.ts";
 import {
+  CLEAR_BROWSING_DATA_KINDS,
+  clearBrowsingDataResultOf,
   fireWebViewListeners,
   webViewHandle,
   type WebViewListeners,
@@ -184,14 +196,28 @@ const FEATURES: ReadonlyArray<readonly [keyof WebViewCapabilities, readonly stri
   ["downloadEvents", ["controlDownload"]],
   ["downloadPause", ["controlDownload"]],
   ["permissionRequests", ["respondToPermissionRequest"]],
+  ["popupWindows", []],
 ];
+
+/** `Deno.desktop.clearBrowsingData`'s argument (the runtime's shape). */
+interface RuntimeClearBrowsingDataOptions {
+  partition?: string;
+  kinds?: ClearBrowsingDataKind[] | "all";
+  since?: number;
+}
 
 /** The window and app API members the web views need (each feature-detected). */
 export interface WebViewHostOptions {
   /** The runtime's window (`createWebView` from the runtime that has web views). */
   readonly window: { createWebView?(options: RuntimeWebViewOptions): unknown } | undefined;
-  /** `Deno.desktop` (`webViewCapabilities()` from the runtime that has web views). */
-  readonly api: { webViewCapabilities?(): unknown } | undefined;
+  /**
+   * `Deno.desktop` (`webViewCapabilities()` from the runtime that has web views,
+   * `clearBrowsingData()` from one that clears their data).
+   */
+  readonly api: {
+    webViewCapabilities?(): unknown;
+    clearBrowsingData?(options: RuntimeClearBrowsingDataOptions): Promise<unknown>;
+  } | undefined;
   /** `desktop.webViews` as resolved (default: 8 per window, any http(s) origin). */
   readonly settings?: () => DesktopWebViewSettings;
   /** The app's own origins (refused): `desktop.app.origin`, the origin its pages load from. */
@@ -222,6 +248,8 @@ interface Entry extends WebViewListeners {
   readonly undecided: Set<number>;
   /** A page's view: its permission requests still waiting for the page's answer. */
   readonly unanswered: Set<number>;
+  /** A popup (`allowPopups: "window"`): the view that opened it, and its window's runtime id. */
+  readonly popup?: { readonly openerId: string; readonly windowId: number };
 }
 
 /** What {@linkcode createWebViewHost} returns. */
@@ -230,9 +258,14 @@ export interface WebViewHost {
   readonly methods: DesktopCapability["methods"];
   /** `win.createWebView` for `desktop.ts`. */
   create(options: CreateWebViewOptions): Promise<WebViewHandle>;
-  /** How many views the window has open. */
+  /** `win.clearBrowsingData` for `desktop.ts`: the page's checks, then the runtime. */
+  clearBrowsingData(options?: ClearBrowsingDataOptions): Promise<ClearBrowsingDataResult>;
+  /** How many views the window has open (popups in windows of their own not counted). */
   count(): number;
-  /** The window closed: every view is gone (`closed` to `desktop.ts`'s listeners). */
+  /**
+   * The window closed: every view in it is gone (`closed` to `desktop.ts`'s listeners); the page's
+   * popups, which nothing can reach any more, are closed; `desktop.ts`'s popups stay open.
+   */
   windowClosed(): void;
   /**
    * The window's page loaded again: the page's views' downloads still waiting for an answer are
@@ -342,7 +375,12 @@ function userAgentOf(value: unknown): string {
 
 /** The popup, download and permission policies, checked (only those given). */
 function policiesOf(o: Record<string, unknown>): Partial<RuntimeWebViewOptions> {
-  const allowPopups = oneOf(o.allowPopups, "allowPopups", ["deny", "same-view", "browser"]);
+  const allowPopups = oneOf(o.allowPopups, "allowPopups", [
+    "deny",
+    "same-view",
+    "browser",
+    "window",
+  ]);
   const downloads = oneOf(o.downloads, "downloads", ["deny", "ask", "browser", "app"]);
   const contextMenu = oneOf(o.contextMenu, "contextMenu", ["native", "app"]);
   return {
@@ -406,10 +444,18 @@ function forwardKeyOf(entry: unknown, i: number): string {
 
 /**
  * `downloads: "app"` and `permissions: "app"` need the runtime's events for them
- * (`downloadEvents`, `permissionRequests`): elsewhere the create is `unsupported`.
+ * (`downloadEvents`, `permissionRequests`), `allowPopups: "window"` its popup windows
+ * (`popupWindows`): elsewhere the create is `unsupported`.
  */
 function checkAppDecides(h: HostState, options: RuntimeWebViewOptions): void {
   const caps = capabilitiesOf(h);
+  if (options.allowPopups === "window" && !caps.popupWindows) {
+    throw fail(
+      "unsupported",
+      "this Deno Desktop runtime's web views can't open popups in windows of their own " +
+        '(allowPopups: "window", webViewCapabilities().popupWindows)',
+    );
+  }
   if (options.downloads === "app" && !caps.downloadEvents) {
     throw fail(
       "unsupported",
@@ -582,11 +628,18 @@ function capabilitiesOf(h: HostState): WebViewCapabilities {
     downloadEvents: false,
     downloadPause: false,
     permissionRequests: false,
+    popupWindows: false,
+    clearBrowsingData: false,
   };
   if (!supported) return out;
   const engine = caps.engine;
   if (typeof engine === "string" && ENGINES.has(engine)) out.engines = [engine as WebViewEngine];
-  return withPauseRule({ ...out, ...featuresOf(h, caps) });
+  return withPauseRule({ ...out, ...featuresOf(h, caps), clearBrowsingData: canClear(h, caps) });
+}
+
+/** The runtime's `clearData` bit and its `Deno.desktop.clearBrowsingData` call. */
+function canClear(h: HostState, caps: Record<string, unknown>): boolean {
+  return caps.clearData === true && typeof h.options.api?.clearBrowsingData === "function";
 }
 
 /** Pausing is a download control: nothing to pause without the download events. */
@@ -641,12 +694,13 @@ function dropView(h: HostState, entry: Entry, tellPage: boolean): void {
   h.views.delete(entry.id);
   entry.undecided.clear();
   entry.unanswered.clear();
+  const detail = entry.popup ? { openerId: entry.popup.openerId } : {};
   if (entry.owner === "page" && tellPage) {
-    h.options.emit("webview", { id: entry.id, event: "closed", detail: {} });
+    h.options.emit("webview", { id: entry.id, event: "closed", detail });
   }
   // desktop.ts's view: its running downloads end (`done`), its pending requests go.
   entry.media?.closed();
-  fireListeners(entry, "closed", {});
+  fireListeners(entry, "closed", detail);
   entry.listeners.clear();
 }
 
@@ -701,7 +755,9 @@ function follow(h: HostState, entry: Entry): void {
     entry.view.addEventListener(event, (e) => {
       if (entry.closed) return;
       if (event === "closed") return dropView(h, entry, true);
-      deliver(event, detailOf((e as CustomEvent).detail));
+      const raw = (e as CustomEvent).detail;
+      if (event === "new-window" && isPopupWindow(raw)) return popupOpened(h, entry, raw);
+      deliver(event, detailOf(raw));
     });
   }
   entry.view.addEventListener(RUNTIME_KEY_EVENT, (e) => {
@@ -709,6 +765,69 @@ function follow(h: HostState, entry: Entry): void {
     const key = keyEventOf(detailOf((e as CustomEvent).detail));
     if (key) deliver(key.type, key);
   });
+}
+
+/** The runtime's `new-window` detail of a popup opened in a window of its own. */
+interface RuntimePopupWindow {
+  readonly url?: unknown;
+  readonly disposition: "popup-window";
+  readonly windowId?: unknown;
+  readonly webView?: unknown;
+}
+
+/** Whether a runtime `new-window` detail is a `"popup-window"` one. */
+function isPopupWindow(raw: unknown): raw is RuntimePopupWindow {
+  return typeof raw === "object" && raw !== null &&
+    (raw as { disposition?: unknown }).disposition === "popup-window";
+}
+
+/** The popup view of a `"popup-window"` detail, or `null` when the runtime handed none over. */
+function popupViewOf(raw: RuntimePopupWindow): RuntimeWebView | null {
+  const view = raw.webView as RuntimeWebView | null | undefined;
+  return typeof view === "object" && view !== null && typeof view.addEventListener === "function" &&
+      (typeof view.id === "number" || typeof view.id === "string")
+    ? view
+    : null;
+}
+
+/** The page's `"popup-window"` detail: the URL, the runtime's window id (`-1`: none), view id. */
+function popupDetailOf(raw: RuntimePopupWindow, webViewId: string) {
+  return {
+    url: typeof raw.url === "string" ? raw.url : "",
+    disposition: "popup-window" as const,
+    windowId: typeof raw.windowId === "number" && Number.isFinite(raw.windowId) ? raw.windowId : -1,
+    webViewId,
+  };
+}
+
+/**
+ * `opener`'s page opened a popup in a window of its own (`allowPopups: "window"`): the popup's
+ * view is registered (owned as its opener is, outside the window's limit) and followed before
+ * the event goes out, so none of its own events is missed. The page gets
+ * `{ url, disposition, windowId, webViewId }`; `desktop.ts`'s listeners get the popup's handle as
+ * `webView` too, and a popup of a `desktop.ts` view nothing listens for is closed. A detail with
+ * no popup view (the runtime closed it) is dropped.
+ */
+function popupOpened(h: HostState, opener: Entry, raw: RuntimePopupWindow): void {
+  const view = popupViewOf(raw);
+  if (view === null) return;
+  const id = String(view.id);
+  if (h.views.has(id)) return; // handed over once; a repeat is never expected
+  const detail = popupDetailOf(raw, id);
+  const popup = register(h, view, opener.owner, {
+    openerId: opener.id,
+    windowId: detail.windowId,
+  });
+  if (opener.owner === "page") {
+    h.options.emit("webview", { id: opener.id, event: "new-window", detail });
+    return;
+  }
+  const handle = backendHandle(h, popup);
+  if ((opener.listeners.get("new-window")?.size ?? 0) === 0) {
+    quietly(() => close(h, popup));
+    return;
+  }
+  fireListeners(opener, "new-window", { ...detail, webView: handle });
 }
 
 /** A runtime key event's detail as the page's `keydown` / `keyup` (other types: `null`). */
@@ -745,7 +864,7 @@ function open(h: HostState, raw: unknown, owner: Owner): Entry {
     );
   }
   const limit = settingsOf(h).limit;
-  if (h.views.size >= limit) {
+  if (windowViewCount(h) >= limit) {
     throw fail(
       "limit",
       `this window has ${limit} web views open already (desktop.webViews.limit)`,
@@ -760,6 +879,11 @@ function open(h: HostState, raw: unknown, owner: Owner): Entry {
   if (typeof view !== "object" || view === null || typeof view.addEventListener !== "function") {
     throw fail("failed", "the runtime answered no web view");
   }
+  return register(h, view, owner);
+}
+
+/** Register runtime `view` (a created one, or a popup) and follow its events. */
+function register(h: HostState, view: RuntimeWebView, owner: Owner, popup?: Entry["popup"]): Entry {
   const entry: Entry = {
     id: String(view.id),
     view,
@@ -768,10 +892,18 @@ function open(h: HostState, raw: unknown, owner: Owner): Entry {
     closed: false,
     undecided: new Set(),
     unanswered: new Set(),
+    ...(popup ? { popup } : {}),
   };
   h.views.set(entry.id, entry);
   follow(h, entry);
   return entry;
+}
+
+/** The views in this window (popups in windows of their own not counted). */
+function windowViewCount(h: HostState): number {
+  let n = 0;
+  for (const entry of h.views.values()) if (!entry.popup) n++;
+  return n;
 }
 
 /** The page's view `id` (only its own, open ones; anything else `closed`). */
@@ -1135,7 +1267,7 @@ function callMethod(
 
 /** `desktop.ts`'s handle over `entry`: the same methods, run in-process. */
 function backendHandle(h: HostState, entry: Entry): WebViewHandle {
-  return webViewHandle(entry.id, entry, {
+  return webViewHandle(entry.id, entry, entry.popup?.openerId, {
     call: async (method, args) => await callMethod(h, entry, method, args),
     capture: async (opts) => {
       const bytes = await capture(entry, opts);
@@ -1173,6 +1305,64 @@ function backendHandle(h: HostState, entry: Entry): WebViewHandle {
   });
 }
 
+/** The partition, kinds and `since` of a `clearBrowsingData`, checked (the runtime's rules). */
+function clearOptionsOf(raw: unknown): RuntimeClearBrowsingDataOptions {
+  if (raw !== undefined && raw !== null && objectOf(raw) === undefined) {
+    throw invalid("options must be an object: { partition?, kinds?, since? }");
+  }
+  const o = objectOf(raw) ?? {};
+  return {
+    ...(o.partition !== undefined ? { partition: partitionOf(o.partition) } : {}),
+    ...(o.kinds !== undefined && o.kinds !== "all" ? { kinds: clearKindsOf(o.kinds) } : {}),
+    ...(o.since !== undefined ? { since: sinceOf(o.since) } : {}),
+  };
+}
+
+/** `kinds` as a list: non-empty, each a known kind, duplicates dropped. */
+function clearKindsOf(kinds: unknown): ClearBrowsingDataKind[] {
+  const known = CLEAR_BROWSING_DATA_KINDS as readonly unknown[];
+  if (!Array.isArray(kinds) || kinds.length === 0 || !kinds.every((k) => known.includes(k))) {
+    throw invalid(
+      `kinds must be "all" or a non-empty array of ${
+        CLEAR_BROWSING_DATA_KINDS.map((k) => `"${k}"`).join(", ")
+      }`,
+    );
+  }
+  return [...new Set(kinds as ClearBrowsingDataKind[])];
+}
+
+/** `since` (a `Date` or epoch milliseconds, not before the epoch) as whole milliseconds. */
+function sinceOf(since: unknown): number {
+  const ms = since instanceof Date ? since.getTime() : since;
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) {
+    throw invalid("since must be a Date or milliseconds since the UNIX epoch, not before it");
+  }
+  return Math.trunc(ms);
+}
+
+/**
+ * Clear a web view partition's browsing data: the options checked, `unsupported` where the
+ * runtime can't (`webViewCapabilities().clearBrowsingData`), then `Deno.desktop.clearBrowsingData`.
+ */
+async function clearData(h: HostState, raw: unknown): Promise<ClearBrowsingDataResult> {
+  const options = clearOptionsOf(raw);
+  const api = h.options.api;
+  if (!capabilitiesOf(h).clearBrowsingData || typeof api?.clearBrowsingData !== "function") {
+    throw fail(
+      "unsupported",
+      "this Deno Desktop runtime can't clear web views' browsing data " +
+        "(webViewCapabilities().clearBrowsingData)",
+    );
+  }
+  let out: unknown;
+  try {
+    out = await api.clearBrowsingData(options);
+  } catch (err) {
+    throw fromRuntime(err, "clear the browsing data");
+  }
+  return clearBrowsingDataResultOf(out);
+}
+
 /**
  * Make the web view host of one window.
  *
@@ -1187,6 +1377,7 @@ export function createWebViewHost(options: WebViewHostOptions): WebViewHost {
       webViewCreate: {
         handler: (args) => ({ id: open(h, argsOf(args).options, "page").id }),
       },
+      clearBrowsingData: { handler: (args) => clearData(h, args) },
       webViewCall: {
         handler: (args) => {
           const a = argsOf(args);
@@ -1206,9 +1397,15 @@ export function createWebViewHost(options: WebViewHostOptions): WebViewHost {
         return Promise.reject(err);
       }
     },
-    count: () => h.views.size,
+    clearBrowsingData: (opts) => clearData(h, opts ?? {}),
+    count: () => windowViewCount(h),
     windowClosed: () => {
-      for (const entry of [...h.views.values()]) dropView(h, entry, false);
+      for (const entry of [...h.views.values()]) {
+        // desktop.ts's popups stay reachable through their handles; nothing reaches the page's.
+        if (entry.popup && entry.owner === "backend") continue;
+        dropView(h, entry, false);
+        if (entry.popup) quietly(() => entry.view.close());
+      }
     },
     pageLoaded: () => settleOrphans(h),
   };
