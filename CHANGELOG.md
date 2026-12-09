@@ -47,6 +47,18 @@ and this project adheres to
   and fills the fields. `onAutofillRefused(fn)` hears the answers the runtime refused,
   `autofillCapabilities()` and `runtimeHasAutofill()` from `denext/desktop` say where the hook runs;
   on a runtime or engine without it `setAutofillHandler` returns `false` and nothing throws.
+- **Desktop: FedCM in web views.** `runDesktop({ fedcm: { handler } })`, `setFedcmHandler(handler |
+  null)` on its result and an extension's `host.setFedcmHandler` make the app the browser UI of its
+  web views' FedCM (one handler per app; a later call replaces the earlier). The runtime carries a
+  page's `navigator.credentials.get({ identity })` out itself, every identity-provider fetch with
+  the view's cookies under FedCM's privacy rules, and the handler only shows the account chooser:
+  it gets `"choose"` (`accounts`) and `"signin-needed"` (`loginUrl`, `canRetry`) requests with the
+  runtime's members unchanged, `respond(answer)` included, the window's denext id
+  (`request.window`) and the web view's id (`request.webView`), and answers `{ accountId }`,
+  `{ retry: true }`, `{ cancel: true }` or `undefined` to answer later; a throw cancels.
+  `onFedcmRefused(fn)` hears refused answers and `onFedcmCancel(fn)` the requests a page ended
+  first; `fedcmCapabilities()` and `runtimeHasFedcm()` from `denext/desktop` say where it runs. On a
+  runtime or engine without it `setFedcmHandler` returns `false` and nothing throws.
 
 ### Security
 

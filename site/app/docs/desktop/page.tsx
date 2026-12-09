@@ -1872,6 +1872,100 @@ app.onAutofillRefused(({ kind, answer }) => console.warn("refused", answer, "to"
         </tbody>
       </table>
 
+      <h3 id="desktop-fedcm">FedCM (sign in with an identity provider)</h3>
+      <p>
+        A desktop app can be the browser UI of FedCM in its{" "}
+        <a href="#desktop-web-views">embedded web views</a>: a page&apos;s{" "}
+        <code>{`navigator.credentials.get({ identity: { providers: [...] } })`}</code>{" "}
+        is carried out by the runtime, which makes every request to the identity provider itself
+        (its config, the accounts list, the client metadata, the token), with the view&apos;s
+        cookies and under FedCM&apos;s privacy rules: the provider doesn&apos;t learn which site
+        asked before the user picks an account, and the site learns nothing until then. The app only
+        shows the account chooser and answers. Pass{" "}
+        <code>runDesktop({"{ fedcm: { handler } }"})</code>, or install one later with{" "}
+        <code>setFedcmHandler(handler)</code> on <code>runDesktop</code>&apos;s result or{" "}
+        <code>host.setFedcmHandler(…)</code>{" "}
+        in an extension. There is one handler per app: a later call, from anywhere, replaces the
+        earlier one (the requests it has not answered are cancelled), and <code>null</code>{" "}
+        removes it; without a handler a page&apos;s request rejects <code>NotAllowedError</code>
+        {" "}
+        before anything is fetched.
+      </p>
+      <Code lang="ts">
+        {`import { runDesktop } from "denext/desktop";
+
+const app = await runDesktop({
+  importMetaUrl: import.meta.url,
+  fedcm: {
+    handler: (request) => {
+      if (request.kind === "signin-needed") {
+        // The provider has no signed-in account: open its login page in a tab of the same
+        // partition, then ask again once (canRetry) or give up.
+        openLoginTab(request.loginUrl, request.partition, () =>
+          request.respond(request.canRetry ? { retry: true } : { cancel: true }));
+        return; // answered later
+      }
+      chooser.show(request.id, request.idp, request.accounts, (accountId) =>
+        request.respond(accountId ? { accountId } : { cancel: true }));
+    },
+  },
+});
+app.onFedcmCancel(({ id }) => chooser.close(id)); // the page aborted, navigated or closed`}
+      </Code>
+      <ul>
+        <li>
+          The request is the engine&apos;s: <code>kind</code> (<code>"choose"</code>{" "}
+          with the provider&apos;s <code>accounts</code>, or <code>"signin-needed"</code> with{" "}
+          <code>loginUrl</code> and <code>canRetry</code>), <code>rp</code> (the page&apos;s{" "}
+          <code>origin</code> and <code>topOrigin</code>), <code>idp</code> (its{" "}
+          <code>configURL</code>, <code>origin</code>{" "}
+          and, when the provider gave them, name, icon, brand color and the site&apos;s terms and
+          privacy links), <code>mode</code>, <code>context</code>,{" "}
+          <code>partition</code>, the runtime&apos;s numeric <code>windowId</code> /{" "}
+          <code>webviewId</code> and <code>respond(answer)</code>. denext adds{" "}
+          <code>request.window</code> (the window&apos;s own id) and{" "}
+          <code>request.webView</code>, the view&apos;s id as <code>createWebView</code> reports it.
+        </li>
+        <li>
+          The handler returns <code>{`{ accountId, disclosureTextShown? }`}</code>{" "}
+          (one of the offered accounts; <code>disclosureTextShown: true</code>{" "}
+          when the app showed the site&apos;s terms and privacy links for a new account),{" "}
+          <code>{`{ retry: true }`}</code> (a <code>"signin-needed"</code> request while{" "}
+          <code>canRetry</code> is true: the accounts are fetched again and a new request follows),
+          {" "}
+          <code>{`{ cancel: true }`}</code> (the page&apos;s promise rejects{" "}
+          <code>NotAllowedError</code>) or <code>undefined</code>, leaving the request to{" "}
+          <code>request.respond()</code>{" "}
+          later. A throw cancels. An answer the request doesn&apos;t take is refused and reported to
+          {" "}
+          <code>onFedcmRefused(fn)</code> as{" "}
+          <code>{`{ id, kind }`}</code>; the request still waits, so <code>respond()</code>{" "}
+          may answer again. A request the page ends first reaches <code>onFedcmCancel(fn)</code>
+          {" "}
+          (<code>{`{ id }`}</code>): close its chooser. Both subscriptions are on{" "}
+          <code>runDesktop</code>&apos;s result and an extension&apos;s host.
+        </li>
+        <li>
+          It needs a Deno Desktop runtime with the hook (<code>runtimeHasFedcm()</code> from{" "}
+          <code>denext/desktop</code>{" "}
+          tells) on a window engine that runs it: WKWebView (macOS) and WebKitGTK (Linux), never
+          WebView2 or CEF. <code>setFedcmHandler</code>{" "}
+          returns whether it will be called; elsewhere it returns <code>false</code>{" "}
+          and nothing throws. <code>fedcmCapabilities()</code>{" "}
+          says whether the page&apos;s requests reach the runtime through an isolated script world,
+          where the page can&apos;t forge its origin or user activation (all <code>false</code>{" "}
+          where FedCM never reaches the handler).
+        </li>
+        <li>
+          <strong>Privacy and security.</strong> The runtime never fetches an account&apos;s{" "}
+          <code>pictureUrl</code> or the provider&apos;s{" "}
+          <code>iconUrl</code>: an app that shows them fetches them itself, without credentials.
+          Decide on <code>rp.origin</code> /{" "}
+          <code>rp.topOrigin</code>, which come from the engine. Never log a request (it carries the
+          user&apos;s accounts) or an answer; denext logs neither.
+        </li>
+      </ul>
+
       <h3 id="desktop-platform-authenticator">The platform authenticator</h3>
       <p>
         To be a real authenticator behind that provider (the <code>UV</code>{" "}

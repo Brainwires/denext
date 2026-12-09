@@ -33,7 +33,14 @@
  * @module
  */
 
-import { withDenextIds } from "./runtime-ids.ts";
+import {
+  createRuntimeHandlerSlot,
+  detailRecord,
+  runtimeDesktop,
+  runtimeFlags,
+  runtimeHasMethod,
+  subscribeRuntimeEvent,
+} from "./runtime-hooks.ts";
 
 /**
  * An autofill event's `kind`: `"form-found"` (login forms appeared or changed; answer `offer` or
@@ -237,20 +244,9 @@ export interface DesktopAutofillCapabilities {
   crossOriginFrames: boolean;
 }
 
-/** The runtime's event document, as far as it is read. */
-type RuntimeAutofillEvent = Record<string, unknown> & {
-  readonly windowId?: unknown;
-  readonly webviewId?: unknown;
-};
-
-/** The slice of `Deno.desktop` the hook uses. */
-interface RuntimeAutofillApi {
-  setAutofillHandler?: (handler: ((event: RuntimeAutofillEvent) => unknown) | null) => unknown;
-  autofillCapabilities?: () => unknown;
-  addEventListener?: (type: string, listener: (event: Event) => void) => void;
-  removeEventListener?: (type: string, listener: (event: Event) => void) => void;
-}
-
+/** The runtime's installer and capabilities call. */
+const HOOK = "setAutofillHandler";
+const CAPABILITIES = "autofillCapabilities";
 /** The runtime's event for a refused answer. */
 const REFUSED_EVENT = "autofillrefused";
 
@@ -258,15 +254,6 @@ const REFUSED_EVENT = "autofillrefused";
 const ANSWER_KINDS: readonly string[] = ["offer", "fill", "none"];
 /** The event kinds the runtime knows. */
 const EVENT_KINDS: readonly string[] = ["form-found", "focus", "key-icon", "pick", "submit"];
-
-/** `Deno.desktop` of the running runtime, or `undefined`. */
-function runtimeDesktop(): unknown {
-  try {
-    return (Deno as unknown as { desktop?: unknown }).desktop;
-  } catch {
-    return undefined;
-  }
-}
 
 /**
  * Whether the running runtime has the autofill hook (`Deno.desktop.setAutofillHandler` is a
@@ -279,12 +266,7 @@ function runtimeDesktop(): unknown {
  * @returns Whether the hook exists.
  */
 export function runtimeHasAutofill(desktop: unknown = runtimeDesktop()): boolean {
-  try {
-    return typeof (desktop as RuntimeAutofillApi | null | undefined)?.setAutofillHandler ===
-      "function";
-  } catch {
-    return false;
-  }
+  return runtimeHasMethod(desktop, HOOK);
 }
 
 /**
@@ -307,20 +289,12 @@ export function runtimeHasAutofill(desktop: unknown = runtimeDesktop()): boolean
 export function autofillCapabilities(
   desktop: unknown = runtimeDesktop(),
 ): DesktopAutofillCapabilities {
-  let raw: unknown;
-  try {
-    const api = desktop as RuntimeAutofillApi | null | undefined;
-    raw = typeof api?.autofillCapabilities === "function" ? api.autofillCapabilities() : undefined;
-  } catch {
-    raw = undefined;
-  }
-  const r = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
-  return {
-    isolatedWorld: r.isolatedWorld === true,
-    mainWorld: r.mainWorld === true,
-    sameOriginFrames: r.sameOriginFrames === true,
-    crossOriginFrames: r.crossOriginFrames === true,
-  };
+  return runtimeFlags(desktop, CAPABILITIES, [
+    "isolatedWorld",
+    "mainWorld",
+    "sameOriginFrames",
+    "crossOriginFrames",
+  ]);
 }
 
 /** Options for {@linkcode createAutofillHost}. */
@@ -350,10 +324,11 @@ export interface DesktopAutofillHost {
 }
 
 /** The refused event's detail, or `null` when it is not the runtime's shape. */
-function refusedOf(event: Event): DesktopAutofillRefusedEvent | null {
-  const d = (event as CustomEvent<unknown>).detail as Record<string, unknown> | null | undefined;
-  if (typeof d !== "object" || d === null) return null;
-  if (typeof d.id !== "number" || !EVENT_KINDS.includes(d.kind as string)) return null;
+function refusedOf(detail: unknown): DesktopAutofillRefusedEvent | null {
+  const d = detailRecord(detail);
+  if (d === null || typeof d.id !== "number" || !EVENT_KINDS.includes(d.kind as string)) {
+    return null;
+  }
   if (!ANSWER_KINDS.includes(d.answer as string)) return null;
   return Object.freeze({
     id: d.id,
@@ -375,54 +350,16 @@ export function createAutofillHost(options: AutofillHostOptions = {}): DesktopAu
   const desktopOf = options.desktop ?? runtimeDesktop;
   const report = options.onListenerError ??
     ((err: unknown) => console.error("desktop: an onAutofillRefused listener threw:", err));
-  let current: DesktopAutofillHandler | null = null;
+  const slot = createRuntimeHandlerSlot<DesktopAutofillEvent, DesktopAutofillHandler>({
+    desktop: desktopOf,
+    method: HOOK,
+    what: "the autofill handler",
+    windowOf: options.windowOf,
+  });
   return {
-    installed: () => current !== null,
-    set: (handler) => {
-      if (handler !== null && typeof handler !== "function") {
-        throw new TypeError("desktop: the autofill handler must be a function or null");
-      }
-      const desktop = desktopOf() as RuntimeAutofillApi | null | undefined;
-      if (!runtimeHasAutofill(desktop)) {
-        current = handler;
-        return false;
-      }
-      const runtimeHandler = handler === null
-        ? null
-        : (raw: RuntimeAutofillEvent) =>
-          handler(withDenextIds<DesktopAutofillEvent>(raw, options.windowOf));
-      const installed =
-        (desktop as Required<RuntimeAutofillApi>).setAutofillHandler(runtimeHandler) === true;
-      current = handler;
-      return installed;
-    },
-    onRefused: (fn) => {
-      const desktop = desktopOf() as RuntimeAutofillApi | null | undefined;
-      if (
-        !runtimeHasAutofill(desktop) || typeof desktop?.addEventListener !== "function" ||
-        typeof desktop.removeEventListener !== "function"
-      ) {
-        return () => {};
-      }
-      const listener = (event: Event) => {
-        const detail = refusedOf(event);
-        if (detail === null) return;
-        try {
-          const out = fn(detail) as unknown;
-          if (out instanceof Promise) out.catch(report);
-        } catch (err) {
-          report(err);
-        }
-      };
-      desktop.addEventListener(REFUSED_EVENT, listener);
-      let active = true;
-      return () => {
-        if (!active) return;
-        active = false;
-        try {
-          desktop.removeEventListener!(REFUSED_EVENT, listener);
-        } catch { /* the runtime is gone */ }
-      };
-    },
+    installed: slot.installed,
+    set: slot.set,
+    onRefused: (fn) =>
+      subscribeRuntimeEvent(desktopOf(), HOOK, REFUSED_EVENT, refusedOf, fn, report),
   };
 }
