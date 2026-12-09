@@ -47645,6 +47645,50 @@
           ]
         },
         {
+          "name": "DesktopBrowserHooks",
+          "slug": "DesktopBrowserHooks",
+          "kind": "interface",
+          "signature": "interface DesktopBrowserHooks",
+          "doc": "The backend's browser-role hooks: setAutofillHandler / onAutofillRefused (the pages' password manager) and setFedcmHandler / onFedcmRefused / onFedcmCancel (the web views' FedCM account chooser), on runDesktop's result and on an extension's host.",
+          "docFull": "The backend's browser-role hooks: `setAutofillHandler` / `onAutofillRefused` (the pages' password\nmanager) and `setFedcmHandler` / `onFedcmRefused` / `onFedcmCancel` (the web views' FedCM\naccount chooser), on `runDesktop`'s result and on an extension's host.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "setAutofillHandler",
+              "signature": "setAutofillHandler: DesktopSetAutofillHandler",
+              "doc": "Become the password manager of the app's windows' and embedded web views' pages (or, with\n`null`, stop being it), as `runDesktop({ autofill })` does:\nevery event of a page's login forms reaches `handler` with the window's denext id\n(`event.window`) and, for a web view's page, the view's id (`event.webView`). One handler per\napp: a later call, from anywhere, replaces the earlier (the events it has not answered are\nanswered `none`). Returns whether the window backend runs the hook; `false`, installing nothing\nthat is ever called, on a runtime without it (no `Deno.desktop.setAutofillHandler`, or a\nbackend without it such as WebView2 or CEF). Throws a `TypeError` for a handler that is neither\na function nor `null`. Never log an event or an answer: they may carry the fields' values."
+            },
+            {
+              "kind": "property",
+              "name": "setFedcmHandler",
+              "signature": "setFedcmHandler: DesktopSetFedcmHandler",
+              "doc": "Become the browser UI of the app's web views' FedCM (or, with `null`, stop being it), as\n`runDesktop({ fedcm })` does: a page's\n`navigator.credentials.get({ identity })` is carried out by the runtime, and `handler` only\nshows the account chooser, with the window's denext id (`request.window`) and the view's id\n(`request.webView`). One handler per app: a later call, from anywhere, replaces the earlier (the\nrequests it has not answered are cancelled). Returns whether the window backend runs the hook;\n`false`, installing nothing that is ever called, on a runtime without it (no\n`Deno.desktop.setFedcmHandler`, or a backend without it such as WebView2 or CEF). Throws a\n`TypeError` for a handler that is neither a function nor `null`. Never log a request or an\nanswer."
+            },
+            {
+              "kind": "method",
+              "name": "onAutofillRefused",
+              "signature": "onAutofillRefused(fn: (event: DesktopAutofillRefusedEvent) => void): () => void",
+              "doc": "Call `fn` with every autofill answer the runtime refused as one the event can't take (values\nin an `offer`, a `fill` to anything but a user's click): `{ id, kind, answer }`. Returns the\nunsubscribe; never called on a runtime without the hook (or in a sidecar's child)."
+            },
+            {
+              "kind": "method",
+              "name": "onFedcmRefused",
+              "signature": "onFedcmRefused(fn: (event: DesktopFedcmRefusedEvent) => void): () => void",
+              "doc": "Call `fn` with every FedCM answer the runtime refused (`{ id, kind }`; the request still\nwaits). Returns the unsubscribe; never called on a runtime without the hook (or in a sidecar's child)."
+            },
+            {
+              "kind": "method",
+              "name": "onFedcmCancel",
+              "signature": "onFedcmCancel(fn: (event: DesktopFedcmCancelEvent) => void): () => void",
+              "doc": "Call `fn` with every FedCM request the page ended first (`{ id }`). Returns the unsubscribe;\nnever called on a runtime without the hook (or in a sidecar's child)."
+            }
+          ]
+        },
+        {
           "name": "DesktopBuildFlagOptions",
           "slug": "DesktopBuildFlagOptions",
           "kind": "interface",
@@ -48604,9 +48648,9 @@
           "name": "DesktopExtensionHost",
           "slug": "DesktopExtensionHost",
           "kind": "interface",
-          "signature": "interface DesktopExtensionHost extends DesktopAppMenusApi",
+          "signature": "interface DesktopExtensionHost extends DesktopAppMenusApi, DesktopBrowserHooks",
           "doc": "What an extension's DesktopCapability.setup receives once, when the app starts: the process-level counterpart of DesktopCapCtx, for work the extension (or desktop.ts) starts on its own — a tray-started job, a file watcher — that streams to the page with no page call in flight. Keep it at module scope and use it for the life of the app.",
-          "docFull": "What an extension's {@linkcode DesktopCapability.setup} receives once, when the app starts: the\nprocess-level counterpart of {@linkcode DesktopCapCtx}, for work the extension (or `desktop.ts`)\nstarts on its own — a tray-started job, a file watcher — that streams to the page with no page\ncall in flight. Keep it at module scope and use it for the life of the app.\n\nThe window lifecycle is here too: `onWindowOpened` / `onWindowClosed` / `onAppQuit` subscribe\nto what the static {@linkcode DesktopCapability.onWindowOpened} hooks receive, `onBeforeQuit`\ncan refuse a quit, `quit()` quits again, `onWindowMenuItem` takes the app's own Window-menu\nitems, `setMenu` / `setMenuItemState` / `setWindowMenuAppItems` / `onAppMenuItem` drive the app's\nown top-level menus and each window's Window-menu items, `setDockMenu` / `onDockMenuItem` the\napp's own Dock menu (and every Dock-menu click), `getApplicationMenu` / `getDockMenu` read the\nnative menus back for self-tests, `onSecondInstance` hears the app launched again, `onOpenUrl` a\nweb browser's `http` / `https` links, `onWillNavigate` sees (and may refuse) every top-level\nnavigation, `setWebAuthnProvider` makes the app the pages' WebAuthn provider,\n`setAutofillHandler` / `onAutofillRefused` their password manager, `authenticator` is the\nplatform authenticator, and `windows()` lists the open windows now. Each subscription returns\nits unsubscribe.",
+          "docFull": "What an extension's {@linkcode DesktopCapability.setup} receives once, when the app starts: the\nprocess-level counterpart of {@linkcode DesktopCapCtx}, for work the extension (or `desktop.ts`)\nstarts on its own — a tray-started job, a file watcher — that streams to the page with no page\ncall in flight. Keep it at module scope and use it for the life of the app.\n\nThe window lifecycle is here too: `onWindowOpened` / `onWindowClosed` / `onAppQuit` subscribe\nto what the static {@linkcode DesktopCapability.onWindowOpened} hooks receive, `onBeforeQuit`\ncan refuse a quit, `quit()` quits again, `onWindowMenuItem` takes the app's own Window-menu\nitems, `setMenu` / `setMenuItemState` / `setWindowMenuAppItems` / `onAppMenuItem` drive the app's\nown top-level menus and each window's Window-menu items, `setDockMenu` / `onDockMenuItem` the\napp's own Dock menu (and every Dock-menu click), `getApplicationMenu` / `getDockMenu` read the\nnative menus back for self-tests, `onSecondInstance` hears the app launched again, `onOpenUrl` a\nweb browser's `http` / `https` links, `onWillNavigate` sees (and may refuse) every top-level\nnavigation, `setWebAuthnProvider` makes the app the pages' WebAuthn provider,\n`setAutofillHandler` / `onAutofillRefused` their password manager, `setFedcmHandler` /\n`onFedcmRefused` / `onFedcmCancel` their FedCM account chooser, `authenticator` is the\nplatform authenticator, and `windows()` lists the open windows now. Each subscription returns\nits unsubscribe.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -48629,12 +48673,6 @@
               "name": "setWebAuthnProvider",
               "signature": "setWebAuthnProvider: DesktopSetWebAuthnProvider",
               "doc": "Become the WebAuthn provider of the app's windows and embedded web views (or, with `null`,\nstop being it), as `runDesktop({ webAuthnProvider })` / `setWebAuthnProvider` on its result\ndo: every `navigator.credentials.create()` / `.get()` a page starts reaches `handler` after the\nengine's browser checks, with the window's denext id (`request.window`) and, for a web view's\npage, the view's id (`request.webView`). One provider per app: a later call, from anywhere,\nreplaces the earlier (its pending ceremonies are refused `NotAllowedError`). Returns whether\nthe window backend calls it; `false`, installing nothing that is ever called, on a runtime\nwithout the hook (no `Deno.desktop.setWebAuthnProvider`, or a backend without it such as CEF),\nwhere the pages keep the engine's own WebAuthn. Throws a `TypeError` for a handler that is\nneither a function nor `null`. Never log a request or a credential."
-            },
-            {
-              "kind": "property",
-              "name": "setAutofillHandler",
-              "signature": "setAutofillHandler: DesktopSetAutofillHandler",
-              "doc": "Become the password manager of the app's windows' and embedded web views' pages (or, with\n`null`, stop being it), as `runDesktop({ autofill })` / `setAutofillHandler` on its result do:\nevery event of a page's login forms reaches `handler` with the window's denext id\n(`event.window`) and, for a web view's page, the view's id (`event.webView`). One handler per\napp: a later call, from anywhere, replaces the earlier (the events it has not answered are\nanswered `none`). Returns whether the window backend runs the hook; `false`, installing nothing\nthat is ever called, on a runtime without it (no `Deno.desktop.setAutofillHandler`, or a\nbackend without it such as WebView2 or CEF). Throws a `TypeError` for a handler that is neither\na function nor `null`. Never log an event or an answer: they may carry the fields' values."
             },
             {
               "kind": "property",
@@ -48728,12 +48766,6 @@
             },
             {
               "kind": "method",
-              "name": "onAutofillRefused",
-              "signature": "onAutofillRefused(fn: (event: DesktopAutofillRefusedEvent) => void): () => void",
-              "doc": "Call `fn` with every autofill answer the runtime refused as one the event can't take (values\nin an `offer`, a `fill` to anything but a user's click): `{ id, kind, answer }`. Returns the\nunsubscribe; never called on a runtime without the hook."
-            },
-            {
-              "kind": "method",
               "name": "windows",
               "signature": "windows(): readonly DesktopWindowInfo[]",
               "doc": "The open windows now (the main window, the tray panel and the opened ones)."
@@ -48755,8 +48787,412 @@
             {
               "type": "DesktopAppMenusApi",
               "ref": "denext-desktop/DesktopAppMenusApi"
+            },
+            {
+              "type": "DesktopBrowserHooks",
+              "ref": "denext-desktop/DesktopBrowserHooks"
             }
           ]
+        },
+        {
+          "name": "DesktopFedcmAccount",
+          "slug": "DesktopFedcmAccount",
+          "kind": "interface",
+          "signature": "interface DesktopFedcmAccount",
+          "doc": "An account the identity provider offers. Members besides id and returning appear only when the provider gave them. The runtime never fetches pictureUrl.",
+          "docFull": "An account the identity provider offers. Members besides `id` and `returning` appear only when the\nprovider gave them. The runtime never fetches `pictureUrl`.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "id",
+              "signature": "readonly id: string",
+              "doc": "What `{ accountId }` answers with."
+            },
+            {
+              "kind": "property",
+              "name": "name",
+              "signature": "readonly name?: string",
+              "doc": "The account's name."
+            },
+            {
+              "kind": "property",
+              "name": "email",
+              "signature": "readonly email?: string",
+              "doc": "Its email address."
+            },
+            {
+              "kind": "property",
+              "name": "tel",
+              "signature": "readonly tel?: string",
+              "doc": "Its phone number."
+            },
+            {
+              "kind": "property",
+              "name": "username",
+              "signature": "readonly username?: string",
+              "doc": "Its user name."
+            },
+            {
+              "kind": "property",
+              "name": "givenName",
+              "signature": "readonly givenName?: string",
+              "doc": "Its given name."
+            },
+            {
+              "kind": "property",
+              "name": "pictureUrl",
+              "signature": "readonly pictureUrl?: string",
+              "doc": "Its picture (never fetched by the runtime)."
+            },
+            {
+              "kind": "property",
+              "name": "returning",
+              "signature": "readonly returning: boolean",
+              "doc": "The account has used this relying party before."
+            },
+            {
+              "kind": "property",
+              "name": "loginHints",
+              "signature": "readonly loginHints?: readonly string[]",
+              "doc": "The provider's login hints for it."
+            },
+            {
+              "kind": "property",
+              "name": "domainHints",
+              "signature": "readonly domainHints?: readonly string[]",
+              "doc": "The provider's domain hints for it."
+            }
+          ]
+        },
+        {
+          "name": "DesktopFedcmAnswer",
+          "slug": "DesktopFedcmAnswer",
+          "kind": "typeAlias",
+          "signature": "type DesktopFedcmAnswer = { accountId: string; disclosureTextShown?: boolean } | { retry: true } | { cancel: true }",
+          "doc": "The handler's answer: { accountId } (one of a \"choose\" request's accounts; disclosureTextShown: true when the app showed the relying party's terms and privacy links for a new account), { retry: true } (a \"signin-needed\" request whose canRetry is true: the accounts are fetched once more and a new request follows) or { cancel: true } (the page's promise rejects NotAllowedError).",
+          "docFull": "The handler's answer: `{ accountId }` (one of a `\"choose\"` request's accounts;\n`disclosureTextShown: true` when the app showed the relying party's terms and privacy links for a\nnew account), `{ retry: true }` (a `\"signin-needed\"` request whose `canRetry` is true: the\naccounts are fetched once more and a new request follows) or `{ cancel: true }` (the page's\npromise rejects `NotAllowedError`).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "DesktopFedcmCancelEvent",
+          "slug": "DesktopFedcmCancelEvent",
+          "kind": "interface",
+          "signature": "interface DesktopFedcmCancelEvent",
+          "doc": "A request the page ended first (an abort, a navigation, the view closing): \"fedcmcancel\".",
+          "docFull": "A request the page ended first (an abort, a navigation, the view closing): `\"fedcmcancel\"`.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "id",
+              "signature": "readonly id: number",
+              "doc": "The request's id (close its chooser; answers to it are dropped)."
+            }
+          ]
+        },
+        {
+          "name": "DesktopFedcmCapabilities",
+          "slug": "DesktopFedcmCapabilities",
+          "kind": "interface",
+          "signature": "interface DesktopFedcmCapabilities",
+          "doc": "Where FedCM works (both false: requests never reach the handler here).",
+          "docFull": "Where FedCM works (both `false`: requests never reach the handler here).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "isolatedWorld",
+              "signature": "isolatedWorld: boolean",
+              "doc": "The page's shim forwards to the runtime's own script world, which adds what the page must not\nbe able to say: its origin and user activation (WKWebView, WebKitGTK)."
+            },
+            {
+              "kind": "property",
+              "name": "mainWorld",
+              "signature": "mainWorld: boolean",
+              "doc": "The same shim in the page's own world (reserved; no engine reports it yet)."
+            }
+          ]
+        },
+        {
+          "name": "DesktopFedcmConfig",
+          "slug": "DesktopFedcmConfig",
+          "kind": "interface",
+          "signature": "interface DesktopFedcmConfig",
+          "doc": "runDesktop({ fedcm }): the handler installed at start.",
+          "docFull": "`runDesktop({ fedcm })`: the handler installed at start.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "handler",
+              "signature": "handler: DesktopFedcmHandler",
+              "doc": "The handler ({@linkcode DesktopFedcmHandler})."
+            }
+          ]
+        },
+        {
+          "name": "DesktopFedcmContext",
+          "slug": "DesktopFedcmContext",
+          "kind": "typeAlias",
+          "signature": "type DesktopFedcmContext = \"signin\" | \"signup\" | \"use\" | \"continue\"",
+          "doc": "The page's context, for the chooser's wording.",
+          "docFull": "The page's `context`, for the chooser's wording.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "DesktopFedcmHandler",
+          "slug": "DesktopFedcmHandler",
+          "kind": "typeAlias",
+          "signature": "type DesktopFedcmHandler = (request: DesktopFedcmRequest) => DesktopFedcmAnswer | undefined | void | PromiseLike<DesktopFedcmAnswer | undefined | void>",
+          "doc": "The FedCM handler: it returns, or resolves with, an answer, or undefined to answer later with request.respond(). A throw or a rejection cancels the request (and is not logged).",
+          "docFull": "The FedCM handler: it returns, or resolves with, an answer, or `undefined` to answer later with\n`request.respond()`. A throw or a rejection cancels the request (and is not logged).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "DesktopFedcmIdentityProvider",
+          "slug": "DesktopFedcmIdentityProvider",
+          "kind": "interface",
+          "signature": "interface DesktopFedcmIdentityProvider",
+          "doc": "The identity provider, from its config file and the relying party's client metadata. Members besides configURL and origin appear only when the provider gave them. The runtime never fetches iconUrl: an app that shows it fetches it itself, without credentials.",
+          "docFull": "The identity provider, from its config file and the relying party's client metadata. Members\nbesides `configURL` and `origin` appear only when the provider gave them. The runtime never\nfetches `iconUrl`: an app that shows it fetches it itself, without credentials.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "configURL",
+              "signature": "readonly configURL: string",
+              "doc": "The provider's config file URL (what the page asked for)."
+            },
+            {
+              "kind": "property",
+              "name": "origin",
+              "signature": "readonly origin: string",
+              "doc": "The provider's origin."
+            },
+            {
+              "kind": "property",
+              "name": "name",
+              "signature": "readonly name?: string",
+              "doc": "Its name."
+            },
+            {
+              "kind": "property",
+              "name": "iconUrl",
+              "signature": "readonly iconUrl?: string",
+              "doc": "Its icon (never fetched by the runtime)."
+            },
+            {
+              "kind": "property",
+              "name": "brandColor",
+              "signature": "readonly brandColor?: string",
+              "doc": "Its brand color."
+            },
+            {
+              "kind": "property",
+              "name": "termsUrl",
+              "signature": "readonly termsUrl?: string",
+              "doc": "The relying party's terms of service."
+            },
+            {
+              "kind": "property",
+              "name": "privacyUrl",
+              "signature": "readonly privacyUrl?: string",
+              "doc": "The relying party's privacy policy."
+            }
+          ]
+        },
+        {
+          "name": "DesktopFedcmMode",
+          "slug": "DesktopFedcmMode",
+          "kind": "typeAlias",
+          "signature": "type DesktopFedcmMode = \"passive\" | \"active\"",
+          "doc": "The page's mode: \"active\" needs the user's click (transient activation), \"passive\" doesn't.",
+          "docFull": "The page's `mode`: `\"active\"` needs the user's click (transient activation), `\"passive\"` doesn't.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "DesktopFedcmRefusedEvent",
+          "slug": "DesktopFedcmRefusedEvent",
+          "kind": "interface",
+          "signature": "interface DesktopFedcmRefusedEvent",
+          "doc": "An answer the runtime refused (the request still waits): the \"fedcmrefused\" detail.",
+          "docFull": "An answer the runtime refused (the request still waits): the `\"fedcmrefused\"` detail.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "id",
+              "signature": "readonly id: number",
+              "doc": "The request's id."
+            },
+            {
+              "kind": "property",
+              "name": "kind",
+              "signature": "readonly kind: DesktopFedcmRequestKind",
+              "doc": "The request's kind."
+            }
+          ]
+        },
+        {
+          "name": "DesktopFedcmRelyingParty",
+          "slug": "DesktopFedcmRelyingParty",
+          "kind": "interface",
+          "signature": "interface DesktopFedcmRelyingParty",
+          "doc": "The relying party: the requesting page's origin as the engine reports it (never the page's say).",
+          "docFull": "The relying party: the requesting page's origin as the engine reports it (never the page's say).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "origin",
+              "signature": "readonly origin: string",
+              "doc": "The requesting document's origin."
+            },
+            {
+              "kind": "property",
+              "name": "topOrigin",
+              "signature": "readonly topOrigin: string",
+              "doc": "The top-level document's origin."
+            }
+          ]
+        },
+        {
+          "name": "DesktopFedcmRequest",
+          "slug": "DesktopFedcmRequest",
+          "kind": "typeAlias",
+          "signature": "type DesktopFedcmRequest = DesktopFedcmRequestBase & { readonly kind: \"choose\"; readonly accounts: readonly DesktopFedcmAccount[] } | DesktopFedcmRequestBase & { readonly kind: \"signin-needed\"; readonly loginUrl: string; readonly canRetry: boolean }",
+          "doc": "A page's FedCM request, as the handler receives it: the runtime's, with the denext ids added.",
+          "docFull": "A page's FedCM request, as the handler receives it: the runtime's, with the denext ids added.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "DesktopFedcmRequestBase",
+          "slug": "DesktopFedcmRequestBase",
+          "kind": "interface",
+          "signature": "interface DesktopFedcmRequestBase",
+          "doc": "What every FedCM request carries: the runtime's members plus the denext ids.",
+          "docFull": "What every FedCM request carries: the runtime's members plus the denext ids.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "id",
+              "signature": "readonly id: number",
+              "doc": "The request's id."
+            },
+            {
+              "kind": "property",
+              "name": "webviewId",
+              "signature": "readonly webviewId: number",
+              "doc": "The runtime's id of the web view."
+            },
+            {
+              "kind": "property",
+              "name": "windowId",
+              "signature": "readonly windowId: number",
+              "doc": "The runtime's id of the window."
+            },
+            {
+              "kind": "property",
+              "name": "partition",
+              "signature": "readonly partition: string",
+              "doc": "The view's partition (`\"\"` when it has none)."
+            },
+            {
+              "kind": "property",
+              "name": "rp",
+              "signature": "readonly rp: DesktopFedcmRelyingParty",
+              "doc": "The relying party (the engine's facts)."
+            },
+            {
+              "kind": "property",
+              "name": "idp",
+              "signature": "readonly idp: DesktopFedcmIdentityProvider",
+              "doc": "The identity provider."
+            },
+            {
+              "kind": "property",
+              "name": "mode",
+              "signature": "readonly mode: DesktopFedcmMode",
+              "doc": "The page's mode."
+            },
+            {
+              "kind": "property",
+              "name": "context",
+              "signature": "readonly context: DesktopFedcmContext",
+              "doc": "The page's context."
+            },
+            {
+              "kind": "property",
+              "name": "window",
+              "signature": "readonly window: string",
+              "doc": "That window's denext id: `\"main\"`, `\"panel\"`, or the id `windows.open` returned; `\"\"` for a\nwindow the app does not track."
+            },
+            {
+              "kind": "property",
+              "name": "webView",
+              "signature": "readonly webView?: string",
+              "doc": "The web view's id as `createWebView` reports it."
+            },
+            {
+              "kind": "property",
+              "name": "respond",
+              "signature": "readonly respond: (answer: DesktopFedcmAnswer) => boolean",
+              "doc": "Answer the request (also after the handler returned `undefined`, or after a refused answer).\n`true` when it was taken; `false` when it was refused (reported to `onFedcmRefused`; the request\nstill waits) or the request is no longer waiting."
+            }
+          ]
+        },
+        {
+          "name": "DesktopFedcmRequestKind",
+          "slug": "DesktopFedcmRequestKind",
+          "kind": "typeAlias",
+          "signature": "type DesktopFedcmRequestKind = \"choose\" | \"signin-needed\"",
+          "doc": "A FedCM request's kind: \"choose\" (show the identity provider's accounts; answer the one the user picked, { accountId }, or { cancel: true }) or \"signin-needed\" (the provider has no account for this request; the app may open loginUrl in a popup or tab of the same partition and answer { retry: true } while canRetry is true, or { cancel: true }).",
+          "docFull": "A FedCM request's `kind`: `\"choose\"` (show the identity provider's `accounts`; answer the one the\nuser picked, `{ accountId }`, or `{ cancel: true }`) or `\"signin-needed\"` (the provider has no\naccount for this request; the app may open `loginUrl` in a popup or tab of the same partition and\nanswer `{ retry: true }` while `canRetry` is true, or `{ cancel: true }`).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
         },
         {
           "name": "desktopHasTool",
@@ -50522,7 +50958,7 @@
           "name": "DesktopRuntime",
           "slug": "DesktopRuntime",
           "kind": "interface",
-          "signature": "interface DesktopRuntime extends DesktopAppMenusApi",
+          "signature": "interface DesktopRuntime extends DesktopAppMenusApi, DesktopBrowserHooks",
           "doc": "What runDesktop hands back once the server is up: the app window, the desktop world the gates enforce, and a hook that pushes an event down the page's bridge stream (what onDesktopEvent(cap, event, …) in denext/desktop/client receives) — the seam OS events (deep links, open-file, …) are emitted through.",
           "docFull": "What {@linkcode runDesktop} hands back once the server is up: the app window, the desktop world\nthe gates enforce, and a hook that pushes an event down the page's bridge stream (what\n`onDesktopEvent(cap, event, …)` in `denext/desktop/client` receives) — the seam OS events (deep\nlinks, open-file, …) are emitted through.",
           "params": [],
@@ -50553,12 +50989,6 @@
               "name": "setWebAuthnProvider",
               "signature": "setWebAuthnProvider: DesktopSetWebAuthnProvider",
               "doc": "Become the WebAuthn provider of the app's windows and embedded web views, or with `null` stop\nbeing it, as {@linkcode RunDesktopOptions.webAuthnProvider} does. One provider per app: this\nreplaces the earlier one, whoever installed it (its pending ceremonies are refused\n`NotAllowedError` and their `signal` aborts). Returns whether the window backend calls it;\n`false` on a runtime without the hook (or in a sidecar's child), where nothing throws and the\npages keep the engine's own WebAuthn. Throws a `TypeError` for a handler that is neither a\nfunction nor `null`."
-            },
-            {
-              "kind": "property",
-              "name": "setAutofillHandler",
-              "signature": "setAutofillHandler: DesktopSetAutofillHandler",
-              "doc": "Become the password manager of the app's windows' and embedded web views' pages, or with\n`null` stop being it, as {@linkcode RunDesktopOptions.autofill} does. One handler per app: this\nreplaces the earlier one, whoever installed it (the events it has not answered are answered\n`none`). Returns whether the window backend runs the hook; `false` on a runtime without it (or\nin a sidecar's child), where nothing throws and the handler is never called. Throws a\n`TypeError` for a handler that is neither a function nor `null`."
             },
             {
               "kind": "property",
@@ -50616,12 +51046,6 @@
             },
             {
               "kind": "method",
-              "name": "onAutofillRefused",
-              "signature": "onAutofillRefused(fn: (event: DesktopAutofillRefusedEvent) => void): () => void",
-              "doc": "Call `fn` with every autofill answer the runtime refused as one the event can't take (values\nin an `offer`, a `fill` to anything but a user's click): `{ id, kind, answer }`, no values.\nReturns the unsubscribe; never called on a runtime without the hook (or in a sidecar's child)."
-            },
-            {
-              "kind": "method",
               "name": "onOpenUrl",
               "signature": "onOpenUrl(fn: DesktopOpenUrlHandler): () => void",
               "doc": "Call `fn` with every `http` / `https` link the OS hands the app, as\n{@linkcode RunDesktopOptions.onOpenUrl} is (the link that started the app included, replayed on\na microtask). Returns the unsubscribe; never called without `desktop.app.webBrowser` and\ndenext's pinned runtime (or in a sidecar's child)."
@@ -50673,6 +51097,10 @@
             {
               "type": "DesktopAppMenusApi",
               "ref": "denext-desktop/DesktopAppMenusApi"
+            },
+            {
+              "type": "DesktopBrowserHooks",
+              "ref": "denext-desktop/DesktopBrowserHooks"
             }
           ]
         },
@@ -50883,6 +51311,18 @@
           "signature": "type DesktopSetAutofillHandler = (handler: DesktopAutofillHandler | null) => boolean",
           "doc": "Install (or with null, remove) the app's autofill handler. One per app: a later call replaces the earlier, whoever made it (the events the old one has not answered are answered none). Returns whether the window backend runs the hook; false on a runtime without it (or a backend without it, such as WebView2 or CEF), where nothing throws and the handler is never called. Throws a TypeError for a handler that is neither a function nor null.",
           "docFull": "Install (or with `null`, remove) the app's autofill handler. One per app: a later call replaces\nthe earlier, whoever made it (the events the old one has not answered are answered `none`).\nReturns whether the window backend runs the hook; `false` on a runtime without it (or a backend\nwithout it, such as WebView2 or CEF), where nothing throws and the handler is never called.\nThrows a `TypeError` for a handler that is neither a function nor `null`.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "DesktopSetFedcmHandler",
+          "slug": "DesktopSetFedcmHandler",
+          "kind": "typeAlias",
+          "signature": "type DesktopSetFedcmHandler = (handler: DesktopFedcmHandler | null) => boolean",
+          "doc": "Install (or with null, remove) the app's FedCM handler. One per app: a later call replaces the earlier, whoever made it (the requests the old one has not answered are cancelled). Without a handler a page's request rejects NotAllowedError before anything is fetched. Returns whether the window backend runs the hook; false on a runtime without it (or a backend without it, such as WebView2 or CEF), where nothing throws and the handler is never called. Throws a TypeError for a handler that is neither a function nor null.",
+          "docFull": "Install (or with `null`, remove) the app's FedCM handler. One per app: a later call replaces the\nearlier, whoever made it (the requests the old one has not answered are cancelled). Without a\nhandler a page's request rejects `NotAllowedError` before anything is fetched. Returns whether\nthe window backend runs the hook; `false` on a runtime without it (or a backend without it, such\nas WebView2 or CEF), where nothing throws and the handler is never called. Throws a `TypeError`\nfor a handler that is neither a function nor `null`.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -52969,6 +53409,25 @@
           "denextOnly": true
         },
         {
+          "name": "fedcmCapabilities",
+          "slug": "fedcmCapabilities",
+          "kind": "function",
+          "signature": "fedcmCapabilities(desktop?: unknown): DesktopFedcmCapabilities",
+          "doc": "Where FedCM works here: whether the page's shim reaches the runtime through an isolated script world. All false on a runtime without the hook, on a backend without it (WebView2, CEF) and outside a desktop app; it never throws.",
+          "docFull": "Where FedCM works here: whether the page's shim reaches the runtime through an isolated script\nworld. All `false` on a runtime without the hook, on a backend without it (WebView2, CEF) and\noutside a desktop app; it never throws.",
+          "params": [
+            {
+              "name": "desktop",
+              "doc": "Deno.desktop (default: the running runtime's)."
+            }
+          ],
+          "returns": "The capabilities.",
+          "examples": [
+            "```ts\nimport { fedcmCapabilities } from \"denext/desktop\";\n\nif (fedcmCapabilities().isolatedWorld) {\n  // Pages in the app's web views can sign in with an identity provider.\n}\n```"
+          ],
+          "denextOnly": true
+        },
+        {
           "name": "injectDesktopGlobal",
           "slug": "injectDesktopGlobal",
           "kind": "function",
@@ -54495,6 +54954,12 @@
             },
             {
               "kind": "property",
+              "name": "fedcm",
+              "signature": "fedcm?: DesktopFedcmConfig",
+              "doc": "Make the app the browser UI of its web views' FedCM (sign in with an identity provider) from\nthe start: a page's `navigator.credentials.get({ identity })` is carried out by the runtime\n(every fetch to the identity provider, with the view's cookies, under FedCM's privacy rules),\nand `handler` only shows the account chooser. It gets the runtime's request (`kind`\n`\"choose\"` with `accounts`, or `\"signin-needed\"` with `loginUrl` / `canRetry`; `rp`, `idp`,\n`mode`, `context`, `partition`, `respond(answer)`, unchanged), the window's denext id as\n`request.window` and the view's id as `request.webView`, and answers `{ accountId }`,\n`{ retry: true }`, `{ cancel: true }` or `undefined` (answer later with `request.respond()`); a\nthrow cancels. One handler per app: {@linkcode DesktopRuntime.setFedcmHandler} or an\nextension's `host.setFedcmHandler` replaces it. On a runtime without the hook (no\n`Deno.desktop.setFedcmHandler`, or a backend without it such as WebView2 or CEF) it is never\ncalled. Never log a request or an answer."
+            },
+            {
+              "kind": "property",
               "name": "onOpenUrl",
               "signature": "onOpenUrl?: DesktopOpenUrlHandler",
               "doc": "With `desktop.app.webBrowser` on: called with every `http` / `https` link the OS hands the app\n(it is the default browser, or a link was opened with it), `{ url, launch }` — the link that\nstarted the app (`launch: true`, also replayed to a hook added later), one opened while it runs\n(macOS) and one a later launch forwards (`desktop.app.singleInstance`, Windows and Linux). The\npages get the same links (`onOpenUrl` from `denext/desktop/app`): handle each in one place.\nThey never reach `onDeepLink` or an `openAuthSession` callback. An HTML file opened with the\napp reaches the pages' `onOpenFile` instead. The URL is untrusted input. A throw or a rejection\nis logged. Never called without `desktop.app.webBrowser` or denext's pinned runtime."
@@ -54608,6 +55073,23 @@
           "signature": "runtimeHasAutofill(desktop?: unknown): boolean",
           "doc": "Whether the running runtime has the autofill hook (Deno.desktop.setAutofillHandler is a function). Feature-detected; the stock runtime, a denext runtime without the hook and the Deno CLI answer false. A runtime with the hook may still run on a window backend that never calls it (WebView2, CEF): setAutofillHandler returns false there, and autofillCapabilities is all false.",
           "docFull": "Whether the running runtime has the autofill hook (`Deno.desktop.setAutofillHandler` is a\nfunction). Feature-detected; the stock runtime, a denext runtime without the hook and the Deno\nCLI answer `false`. A runtime with the hook may still run on a window backend that never calls\nit (WebView2, CEF): `setAutofillHandler` returns `false` there, and\n{@linkcode autofillCapabilities} is all `false`.",
+          "params": [
+            {
+              "name": "desktop",
+              "doc": "Deno.desktop (default: the running runtime's)."
+            }
+          ],
+          "returns": "Whether the hook exists.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "runtimeHasFedcm",
+          "slug": "runtimeHasFedcm",
+          "kind": "function",
+          "signature": "runtimeHasFedcm(desktop?: unknown): boolean",
+          "doc": "Whether the running runtime has the FedCM hook (Deno.desktop.setFedcmHandler is a function). Feature-detected; the stock runtime, a denext runtime without the hook and the Deno CLI answer false. A runtime with the hook may still run on a window backend without it (WebView2, CEF): setFedcmHandler returns false there, and fedcmCapabilities is all false.",
+          "docFull": "Whether the running runtime has the FedCM hook (`Deno.desktop.setFedcmHandler` is a function).\nFeature-detected; the stock runtime, a denext runtime without the hook and the Deno CLI answer\n`false`. A runtime with the hook may still run on a window backend without it (WebView2, CEF):\n`setFedcmHandler` returns `false` there, and {@linkcode fedcmCapabilities} is all `false`.",
           "params": [
             {
               "name": "desktop",
