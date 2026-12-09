@@ -65,7 +65,12 @@ import {
   menuSnapshotOf,
 } from "./app-menus.ts";
 import type { SessionWindow } from "./window-store.ts";
-import type { CreateWebViewOptions, WebViewHandle } from "./webview.ts";
+import type {
+  ClearBrowsingDataOptions,
+  ClearBrowsingDataResult,
+  CreateWebViewOptions,
+  WebViewHandle,
+} from "./webview.ts";
 import type { DesktopWebViewSettings } from "./webview-config.ts";
 import {
   applyDesktopWindowSettings,
@@ -119,6 +124,20 @@ export interface DesktopWindowRef {
    *   `unsupported` on a runtime without web views, `not_allowed_url`, `limit`, `validation`.
    */
   createWebView(options: CreateWebViewOptions): Promise<WebViewHandle>;
+  /**
+   * Clear a web view partition's browsing data (the page's `clearBrowsingData` from
+   * `denext/desktop/window`): cookies, caches, storage, service workers, history, saved
+   * passwords, whether or not a view of the partition is open. Its views keep their pages and
+   * history; a reload sees the cleared state. Never the app's own storage. Not tied to this
+   * window: any window's ref clears the same partition.
+   *
+   * @param options The partition (default `"webview:default"`), the kinds (default `"all"`) and
+   *   `since` (a `Date` or epoch milliseconds: only what changed from then on).
+   * @returns The kinds the engine could not clear (empty when all were). Rejects with a
+   *   `DesktopCapError`: `unsupported` where `webViewCapabilities().clearBrowsingData` is
+   *   `false`, `validation`, `failed`.
+   */
+  clearBrowsingData(options?: ClearBrowsingDataOptions): Promise<ClearBrowsingDataResult>;
 }
 
 /** The options of a window `desktop.ts` or a page opens (`openWindow` in `denext/desktop/window`). */
@@ -618,6 +637,7 @@ function ref(st: SetupState, entry: RegisteredWindow): DesktopWindowRef {
       }
     },
     createWebView: (options) => entry.controller.createWebView(options),
+    clearBrowsingData: (options) => entry.controller.clearBrowsingData(options),
     onClosed: (handler) => {
       if (st.registry?.get(entry.id)?.window !== w) return () => {};
       let set = st.closedHandlers.get(entry.id);

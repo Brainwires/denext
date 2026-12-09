@@ -4140,8 +4140,10 @@ if (caps.supported) {
           <code>"same-view"</code> (default) loads a popup&apos;s URL in this view,{" "}
           <code>"browser"</code> opens it in the system browser, <code>"deny"</code>{" "}
           opens nothing and fires <code>new-window</code> <code>{`{ url, disposition }`}</code>{" "}
-          (<code>"popup"</code> when the page asked for window features, else <code>"tab"</code>).
+          (<code>"popup"</code> when the page asked for window features, else <code>"tab"</code>),
           {" "}
+          <code>"window"</code> opens it in a window of its own (see{" "}
+          <a href="#desktop-web-views-popups">Popups, tabs and browsing data</a>).{" "}
           <code>downloads</code> — <code>"deny"</code> (default) cancels them, <code>"ask"</code>
           {" "}
           shows the OS save panel, <code>"browser"</code> hands the URL to the system browser,{" "}
@@ -4246,9 +4248,9 @@ if (caps.supported) {
           <code>clipboard</code>, <code>menuAccelerators</code>, <code>unhandledKeys</code>,{" "}
           <code>forwardKeys</code>, <code>blur</code>, <code>keyUp</code>,{" "}
           <code>forwardKeysBeforeMenu</code>, <code>downloadEvents</code>,{" "}
-          <code>downloadPause</code> and <code>permissionRequests</code> work (a feature reported
+          <code>downloadPause</code>, <code>permissionRequests</code>, <code>popupWindows</code> and
           {" "}
-          <code>false</code> rejects{" "}
+          <code>clearBrowsingData</code> work (a feature reported <code>false</code> rejects{" "}
           <code>unsupported</code>). On a runtime without web views it answers{" "}
           <code>supported: false</code> and <code>createWebView</code> rejects{" "}
           <code>unsupported</code>: keep an iframe path behind that check.
@@ -4384,6 +4386,74 @@ view.setPermissionRequestHandler(({ origin, permissions, frame }) =>
           capture: it stays refused.
         </li>
       </ul>
+      <h4 id="desktop-web-views-popups">Popups, tabs and browsing data</h4>
+      <p>
+        With <code>allowPopups: "window"</code>{" "}
+        a popup the view&apos;s page opens on a user gesture (a sign-in window, a payment sheet)
+        opens in a window of its own, with a web view of its own, and the opener&apos;s{" "}
+        <code>new-window</code> hands it over: <code>disposition: "popup-window"</code>,{" "}
+        <code>webView</code> (its handle: the same calls and events as any view, its{" "}
+        <code>openerId</code> the opener&apos;s id), <code>webViewId</code> and{" "}
+        <code>windowId</code>{" "}
+        (the runtime&apos;s id for the popup&apos;s window, which is not one of the app&apos;s
+        windows: <code>getWindows()</code>{" "}
+        doesn&apos;t list it). The popup shares the opener&apos;s options, its partition included
+        (the same cookies and storage), and where the engine keeps it the page&apos;s{" "}
+        <code>window.opener</code>. Its page&apos;s <code>window.close()</code> closes it: its{" "}
+        <code>closed</code> carries <code>{`{ openerId }`}</code>{" "}
+        and ends only the popup. A popup handed over while nothing listens to{" "}
+        <code>new-window</code>{" "}
+        is closed at once. A popup with no user gesture, or past 16 open at once, is not opened: it
+        fires <code>new-window</code> with <code>"popup"</code> / <code>"tab"</code> as under{" "}
+        <code>"deny"</code>. It needs a runtime and engine that report{" "}
+        <code>webViewCapabilities().popupWindows</code>; elsewhere the create rejects{" "}
+        <code>unsupported</code>. Popups don&apos;t count against{" "}
+        <code>desktop.webViews.limit</code>; the page&apos;s popups close with the opener&apos;s
+        window, <code>desktop.ts</code>&apos;s stay open until closed.
+      </p>
+      <Code lang="ts">
+        {`const view = await createWebView({ url: "https://mail.example", bounds, allowPopups: "window" });
+view.on("new-window", (e) => {
+  if (e.disposition === "popup-window") {
+    e.webView.on("closed", ({ openerId }) => console.log("popup of", openerId, "closed"));
+  } else if (e.disposition === "background-tab" || e.disposition === "foreground-tab") {
+    openTab(e.url, { focus: e.disposition === "foreground-tab" }); // the app's own tab strip
+  }
+});`}
+      </Code>
+      <ul>
+        <li>
+          <strong>Tabs.</strong>{" "}
+          A link opened with Cmd (macOS) / Ctrl (Windows, Linux) held, or with the middle button,
+          never loads in the view, whatever <code>allowPopups</code> says: it fires{" "}
+          <code>new-window</code> with <code>"background-tab"</code>, or{" "}
+          <code>"foreground-tab"</code>{" "}
+          with Shift held too, and the app opens the URL where it likes.
+        </li>
+        <li>
+          <strong>Clearing browsing data.</strong>{" "}
+          <code>clearBrowsingData({`{ partition?, kinds?, since? }`})</code> from{" "}
+          <code>denext/desktop/window</code> (or <code>win.clearBrowsingData(…)</code> on a{" "}
+          <code>desktop.ts</code>{" "}
+          window handle) clears a partition&apos;s data whether or not a view of it is open:{" "}
+          <code>kinds</code> is <code>"all"</code> (default) or a list of <code>"cookies"</code>,
+          {" "}
+          <code>"cache"</code>, <code>"storage"</code>, <code>"serviceWorkers"</code>,{" "}
+          <code>"history"</code> and <code>"passwords"</code>; <code>since</code> (a{" "}
+          <code>Date</code>{" "}
+          or epoch milliseconds) clears only what changed from then on. The partition&apos;s views
+          keep their pages and history (a reload sees the cleared state); the app&apos;s own storage
+          is never touched. It resolves{" "}
+          <code>{`{ unsupported, reason? }`}</code>: the kinds this engine could not clear, left as
+          they were. It needs{" "}
+          <code>webViewCapabilities().clearBrowsingData</code>; elsewhere it rejects{" "}
+          <code>unsupported</code>.
+        </li>
+      </ul>
+      <Code lang="ts">
+        {`const { unsupported } = await clearBrowsingData({ partition: "mail", kinds: ["cookies", "storage"] });
+if (unsupported.length > 0) console.warn("left as they were:", unsupported);`}
+      </Code>
       <h4 id="desktop-web-views-stacking">How web views stack and overlap</h4>
       <ul>
         <li>
