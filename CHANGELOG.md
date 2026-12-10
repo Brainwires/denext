@@ -24,6 +24,14 @@ and this project adheres to
   clear. `webViewCapabilities()` reports `popupWindows` and `clearBrowsingData`; where either is
   `false` the call rejects `unsupported`.
 
+### Security
+
+- **Runtime 3.0.0-denext.43.** The bundled Deno toolchain and Desktop runtime move to
+  3.0.0-denext.43 (rollback 3.0.0-denext.42). Its V8 moves to 15.9.128.65 (Chrome 159 Stable
+  security fixes), its desktop backend (`laufey` 0.14.2) adds the web view popup window, tab
+  disposition and `clearBrowsingData` hooks, and a launch now waits for an exiting unconfirmed
+  updater trial. Installs on an older runtime can also move with `denext runtime upgrade`.
+
 ## [4.26.0] - 2026-12-08
 
 ### Added
