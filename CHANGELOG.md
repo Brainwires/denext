@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [4.27.0] - 2026-12-10
+
 ### Added
 
 - **Desktop: web view popups in windows of their own, tab dispositions, and clearing browsing
@@ -23723,7 +23725,8 @@ reconciler, the router, the middleware runner, **and** the linter together.
   `notFound()`, middleware, client navigation, and the lint plugin — 75 passing.
   Ships a tiny in-memory DOM shim so reconciler tests need no third-party DOM.
 
-[Unreleased]: https://github.com/Brainwires/denext/compare/v4.26.0...development
+[Unreleased]: https://github.com/Brainwires/denext/compare/v4.27.0...development
+[4.27.0]: https://jsr.io/@denext/denext@4.27.0
 [4.26.0]: https://jsr.io/@denext/denext@4.26.0
 [4.25.3]: https://jsr.io/@denext/denext@4.25.3
 [4.25.2]: https://jsr.io/@denext/denext@4.25.2
