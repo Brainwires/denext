@@ -26,7 +26,7 @@ import type { DesktopNotificationClickListener } from "./notification-clicks.ts"
 import type { DesktopOpenUrlHandler } from "./launch-events.ts";
 import type { DesktopNotifyOptions, DesktopPostedNotification } from "./notify.ts";
 import type { DesktopSetWebAuthnProvider } from "./webauthn-provider.ts";
-import type { DesktopBrowserHooks } from "./browser-hooks.ts";
+import type { DesktopBrowserHooks } from "./runtime-hooks.ts";
 import type { DesktopAuthenticator } from "./authenticator.ts";
 
 export type { StandardSchemaV1 };

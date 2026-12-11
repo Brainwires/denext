@@ -298,8 +298,8 @@ import {
   type DesktopFedcmHost,
 } from "../desktop/fedcm.ts";
 import { runtimeDesktop } from "../desktop/runtime-hooks.ts";
-import type { DesktopBrowserHooks } from "../desktop/browser-hooks.ts";
-export type { DesktopBrowserHooks } from "../desktop/browser-hooks.ts";
+import type { DesktopBrowserHooks } from "../desktop/runtime-hooks.ts";
+export type { DesktopBrowserHooks } from "../desktop/runtime-hooks.ts";
 import {
   createAutofillHost,
   type DesktopAutofillConfig,
