@@ -8,23 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
-## [4.27.0] - 2026-12-10
-
 ### Added
 
-- **Desktop: web view popups in windows of their own, tab dispositions, and clearing browsing
-  data.** `createWebView({ allowPopups: "window" })` opens a popup the view's page opens on a user
-  gesture in a window of its own with a web view of its own, sharing the opener's partition; the
-  opener's `new-window` event hands it over with `disposition: "popup-window"`, the popup's handle
-  as `webView` (its `openerId` names the opener), `webViewId` and the runtime's `windowId`. The
-  popup's `closed` carries `{ openerId }`; a popup nothing listens for is closed at once; popups
-  don't count against `desktop.webViews.limit`. A link opened with Cmd / Ctrl or the middle button
-  fires `new-window` with `"background-tab"` or `"foreground-tab"` (Shift) whatever `allowPopups`
-  says. `clearBrowsingData({ partition?, kinds?, since? })` from `denext/desktop/window` (and
-  `win.clearBrowsingData` on `desktop.ts`'s window handles) clears a partition's cookies, caches,
-  storage, service workers, history or saved passwords and resolves the kinds the engine could not
-  clear. `webViewCapabilities()` reports `popupWindows` and `clearBrowsingData`; where either is
-  `false` the call rejects `unsupported`.
 - **Desktop: content blocking in web views.** `compileContentRules(identifier, json)` from
   `denext/desktop/window` compiles a rule list in Safari's content-blocker JSON format and installs
   it under an identifier (resolving the actions this engine does not enforce; a refused list
@@ -59,6 +44,33 @@ and this project adheres to
   `onFedcmRefused(fn)` hears refused answers and `onFedcmCancel(fn)` the requests a page ended
   first; `fedcmCapabilities()` and `runtimeHasFedcm()` from `denext/desktop` say where it runs. On a
   runtime or engine without it `setFedcmHandler` returns `false` and nothing throws.
+
+### Security
+
+- **Runtime 3.0.0-denext.44.** The bundled Deno toolchain and Desktop runtime move to
+  3.0.0-denext.44 (rollback 3.0.0-denext.43). It upgrades `p521` to 0.14.1 (fixing
+  RUSTSEC-2026-0662, a P-521 private-key leak in digest/prehash signing), moves WebRTC to `rtci`
+  0.8.0 (`rtci-host` 0.6.0), updates the desktop backend (`laufey` 0.15.0) with content blocking,
+  autofill and FedCM hooks, and fixes a macOS LaunchServices scheme-registration race. Installs on
+  an older runtime can also move with `denext runtime upgrade`.
+
+## [4.27.0] - 2026-12-10
+
+### Added
+
+- **Desktop: web view popups in windows of their own, tab dispositions, and clearing browsing
+  data.** `createWebView({ allowPopups: "window" })` opens a popup the view's page opens on a user
+  gesture in a window of its own with a web view of its own, sharing the opener's partition; the
+  opener's `new-window` event hands it over with `disposition: "popup-window"`, the popup's handle
+  as `webView` (its `openerId` names the opener), `webViewId` and the runtime's `windowId`. The
+  popup's `closed` carries `{ openerId }`; a popup nothing listens for is closed at once; popups
+  don't count against `desktop.webViews.limit`. A link opened with Cmd / Ctrl or the middle button
+  fires `new-window` with `"background-tab"` or `"foreground-tab"` (Shift) whatever `allowPopups`
+  says. `clearBrowsingData({ partition?, kinds?, since? })` from `denext/desktop/window` (and
+  `win.clearBrowsingData` on `desktop.ts`'s window handles) clears a partition's cookies, caches,
+  storage, service workers, history or saved passwords and resolves the kinds the engine could not
+  clear. `webViewCapabilities()` reports `popupWindows` and `clearBrowsingData`; where either is
+  `false` the call rejects `unsupported`.
 
 ### Security
 
