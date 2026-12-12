@@ -5,7 +5,7 @@
  * close that knows whether the app is quitting, quitting ({@linkcode onBeforeQuit}), files dragged
  * in ({@linkcode onFileDrop}) and out ({@linkcode startFileDrag}), the OS share sheet
  * ({@linkcode shareFromWindow}), and embedded web views of other sites ({@linkcode createWebView},
- * {@linkcode attachWebView}).
+ * {@linkcode attachWebView}, {@linkcode clearBrowsingData}).
  *
  * Each call goes through the desktop runtime's `window` capability, which `runDesktop` registers
  * for every app (no `denext desktop add` needed). The basics (size, position, title, show / hide)
@@ -56,6 +56,10 @@ export {
 export {
   attachWebView,
   type AttachWebViewOptions,
+  clearBrowsingData,
+  type ClearBrowsingDataKind,
+  type ClearBrowsingDataOptions,
+  type ClearBrowsingDataResult,
   createWebView,
   type CreateWebViewOptions,
   type WebViewAnchor,
@@ -63,6 +67,7 @@ export {
   type WebViewBounds,
   type WebViewCapabilities,
   webViewCapabilities,
+  type WebViewClosedEvent,
   type WebViewDownloadAction,
   type WebViewDownloadDestination,
   type WebViewDownloadDone,
@@ -76,6 +81,8 @@ export {
   type WebViewHandle,
   type WebViewKeyEvent,
   type WebViewLoadState,
+  type WebViewNewWindowDisposition,
+  type WebViewNewWindowEvent,
   type WebViewPermission,
   type WebViewPermissionHandler,
   type WebViewPermissionRequest,

@@ -212,7 +212,7 @@ jobs:
           - target: aarch64-pc-windows-msvc
             os: ubuntu-latest
             smoke: false
-    # Stays on GitHub-hosted: the Windows signing step runs `sudo apt-get install osslsigncode` (sudo is inert on the self-hosted Linux pool).
+    # Stays on GitHub-hosted: the Windows signing step runs `sudo apt-get -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o Acquire::Retries=3 install osslsigncode` (sudo is inert on the self-hosted Linux pool).
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -321,7 +321,7 @@ jobs:
             echo "::notice::denext: no Windows code-signing secrets — denext.exe for ${{ matrix.target }} ships unsigned"
             exit 0
           fi
-          sudo apt-get install -y -qq osslsigncode >/dev/null
+          sudo apt-get -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o Acquire::Retries=3 install -y -qq osslsigncode >/dev/null
           umask 077
           cert="$RUNNER_TEMP/denext-codesign.pfx"
           trap 'rm -f "$cert"' EXIT

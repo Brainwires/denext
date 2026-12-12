@@ -18,6 +18,7 @@ import { base64ToBytes } from "../mobile/base64.ts";
 import { clippingAncestors, type ClipStyle, visiblePart } from "../mobile/native-view-geometry.ts";
 import { desktopError, desktopRpc, subscribeDesktopEvent } from "./bridge-client.ts";
 import {
+  clearBrowsingDataResultOf,
   definedOnly,
   fireWebViewListeners,
   webViewHandle,
@@ -57,9 +58,17 @@ export interface CreateWebViewOptions {
   /**
    * What `window.open` / a `target="_blank"` link in the view does: `"same-view"` (default) loads
    * it in this view, `"browser"` opens it in the system browser, `"deny"` opens nothing and fires
-   * `new-window`.
+   * `new-window`, `"window"` opens a popup the page opened on a user gesture in a window of its
+   * own with a web view of its own (where `webViewCapabilities().popupWindows`; elsewhere the
+   * create rejects `unsupported`), handed over on `new-window` (`disposition: "popup-window"`) as
+   * a {@linkcode WebViewHandle}. A popup shares this view's options (its partition, so the same
+   * cookies and storage) and, where the engine keeps it, the page's `window.opener`; its page's
+   * `window.close()` closes it. A popup with no user gesture, or past 16 open at once, is not
+   * opened (`new-window` with `"popup"` / `"tab"`, as under `"deny"`). A link opened with
+   * Cmd / Ctrl or the middle button is never a popup: it fires `new-window` with a tab disposition
+   * whatever this says ({@linkcode WebViewNewWindowEvent}).
    */
-  allowPopups?: "deny" | "same-view" | "browser";
+  allowPopups?: "deny" | "same-view" | "browser" | "window";
   /**
    * What a download does: `"deny"` (default) cancels it, `"ask"` shows the OS save panel,
    * `"browser"` cancels it in the view and opens its URL in the system browser, `"app"` hands each
@@ -169,8 +178,12 @@ export interface WebViewEventMap {
    * deactivated) has none.
    */
   "focus-change": { focused: boolean; reason?: "hidden" | "blur" };
-  /** A popup was refused (only with `allowPopups: "deny"`). */
-  "new-window": { url: string; disposition: "popup" | "tab" };
+  /**
+   * A popup, or a link the view didn't open in place: a refused popup, a link opened as a tab
+   * (Cmd / Ctrl or the middle button), or a popup opened in a window of its own
+   * (`allowPopups: "window"`). See {@linkcode WebViewNewWindowEvent}.
+   */
+  "new-window": WebViewNewWindowEvent;
   /** A {@linkcode WebViewHandle.find} search's matches (`activeMatch` 1-based, `0` = none). */
   "find-result": { matches: number; activeMatch: number };
   /**
@@ -215,8 +228,106 @@ export interface WebViewEventMap {
    * {@linkcode WebViewHandle.setPermissionRequestHandler} answers it.
    */
   "permission-request": WebViewPermissionRequestEvent;
-  /** The view closed (its `close()`, or its window closed). Nothing follows it. */
-  closed: Record<string, never>;
+  /**
+   * The view closed (its `close()`, or its window closed; a popup's also when its page called
+   * `window.close()`). Nothing follows it. A popup's carries `openerId`, the id of the view that
+   * opened it.
+   */
+  closed: WebViewClosedEvent;
+}
+
+/** A web view's `closed` event ({@linkcode WebViewEventMap}). */
+export interface WebViewClosedEvent {
+  /** A popup's (`allowPopups: "window"`): the id of the view that opened it. */
+  openerId?: string;
+}
+
+/**
+ * Where a `new-window` link or popup was headed:
+ *
+ * - `"popup"` / `"tab"`: a popup the view didn't open (`allowPopups: "deny"`, or one `"window"`
+ *   could not open: no user gesture, or too many open); `"popup"` when the page asked for window
+ *   features.
+ * - `"background-tab"` / `"foreground-tab"`: the user opened a link with Cmd (macOS) / Ctrl
+ *   (Windows, Linux) held, or with the middle button; `"foreground-tab"` with Shift held too.
+ *   Nothing loads, whatever `allowPopups` says: the app opens `url` where it likes.
+ * - `"popup-window"` (`allowPopups: "window"`): the popup opened in a window of its own.
+ */
+export type WebViewNewWindowDisposition =
+  | "popup"
+  | "tab"
+  | "background-tab"
+  | "foreground-tab"
+  | "popup-window";
+
+/**
+ * A web view's `new-window` event ({@linkcode WebViewEventMap}). For `"popup-window"` the popup is
+ * already open in a window of its own, with a view of its own: `webView` is its handle (the same
+ * calls and events as a view from {@linkcode createWebView}; its `openerId` is this view's id),
+ * whose `closed` ends only the popup. The popup's window is not one of the app's windows
+ * (`getWindows()` doesn't list it): `windowId` is the runtime's id for it. A popup handed over
+ * while nothing listens to the opener's `new-window` is closed at once.
+ */
+export type WebViewNewWindowEvent =
+  | {
+    /** The URL the link or popup was headed to. */
+    url: string;
+    /** Where it was headed; nothing was opened. */
+    disposition: "popup" | "tab" | "background-tab" | "foreground-tab";
+  }
+  | {
+    /** The URL the popup loads. */
+    url: string;
+    /** It opened in a window of its own. */
+    disposition: "popup-window";
+    /** The runtime's id of the popup's window (not an app window id). */
+    windowId: number;
+    /** The popup view's id (its handle's `id`). */
+    webViewId: string;
+    /** The popup view's handle. */
+    webView: WebViewHandle;
+  };
+
+/**
+ * A kind of browsing data {@linkcode clearBrowsingData} clears: `"cookies"`; `"cache"` (the HTTP
+ * cache and the engine's other caches of fetched resources); `"storage"` (localStorage,
+ * sessionStorage, IndexedDB, Web SQL, the file system / OPFS); `"serviceWorkers"` (registrations
+ * and Cache Storage); `"history"` (the history the engine keeps, never a live view's back /
+ * forward list); `"passwords"` (saved passwords and autofill, where the engine stores them).
+ */
+export type ClearBrowsingDataKind =
+  | "cookies"
+  | "cache"
+  | "storage"
+  | "serviceWorkers"
+  | "history"
+  | "passwords";
+
+/** What {@linkcode clearBrowsingData} clears. */
+export interface ClearBrowsingDataOptions {
+  /**
+   * The web view partition ({@linkcode CreateWebViewOptions.partition}; default
+   * `"webview:default"`).
+   */
+  partition?: string;
+  /** What to clear: a non-empty list of kinds, or `"all"` (default). */
+  kinds?: ClearBrowsingDataKind[] | "all";
+  /**
+   * Clear only what was stored or changed at or after this time (a `Date` or milliseconds since
+   * the UNIX epoch); absent or `0`: everything.
+   */
+  since?: Date | number;
+}
+
+/** What {@linkcode clearBrowsingData} resolves. */
+export interface ClearBrowsingDataResult {
+  /**
+   * The requested kinds this engine could not clear (for this partition now, or for `since`), left
+   * as they were; every other one was cleared. Empty when all were.
+   */
+  unsupported: ClearBrowsingDataKind[];
+  /** Why those weren't cleared (absent when all were). */
+  reason?: string;
 }
 
 /** Where a download is in its life. */
@@ -460,12 +571,21 @@ export interface WebViewCapabilities {
   downloadPause: boolean;
   /** Whether `permissions: "app"` works ({@linkcode WebViewHandle.setPermissionRequestHandler}). */
   permissionRequests: boolean;
+  /** Whether `allowPopups: "window"` works (popups in windows of their own). */
+  popupWindows: boolean;
+  /** Whether {@linkcode clearBrowsingData} works. */
+  clearBrowsingData: boolean;
 }
 
 /** A web view (from {@linkcode createWebView}, or `win.createWebView` in `desktop.ts`). */
 export interface WebViewHandle {
   /** Its id (the runtime's, as a string). */
   readonly id: string;
+  /**
+   * A popup's (`allowPopups: "window"`, handed over on its opener's `new-window`): the id of the
+   * view whose page opened it. Absent for a view made with {@linkcode createWebView}.
+   */
+  readonly openerId?: string;
   /** Move / resize it (CSS pixels, relative to the window's page viewport). */
   setBounds(bounds: WebViewBounds): Promise<void>;
   /**
@@ -629,6 +749,8 @@ export function resetWebViewsForTesting(): void {
 /** What the page knows of one of its views. */
 interface ViewState extends WebViewListeners {
   readonly id: string;
+  /** A popup's opener id. */
+  readonly openerId?: string;
 }
 
 /** Hand `detail` to every listener of `event` (a throwing listener doesn't stop the others). */
@@ -645,7 +767,7 @@ function markClosed(v: ViewState): void {
   v.closed = true;
   router?.views.delete(v.id);
   v.media?.closed();
-  fire(v, "closed", {});
+  fire(v, "closed", v.openerId !== undefined ? { openerId: v.openerId } : {});
   v.listeners.clear();
 }
 
@@ -675,7 +797,7 @@ async function viewCall<O = unknown>(
 
 /** The handle over view `v`: each call a `webViewCall` over the bridge. */
 function handleOf(v: ViewState): WebViewHandle {
-  return webViewHandle(v.id, v, {
+  return webViewHandle(v.id, v, v.openerId, {
     call: (method, args) => viewCall(v, method, args),
     capture: async (opts) => {
       const out = await viewCall<{ base64?: unknown; type?: unknown }>(
@@ -714,15 +836,51 @@ function handleOf(v: ViewState): WebViewHandle {
   });
 }
 
+/**
+ * A `new-window` detail as the page's listeners get it: a `"popup-window"` one with the popup's
+ * handle (adopted here, its opener `openerId`), anything else as it came. A `"popup-window"` one
+ * without a usable popup id is `null` (dropped).
+ */
+function newWindowDetail(openerId: string, detail: unknown): unknown {
+  const d = detail as { disposition?: unknown; webViewId?: unknown; windowId?: unknown };
+  if (d?.disposition !== "popup-window") return detail;
+  if (typeof d.webViewId !== "string" || d.webViewId === "") return null;
+  const existing = router?.views.get(d.webViewId);
+  // Delivered once per popup; a repeat (never expected) doesn't adopt it twice.
+  if (existing) return null;
+  return { ...(detail as object), webView: adopt(d.webViewId, openerId) };
+}
+
+/**
+ * View `v`'s `new-window`: fired to its listeners; a popup opened in a window of its own while
+ * nothing listens is closed (nothing could reach it).
+ */
+function newWindow(v: ViewState, raw: unknown): void {
+  const detail = newWindowDetail(v.id, raw);
+  if (detail === null) return;
+  const popup = (detail as { webView?: WebViewHandle }).webView;
+  if (popup && (v.listeners.get("new-window")?.size ?? 0) === 0) {
+    popup.close().catch(() => {});
+    return;
+  }
+  fire(v, "new-window", detail);
+}
+
 /** Make the handle of view `id` and hand it the events that arrived before it. */
-function adopt(id: string): WebViewHandle {
+function adopt(id: string, openerId?: string): WebViewHandle {
   const r = routerOf();
-  const v: ViewState = { id, listeners: new Map(), closed: false };
+  const v: ViewState = {
+    id,
+    listeners: new Map(),
+    closed: false,
+    ...(openerId !== undefined ? { openerId } : {}),
+  };
   const queued = r.pending.get(id) ?? [];
   r.pending.delete(id);
   const process = (e: WireEvent) => {
     if (v.closed) return;
     if (e.event === "closed") return markClosed(v);
+    if (e.event === "new-window") return newWindow(v, e.detail);
     fire(v, e.event, e.detail);
     if (e.event === "download") v.media?.download(e.detail);
     else if (e.event === "permission-request") v.media?.permissionRequest(e.detail);
@@ -781,8 +939,10 @@ export async function createWebView(opts: CreateWebViewOptions): Promise<WebView
  * Whether this window can host web views, on which engine, and which of their features work
  * (`capture`, `evaluate`, `zOrder`, `zoom`, `find`, `devTools`, `contextMenu`, `print`,
  * `clipboard`, `menuAccelerators`, `unhandledKeys`, `forwardKeys`, `blur`, `keyUp`,
- * `forwardKeysBeforeMenu`, `downloadEvents`, `downloadPause`, `permissionRequests`). On a runtime without web views it resolves `supported: false` and every feature
- * `false`; a feature the engine or runtime lacks is `false`, and its call rejects `unsupported`.
+ * `forwardKeysBeforeMenu`, `downloadEvents`, `downloadPause`, `permissionRequests`,
+ * `popupWindows`, `clearBrowsingData`). On a runtime without web views it resolves
+ * `supported: false` and every feature `false`; a feature the engine or runtime lacks is `false`,
+ * and its call rejects `unsupported`.
  *
  * @returns The capabilities. Off desktop it rejects `unavailable`.
  */
@@ -816,7 +976,46 @@ export async function webViewCapabilities(): Promise<WebViewCapabilities> {
     downloadEvents: flag("downloadEvents"),
     downloadPause: flag("downloadPause"),
     permissionRequests: flag("permissionRequests"),
+    popupWindows: flag("popupWindows"),
+    clearBrowsingData: flag("clearBrowsingData"),
   };
+}
+
+/**
+ * Clear a web view partition's browsing data (cookies, caches, storage, service workers, history,
+ * saved passwords), whether or not a view of it is open. The partition's views keep their pages
+ * and history: a reload sees the cleared state. Never the app's own storage.
+ *
+ * @example
+ * ```ts
+ * import { clearBrowsingData, webViewCapabilities } from "denext/desktop/window";
+ *
+ * if ((await webViewCapabilities()).clearBrowsingData) {
+ *   const { unsupported } = await clearBrowsingData({
+ *     partition: "mail",
+ *     kinds: ["cookies", "storage"],
+ *   });
+ *   if (unsupported.length > 0) console.warn("not cleared:", unsupported);
+ * }
+ * ```
+ *
+ * @param opts The partition (default `"webview:default"`), the kinds (default `"all"`) and `since`.
+ * @returns The kinds the engine could not clear (empty when all were). Rejects `unsupported` where
+ *   `webViewCapabilities().clearBrowsingData` is `false`, `validation` for a bad partition, kind
+ *   or `since`, `failed` when the engine failed (some kinds may have been cleared); off desktop
+ *   `unavailable`.
+ */
+export async function clearBrowsingData(
+  opts: ClearBrowsingDataOptions = {},
+): Promise<ClearBrowsingDataResult> {
+  const since = opts.since instanceof Date ? opts.since.getTime() : opts.since;
+  const kinds = Array.isArray(opts.kinds) ? [...opts.kinds] : opts.kinds;
+  const raw = await desktopRpc<unknown>(
+    CAP,
+    "clearBrowsingData",
+    definedOnly({ partition: opts.partition, kinds, since }),
+  );
+  return clearBrowsingDataResultOf(raw);
 }
 
 // --- attachWebView ---------------------------------------------------------------------------

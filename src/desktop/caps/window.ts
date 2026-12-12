@@ -71,7 +71,12 @@ import {
   type VibrancyOptions,
   vibrancyOptionsProblem,
 } from "../window-config.ts";
-import type { CreateWebViewOptions, WebViewHandle } from "../webview.ts";
+import type {
+  ClearBrowsingDataOptions,
+  ClearBrowsingDataResult,
+  CreateWebViewOptions,
+  WebViewHandle,
+} from "../webview.ts";
 import type { DesktopWebViewSettings } from "../webview-config.ts";
 import { createWebViewHost, type WebViewHost } from "./webview.ts";
 
@@ -288,6 +293,11 @@ export interface WindowController {
    * the same per-window limit.
    */
   createWebView(options: CreateWebViewOptions): Promise<WebViewHandle>;
+  /**
+   * Clear a web view partition's browsing data for `desktop.ts` (`win.clearBrowsingData`): the
+   * page's checks, then the runtime.
+   */
+  clearBrowsingData(options?: ClearBrowsingDataOptions): Promise<ClearBrowsingDataResult>;
   /** The window closed for good: its web views are gone. */
   windowClosed(): void;
 }
@@ -1369,7 +1379,7 @@ export function createWindowController(options: WindowControllerOptions): Window
     installed: false,
     webViews: createWebViewHost({
       window: win as WebViewHostWindow | undefined,
-      api: options.api as { webViewCapabilities?(): unknown } | undefined,
+      api: options.api as Parameters<typeof createWebViewHost>[0]["api"],
       ...(options.webViews ? { settings: options.webViews } : {}),
       ...(options.appOrigins ? { appOrigins: options.appOrigins } : {}),
       webViewClass: options.webViewClass ?? (Deno as unknown as { WebView?: unknown }).WebView,
@@ -1403,6 +1413,7 @@ export function createWindowController(options: WindowControllerOptions): Window
     capability,
     acceptDrop: (detail) => acceptDrop(s, detail),
     createWebView: (opts) => s.webViews.create(opts),
+    clearBrowsingData: (opts) => s.webViews.clearBrowsingData(opts),
     windowClosed: () => s.webViews.windowClosed(),
     interceptClose: (event) => interceptClose(s, event),
     install: () => installWindowEvents(s),

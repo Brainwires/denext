@@ -204,7 +204,10 @@ function controller(opts: {
   const { win, made } = fakeWindow(opts.old);
   const emits: Array<{ cap: string; event: string; data: unknown }> = [];
   const api = {
-    ...(opts.caps === undefined ? {} : { webViewCapabilities: () => opts.caps }),
+    ...(opts.caps === undefined ? {} : {
+      webViewCapabilities: () => opts.caps,
+      clearBrowsingData: () => Promise.resolve({ unsupported: [] }),
+    }),
   } as unknown as DesktopAppApi;
   const c = createWindowController({
     window: win,
@@ -247,6 +250,8 @@ const CAPS = {
   downloadEvents: true,
   downloadPause: true,
   permissionRequests: true,
+  popupWindows: true,
+  clearData: true,
 };
 /** Every feature on. */
 const ALL_ON = {
@@ -270,6 +275,8 @@ const ALL_ON = {
   downloadEvents: true,
   downloadPause: true,
   permissionRequests: true,
+  popupWindows: true,
+  clearBrowsingData: true,
 };
 /** What an older runtime (or no engine) answers. */
 const NONE = {
@@ -293,6 +300,8 @@ const NONE = {
   downloadEvents: false,
   downloadPause: false,
   permissionRequests: false,
+  popupWindows: false,
+  clearBrowsingData: false,
 };
 const BOUNDS = { x: 10, y: 20, width: 300, height: 200 };
 

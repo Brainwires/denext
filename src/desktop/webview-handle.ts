@@ -8,7 +8,13 @@
  * @module
  */
 
-import type { WebViewDownloadAction, WebViewHandle, WebViewState } from "./webview.ts";
+import type {
+  ClearBrowsingDataKind,
+  ClearBrowsingDataResult,
+  WebViewDownloadAction,
+  WebViewHandle,
+  WebViewState,
+} from "./webview.ts";
 import { createWebViewMedia, type WebViewMedia } from "./webview-downloads.ts";
 
 /** What a side supplies to build a handle. */
@@ -77,6 +83,40 @@ export function definedOnly(o: object | undefined): Record<string, unknown> {
   return Object.fromEntries(Object.entries(o ?? {}).filter(([, v]) => v !== undefined));
 }
 
+/** Every `ClearBrowsingDataKind`, in the runtime's order. */
+export const CLEAR_BROWSING_DATA_KINDS: readonly ClearBrowsingDataKind[] = [
+  "cookies",
+  "cache",
+  "storage",
+  "serviceWorkers",
+  "history",
+  "passwords",
+];
+
+/**
+ * A `clearBrowsingData` answer as `ClearBrowsingDataResult`: known kinds only, `reason`
+ * kept when it is a string.
+ *
+ * @param raw The answer.
+ * @returns The result.
+ */
+export function clearBrowsingDataResultOf(raw: unknown): ClearBrowsingDataResult {
+  const r = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
+  const unsupported = Array.isArray(r.unsupported)
+    ? [
+      ...new Set(
+        (r.unsupported as unknown[]).filter((k): k is ClearBrowsingDataKind =>
+          (CLEAR_BROWSING_DATA_KINDS as readonly unknown[]).includes(k)
+        ),
+      ),
+    ]
+    : [];
+  return {
+    unsupported,
+    ...(typeof r.reason === "string" && r.reason !== "" ? { reason: r.reason } : {}),
+  };
+}
+
 /** A state answer as {@linkcode WebViewState} (the five fields; unknown values defaulted). */
 export function webViewStateOf(raw: unknown): WebViewState {
   const s = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
@@ -96,10 +136,16 @@ export function webViewStateOf(raw: unknown): WebViewState {
  *
  * @param id The view's id.
  * @param v Its listeners.
+ * @param openerId A popup's opener id (`undefined` for a view made with `createWebView`).
  * @param ops The side's operations.
  * @returns The handle.
  */
-export function webViewHandle(id: string, v: WebViewListeners, ops: WebViewOps): WebViewHandle {
+export function webViewHandle(
+  id: string,
+  v: WebViewListeners,
+  openerId: string | undefined,
+  ops: WebViewOps,
+): WebViewHandle {
   const act = async (method: string, args: Record<string, unknown> = {}): Promise<void> => {
     await ops.call(method, args);
   };
@@ -116,6 +162,7 @@ export function webViewHandle(id: string, v: WebViewListeners, ops: WebViewOps):
   v.media = media;
   return {
     id,
+    ...(openerId !== undefined ? { openerId } : {}),
     setBounds: (b) => act("setBounds", { x: b.x, y: b.y, width: b.width, height: b.height }),
     setVisible: (visible) => act("setVisible", { visible }),
     navigate: (url) => act("navigate", { url }),

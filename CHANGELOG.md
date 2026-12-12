@@ -8,6 +8,32 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [4.27.0] - 2026-12-10
+
+### Added
+
+- **Desktop: web view popups in windows of their own, tab dispositions, and clearing browsing
+  data.** `createWebView({ allowPopups: "window" })` opens a popup the view's page opens on a user
+  gesture in a window of its own with a web view of its own, sharing the opener's partition; the
+  opener's `new-window` event hands it over with `disposition: "popup-window"`, the popup's handle
+  as `webView` (its `openerId` names the opener), `webViewId` and the runtime's `windowId`. The
+  popup's `closed` carries `{ openerId }`; a popup nothing listens for is closed at once; popups
+  don't count against `desktop.webViews.limit`. A link opened with Cmd / Ctrl or the middle button
+  fires `new-window` with `"background-tab"` or `"foreground-tab"` (Shift) whatever `allowPopups`
+  says. `clearBrowsingData({ partition?, kinds?, since? })` from `denext/desktop/window` (and
+  `win.clearBrowsingData` on `desktop.ts`'s window handles) clears a partition's cookies, caches,
+  storage, service workers, history or saved passwords and resolves the kinds the engine could not
+  clear. `webViewCapabilities()` reports `popupWindows` and `clearBrowsingData`; where either is
+  `false` the call rejects `unsupported`.
+
+### Security
+
+- **Runtime 3.0.0-denext.43.** The bundled Deno toolchain and Desktop runtime move to
+  3.0.0-denext.43 (rollback 3.0.0-denext.42). Its V8 moves to 15.9.128.65 (Chrome 159 Stable
+  security fixes), its desktop backend (`laufey` 0.14.2) adds the web view popup window, tab
+  disposition and `clearBrowsingData` hooks, and a launch now waits for an exiting unconfirmed
+  updater trial. Installs on an older runtime can also move with `denext runtime upgrade`.
+
 ## [4.26.0] - 2026-12-08
 
 ### Added
@@ -23699,7 +23725,8 @@ reconciler, the router, the middleware runner, **and** the linter together.
   `notFound()`, middleware, client navigation, and the lint plugin — 75 passing.
   Ships a tiny in-memory DOM shim so reconciler tests need no third-party DOM.
 
-[Unreleased]: https://github.com/Brainwires/denext/compare/v4.26.0...development
+[Unreleased]: https://github.com/Brainwires/denext/compare/v4.27.0...development
+[4.27.0]: https://jsr.io/@denext/denext@4.27.0
 [4.26.0]: https://jsr.io/@denext/denext@4.26.0
 [4.25.3]: https://jsr.io/@denext/denext@4.25.3
 [4.25.2]: https://jsr.io/@denext/denext@4.25.2
