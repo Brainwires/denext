@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [4.28.0] - 2026-12-12
+
 ### Added
 
 - **Desktop: content blocking in web views.** `compileContentRules(identifier, json)` from
@@ -23771,7 +23773,8 @@ reconciler, the router, the middleware runner, **and** the linter together.
   `notFound()`, middleware, client navigation, and the lint plugin — 75 passing.
   Ships a tiny in-memory DOM shim so reconciler tests need no third-party DOM.
 
-[Unreleased]: https://github.com/Brainwires/denext/compare/v4.27.0...development
+[Unreleased]: https://github.com/Brainwires/denext/compare/v4.28.0...development
+[4.28.0]: https://jsr.io/@denext/denext@4.28.0
 [4.27.0]: https://jsr.io/@denext/denext@4.27.0
 [4.26.0]: https://jsr.io/@denext/denext@4.26.0
 [4.25.3]: https://jsr.io/@denext/denext@4.25.3
