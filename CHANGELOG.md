@@ -8,6 +8,42 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **Desktop: native `file://` loading in web views.** Opt in via
+  `desktop.webViews.allowFileUrls: true` in `denext.config.ts`, then open user-selected local HTML
+  documents with `createWebView({ fileUrl, readAccessUrl })` or `view.loadFile(fileUrl,
+  readAccessUrl)` (`loadWebViewFile` on window handles). Read access is strictly scoped to an
+  ancestor of `fileUrl`, refuses filesystem roots and app data/cache directories, and never grants
+  app-origin access.
+- **Desktop: TLS security state, certificate details, and interceptable certificate errors.**
+  `view.securityInfo()` (`webViewSecurityInfo`) returns the view's security state (`secure`,
+  `insecure`, `broken`, `neutral`), protocol, cipher, and parsed leaf + chain X.509 certificate
+  metadata (`subject`, `issuer`, `validFromMs`, `validToMs`, `sha256Fingerprint`, `pem`). Subscribe
+  to `security-changed` and `certificate-error` events; with
+  `desktop.webViews.allowCertBypass: true`, call `view.respondToCertificateError(id, allow)`
+  (`respondToWebViewCertificateError`) to explicitly bypass or cancel a certificate error (orphaned
+  challenges fail closed on reload or navigation).
+- **Desktop: per-view web content process lifecycle, crash/hang recovery, and process info.**
+  Subscribe to `process-terminated` (`reason: "crash" | "memory" | "killed"`) and `responsive`
+  (`{ responsive: boolean }`) events, call `view.terminate()` (`terminateWebViewProcess`) to kill a
+  hung content process for reload recovery, and inspect per-view `pid` / `memoryBytes` with
+  `view.processInfo()` (`webViewProcessInfo`).
+- **Desktop: per-profile privacy controls (3rd-party cookie blocking and Global Privacy Control).**
+  `setWebViewPrivacyPolicy({ partition?, blockThirdPartyCookies?, globalPrivacyControl? })` from
+  `denext/desktop/window` (and `blockThirdPartyCookies` / `globalPrivacyControl` creation overrides
+  on `createWebView`) enables engine-level third-party cookie blocking and `Sec-GPC: 1` /
+  `navigator.globalPrivacyControl = true` per profile partition.
+- **Desktop: runtime per-view inspectability.** Opt in via
+  `desktop.webViews.allowInspectable: true` in `denext.config.ts`, then toggle developer tools /
+  Web Inspector per view at runtime with `createWebView({ inspectable: true })`,
+  `view.setInspectable(bool)`, `view.isInspectable()`, and `view.openDevTools()` (and corresponding
+  window-handle methods).
+- **Desktop: save web view page as PDF.** `view.printToPdf(options?)` (`printWebViewToPdf`) exports
+  the web view's current document to a `Uint8Array` PDF using native per-engine PDF rendering
+  (`WKWebView`, `WebKitGTK`, `WebView2`, and `CEF`) with paper size, orientation, margin, scale,
+  background, header/footer, and page-range options.
+
 ## [4.28.0] - 2026-12-12
 
 ### Added
