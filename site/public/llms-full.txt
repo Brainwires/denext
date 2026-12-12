@@ -3439,6 +3439,8 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `V8_ENTITLEMENTS: Readonly<Record<string, boolean>>` — The entitlements the main executable is signed with by default: it hosts V8 (Deno). Deno signs its own release binary with these (cli/entitlements.plist in denoland/deno, applied by tools/release/promote_to_release.ts); its other two keys there, allow-dyld-environment-variables and disable-executable-page-protection, are left out: V8 needs neither, and both widen what can be injected into a signed app.
 - `interface VibrancyOptions` — The options of the runtime's setVibrancy(material, options).
 - `interface WebViewBounds` — A web view's rectangle: CSS pixels, relative to the top-left of the window's page viewport.
+- `interface WebViewCertErrorEvent` — An interceptable TLS certificate error event (certificate-error).
+- `interface WebViewCertificateInfo` — Parsed X.509 certificate metadata for a leaf or chain certificate.
 - `interface WebViewClosedEvent` — A web view's closed event (WebViewEventMap).
 - `type WebViewDownloadAction = "save" | "saveAs" | "cancel" | "pause" | "resume"` — What a download item's control calls send the runtime.
 - `interface WebViewDownloadDestination` — Where WebViewDownloadItem.save writes a download from the page: a file in one of the app's folders (directory "data", "cache" or "documents", path relative to it, missing folders created), or a writable picked item ({ picked: handle } from saveFile — the file itself, path "" — or from pickFolder, path relative to the folder). The same rules as the fs capability's and startFileDrag's: no absolute path, no .. or symlink out of the folder, never the runtime's own folders, and a read-only handle refused.
@@ -3454,11 +3456,19 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `type WebViewLoadState = "loading" | "interactive" | "complete" | "failed"` — A web view's last load state.
 - `type WebViewNewWindowDisposition = "popup" | "tab" | "background-tab" | "foreground-tab" | "popup-window"` — Where a new-window link or popup was headed:
 - `type WebViewNewWindowEvent = { url: string; disposition: "popup" | "tab" | "background-tab" | "foreground-tab" } | { url: string; disposition: "popup-window"; windowId: number; webViewId: string; webView: WebViewHandle }` — A web view's new-window event (WebViewEventMap). For "popup-window" the popup is already open in a window of its own, with a view of its own: webView is its handle (the same calls and events as a view from createWebView; its openerId is this view's id), whose closed ends only the popup. The popup's window is not one of the app's windows (getWindows() doesn't list it): windowId is the runtime's id for it. A popup handed over while nothing listens to the opener's new-window is closed at once.
+- `interface WebViewPdfOptions` — Options for WebViewHandle.printToPdf.
 - `type WebViewPermission = string` — A permission a page in a web view asks for ("camera", "microphone", "screen", "geolocation", "notifications", "midi", "pointer-lock", "storage-access", "sensors", "clipboard-read", "window-management", "local-fonts", "file-system", "multiple-downloads", "autoplay"; the engine decides which it raises).
 - `type WebViewPermissionHandler = (request: WebViewPermissionRequest) => boolean | Promise<boolean>` — Answers a web view's permission requests: true allows, anything else refuses. A throw, a rejection or no answer within 5 minutes refuses.
 - `interface WebViewPermissionRequest` — A permission request as the handler gets it (WebViewPermissionHandler).
 - `type WebViewPermissionRequestEvent = { id: number; state: "requested"; origin: string; permissions: WebViewPermission[]; frame?: { isMain: boolean; origin?: string } } | { id: number; state: "cancelled" }` — The raw permission-request event: a request, or its cancellation.
 - `interface WebViewPermissions` — The object form of CreateWebViewOptions.permissions.
+- `interface WebViewPrivacyPolicyOptions` — Options for setWebViewPrivacyPolicy.
+- `interface WebViewProcessInfo` — Per-view web content process telemetry returned by WebViewHandle.processInfo.
+- `interface WebViewProcessTerminatedEvent` — Payload of the process-terminated event.
+- `type WebViewProcessTerminatedReason = "crash" | "memory" | "killed" | "unknown"` — Reason a web view's content / renderer process terminated.
+- `interface WebViewResponsiveEvent` — Payload of the responsive hang / recovery event.
+- `interface WebViewSecurityInfo` — TLS and certificate information for a web view.
+- `type WebViewSecurityState = "secure" | "insecure" | "mixed" | "unknown"` — Security state of a web view's current document.
 - `interface WebViewState` — What WebViewHandle.state answers.
 - `type WebViewTarget = WebViewHandle | string | number` — A web view a content rules call applies to: its handle (from createWebView, or a popup's on new-window) or its id (WebViewHandle.id, or the runtime's number).
 - `interface WindowsTrustDeps` — Seams for the probes (tests stub them).
@@ -3632,6 +3642,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `setTitleVisibility(visibility: TitleVisibility): Promise<void>` — Hide the title text (or show it again) while the native title bar, its buttons and its drag area stay; the title still names the window in the Dock / taskbar, the Window menu, Mission Control and alt-tab. Each OS does it natively: macOS, Windows, and Linux only where GTK draws the title bar itself (client-side decorations). Under the "hidden" / "hiddenInset" title bar styles the title is never drawn; the choice applies again under "default".
 - `setToolbarStyle(style: ToolbarStyle): Promise<void>` — Lay the macOS title bar out with an empty toolbar in this style (macOS 11 and later; "automatic" removes it). Under the "hiddenInset" title bar style it sets the inset toolbar's style ("unifiedCompact": a shorter inset). While it is not "automatic", setTitleBarStyle("hidden") answers false.
 - `setVisibleOnAllWorkspaces(visible: boolean, options: { readonly visibleOnFullScreen?: boolean }): Promise<void>` — Show the window on every Space / virtual desktop (Electron's setVisibleOnAllWorkspaces), and with visibleOnFullScreen over full-screen apps too (macOS). Needs a runtime with it (visibleOnAllWorkspaces in windowCapabilities); on macOS a focusable: false window already joins every Space.
+- `setWebViewPrivacyPolicy(opts: WebViewPrivacyPolicyOptions): Promise<void>` — Configure per-partition privacy controls (third-party cookie blocking and Global Privacy Control) for embedded web views.
 - `setWindowBackdrop(backdrop: WindowBackdrop, options?: WindowBackdropOptions): Promise<boolean>` — Put a backdrop behind the page: Mica / Acrylic / tabbed Mica on Windows 11, vibrancy on macOS. It shows where the page's background is transparent; "none" removes it.
 - `setWindowBounds(bounds: Partial<WindowBounds>): Promise<void>` — Move and / or resize the frame; missing fields keep their value. To reopen a window where the user left it, save normalBounds (and maximized / fullscreen) from getWindowState, then restore them here on the next launch.
 - `setWindowButtonPosition(position: { readonly x: number; readonly y: number } | null): Promise<boolean>` — Move the macOS traffic lights (the close button's top-left corner, in points from the window's top-left); null puts them back.
@@ -3658,6 +3669,8 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface WebViewBounds` — A web view's rectangle: CSS pixels, relative to the top-left of the window's page viewport.
 - `webViewCapabilities(): Promise<WebViewCapabilities>` — Whether this window can host web views, on which engine, and which of their features work (capture, evaluate, zOrder, zoom, find, devTools, contextMenu, print, clipboard, menuAccelerators, unhandledKeys, forwardKeys, blur, keyUp, forwardKeysBeforeMenu, downloadEvents, downloadPause, permissionRequests, popupWindows, clearBrowsingData, contentBlocking, contentBlockedCount). On a runtime without web views it resolves supported: false and every feature false; a feature the engine or runtime lacks is false, and its call rejects unsupported.
 - `interface WebViewCapabilities` — What webViewCapabilities answers.
+- `interface WebViewCertErrorEvent` — An interceptable TLS certificate error event (certificate-error).
+- `interface WebViewCertificateInfo` — Parsed X.509 certificate metadata for a leaf or chain certificate.
 - `interface WebViewClosedEvent` — A web view's closed event (WebViewEventMap).
 - `type WebViewDownloadAction = "save" | "saveAs" | "cancel" | "pause" | "resume"` — What a download item's control calls send the runtime.
 - `interface WebViewDownloadDestination` — Where WebViewDownloadItem.save writes a download from the page: a file in one of the app's folders (directory "data", "cache" or "documents", path relative to it, missing folders created), or a writable picked item ({ picked: handle } from saveFile — the file itself, path "" — or from pickFolder, path relative to the folder). The same rules as the fs capability's and startFileDrag's: no absolute path, no .. or symlink out of the folder, never the runtime's own folders, and a read-only handle refused.
@@ -3674,11 +3687,19 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `type WebViewLoadState = "loading" | "interactive" | "complete" | "failed"` — A web view's last load state.
 - `type WebViewNewWindowDisposition = "popup" | "tab" | "background-tab" | "foreground-tab" | "popup-window"` — Where a new-window link or popup was headed:
 - `type WebViewNewWindowEvent = { url: string; disposition: "popup" | "tab" | "background-tab" | "foreground-tab" } | { url: string; disposition: "popup-window"; windowId: number; webViewId: string; webView: WebViewHandle }` — A web view's new-window event (WebViewEventMap). For "popup-window" the popup is already open in a window of its own, with a view of its own: webView is its handle (the same calls and events as a view from createWebView; its openerId is this view's id), whose closed ends only the popup. The popup's window is not one of the app's windows (getWindows() doesn't list it): windowId is the runtime's id for it. A popup handed over while nothing listens to the opener's new-window is closed at once.
+- `interface WebViewPdfOptions` — Options for WebViewHandle.printToPdf.
 - `type WebViewPermission = string` — A permission a page in a web view asks for ("camera", "microphone", "screen", "geolocation", "notifications", "midi", "pointer-lock", "storage-access", "sensors", "clipboard-read", "window-management", "local-fonts", "file-system", "multiple-downloads", "autoplay"; the engine decides which it raises).
 - `type WebViewPermissionHandler = (request: WebViewPermissionRequest) => boolean | Promise<boolean>` — Answers a web view's permission requests: true allows, anything else refuses. A throw, a rejection or no answer within 5 minutes refuses.
 - `interface WebViewPermissionRequest` — A permission request as the handler gets it (WebViewPermissionHandler).
 - `type WebViewPermissionRequestEvent = { id: number; state: "requested"; origin: string; permissions: WebViewPermission[]; frame?: { isMain: boolean; origin?: string } } | { id: number; state: "cancelled" }` — The raw permission-request event: a request, or its cancellation.
 - `interface WebViewPermissions` — The object form of CreateWebViewOptions.permissions.
+- `interface WebViewPrivacyPolicyOptions` — Options for setWebViewPrivacyPolicy.
+- `interface WebViewProcessInfo` — Per-view web content process telemetry returned by WebViewHandle.processInfo.
+- `interface WebViewProcessTerminatedEvent` — Payload of the process-terminated event.
+- `type WebViewProcessTerminatedReason = "crash" | "memory" | "killed" | "unknown"` — Reason a web view's content / renderer process terminated.
+- `interface WebViewResponsiveEvent` — Payload of the responsive hang / recovery event.
+- `interface WebViewSecurityInfo` — TLS and certificate information for a web view.
+- `type WebViewSecurityState = "secure" | "insecure" | "mixed" | "unknown"` — Security state of a web view's current document.
 - `interface WebViewState` — What WebViewHandle.state answers.
 - `type WebViewTarget = WebViewHandle | string | number` — A web view a content rules call applies to: its handle (from createWebView, or a popup's on new-window) or its id (WebViewHandle.id, or the runtime's number).
 - `type WindowBackdrop = "none" | "mica" | "acrylic" | "tabbed" | "vibrancy"` — A backdrop behind the page, showing where the page's background is transparent: Windows 11's "mica", "acrylic", "tabbed", or macOS "vibrancy"; "none" removes it.
