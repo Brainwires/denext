@@ -37,14 +37,21 @@ const SEED_CONFIG = `export default {
 };
 `;
 
+/**
+ * Generous wall-clock discovery budget for tests that are NOT testing the timeout path.
+ * Under the full parallel CI suite, a cold dynamic `import()` of a fresh temp
+ * `denext.config.ts` can occasionally exceed the 1.5 s default (`COMMAND_LOAD_BUDGET_MS`).
+ */
+const TEST_LOAD_BUDGET_MS = 30_000;
+
 /** A parsed invocation, as the CLI framework builds one. */
 function ctx(dir: string, over: Partial<CommandContext> = {}): CommandContext {
   return {
     positionals: [],
-    flags: {},
     global: { cwd: dir, json: false, verbose: false, quiet: false } as CommandContext["global"],
     rest: [],
     ...over,
+    flags: { timeout: TEST_LOAD_BUDGET_MS, ...over.flags },
   };
 }
 
@@ -75,7 +82,7 @@ async function invoke(dir: string, over: Partial<CommandContext> = {}): Promise<
 
 Deno.test("listAllCommands splits the registry into built-ins and the project's own verbs", async () => {
   await withProject(SEED_CONFIG, async (dir) => {
-    const listing = await listAllCommands(buildRegistry(), dir);
+    const listing = await listAllCommands(buildRegistry(), dir, TEST_LOAD_BUDGET_MS);
     assertEquals(listing.timedOut, false);
     assertEquals(listing.error, undefined);
     assertEquals(listing.project, [{
@@ -109,7 +116,7 @@ Deno.test("a plugin `addCommand` verb is stamped plugin, and a required position
 };
 `;
   await withProject(config, async (dir) => {
-    const listing = await listAllCommands(buildRegistry(), dir);
+    const listing = await listAllCommands(buildRegistry(), dir, TEST_LOAD_BUDGET_MS);
     assertEquals(listing.project.length, 1);
     assertEquals(listing.project[0].source, "plugin");
     assertEquals(listing.project[0].runnable, false);
@@ -118,7 +125,7 @@ Deno.test("a plugin `addCommand` verb is stamped plugin, and a required position
 
 Deno.test("a project verb can never shadow a built-in", async () => {
   await withProject(SEED_CONFIG.replace('"seed"', '"dev"'), async (dir) => {
-    const listing = await listAllCommands(buildRegistry(), dir);
+    const listing = await listAllCommands(buildRegistry(), dir, TEST_LOAD_BUDGET_MS);
     assertEquals(listing.project, []);
     assertEquals(listing.core.find((info) => info.name === "dev")?.summary, "Start the dev server");
   });
@@ -140,7 +147,7 @@ Deno.test("a plugin setup that hangs degrades to timedOut, not a hang", async ()
 
 Deno.test("a config that throws is reported in the listing, not thrown", async () => {
   await withProject(`throw new Error("boom");\n`, async (dir) => {
-    const listing = await listAllCommands(buildRegistry(), dir);
+    const listing = await listAllCommands(buildRegistry(), dir, TEST_LOAD_BUDGET_MS);
     assertEquals(listing.timedOut, false);
     assertStringIncludes(listing.error ?? "", "boom");
   });
