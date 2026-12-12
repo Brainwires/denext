@@ -13,6 +13,9 @@ import type {
   ClearBrowsingDataResult,
   WebViewDownloadAction,
   WebViewHandle,
+  WebViewPdfOptions,
+  WebViewProcessInfo,
+  WebViewSecurityInfo,
   WebViewState,
 } from "./webview.ts";
 import type { ContentRuleAction, WebViewTarget } from "./webview-content-rules.ts";
@@ -24,6 +27,8 @@ export interface WebViewOps {
   call(method: string, args: Record<string, unknown>): Promise<unknown>;
   /** `capture` as a Blob. */
   capture(opts: { format?: "png" | "jpeg"; quality?: number; scale?: number }): Promise<Blob>;
+  /** `printToPdf` as raw PDF bytes. */
+  printToPdf(opts?: WebViewPdfOptions): Promise<Uint8Array>;
   /** `evaluate`'s JSON value. */
   evaluate(script: string): Promise<unknown>;
   /** Close the view. */
@@ -200,6 +205,17 @@ export function webViewHandle(
     setBounds: (b) => act("setBounds", { x: b.x, y: b.y, width: b.width, height: b.height }),
     setVisible: (visible) => act("setVisible", { visible }),
     navigate: (url) => act("navigate", { url }),
+    loadFile: (fileUrl, readAccessUrl) => act("loadFile", { fileUrl, readAccessUrl }),
+    securityInfo: async () => await ops.call("securityInfo", {}) as WebViewSecurityInfo,
+    respondToCertificateError: (id, allow) => act("respondToCertificateError", { id, allow }),
+    terminate: () => act("terminate"),
+    processInfo: async () => await ops.call("processInfo", {}) as WebViewProcessInfo,
+    setInspectable: (inspectable) => act("setInspectable", { inspectable }),
+    isInspectable: async () => {
+      const out = await ops.call("isInspectable", {}) as { inspectable?: unknown } | null;
+      return out?.inspectable === true;
+    },
+    printToPdf: (opts) => ops.printToPdf(opts),
     back: () => act("back"),
     forward: () => act("forward"),
     reload: (opts) =>

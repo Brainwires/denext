@@ -280,6 +280,17 @@ const ALL_ON = {
   // No `Deno.desktop.contentRules` in this fake (tests/desktop-webview-content-rules.test.ts).
   contentBlocking: false,
   contentBlockedCount: false,
+  fileUrl: false,
+  tlsInfo: false,
+  certError: false,
+  processLifecycle: false,
+  processResponsive: false,
+  processInfo: false,
+  thirdPartyCookies: false,
+  gpcJs: false,
+  gpcHeader: false,
+  inspectable: false,
+  printToPdf: false,
 };
 /** What an older runtime (or no engine) answers. */
 const NONE = {
@@ -307,6 +318,17 @@ const NONE = {
   clearBrowsingData: false,
   contentBlocking: false,
   contentBlockedCount: false,
+  fileUrl: false,
+  tlsInfo: false,
+  certError: false,
+  processLifecycle: false,
+  processResponsive: false,
+  processInfo: false,
+  thirdPartyCookies: false,
+  gpcJs: false,
+  gpcHeader: false,
+  inspectable: false,
+  printToPdf: false,
 };
 const BOUNDS = { x: 10, y: 20, width: 300, height: 200 };
 

@@ -76,6 +76,7 @@ import type {
   ClearBrowsingDataResult,
   CreateWebViewOptions,
   WebViewHandle,
+  WebViewPrivacyPolicyOptions,
 } from "../webview.ts";
 import type { DesktopWebViewSettings } from "../webview-config.ts";
 import type { DesktopContentRulesApi } from "../webview-content-rules.ts";
@@ -299,6 +300,8 @@ export interface WindowController {
    * page's checks, then the runtime.
    */
   clearBrowsingData(options?: ClearBrowsingDataOptions): Promise<ClearBrowsingDataResult>;
+  /** Configure per-partition web view privacy controls for `desktop.ts`. */
+  setWebViewPrivacyPolicy(options: WebViewPrivacyPolicyOptions): Promise<void>;
   /**
    * The content rules calls for `desktop.ts` (`win.compileContentRules` …): the page's checks,
    * then the runtime.
@@ -1420,6 +1423,7 @@ export function createWindowController(options: WindowControllerOptions): Window
     acceptDrop: (detail) => acceptDrop(s, detail),
     createWebView: (opts) => s.webViews.create(opts),
     clearBrowsingData: (opts) => s.webViews.clearBrowsingData(opts),
+    setWebViewPrivacyPolicy: (opts) => s.webViews.setWebViewPrivacyPolicy(opts),
     contentRules: s.webViews.contentRules,
     windowClosed: () => s.webViews.windowClosed(),
     interceptClose: (event) => interceptClose(s, event),

@@ -42,8 +42,21 @@ export interface WebViewBounds {
 
 /** What {@linkcode createWebView} opens. */
 export interface CreateWebViewOptions {
-  /** The page to load: `http:` or `https:` only; the app's own origin is refused. */
-  url: string;
+  /**
+   * The page to load: `http:` or `https:` only; the app's own origin is refused. Optional when
+   * `fileUrl` and `readAccessUrl` are provided instead.
+   */
+  url?: string;
+  /**
+   * Local `file://` URL to load on creation (requires `readAccessUrl` and
+   * `desktop.webViews.allowFileUrls: true`).
+   */
+  fileUrl?: string;
+  /**
+   * Scoped `file://` ancestor directory (or equal file URL) granted read access when `fileUrl` is
+   * set. Never the filesystem root or the app's data/cache directories.
+   */
+  readAccessUrl?: string;
   /** Where the view sits (CSS pixels, relative to the window's page viewport). */
   bounds: WebViewBounds;
   /**
@@ -102,6 +115,15 @@ export interface CreateWebViewOptions {
   forwardKeys?: WebViewForwardKey[];
   /** Replaces the engine's user agent string for this view. */
   userAgent?: string;
+  /**
+   * Initial runtime DevTools / Web Inspector inspectability for this view (`true` requires
+   * `desktop.inspectable: true`, `denext desktop dev`, or `desktop.webViews.allowInspectable: true`).
+   */
+  inspectable?: boolean;
+  /** Per-view override for third-party cookie blocking (`true` blocks third-party cookies). */
+  blockThirdPartyCookies?: boolean;
+  /** Per-view override for Global Privacy Control (`navigator.globalPrivacyControl = true` + `Sec-GPC: 1`). */
+  globalPrivacyControl?: boolean;
 }
 
 /**
@@ -228,12 +250,138 @@ export interface WebViewEventMap {
    * {@linkcode WebViewHandle.setPermissionRequestHandler} answers it.
    */
   "permission-request": WebViewPermissionRequestEvent;
+  /** The view's web content / renderer process terminated (crash, OOM, killed). */
+  "process-terminated": WebViewProcessTerminatedEvent;
+  /** The view's web content process became unresponsive (`false`) or responsive again (`true`). */
+  responsive: WebViewResponsiveEvent;
+  /** The view's TLS / certificate security state changed. */
+  "security-changed": WebViewSecurityInfo;
+  /**
+   * A TLS certificate error was intercepted. Answer with
+   * {@linkcode WebViewHandle.respondToCertificateError} (`allow: true` requires
+   * `desktop.webViews.allowCertBypass: true`; fail-closed on close, reload, or timeout).
+   */
+  "certificate-error": WebViewCertErrorEvent;
   /**
    * The view closed (its `close()`, or its window closed; a popup's also when its page called
    * `window.close()`). Nothing follows it. A popup's carries `openerId`, the id of the view that
    * opened it.
    */
   closed: WebViewClosedEvent;
+}
+
+/** Parsed X.509 certificate metadata for a leaf or chain certificate. */
+export interface WebViewCertificateInfo {
+  /** Certificate subject distinguished name (e.g. `"CN=example.com, O=Example"`). */
+  subject: string;
+  /** Certificate issuer distinguished name. */
+  issuer: string;
+  /** Validity start time in Unix epoch milliseconds, if parsed. */
+  validFromMs?: number;
+  /** Validity end time in Unix epoch milliseconds, if parsed. */
+  validToMs?: number;
+  /** Uppercase colon-separated SHA-256 fingerprint of the DER certificate. */
+  sha256Fingerprint: string;
+  /** PEM-encoded certificate (`-----BEGIN CERTIFICATE-----...`). */
+  pem: string;
+}
+
+/** Security state of a web view's current document. */
+export type WebViewSecurityState = "secure" | "insecure" | "mixed" | "unknown";
+
+/** TLS and certificate information for a web view. */
+export interface WebViewSecurityInfo {
+  /** Overall transport security state. */
+  state: WebViewSecurityState;
+  /** Negotiated TLS protocol version (e.g. `"TLS 1.3"`), where reported by the engine. */
+  protocol?: string;
+  /** Negotiated cipher suite, where reported by the engine. */
+  cipher?: string;
+  /** Certificate or transport error codes, when `state` is `"insecure"` or `"mixed"`. */
+  errors?: string[];
+  /** Leaf server certificate, when available. */
+  certificate?: WebViewCertificateInfo;
+  /** Full certificate chain (leaf first), when available. */
+  chain?: WebViewCertificateInfo[];
+}
+
+/** An interceptable TLS certificate error event (`certificate-error`). */
+export interface WebViewCertErrorEvent {
+  /** Request identifier to pass to {@linkcode WebViewHandle.respondToCertificateError}. */
+  id: number;
+  /** `"requested"` when awaiting an answer, `"cancelled"` if withdrawn before answered. */
+  state: "requested" | "cancelled";
+  /** Failing URL (present when `state` is `"requested"`). */
+  url?: string;
+  /** Failing host name (present when `state` is `"requested"`). */
+  host?: string;
+  /** Whether the error occurred on a main-frame navigation. */
+  isMainFrame?: boolean;
+  /** Certificate error codes (e.g. `"expired"`, `"untrusted"`, `"name_mismatch"`). */
+  errors?: string[];
+  /** Leaf server certificate, when available. */
+  certificate?: WebViewCertificateInfo;
+  /** Full certificate chain (leaf first), when available. */
+  chain?: WebViewCertificateInfo[];
+}
+
+/** Reason a web view's content / renderer process terminated. */
+export type WebViewProcessTerminatedReason = "crash" | "memory" | "killed" | "unknown";
+
+/** Payload of the `process-terminated` event. */
+export interface WebViewProcessTerminatedEvent {
+  /** Why the web content process terminated. */
+  reason: WebViewProcessTerminatedReason;
+  /** Process exit status / signal code, where reported by the engine. */
+  exitCode?: number;
+}
+
+/** Payload of the `responsive` hang / recovery event. */
+export interface WebViewResponsiveEvent {
+  /** `false` when the web content process is hung / unresponsive, `true` once responsive again. */
+  responsive: boolean;
+}
+
+/** Per-view web content process telemetry returned by {@linkcode WebViewHandle.processInfo}. */
+export interface WebViewProcessInfo {
+  /** OS process ID of the web content process, where exposed by the engine. */
+  pid?: number;
+  /** Resident / working-set memory in bytes, where exposed by the engine. */
+  memoryBytes?: number;
+}
+
+/** Options for {@linkcode setWebViewPrivacyPolicy}. */
+export interface WebViewPrivacyPolicyOptions {
+  /** Storage partition name (default `"webview:default"`). */
+  partition?: string;
+  /** Block third-party cookies for this partition. */
+  blockThirdPartyCookies?: boolean;
+  /** Send Global Privacy Control (`navigator.globalPrivacyControl = true` + `Sec-GPC: 1` where supported). */
+  globalPrivacyControl?: boolean;
+}
+
+/** Options for {@linkcode WebViewHandle.printToPdf}. */
+export interface WebViewPdfOptions {
+  /** Print in landscape orientation (default `false`). */
+  landscape?: boolean;
+  /** Include CSS background colors and images (default `true`). */
+  printBackground?: boolean;
+  /** Scale factor between `0.1` and `2.0` (default `1`). */
+  scale?: number;
+  /** Paper width in inches (default `8.5`). */
+  paperWidthIn?: number;
+  /** Paper height in inches (default `11`). */
+  paperHeightIn?: number;
+  /** Top margin in inches (default `0.4`). */
+  marginTopIn?: number;
+  /** Bottom margin in inches (default `0.4`). */
+  marginBottomIn?: number;
+  /** Left margin in inches (default `0.4`). */
+  marginLeftIn?: number;
+  /** Right margin in inches (default `0.4`). */
+  marginRightIn?: number;
+  /** Page ranges to export (e.g. `"1-3, 5"`). */
+  pageRanges?: string;
 }
 
 /** A web view's `closed` event ({@linkcode WebViewEventMap}). */
@@ -586,6 +734,28 @@ export interface WebViewCapabilities {
    * WKWebView and WebKitGTK block inside WebKit and report nothing).
    */
   contentBlockedCount: boolean;
+  /** Whether native scoped `file://` loading (`loadFile`) is supported by this engine. */
+  fileUrl: boolean;
+  /** Whether TLS / certificate info (`securityInfo`, `security-changed`) is supported. */
+  tlsInfo: boolean;
+  /** Whether interceptable `certificate-error` events and `respondToCertificateError` are supported. */
+  certError: boolean;
+  /** Whether `process-terminated` events and `terminate()` are supported. */
+  processLifecycle: boolean;
+  /** Whether hang / recovery `responsive` events are supported. */
+  processResponsive: boolean;
+  /** Whether per-view `processInfo()` (PID / memory) is supported. */
+  processInfo: boolean;
+  /** Whether per-partition third-party cookie blocking is supported. */
+  thirdPartyCookies: boolean;
+  /** Whether Global Privacy Control JS (`navigator.globalPrivacyControl = true`) is supported. */
+  gpcJs: boolean;
+  /** Whether Global Privacy Control `Sec-GPC: 1` HTTP header injection is supported. */
+  gpcHeader: boolean;
+  /** Whether runtime per-view inspectability (`setInspectable` / `isInspectable`) is supported. */
+  inspectable: boolean;
+  /** Whether saving the page as PDF bytes (`printToPdf`) is supported. */
+  printToPdf: boolean;
 }
 
 /** A web view (from {@linkcode createWebView}, or `win.createWebView` in `desktop.ts`). */
@@ -607,6 +777,31 @@ export interface WebViewHandle {
   setVisible(visible: boolean): Promise<void>;
   /** Load another `http:` / `https:` page (rejects `not_allowed_url` otherwise). */
   navigate(url: string): Promise<void>;
+  /**
+   * Load a local `file://` URL with read access restricted to `readAccessUrl` (requires
+   * `desktop.webViews.allowFileUrls: true`).
+   */
+  loadFile(fileUrl: string, readAccessUrl: string): Promise<void>;
+  /** Query the view's current TLS / certificate security state. */
+  securityInfo(): Promise<WebViewSecurityInfo>;
+  /**
+   * Answer a pending `certificate-error` event (`allow: true` requires
+   * `desktop.webViews.allowCertBypass: true`).
+   */
+  respondToCertificateError(id: number, allow: boolean): Promise<void>;
+  /** Terminate this view's web content / renderer process (`process-terminated` follows). */
+  terminate(): Promise<void>;
+  /** Query the view's renderer process info (optional PID and resident memory bytes). */
+  processInfo(): Promise<WebViewProcessInfo>;
+  /**
+   * Toggle runtime DevTools / Web Inspector inspectability for this view (`true` requires
+   * `desktop.inspectable: true`, `denext desktop dev`, or `desktop.webViews.allowInspectable: true`).
+   */
+  setInspectable(inspectable: boolean): Promise<void>;
+  /** Whether this view is currently inspectable. */
+  isInspectable(): Promise<boolean>;
+  /** Render this view's current page to raw PDF bytes. */
+  printToPdf(opts?: WebViewPdfOptions): Promise<Uint8Array>;
   /** Go back in its history. */
   back(): Promise<void>;
   /** Go forward in its history. */
@@ -698,6 +893,10 @@ const EVENT_NAMES: ReadonlySet<string> = new Set([
   "keyup",
   "download",
   "permission-request",
+  "process-terminated",
+  "responsive",
+  "security-changed",
+  "certificate-error",
   "closed",
 ]);
 
@@ -818,6 +1017,10 @@ function handleOf(v: ViewState): WebViewHandle {
       );
       const bytes = base64ToBytes(typeof out?.base64 === "string" ? out.base64 : "");
       return new Blob([bytes], { type: typeof out?.type === "string" ? out.type : "image/png" });
+    },
+    printToPdf: async (opts) => {
+      const out = await viewCall<{ base64?: unknown }>(v, "printToPdf", definedOnly(opts));
+      return base64ToBytes(typeof out?.base64 === "string" ? out.base64 : "");
     },
     evaluate: async (script) => {
       const out = await viewCall<{ value?: unknown }>(v, "evaluate", { script });
@@ -991,7 +1194,36 @@ export async function webViewCapabilities(): Promise<WebViewCapabilities> {
     clearBrowsingData: flag("clearBrowsingData"),
     contentBlocking: flag("contentBlocking"),
     contentBlockedCount: flag("contentBlocking") && flag("contentBlockedCount"),
+    fileUrl: flag("fileUrl"),
+    tlsInfo: flag("tlsInfo"),
+    certError: flag("certError"),
+    processLifecycle: flag("processLifecycle"),
+    processResponsive: flag("processResponsive"),
+    processInfo: flag("processInfo"),
+    thirdPartyCookies: flag("thirdPartyCookies"),
+    gpcJs: flag("gpcJs"),
+    gpcHeader: flag("gpcHeader"),
+    inspectable: flag("inspectable"),
+    printToPdf: flag("printToPdf"),
   };
+}
+
+/**
+ * Configure per-partition privacy controls (third-party cookie blocking and Global Privacy Control)
+ * for embedded web views.
+ *
+ * @param opts Partition name (default `"webview:default"`) and privacy toggles.
+ */
+export async function setWebViewPrivacyPolicy(opts: WebViewPrivacyPolicyOptions): Promise<void> {
+  await desktopRpc<unknown>(
+    CAP,
+    "setWebViewPrivacyPolicy",
+    definedOnly({
+      partition: opts.partition,
+      blockThirdPartyCookies: opts.blockThirdPartyCookies,
+      globalPrivacyControl: opts.globalPrivacyControl,
+    }),
+  );
 }
 
 /**
