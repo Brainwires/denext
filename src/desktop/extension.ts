@@ -26,6 +26,7 @@ import type { DesktopNotificationClickListener } from "./notification-clicks.ts"
 import type { DesktopOpenUrlHandler } from "./launch-events.ts";
 import type { DesktopNotifyOptions, DesktopPostedNotification } from "./notify.ts";
 import type { DesktopSetWebAuthnProvider } from "./webauthn-provider.ts";
+import type { DesktopBrowserHooks } from "./runtime-hooks.ts";
 import type { DesktopAuthenticator } from "./authenticator.ts";
 
 export type { StandardSchemaV1 };
@@ -278,11 +279,13 @@ export interface DesktopConfirmOptions {
  * app's own Dock menu (and every Dock-menu click), `getApplicationMenu` / `getDockMenu` read the
  * native menus back for self-tests, `onSecondInstance` hears the app launched again, `onOpenUrl` a
  * web browser's `http` / `https` links, `onWillNavigate` sees (and may refuse) every top-level
- * navigation, `setWebAuthnProvider` makes the app the pages' WebAuthn provider, `authenticator` is
- * the platform authenticator, and `windows()` lists the open windows now. Each subscription
- * returns its unsubscribe.
+ * navigation, `setWebAuthnProvider` makes the app the pages' WebAuthn provider,
+ * `setAutofillHandler` / `onAutofillRefused` their password manager, `setFedcmHandler` /
+ * `onFedcmRefused` / `onFedcmCancel` their FedCM account chooser, `authenticator` is the
+ * platform authenticator, and `windows()` lists the open windows now. Each subscription returns
+ * its unsubscribe.
  */
-export interface DesktopExtensionHost extends DesktopAppMenusApi {
+export interface DesktopExtensionHost extends DesktopAppMenusApi, DesktopBrowserHooks {
   /**
    * Push an event to the pages' streams (every window's, or `options.window`'s). `event` must be
    * one the capability declared in {@linkcode DesktopCapability.events}; an undeclared one throws.

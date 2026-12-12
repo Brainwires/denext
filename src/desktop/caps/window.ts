@@ -78,6 +78,7 @@ import type {
   WebViewHandle,
 } from "../webview.ts";
 import type { DesktopWebViewSettings } from "../webview-config.ts";
+import type { DesktopContentRulesApi } from "../webview-content-rules.ts";
 import { createWebViewHost, type WebViewHost } from "./webview.ts";
 
 /** A one-shot event: for the page live now, never replayed to a page that loads later. */
@@ -298,6 +299,11 @@ export interface WindowController {
    * page's checks, then the runtime.
    */
   clearBrowsingData(options?: ClearBrowsingDataOptions): Promise<ClearBrowsingDataResult>;
+  /**
+   * The content rules calls for `desktop.ts` (`win.compileContentRules` …): the page's checks,
+   * then the runtime.
+   */
+  readonly contentRules: DesktopContentRulesApi;
   /** The window closed for good: its web views are gone. */
   windowClosed(): void;
 }
@@ -1414,6 +1420,7 @@ export function createWindowController(options: WindowControllerOptions): Window
     acceptDrop: (detail) => acceptDrop(s, detail),
     createWebView: (opts) => s.webViews.create(opts),
     clearBrowsingData: (opts) => s.webViews.clearBrowsingData(opts),
+    contentRules: s.webViews.contentRules,
     windowClosed: () => s.webViews.windowClosed(),
     interceptClose: (event) => interceptClose(s, event),
     install: () => installWindowEvents(s),

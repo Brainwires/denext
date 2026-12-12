@@ -1747,6 +1747,225 @@ await runDesktop({
         </li>
       </ul>
 
+      <h3 id="desktop-autofill">The autofill hook</h3>
+      <p>
+        A desktop app can be the password manager of its own pages: the login forms of its windows
+        and of its <a href="#desktop-web-views">embedded web views</a> report to a handler in{" "}
+        <code>desktop.ts</code>, and the runtime draws the key icon and the account chooser and
+        fills the fields; the handler only decides. Pass{" "}
+        <code>runDesktop({"{ autofill: { handler } }"})</code>, or install one later with{" "}
+        <code>setAutofillHandler(handler)</code> on <code>runDesktop</code>&apos;s result or{" "}
+        <code>host.setAutofillHandler(…)</code>{" "}
+        in an extension. There is one handler per app: a later call, from anywhere, replaces the
+        earlier one (the events it has not answered are answered <code>none</code>), and{" "}
+        <code>null</code> removes it.
+      </p>
+      <Code lang="ts">
+        {`import { runDesktop } from "denext/desktop";
+
+const app = await runDesktop({
+  importMetaUrl: import.meta.url,
+  autofill: {
+    handler: async (event) => {
+      if (event.kind === "form-found") {
+        const accounts = await vault.accountsFor(event.frame.origin); // your own store
+        const fields = event.forms.flatMap((f) => f.fields.map((x) => x.id));
+        return { kind: "offer", fields, accounts, generate: true };
+      }
+      if ((event.kind === "pick" || event.kind === "key-icon") && event.userActivation) {
+        return { kind: "fill", values: await vault.valuesFor(event) };
+      }
+      if (event.kind === "submit") await vault.offerToSave(event.frame.origin, event.values);
+    },
+  },
+});
+app.onAutofillRefused(({ kind, answer }) => console.warn("refused", answer, "to", kind));`}
+      </Code>
+      <ul>
+        <li>
+          The event is the engine&apos;s: <code>kind</code> (<code>"form-found"</code>{" "}
+          with the page&apos;s <code>forms</code>, <code>"focus"</code>, <code>"key-icon"</code>
+          {" "}
+          (a field&apos;s key icon clicked), <code>"pick"</code>{" "}
+          (a chooser entry picked: an account&apos;s <code>id</code> or <code>"generate"</code>),
+          {" "}
+          <code>"submit"</code> with the form&apos;s <code>values</code>), <code>partition</code>,
+          {" "}
+          <code>frame</code> (<code>origin</code>, <code>topOrigin</code>,{" "}
+          <code>sameOriginWithAncestors</code>) and the runtime&apos;s numeric <code>windowId</code>
+          {" "}
+          / <code>webviewId</code>. denext adds <code>event.window</code>{" "}
+          (the window&apos;s own id, as <code>onWillNavigate</code>&apos;s{" "}
+          <code>event.window</code>) and, for a web view&apos;s page,{" "}
+          <code>event.webView</code>, the view&apos;s id as <code>createWebView</code>{" "}
+          reports it. Events carry origins only, never the page&apos;s URL.
+        </li>
+        <li>
+          The handler answers <code>{`{ kind: "offer", fields, accounts, generate? }`}</code> (to
+          {" "}
+          <code>"form-found"</code> /{" "}
+          <code>"focus"</code>: a key icon on each field, a chooser of the accounts&apos; labels; no
+          values), <code>{`{ kind: "fill", values }`}</code> (to a <code>"key-icon"</code> /{" "}
+          <code>"pick"</code> whose <code>userActivation</code> is true),{" "}
+          <code>{`{ kind: "none" }`}</code> (clears the offers) or{" "}
+          <code>undefined</code>. A throw or another shape is no answer; a <code>"submit"</code>
+          {" "}
+          takes none. An answer the event can&apos;t take is refused and reported to{" "}
+          <code>onAutofillRefused(fn)</code> (on{" "}
+          <code>runDesktop</code>&apos;s result and an extension&apos;s host) as{" "}
+          <code>{`{ id, kind, answer }`}</code>.
+        </li>
+        <li>
+          It needs a Deno Desktop runtime with the hook (<code>runtimeHasAutofill()</code> from{" "}
+          <code>denext/desktop</code>{" "}
+          tells) on a window engine that runs it: WKWebView (macOS) and WebKitGTK (Linux), never
+          WebView2 or CEF. <code>setAutofillHandler</code>{" "}
+          returns whether it will be called; elsewhere it returns <code>false</code>{" "}
+          and nothing throws. <code>autofillCapabilities()</code> from <code>denext/desktop</code>
+          {" "}
+          says whether the hook&apos;s script runs in an isolated world (page script can neither
+          fake events nor read offers and fills) and which frames&apos; forms it reports (all{" "}
+          <code>false</code> where it never fires).
+        </li>
+        <li>
+          <strong>Security.</strong> Values reach the handler only at submit (<code>"submit"</code>
+          {" "}
+          is the one event that carries them), and a <code>fill</code>{" "}
+          is accepted only after a trusted click (<code>userActivation</code> true); never fill on
+          {" "}
+          <code>"form-found"</code> or <code>"focus"</code>. Decide on <code>frame.origin</code> /
+          {" "}
+          <code>frame.topOrigin</code>, which come from the engine, and be careful with a frame
+          whose <code>sameOriginWithAncestors</code> is{" "}
+          <code>false</code>. Never log an event or an answer: a <code>"submit"</code> and a{" "}
+          <code>fill</code> carry passwords. denext logs none of them.
+        </li>
+      </ul>
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Engine</th>
+            <th>Autofill hook</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>WKWebView (macOS)</td>
+            <td>yes, in an isolated world; cross-origin frames reported too</td>
+          </tr>
+          <tr>
+            <td>WebKitGTK (Linux)</td>
+            <td>yes, in an isolated world</td>
+          </tr>
+          <tr>
+            <td>WebView2 (Windows)</td>
+            <td>
+              no (<code>setAutofillHandler</code> returns <code>false</code>)
+            </td>
+          </tr>
+          <tr>
+            <td>CEF</td>
+            <td>
+              no (<code>setAutofillHandler</code> returns <code>false</code>)
+            </td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3 id="desktop-fedcm">FedCM (sign in with an identity provider)</h3>
+      <p>
+        A desktop app can be the browser UI of FedCM in its{" "}
+        <a href="#desktop-web-views">embedded web views</a>: a page&apos;s{" "}
+        <code>{`navigator.credentials.get({ identity: { providers: [...] } })`}</code>{" "}
+        is carried out by the runtime, which makes every request to the identity provider itself
+        (its config, the accounts list, the client metadata, the token), with the view&apos;s
+        cookies and under FedCM&apos;s privacy rules: the provider doesn&apos;t learn which site
+        asked before the user picks an account, and the site learns nothing until then. The app only
+        shows the account chooser and answers. Pass{" "}
+        <code>runDesktop({"{ fedcm: { handler } }"})</code>, or install one later with{" "}
+        <code>setFedcmHandler(handler)</code> on <code>runDesktop</code>&apos;s result or{" "}
+        <code>host.setFedcmHandler(…)</code>{" "}
+        in an extension. There is one handler per app: a later call, from anywhere, replaces the
+        earlier one (the requests it has not answered are cancelled), and <code>null</code>{" "}
+        removes it; without a handler a page&apos;s request rejects <code>NotAllowedError</code>
+        {" "}
+        before anything is fetched.
+      </p>
+      <Code lang="ts">
+        {`import { runDesktop } from "denext/desktop";
+
+const app = await runDesktop({
+  importMetaUrl: import.meta.url,
+  fedcm: {
+    handler: (request) => {
+      if (request.kind === "signin-needed") {
+        // The provider has no signed-in account: open its login page in a tab of the same
+        // partition, then ask again once (canRetry) or give up.
+        openLoginTab(request.loginUrl, request.partition, () =>
+          request.respond(request.canRetry ? { retry: true } : { cancel: true }));
+        return; // answered later
+      }
+      chooser.show(request.id, request.idp, request.accounts, (accountId) =>
+        request.respond(accountId ? { accountId } : { cancel: true }));
+    },
+  },
+});
+app.onFedcmCancel(({ id }) => chooser.close(id)); // the page aborted, navigated or closed`}
+      </Code>
+      <ul>
+        <li>
+          The request is the engine&apos;s: <code>kind</code> (<code>"choose"</code>{" "}
+          with the provider&apos;s <code>accounts</code>, or <code>"signin-needed"</code> with{" "}
+          <code>loginUrl</code> and <code>canRetry</code>), <code>rp</code> (the page&apos;s{" "}
+          <code>origin</code> and <code>topOrigin</code>), <code>idp</code> (its{" "}
+          <code>configURL</code>, <code>origin</code>{" "}
+          and, when the provider gave them, name, icon, brand color and the site&apos;s terms and
+          privacy links), <code>mode</code>, <code>context</code>,{" "}
+          <code>partition</code>, the runtime&apos;s numeric <code>windowId</code> /{" "}
+          <code>webviewId</code> and <code>respond(answer)</code>. denext adds{" "}
+          <code>request.window</code> (the window&apos;s own id) and{" "}
+          <code>request.webView</code>, the view&apos;s id as <code>createWebView</code> reports it.
+        </li>
+        <li>
+          The handler returns <code>{`{ accountId, disclosureTextShown? }`}</code>{" "}
+          (one of the offered accounts; <code>disclosureTextShown: true</code>{" "}
+          when the app showed the site&apos;s terms and privacy links for a new account),{" "}
+          <code>{`{ retry: true }`}</code> (a <code>"signin-needed"</code> request while{" "}
+          <code>canRetry</code> is true: the accounts are fetched again and a new request follows),
+          {" "}
+          <code>{`{ cancel: true }`}</code> (the page&apos;s promise rejects{" "}
+          <code>NotAllowedError</code>) or <code>undefined</code>, leaving the request to{" "}
+          <code>request.respond()</code>{" "}
+          later. A throw cancels. An answer the request doesn&apos;t take is refused and reported to
+          {" "}
+          <code>onFedcmRefused(fn)</code> as{" "}
+          <code>{`{ id, kind }`}</code>; the request still waits, so <code>respond()</code>{" "}
+          may answer again. A request the page ends first reaches <code>onFedcmCancel(fn)</code>
+          {" "}
+          (<code>{`{ id }`}</code>): close its chooser. Both subscriptions are on{" "}
+          <code>runDesktop</code>&apos;s result and an extension&apos;s host.
+        </li>
+        <li>
+          It needs a Deno Desktop runtime with the hook (<code>runtimeHasFedcm()</code> from{" "}
+          <code>denext/desktop</code>{" "}
+          tells) on a window engine that runs it: WKWebView (macOS) and WebKitGTK (Linux), never
+          WebView2 or CEF. <code>setFedcmHandler</code>{" "}
+          returns whether it will be called; elsewhere it returns <code>false</code>{" "}
+          and nothing throws. <code>fedcmCapabilities()</code>{" "}
+          says whether the page&apos;s requests reach the runtime through an isolated script world,
+          where the page can&apos;t forge its origin or user activation (all <code>false</code>{" "}
+          where FedCM never reaches the handler).
+        </li>
+        <li>
+          <strong>Privacy and security.</strong> The runtime never fetches an account&apos;s{" "}
+          <code>pictureUrl</code> or the provider&apos;s{" "}
+          <code>iconUrl</code>: an app that shows them fetches them itself, without credentials.
+          Decide on <code>rp.origin</code> /{" "}
+          <code>rp.topOrigin</code>, which come from the engine. Never log a request (it carries the
+          user&apos;s accounts) or an answer; denext logs neither.
+        </li>
+      </ul>
+
       <h3 id="desktop-platform-authenticator">The platform authenticator</h3>
       <p>
         To be a real authenticator behind that provider (the <code>UV</code>{" "}
@@ -4454,6 +4673,123 @@ view.on("new-window", (e) => {
         {`const { unsupported } = await clearBrowsingData({ partition: "mail", kinds: ["cookies", "storage"] });
 if (unsupported.length > 0) console.warn("left as they were:", unsupported);`}
       </Code>
+      <h4 id="desktop-web-views-content-blocking">Content blocking</h4>
+      <p>
+        An app can block ads, trackers or anything else in its web views with rule lists in
+        Safari&apos;s content-blocker JSON format,{" "}
+        <code>{`[{ "trigger": { "url-filter": … }, "action": { "type": "block" } }]`}</code>. A list
+        is compiled once and installed under an identifier, then applied to one view or to every
+        view of a partition; each view can exempt the sites the user trusts. From{" "}
+        <code>denext/desktop/window</code>:
+      </p>
+      <ul>
+        <li>
+          <code>compileContentRules(identifier, json)</code>{" "}
+          compiles and installs a list (at most 150,000 rules, 64 lists), replacing the list of that
+          name: the views and partitions using it switch to the new one. It resolves{" "}
+          <code>{`{ unenforced }`}</code>, the actions the list uses that this engine does not
+          enforce (those rules are kept but do nothing here). A refused list rejects{" "}
+          <code>validation</code>, with <code>data.ruleIndex</code>{" "}
+          when one rule is at fault. Every engine checks a list the same way first:{" "}
+          <code>load-context</code>, <code>if-frame-url</code>, <code>request-method</code>,{" "}
+          <code>notify</code>, <code>redirect</code> and unknown fields are refused, never ignored.
+          {" "}
+          <code>removeContentRules(identifier)</code> removes one everywhere.
+        </li>
+        <li>
+          <code>setContentRules(webView, identifiers | null)</code>{" "}
+          sets the lists a view applies, in order, instead of its partition&apos;s (<code>[]</code>:
+          none; <code>null</code>: its partition&apos;s again);{" "}
+          <code>setPartitionContentRules(partition, identifiers)</code>{" "}
+          sets a partition&apos;s, for its views now and later (<code>"webview:default"</code>{" "}
+          for the default). A popup starts with its opener&apos;s lists. The views&apos; next
+          requests see a change; a page already loaded keeps what it has until it reloads.
+        </li>
+        <li>
+          <code>allowContentRulesSite(webView, hosts)</code>{" "}
+          (one host or a list, replacing the view&apos;s earlier list) turns the view&apos;s lists
+          off on pages whose top-level host is one of them or a subdomain of one, from its next
+          navigation. <code>contentBlockedCount(webView)</code>{" "}
+          is how many requests the view&apos;s lists blocked since its last top-level navigation
+          (the number on a shield badge), <code>null</code> where the engine can&apos;t count.{" "}
+          <code>contentRuleActions()</code> lists the actions this engine enforces.
+        </li>
+        <li>
+          A <code>webView</code>{" "}
+          is a handle or its id. A page applies lists only to the views it made (another is{" "}
+          <code>closed</code>). In <code>desktop.ts</code>{" "}
+          the same calls are on any window handle (<code>win.compileContentRules(…)</code>, also an
+          extension&apos;s <code>host.openWindow(…)</code>{" "}
+          handle) and reach any of the app&apos;s views; there <code>contentBlockedCount</code> and
+          {" "}
+          <code>contentRuleActions</code>{" "}
+          answer synchronously. A page sends a list over the bridge (at most 4 MiB, else{" "}
+          <code>too_large</code>): compile a large list in <code>desktop.ts</code>.
+        </li>
+        <li>
+          It needs <code>webViewCapabilities().contentBlocking</code> (and{" "}
+          <code>contentBlockedCount</code> for the count). Elsewhere every call rejects{" "}
+          <code>unsupported</code>, a count is <code>null</code> and the actions are empty.
+        </li>
+      </ul>
+      <Code lang="ts">
+        {`import { allowContentRulesSite, compileContentRules, contentBlockedCount, setPartitionContentRules,
+  webViewCapabilities } from "denext/desktop/window";
+
+if ((await webViewCapabilities()).contentBlocking) {
+  const rules = [{ trigger: { "url-filter": "^https?://ads\\\\.example/" }, action: { type: "block" } }];
+  await compileContentRules("ads", JSON.stringify(rules));
+  await setPartitionContentRules("browser", ["ads"]); // every view of the "browser" partition
+  await allowContentRulesSite(view, "news.example"); // the user trusts this site
+  badge.textContent = String((await contentBlockedCount(view)) ?? "");
+}`}
+      </Code>
+      <table class="table">
+        <thead>
+          <tr>
+            <th>Engine</th>
+            <th>How lists are enforced</th>
+            <th>Not enforced</th>
+            <th>
+              <code>contentBlockedCount</code>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>WKWebView (macOS)</td>
+            <td>WebKit&apos;s own content rule lists</td>
+            <td>—</td>
+            <td>
+              <code>null</code> (WebKit blocks inside the engine)
+            </td>
+          </tr>
+          <tr>
+            <td>WebKitGTK (Linux)</td>
+            <td>WebKit&apos;s own content filters</td>
+            <td>—</td>
+            <td>
+              <code>null</code> (WebKit blocks inside the engine)
+            </td>
+          </tr>
+          <tr>
+            <td>WebView2 (Windows)</td>
+            <td>The runtime&apos;s matcher over the view&apos;s requests</td>
+            <td>
+              <code>"block-cookies"</code>
+            </td>
+            <td>counted</td>
+          </tr>
+          <tr>
+            <td>CEF</td>
+            <td>The runtime&apos;s matcher over the view&apos;s requests</td>
+            <td>
+              see <code>contentRuleActions()</code>
+            </td>
+            <td>counted</td>
+          </tr>
+        </tbody>
+      </table>
       <h4 id="desktop-web-views-stacking">How web views stack and overlap</h4>
       <ul>
         <li>

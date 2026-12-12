@@ -15,6 +15,7 @@ import type {
   WebViewHandle,
   WebViewState,
 } from "./webview.ts";
+import type { ContentRuleAction, WebViewTarget } from "./webview-content-rules.ts";
 import { createWebViewMedia, type WebViewMedia } from "./webview-downloads.ts";
 
 /** What a side supplies to build a handle. */
@@ -115,6 +116,39 @@ export function clearBrowsingDataResultOf(raw: unknown): ClearBrowsingDataResult
     unsupported,
     ...(typeof r.reason === "string" && r.reason !== "" ? { reason: r.reason } : {}),
   };
+}
+
+/** Every `ContentRuleAction`, in the runtime's order. */
+const CONTENT_RULE_ACTIONS: readonly ContentRuleAction[] = [
+  "block",
+  "block-cookies",
+  "css-display-none",
+  "ignore-previous-rules",
+  "make-https",
+];
+
+/**
+ * A list of content rule actions as `ContentRuleAction[]`: known actions only, once each.
+ *
+ * @param raw The answer.
+ * @returns The actions.
+ */
+export function contentRuleActionsOf(raw: unknown): ContentRuleAction[] {
+  if (!Array.isArray(raw)) return [];
+  const known = CONTENT_RULE_ACTIONS as readonly unknown[];
+  return [...new Set((raw as unknown[]).filter((a): a is ContentRuleAction => known.includes(a)))];
+}
+
+/**
+ * The web view id a content rules call names: a handle's `id`, a string as it is, a number as
+ * its string (anything else as it is, for the side's checks to refuse).
+ *
+ * @param target The view's handle or id.
+ * @returns Its id.
+ */
+export function webViewTargetId(target: WebViewTarget): unknown {
+  if (typeof target === "object" && target !== null) return (target as { id?: unknown }).id;
+  return typeof target === "number" ? String(target) : target;
 }
 
 /** A state answer as {@linkcode WebViewState} (the five fields; unknown values defaulted). */

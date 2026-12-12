@@ -209,6 +209,17 @@ export type {
   WebViewPermissions,
   WebViewState,
 } from "../desktop/webview.ts";
+/**
+ * Content blocking in those web views: the rule list calls `desktop.ts`'s window refs carry
+ * (`win.compileContentRules` …, the page's functions of the same names in
+ * `denext/desktop/window`).
+ */
+export type {
+  ContentRuleAction,
+  ContentRulesCompileResult,
+  DesktopContentRulesApi,
+  WebViewTarget,
+} from "../desktop/webview-content-rules.ts";
 
 /** The gated capability bridge {@linkcode createDesktopHandler} dispatches to (re-exported so the
  * handler's signature has no private type). */
@@ -245,6 +256,55 @@ import {
   type DesktopWebAuthnProviderConfig,
   type WebAuthnProviderHost,
 } from "../desktop/webauthn-provider.ts";
+export {
+  autofillCapabilities,
+  type DesktopAutofillAccount,
+  type DesktopAutofillAnswer,
+  type DesktopAutofillCapabilities,
+  type DesktopAutofillConfig,
+  type DesktopAutofillEvent,
+  type DesktopAutofillEventBase,
+  type DesktopAutofillEventKind,
+  type DesktopAutofillField,
+  type DesktopAutofillForm,
+  type DesktopAutofillFrame,
+  type DesktopAutofillHandler,
+  type DesktopAutofillRefusedEvent,
+  type DesktopSetAutofillHandler,
+  runtimeHasAutofill,
+} from "../desktop/autofill.ts";
+export {
+  type DesktopFedcmAccount,
+  type DesktopFedcmAnswer,
+  type DesktopFedcmCancelEvent,
+  type DesktopFedcmCapabilities,
+  type DesktopFedcmConfig,
+  type DesktopFedcmContext,
+  type DesktopFedcmHandler,
+  type DesktopFedcmIdentityProvider,
+  type DesktopFedcmMode,
+  type DesktopFedcmRefusedEvent,
+  type DesktopFedcmRelyingParty,
+  type DesktopFedcmRequest,
+  type DesktopFedcmRequestBase,
+  type DesktopFedcmRequestKind,
+  type DesktopSetFedcmHandler,
+  fedcmCapabilities,
+  runtimeHasFedcm,
+} from "../desktop/fedcm.ts";
+import {
+  createFedcmHost,
+  type DesktopFedcmConfig,
+  type DesktopFedcmHost,
+} from "../desktop/fedcm.ts";
+import { runtimeDesktop } from "../desktop/runtime-hooks.ts";
+import type { DesktopBrowserHooks } from "../desktop/runtime-hooks.ts";
+export type { DesktopBrowserHooks } from "../desktop/runtime-hooks.ts";
+import {
+  createAutofillHost,
+  type DesktopAutofillConfig,
+  type DesktopAutofillHost,
+} from "../desktop/autofill.ts";
 export {
   authenticator,
   type DesktopAuthenticator,
@@ -956,6 +1016,35 @@ export interface RunDesktopOptions {
    */
   webAuthnProvider?: DesktopWebAuthnProviderConfig;
   /**
+   * Make the app the password manager of its windows' and embedded web views' pages from the
+   * start: every event of a page's login forms (`"form-found"`, `"focus"`, `"key-icon"`, `"pick"`,
+   * `"submit"`) reaches `handler` with the runtime's event (`kind`, `partition`, `frame`, the
+   * kind's fields, unchanged), the window's denext id as `event.window` and, for a web view's
+   * page, the view's id as `event.webView`. It answers `{ kind: "offer", fields, accounts }`,
+   * `{ kind: "fill", values }` (only to a `"key-icon"` / `"pick"` whose `userActivation` is true),
+   * `{ kind: "none" }` or `undefined`; the runtime draws the key icon and chooser and fills the
+   * fields. One handler per app: {@linkcode DesktopRuntime.setAutofillHandler} or an extension's
+   * `host.setAutofillHandler` replaces it. On a runtime without the hook (no
+   * `Deno.desktop.setAutofillHandler`, or a backend without it such as WebView2 or CEF) it is never
+   * called. Never log an event or an answer: a `"submit"` and a `fill` carry the fields' values.
+   */
+  autofill?: DesktopAutofillConfig;
+  /**
+   * Make the app the browser UI of its web views' FedCM (sign in with an identity provider) from
+   * the start: a page's `navigator.credentials.get({ identity })` is carried out by the runtime
+   * (every fetch to the identity provider, with the view's cookies, under FedCM's privacy rules),
+   * and `handler` only shows the account chooser. It gets the runtime's request (`kind`
+   * `"choose"` with `accounts`, or `"signin-needed"` with `loginUrl` / `canRetry`; `rp`, `idp`,
+   * `mode`, `context`, `partition`, `respond(answer)`, unchanged), the window's denext id as
+   * `request.window` and the view's id as `request.webView`, and answers `{ accountId }`,
+   * `{ retry: true }`, `{ cancel: true }` or `undefined` (answer later with `request.respond()`); a
+   * throw cancels. One handler per app: {@linkcode DesktopRuntime.setFedcmHandler} or an
+   * extension's `host.setFedcmHandler` replaces it. On a runtime without the hook (no
+   * `Deno.desktop.setFedcmHandler`, or a backend without it such as WebView2 or CEF) it is never
+   * called. Never log a request or an answer.
+   */
+  fedcm?: DesktopFedcmConfig;
+  /**
    * With `desktop.app.webBrowser` on: called with every `http` / `https` link the OS hands the app
    * (it is the default browser, or a link was opened with it), `{ url, launch }` — the link that
    * started the app (`launch: true`, also replayed to a hook added later), one opened while it runs
@@ -1054,7 +1143,7 @@ export interface RunDesktopOptions {
  * `onDesktopEvent(cap, event, …)` in `denext/desktop/client` receives) — the seam OS events (deep
  * links, open-file, …) are emitted through.
  */
-export interface DesktopRuntime extends DesktopAppMenusApi {
+export interface DesktopRuntime extends DesktopAppMenusApi, DesktopBrowserHooks {
   /** The adopted initial `Deno.BrowserWindow`, or `undefined` outside the desktop runtime. */
   readonly window: unknown;
   /**
@@ -2227,6 +2316,15 @@ export async function runDesktop(options: RunDesktopOptions = {}): Promise<Deskt
   }
   const navigation = desktopNavigationHooks(windows, appWindow, options.onWillNavigate);
   const webAuthn = desktopWebAuthnProvider(windows, appWindow, options.webAuthnProvider);
+  const autofill = desktopAutofill(windows, appWindow, options.autofill);
+  const fedcm = desktopFedcm(windows, appWindow, options.fedcm);
+  const browserHooks: DesktopBrowserHooks = {
+    setAutofillHandler: autofill.set,
+    onAutofillRefused: (fn) => autofill.onRefused(fn),
+    setFedcmHandler: fedcm.set,
+    onFedcmRefused: (fn) => fedcm.onRefused(fn),
+    onFedcmCancel: (fn) => fedcm.onCancel(fn),
+  };
   const notificationClicks = desktopNotificationClickHooks(options.onNotificationClick);
   const bridge = createDesktopBridge(
     capabilities,
@@ -2252,6 +2350,7 @@ export async function runDesktop(options: RunDesktopOptions = {}): Promise<Deskt
       onSecondInstance: (fn) => windows.onSecondInstance(fn),
       onNotificationClick: (fn) => notificationClicks.add(fn),
       setWebAuthnProvider: webAuthn.set,
+      ...browserHooks,
       authenticator,
       onOpenUrl: (fn) => openUrls.add(fn),
       dev: devDecision.proxy,
@@ -2322,6 +2421,7 @@ export async function runDesktop(options: RunDesktopOptions = {}): Promise<Deskt
     onSecondInstance: (fn) => windows.onSecondInstance(fn),
     onWillNavigate: (fn) => navigation.add(fn),
     setWebAuthnProvider: webAuthn.set,
+    ...browserHooks,
     onOpenUrl: (fn) => openUrls.add(fn),
     onNotificationClick: (fn) => notificationClicks.add(fn),
     notify: bridge.notify,
@@ -2395,11 +2495,7 @@ function desktopWebAuthnProvider(
   bindAuthenticatorWindows((id) => runtimeWindowIdOf(windowFor(id)), desktop);
   const provider = createWebAuthnProvider({
     desktop: () => desktop,
-    windowOf: (windowId) => {
-      const found = registry?.list().find((w) => runtimeWindowIdOf(w.window) === windowId);
-      if (found) return found.id;
-      return runtimeWindowIdOf(appWindow) === windowId ? "main" : undefined;
-    },
+    windowOf: denextWindowIdOf(windows, appWindow),
   });
   if (config) {
     provider.set(config.handler, {
@@ -2408,6 +2504,58 @@ function desktopWebAuthnProvider(
     });
   }
   return provider;
+}
+
+/**
+ * The denext id of the window the runtime numbers `windowId` (the registry's, else the adopted
+ * main window), or `undefined` for a window the app does not track.
+ */
+function denextWindowIdOf(
+  windows: DesktopWindowsSetup,
+  appWindow: unknown,
+): (windowId: number) => string | undefined {
+  return (windowId) => {
+    const found = windows.registry?.list().find((w) => runtimeWindowIdOf(w.window) === windowId);
+    if (found) return found.id;
+    return runtimeWindowIdOf(appWindow) === windowId ? "main" : undefined;
+  };
+}
+
+/**
+ * The app's autofill slot over its windows (the registry's, else the adopted one), with
+ * `runDesktop({ autofill })` installed when given.
+ */
+function desktopAutofill(
+  windows: DesktopWindowsSetup,
+  appWindow: unknown,
+  config: DesktopAutofillConfig | undefined,
+): DesktopAutofillHost {
+  // The runtime runDesktop started on: Deno.desktop doesn't change while the app runs.
+  const desktop = runtimeDesktop();
+  const host = createAutofillHost({
+    desktop: () => desktop,
+    windowOf: denextWindowIdOf(windows, appWindow),
+  });
+  if (config) host.set(config.handler);
+  return host;
+}
+
+/**
+ * The app's FedCM slot over its windows (the registry's, else the adopted one), with
+ * `runDesktop({ fedcm })` installed when given.
+ */
+function desktopFedcm(
+  windows: DesktopWindowsSetup,
+  appWindow: unknown,
+  config: DesktopFedcmConfig | undefined,
+): DesktopFedcmHost {
+  const desktop = runtimeDesktop();
+  const host = createFedcmHost({
+    desktop: () => desktop,
+    windowOf: denextWindowIdOf(windows, appWindow),
+  });
+  if (config) host.set(config.handler);
+  return host;
 }
 
 /**
@@ -2457,6 +2605,21 @@ async function runAsSidecarChild(options: RunDesktopOptions): Promise<DesktopRun
       }
       return false;
     },
+    setAutofillHandler: (handler) => {
+      if (handler !== null && typeof handler !== "function") {
+        throw new TypeError("desktop: the autofill handler must be a function or null");
+      }
+      return false;
+    },
+    onAutofillRefused: () => () => {},
+    setFedcmHandler: (handler) => {
+      if (handler !== null && typeof handler !== "function") {
+        throw new TypeError("desktop: the FedCM handler must be a function or null");
+      }
+      return false;
+    },
+    onFedcmRefused: () => () => {},
+    onFedcmCancel: () => () => {},
     onOpenUrl: () => () => {},
     onNotificationClick: () => () => {},
     notify: () =>

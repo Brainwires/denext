@@ -8,6 +8,54 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [4.28.0] - 2026-12-12
+
+### Added
+
+- **Desktop: content blocking in web views.** `compileContentRules(identifier, json)` from
+  `denext/desktop/window` compiles a rule list in Safari's content-blocker JSON format and installs
+  it under an identifier (resolving the actions this engine does not enforce; a refused list
+  rejects `validation` with `data.ruleIndex`), `setContentRules(webView, identifiers | null)` and
+  `setPartitionContentRules(partition, identifiers)` apply lists to a view or to every view of a
+  partition, `allowContentRulesSite(webView, hosts)` exempts the sites the user trusts,
+  `removeContentRules(identifier)` removes a list, and `contentBlockedCount(webView)` /
+  `contentRuleActions()` report what was blocked and which actions the engine enforces. A view is
+  its handle or its id; a page reaches the views it made, and `desktop.ts` (and an extension)
+  reaches any view through the same calls on its window handles, where the count and the actions
+  answer synchronously. `webViewCapabilities()` reports `contentBlocking` and
+  `contentBlockedCount`; without content blocking every call rejects `unsupported`.
+- **Desktop: the autofill hook.** `runDesktop({ autofill: { handler } })`,
+  `setAutofillHandler(handler | null)` on its result and an extension's `host.setAutofillHandler`
+  make the app the password manager of its windows' and web views' pages (one handler per app; a
+  later call replaces the earlier): each login-form event (`form-found`, `focus`, `key-icon`,
+  `pick`, `submit`) reaches the handler with the runtime's fields unchanged, the window's denext id
+  (`event.window`) and the web view's id (`event.webView`), and it answers an `offer`, a `fill`
+  (accepted only after a trusted click) or `none` while the runtime draws the key icon and chooser
+  and fills the fields. `onAutofillRefused(fn)` hears the answers the runtime refused,
+  `autofillCapabilities()` and `runtimeHasAutofill()` from `denext/desktop` say where the hook runs;
+  on a runtime or engine without it `setAutofillHandler` returns `false` and nothing throws.
+- **Desktop: FedCM in web views.** `runDesktop({ fedcm: { handler } })`, `setFedcmHandler(handler |
+  null)` on its result and an extension's `host.setFedcmHandler` make the app the browser UI of its
+  web views' FedCM (one handler per app; a later call replaces the earlier). The runtime carries a
+  page's `navigator.credentials.get({ identity })` out itself, every identity-provider fetch with
+  the view's cookies under FedCM's privacy rules, and the handler only shows the account chooser:
+  it gets `"choose"` (`accounts`) and `"signin-needed"` (`loginUrl`, `canRetry`) requests with the
+  runtime's members unchanged, `respond(answer)` included, the window's denext id
+  (`request.window`) and the web view's id (`request.webView`), and answers `{ accountId }`,
+  `{ retry: true }`, `{ cancel: true }` or `undefined` to answer later; a throw cancels.
+  `onFedcmRefused(fn)` hears refused answers and `onFedcmCancel(fn)` the requests a page ended
+  first; `fedcmCapabilities()` and `runtimeHasFedcm()` from `denext/desktop` say where it runs. On a
+  runtime or engine without it `setFedcmHandler` returns `false` and nothing throws.
+
+### Security
+
+- **Runtime 3.0.0-denext.44.** The bundled Deno toolchain and Desktop runtime move to
+  3.0.0-denext.44 (rollback 3.0.0-denext.43). It upgrades `p521` to 0.14.1 (fixing
+  RUSTSEC-2026-0662, a P-521 private-key leak in digest/prehash signing), moves WebRTC to `rtci`
+  0.8.0 (`rtci-host` 0.6.0), updates the desktop backend (`laufey` 0.15.0) with content blocking,
+  autofill and FedCM hooks, and fixes a macOS LaunchServices scheme-registration race. Installs on
+  an older runtime can also move with `denext runtime upgrade`.
+
 ## [4.27.0] - 2026-12-10
 
 ### Added
@@ -23725,7 +23773,8 @@ reconciler, the router, the middleware runner, **and** the linter together.
   `notFound()`, middleware, client navigation, and the lint plugin — 75 passing.
   Ships a tiny in-memory DOM shim so reconciler tests need no third-party DOM.
 
-[Unreleased]: https://github.com/Brainwires/denext/compare/v4.27.0...development
+[Unreleased]: https://github.com/Brainwires/denext/compare/v4.28.0...development
+[4.28.0]: https://jsr.io/@denext/denext@4.28.0
 [4.27.0]: https://jsr.io/@denext/denext@4.27.0
 [4.26.0]: https://jsr.io/@denext/denext@4.26.0
 [4.25.3]: https://jsr.io/@denext/denext@4.25.3
