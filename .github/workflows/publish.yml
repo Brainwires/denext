@@ -183,6 +183,8 @@ jobs:
   binaries:
     needs: publish
     if: startsWith(github.ref_name, 'v')
+    # Scopes signing secrets (APPLE_DEVELOPER_ID_CERT, WINDOWS_CODESIGN_PFX, …) to v* tags only.
+    environment: release
     strategy:
       fail-fast: false
       matrix:
@@ -545,6 +547,8 @@ jobs:
   package-managers:
     needs: [runners, release]
     if: ${{ !cancelled() && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-') && needs.release.result == 'success' }}
+    # Scopes package-manager tokens (HOMEBREW_TAP_TOKEN, NIX_REPO_TOKEN, …) to v* tags only.
+    environment: release
     # The runners job's pick (`~release`): the runner `release` had, else ubuntu-latest.
     runs-on: ${{ fromJSON(needs.runners.outputs.plan || '{}').package_managers || 'ubuntu-latest' }}
     permissions:
