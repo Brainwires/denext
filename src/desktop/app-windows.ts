@@ -70,6 +70,7 @@ import type {
   ClearBrowsingDataResult,
   CreateWebViewOptions,
   WebViewHandle,
+  WebViewPrivacyPolicyOptions,
 } from "./webview.ts";
 import type { DesktopWebViewSettings } from "./webview-config.ts";
 import type { DesktopContentRulesApi } from "./webview-content-rules.ts";
@@ -143,6 +144,13 @@ export interface DesktopWindowRef extends DesktopContentRulesApi {
    *   `false`, `validation`, `failed`.
    */
   clearBrowsingData(options?: ClearBrowsingDataOptions): Promise<ClearBrowsingDataResult>;
+  /**
+   * Configure per-partition privacy controls (third-party cookie blocking and Global Privacy
+   * Control) for embedded web views.
+   *
+   * @param options Partition name (default `"webview:default"`) and privacy toggles.
+   */
+  setWebViewPrivacyPolicy(options: WebViewPrivacyPolicyOptions): Promise<void>;
 }
 
 /** The options of a window `desktop.ts` or a page opens (`openWindow` in `denext/desktop/window`). */
@@ -643,6 +651,7 @@ function ref(st: SetupState, entry: RegisteredWindow): DesktopWindowRef {
     },
     createWebView: (options) => entry.controller.createWebView(options),
     clearBrowsingData: (options) => entry.controller.clearBrowsingData(options),
+    setWebViewPrivacyPolicy: (options) => entry.controller.setWebViewPrivacyPolicy(options),
     ...entry.controller.contentRules,
     onClosed: (handler) => {
       if (st.registry?.get(entry.id)?.window !== w) return () => {};
