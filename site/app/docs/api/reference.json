@@ -18677,6 +18677,24 @@
               "name": "allowedOrigins",
               "signature": "allowedOrigins?: string[]",
               "doc": "The exact origins (`\"https://docs.example\"`: scheme, host and port, no path) a web view may\nload through `createWebView` and `navigate`; any other rejects `not_allowed_url`. Unset: any\n`http:` / `https:` origin. The app's own origin is refused either way. Links the user follows\ninside the view are not checked against it (only their scheme is: `http:` / `https:`)."
+            },
+            {
+              "kind": "property",
+              "name": "allowFileUrls",
+              "signature": "allowFileUrls?: boolean",
+              "doc": "Allow embedded web views to open local `file://` URLs with scoped read access\n(`loadFile()` / `createWebView({ fileUrl, readAccessUrl })`). Default `false`."
+            },
+            {
+              "kind": "property",
+              "name": "allowInspectable",
+              "signature": "allowInspectable?: boolean",
+              "doc": "Allow toggling runtime DevTools / Web Inspector per view (`setInspectable(true)`,\n`openDevTools()`) even in release builds where `desktop.inspectable` is `false`.\nDefault `false`."
+            },
+            {
+              "kind": "property",
+              "name": "allowCertBypass",
+              "signature": "allowCertBypass?: boolean",
+              "doc": "Allow bypassing TLS certificate errors via `respondToCertificateError(id, true)`.\nDenying (`false`) is always allowed. Default `false`."
             }
           ]
         },
@@ -46388,8 +46406,20 @@
             {
               "kind": "property",
               "name": "url",
-              "signature": "url: string",
-              "doc": "The page to load: `http:` or `https:` only; the app's own origin is refused."
+              "signature": "url?: string",
+              "doc": "The page to load: `http:` or `https:` only; the app's own origin is refused. Optional when\n`fileUrl` and `readAccessUrl` are provided instead."
+            },
+            {
+              "kind": "property",
+              "name": "fileUrl",
+              "signature": "fileUrl?: string",
+              "doc": "Local `file://` URL to load on creation (requires `readAccessUrl` and\n`desktop.webViews.allowFileUrls: true`)."
+            },
+            {
+              "kind": "property",
+              "name": "readAccessUrl",
+              "signature": "readAccessUrl?: string",
+              "doc": "Scoped `file://` ancestor directory (or equal file URL) granted read access when `fileUrl` is\nset. Never the filesystem root or the app's data/cache directories."
             },
             {
               "kind": "property",
@@ -46444,6 +46474,24 @@
               "name": "userAgent",
               "signature": "userAgent?: string",
               "doc": "Replaces the engine's user agent string for this view."
+            },
+            {
+              "kind": "property",
+              "name": "inspectable",
+              "signature": "inspectable?: boolean",
+              "doc": "Initial runtime DevTools / Web Inspector inspectability for this view (`true` requires\n`desktop.inspectable: true`, `denext desktop dev`, or `desktop.webViews.allowInspectable: true`)."
+            },
+            {
+              "kind": "property",
+              "name": "blockThirdPartyCookies",
+              "signature": "blockThirdPartyCookies?: boolean",
+              "doc": "Per-view override for third-party cookie blocking (`true` blocks third-party cookies)."
+            },
+            {
+              "kind": "property",
+              "name": "globalPrivacyControl",
+              "signature": "globalPrivacyControl?: boolean",
+              "doc": "Per-view override for Global Privacy Control (`navigator.globalPrivacyControl = true` + `Sec-GPC: 1`)."
             }
           ]
         },
@@ -52576,6 +52624,24 @@
               "name": "devTools",
               "signature": "readonly devTools?: boolean",
               "doc": "Whether a web view's DevTools may open: `desktop.inspectable: true`, or a dev run\n(`runDesktop` turns it on under `denext desktop dev`). Off otherwise."
+            },
+            {
+              "kind": "property",
+              "name": "allowFileUrls",
+              "signature": "readonly allowFileUrls?: boolean",
+              "doc": "Whether embedded web views may load local `file://` URLs (`desktop.webViews.allowFileUrls`)."
+            },
+            {
+              "kind": "property",
+              "name": "allowInspectable",
+              "signature": "readonly allowInspectable?: boolean",
+              "doc": "Whether runtime per-view inspectability (`setInspectable(true)`) is allowed independently of\n`desktop.inspectable` (`desktop.webViews.allowInspectable`)."
+            },
+            {
+              "kind": "property",
+              "name": "allowCertBypass",
+              "signature": "readonly allowCertBypass?: boolean",
+              "doc": "Whether `respondToCertificateError(id, true)` may bypass a TLS certificate error\n(`desktop.webViews.allowCertBypass`)."
             }
           ]
         },
@@ -53016,6 +53082,18 @@
                 }
               ],
               "returns": "The kinds the engine could not clear (empty when all were). Rejects with a DesktopCapError: unsupported where webViewCapabilities().clearBrowsingData is false, validation, failed."
+            },
+            {
+              "kind": "method",
+              "name": "setWebViewPrivacyPolicy",
+              "signature": "setWebViewPrivacyPolicy(options: WebViewPrivacyPolicyOptions): Promise<void>",
+              "doc": "Configure per-partition privacy controls (third-party cookie blocking and Global Privacy\nControl) for embedded web views.",
+              "params": [
+                {
+                  "name": "options",
+                  "doc": "Partition name (default \"webview:default\") and privacy toggles."
+                }
+              ]
             }
           ],
           "extends": [
@@ -56432,6 +56510,118 @@
           ]
         },
         {
+          "name": "WebViewCertErrorEvent",
+          "slug": "WebViewCertErrorEvent",
+          "kind": "interface",
+          "signature": "interface WebViewCertErrorEvent",
+          "doc": "An interceptable TLS certificate error event (certificate-error).",
+          "docFull": "An interceptable TLS certificate error event (`certificate-error`).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "id",
+              "signature": "id: number",
+              "doc": "Request identifier to pass to {@linkcode WebViewHandle.respondToCertificateError}."
+            },
+            {
+              "kind": "property",
+              "name": "state",
+              "signature": "state: \"requested\" | \"cancelled\"",
+              "doc": "`\"requested\"` when awaiting an answer, `\"cancelled\"` if withdrawn before answered."
+            },
+            {
+              "kind": "property",
+              "name": "url",
+              "signature": "url?: string",
+              "doc": "Failing URL (present when `state` is `\"requested\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "host",
+              "signature": "host?: string",
+              "doc": "Failing host name (present when `state` is `\"requested\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "isMainFrame",
+              "signature": "isMainFrame?: boolean",
+              "doc": "Whether the error occurred on a main-frame navigation."
+            },
+            {
+              "kind": "property",
+              "name": "errors",
+              "signature": "errors?: string[]",
+              "doc": "Certificate error codes (e.g. `\"expired\"`, `\"untrusted\"`, `\"name_mismatch\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "certificate",
+              "signature": "certificate?: WebViewCertificateInfo",
+              "doc": "Leaf server certificate, when available."
+            },
+            {
+              "kind": "property",
+              "name": "chain",
+              "signature": "chain?: WebViewCertificateInfo[]",
+              "doc": "Full certificate chain (leaf first), when available."
+            }
+          ]
+        },
+        {
+          "name": "WebViewCertificateInfo",
+          "slug": "WebViewCertificateInfo",
+          "kind": "interface",
+          "signature": "interface WebViewCertificateInfo",
+          "doc": "Parsed X.509 certificate metadata for a leaf or chain certificate.",
+          "docFull": "Parsed X.509 certificate metadata for a leaf or chain certificate.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "subject",
+              "signature": "subject: string",
+              "doc": "Certificate subject distinguished name (e.g. `\"CN=example.com, O=Example\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "issuer",
+              "signature": "issuer: string",
+              "doc": "Certificate issuer distinguished name."
+            },
+            {
+              "kind": "property",
+              "name": "validFromMs",
+              "signature": "validFromMs?: number",
+              "doc": "Validity start time in Unix epoch milliseconds, if parsed."
+            },
+            {
+              "kind": "property",
+              "name": "validToMs",
+              "signature": "validToMs?: number",
+              "doc": "Validity end time in Unix epoch milliseconds, if parsed."
+            },
+            {
+              "kind": "property",
+              "name": "sha256Fingerprint",
+              "signature": "sha256Fingerprint: string",
+              "doc": "Uppercase colon-separated SHA-256 fingerprint of the DER certificate."
+            },
+            {
+              "kind": "property",
+              "name": "pem",
+              "signature": "pem: string",
+              "doc": "PEM-encoded certificate (`-----BEGIN CERTIFICATE-----...`)."
+            }
+          ]
+        },
+        {
           "name": "WebViewClosedEvent",
           "slug": "WebViewClosedEvent",
           "kind": "interface",
@@ -56839,6 +57029,30 @@
             },
             {
               "kind": "property",
+              "name": "process-terminated",
+              "signature": "\"process-terminated\": WebViewProcessTerminatedEvent",
+              "doc": "The view's web content / renderer process terminated (crash, OOM, killed)."
+            },
+            {
+              "kind": "property",
+              "name": "responsive",
+              "signature": "responsive: WebViewResponsiveEvent",
+              "doc": "The view's web content process became unresponsive (`false`) or responsive again (`true`)."
+            },
+            {
+              "kind": "property",
+              "name": "security-changed",
+              "signature": "\"security-changed\": WebViewSecurityInfo",
+              "doc": "The view's TLS / certificate security state changed."
+            },
+            {
+              "kind": "property",
+              "name": "certificate-error",
+              "signature": "\"certificate-error\": WebViewCertErrorEvent",
+              "doc": "A TLS certificate error was intercepted. Answer with\n{@linkcode WebViewHandle.respondToCertificateError} (`allow: true` requires\n`desktop.webViews.allowCertBypass: true`; fail-closed on close, reload, or timeout)."
+            },
+            {
+              "kind": "property",
               "name": "closed",
               "signature": "closed: WebViewClosedEvent",
               "doc": "The view closed (its `close()`, or its window closed; a popup's also when its page called\n`window.close()`). Nothing follows it. A popup's carries `openerId`, the id of the view that\nopened it."
@@ -56898,6 +57112,54 @@
               "name": "navigate",
               "signature": "navigate(url: string): Promise<void>",
               "doc": "Load another `http:` / `https:` page (rejects `not_allowed_url` otherwise)."
+            },
+            {
+              "kind": "method",
+              "name": "loadFile",
+              "signature": "loadFile(fileUrl: string, readAccessUrl: string): Promise<void>",
+              "doc": "Load a local `file://` URL with read access restricted to `readAccessUrl` (requires\n`desktop.webViews.allowFileUrls: true`)."
+            },
+            {
+              "kind": "method",
+              "name": "securityInfo",
+              "signature": "securityInfo(): Promise<WebViewSecurityInfo>",
+              "doc": "Query the view's current TLS / certificate security state."
+            },
+            {
+              "kind": "method",
+              "name": "respondToCertificateError",
+              "signature": "respondToCertificateError(id: number, allow: boolean): Promise<void>",
+              "doc": "Answer a pending `certificate-error` event (`allow: true` requires\n`desktop.webViews.allowCertBypass: true`)."
+            },
+            {
+              "kind": "method",
+              "name": "terminate",
+              "signature": "terminate(): Promise<void>",
+              "doc": "Terminate this view's web content / renderer process (`process-terminated` follows)."
+            },
+            {
+              "kind": "method",
+              "name": "processInfo",
+              "signature": "processInfo(): Promise<WebViewProcessInfo>",
+              "doc": "Query the view's renderer process info (optional PID and resident memory bytes)."
+            },
+            {
+              "kind": "method",
+              "name": "setInspectable",
+              "signature": "setInspectable(inspectable: boolean): Promise<void>",
+              "doc": "Toggle runtime DevTools / Web Inspector inspectability for this view (`true` requires\n`desktop.inspectable: true`, `denext desktop dev`, or `desktop.webViews.allowInspectable: true`)."
+            },
+            {
+              "kind": "method",
+              "name": "isInspectable",
+              "signature": "isInspectable(): Promise<boolean>",
+              "doc": "Whether this view is currently inspectable."
+            },
+            {
+              "kind": "method",
+              "name": "printToPdf",
+              "signature": "printToPdf(opts?: WebViewPdfOptions): Promise<Uint8Array>",
+              "doc": "Render this view's current page to raw PDF bytes."
             },
             {
               "kind": "method",
@@ -57138,6 +57400,80 @@
           "denextOnly": true
         },
         {
+          "name": "WebViewPdfOptions",
+          "slug": "WebViewPdfOptions",
+          "kind": "interface",
+          "signature": "interface WebViewPdfOptions",
+          "doc": "Options for WebViewHandle.printToPdf.",
+          "docFull": "Options for {@linkcode WebViewHandle.printToPdf}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "landscape",
+              "signature": "landscape?: boolean",
+              "doc": "Print in landscape orientation (default `false`)."
+            },
+            {
+              "kind": "property",
+              "name": "printBackground",
+              "signature": "printBackground?: boolean",
+              "doc": "Include CSS background colors and images (default `true`)."
+            },
+            {
+              "kind": "property",
+              "name": "scale",
+              "signature": "scale?: number",
+              "doc": "Scale factor between `0.1` and `2.0` (default `1`)."
+            },
+            {
+              "kind": "property",
+              "name": "paperWidthIn",
+              "signature": "paperWidthIn?: number",
+              "doc": "Paper width in inches (default `8.5`)."
+            },
+            {
+              "kind": "property",
+              "name": "paperHeightIn",
+              "signature": "paperHeightIn?: number",
+              "doc": "Paper height in inches (default `11`)."
+            },
+            {
+              "kind": "property",
+              "name": "marginTopIn",
+              "signature": "marginTopIn?: number",
+              "doc": "Top margin in inches (default `0.4`)."
+            },
+            {
+              "kind": "property",
+              "name": "marginBottomIn",
+              "signature": "marginBottomIn?: number",
+              "doc": "Bottom margin in inches (default `0.4`)."
+            },
+            {
+              "kind": "property",
+              "name": "marginLeftIn",
+              "signature": "marginLeftIn?: number",
+              "doc": "Left margin in inches (default `0.4`)."
+            },
+            {
+              "kind": "property",
+              "name": "marginRightIn",
+              "signature": "marginRightIn?: number",
+              "doc": "Right margin in inches (default `0.4`)."
+            },
+            {
+              "kind": "property",
+              "name": "pageRanges",
+              "signature": "pageRanges?: string",
+              "doc": "Page ranges to export (e.g. `\"1-3, 5\"`)."
+            }
+          ]
+        },
+        {
           "name": "WebViewPermission",
           "slug": "WebViewPermission",
           "kind": "typeAlias",
@@ -57242,6 +57578,184 @@
               "doc": "Whether the site may write the clipboard on a user gesture (default `true`)."
             }
           ]
+        },
+        {
+          "name": "WebViewPrivacyPolicyOptions",
+          "slug": "WebViewPrivacyPolicyOptions",
+          "kind": "interface",
+          "signature": "interface WebViewPrivacyPolicyOptions",
+          "doc": "Options for setWebViewPrivacyPolicy.",
+          "docFull": "Options for {@linkcode setWebViewPrivacyPolicy}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "partition",
+              "signature": "partition?: string",
+              "doc": "Storage partition name (default `\"webview:default\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "blockThirdPartyCookies",
+              "signature": "blockThirdPartyCookies?: boolean",
+              "doc": "Block third-party cookies for this partition."
+            },
+            {
+              "kind": "property",
+              "name": "globalPrivacyControl",
+              "signature": "globalPrivacyControl?: boolean",
+              "doc": "Send Global Privacy Control (`navigator.globalPrivacyControl = true` + `Sec-GPC: 1` where supported)."
+            }
+          ]
+        },
+        {
+          "name": "WebViewProcessInfo",
+          "slug": "WebViewProcessInfo",
+          "kind": "interface",
+          "signature": "interface WebViewProcessInfo",
+          "doc": "Per-view web content process telemetry returned by WebViewHandle.processInfo.",
+          "docFull": "Per-view web content process telemetry returned by {@linkcode WebViewHandle.processInfo}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "pid",
+              "signature": "pid?: number",
+              "doc": "OS process ID of the web content process, where exposed by the engine."
+            },
+            {
+              "kind": "property",
+              "name": "memoryBytes",
+              "signature": "memoryBytes?: number",
+              "doc": "Resident / working-set memory in bytes, where exposed by the engine."
+            }
+          ]
+        },
+        {
+          "name": "WebViewProcessTerminatedEvent",
+          "slug": "WebViewProcessTerminatedEvent",
+          "kind": "interface",
+          "signature": "interface WebViewProcessTerminatedEvent",
+          "doc": "Payload of the process-terminated event.",
+          "docFull": "Payload of the `process-terminated` event.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "reason",
+              "signature": "reason: WebViewProcessTerminatedReason",
+              "doc": "Why the web content process terminated."
+            },
+            {
+              "kind": "property",
+              "name": "exitCode",
+              "signature": "exitCode?: number",
+              "doc": "Process exit status / signal code, where reported by the engine."
+            }
+          ]
+        },
+        {
+          "name": "WebViewProcessTerminatedReason",
+          "slug": "WebViewProcessTerminatedReason",
+          "kind": "typeAlias",
+          "signature": "type WebViewProcessTerminatedReason = \"crash\" | \"memory\" | \"killed\" | \"unknown\"",
+          "doc": "Reason a web view's content / renderer process terminated.",
+          "docFull": "Reason a web view's content / renderer process terminated.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "WebViewResponsiveEvent",
+          "slug": "WebViewResponsiveEvent",
+          "kind": "interface",
+          "signature": "interface WebViewResponsiveEvent",
+          "doc": "Payload of the responsive hang / recovery event.",
+          "docFull": "Payload of the `responsive` hang / recovery event.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "responsive",
+              "signature": "responsive: boolean",
+              "doc": "`false` when the web content process is hung / unresponsive, `true` once responsive again."
+            }
+          ]
+        },
+        {
+          "name": "WebViewSecurityInfo",
+          "slug": "WebViewSecurityInfo",
+          "kind": "interface",
+          "signature": "interface WebViewSecurityInfo",
+          "doc": "TLS and certificate information for a web view.",
+          "docFull": "TLS and certificate information for a web view.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "state",
+              "signature": "state: WebViewSecurityState",
+              "doc": "Overall transport security state."
+            },
+            {
+              "kind": "property",
+              "name": "protocol",
+              "signature": "protocol?: string",
+              "doc": "Negotiated TLS protocol version (e.g. `\"TLS 1.3\"`), where reported by the engine."
+            },
+            {
+              "kind": "property",
+              "name": "cipher",
+              "signature": "cipher?: string",
+              "doc": "Negotiated cipher suite, where reported by the engine."
+            },
+            {
+              "kind": "property",
+              "name": "errors",
+              "signature": "errors?: string[]",
+              "doc": "Certificate or transport error codes, when `state` is `\"insecure\"` or `\"mixed\"`."
+            },
+            {
+              "kind": "property",
+              "name": "certificate",
+              "signature": "certificate?: WebViewCertificateInfo",
+              "doc": "Leaf server certificate, when available."
+            },
+            {
+              "kind": "property",
+              "name": "chain",
+              "signature": "chain?: WebViewCertificateInfo[]",
+              "doc": "Full certificate chain (leaf first), when available."
+            }
+          ]
+        },
+        {
+          "name": "WebViewSecurityState",
+          "slug": "WebViewSecurityState",
+          "kind": "typeAlias",
+          "signature": "type WebViewSecurityState = \"secure\" | \"insecure\" | \"mixed\" | \"unknown\"",
+          "doc": "Security state of a web view's current document.",
+          "docFull": "Security state of a web view's current document.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
         },
         {
           "name": "WebViewState",
@@ -59977,8 +60491,20 @@
             {
               "kind": "property",
               "name": "url",
-              "signature": "url: string",
-              "doc": "The page to load: `http:` or `https:` only; the app's own origin is refused."
+              "signature": "url?: string",
+              "doc": "The page to load: `http:` or `https:` only; the app's own origin is refused. Optional when\n`fileUrl` and `readAccessUrl` are provided instead."
+            },
+            {
+              "kind": "property",
+              "name": "fileUrl",
+              "signature": "fileUrl?: string",
+              "doc": "Local `file://` URL to load on creation (requires `readAccessUrl` and\n`desktop.webViews.allowFileUrls: true`)."
+            },
+            {
+              "kind": "property",
+              "name": "readAccessUrl",
+              "signature": "readAccessUrl?: string",
+              "doc": "Scoped `file://` ancestor directory (or equal file URL) granted read access when `fileUrl` is\nset. Never the filesystem root or the app's data/cache directories."
             },
             {
               "kind": "property",
@@ -60033,6 +60559,24 @@
               "name": "userAgent",
               "signature": "userAgent?: string",
               "doc": "Replaces the engine's user agent string for this view."
+            },
+            {
+              "kind": "property",
+              "name": "inspectable",
+              "signature": "inspectable?: boolean",
+              "doc": "Initial runtime DevTools / Web Inspector inspectability for this view (`true` requires\n`desktop.inspectable: true`, `denext desktop dev`, or `desktop.webViews.allowInspectable: true`)."
+            },
+            {
+              "kind": "property",
+              "name": "blockThirdPartyCookies",
+              "signature": "blockThirdPartyCookies?: boolean",
+              "doc": "Per-view override for third-party cookie blocking (`true` blocks third-party cookies)."
+            },
+            {
+              "kind": "property",
+              "name": "globalPrivacyControl",
+              "signature": "globalPrivacyControl?: boolean",
+              "doc": "Per-view override for Global Privacy Control (`navigator.globalPrivacyControl = true` + `Sec-GPC: 1`)."
             }
           ]
         },
@@ -61504,6 +62048,23 @@
           "denextOnly": true
         },
         {
+          "name": "setWebViewPrivacyPolicy",
+          "slug": "setWebViewPrivacyPolicy",
+          "kind": "function",
+          "signature": "setWebViewPrivacyPolicy(opts: WebViewPrivacyPolicyOptions): Promise<void>",
+          "doc": "Configure per-partition privacy controls (third-party cookie blocking and Global Privacy Control) for embedded web views.",
+          "docFull": "Configure per-partition privacy controls (third-party cookie blocking and Global Privacy Control)\nfor embedded web views.",
+          "params": [
+            {
+              "name": "opts",
+              "doc": "Partition name (default \"webview:default\") and privacy toggles."
+            }
+          ],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
           "name": "setWindowBackdrop",
           "slug": "setWindowBackdrop",
           "kind": "function",
@@ -62153,6 +62714,184 @@
               "name": "contentBlockedCount",
               "signature": "contentBlockedCount: boolean",
               "doc": "Whether `contentBlockedCount` counts the requests a view's lists blocked (WebView2, CEF;\nWKWebView and WebKitGTK block inside WebKit and report nothing)."
+            },
+            {
+              "kind": "property",
+              "name": "fileUrl",
+              "signature": "fileUrl: boolean",
+              "doc": "Whether native scoped `file://` loading (`loadFile`) is supported by this engine."
+            },
+            {
+              "kind": "property",
+              "name": "tlsInfo",
+              "signature": "tlsInfo: boolean",
+              "doc": "Whether TLS / certificate info (`securityInfo`, `security-changed`) is supported."
+            },
+            {
+              "kind": "property",
+              "name": "certError",
+              "signature": "certError: boolean",
+              "doc": "Whether interceptable `certificate-error` events and `respondToCertificateError` are supported."
+            },
+            {
+              "kind": "property",
+              "name": "processLifecycle",
+              "signature": "processLifecycle: boolean",
+              "doc": "Whether `process-terminated` events and `terminate()` are supported."
+            },
+            {
+              "kind": "property",
+              "name": "processResponsive",
+              "signature": "processResponsive: boolean",
+              "doc": "Whether hang / recovery `responsive` events are supported."
+            },
+            {
+              "kind": "property",
+              "name": "processInfo",
+              "signature": "processInfo: boolean",
+              "doc": "Whether per-view `processInfo()` (PID / memory) is supported."
+            },
+            {
+              "kind": "property",
+              "name": "thirdPartyCookies",
+              "signature": "thirdPartyCookies: boolean",
+              "doc": "Whether per-partition third-party cookie blocking is supported."
+            },
+            {
+              "kind": "property",
+              "name": "gpcJs",
+              "signature": "gpcJs: boolean",
+              "doc": "Whether Global Privacy Control JS (`navigator.globalPrivacyControl = true`) is supported."
+            },
+            {
+              "kind": "property",
+              "name": "gpcHeader",
+              "signature": "gpcHeader: boolean",
+              "doc": "Whether Global Privacy Control `Sec-GPC: 1` HTTP header injection is supported."
+            },
+            {
+              "kind": "property",
+              "name": "inspectable",
+              "signature": "inspectable: boolean",
+              "doc": "Whether runtime per-view inspectability (`setInspectable` / `isInspectable`) is supported."
+            },
+            {
+              "kind": "property",
+              "name": "printToPdf",
+              "signature": "printToPdf: boolean",
+              "doc": "Whether saving the page as PDF bytes (`printToPdf`) is supported."
+            }
+          ]
+        },
+        {
+          "name": "WebViewCertErrorEvent",
+          "slug": "WebViewCertErrorEvent",
+          "kind": "interface",
+          "signature": "interface WebViewCertErrorEvent",
+          "doc": "An interceptable TLS certificate error event (certificate-error).",
+          "docFull": "An interceptable TLS certificate error event (`certificate-error`).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "id",
+              "signature": "id: number",
+              "doc": "Request identifier to pass to {@linkcode WebViewHandle.respondToCertificateError}."
+            },
+            {
+              "kind": "property",
+              "name": "state",
+              "signature": "state: \"requested\" | \"cancelled\"",
+              "doc": "`\"requested\"` when awaiting an answer, `\"cancelled\"` if withdrawn before answered."
+            },
+            {
+              "kind": "property",
+              "name": "url",
+              "signature": "url?: string",
+              "doc": "Failing URL (present when `state` is `\"requested\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "host",
+              "signature": "host?: string",
+              "doc": "Failing host name (present when `state` is `\"requested\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "isMainFrame",
+              "signature": "isMainFrame?: boolean",
+              "doc": "Whether the error occurred on a main-frame navigation."
+            },
+            {
+              "kind": "property",
+              "name": "errors",
+              "signature": "errors?: string[]",
+              "doc": "Certificate error codes (e.g. `\"expired\"`, `\"untrusted\"`, `\"name_mismatch\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "certificate",
+              "signature": "certificate?: WebViewCertificateInfo",
+              "doc": "Leaf server certificate, when available."
+            },
+            {
+              "kind": "property",
+              "name": "chain",
+              "signature": "chain?: WebViewCertificateInfo[]",
+              "doc": "Full certificate chain (leaf first), when available."
+            }
+          ]
+        },
+        {
+          "name": "WebViewCertificateInfo",
+          "slug": "WebViewCertificateInfo",
+          "kind": "interface",
+          "signature": "interface WebViewCertificateInfo",
+          "doc": "Parsed X.509 certificate metadata for a leaf or chain certificate.",
+          "docFull": "Parsed X.509 certificate metadata for a leaf or chain certificate.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "subject",
+              "signature": "subject: string",
+              "doc": "Certificate subject distinguished name (e.g. `\"CN=example.com, O=Example\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "issuer",
+              "signature": "issuer: string",
+              "doc": "Certificate issuer distinguished name."
+            },
+            {
+              "kind": "property",
+              "name": "validFromMs",
+              "signature": "validFromMs?: number",
+              "doc": "Validity start time in Unix epoch milliseconds, if parsed."
+            },
+            {
+              "kind": "property",
+              "name": "validToMs",
+              "signature": "validToMs?: number",
+              "doc": "Validity end time in Unix epoch milliseconds, if parsed."
+            },
+            {
+              "kind": "property",
+              "name": "sha256Fingerprint",
+              "signature": "sha256Fingerprint: string",
+              "doc": "Uppercase colon-separated SHA-256 fingerprint of the DER certificate."
+            },
+            {
+              "kind": "property",
+              "name": "pem",
+              "signature": "pem: string",
+              "doc": "PEM-encoded certificate (`-----BEGIN CERTIFICATE-----...`)."
             }
           ]
         },
@@ -62576,6 +63315,30 @@
             },
             {
               "kind": "property",
+              "name": "process-terminated",
+              "signature": "\"process-terminated\": WebViewProcessTerminatedEvent",
+              "doc": "The view's web content / renderer process terminated (crash, OOM, killed)."
+            },
+            {
+              "kind": "property",
+              "name": "responsive",
+              "signature": "responsive: WebViewResponsiveEvent",
+              "doc": "The view's web content process became unresponsive (`false`) or responsive again (`true`)."
+            },
+            {
+              "kind": "property",
+              "name": "security-changed",
+              "signature": "\"security-changed\": WebViewSecurityInfo",
+              "doc": "The view's TLS / certificate security state changed."
+            },
+            {
+              "kind": "property",
+              "name": "certificate-error",
+              "signature": "\"certificate-error\": WebViewCertErrorEvent",
+              "doc": "A TLS certificate error was intercepted. Answer with\n{@linkcode WebViewHandle.respondToCertificateError} (`allow: true` requires\n`desktop.webViews.allowCertBypass: true`; fail-closed on close, reload, or timeout)."
+            },
+            {
+              "kind": "property",
               "name": "closed",
               "signature": "closed: WebViewClosedEvent",
               "doc": "The view closed (its `close()`, or its window closed; a popup's also when its page called\n`window.close()`). Nothing follows it. A popup's carries `openerId`, the id of the view that\nopened it."
@@ -62635,6 +63398,54 @@
               "name": "navigate",
               "signature": "navigate(url: string): Promise<void>",
               "doc": "Load another `http:` / `https:` page (rejects `not_allowed_url` otherwise)."
+            },
+            {
+              "kind": "method",
+              "name": "loadFile",
+              "signature": "loadFile(fileUrl: string, readAccessUrl: string): Promise<void>",
+              "doc": "Load a local `file://` URL with read access restricted to `readAccessUrl` (requires\n`desktop.webViews.allowFileUrls: true`)."
+            },
+            {
+              "kind": "method",
+              "name": "securityInfo",
+              "signature": "securityInfo(): Promise<WebViewSecurityInfo>",
+              "doc": "Query the view's current TLS / certificate security state."
+            },
+            {
+              "kind": "method",
+              "name": "respondToCertificateError",
+              "signature": "respondToCertificateError(id: number, allow: boolean): Promise<void>",
+              "doc": "Answer a pending `certificate-error` event (`allow: true` requires\n`desktop.webViews.allowCertBypass: true`)."
+            },
+            {
+              "kind": "method",
+              "name": "terminate",
+              "signature": "terminate(): Promise<void>",
+              "doc": "Terminate this view's web content / renderer process (`process-terminated` follows)."
+            },
+            {
+              "kind": "method",
+              "name": "processInfo",
+              "signature": "processInfo(): Promise<WebViewProcessInfo>",
+              "doc": "Query the view's renderer process info (optional PID and resident memory bytes)."
+            },
+            {
+              "kind": "method",
+              "name": "setInspectable",
+              "signature": "setInspectable(inspectable: boolean): Promise<void>",
+              "doc": "Toggle runtime DevTools / Web Inspector inspectability for this view (`true` requires\n`desktop.inspectable: true`, `denext desktop dev`, or `desktop.webViews.allowInspectable: true`)."
+            },
+            {
+              "kind": "method",
+              "name": "isInspectable",
+              "signature": "isInspectable(): Promise<boolean>",
+              "doc": "Whether this view is currently inspectable."
+            },
+            {
+              "kind": "method",
+              "name": "printToPdf",
+              "signature": "printToPdf(opts?: WebViewPdfOptions): Promise<Uint8Array>",
+              "doc": "Render this view's current page to raw PDF bytes."
             },
             {
               "kind": "method",
@@ -62875,6 +63686,80 @@
           "denextOnly": true
         },
         {
+          "name": "WebViewPdfOptions",
+          "slug": "WebViewPdfOptions",
+          "kind": "interface",
+          "signature": "interface WebViewPdfOptions",
+          "doc": "Options for WebViewHandle.printToPdf.",
+          "docFull": "Options for {@linkcode WebViewHandle.printToPdf}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "landscape",
+              "signature": "landscape?: boolean",
+              "doc": "Print in landscape orientation (default `false`)."
+            },
+            {
+              "kind": "property",
+              "name": "printBackground",
+              "signature": "printBackground?: boolean",
+              "doc": "Include CSS background colors and images (default `true`)."
+            },
+            {
+              "kind": "property",
+              "name": "scale",
+              "signature": "scale?: number",
+              "doc": "Scale factor between `0.1` and `2.0` (default `1`)."
+            },
+            {
+              "kind": "property",
+              "name": "paperWidthIn",
+              "signature": "paperWidthIn?: number",
+              "doc": "Paper width in inches (default `8.5`)."
+            },
+            {
+              "kind": "property",
+              "name": "paperHeightIn",
+              "signature": "paperHeightIn?: number",
+              "doc": "Paper height in inches (default `11`)."
+            },
+            {
+              "kind": "property",
+              "name": "marginTopIn",
+              "signature": "marginTopIn?: number",
+              "doc": "Top margin in inches (default `0.4`)."
+            },
+            {
+              "kind": "property",
+              "name": "marginBottomIn",
+              "signature": "marginBottomIn?: number",
+              "doc": "Bottom margin in inches (default `0.4`)."
+            },
+            {
+              "kind": "property",
+              "name": "marginLeftIn",
+              "signature": "marginLeftIn?: number",
+              "doc": "Left margin in inches (default `0.4`)."
+            },
+            {
+              "kind": "property",
+              "name": "marginRightIn",
+              "signature": "marginRightIn?: number",
+              "doc": "Right margin in inches (default `0.4`)."
+            },
+            {
+              "kind": "property",
+              "name": "pageRanges",
+              "signature": "pageRanges?: string",
+              "doc": "Page ranges to export (e.g. `\"1-3, 5\"`)."
+            }
+          ]
+        },
+        {
           "name": "WebViewPermission",
           "slug": "WebViewPermission",
           "kind": "typeAlias",
@@ -62979,6 +63864,184 @@
               "doc": "Whether the site may write the clipboard on a user gesture (default `true`)."
             }
           ]
+        },
+        {
+          "name": "WebViewPrivacyPolicyOptions",
+          "slug": "WebViewPrivacyPolicyOptions",
+          "kind": "interface",
+          "signature": "interface WebViewPrivacyPolicyOptions",
+          "doc": "Options for setWebViewPrivacyPolicy.",
+          "docFull": "Options for {@linkcode setWebViewPrivacyPolicy}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "partition",
+              "signature": "partition?: string",
+              "doc": "Storage partition name (default `\"webview:default\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "blockThirdPartyCookies",
+              "signature": "blockThirdPartyCookies?: boolean",
+              "doc": "Block third-party cookies for this partition."
+            },
+            {
+              "kind": "property",
+              "name": "globalPrivacyControl",
+              "signature": "globalPrivacyControl?: boolean",
+              "doc": "Send Global Privacy Control (`navigator.globalPrivacyControl = true` + `Sec-GPC: 1` where supported)."
+            }
+          ]
+        },
+        {
+          "name": "WebViewProcessInfo",
+          "slug": "WebViewProcessInfo",
+          "kind": "interface",
+          "signature": "interface WebViewProcessInfo",
+          "doc": "Per-view web content process telemetry returned by WebViewHandle.processInfo.",
+          "docFull": "Per-view web content process telemetry returned by {@linkcode WebViewHandle.processInfo}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "pid",
+              "signature": "pid?: number",
+              "doc": "OS process ID of the web content process, where exposed by the engine."
+            },
+            {
+              "kind": "property",
+              "name": "memoryBytes",
+              "signature": "memoryBytes?: number",
+              "doc": "Resident / working-set memory in bytes, where exposed by the engine."
+            }
+          ]
+        },
+        {
+          "name": "WebViewProcessTerminatedEvent",
+          "slug": "WebViewProcessTerminatedEvent",
+          "kind": "interface",
+          "signature": "interface WebViewProcessTerminatedEvent",
+          "doc": "Payload of the process-terminated event.",
+          "docFull": "Payload of the `process-terminated` event.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "reason",
+              "signature": "reason: WebViewProcessTerminatedReason",
+              "doc": "Why the web content process terminated."
+            },
+            {
+              "kind": "property",
+              "name": "exitCode",
+              "signature": "exitCode?: number",
+              "doc": "Process exit status / signal code, where reported by the engine."
+            }
+          ]
+        },
+        {
+          "name": "WebViewProcessTerminatedReason",
+          "slug": "WebViewProcessTerminatedReason",
+          "kind": "typeAlias",
+          "signature": "type WebViewProcessTerminatedReason = \"crash\" | \"memory\" | \"killed\" | \"unknown\"",
+          "doc": "Reason a web view's content / renderer process terminated.",
+          "docFull": "Reason a web view's content / renderer process terminated.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "WebViewResponsiveEvent",
+          "slug": "WebViewResponsiveEvent",
+          "kind": "interface",
+          "signature": "interface WebViewResponsiveEvent",
+          "doc": "Payload of the responsive hang / recovery event.",
+          "docFull": "Payload of the `responsive` hang / recovery event.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "responsive",
+              "signature": "responsive: boolean",
+              "doc": "`false` when the web content process is hung / unresponsive, `true` once responsive again."
+            }
+          ]
+        },
+        {
+          "name": "WebViewSecurityInfo",
+          "slug": "WebViewSecurityInfo",
+          "kind": "interface",
+          "signature": "interface WebViewSecurityInfo",
+          "doc": "TLS and certificate information for a web view.",
+          "docFull": "TLS and certificate information for a web view.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "state",
+              "signature": "state: WebViewSecurityState",
+              "doc": "Overall transport security state."
+            },
+            {
+              "kind": "property",
+              "name": "protocol",
+              "signature": "protocol?: string",
+              "doc": "Negotiated TLS protocol version (e.g. `\"TLS 1.3\"`), where reported by the engine."
+            },
+            {
+              "kind": "property",
+              "name": "cipher",
+              "signature": "cipher?: string",
+              "doc": "Negotiated cipher suite, where reported by the engine."
+            },
+            {
+              "kind": "property",
+              "name": "errors",
+              "signature": "errors?: string[]",
+              "doc": "Certificate or transport error codes, when `state` is `\"insecure\"` or `\"mixed\"`."
+            },
+            {
+              "kind": "property",
+              "name": "certificate",
+              "signature": "certificate?: WebViewCertificateInfo",
+              "doc": "Leaf server certificate, when available."
+            },
+            {
+              "kind": "property",
+              "name": "chain",
+              "signature": "chain?: WebViewCertificateInfo[]",
+              "doc": "Full certificate chain (leaf first), when available."
+            }
+          ]
+        },
+        {
+          "name": "WebViewSecurityState",
+          "slug": "WebViewSecurityState",
+          "kind": "typeAlias",
+          "signature": "type WebViewSecurityState = \"secure\" | \"insecure\" | \"mixed\" | \"unknown\"",
+          "doc": "Security state of a web view's current document.",
+          "docFull": "Security state of a web view's current document.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
         },
         {
           "name": "WebViewState",
