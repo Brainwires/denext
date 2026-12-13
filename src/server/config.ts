@@ -1896,6 +1896,22 @@ export interface DesktopWebViewsConfig {
    * inside the view are not checked against it (only their scheme is: `http:` / `https:`).
    */
   allowedOrigins?: string[];
+  /**
+   * Allow embedded web views to open local `file://` URLs with scoped read access
+   * (`loadFile()` / `createWebView({ fileUrl, readAccessUrl })`). Default `false`.
+   */
+  allowFileUrls?: boolean;
+  /**
+   * Allow toggling runtime DevTools / Web Inspector per view (`setInspectable(true)`,
+   * `openDevTools()`) even in release builds where `desktop.inspectable` is `false`.
+   * Default `false`.
+   */
+  allowInspectable?: boolean;
+  /**
+   * Allow bypassing TLS certificate errors via `respondToCertificateError(id, true)`.
+   * Denying (`false`) is always allowed. Default `false`.
+   */
+  allowCertBypass?: boolean;
 }
 
 /** A window size in CSS pixels ({@link DesktopConfig.minSize} / {@link DesktopConfig.maxSize}). */

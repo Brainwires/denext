@@ -29,6 +29,18 @@ export interface DesktopWebViewSettings {
    * (`runDesktop` turns it on under `denext desktop dev`). Off otherwise.
    */
   readonly devTools?: boolean;
+  /** Whether embedded web views may load local `file://` URLs (`desktop.webViews.allowFileUrls`). */
+  readonly allowFileUrls?: boolean;
+  /**
+   * Whether runtime per-view inspectability (`setInspectable(true)`) is allowed independently of
+   * `desktop.inspectable` (`desktop.webViews.allowInspectable`).
+   */
+  readonly allowInspectable?: boolean;
+  /**
+   * Whether `respondToCertificateError(id, true)` may bypass a TLS certificate error
+   * (`desktop.webViews.allowCertBypass`).
+   */
+  readonly allowCertBypass?: boolean;
 }
 
 /** The settings with nothing configured. */
@@ -61,15 +73,29 @@ function webViewOriginOf(entry: unknown): string | null {
 export function webViewsConfigProblem(value: unknown): [string, string] | null {
   if (value === undefined) return null;
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return ["webViews", "must be an object: { limit?, allowedOrigins? }"];
+    return [
+      "webViews",
+      "must be an object: { limit?, allowedOrigins?, allowFileUrls?, allowInspectable?, allowCertBypass? }",
+    ];
   }
-  const v = value as { limit?: unknown; allowedOrigins?: unknown };
+  const v = value as {
+    limit?: unknown;
+    allowedOrigins?: unknown;
+    allowFileUrls?: unknown;
+    allowInspectable?: unknown;
+    allowCertBypass?: unknown;
+  };
   if (
     v.limit !== undefined &&
     (typeof v.limit !== "number" || !Number.isInteger(v.limit) || v.limit < 1 ||
       v.limit > MAX_WEBVIEW_LIMIT)
   ) {
     return ["webViews.limit", `must be an integer from 1 to ${MAX_WEBVIEW_LIMIT}`];
+  }
+  for (const key of ["allowFileUrls", "allowInspectable", "allowCertBypass"] as const) {
+    if (v[key] !== undefined && typeof v[key] !== "boolean") {
+      return [`webViews.${key}`, "must be a boolean"];
+    }
   }
   if (v.allowedOrigins === undefined) return null;
   if (!Array.isArray(v.allowedOrigins)) {
@@ -100,12 +126,21 @@ export function resolveDesktopWebViewSettings(desktop: unknown): DesktopWebViewS
   if (problem) throw new Error(`desktop: desktop.${problem[0]} ${problem[1]}`);
   const devTools = (desktop as { inspectable?: unknown } | null | undefined)?.inspectable === true;
   if (value === undefined) return { ...DEFAULT_WEBVIEW_SETTINGS, devTools };
-  const v = value as { limit?: number; allowedOrigins?: unknown[] };
+  const v = value as {
+    limit?: number;
+    allowedOrigins?: unknown[];
+    allowFileUrls?: boolean;
+    allowInspectable?: boolean;
+    allowCertBypass?: boolean;
+  };
   return {
     devTools,
     limit: v.limit ?? DEFAULT_WEBVIEW_LIMIT,
     allowedOrigins: v.allowedOrigins
       ? [...new Set(v.allowedOrigins.map((o) => webViewOriginOf(o)!))]
       : null,
+    ...(v.allowFileUrls === true ? { allowFileUrls: true } : {}),
+    ...(v.allowInspectable === true ? { allowInspectable: true } : {}),
+    ...(v.allowCertBypass === true ? { allowCertBypass: true } : {}),
   };
 }

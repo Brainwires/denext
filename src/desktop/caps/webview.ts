@@ -47,7 +47,7 @@
  * @module
  */
 
-import { dirname, isAbsolute } from "@std/path";
+import { dirname, fromFileUrl, isAbsolute, resolve } from "@std/path";
 import { bytesToBase64 } from "../../mobile/base64.ts";
 import type { DesktopAppDirs } from "../app-dirs.ts";
 import { type DesktopCapability, DesktopCapError } from "../extension.ts";
@@ -72,6 +72,10 @@ import type {
   WebViewEventMap,
   WebViewHandle,
   WebViewKeyEvent,
+  WebViewPdfOptions,
+  WebViewPrivacyPolicyOptions,
+  WebViewProcessInfo,
+  WebViewSecurityInfo,
 } from "../webview.ts";
 import { DEFAULT_WEBVIEW_SETTINGS, type DesktopWebViewSettings } from "../webview-config.ts";
 import {
@@ -95,6 +99,10 @@ const WEBVIEW_EVENTS: readonly (keyof WebViewEventMap)[] = [
   "context-menu",
   "download",
   "permission-request",
+  "process-terminated",
+  "responsive",
+  "security-changed",
+  "certificate-error",
   "closed",
 ];
 
@@ -171,6 +179,15 @@ interface RuntimeWebView extends EventTarget {
   // A runtime with app-decided downloads and permission requests.
   controlDownload?(id: number, action: WebViewDownloadAction, path?: string): void;
   respondToPermissionRequest?(id: number, allow: boolean): void;
+  // laufey API 69: file:// loading, TLS/cert errors, process lifecycle, inspectability, PDF export.
+  loadFile?(fileUrl: string, readAccessUrl: string): void;
+  securityInfo?(): Promise<unknown>;
+  respondToCertificateError?(id: number, allow: boolean): void;
+  terminate?(): void;
+  processInfo?(): Promise<unknown>;
+  setInspectable?(inspectable: boolean): void;
+  isInspectable?(): boolean;
+  printToPdf?(options?: WebViewPdfOptions): Promise<Uint8Array>;
 }
 
 /** The runtime's web view options (`BrowserWindow.prototype.createWebView`'s argument). */
@@ -204,6 +221,17 @@ const FEATURES: ReadonlyArray<readonly [keyof WebViewCapabilities, readonly stri
   ["downloadPause", ["controlDownload"]],
   ["permissionRequests", ["respondToPermissionRequest"]],
   ["popupWindows", []],
+  ["fileUrl", ["loadFile"]],
+  ["tlsInfo", ["securityInfo"]],
+  ["certError", ["respondToCertificateError"]],
+  ["processLifecycle", ["terminate"]],
+  ["processResponsive", []],
+  ["processInfo", ["processInfo"]],
+  ["thirdPartyCookies", []],
+  ["gpcJs", []],
+  ["gpcHeader", []],
+  ["inspectable", ["setInspectable", "isInspectable"]],
+  ["printToPdf", ["printToPdf"]],
 ];
 
 /** `Deno.desktop.clearBrowsingData`'s argument (the runtime's shape). */
@@ -225,6 +253,7 @@ export interface WebViewHostOptions {
   readonly api: {
     webViewCapabilities?(): unknown;
     clearBrowsingData?(options: RuntimeClearBrowsingDataOptions): Promise<unknown>;
+    setWebViewPrivacyPolicy?(options: WebViewPrivacyPolicyOptions): Promise<void>;
     contentRules?: RuntimeContentRules;
   } | undefined;
   /** `desktop.webViews` as resolved (default: 8 per window, any http(s) origin). */
@@ -257,6 +286,8 @@ interface Entry extends WebViewListeners {
   readonly undecided: Set<number>;
   /** A page's view: its permission requests still waiting for the page's answer. */
   readonly unanswered: Set<number>;
+  /** A page's view: its certificate errors still waiting for the page's answer. */
+  readonly unansweredCertErrors: Set<number>;
   /** A popup (`allowPopups: "window"`): the view that opened it, and its window's runtime id. */
   readonly popup?: { readonly openerId: string; readonly windowId: number };
 }
@@ -269,6 +300,8 @@ export interface WebViewHost {
   create(options: CreateWebViewOptions): Promise<WebViewHandle>;
   /** `win.clearBrowsingData` for `desktop.ts`: the page's checks, then the runtime. */
   clearBrowsingData(options?: ClearBrowsingDataOptions): Promise<ClearBrowsingDataResult>;
+  /** `win.setWebViewPrivacyPolicy` for `desktop.ts`: the page's checks, then the runtime. */
+  setWebViewPrivacyPolicy(options: WebViewPrivacyPolicyOptions): Promise<void>;
   /** `win.compileContentRules` … for `desktop.ts`: the page's checks, then the runtime. */
   readonly contentRules: DesktopContentRulesApi;
   /** How many views the window has open (popups in windows of their own not counted). */
@@ -531,19 +564,154 @@ function createOptionsOf(raw: unknown): RuntimeWebViewOptions {
     throw invalid("options must be an object: { url, bounds, … }");
   }
   const o = raw as Record<string, unknown>;
-  urlOf(o.url);
+  const hasFileUrl = o.fileUrl !== undefined;
+  if (!hasFileUrl) urlOf(o.url);
   const bounds = boundsOf(o.bounds, "bounds");
   if (o.visible !== undefined && typeof o.visible !== "boolean") {
     throw invalid("visible must be a boolean");
   }
+  const inspectable = optBool(o, "inspectable", "inspectable");
+  const blockThirdPartyCookies = optBool(
+    o,
+    "blockThirdPartyCookies",
+    "blockThirdPartyCookies",
+  );
+  const globalPrivacyControl = optBool(
+    o,
+    "globalPrivacyControl",
+    "globalPrivacyControl",
+  );
   return {
-    url: o.url as string,
+    ...(hasFileUrl
+      ? {
+        fileUrl: o.fileUrl as string,
+        readAccessUrl: o.readAccessUrl as string,
+      }
+      : { url: o.url as string }),
     bounds,
     ...(o.partition !== undefined ? { partition: partitionOf(o.partition) } : {}),
     ...(o.visible !== undefined ? { visible: o.visible as boolean } : {}),
     ...policiesOf(o),
     ...(o.userAgent !== undefined ? { userAgent: userAgentOf(o.userAgent) } : {}),
+    ...(inspectable !== undefined ? { inspectable } : {}),
+    ...(blockThirdPartyCookies !== undefined ? { blockThirdPartyCookies } : {}),
+    ...(globalPrivacyControl !== undefined ? { globalPrivacyControl } : {}),
   };
+}
+
+/** Whether `path` is a filesystem root (`/` or Windows `C:/`). */
+function isFilesystemRoot(path: string): boolean {
+  return path === "/" || /^[A-Za-z]:[/\\]?$/.test(path);
+}
+
+/** Parse and validate a single local `file://` URL (no traversal, NUL, backslash, or remote host). */
+function parseLocalFileUrl(raw: string, name: string): { url: URL; path: string } {
+  // deno-lint-ignore no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(raw) || raw.includes("\\")) {
+    throw fail("not_allowed_url", `${name} contains forbidden characters`);
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw fail("not_allowed_url", `${name} is not a valid URL`);
+  }
+  if (parsed.protocol !== "file:") {
+    throw fail("not_allowed_url", `${name} must use the file: scheme`);
+  }
+  if (parsed.hostname !== "" && parsed.hostname.toLowerCase() !== "localhost") {
+    throw fail("not_allowed_url", `${name} must be a local file: URL`);
+  }
+  assertCleanFilePathname(parsed.pathname, name);
+  let p = parsed.pathname;
+  while (p.length > 1 && p.endsWith("/")) p = p.slice(0, -1);
+  return { url: parsed, path: p };
+}
+
+/** Reject NUL/slash escapes and `..` traversal segments in a `file://` URL pathname. */
+function assertCleanFilePathname(pathname: string, name: string): void {
+  const lower = pathname.toLowerCase();
+  if (lower.includes("%00") || lower.includes("%2f") || lower.includes("%5c")) {
+    throw fail("not_allowed_url", `${name} contains forbidden escape sequences`);
+  }
+  for (const seg of pathname.split("/")) {
+    const sl = seg.toLowerCase();
+    if (seg === ".." || sl === "%2e%2e" || sl === ".%2e" || sl === "%2e.") {
+      throw fail("not_allowed_url", `${name} must not contain traversal segments`);
+    }
+  }
+}
+
+/** Whether `base` and `target` overlap (equal or either is an ancestor of the other). */
+function pathsOverlap(base: string, target: string): boolean {
+  const b = resolve(base);
+  const sep = Deno.build.os === "windows" ? "\\" : "/";
+  const bPrefix = b.endsWith(sep) ? b : b + sep;
+  const tPrefix = target.endsWith(sep) ? target : target + sep;
+  return target === b || target.startsWith(bPrefix) || b.startsWith(tPrefix);
+}
+
+/** Refuse `file://` URLs that touch the app's data or cache directories. */
+async function refuseAppDirsForFileUrls(
+  dirs: DesktopAppDirs,
+  fileUrl: URL,
+  rootUrl: URL,
+): Promise<void> {
+  try {
+    const fsFile = resolve(fromFileUrl(fileUrl));
+    const fsRoot = resolve(fromFileUrl(rootUrl));
+    for (const dir of [dirs.data, dirs.cache]) {
+      if (pathsOverlap(dir, fsFile) || pathsOverlap(dir, fsRoot)) {
+        throw fail(
+          "not_allowed_url",
+          "file:// web views cannot access the app's data or cache directory",
+        );
+      }
+    }
+    await refuseReservedDataPath(dirs.data, fsFile, dirs.cache);
+    await refuseReservedDataPath(dirs.data, fsRoot, dirs.cache);
+  } catch (err) {
+    if (err instanceof DesktopCapError) throw err;
+    throw fail("not_allowed_url", "fileUrl or readAccessUrl cannot be resolved to a local path");
+  }
+}
+
+/**
+ * Validates `fileUrl` and `readAccessUrl` for `loadFile` / `createWebView({ fileUrl })`:
+ * requires `desktop.webViews.allowFileUrls: true`, strict `file://` ancestor containment,
+ * refuses traversal / NUL / remote hosts / filesystem roots, and refuses the app's reserved
+ * data/cache directories.
+ */
+async function checkFileUrlPair(
+  h: HostState,
+  rawFileUrl: unknown,
+  rawReadAccessUrl: unknown,
+): Promise<{ fileUrl: string; readAccessUrl: string }> {
+  if (!settingsOf(h).allowFileUrls) {
+    throw fail(
+      "not_allowed",
+      "loading file:// URLs in web views requires desktop.webViews.allowFileUrls: true",
+    );
+  }
+  if (
+    typeof rawFileUrl !== "string" || rawFileUrl === "" || rawFileUrl.length > MAX_URL_CHARS ||
+    typeof rawReadAccessUrl !== "string" || rawReadAccessUrl === "" ||
+    rawReadAccessUrl.length > MAX_URL_CHARS
+  ) {
+    throw invalid("fileUrl and readAccessUrl must be non-empty file:// URL strings");
+  }
+  const file = parseLocalFileUrl(rawFileUrl, "fileUrl");
+  const root = parseLocalFileUrl(rawReadAccessUrl, "readAccessUrl");
+  if (isFilesystemRoot(root.path)) {
+    throw fail("not_allowed_url", "readAccessUrl cannot be the filesystem root");
+  }
+  const contained = file.path === root.path ||
+    (file.path.startsWith(root.path) && file.path[root.path.length] === "/");
+  if (!contained) {
+    throw fail("not_allowed_url", "fileUrl must be contained within readAccessUrl");
+  }
+  if (h.options.dirs) await refuseAppDirsForFileUrls(h.options.dirs, file.url, root.url);
+  return { fileUrl: rawFileUrl, readAccessUrl: rawReadAccessUrl };
 }
 
 /** The loopback host names (one server answers on all of them). */
@@ -643,6 +811,17 @@ function capabilitiesOf(h: HostState): WebViewCapabilities {
     clearBrowsingData: false,
     contentBlocking: false,
     contentBlockedCount: false,
+    fileUrl: false,
+    tlsInfo: false,
+    certError: false,
+    processLifecycle: false,
+    processResponsive: false,
+    processInfo: false,
+    thirdPartyCookies: false,
+    gpcJs: false,
+    gpcHeader: false,
+    inspectable: false,
+    printToPdf: false,
   };
   if (!supported) return out;
   const engine = caps.engine;
@@ -755,6 +934,7 @@ function dropView(h: HostState, entry: Entry, tellPage: boolean): void {
   h.views.delete(entry.id);
   entry.undecided.clear();
   entry.unanswered.clear();
+  entry.unansweredCertErrors.clear();
   const detail = entry.popup ? { openerId: entry.popup.openerId } : {};
   if (entry.owner === "page" && tellPage) {
     h.options.emit("webview", { id: entry.id, event: "closed", detail });
@@ -773,7 +953,11 @@ function dropView(h: HostState, entry: Entry, tellPage: boolean): void {
 function trackPageMedia(entry: Entry, event: string, detail: unknown): void {
   const d = detail as { id?: unknown; state?: unknown };
   if (typeof d.id !== "number") return;
-  const set = event === "download" ? entry.undecided : entry.unanswered;
+  const set = event === "download"
+    ? entry.undecided
+    : event === "certificate-error"
+    ? entry.unansweredCertErrors
+    : entry.unanswered;
   if (d.state === "requested") set.add(d.id);
   else set.delete(d.id);
 }
@@ -790,8 +974,12 @@ function settleEntry(entry: Entry): void {
   const view = entry.view;
   for (const id of entry.undecided) quietly(() => view.controlDownload?.(id, "cancel"));
   for (const id of entry.unanswered) quietly(() => view.respondToPermissionRequest?.(id, false));
+  for (const id of entry.unansweredCertErrors) {
+    quietly(() => view.respondToCertificateError?.(id, false));
+  }
   entry.undecided.clear();
   entry.unanswered.clear();
+  entry.unansweredCertErrors.clear();
 }
 
 /** Run `fn`, ignoring a throw (a download over already, a request cancelled already). */
@@ -808,7 +996,10 @@ function follow(h: HostState, entry: Entry): void {
     fireListeners(entry, event, detail);
     if (event === "download") entry.media?.download(detail);
     else if (event === "permission-request") entry.media?.permissionRequest(detail);
-    if (entry.owner === "page" && (event === "download" || event === "permission-request")) {
+    if (
+      entry.owner === "page" &&
+      (event === "download" || event === "permission-request" || event === "certificate-error")
+    ) {
       trackPageMedia(entry, event, detail);
     }
   };
@@ -912,9 +1103,23 @@ function keyEventOf(raw: unknown): WebViewKeyEvent | null {
 }
 
 /** Open a view for `owner` (every check first, then the runtime). */
-function open(h: HostState, raw: unknown, owner: Owner): Entry {
+async function open(h: HostState, raw: unknown, owner: Owner): Promise<Entry> {
   const options = createOptionsOf(raw);
-  checkUrl(h, options.url);
+  if (options.fileUrl !== undefined) {
+    await checkFileUrlPair(h, options.fileUrl, options.readAccessUrl);
+  } else {
+    checkUrl(h, options.url);
+  }
+  if (options.inspectable === true) {
+    const s = settingsOf(h);
+    if (!s.devTools && !s.allowInspectable) {
+      throw fail(
+        "not_allowed",
+        "inspectable web views require desktop.inspectable: true, denext desktop dev, or " +
+          "desktop.webViews.allowInspectable: true",
+      );
+    }
+  }
   checkBeforeMenu(h, options.forwardKeys);
   checkAppDecides(h, options);
   const win = h.options.window;
@@ -953,6 +1158,7 @@ function register(h: HostState, view: RuntimeWebView, owner: Owner, popup?: Entr
     closed: false,
     undecided: new Set(),
     unanswered: new Set(),
+    unansweredCertErrors: new Set(),
     ...(popup ? { popup } : {}),
   };
   h.views.set(entry.id, entry);
@@ -1038,6 +1244,82 @@ async function capture(entry: Entry, a: Record<string, unknown>): Promise<Uint8A
   const opts = captureOptionsOf(a);
   const bytes = await runAsync(entry, "capture", (v) => v.capture(opts));
   if (!(bytes instanceof Uint8Array)) throw fail("failed", "the runtime answered no image");
+  return bytes;
+}
+
+/** Optional finite number in `[min, max]`. */
+function optRange(
+  a: Record<string, unknown>,
+  key: string,
+  min: number,
+  max: number,
+): number | undefined {
+  if (a[key] === undefined) return undefined;
+  if (!inRange(a[key], min, max)) {
+    throw invalid(`${key} must be a finite number from ${min} to ${max}`);
+  }
+  return a[key] as number;
+}
+
+/** Optional single-line PDF page ranges string. */
+function optPageRanges(raw: unknown): string | undefined {
+  if (raw === undefined) return undefined;
+  // deno-lint-ignore no-control-regex
+  if (typeof raw !== "string" || raw.length > 256 || /[\u0000-\u001f\u007f]/.test(raw)) {
+    throw invalid("pageRanges must be a single-line string of at most 256 characters");
+  }
+  return raw;
+}
+
+/** Numeric PDF dimension fields and their valid ranges. */
+const PDF_RANGES: ReadonlyArray<
+  readonly [
+    | "scale"
+    | "paperWidthIn"
+    | "paperHeightIn"
+    | "marginTopIn"
+    | "marginBottomIn"
+    | "marginLeftIn"
+    | "marginRightIn",
+    number,
+    number,
+  ]
+> = [
+  ["scale", 0.1, 2.0],
+  ["paperWidthIn", 0.5, 200],
+  ["paperHeightIn", 0.5, 200],
+  ["marginTopIn", 0, 50],
+  ["marginBottomIn", 0, 50],
+  ["marginLeftIn", 0, 50],
+  ["marginRightIn", 0, 50],
+];
+
+/** `printToPdf`'s options, checked. */
+function pdfOptionsOf(a: Record<string, unknown>): WebViewPdfOptions {
+  const out: WebViewPdfOptions = {};
+  const landscape = optBool(a, "landscape", "landscape");
+  if (landscape !== undefined) out.landscape = landscape;
+  const printBackground = optBool(a, "printBackground", "printBackground");
+  if (printBackground !== undefined) out.printBackground = printBackground;
+  for (const [key, min, max] of PDF_RANGES) {
+    const val = optRange(a, key, min, max);
+    if (val !== undefined) out[key] = val;
+  }
+  const pageRanges = optPageRanges(a.pageRanges);
+  if (pageRanges !== undefined) out.pageRanges = pageRanges;
+  return out;
+}
+
+/** `printToPdf`: raw PDF bytes. */
+async function printToPdf(entry: Entry, a: Record<string, unknown>): Promise<Uint8Array> {
+  const opts = pdfOptionsOf(a);
+  const fn = member(entry, "printToPdf", "render to PDF");
+  const bytes = await runAsync(
+    entry,
+    "render to PDF",
+    (v) => fn.call(v, opts) as Promise<Uint8Array>,
+  );
+  if (!(bytes instanceof Uint8Array)) throw fail("failed", "the runtime answered no PDF bytes");
   return bytes;
 }
 
@@ -1172,17 +1454,83 @@ const VIEW_METHODS: Readonly<Record<string, ViewMethod>> = {
   find: feature("find", "find in its page", findArgs),
   stopFind: feature("stopFind", "stop finding", () => []),
   openDevTools: (h, entry) => {
-    if (!settingsOf(h).devTools) {
+    const s = settingsOf(h);
+    if (!s.devTools && !s.allowInspectable) {
       throw fail(
         "not_allowed",
-        "a web view's DevTools open only where the app's are on (denext desktop dev, or " +
-          "desktop.inspectable: true)",
+        "a web view's DevTools open only where the app's are on (denext desktop dev, " +
+          "desktop.inspectable: true, or desktop.webViews.allowInspectable: true)",
       );
     }
     const fn = member(entry, "openDevTools", "open its DevTools");
     run(entry, "open its DevTools", (v) => fn.call(v));
     return null;
   },
+  loadFile: async (h, entry, a) => {
+    const { fileUrl, readAccessUrl } = await checkFileUrlPair(h, a.fileUrl, a.readAccessUrl);
+    const fn = member(entry, "loadFile", "load a local file");
+    run(entry, "load a local file", (v) => fn.call(v, fileUrl, readAccessUrl));
+    return null;
+  },
+  securityInfo: async (_h, entry) => {
+    const fn = member(entry, "securityInfo", "report its TLS security info");
+    const raw = await runAsync(
+      entry,
+      "report its TLS security info",
+      (v) => fn.call(v) as Promise<unknown>,
+    );
+    return detailOf(raw) as WebViewSecurityInfo;
+  },
+  respondToCertificateError: (h, entry, a) => {
+    const id = mediaId(a.id, "id");
+    if (typeof a.allow !== "boolean") throw invalid("allow must be a boolean");
+    if (a.allow && !settingsOf(h).allowCertBypass) {
+      throw fail(
+        "not_allowed",
+        "bypassing TLS certificate errors requires desktop.webViews.allowCertBypass: true",
+      );
+    }
+    const fn = member(entry, "respondToCertificateError", "answer a certificate error");
+    run(entry, "answer the certificate error", (v) => fn.call(v, id, a.allow));
+    entry.unansweredCertErrors.delete(id);
+    return null;
+  },
+  terminate: (_h, entry) => {
+    const fn = member(entry, "terminate", "terminate its web content process");
+    run(entry, "terminate its web content process", (v) => fn.call(v));
+    return null;
+  },
+  processInfo: async (_h, entry) => {
+    const fn = member(entry, "processInfo", "report its process info");
+    const raw = await runAsync(
+      entry,
+      "report its process info",
+      (v) => fn.call(v) as Promise<unknown>,
+    );
+    return detailOf(raw) as WebViewProcessInfo;
+  },
+  setInspectable: (h, entry, a) => {
+    if (typeof a.inspectable !== "boolean") throw invalid("inspectable must be a boolean");
+    const s = settingsOf(h);
+    if (a.inspectable && !s.devTools && !s.allowInspectable) {
+      throw fail(
+        "not_allowed",
+        "enabling web view inspectability requires desktop.inspectable: true, denext desktop dev, " +
+          "or desktop.webViews.allowInspectable: true",
+      );
+    }
+    const fn = member(entry, "setInspectable", "toggle inspectability");
+    run(entry, "toggle inspectability", (v) => fn.call(v, a.inspectable));
+    return null;
+  },
+  isInspectable: (_h, entry) => {
+    const fn = member(entry, "isInspectable", "report inspectability");
+    const flag = run(entry, "report inspectability", (v) => fn.call(v));
+    return { inspectable: flag === true };
+  },
+  printToPdf: async (_h, entry, a) => ({
+    base64: bytesToBase64(await printToPdf(entry, a)),
+  }),
   print: feature("print", "print", () => []),
   setForwardKeys: (h, entry, a) => {
     const keys = forwardKeysOf(a.keys);
@@ -1336,6 +1684,7 @@ function backendHandle(h: HostState, entry: Entry): WebViewHandle {
       copy.set(bytes);
       return new Blob([copy], { type: opts.format === "jpeg" ? "image/jpeg" : "image/png" });
     },
+    printToPdf: (opts) => printToPdf(entry, { ...(opts ?? {}) }),
     evaluate: (script) => evaluate(entry, script),
     close: async () => {
       await callMethod(h, entry, "close", {});
@@ -1424,6 +1773,35 @@ async function clearData(h: HostState, raw: unknown): Promise<ClearBrowsingDataR
   return clearBrowsingDataResultOf(out);
 }
 
+/** Configure per-partition privacy controls (`Deno.desktop.setWebViewPrivacyPolicy`). */
+async function setPrivacyPolicy(h: HostState, raw: unknown): Promise<void> {
+  const o = objectOf(raw);
+  if (!o) {
+    throw invalid(
+      "options must be an object: { partition?, blockThirdPartyCookies?, globalPrivacyControl? }",
+    );
+  }
+  const opts: WebViewPrivacyPolicyOptions = {
+    ...(o.partition !== undefined ? { partition: partitionOf(o.partition) } : {}),
+  };
+  const block3p = optBool(o, "blockThirdPartyCookies", "blockThirdPartyCookies");
+  if (block3p !== undefined) opts.blockThirdPartyCookies = block3p;
+  const gpc = optBool(o, "globalPrivacyControl", "globalPrivacyControl");
+  if (gpc !== undefined) opts.globalPrivacyControl = gpc;
+  const api = h.options.api;
+  if (typeof api?.setWebViewPrivacyPolicy !== "function") {
+    throw fail(
+      "unsupported",
+      "this Deno Desktop runtime can't configure web view privacy policies",
+    );
+  }
+  try {
+    await api.setWebViewPrivacyPolicy(opts);
+  } catch (err) {
+    throw fromRuntime(err, "configure the privacy policy");
+  }
+}
+
 /**
  * Make the web view host of one window.
  *
@@ -1438,9 +1816,15 @@ export function createWebViewHost(options: WebViewHostOptions): WebViewHost {
       ...rules.methods,
       webViewCapabilities: { handler: () => capabilitiesOf(h) },
       webViewCreate: {
-        handler: (args) => ({ id: open(h, argsOf(args).options, "page").id }),
+        handler: async (args) => ({ id: (await open(h, argsOf(args).options, "page")).id }),
       },
       clearBrowsingData: { handler: (args) => clearData(h, args) },
+      setWebViewPrivacyPolicy: {
+        handler: async (args) => {
+          await setPrivacyPolicy(h, args);
+          return null;
+        },
+      },
       webViewCall: {
         handler: (args) => {
           const a = argsOf(args);
@@ -1453,14 +1837,9 @@ export function createWebViewHost(options: WebViewHostOptions): WebViewHost {
         },
       },
     },
-    create: (opts) => {
-      try {
-        return Promise.resolve(backendHandle(h, open(h, opts, "backend")));
-      } catch (err) {
-        return Promise.reject(err);
-      }
-    },
+    create: async (opts) => backendHandle(h, await open(h, opts, "backend")),
     clearBrowsingData: (opts) => clearData(h, opts ?? {}),
+    setWebViewPrivacyPolicy: (opts) => setPrivacyPolicy(h, opts),
     contentRules: rules.api,
     count: () => windowViewCount(h),
     windowClosed: () => {
