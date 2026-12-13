@@ -408,3 +408,79 @@ Deno.test("page client: webViewCapabilities, printToPdf base64 round-trip, and s
     restore();
   }
 });
+
+Deno.test("API 69 edge cases: file:// validation, inspectable create guard, and privacy policy errors", async () => {
+  const { host, views } = makeHost({ allowFileUrls: true });
+
+  // Non-string / empty fileUrl or readAccessUrl.
+  await expectCapError(
+    () => host.create({ fileUrl: "", readAccessUrl: "file:///tmp/docs", bounds: BOUNDS }),
+    "validation",
+  );
+  await expectCapError(
+    () => host.create({ fileUrl: "file:///tmp/docs/a.html", readAccessUrl: "", bounds: BOUNDS }),
+    "validation",
+  );
+  // Control char / backslash, invalid URL, non-file scheme, remote file host, escapes, traversal.
+  for (
+    const bad of [
+      "file:///tmp/docs/a\\b.html",
+      "file:///tmp/docs/a\x00.html",
+      "not a url",
+      "https://example.com/a.html",
+      "file://remote.example/tmp/docs/a.html",
+      "file:///tmp/docs/a%00.html",
+      "file:///tmp/docs/a%2fb.html",
+      "file:///tmp/docs/a%5cb.html",
+      "file:///tmp/docs/%2e%2e/secret.html",
+    ]
+  ) {
+    await expectCapError(
+      () => host.create({ fileUrl: bad, readAccessUrl: "file:///tmp/docs", bounds: BOUNDS }),
+      "not_allowed_url",
+    );
+  }
+  // Trailing slash on readAccessUrl is normalized cleanly.
+  const okView = await host.create({
+    fileUrl: "file:///tmp/docs/index.html",
+    readAccessUrl: "file:///tmp/docs/",
+    bounds: BOUNDS,
+  });
+  assertEquals(views.length, 1);
+  await okView.close();
+
+  // createWebView({ inspectable: true }) refused without devTools or allowInspectable.
+  await expectCapError(
+    () => host.create({ url: "https://example.com", inspectable: true, bounds: BOUNDS }),
+    "not_allowed",
+  );
+
+  // setWebViewPrivacyPolicy validation, unsupported runtime, and runtime error mapping.
+  await expectCapError(
+    () => host.setWebViewPrivacyPolicy(null as never),
+    "validation",
+  );
+  const noPrivacyHost = createWebViewHost({
+    window: { createWebView: () => new FakeRuntimeView(1) },
+    api: { webViewCapabilities: () => ({ supported: true }) },
+    appOrigins: () => ["http://127.0.0.1:3000"],
+    emit: () => {},
+  });
+  await expectCapError(
+    () => noPrivacyHost.setWebViewPrivacyPolicy({ blockThirdPartyCookies: true }),
+    "unsupported",
+  );
+  const failingPrivacyHost = createWebViewHost({
+    window: { createWebView: () => new FakeRuntimeView(1) },
+    api: {
+      webViewCapabilities: () => ({ supported: true }),
+      setWebViewPrivacyPolicy: () => Promise.reject(new Error("engine failed")),
+    },
+    appOrigins: () => ["http://127.0.0.1:3000"],
+    emit: () => {},
+  });
+  await expectCapError(
+    () => failingPrivacyHost.setWebViewPrivacyPolicy({ globalPrivacyControl: true }),
+    "failed",
+  );
+});

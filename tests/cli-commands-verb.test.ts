@@ -241,3 +241,28 @@ Deno.test("the verb records a complete listing for --help, and a degraded one no
     assertEquals(typeof cache.fingerprint, "string");
   });
 });
+
+Deno.test("human listing prints plugin origin and config-read error notice (default timeout)", async () => {
+  const pluginConfig = `export default {
+  plugins: [{
+    name: "acme",
+    setup: (api) => {
+      api.addCommand({ name: "deploy-acme", summary: "ship via acme", run: () => {} });
+    },
+  }],
+};
+`;
+  await withProject(pluginConfig, async (dir) => {
+    const { out, codes } = await invoke(dir);
+    assertStringIncludes(out, "denext deploy-acme");
+    assertStringIncludes(out, "[plugin]");
+    assertEquals(codes, [0]);
+  });
+
+  await withProject(`throw new Error("bad-config");\n`, async (dir) => {
+    const { out, codes } = await invoke(dir, { flags: { timeout: 0 } });
+    assertStringIncludes(out, "denext.config could not be read");
+    assertStringIncludes(out, "bad-config");
+    assertEquals(codes, [0]);
+  });
+});
