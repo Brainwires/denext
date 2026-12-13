@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [4.29.0] - 2026-12-13
+
 ### Added
 
 - **Desktop: native `file://` loading in web views.** Opt in via
@@ -23818,7 +23820,8 @@ reconciler, the router, the middleware runner, **and** the linter together.
   `notFound()`, middleware, client navigation, and the lint plugin — 75 passing.
   Ships a tiny in-memory DOM shim so reconciler tests need no third-party DOM.
 
-[Unreleased]: https://github.com/Brainwires/denext/compare/v4.28.0...development
+[Unreleased]: https://github.com/Brainwires/denext/compare/v4.29.0...development
+[4.29.0]: https://jsr.io/@denext/denext@4.29.0
 [4.28.0]: https://jsr.io/@denext/denext@4.28.0
 [4.27.0]: https://jsr.io/@denext/denext@4.27.0
 [4.26.0]: https://jsr.io/@denext/denext@4.26.0
