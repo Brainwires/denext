@@ -44,6 +44,15 @@ and this project adheres to
   (`WKWebView`, `WebKitGTK`, `WebView2`, and `CEF`) with paper size, orientation, margin, scale,
   background, header/footer, and page-range options.
 
+### Security
+
+- **Runtime 3.0.0-denext.46.** The bundled Deno toolchain and Desktop runtime move to
+  3.0.0-denext.46 (rollback 3.0.0-denext.44). Its desktop backend (`laufey` 0.16.0, API 69) adds
+  scoped `file://` loading, per-view TLS/certificate inspection and interceptable certificate
+  errors, per-view process isolation with crash/hang recovery, per-profile third-party cookie
+  blocking and Global Privacy Control (GPC), runtime per-view inspectability, and native PDF
+  export. Installs on an older runtime can also move with `denext runtime upgrade`.
+
 ## [4.28.0] - 2026-12-12
 
 ### Added

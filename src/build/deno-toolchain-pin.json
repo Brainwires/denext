@@ -1,16 +1,16 @@
 {
   "schema": 1,
-  "version": "3.0.0-denext.44",
-  "tag": "denext-runtime-v3.0.0-denext.44",
+  "version": "3.0.0-denext.46",
+  "tag": "denext-runtime-v3.0.0-denext.46",
   "repository": "https://github.com/Brainwires/deno",
   "deno": "2.9.8",
   "minGlibc": "2.27",
   "targets": {
     "darwin-aarch64": {
-      "file": "deno-cli-3.0.0-denext.44-aarch64-apple-darwin.zip",
-      "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.44/deno-cli-3.0.0-denext.44-aarch64-apple-darwin.zip",
-      "sha256": "8411626e6c827dbdb89738bd488c9b80f949b22139f52116e7006f9bf4201460",
-      "size": 84455944,
+      "file": "deno-cli-3.0.0-denext.46-aarch64-apple-darwin.zip",
+      "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.46/deno-cli-3.0.0-denext.46-aarch64-apple-darwin.zip",
+      "sha256": "addc84f458021e40e4addf43c7a315a566551e9ffdaf9a6abe522a62d3bda0fa",
+      "size": 84469933,
       "format": "zip",
       "esbuild": {
         "version": "0.25.5",
@@ -28,10 +28,10 @@
       }
     },
     "darwin-x86_64": {
-      "file": "deno-cli-3.0.0-denext.44-x86_64-apple-darwin.zip",
-      "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.44/deno-cli-3.0.0-denext.44-x86_64-apple-darwin.zip",
-      "sha256": "300c8f0b3989e107178a44d8344e438f0f0972aaed830439372c2dd205ef4d78",
-      "size": 91309826,
+      "file": "deno-cli-3.0.0-denext.46-x86_64-apple-darwin.zip",
+      "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.46/deno-cli-3.0.0-denext.46-x86_64-apple-darwin.zip",
+      "sha256": "102a4a9e598379d7ae46b49f16d9148c19da6dca972a12d344e4947dc4d6e329",
+      "size": 91323263,
       "format": "zip",
       "esbuild": {
         "version": "0.25.5",
@@ -49,10 +49,10 @@
       }
     },
     "linux-aarch64": {
-      "file": "deno-cli-3.0.0-denext.44-aarch64-unknown-linux-gnu.zip",
-      "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.44/deno-cli-3.0.0-denext.44-aarch64-unknown-linux-gnu.zip",
-      "sha256": "ea2db7c7913cd5b4aeb856b6e1cfed32bebc3c5717b3ab3342dd41d1172457ff",
-      "size": 118278394,
+      "file": "deno-cli-3.0.0-denext.46-aarch64-unknown-linux-gnu.zip",
+      "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.46/deno-cli-3.0.0-denext.46-aarch64-unknown-linux-gnu.zip",
+      "sha256": "4c6bd354586f2885026698c3d9d9f54ae8fb277f7d9b346c430bd16af43a75e9",
+      "size": 118306189,
       "format": "zip",
       "esbuild": {
         "version": "0.25.5",
@@ -70,10 +70,10 @@
       }
     },
     "linux-x86_64": {
-      "file": "deno-cli-3.0.0-denext.44-x86_64-unknown-linux-gnu.zip",
-      "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.44/deno-cli-3.0.0-denext.44-x86_64-unknown-linux-gnu.zip",
-      "sha256": "4249b39410620aba264e0030239f6faa4706ccf393237a14ff653df7ae5ca21c",
-      "size": 121456170,
+      "file": "deno-cli-3.0.0-denext.46-x86_64-unknown-linux-gnu.zip",
+      "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.46/deno-cli-3.0.0-denext.46-x86_64-unknown-linux-gnu.zip",
+      "sha256": "e1ca95568bace46846c4706097c6228eb1ec4600554e21e6341271b8b7d6abf1",
+      "size": 121482323,
       "format": "zip",
       "esbuild": {
         "version": "0.25.5",
@@ -91,10 +91,10 @@
       }
     },
     "windows-aarch64": {
-      "file": "deno-cli-3.0.0-denext.44-aarch64-pc-windows-msvc.zip",
-      "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.44/deno-cli-3.0.0-denext.44-aarch64-pc-windows-msvc.zip",
-      "sha256": "ae9f0bf6b35bf4e70054fbe4b3429ee91f6a164eb844b46646ca7fd69ddb1011",
-      "size": 74077002,
+      "file": "deno-cli-3.0.0-denext.46-aarch64-pc-windows-msvc.zip",
+      "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.46/deno-cli-3.0.0-denext.46-aarch64-pc-windows-msvc.zip",
+      "sha256": "4755d7d86be9fdbbc0dc7ece0293a432e5530347941320cda4ac376f885addf7",
+      "size": 74093405,
       "format": "zip",
       "esbuild": {
         "version": "0.25.5",
@@ -112,10 +112,10 @@
       }
     },
     "windows-x86_64": {
-      "file": "deno-cli-3.0.0-denext.44-x86_64-pc-windows-msvc.zip",
-      "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.44/deno-cli-3.0.0-denext.44-x86_64-pc-windows-msvc.zip",
-      "sha256": "de7845a32be2db0ae438a0e6b12f4b965fcb196cc6765d103d2336eb4a4a9e79",
-      "size": 79834579,
+      "file": "deno-cli-3.0.0-denext.46-x86_64-pc-windows-msvc.zip",
+      "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.46/deno-cli-3.0.0-denext.46-x86_64-pc-windows-msvc.zip",
+      "sha256": "8905bf819658c2f59c7ee883926273dc928810be048f66ef05bb6f58acd01576",
+      "size": 79855494,
       "format": "zip",
       "esbuild": {
         "version": "0.25.5",
@@ -135,59 +135,59 @@
   },
   "denort": {
     "darwin-aarch64": {
-      "file": "deno-denort-3.0.0-denext.44-aarch64-apple-darwin.zip",
-      "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.44/deno-denort-3.0.0-denext.44-aarch64-apple-darwin.zip",
-      "sha256": "76c421a8ec3ad379acbd6bcd233bb38391eb72f78d5cb7626ffdacd299de2fcf",
-      "size": 42715654,
+      "file": "deno-denort-3.0.0-denext.46-aarch64-apple-darwin.zip",
+      "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.46/deno-denort-3.0.0-denext.46-aarch64-apple-darwin.zip",
+      "sha256": "9a3444dc8b16efdbba7dc00910077a25fbd26eeea040366f4836b69b0c42db63",
+      "size": 42737627,
       "format": "zip"
     },
     "darwin-x86_64": {
-      "file": "deno-denort-3.0.0-denext.44-x86_64-apple-darwin.zip",
-      "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.44/deno-denort-3.0.0-denext.44-x86_64-apple-darwin.zip",
-      "sha256": "90773bbfa267eb6f65490a77aa7a48170467de49467a9b260e3c3cd224a25d09",
-      "size": 45858923,
+      "file": "deno-denort-3.0.0-denext.46-x86_64-apple-darwin.zip",
+      "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.46/deno-denort-3.0.0-denext.46-x86_64-apple-darwin.zip",
+      "sha256": "5991278d68faf91da1861a319e0a1b03a0c8f51abb7f606a4dfd79c3e242f7f0",
+      "size": 45880082,
       "format": "zip"
     },
     "linux-aarch64": {
-      "file": "deno-denort-3.0.0-denext.44-aarch64-unknown-linux-gnu.zip",
-      "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.44/deno-denort-3.0.0-denext.44-aarch64-unknown-linux-gnu.zip",
-      "sha256": "2834ae2be40413f7fccd3401948e99c4571de9d3ab0f456871feb27c7e9a3fc8",
-      "size": 70139419,
+      "file": "deno-denort-3.0.0-denext.46-aarch64-unknown-linux-gnu.zip",
+      "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.46/deno-denort-3.0.0-denext.46-aarch64-unknown-linux-gnu.zip",
+      "sha256": "f39a2b15150e52d4d218477c2137e25bf6f6a846e903ffa8a618de3a217e05fc",
+      "size": 70158502,
       "format": "zip"
     },
     "linux-x86_64": {
-      "file": "deno-denort-3.0.0-denext.44-x86_64-unknown-linux-gnu.zip",
-      "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.44/deno-denort-3.0.0-denext.44-x86_64-unknown-linux-gnu.zip",
-      "sha256": "581c8880c19edd0e45c6231e0b207c0a7ecdef44c6c383030c769b9951708f4e",
-      "size": 70519892,
+      "file": "deno-denort-3.0.0-denext.46-x86_64-unknown-linux-gnu.zip",
+      "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.46/deno-denort-3.0.0-denext.46-x86_64-unknown-linux-gnu.zip",
+      "sha256": "ed99610cea932e93dbfff8cfbbbc5c63bffdf7bb7111823be57f7e6781ffdb3e",
+      "size": 70552842,
       "format": "zip"
     },
     "windows-aarch64": {
-      "file": "deno-denort-3.0.0-denext.44-aarch64-pc-windows-msvc.zip",
-      "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.44/deno-denort-3.0.0-denext.44-aarch64-pc-windows-msvc.zip",
-      "sha256": "03b1df81493228c957968a36450a60472a81da6c5d6875121682591027dcd34d",
-      "size": 35687093,
+      "file": "deno-denort-3.0.0-denext.46-aarch64-pc-windows-msvc.zip",
+      "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.46/deno-denort-3.0.0-denext.46-aarch64-pc-windows-msvc.zip",
+      "sha256": "59e7549e4ee8cb81258d17b924e42e18a8bc20b83b970895c4efe12c0bf15058",
+      "size": 35705987,
       "format": "zip"
     },
     "windows-x86_64": {
-      "file": "deno-denort-3.0.0-denext.44-x86_64-pc-windows-msvc.zip",
-      "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.44/deno-denort-3.0.0-denext.44-x86_64-pc-windows-msvc.zip",
-      "sha256": "dc246e48d7571c729d63a4441705c425db500d913e345a4b2e5d565bdbfcafaa",
-      "size": 38125155,
+      "file": "deno-denort-3.0.0-denext.46-x86_64-pc-windows-msvc.zip",
+      "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.46/deno-denort-3.0.0-denext.46-x86_64-pc-windows-msvc.zip",
+      "sha256": "fb28565a3c9e2ea88d5a8f335ea8dcc85ba96304c4b090a5fccbfe97dd1f56af",
+      "size": 38144526,
       "format": "zip"
     }
   },
   "rollback": {
-    "version": "3.0.0-denext.43",
-    "tag": "denext-runtime-v3.0.0-denext.43",
+    "version": "3.0.0-denext.44",
+    "tag": "denext-runtime-v3.0.0-denext.44",
     "deno": "2.9.8",
     "minGlibc": "2.27",
     "targets": {
       "darwin-aarch64": {
-        "file": "deno-cli-3.0.0-denext.43-aarch64-apple-darwin.zip",
-        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.43/deno-cli-3.0.0-denext.43-aarch64-apple-darwin.zip",
-        "sha256": "bc3f64227cc37c00b219ec9b5973f6a860350a17cd08445b2193e30f0da74b30",
-        "size": 85230748,
+        "file": "deno-cli-3.0.0-denext.44-aarch64-apple-darwin.zip",
+        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.44/deno-cli-3.0.0-denext.44-aarch64-apple-darwin.zip",
+        "sha256": "8411626e6c827dbdb89738bd488c9b80f949b22139f52116e7006f9bf4201460",
+        "size": 84455944,
         "format": "zip",
         "esbuild": {
           "version": "0.25.5",
@@ -205,10 +205,10 @@
         }
       },
       "darwin-x86_64": {
-        "file": "deno-cli-3.0.0-denext.43-x86_64-apple-darwin.zip",
-        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.43/deno-cli-3.0.0-denext.43-x86_64-apple-darwin.zip",
-        "sha256": "5560b32c17d710930db2274de0fb349873709276abffdc6d845a029fbbf73f4a",
-        "size": 91158255,
+        "file": "deno-cli-3.0.0-denext.44-x86_64-apple-darwin.zip",
+        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.44/deno-cli-3.0.0-denext.44-x86_64-apple-darwin.zip",
+        "sha256": "300c8f0b3989e107178a44d8344e438f0f0972aaed830439372c2dd205ef4d78",
+        "size": 91309826,
         "format": "zip",
         "esbuild": {
           "version": "0.25.5",
@@ -226,10 +226,10 @@
         }
       },
       "linux-aarch64": {
-        "file": "deno-cli-3.0.0-denext.43-aarch64-unknown-linux-gnu.zip",
-        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.43/deno-cli-3.0.0-denext.43-aarch64-unknown-linux-gnu.zip",
-        "sha256": "40efea919e5c07ff49dc78e48a96816940f03553c089d8fc1c0cc2b596a2ad31",
-        "size": 118064166,
+        "file": "deno-cli-3.0.0-denext.44-aarch64-unknown-linux-gnu.zip",
+        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.44/deno-cli-3.0.0-denext.44-aarch64-unknown-linux-gnu.zip",
+        "sha256": "ea2db7c7913cd5b4aeb856b6e1cfed32bebc3c5717b3ab3342dd41d1172457ff",
+        "size": 118278394,
         "format": "zip",
         "esbuild": {
           "version": "0.25.5",
@@ -247,10 +247,10 @@
         }
       },
       "linux-x86_64": {
-        "file": "deno-cli-3.0.0-denext.43-x86_64-unknown-linux-gnu.zip",
-        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.43/deno-cli-3.0.0-denext.43-x86_64-unknown-linux-gnu.zip",
-        "sha256": "bbc0436b15b07b37170c659ccbfbf9f479915e74b53443c5327274e088f41d6c",
-        "size": 121190542,
+        "file": "deno-cli-3.0.0-denext.44-x86_64-unknown-linux-gnu.zip",
+        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.44/deno-cli-3.0.0-denext.44-x86_64-unknown-linux-gnu.zip",
+        "sha256": "4249b39410620aba264e0030239f6faa4706ccf393237a14ff653df7ae5ca21c",
+        "size": 121456170,
         "format": "zip",
         "esbuild": {
           "version": "0.25.5",
@@ -268,10 +268,10 @@
         }
       },
       "windows-aarch64": {
-        "file": "deno-cli-3.0.0-denext.43-aarch64-pc-windows-msvc.zip",
-        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.43/deno-cli-3.0.0-denext.43-aarch64-pc-windows-msvc.zip",
-        "sha256": "2d6548a4d3941eea3d6eaced407e989e9772624c27bb2e45e721b49474c12ae1",
-        "size": 73985435,
+        "file": "deno-cli-3.0.0-denext.44-aarch64-pc-windows-msvc.zip",
+        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.44/deno-cli-3.0.0-denext.44-aarch64-pc-windows-msvc.zip",
+        "sha256": "ae9f0bf6b35bf4e70054fbe4b3429ee91f6a164eb844b46646ca7fd69ddb1011",
+        "size": 74077002,
         "format": "zip",
         "esbuild": {
           "version": "0.25.5",
@@ -289,10 +289,10 @@
         }
       },
       "windows-x86_64": {
-        "file": "deno-cli-3.0.0-denext.43-x86_64-pc-windows-msvc.zip",
-        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.43/deno-cli-3.0.0-denext.43-x86_64-pc-windows-msvc.zip",
-        "sha256": "1dd8d0fae434f4171f58c8239cd16826eb0fec20350893b1f0b141cabfc561e9",
-        "size": 79716239,
+        "file": "deno-cli-3.0.0-denext.44-x86_64-pc-windows-msvc.zip",
+        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.44/deno-cli-3.0.0-denext.44-x86_64-pc-windows-msvc.zip",
+        "sha256": "de7845a32be2db0ae438a0e6b12f4b965fcb196cc6765d103d2336eb4a4a9e79",
+        "size": 79834579,
         "format": "zip",
         "esbuild": {
           "version": "0.25.5",
@@ -312,45 +312,45 @@
     },
     "denort": {
       "darwin-aarch64": {
-        "file": "deno-denort-3.0.0-denext.43-aarch64-apple-darwin.zip",
-        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.43/deno-denort-3.0.0-denext.43-aarch64-apple-darwin.zip",
-        "sha256": "7ef32005c4058033fe9c2f5fbdac331b39b73f837c10c9040511972cb16e20d9",
-        "size": 42610373,
+        "file": "deno-denort-3.0.0-denext.44-aarch64-apple-darwin.zip",
+        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.44/deno-denort-3.0.0-denext.44-aarch64-apple-darwin.zip",
+        "sha256": "76c421a8ec3ad379acbd6bcd233bb38391eb72f78d5cb7626ffdacd299de2fcf",
+        "size": 42715654,
         "format": "zip"
       },
       "darwin-x86_64": {
-        "file": "deno-denort-3.0.0-denext.43-x86_64-apple-darwin.zip",
-        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.43/deno-denort-3.0.0-denext.43-x86_64-apple-darwin.zip",
-        "sha256": "2dc29410523cefb77598e191705def104e938bbbad50038c3a47177e430a4523",
-        "size": 45715128,
+        "file": "deno-denort-3.0.0-denext.44-x86_64-apple-darwin.zip",
+        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.44/deno-denort-3.0.0-denext.44-x86_64-apple-darwin.zip",
+        "sha256": "90773bbfa267eb6f65490a77aa7a48170467de49467a9b260e3c3cd224a25d09",
+        "size": 45858923,
         "format": "zip"
       },
       "linux-aarch64": {
-        "file": "deno-denort-3.0.0-denext.43-aarch64-unknown-linux-gnu.zip",
-        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.43/deno-denort-3.0.0-denext.43-aarch64-unknown-linux-gnu.zip",
-        "sha256": "90daa8547908ae0a0fe3c4303f7c4c3deaa4109de71eaf7d0a30078f671011d6",
-        "size": 69919904,
+        "file": "deno-denort-3.0.0-denext.44-aarch64-unknown-linux-gnu.zip",
+        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.44/deno-denort-3.0.0-denext.44-aarch64-unknown-linux-gnu.zip",
+        "sha256": "2834ae2be40413f7fccd3401948e99c4571de9d3ab0f456871feb27c7e9a3fc8",
+        "size": 70139419,
         "format": "zip"
       },
       "linux-x86_64": {
-        "file": "deno-denort-3.0.0-denext.43-x86_64-unknown-linux-gnu.zip",
-        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.43/deno-denort-3.0.0-denext.43-x86_64-unknown-linux-gnu.zip",
-        "sha256": "123bd141f158a2657b2582ffd792b4c719c708414978c7335aa78b5cef2da359",
-        "size": 70273014,
+        "file": "deno-denort-3.0.0-denext.44-x86_64-unknown-linux-gnu.zip",
+        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.44/deno-denort-3.0.0-denext.44-x86_64-unknown-linux-gnu.zip",
+        "sha256": "581c8880c19edd0e45c6231e0b207c0a7ecdef44c6c383030c769b9951708f4e",
+        "size": 70519892,
         "format": "zip"
       },
       "windows-aarch64": {
-        "file": "deno-denort-3.0.0-denext.43-aarch64-pc-windows-msvc.zip",
-        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.43/deno-denort-3.0.0-denext.43-aarch64-pc-windows-msvc.zip",
-        "sha256": "3a41158d0496b1fec832750e32fea188bd7798cfc9a68fe0757faeec27781b64",
-        "size": 35600934,
+        "file": "deno-denort-3.0.0-denext.44-aarch64-pc-windows-msvc.zip",
+        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.44/deno-denort-3.0.0-denext.44-aarch64-pc-windows-msvc.zip",
+        "sha256": "03b1df81493228c957968a36450a60472a81da6c5d6875121682591027dcd34d",
+        "size": 35687093,
         "format": "zip"
       },
       "windows-x86_64": {
-        "file": "deno-denort-3.0.0-denext.43-x86_64-pc-windows-msvc.zip",
-        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.43/deno-denort-3.0.0-denext.43-x86_64-pc-windows-msvc.zip",
-        "sha256": "833d6d25ce2b0f2b48b77bb35e591ae335561485d77a5fc94115eba0511db376",
-        "size": 38015118,
+        "file": "deno-denort-3.0.0-denext.44-x86_64-pc-windows-msvc.zip",
+        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.44/deno-denort-3.0.0-denext.44-x86_64-pc-windows-msvc.zip",
+        "sha256": "dc246e48d7571c729d63a4441705c425db500d913e345a4b2e5d565bdbfcafaa",
+        "size": 38125155,
         "format": "zip"
       }
     }
