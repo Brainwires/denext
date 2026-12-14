@@ -1455,17 +1455,21 @@ export function resourceRouteSource(
   const methods: string[] = [];
   if (parts.hasLoader) {
     methods.push(
-      `export function GET(request: Request) {\n` +
-        `  return runLoaderResponse(data.loader, request${chain ? ", __middleware" : ""});\n}`,
+      `export function GET(request: Request, ctx: { params: Record<string, string> }) {\n` +
+        `  return runLoaderResponse(data.loader, request, ctx?.params${
+          chain ? ", __middleware" : ""
+        });\n}`,
     );
   }
   if (parts.hasAction) {
-    methods.push(
-      `export function POST(request: Request) {\n` +
-        `  return runActionResponse(data.action, request${
-          chain ? ", undefined, __middleware" : ""
-        });\n}`,
-    );
+    const call = `  return runActionResponse(data.action, request, ctx?.params${
+      chain ? ", __middleware" : ""
+    });\n}`;
+    for (const verb of ["POST", "PUT", "PATCH", "DELETE"]) {
+      methods.push(
+        `export function ${verb}(request: Request, ctx: { params: Record<string, string> }) {\n${call}`,
+      );
+    }
   }
   const runtime = [
     parts.hasLoader ? "runLoaderResponse" : null,

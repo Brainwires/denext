@@ -210,14 +210,14 @@ async function parseTypedBody(request: Request, ct: string, sizeLimit: number): 
 }
 
 /** A `res` object plus a promise that resolves to the final Response. */
-function buildRes(): {
+function buildRes(onRevalidate?: (path: string) => Promise<void>): {
   res: ApiResponse;
   done: Promise<Response>;
   finish: () => void;
   preview: () => PreviewAction | null;
   streaming: () => boolean;
 } {
-  const b = new ResponseBuilder();
+  const b = new ResponseBuilder(onRevalidate);
   return {
     res: b,
     done: b.done,
@@ -249,8 +249,10 @@ class ResponseBuilder implements ApiResponse {
   #resolve: (r: Response) => void = () => {};
   #writer: WritableStreamDefaultWriter<Uint8Array> | null = null;
   #streamClosed = false;
+  #onRevalidate: (path: string) => Promise<void>;
 
-  constructor() {
+  constructor(onRevalidate: (path: string) => Promise<void> = revalidatePath) {
+    this.#onRevalidate = onRevalidate;
     this.done = new Promise<Response>((r) => (this.#resolve = r));
   }
 
@@ -357,7 +359,7 @@ class ResponseBuilder implements ApiResponse {
   }
 
   revalidate(path: string): Promise<void> {
-    return revalidatePath(path);
+    return this.#onRevalidate(path);
   }
 
   setPreviewData(data: unknown, options?: { maxAge?: number }): ApiResponse {
@@ -398,6 +400,7 @@ export async function runApiRoute(
   request: Request,
   params: RouteParams,
   url: URL,
+  onRevalidate?: (path: string) => Promise<void>,
 ): Promise<Response> {
   const handler = mod.default;
   if (typeof handler !== "function") {
@@ -412,7 +415,7 @@ export async function runApiRoute(
     }
     throw err;
   }
-  const { res, done, finish, preview, streaming } = buildRes();
+  const { res, done, finish, preview, streaming } = buildRes(onRevalidate);
   const secure = url.protocol === "https:";
   // Finalize: apply any recorded preview cookie (async signing) to the response.
   const finalize = async (response: Response): Promise<Response> => {

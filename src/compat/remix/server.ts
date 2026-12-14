@@ -629,17 +629,20 @@ async function runActionInMiddleware(
 export async function runLoaderResponse(
   loader: LoaderFunction | undefined,
   request: Request,
+  paramsOrMiddleware?: Record<string, string> | readonly RouteMiddleware[],
   middleware?: readonly RouteMiddleware[],
 ): Promise<Response> {
   if (!loader) return new Response("Not Found", { status: 404 });
-  const url = new URL(request.url);
-  const params: Record<string, string> = Object.fromEntries(url.searchParams);
+  const params: Record<string, string> = Array.isArray(paramsOrMiddleware)
+    ? {}
+    : ((paramsOrMiddleware as Record<string, string> | undefined) ?? {});
+  const mw = Array.isArray(paramsOrMiddleware) ? paramsOrMiddleware : middleware;
   try {
     const context = await loadContext(request, params);
     return await composeMiddleware(
-      chainFunctions(middleware),
+      chainFunctions(mw),
       { request, params, context },
-      () => resourceResult(() => loader({ request, params, context }), !!middleware?.length),
+      () => resourceResult(() => loader({ request, params, context }), !!mw?.length),
     );
   } catch (thrown) {
     return thrownToResourceResponse(thrown); // a thrown redirect/Response IS the response

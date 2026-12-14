@@ -1,13 +1,13 @@
 // The request dispatcher: strip the base path, serve client bundles, run API routes,
 // then match a page and answer it as prefetch / prerendered / data / HTML.
 
-import { matchSegments, peelLocale } from "@denext/denext/server";
+import { matchSegments, peelLocale, revalidatePath } from "@denext/denext/server";
 import type { PageEntry, PagesScan } from "../scan.ts";
 import { type ApiModule, runApiRoute } from "../api.ts";
 import { PAGES_PREFIX } from "../client-bundle.ts";
 import { previewCookieFrom, previewSecrets, readPreview } from "../preview.ts";
 import { pageRequest, renderData, renderError, renderMatched, renderPrefetch } from "./render.ts";
-import { servePrerendered } from "./prerendered.ts";
+import { isrKeys, servePrerendered } from "./prerendered.ts";
 import {
   DATA_HEADER,
   forMethod,
@@ -106,7 +106,15 @@ async function matchApi(
       console.error("@denext/pages-router: failed to load API route", entry.filePath, err);
       return new Response("Internal Server Error", { status: 500 });
     }
-    return await runApiRoute(mod, request, params, url);
+    const onRevalidate = async (path: string): Promise<void> => {
+      const stripped = stripBase(st, path.split(/[?#]/, 1)[0]) ?? path.split(/[?#]/, 1)[0];
+      const norm = stripped.length > 1 && stripped.endsWith("/") ? stripped.slice(0, -1) : stripped;
+      // Mark both HTML and soft-nav JSON keys as superseded so the next request renders live
+      // rather than re-seeding the stale build-time disk files.
+      for (const k of isrKeys(norm)) st.seeded.add(k);
+      await (st.opts.pageCache ? st.opts.pageCache.revalidatePath(norm) : revalidatePath(norm));
+    };
+    return await runApiRoute(mod, request, params, url, onRevalidate);
   }
   return null;
 }
@@ -137,13 +145,14 @@ async function servePage(
     (await readPreview(rawPreview, previewSecrets())) !== null;
   if (!nonDefaultLocale && !inPreview) {
     // ISR regen is reached only for the default locale (non-default renders live).
-    const regen = () =>
-      renderMatched(st, scan, entry, {
-        ...req,
-        pathname: routingPath,
-        locale: st.opts.i18n?.defaultLocale,
-      });
-    const pre = await servePrerendered(st, routingPath, wantsData, regen);
+    const isrReq = {
+      ...req,
+      pathname: routingPath,
+      locale: st.opts.i18n?.defaultLocale,
+    };
+    const regenHtml = () => renderMatched(st, scan, entry, isrReq);
+    const regenData = () => renderData(st, entry, isrReq, scan.app);
+    const pre = await servePrerendered(st, routingPath, wantsData, regenHtml, regenData);
     if (pre) return forMethod(request, pre);
   }
   if (wantsData) return await serveData(st, scan, entry, req);

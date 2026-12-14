@@ -2055,6 +2055,8 @@ async function migrateReactRouterProject(
   }
 
   const written: string[] = [];
+  const hasEffect = "effect" in deps;
+  if (hasEffect) Object.assign(imports, R.effectEntry());
   const prismaWiring = await applyPrismaImports(dir, deps, imports, R, options.prismaAdapter);
   const denoJsonExists = await writeAppRouterDenoJson(
     dir,
@@ -2067,13 +2069,11 @@ async function migrateReactRouterProject(
   );
 
   const configPath = join(dir, "denext.config.ts");
-  const hasEffect = "effect" in deps;
   const pluginImports = [`import { reactRouter } from "@denext/react-router";`];
   const pluginCalls = ["reactRouter()"];
   if (hasEffect) {
     pluginImports.push(`import { effect } from "@denext/effect";`);
     pluginCalls.push("effect()");
-    Object.assign(imports, R.effectEntry());
   }
   const pagesConfigExists = !(await writeIfWritable(
     configPath,
