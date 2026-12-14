@@ -145,6 +145,59 @@ Deno.test("D-03: Pages Router ISR res.revalidate() renders live HTML and soft-na
   }
 });
 
+Deno.test("D-03: Pages Router handle enforces basePath, non-GET fallback, API load errors, and default revalidatePath", async () => {
+  const scan: PagesScan = {
+    ...EMPTY_SPECIALS,
+    pages: [pageEntry("/", "", "index.tsx")],
+    api: [
+      pageEntry("/api/broken", "api/broken", "api/broken.ts", true),
+      pageEntry("/api/rev-default", "api/rev-default", "api/rev-default.ts", true),
+    ],
+  };
+  const handle = createPagesHandler({
+    basePath: "/app",
+    getScan: () => scan,
+    load: (filePath: string) => {
+      if (filePath.endsWith("api/broken.ts")) return Promise.reject(new Error("syntax boom"));
+      if (filePath.endsWith("api/rev-default.ts")) {
+        return Promise.resolve({
+          default: async (
+            _req: unknown,
+            res: { revalidate: (p: string) => Promise<void>; json: (v: unknown) => void },
+          ) => {
+            await res.revalidate("/app/post/?x=1");
+            await res.revalidate("/outside");
+            res.json({ ok: true });
+          },
+        });
+      }
+      return Promise.resolve({ default: () => h("div", null, "BASE_HOME") });
+    },
+  });
+  // Outside basePath returns null.
+  assertEquals(await handle(new Request("http://localhost/other")), null);
+  // Exact basePath maps to "/" and renders the index page.
+  const home = await handle(new Request("http://localhost/app"));
+  assertEquals(home!.status, 200);
+  assertStringIncludes(await home!.text(), "BASE_HOME");
+  // Non-GET/HEAD on a page returns null.
+  assertEquals(await handle(new Request("http://localhost/app", { method: "POST" })), null);
+  // Failing API module load returns 500 rather than throwing out.
+  const origErr = console.error;
+  console.error = () => {};
+  try {
+    const broken = await handle(new Request("http://localhost/app/api/broken"));
+    assertEquals(broken!.status, 500);
+  } finally {
+    console.error = origErr;
+  }
+  // res.revalidate without custom pageCache falls back to core revalidatePath + strips basePath/trailing slash.
+  const rev = await handle(
+    new Request("http://localhost/app/api/rev-default", { method: "POST" }),
+  );
+  assertEquals(rev!.status, 200);
+});
+
 Deno.test("D-04: Remix resource routes pass path params (not query string) and emit PUT/PATCH/DELETE", async () => {
   const src = resourceRouteSource("routes/api.items.$id", "data.ts", {
     hasLoader: true,

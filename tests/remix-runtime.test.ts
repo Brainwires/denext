@@ -40,7 +40,10 @@ import {
   unstable_createMemoryUploadHandler,
   unstable_parseMultipartFormData,
 } from "../src/compat/remix/server.ts";
-import { signRevalidationToken } from "../src/compat/remix/revalidation-sign.ts";
+import {
+  signRevalidationToken,
+  verifyRevalidationToken,
+} from "../src/compat/remix/revalidation-sign.ts";
 import { isRedirect } from "../src/runtime/error-boundary.ts";
 import { serverAction } from "../src/runtime/action-stub.ts";
 import { registerServerMatch } from "../src/compat/remix/matches-server.ts";
@@ -1144,4 +1147,44 @@ Deno.test("applyDocumentAttrs: root attrs go through the attribute-name chokepoi
   assertEquals(removed, ["data-old"]);
   assert(!set.has("onload"), "event-handler attributes never reach the DOM");
   assert(![...set.keys()].some((k) => k.includes("<")), "a breakout name is dropped");
+});
+
+Deno.test("revalidation-sign: canonicalizes arrays/objects, honors env secret, and rejects invalid/malformed inputs", () => {
+  const prev = Deno.env.get("DENEXT_SERVER_ACTIONS_ENCRYPTION_KEY");
+  try {
+    Deno.env.delete("DENEXT_SERVER_ACTIONS_ENCRYPTION_KEY");
+    const payload = { items: [1, { z: 2, a: 1, drop: undefined }], ok: true };
+    const tok = signRevalidationToken("routes/list", { b: "2", a: "1" }, payload)!;
+    assert(tok.startsWith("v1."));
+    // Key-order invariant canonicalization (objects + arrays + omitted undefined keys).
+    assert(
+      verifyRevalidationToken(
+        tok,
+        "routes/list",
+        { a: "1", b: "2" },
+        { ok: true, items: [1, { a: 1, z: 2 }] },
+      ),
+    );
+    // Unserializable / undefined inputs fail closed.
+    assertEquals(signRevalidationToken("routes/list", {}, undefined), undefined);
+    assertEquals(signRevalidationToken("routes/list", {}, 1n), undefined);
+    assertEquals(verifyRevalidationToken(tok, "routes/list", {}, undefined), false);
+    assertEquals(verifyRevalidationToken(tok, "routes/list", {}, 1n), false);
+    // Malformed / wrong version / non-integer exp / expired / bad base64 / wrong length.
+    assertEquals(verifyRevalidationToken("bad", "routes/list", {}, payload), false);
+    assertEquals(verifyRevalidationToken("v2.9999999999.abc", "routes/list", {}, payload), false);
+    assertEquals(verifyRevalidationToken("v1.nan.abc", "routes/list", {}, payload), false);
+    const expired = signRevalidationToken("routes/list", {}, payload, -10)!;
+    assertEquals(verifyRevalidationToken(expired, "routes/list", {}, payload), false);
+    assertEquals(verifyRevalidationToken("v1.9999999999.!!!", "routes/list", {}, payload), false);
+    assertEquals(verifyRevalidationToken("v1.9999999999.AAAA", "routes/list", {}, payload), false);
+    // Explicit env secret switches the HMAC key.
+    Deno.env.set("DENEXT_SERVER_ACTIONS_ENCRYPTION_KEY", "test-revalidation-secret-key-0123456789");
+    const envTok = signRevalidationToken("routes/list", {}, payload)!;
+    assert(verifyRevalidationToken(envTok, "routes/list", {}, payload));
+    assertEquals(verifyRevalidationToken(tok, "routes/list", {}, payload), false);
+  } finally {
+    if (prev === undefined) Deno.env.delete("DENEXT_SERVER_ACTIONS_ENCRYPTION_KEY");
+    else Deno.env.set("DENEXT_SERVER_ACTIONS_ENCRYPTION_KEY", prev);
+  }
 });
