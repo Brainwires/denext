@@ -406,7 +406,7 @@ async function npmBuild(
         : []),
       runtimeExternalPlugin(st),
       catalogResolverPlugin(st.opts.projectDir, "all", BROWSER_CONDITIONS),
-      nodeBuiltinStubPlugin(),
+      nodeBuiltinStubPlugin({ allowAppImports: true }),
       // Last: DevTools names for the packages' own custom hooks (an `onLoad` that answers only a
       // package ES module with a hook to record).
       ...(metaEnabled() ? [npmHookMetaPlugin(Object.values(entryPoints), st.opts.projectDir)] : []),

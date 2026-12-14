@@ -16,10 +16,11 @@
 
 import { parse as parseJsonc } from "@std/jsonc";
 import { parse as parseYaml } from "@std/yaml";
-import { dirname, join, relative, resolve } from "@std/path";
+import { dirname, isAbsolute, join, relative, resolve } from "@std/path";
 import { mfs } from "./migrate-io.ts";
 import { supportsPatchedDependencies } from "./deno-version.ts";
-import { patchFileName, patchRuntime } from "./patches.ts";
+import { isValidPatchPackageName, patchFileName, patchRuntime } from "./patches.ts";
+import { assertInsideProject, OutsideProjectError } from "./project-confine.ts";
 
 /** The package manager a patch was declared for. */
 export type PatchSource = "pnpm" | "bun";
@@ -79,10 +80,11 @@ export interface CarryPatchesOptions {
   readonly runtime?: string | null;
 }
 
-/** One declared patch: its key, who declared it and the file's absolute path. */
+/** One declared patch: its key, who declared it, the declaring root, and the file's absolute path. */
 interface Declared {
   readonly key: string;
   readonly source: PatchSource;
+  readonly base: string;
   readonly file: string;
 }
 
@@ -101,8 +103,11 @@ async function readMaybe(path: string): Promise<string | null> {
 /** `{ key: file }` entries of a `patchedDependencies` object, files resolved against `base`. */
 function entriesOf(value: unknown, source: PatchSource, base: string): Declared[] {
   if (!value || typeof value !== "object" || Array.isArray(value)) return [];
+  const root = resolve(base);
   return Object.entries(value as Record<string, unknown>).flatMap(([key, file]) =>
-    typeof file === "string" && file !== "" ? [{ key, source, file: resolve(base, file) }] : []
+    typeof file === "string" && file !== ""
+      ? [{ key, source, base: root, file: resolve(root, file) }]
+      : []
   );
 }
 
@@ -211,8 +216,21 @@ interface ConvertState {
   converted: boolean;
   /** Whether the current file's `diff --git` line has been written. */
   sawGit: boolean;
+  /** Whether at least one valid `---`/`+++` unified diff header was seen. */
+  sawHeader: boolean;
+  /** Whether at least one valid `@@` hunk header was seen. */
+  sawHunk: boolean;
   /** The old and new lines the current hunk still holds. */
   pending: [number, number];
+}
+
+/** Whether a diff target path stays safely inside the package (no `..` segments or absolute roots). */
+function isSafePackageRelPath(p: string): boolean {
+  if (p === "" || isAbsolute(p) || p.startsWith("/") || p.startsWith("\\") || p.includes("\0")) {
+    return false;
+  }
+  const normalized = p.replaceAll("\\", "/");
+  return !normalized.split("/").some((seg) => seg === "..");
 }
 
 /** Copy one hunk body line, counting it off the hunk. */
@@ -228,6 +246,29 @@ function headerPaths(st: ConvertState, oldRaw: string, newRaw: string, pkg: stri
   const b = packagePath(newRaw, pkg);
   st.converted ||= a.converted || b.converted;
   return [a.path, b.path];
+}
+
+/** Process a `---` / `+++` header pair, rewriting paths relative to `pkg`. */
+function unifiedHeaderPair(
+  st: ConvertState,
+  oldLine: string,
+  newLine: string,
+  pkg: string,
+): { reason: string } | null {
+  const oldRaw = oldLine.slice(4).split("\t")[0];
+  const newRaw = newLine.slice(4).split("\t")[0];
+  if (oldRaw === "/dev/null" || newRaw === "/dev/null") {
+    return { reason: "it adds or deletes a file" };
+  }
+  const [a, b] = headerPaths(st, oldRaw, newRaw, pkg);
+  if (!isSafePackageRelPath(a) || !isSafePackageRelPath(b)) {
+    return { reason: "it targets a path outside the package" };
+  }
+  if (!st.sawGit) st.out.push(`diff --git a/${a} b/${b}`);
+  st.out.push(`--- a/${a}`, `+++ b/${b}`);
+  st.sawGit = false;
+  st.sawHeader = true;
+  return null;
 }
 
 /**
@@ -246,23 +287,22 @@ function headerLine(
   const git = /^diff --git (\S+) (\S+)$/.exec(line);
   if (git) {
     const [a, b] = headerPaths(st, git[1], git[2], pkg);
+    if (!isSafePackageRelPath(a) || !isSafePackageRelPath(b)) {
+      return { reason: "it targets a path outside the package" };
+    }
     st.sawGit = true;
     st.out.push(`diff --git a/${a} b/${b}`);
     return { next: i + 1 };
   }
   if (line.startsWith("--- ") && lines[i + 1]?.startsWith("+++ ")) {
-    const oldRaw = line.slice(4).split("\t")[0];
-    const newRaw = lines[i + 1].slice(4).split("\t")[0];
-    if (oldRaw === "/dev/null" || newRaw === "/dev/null") {
-      return { reason: "it adds or deletes a file" };
-    }
-    const [a, b] = headerPaths(st, oldRaw, newRaw, pkg);
-    if (!st.sawGit) st.out.push(`diff --git a/${a} b/${b}`);
-    st.out.push(`--- a/${a}`, `+++ b/${b}`);
-    st.sawGit = false;
-    return { next: i + 2 };
+    const err = unifiedHeaderPair(st, line, lines[i + 1], pkg);
+    return err ?? { next: i + 2 };
   }
-  st.pending = hunkCounts(line) ?? st.pending;
+  const counts = hunkCounts(line);
+  if (counts) {
+    st.sawHunk = true;
+    st.pending = counts;
+  }
   st.out.push(line);
   return { next: i + 1 };
 }
@@ -278,7 +318,14 @@ function headerLine(
  */
 export function convertPatch(text: string, pkg: string): Converted {
   const lines = text.split("\n");
-  const st: ConvertState = { out: [], converted: false, sawGit: false, pending: [0, 0] };
+  const st: ConvertState = {
+    out: [],
+    converted: false,
+    sawGit: false,
+    sawHeader: false,
+    sawHunk: false,
+    pending: [0, 0],
+  };
   for (let i = 0; i < lines.length;) {
     if (st.pending[0] > 0 || st.pending[1] > 0) {
       bodyLine(st, lines[i++]);
@@ -287,6 +334,9 @@ export function convertPatch(text: string, pkg: string): Converted {
     const step = headerLine(st, lines, i, pkg);
     if ("reason" in step) return step;
     i = step.next;
+  }
+  if (!st.sawHeader || !st.sawHunk) {
+    return { reason: "it is not a unified diff" };
   }
   return { body: st.out.join("\n"), converted: st.converted };
 }
@@ -305,12 +355,34 @@ async function copyPatches(
   const review: PatchReview[] = [];
   for (const d of declared) {
     const from = rel(dir, d.file);
+    const pkgName = splitKey(d.key).name;
+    if (!isValidPatchPackageName(pkgName)) {
+      review.push({
+        ...d,
+        from,
+        reason: `invalid package name "${pkgName}" in patchedDependencies; skipped`,
+      });
+      continue;
+    }
+    try {
+      await assertInsideProject(d.base, d.file);
+    } catch (err) {
+      if (err instanceof OutsideProjectError) {
+        review.push({
+          ...d,
+          from,
+          reason: `${from} is outside the project or follows an escaping symlink; skipped`,
+        });
+        continue;
+      }
+      throw err;
+    }
     const text = await readMaybe(d.file);
     if (text === null) {
       review.push({ ...d, from, reason: `${from} could not be read; add it by hand` });
       continue;
     }
-    const result = convertPatch(text, splitKey(d.key).name);
+    const result = convertPatch(text, pkgName);
     if ("reason" in result) {
       review.push({
         ...d,
@@ -322,8 +394,11 @@ async function copyPatches(
       continue;
     }
     const to = `${RUNTIME_PATCHES_DIR}/${copyName(d.key)}`;
-    await mfs.mkdir(join(dir, RUNTIME_PATCHES_DIR), { recursive: true });
-    await mfs.writeTextFile(join(dir, to), result.body);
+    const destDir = join(dir, RUNTIME_PATCHES_DIR);
+    const destPath = join(dir, to);
+    await assertInsideProject(destDir, destPath);
+    await mfs.mkdir(destDir, { recursive: true });
+    await mfs.writeTextFile(destPath, result.body);
     carried.push({ key: d.key, source: d.source, from, to, converted: result.converted });
   }
   return { carried, review };

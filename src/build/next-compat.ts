@@ -108,6 +108,11 @@ import { inNodeModules } from "./path-segments.ts";
 import { readDirective } from "./directives.ts";
 import { canonicalPath } from "./canonical-path.ts";
 import { formatServerModuleLeaks, type ServerModuleLeak } from "./server-module-guard.ts";
+import {
+  findServerOnlyLeaks,
+  formatServerOnlyLeaks,
+  type ServerOnlyLeak,
+} from "./server-only-scan.ts";
 import { staticExportNames } from "./module-graph.ts";
 import { inRootContext } from "../server/root-context.ts";
 
@@ -1180,7 +1185,7 @@ export function compatRuntimeFileForUrl(url: string): string | undefined {
  * npm packages) into the single prebuilt denext runtime, all under one namespace
  * so denext is instantiated exactly once.
  */
-function denextRuntimePlugin(runtimeDir: string): esbuild.Plugin {
+function denextRuntimePlugin(runtimeDir: string, isServer: boolean): esbuild.Plugin {
   const runtimeFile = (file: string) => ({ path: join(runtimeDir, file), namespace: DENEXT_NS });
   return {
     name: "denext-runtime",
@@ -1198,8 +1203,12 @@ function denextRuntimePlugin(runtimeDir: string): esbuild.Plugin {
       const serverOnly = serverOnlyExternalResolver();
       build.onResolve({ filter: NEXTISH_FILTER }, (args) => {
         const spec = normalizeNextSpecifier(args.path);
-        // `next-auth`'s server modules (the app's own or a library's): the shim, external.
+        // `next-auth`'s server modules (the app's own or a library's): SSR external only;
+        // never emit a local file:// external into a browser bundle.
         if (NEXT_AUTH_SERVER_SPECIFIERS.has(spec)) {
+          if (!isServer) {
+            return { errors: [{ text: checkEnvPoison(spec, false, args.importer)! }] };
+          }
           return serverOnly({ ...args, path: `denext/${spec}` });
         }
         // The Pages Router API stand-ins are for LIBRARIES only: a Pages Router app's own
@@ -1209,7 +1218,12 @@ function denextRuntimePlugin(runtimeDir: string): esbuild.Plugin {
         return file ? runtimeFile(file) : null;
       });
       build.onResolve({ filter: /^denext$|^denext\// }, (args) => {
-        if (DENEXT_SERVER_SUBPATHS.has(args.path)) return serverOnly(args);
+        if (DENEXT_SERVER_SUBPATHS.has(args.path)) {
+          if (!isServer) {
+            return { errors: [{ text: checkEnvPoison(args.path, false, args.importer)! }] };
+          }
+          return serverOnly(args);
+        }
         const file = Object.hasOwn(DENEXT_RUNTIME_FILES, args.path)
           ? DENEXT_RUNTIME_FILES[args.path]
           : undefined;
@@ -1350,7 +1364,9 @@ function nodeBuiltinResolvePlugin(): esbuild.Plugin {
  * and the Node-only branch simply isn't taken at runtime. Browser-usable built-ins are
  * intentionally NOT stubbed (see {@link STUBBABLE_BUILTINS}).
  */
-export function nodeBuiltinStubPlugin(): esbuild.Plugin {
+export function nodeBuiltinStubPlugin(
+  options: { allowAppImports?: boolean } = {},
+): esbuild.Plugin {
   const STUB_NS = "denext-node-stub";
   return {
     name: "denext-node-builtin-stub",
@@ -1358,6 +1374,24 @@ export function nodeBuiltinStubPlugin(): esbuild.Plugin {
       build.onResolve({ filter: /^(node:)?[a-z_/]+$/ }, (args) => {
         const bare = args.path.replace(/^node:/, "").split("/")[0];
         if (!STUBBABLE_BUILTINS.has(bare)) return null;
+        // Stub only for third-party dependencies and the prebuilt denext runtime — never
+        // for the app's own source files, so a server module importing `node:fs`/`fs`/
+        // `node:child_process` into a browser bundle fails the build instead of leaking.
+        const importer = args.importer ?? "";
+        const fromDep = options.allowAppImports === true ||
+          args.namespace === DENEXT_NS ||
+          inNodeModules(importer) ||
+          /^(?:https?|npm|jsr):/.test(importer) ||
+          importer.replaceAll("\\", "/").includes("/deno/npm/registry.npmjs.org/");
+        if (!fromDep) {
+          return {
+            errors: [{
+              text: `Node built-in "${args.path}" was imported into a CLIENT bundle` +
+                (importer ? ` (from ${importer})` : "") +
+                `. Move server-only code behind a Server Component, Route Handler, or "use server" boundary.`,
+            }],
+          };
+        }
         return { path: args.path, namespace: STUB_NS };
       });
       // CommonJS empty module: named imports resolve at runtime to `undefined`,
@@ -1398,10 +1432,14 @@ export function checkEnvPoison(
   importer?: string,
 ): string | null {
   const from = importer ? ` (from ${importer})` : "";
-  if (spec === "server-only" && !isServer) {
-    return `"server-only" was imported into a CLIENT bundle${from}. A server-only ` +
+  if ((spec === "server-only" || spec === "denext/server-only") && !isServer) {
+    return `"${spec}" was imported into a CLIENT bundle${from}. A server-only ` +
       `module (secrets, DB, fs) must never ship to the browser — move it behind a ` +
       `Server Component or a "use server" boundary.`;
+  }
+  if (!isServer && (DENEXT_SERVER_SUBPATHS.has(spec) || NEXT_AUTH_SERVER_SPECIFIERS.has(spec))) {
+    return `Server-only module "${spec}" was imported into a CLIENT bundle${from}. ` +
+      `Server-only APIs must stay behind a Server Component, Route Handler, or "use server" boundary.`;
   }
   return null;
 }
@@ -1411,13 +1449,70 @@ function envPoisonPlugin(isServer: boolean): esbuild.Plugin {
   return {
     name: "denext-env-poison",
     setup(build) {
-      build.onResolve({ filter: /^server-only$|^client-only$/ }, (args) => {
+      build.onResolve({ filter: /^(?:server-only|client-only|denext\/server-only)$/ }, (args) => {
         const error = checkEnvPoison(args.path, isServer, args.importer);
         return error ? { errors: [{ text: error }] } : { path: args.path, namespace: NS };
       });
       build.onLoad({ filter: /.*/, namespace: NS }, () => ({ contents: "", loader: "js" }));
     },
   };
+}
+
+/** Resolve non-namespaced esbuild metafile input keys to absolute paths. */
+function shippedInputPaths(inputs: Record<string, unknown>, absWorkingDir: string): string[] {
+  const shipped: string[] = [];
+  for (const key of Object.keys(inputs)) {
+    // Skip esbuild virtual/plugin namespaces (`denext-runtime:...`, etc.); keep Windows `C:\...`.
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]+:/.test(key)) continue;
+    shipped.push(isAbsolute(key) ? key : resolve(absWorkingDir, key));
+  }
+  return shipped;
+}
+
+/**
+ * Fail a next-compat browser bundle whose emitted chunks still include an app module with a
+ * server-only signal (`node:` import, `server-only` marker, or unguarded `Deno.*` access),
+ * matching the native `deno bundle` guard (`findServerOnlyLeaks`).
+ */
+async function assertNoCompatServerOnlyLeaks(
+  metafile: {
+    outputs: Record<string, { entryPoint?: string; inputs: Record<string, unknown> }>;
+  },
+  projectDir: string,
+  absWorkingDir: string,
+): Promise<void> {
+  const found = new Map<string, { leak: ServerOnlyLeak; entries: string[] }>();
+  for (const [outFile, out] of Object.entries(metafile.outputs)) {
+    if (!outFile.endsWith(".js") && !outFile.endsWith(".mjs")) continue;
+    const shipped = shippedInputPaths(out.inputs, absWorkingDir);
+    const label = out.entryPoint
+      ? relative(projectDir, resolve(absWorkingDir, out.entryPoint))
+      : outFile;
+    for (const leak of await findServerOnlyLeaks(shipped, projectDir)) {
+      const entry = found.get(leak.module) ?? { leak, entries: [] };
+      if (!entry.entries.includes(label)) entry.entries.push(label);
+      found.set(leak.module, entry);
+    }
+  }
+  if (found.size > 0) throw new Error(formatServerOnlyLeaks(found, projectDir));
+}
+
+/** Resolve the project directory from compat bundle options and run client leak checks. */
+async function checkCompatClientLeaks(
+  metafile: {
+    outputs: Record<string, { entryPoint?: string; inputs: Record<string, unknown> }>;
+  },
+  options: { absWorkingDir?: string; configPath: string },
+): Promise<void> {
+  const projectDir = options.absWorkingDir ??
+    dirname(
+      options.configPath.startsWith("file:") ? fromFileUrl(options.configPath) : options.configPath,
+    );
+  await assertNoCompatServerOnlyLeaks(
+    metafile,
+    projectDir,
+    options.absWorkingDir ?? Deno.cwd(),
+  );
 }
 
 /**
@@ -1463,14 +1558,15 @@ const DENO_REQUIRE_BANNER = 'import{createRequire as __denextCreateRequire}from"
   "var require=__denextCreateRequire(import.meta.url);";
 
 export async function bundleNextCompat(options: BundleNextCompatOptions): Promise<void> {
+  const isServer = options.platform === "deno";
   const plugins: esbuild.Plugin[] = [
-    envPoisonPlugin(options.platform === "deno"),
-    denextRuntimePlugin(options.runtimeDir),
+    envPoisonPlugin(isServer),
+    denextRuntimePlugin(options.runtimeDir, isServer),
     denextAliasPlugin(options.configPath),
   ];
   // Browser bundles: stub Node built-ins that appear only in npm libs' Node-only
   // code paths (the deno/SSR platform keeps the real built-ins).
-  if (options.platform !== "deno") plugins.push(nodeBuiltinStubPlugin());
+  if (!isServer) plugins.push(nodeBuiltinStubPlugin());
   if (options.denoLoader ?? true) {
     // The portable loader resolves npm/jsr in-process (no spawned `deno`).
     plugins.push(...denoLoaderPlugins({
@@ -1478,21 +1574,22 @@ export async function bundleNextCompat(options: BundleNextCompatOptions): Promis
       loader: "portable",
     }));
   }
-  await esbuild.build({
+  const result = await esbuild.build({
     entryPoints: [options.entry],
     outfile: options.outfile,
     bundle: true,
     format: "esm",
     // "node" for the SSR bundle (Deno emulates Node; enables node_modules lookup +
     // node export conditions), "browser" for the client bundle.
-    platform: options.platform === "deno" ? "node" : "browser",
+    platform: isServer ? "node" : "browser",
     minify: options.minify ?? false,
+    metafile: !isServer,
     jsx: "automatic",
     jsxImportSource: await compatJsxImportSource(options.configPath),
     alias: options.extraAlias,
     absWorkingDir: options.absWorkingDir,
     define: classDefine(options.classComponents),
-    ...(options.platform === "deno"
+    ...(isServer
       ? {
         banner: { js: DENO_REQUIRE_BANNER },
         inject: [await nodeGlobalsShimPath(dirname(options.outfile))],
@@ -1507,6 +1604,9 @@ export async function bundleNextCompat(options: BundleNextCompatOptions): Promis
       }),
     plugins,
   });
+  if (!isServer && result.metafile) {
+    await checkCompatClientLeaks(result.metafile, options);
+  }
 }
 
 /**
@@ -2880,7 +2980,7 @@ async function compatPlugins(
     googleFontsPlugin(),
     options.denextExternal
       ? await denextExternalPlugin()
-      : denextRuntimePlugin(options.runtimeDir!),
+      : denextRuntimePlugin(options.runtimeDir!, deno),
     denextAliasPlugin(options.configPath),
     ...(await sourcePlugins(options, workerBuild)),
     appResolverPlugin(options.configPath, options.platformExtensions, options.appPlatform),
@@ -3032,7 +3132,7 @@ export async function bundleNextCompatModules(
     // combined with the resolver's per-package `sideEffects: false`, this drops unused barrel
     // re-exports from `"sideEffects": false` deps.
     treeShaking: true,
-    metafile: analyze,
+    metafile: !deno,
     // `denext export --sourcemaps hidden`: external maps (no sourceMappingURL comment) for the
     // browser bundle, moved out of the web root by the export (hidden-sourcemaps.ts).
     ...(!deno && hiddenSourceMapsEnabled() ? { sourcemap: "external" as const } : {}),
@@ -3059,7 +3159,10 @@ export async function bundleNextCompatModules(
     ...assetBuildOptions(options),
     plugins: await compatPlugins(options, workerBuild),
   });
-  if (analyze && result.metafile) await writeAnalyzeMeta(options.outdir, result.metafile);
+  if (!deno && result.metafile) {
+    await checkCompatClientLeaks(result.metafile, options);
+    if (analyze) await writeAnalyzeMeta(options.outdir, result.metafile);
+  }
 }
 
 /** `.js` parsed as JSX ({@link BundleNextCompatModulesOptions.jsxInJs}). */

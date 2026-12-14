@@ -32,6 +32,7 @@ import { type FreshLayout, ignoredByFresh, readFreshLayout, VITE_CONFIGS } from 
 import {
   islandWrapperPath,
   islandWrapperSource,
+  isValidExportName,
   packageExportNames,
   planIslands,
   scanIslandRegistrations,
@@ -1487,7 +1488,7 @@ async function planRegisteredIslands(
   const overrides: Record<string, string> = {};
   for (const pkg of islands.packages) {
     const names = pkg.exportName
-      ? [pkg.exportName]
+      ? (isValidExportName(pkg.exportName) ? [pkg.exportName] : null)
       : await packageExportNames(plan.dir, pkg.target);
     if (names === null) {
       plan.review.push({

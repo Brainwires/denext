@@ -11,6 +11,8 @@
 export const REVALIDATE_HEADER = "x-denext-revalidate";
 /** JSON `{ [routeId]: data }` — the client's prior loader data for the ids that fit the budget. */
 export const LOADER_DATA_HEADER = "x-denext-loader-data";
+/** JSON `{ [routeId]: token }` — server-issued HMAC signatures authorizing each echoed entry. */
+export const LOADER_TOKENS_HEADER = "x-denext-loader-tokens";
 /** The pathname+search the client is navigating FROM (the `currentUrl` for shouldRevalidate). */
 export const FROM_HEADER = "x-denext-from";
 /** JSON `{ [routeId]: params }` — the client's prior per-route params (`currentParams`). */

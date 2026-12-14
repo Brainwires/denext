@@ -43,6 +43,7 @@ import { createUseCacheLoader } from "../use-cache-loader.ts";
 import { projectInlineServerActionModules } from "../inline-server-action.ts";
 import { assetUrlBase } from "../prod-server/assets.ts";
 import { platformImportMap } from "../platform-imports.ts";
+import { stashSourceMapsIfHidden } from "../hidden-sourcemaps.ts";
 import type { ExportContext, StaticExportOptions, StaticExportResult } from "./context.ts";
 import {
   freshStagingDir,
@@ -111,6 +112,7 @@ async function exportPagesRouter(
     await copyDirIfPresent(join(paths.outDir, "pages-client"), join(staging, "_denext", "pages"));
     await copyDirIfPresent(paths.publicDir, staging);
     await copyDirIfPresent(emitted, staging);
+    await stashSourceMapsIfHidden(staging, paths.outDir);
   });
   return { outDir, pages: await countHtml(outDir), skipped: [] };
 }

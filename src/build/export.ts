@@ -42,6 +42,7 @@ import { join } from "@std/path";
 import { writeMobileExportExtras } from "./mobile-export-extras.ts";
 import { writeDesktopPreload } from "./desktop-preload.ts";
 import { syncDesktopAfterExport } from "./desktop-app-config.ts";
+import { stashSourceMapsIfHidden } from "./hidden-sourcemaps.ts";
 
 export type { StaticExportOptions, StaticExportResult } from "./export-pipeline/context.ts";
 
@@ -86,6 +87,8 @@ async function renderExport(ctx: ExportContext): Promise<void> {
   await writeDesktopPreload(paths, ctx.outDir, ctx.platform);
   // 3e. A platform export names its target (an OTA manifest of it then does too).
   if (ctx.platform !== "web") await writePlatformStamp(ctx.outDir, ctx.platform);
+  // 3f. `--sourcemaps hidden`: move every `.map` out of the exported web root into `.denext/sourcemaps`.
+  await stashSourceMapsIfHidden(ctx.outDir, paths.outDir);
   // Tear down the shared esbuild service the compat SSR build started (one-shot export).
   if (ctx.compat) await stopNextCompat();
   // 4. Everything rendered: swap the staging dir into `out/`.

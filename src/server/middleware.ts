@@ -6,6 +6,7 @@
 import { getCookies } from "@std/http/cookie";
 import { safeRedirectLocation } from "./config.ts";
 import { after } from "./request-context.ts";
+import { copyRemoteAddr } from "./remote-addr.ts";
 import { noteMatcherHeaderRead, trackMiddlewareReads } from "./inherited-read-tracking.ts";
 import { isRedirect } from "../runtime/error-boundary.ts";
 
@@ -65,7 +66,9 @@ export function setRequestAdapter(adapter: (request: Request) => Request): void 
 
 /** Apply the installed request adapter (identity unless `next/server` registered one). */
 export function adaptRequest(request: Request): Request {
-  return requestAdapter(request);
+  const adapted = requestAdapter(request);
+  if (adapted !== request) copyRemoteAddr(request, adapted);
+  return adapted;
 }
 
 /** Extra context passed to a middleware handler alongside the request. */

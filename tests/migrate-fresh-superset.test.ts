@@ -320,7 +320,30 @@ Deno.test("fresh-islands: registrations, import-map resolution and export names"
   }, async (dir) => {
     assertEquals((await packageExportNames(dir, "./mod.ts"))?.sort(), ["One", "default", "two"]);
     assertEquals(await packageExportNames(dir, "./missing.ts"), null);
+    // Flag injection, remote SSRF URLs, and out-of-tree paths are rejected without touching disk.
+    assertEquals(await packageExportNames(dir, "--html"), null);
+    assertEquals(await packageExportNames(dir, "--output=pwned"), null);
+    assertEquals(await packageExportNames(dir, "http://127.0.0.1:1/ssrf.ts"), null);
+    assertEquals(await packageExportNames(dir, "../outside.ts"), null);
+    assertEquals(
+      await Deno.stat(join(dir, "deno.lock")).then(() => true, () => false),
+      false,
+      "packageExportNames must never create deno.lock",
+    );
   });
+
+  // islandWrapperSource strips newlines from comments and filters invalid JS identifiers.
+  const { islandWrapperSource } = await import("../src/build/fresh-islands.ts");
+  const src = islandWrapperSource(
+    "",
+    "pkg\nconsole.log('pwned')//",
+    "jsr:@x/y",
+    ["Good", "default", 'Bad } from "evil"; alert(1);//'],
+  );
+  assert(!src.includes("alert(1)"), "malicious export name dropped");
+  assert(!src.includes("\nconsole.log('pwned')"), "newline breakout neutralized");
+  assertStringIncludes(src, 'export { Good } from "jsr:@x/y";');
+  assertStringIncludes(src, 'export { default } from "jsr:@x/y";');
 });
 
 Deno.test("migrate: a Fresh 1.x plugin's islands become client modules; a remote plugin is reviewed", async () => {

@@ -34,6 +34,6 @@
     "capacitor-plugin-app-tracking-transparency": "^3.0.0"
   },
   "devDependencies": {
-    "@capacitor/cli": "8.6.0"
+    "@capacitor/cli": "8.7.1"
   }
 }

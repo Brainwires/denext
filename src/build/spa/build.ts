@@ -194,6 +194,7 @@ export async function buildSpa(paths: ProjectPaths): Promise<{ outDir: string }>
     // `<Script strategy="worker">`: the app's Partytown, which `denext start` serves with a
     // per-response nonce (./script-workers.ts). An export has none to give it.
     await prepareSpaPartytown(paths.config, paths.projectDir, join(staging, PARTYTOWN_BUILD_DIR));
+    await stashSourceMapsIfHidden(staging, paths.outDir);
     await Deno.remove(finalClientDir, { recursive: true }).catch(() => {});
     await Deno.rename(staging, finalClientDir);
     // Plugin build steps; what they publish with `emitFile` lands in `<outDir>/emitted/`,

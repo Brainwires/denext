@@ -1047,6 +1047,7 @@ function boundarySource(
   return `export default function __RemixRouteBoundary(props: {
   id: string;
   loaderData: unknown;
+  loaderToken?: string;
   params: Record<string, string>;
   handle?: unknown;
   formAction?: (formData: FormData) => Promise<unknown>;
@@ -1056,6 +1057,7 @@ ${rr7Hooks}${hooks.setup}  return (
     <RemixRouteProvider
       id={props.id}
       loaderData={${hooks.data}}
+      loaderToken={props.loaderToken}
       params={props.params}
       handle={props.handle}
       formAction={${hooks.formAction}}

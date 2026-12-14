@@ -37,6 +37,7 @@ import {
   runLoader,
   runLoaderOnce,
   runLoaderResponse,
+  signRevalidationToken,
   unstable_createMemoryUploadHandler,
   unstable_parseMultipartFormData,
 } from "../src/compat/remix/server.ts";
@@ -46,6 +47,7 @@ import { registerServerMatch } from "../src/compat/remix/matches-server.ts";
 import {
   FROM_HEADER,
   LOADER_DATA_HEADER,
+  LOADER_TOKENS_HEADER,
   PARAMS_HEADER,
   REVALIDATE_HEADER,
   type ShouldRevalidateArgs,
@@ -136,7 +138,7 @@ Deno.test("useMatches resolves the ancestor chain from the render-scoped store w
 
 const Probe = (p: { loaderData: unknown }) => h("p", null, JSON.stringify(p.loaderData));
 
-Deno.test("shouldRevalidate: a client revalidation SKIPS the loader, reusing the echoed prior data", async () => {
+Deno.test("shouldRevalidate: a client revalidation SKIPS the loader when signed, reusing the echoed prior data", async () => {
   let loaderCalls = 0;
   const opts = {
     id: "root",
@@ -148,19 +150,141 @@ Deno.test("shouldRevalidate: a client revalidation SKIPS the loader, reusing the
     params: {},
     shouldRevalidate: (_a: ShouldRevalidateArgs) => false, // opt out
   };
-  // A client revalidation echoing prior data for `root`.
+  const prior = { user: "ada" };
+  const token = signRevalidationToken("root", {}, prior)!;
+  // A client revalidation echoing signed prior data for `root`.
   const req = new Request("http://x/notes", {
     headers: {
       "x-denext-nav": "1",
       [REVALIDATE_HEADER]: "root,routes/notes",
-      [LOADER_DATA_HEADER]: JSON.stringify({ root: { user: "ada" } }),
+      [LOADER_DATA_HEADER]: JSON.stringify({ root: prior }),
+      [LOADER_TOKENS_HEADER]: JSON.stringify({ root: token }),
       [FROM_HEADER]: "/notes",
       [PARAMS_HEADER]: "{}",
     },
   });
   const vnode = await runWithContext(createRequestContext(req), () => RemixRoute(opts));
-  assertEquals(vnode.props.loaderData, { user: "ada" }, "the echoed prior data is reused");
+  assertEquals(vnode.props.loaderData, prior, "the signed echoed prior data is reused");
+  assertEquals(typeof vnode.props.loaderToken, "string", "a fresh token is issued");
   assertEquals(loaderCalls, 0, "the loader's work is skipped when shouldRevalidate opts out");
+});
+
+Deno.test("shouldRevalidate: unsigned, forged, cross-route, expired, and malformed echoes fail closed to running the loader", async () => {
+  let loaderCalls = 0;
+  const opts = {
+    id: "root",
+    loader: () => {
+      loaderCalls++;
+      return { role: "guest" };
+    },
+    Route: Probe,
+    params: { org: "acme" },
+    shouldRevalidate: (_a: ShouldRevalidateArgs) => false,
+  };
+
+  // (a) Unsigned echo (no token header) → rejected, loader runs.
+  const unsignedReq = new Request("http://x/notes", {
+    headers: {
+      "x-denext-nav": "1",
+      [REVALIDATE_HEADER]: "root",
+      [LOADER_DATA_HEADER]: JSON.stringify({ root: { role: "admin" } }),
+      [FROM_HEADER]: "/notes",
+      [PARAMS_HEADER]: JSON.stringify({ root: { org: "acme" } }),
+    },
+  });
+  const r1 = await runWithContext(createRequestContext(unsignedReq), () => RemixRoute(opts));
+  assertEquals(r1.props.loaderData, { role: "guest" });
+  assertEquals(loaderCalls, 1);
+
+  // (b) Forged / tampered data against a valid token → rejected, loader runs.
+  const validToken = signRevalidationToken("root", { org: "acme" }, { role: "guest" })!;
+  const tamperedReq = new Request("http://x/notes", {
+    headers: {
+      "x-denext-nav": "1",
+      [REVALIDATE_HEADER]: "root",
+      [LOADER_DATA_HEADER]: JSON.stringify({ root: { role: "admin" } }),
+      [LOADER_TOKENS_HEADER]: JSON.stringify({ root: validToken }),
+      [FROM_HEADER]: "/notes",
+      [PARAMS_HEADER]: JSON.stringify({ root: { org: "acme" } }),
+    },
+  });
+  const r2 = await runWithContext(createRequestContext(tamperedReq), () => RemixRoute(opts));
+  assertEquals(r2.props.loaderData, { role: "guest" });
+  assertEquals(loaderCalls, 2);
+
+  // (c) Token minted for another route id or params → rejected.
+  const wrongRouteToken = signRevalidationToken("other", { org: "acme" }, { role: "admin" })!;
+  const wrongRouteReq = new Request("http://x/notes", {
+    headers: {
+      "x-denext-nav": "1",
+      [REVALIDATE_HEADER]: "root",
+      [LOADER_DATA_HEADER]: JSON.stringify({ root: { role: "admin" } }),
+      [LOADER_TOKENS_HEADER]: JSON.stringify({ root: wrongRouteToken }),
+      [PARAMS_HEADER]: JSON.stringify({ root: { org: "acme" } }),
+    },
+  });
+  const r3 = await runWithContext(createRequestContext(wrongRouteReq), () => RemixRoute(opts));
+  assertEquals(r3.props.loaderData, { role: "guest" });
+  assertEquals(loaderCalls, 3);
+
+  // (d) Expired token → rejected.
+  const expiredToken = signRevalidationToken("root", { org: "acme" }, { role: "admin" }, -10)!;
+  const expiredReq = new Request("http://x/notes", {
+    headers: {
+      "x-denext-nav": "1",
+      [REVALIDATE_HEADER]: "root",
+      [LOADER_DATA_HEADER]: JSON.stringify({ root: { role: "admin" } }),
+      [LOADER_TOKENS_HEADER]: JSON.stringify({ root: expiredToken }),
+      [PARAMS_HEADER]: JSON.stringify({ root: { org: "acme" } }),
+    },
+  });
+  const r4 = await runWithContext(createRequestContext(expiredReq), () => RemixRoute(opts));
+  assertEquals(r4.props.loaderData, { role: "guest" });
+  assertEquals(loaderCalls, 4);
+
+  // (e) Unsigned POST softNavBody → rejected.
+  const forgedBodyCtx = createRequestContext(
+    new Request("http://x/notes", { method: "POST", headers: { "x-denext-nav": "1" } }),
+  );
+  forgedBodyCtx.softNavBody = {
+    from: "/notes",
+    params: { root: { org: "acme" } },
+    data: { root: { role: "admin" } },
+  };
+  const r5 = await runWithContext(forgedBodyCtx, () => RemixRoute(opts));
+  assertEquals(r5.props.loaderData, { role: "guest" });
+  assertEquals(loaderCalls, 5);
+
+  // (f) Malformed x-denext-from does not throw 500 even on a verified echo.
+  const badFromReq = new Request("http://x/notes", {
+    headers: {
+      "x-denext-nav": "1",
+      [REVALIDATE_HEADER]: "root",
+      [LOADER_DATA_HEADER]: JSON.stringify({ root: { role: "guest" } }),
+      [LOADER_TOKENS_HEADER]: JSON.stringify({ root: validToken }),
+      [FROM_HEADER]: "http://[::1",
+      [PARAMS_HEADER]: JSON.stringify({ root: { org: "acme" } }),
+    },
+  });
+  const r6 = await runWithContext(createRequestContext(badFromReq), () => RemixRoute(opts));
+  assertEquals(r6.props.loaderData, { role: "guest" });
+  assertEquals(loaderCalls, 5);
+
+  // (g) Prototype key route id (`toString`) is never matched via inherited prototype property.
+  const protoReq = new Request("http://x/notes", {
+    headers: {
+      "x-denext-nav": "1",
+      [REVALIDATE_HEADER]: "toString",
+      [LOADER_DATA_HEADER]: "{}",
+      [LOADER_TOKENS_HEADER]: "{}",
+    },
+  });
+  const r7 = await runWithContext(
+    createRequestContext(protoReq),
+    () => RemixRoute({ ...opts, id: "toString" }),
+  );
+  assertEquals(r7.props.loaderData, { role: "guest" });
+  assertEquals(loaderCalls, 6);
 });
 
 Deno.test("shouldRevalidate: the loader RUNS when it returns true, or on a non-revalidation request", async () => {
@@ -235,7 +359,13 @@ Deno.test("shouldRevalidate: the echo can arrive via the soft-nav POST body (ove
   const ctx = createRequestContext(
     new Request("http://x/notes", { method: "POST", headers: { "x-denext-nav": "1" } }),
   );
-  ctx.softNavBody = { from: "/notes", params: {}, data: { root: { big: "kept" } } };
+  const big = { big: "kept" };
+  ctx.softNavBody = {
+    from: "/notes",
+    params: {},
+    data: { root: big },
+    tokens: { root: signRevalidationToken("root", {}, big)! },
+  };
   const vnode = await runWithContext(
     ctx,
     () =>
@@ -270,9 +400,13 @@ Deno.test("shouldRevalidate: the echo is read only on a soft navigation", async 
     params: {},
     shouldRevalidate: () => false,
   };
+  const headerData = { from: "header" };
   const echo = {
     [REVALIDATE_HEADER]: "root",
-    [LOADER_DATA_HEADER]: JSON.stringify({ root: { from: "header" } }),
+    [LOADER_DATA_HEADER]: JSON.stringify({ root: headerData }),
+    [LOADER_TOKENS_HEADER]: JSON.stringify({
+      root: signRevalidationToken("root", {}, headerData)!,
+    }),
     [FROM_HEADER]: "/notes",
     [PARAMS_HEADER]: "{}",
   };

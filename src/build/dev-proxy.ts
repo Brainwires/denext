@@ -18,7 +18,41 @@ import { currentDenoIdentity, fetchDecodesDeflate } from "./deno-version.ts";
 
 /** True when `pathname` is under one of the proxied prefixes (exact match or sub-path). */
 export function matchesProxyPrefix(pathname: string, prefixes: readonly string[]): boolean {
-  return prefixes.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+  if (pathname.startsWith("//") || pathname.includes("\\")) return false;
+  return prefixes.some((p) =>
+    p === "/" ? pathname.startsWith("/") : pathname === p || pathname.startsWith(`${p}/`)
+  );
+}
+
+/** Whether `s` contains an ASCII control character (0x00–0x1F or 0x7F). */
+function hasControlChar(s: string): boolean {
+  for (let i = 0; i < s.length; i++) {
+    const code = s.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
+/**
+ * Resolve `url`'s path + query onto `backend` without ever letting the request path alter the
+ * target's origin (protocol-relative `//host/...`, backslashes, or control characters).
+ */
+function buildUpstreamUrl(url: URL, backend: URL): URL | null {
+  const { pathname, search } = url;
+  if (
+    !pathname.startsWith("/") ||
+    pathname.startsWith("//") ||
+    pathname.includes("\\") ||
+    hasControlChar(pathname)
+  ) {
+    return null;
+  }
+  const target = new URL(backend.href);
+  target.pathname = pathname;
+  target.search = search;
+  target.hash = "";
+  if (target.origin !== backend.origin) return null;
+  return target;
 }
 
 /** Guarded upgrade check — reading headers after the socket is taken over can throw. */
@@ -45,15 +79,17 @@ export function proxyToBackend(
   extraHeaders: Readonly<Record<string, string>> = {},
 ): Response | Promise<Response> {
   const backend = new URL(cfg.target);
+  const target = buildUpstreamUrl(url, backend);
+  if (!target) return new Response("Bad Request", { status: 400 });
   if (isWebSocketUpgrade(req)) {
     try {
-      return proxyWebSocket(req, url, backend, extraHeaders);
+      return proxyWebSocket(req, url, target, backend, extraHeaders);
     } catch (e) {
       console.error("denext proxy: ws upgrade failed", e);
       return new Response("ws proxy error", { status: 502 });
     }
   }
-  return proxyHttp(req, url, backend, extraHeaders);
+  return proxyHttp(req, url, target, backend, extraHeaders);
 }
 
 /**
@@ -122,10 +158,10 @@ export function stripHopByHopHeaders(headers: Headers): void {
 async function proxyHttp(
   req: Request,
   url: URL,
+  target: URL,
   backend: URL,
   extraHeaders: Readonly<Record<string, string>>,
 ): Promise<Response> {
-  const target = new URL(url.pathname + url.search, backend);
   const headers = new Headers(req.headers);
   stripHopByHopHeaders(headers);
   headers.set("host", backend.host);
@@ -318,9 +354,13 @@ function trackBridge(b: WsBridge): void {
 function proxyWebSocket(
   req: Request,
   url: URL,
+  target: URL,
   backend: URL,
   extraHeaders: Readonly<Record<string, string>>,
 ): Response {
+  const backendWs = new URL(target.href);
+  backendWs.protocol = backend.protocol === "https:" ? "wss:" : "ws:";
+  if (backendWs.host !== backend.host) return new Response("Bad Request", { status: 400 });
   const { protocols, cookie } = upgradeHeaders(req);
   // Read everything needed from the request BEFORE upgrading: once upgraded, its headers are
   // gone ("Request closed").
@@ -329,8 +369,6 @@ function proxyWebSocket(
     req,
     protocols?.length ? { protocol: protocols[0] } : undefined,
   );
-  const backendWs = new URL(url.pathname + url.search, backend);
-  backendWs.protocol = backend.protocol === "https:" ? "wss:" : "ws:";
   const dbg = !!Deno.env.get("DENEXT_PROXY_DEBUG");
   if (dbg) {
     console.error(

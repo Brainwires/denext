@@ -87,8 +87,17 @@ export type WithAuthMiddleware = (
   event?: unknown,
 ) => Promise<NextMiddlewareResult>;
 
-/** Paths never gated: Next's and denext's assets. */
-const PUBLIC_PATHS = ["/_next", "/_denext", "/favicon.ico"];
+/**
+ * Paths never gated: Next's and denext's static asset prefixes. Reserved RPC endpoints under
+ * `/_denext/` (`/_denext/action/*`, `/_denext/api-batch`, etc.) stay gated.
+ */
+const PUBLIC_PATHS = [
+  "/_next",
+  "/_denext/client",
+  "/_denext/fonts",
+  "/_denext/~partytown",
+  "/favicon.ico",
+];
 
 /**
  * Whether `path` is `prefix` or below it — on a segment boundary, so `/api/authz` is not under

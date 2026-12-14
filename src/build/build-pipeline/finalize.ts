@@ -22,6 +22,7 @@ import { collectPageFontEntries } from "../pipeline-shared.ts";
 import { precompressDir } from "../precompress.ts";
 import { FONTS_PUBLIC_PREFIX, selfHostFonts } from "../self-host-fonts.ts";
 import { PARTYTOWN_BUILD_DIR, preparePartytown } from "../partytown.ts";
+import { stashSourceMapsIfHidden } from "../hidden-sourcemaps.ts";
 import { type BuildContext, log, timed } from "./context.ts";
 
 /**
@@ -172,6 +173,7 @@ function buildManifestFor(
  * file + rename so a reader never sees a partial document.
  */
 async function swapAndWriteManifest(ctx: BuildContext, manifest: unknown): Promise<void> {
+  await stashSourceMapsIfHidden(ctx.clientDir, ctx.paths.outDir);
   const gzCount = await precompressDir(ctx.clientDir);
   if (gzCount > 0) log(`precompressed ${gzCount} client asset(s) -> .gz`);
   // Rename the previous build ASIDE first, then the staging dir into place, then drop the
