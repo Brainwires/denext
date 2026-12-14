@@ -37,10 +37,10 @@ import {
   runLoader,
   runLoaderOnce,
   runLoaderResponse,
-  signRevalidationToken,
   unstable_createMemoryUploadHandler,
   unstable_parseMultipartFormData,
 } from "../src/compat/remix/server.ts";
+import { signRevalidationToken } from "../src/compat/remix/revalidation-sign.ts";
 import { isRedirect } from "../src/runtime/error-boundary.ts";
 import { serverAction } from "../src/runtime/action-stub.ts";
 import { registerServerMatch } from "../src/compat/remix/matches-server.ts";

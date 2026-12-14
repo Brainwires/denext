@@ -1470,6 +1470,39 @@ function shippedInputPaths(inputs: Record<string, unknown>, absWorkingDir: strin
 }
 
 /**
+ * Wrap `plugins` so any `onLoad` result carrying `{ contents }` for a file path records the
+ * compiled source — letting `assertNoCompatServerOnlyLeaks` scan what esbuild actually bundled
+ * (e.g. after TanStack Start's compiler strips server function bodies into RPC stubs).
+ */
+function recordCompiledSources(
+  plugins: esbuild.Plugin[],
+  compiled: Map<string, string>,
+): esbuild.Plugin[] {
+  const decoder = new TextDecoder();
+  return plugins.map((plugin) => ({
+    name: plugin.name,
+    setup(build: esbuild.PluginBuild) {
+      const wrappedBuild: esbuild.PluginBuild = {
+        ...build,
+        onLoad(opts, cb) {
+          build.onLoad(opts, async (args) => {
+            const res = await cb(args);
+            if (res?.contents !== undefined && args.path) {
+              const text = typeof res.contents === "string"
+                ? res.contents
+                : decoder.decode(res.contents);
+              compiled.set(canonicalPath(args.path), text);
+            }
+            return res;
+          });
+        },
+      };
+      return plugin.setup(wrappedBuild);
+    },
+  }));
+}
+
+/**
  * Fail a next-compat browser bundle whose emitted chunks still include an app module with a
  * server-only signal (`node:` import, `server-only` marker, or unguarded `Deno.*` access),
  * matching the native `deno bundle` guard (`findServerOnlyLeaks`).
@@ -1480,7 +1513,12 @@ async function assertNoCompatServerOnlyLeaks(
   },
   projectDir: string,
   absWorkingDir: string,
+  compiled: ReadonlyMap<string, string>,
 ): Promise<void> {
+  const readSource = (path: string): Promise<string> => {
+    const src = compiled.get(canonicalPath(path));
+    return src !== undefined ? Promise.resolve(src) : Deno.readTextFile(path);
+  };
   const found = new Map<string, { leak: ServerOnlyLeak; entries: string[] }>();
   for (const [outFile, out] of Object.entries(metafile.outputs)) {
     if (!outFile.endsWith(".js") && !outFile.endsWith(".mjs")) continue;
@@ -1488,7 +1526,7 @@ async function assertNoCompatServerOnlyLeaks(
     const label = out.entryPoint
       ? relative(projectDir, resolve(absWorkingDir, out.entryPoint))
       : outFile;
-    for (const leak of await findServerOnlyLeaks(shipped, projectDir)) {
+    for (const leak of await findServerOnlyLeaks(shipped, projectDir, readSource)) {
       const entry = found.get(leak.module) ?? { leak, entries: [] };
       if (!entry.entries.includes(label)) entry.entries.push(label);
       found.set(leak.module, entry);
@@ -1503,6 +1541,7 @@ async function checkCompatClientLeaks(
     outputs: Record<string, { entryPoint?: string; inputs: Record<string, unknown> }>;
   },
   options: { absWorkingDir?: string; configPath: string },
+  compiled: ReadonlyMap<string, string> = new Map(),
 ): Promise<void> {
   const projectDir = options.absWorkingDir ??
     dirname(
@@ -1512,6 +1551,7 @@ async function checkCompatClientLeaks(
     metafile,
     projectDir,
     options.absWorkingDir ?? Deno.cwd(),
+    compiled,
   );
 }
 
@@ -3120,6 +3160,9 @@ export async function bundleNextCompatModules(
   // `denext analyze --md` sets DENEXT_ANALYZE=1: capture esbuild's metafile for the CLIENT
   // (browser) bundle so the markdown report can attribute each chunk to its top modules.
   const analyze = !deno && Deno.env.get("DENEXT_ANALYZE") === "1";
+  const compiledSources = new Map<string, string>();
+  const rawPlugins = await compatPlugins(options, workerBuild);
+  const plugins = deno ? rawPlugins : recordCompiledSources(rawPlugins, compiledSources);
   const result = await esbuild.build({
     entryPoints: options.entryPoints,
     outdir: options.outdir,
@@ -3157,10 +3200,10 @@ export async function bundleNextCompatModules(
         ],
       }),
     ...assetBuildOptions(options),
-    plugins: await compatPlugins(options, workerBuild),
+    plugins,
   });
   if (!deno && result.metafile) {
-    await checkCompatClientLeaks(result.metafile, options);
+    await checkCompatClientLeaks(result.metafile, options, compiledSources);
     if (analyze) await writeAnalyzeMeta(options.outdir, result.metafile);
   }
 }

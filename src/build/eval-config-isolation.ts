@@ -186,9 +186,6 @@ export async function configIsolation(
   return await withMapFile(flags, map);
 }
 
-/** Maximum serialized import map size we inline as a `data:` URL (avoids disk writes and Windows arg limits). */
-const INLINE_MAP_LIMIT = 4096;
-
 /** Encode an import map as a `data:application/json;base64,…` URL for `--import-map`. */
 function dataImportMapUrl(json: string): string {
   const bytes = new TextEncoder().encode(json);
@@ -197,17 +194,15 @@ function dataImportMapUrl(json: string): string {
   return `data:application/json;base64,${btoa(bin)}`;
 }
 
-/** `flags` plus `--import-map` naming `map` (inline `data:` URL, or temp file for large maps). */
+/**
+ * `flags` plus `--import-map` naming `map`: a temp file when write permission is granted
+ * (removed by `dispose`, avoiding Windows' command-line limit on large migrated alias maps),
+ * falling back to an inline `data:` URL when write permission is absent (read-only `--check`)
+ * so `--import-map` is never silently dropped.
+ */
 async function withMapFile(flags: string[], map: ImportMap): Promise<ConfigIsolation> {
   const nothing = () => Promise.resolve();
   const json = JSON.stringify(map);
-  // Prefer an inline `data:` URL when compact so read-only `--check` runs (no `--allow-write`)
-  // never touch disk or silently degrade by dropping `--import-map`.
-  if (json.length <= INLINE_MAP_LIMIT) {
-    return { flags: [...flags, `--import-map=${dataImportMapUrl(json)}`], dispose: nothing };
-  }
-  // A large migrated app's alias map can pass Windows' command-line limit: write a temp file
-  // when write permission is available, falling back to `data:` rather than silently dropping it.
   const path = await Deno.makeTempFile({ prefix: "denext-next-eval-", suffix: ".json" })
     .catch(() => null);
   if (path === null) {

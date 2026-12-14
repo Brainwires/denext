@@ -263,16 +263,26 @@ Deno.test("D-06: Fresh Context.redirect neutralizes /\\host backslash and contro
   );
 });
 
-Deno.test("E-03: configIsolation uses data: URL for compact maps; Vite/Start/Lustre escape & validate safely", async () => {
+Deno.test("E-03: configIsolation falls back to data: URL without write permission; Vite/Start/Lustre escape & validate safely", async () => {
   const dir = await Deno.makeTempDir({ prefix: "denext_e03_" });
   try {
     await Deno.writeTextFile(join(dir, "deno.json"), JSON.stringify({ imports: { a: "./a.ts" } }));
-    const iso = await configIsolation(dir, dir, { stub: "data:text/javascript," });
+    // Simulate read-only `--check` (no `--allow-write`): `Deno.makeTempFile` fails and
+    // `configIsolation` falls back to an inline `data:application/json;base64,...` import map.
+    const origTemp = Deno.makeTempFile;
+    (Deno as { makeTempFile: typeof Deno.makeTempFile }).makeTempFile = () =>
+      Promise.reject(new Deno.errors.NotCapable("no write permission"));
+    let iso: Awaited<ReturnType<typeof configIsolation>>;
+    try {
+      iso = await configIsolation(dir, dir, { stub: "data:text/javascript," });
+    } finally {
+      (Deno as { makeTempFile: typeof Deno.makeTempFile }).makeTempFile = origTemp;
+    }
     try {
       const mapFlag = iso.flags.find((f) => f.startsWith("--import-map="));
       assert(
         mapFlag?.startsWith("--import-map=data:application/json;base64,"),
-        "compact map should use data: URL",
+        "no-write fallback should use data: URL instead of dropping --import-map",
       );
     } finally {
       await iso.dispose();
