@@ -11,7 +11,7 @@
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { fromFileUrl } from "@std/path";
-import { runDeno, startCliServer } from "./harness.ts";
+import { runDeno, skipOrFailInCi, startCliServer } from "./harness.ts";
 
 const EXAMPLE = fromFileUrl(new URL("../../examples/graphql", import.meta.url));
 const CLI = fromFileUrl(new URL("../../cli.ts", import.meta.url));
@@ -57,7 +57,7 @@ Deno.test({
   await t.step("build", async () => {
     const built = await runDeno(["run", "-A", CLI, "build", "."], EXAMPLE, BUILD_TIMEOUT_MS);
     if (!built.ok && /npm|registry|fetch|network/i.test(built.out)) {
-      console.warn("e2e: build could not fetch npm deps (offline?) — skipping.\n" + built.out);
+      skipOrFailInCi("e2e: build could not fetch npm deps (offline?) — skipping.\n" + built.out);
       return;
     }
     assert(built.ok, "denext build failed:\n" + built.out);

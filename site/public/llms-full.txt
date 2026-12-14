@@ -2776,6 +2776,278 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `withMigrationLock<T>(sql: SqlClient, options: MigrationLockOptions, fn: (tx: SqlClient) => Promise<T>): Promise<T>` — Run fn in a transaction holding the same advisory lock migratePostgres takes for the tracking table options names, so DDL that is not a recorded migration (a trigger created at startup, say) never races a migration run, or another instance doing the same. The lock is held until the transaction ends.
 - `withResponseHook<Ctx, Ext>(mw: (input: ApiMiddlewareInput<Ctx>) => Ext | Response | void | Promise<Ext | Response | void>, onResponse: NonNullable<ApiMiddlewareHooks<Ctx & Ext>["onResponse"]>): ApiMiddleware<Ctx, Ext>` — Give a middleware an onResponse hook (see ApiMiddlewareHooks): it runs after the handler, innermost first, and may replace the response — sign it, add headers — error envelopes included. Pass () => undefined as mw for a middleware that only acts on the way out. The hook changes no documentation: @denext/openapi output is the same with or without it.
 
+### `denext/auth`
+
+- `interface AccountDeletedPayload` — What AuthConfig.onAccountDeleted is told.
+- `activeAuthConfig(): AuthConfig` — The auth config denextAuth() was built with — the one auth() and the auth endpoints use. Server code that needs the config itself (requireBearer, issueApiToken, requestPasswordReset, …) can read it here instead of importing its own copy.
+- `interface AdapterAccount` — A provider account linked to an AdapterUser.
+- `interface AdapterAccountRef` — Identifies one linked provider account.
+- `interface AdapterUser` — A user record as the adapter stores it. id is the identity session.user.id carries.
+- `apiKeyRole(keys: SupabaseKeys, value: string, options?: VerifySupabaseJwtOptions): Promise<"anon" | "service_role">` — The role an API key grants — an opaque publishable / secret key, or a legacy anon / service_role JWT signed by these keys. A user's access token is not an API key.
+- `interface ApiTokenRecord` — A long-lived bearer API token. The presented secret is never stored, only its hash.
+- `type ApiTokenRevokedReason = "revoked" | "owner_refused" | "password_reset" | "email_verified" | "phone_verified"` — Why an API token was revoked, as apiTokenRevoked reports it.
+- `apple(options: OAuthClientOptions): OAuthProvider` — Sign in with Apple (OIDC) over response_mode=form_post, requesting openid name email: Apple POSTs the authorization response to {basePath}/callback/apple, and returns the name (in a user form field) and email (in the id_token) only that way. The email comes from the verified id_token — often a private relay address; the name from the user field, which Apple sends on a user's FIRST sign-in only, so persist it (an adapter does).
+- `auth(): Promise<AuthSession | null>` — Read the current request's auth session, or null when signed out. Call from a Server Component, a route.ts handler, or middleware.ts — anywhere inside the request context.
+- `auth0(options: Auth0Options): OAuthProvider` — Auth0 (OIDC). Note the issuer carries Auth0's trailing slash (https://<domain>/) — that is what the tenant's discovery document and id_token declare, and iss is compared exactly.
+- `interface Auth0Options extends OAuthClientOptions` — Options for auth0.
+- `interface AuthAdapter extends OAuthServerAdapter, CustomProviderAdapter, Web3NonceAdapter` — Where denext auth persists identities. Implement it over any store; denext ships inMemoryAuthAdapter() and sqliteAuthAdapter().
+- `interface AuthCallbacks` — Callbacks that let an app veto or enrich a sign-in.
+- `interface AuthConfig` — Configuration for denextAuth.
+- `interface AuthCookieConfig` — One auth cookie's name and attributes.
+- `interface AuthEmailConfig` — The email-token flows' knobs: how long each kind of token lives and which pages the emailed links open. Every field is optional; lifetimes are in **seconds**, and a non-finite or non-positive lifetime falls back to its default.
+- `interface AuthEvents` — Side-effect hooks on the auth lifecycle. A handler may be async; it is awaited, and a throw is caught and routed to AuthLogger.error — an event handler can never fail a sign-in.
+- `interface AuthLogger` — Where the framework logs; every method is optional and defaults to silence.
+- `interface AuthMfaConfig` — Second-factor (TOTP) policy. Every field is optional; see each default.
+- `interface AuthNativeConfig` — **Native session mode** — sessions for an app whose WebView can't use the __Host- SameSite cookie (a Capacitor shell at capacitor://localhost). The app opens {basePath}/native/authorize in a system browser sheet (openAuthSession), signs in there with any provider, and receives a one-time code at its redirect URI; it exchanges the code plus its PKCE verifier at POST {basePath}/native/token for a short-lived bearer access token and a rotating refresh token. auth(), requireAuth() and requireSession() accept the access token. Needs an adapter with the native session group.
+- `interface AuthorizedCallbackInput` — What AuthCallbacks.authorized is asked about.
+- `interface AuthPasskeyAndroidApp` — An Android app in passkeys.androidApps (the shape appLinks.android takes).
+- `interface AuthPasskeyConfig` — Passkeys (WebAuthn) — sign-in with a platform or roaming authenticator, as a first factor or as the second. Every field is optional; the relying party defaults to canonicalOrigin.
+- `interface AuthPasskeyMdsConfig` — passkeys.attestation.mds: where the metadata comes from and what it lets through.
+- `type AuthPasskeyRevocationPolicy = "soft" | "hard"` — passkeys.attestation.revocation: "soft" goes on when no OCSP answer or CRL can be had, "hard" refuses.
+- `type AuthProvider = OAuthProvider | CredentialsProvider | EmailProvider | PhoneProvider | SamlProvider` — Any configured provider.
+- `interface AuthSession` — The signed (readable, tamper-evident) session payload. Never stores tokens/secrets.
+- `interface AuthSessionConfig` — Session lifetime + storage strategy.
+- `interface AuthSessionSaml` — The SAML subject of a session a saml() provider started (AuthSession.saml).
+- `interface AuthUser` — A normalized user profile — the non-sensitive identity denext stores in the session.
+- `backupCodeMatcher(hasher: Hasher, code: string): (hash: string) => Promise<boolean>` — Build the matches predicate the adapter's consumeBackupCode walks the stored hashes with. The presented code is normalised (spaces and hyphens stripped, lowercased); a malformed one yields a predicate that matches nothing — yet still runs one hasher.verify per stored hash, so a garbage submission costs what a wrong code does.
+- `interface BackupCodes` — A fresh set of backup codes: show codes once, store only hashes.
+- `interface BearerContext` — What requireBearer adds to the handler's ctx.
+- `bearerTokenOf(header: string | null | undefined): string | undefined` — The bearer token of an Authorization header (scheme case-insensitive, token trimmed).
+- `buildAuthnRequest(options: BuildAuthnRequestOptions): Promise<{ id: string; url: string }>` — Build an AuthnRequest and the IdP URL that carries it (HTTP-Redirect binding: the XML is DEFLATE-compressed, base64-encoded and URL-encoded into SAMLRequest). The request names this SP's HTTP-POST ACS URL, and is signed (SigAlg + Signature) when sp.signingKey is set. Remember the returned id (with the RelayState) and pass it as expectedInResponseTo when the Response arrives.
+- `interface BuildAuthnRequestOptions` — Options for buildAuthnRequest.
+- `buildLogoutRequest(options: BuildLogoutRequestOptions): Promise<{ id: string; url: string }>` — Build an SP-initiated LogoutRequest, signed over the HTTP-Redirect binding (RSA-SHA256), and the IdP URL that carries it. Remember the returned id: the LogoutResponse must answer it.
+- `interface BuildLogoutRequestOptions` — Options for buildLogoutRequest.
+- `buildLogoutResponse(options: BuildLogoutResponseOptions): Promise<string>` — Build the LogoutResponse answering an IdP-initiated LogoutRequest, signed over the HTTP-Redirect binding, and the IdP URL that carries it.
+- `interface BuildLogoutResponseOptions` — Options for buildLogoutResponse.
+- `canSign(keys: SupabaseKeys): boolean` — Whether these keys can mint access tokens (a signing key or a legacy secret).
+- `confirmTotp(config: AuthConfig, input: { user: AuthUser; code: string }): Promise<ConfirmTotpResult>` — Confirm a pending TOTP enrollment with a code from the authenticator app. On success the factor is verified and — for a user's first verified factor — mfa.backupCodes backup codes are minted, returned here in plaintext exactly once and stored only as hashes. The code's step is claimed, so it can't then be replayed at the step-up.
+- `type ConfirmTotpResult = { ok: true; backupCodes: string[] } | { ok: false; error: "invalid_code" | "not_pending" }` — The outcome of confirmTotp: on success, the plaintext backup codes — the only time they exist anywhere; show them to the user once (empty when the user already had a verified factor, whose codes stay valid). "invalid_code": a wrong or replayed code. "not_pending": no enrollment awaits confirmation.
+- `credentials(options?: CredentialsOptions): CredentialsProvider` — An email/password (or any custom) credentials provider.
+- `interface CredentialsOptions` — Options for the credentials provider.
+- `interface CredentialsProvider` — A Credentials (e.g. email/password) provider.
+- `currentSessionId(): Promise<string | null>` — The id of the current request's cookie session — what revokeSession takes: the store id of a store-backed session (AuthSession.sessionId), else a stateless session's own AuthSession.sid. null when signed out (or still owing a second factor), for a stateless cookie issued before denext minted ids, and for a bearer (native app or access token) session. Server-only: keep it out of anything sent to the browser (GET {basePath}/session and the client hooks never carry it); list a user's devices by it on the server.
+- `interface CustomProviderAdapter` — The stored-provider group.
+- `interface CustomProviderRecord` — One stored OAuth / OIDC identity provider (custom:<name>).
+- `deletePasskey(config: AuthConfig, input: { userId: string; id: string }): Promise<boolean>` — Remove one of a user's passkeys. Gate it yourself (a recent sign-in, as DELETE {basePath}/passkeys/:id requires): a stolen session must not strip a user's factors.
+- `denextAuth(config: AuthConfig): DenextPlugin` — Create the denext auth plugin. Add it to plugins in denext.config.ts; it auto-mounts the /auth/* endpoints and makes auth available.
+- `denoKvRateLimitStore(options?: DenoKvRateLimitStoreOptions): RateLimitStore & { close(): Promise<void> }` — A shared RateLimitStore on Deno KV.
+- `type DenoKvRateLimitStoreOptions = DenoKvConnectionOptions` — Options for denoKvRateLimitStore.
+- `denoKvSessionStore(options?: DenoKvSessionStoreOptions): SessionStore & { close(): Promise<void> }` — A durable, shared SessionStore on Deno KV.
+- `type DenoKvSessionStoreOptions = DenoKvConnectionOptions` — Options for denoKvSessionStore.
+- `disableTotp(config: AuthConfig, userId: string): Promise<void>` — Remove a user's TOTP factors — and their backup codes when no other verified factor remains. A no-op for a user without one. Callers must have proved a fresh factor first — see the /mfa/disable endpoint.
+- `discord(options: OAuthClientOptions): OAuthProvider` — Discord (OAuth 2.0). Reads the profile from /users/@me; only an address Discord reports as verified reaches the session.
+- `emailOtp(options?: EmailProviderOptions): EmailProvider` — Passwordless sign-in by **one-time code**: POST {basePath}/callback/email-otp with { email } mails a numeric code (email.otpDigits, default 6; valid 5 minutes by default, email.otpMaxAge); posting { email, code } to the same endpoint signs the user in. Wrong codes count against a failure budget (5 per 5 minutes per address).
+- `interface EmailProvider` — A passwordless **email** provider: magicLink() mails a single-use sign-in link, emailOtp() a one-time numeric code. Both deliver through AuthConfig.sendVerificationRequest and need an adapter with the verification-token group plus getUserByEmail / createUser / updateUser.
+- `interface EmailProviderOptions` — Options for magicLink and emailOtp.
+- `type EmailRequestResult = { ok: true } | { ok: false; error: "throttled"; retryAfter: number }` — What a verification or reset request reports — never whether the address exists.
+- `enrollTotp(config: AuthConfig, session: AuthSession): Promise<EnrollTotpResult>` — Start a TOTP enrollment: mint a secret, store it as an **unverified** TOTP factor, and return it with the provisioning URI (issuer mfa.issuer, account user.email ?? user.id). Earlier unverified TOTP factors are replaced. While a verified TOTP factor exists another one is added only from a session that proved a second factor recently (hasFreshFactor), and a pending session adds none while any verified factor exists; otherwise the answer is already_enrolled — a first factor alone must never add a factor next to one.
+- `type EnrollTotpResult = ({ ok: true } & TotpEnrollment) | { ok: false; error: "already_enrolled" | "reauth_required" }` — The outcome of enrollTotp: the fresh secret and its URI, or why none was minted — "already_enrolled" (a verified TOTP factor exists and this session did not just prove a second factor) or "reauth_required" (a complete session that didn't sign in recently).
+- `facebook(options: OAuthClientOptions): OAuthProvider` — Facebook (OAuth 2.0, Graph API v19.0). The Graph /me response carries no verification flag, so the mapped user's emailVerified is always undefined, and Facebook may omit the email entirely (an account registered with a phone number, or a revoked permission).
+- `generateBackupCodes(hasher: Hasher, count?: number): Promise<BackupCodes>` — Generate a set of unique backup codes and hash each through hasher. The hash covers the normalised form (no hyphen, lowercase), so a user may type a code with or without the hyphen, in any case.
+- `interface GeneratedSupabaseKeys` — A freshly generated key set, as generateSupabaseKeys returns it.
+- `generateSupabaseKeys(options: { legacy?: boolean }): Promise<GeneratedSupabaseKeys>` — Generate a new key set: a publishable key, a secret key and an ES256 signing key — plus, with legacy, a JWT secret and the anon / service_role JWTs signed with it (valid ten years, like Supabase's).
+- `generateTotpSecret(bytes?: number): string` — Generate a fresh TOTP secret: bytes of CSPRNG output as unpadded, uppercase RFC 4648 base32 — the form authenticator apps expect.
+- `github(options: OAuthClientOptions): OAuthProvider` — GitHub (OAuth 2.0). Reads the profile from the /user API.
+- `gitlab(options: GitLabOptions): OAuthProvider` — GitLab (OIDC, gitlab.com or self-managed). Claims come from the verified id_token.
+- `interface GitLabOptions extends OAuthClientOptions` — Options for gitlab.
+- `google(options: OAuthClientOptions): OAuthProvider` — Google (OIDC). Verifies the id_token; no userinfo round-trip needed.
+- `interface GoTrueAccessTokenHookInput` — What GoTrueHooks.customAccessToken receives.
+- `interface GoTrueCaptchaOptions` — Captcha verification for sign-up, sign-in, OTP, recovery and anonymous sign-in.
+- `class GoTrueError extends Error` — A GoTrue-shaped refusal; goTrueErrorResponse renders it.
+- `type GoTrueErrorCode = "anonymous_provider_disabled" | "bad_code_verifier" | "bad_json" | "bad_jwt" | "bad_oauth_callback" | "bad_oauth_state" | "captcha_failed" | "custom_provider_not_found" | "email_address_invalid" | "email_address_not_authorized" | "email_exists" | "email_not_confirmed" | "email_provider_disabled" | "flow_state_expired" | "flow_state_not_found" | "identity_already_exists" | "identity_not_found" | "insufficient_aal" | "invalid_credentials" | "manual_linking_disabled" | "mfa_challenge_expired" | "mfa_factor_not_found" | "mfa_verification_failed" | "mfa_verification_rejected" | "mfa_phone_enroll_not_enabled" | "no_authorization" | "oauth_authorization_not_found" | "oauth_client_not_found" | "not_admin" | "otp_disabled" | "otp_expired" | "over_email_send_rate_limit" | "over_request_rate_limit" | "over_sms_send_rate_limit" | "phone_exists" | "phone_provider_disabled" | "provider_disabled" | "reauthentication_needed" | "reauthentication_not_valid" | "refresh_token_already_used" | "refresh_token_not_found" | "same_password" | "saml_entity_id_mismatch" | "saml_idp_already_exists" | "saml_metadata_expired" | "saml_metadata_fetch_failed" | "saml_provider_disabled" | "session_not_found" | "signup_disabled" | "single_identity_not_deletable" | "sms_send_failed" | "sso_domain_already_exists" | "sso_provider_not_found" | "unexpected_failure" | "user_already_exists" | "user_banned" | "user_not_found" | "user_sso_managed" | "validation_failed" | "weak_password" | "web3_provider_disabled" | "web3_unsupported_chain" | "not_found" | "method_not_allowed"` — A GoTrue error code (the subset denext answers with).
+- `interface GoTrueHandlerOptions` — What the handler needs besides the request.
+- `interface GoTrueHooks` — Supabase's auth hooks, as functions.
+- `type GoTrueMailKind = "confirmation" | "invite" | "recovery" | "magic_link" | "email_change" | "reauthentication"` — The mails GoTrue sends, by the names its subject and template settings use.
+- `interface GoTrueOAuthServerOptions` — GoTrueOptions.oauthServer.
+- `interface GoTrueOptions` — The /auth/v1 options.
+- `interface GoTrueSamlOptions` — The /auth/v1 SAML 2.0 options.
+- `interface GoTrueSamlProvider` — A SAML 2.0 identity provider for signInWithSSO.
+- `interface GoTrueSendEmailPayload` — What GoTrueHooks.sendEmail receives — Supabase's Send Email Hook payload.
+- `interface GoTrueSmsMessage` — What GoTrueOptions.sendSms delivers.
+- `goTrueSmtpFromEnv(env: (name: string) => string | undefined): GoTrueSmtpOptions | undefined` — Supabase Auth's SMTP settings from the environment: GOTRUE_SMTP_HOST, _PORT, _USER, _PASS, _ADMIN_EMAIL (the sender) and _SENDER_NAME, plus GOTRUE_MAILER_SUBJECTS_* and GOTRUE_MAILER_TEMPLATES_*. undefined unless both the host and the sender are set.
+- `interface GoTrueSmtpOptions extends Omit<SmtpMailerOptions, "render">` — /auth/v1's SMTP delivery: the server, plus GoTrue's subjects and template URLs.
+- `interface GoTrueWeb3Options` — GoTrueOptions.web3.
+- `handleGoTrueRequest(request: Request, handler: GoTrueHandlerOptions): Promise<Response | null>` — Handle an /auth/v1 request.
+- `interface Hasher` — How denext hashes and checks user-supplied secrets. An implementation MUST compare in constant time and MUST NOT throw on a malformed stored value — return false, so a corrupted row can never surface as a 500 or a stack trace.
+- `hashPassword(password: string, options?: HashPasswordOptions): Promise<string>` — Hash a password for storage: a fresh random salt + scrypt, encoded as scrypt$N=…,r=…,p=…$salt$hash. Store the returned string; verify later with verifyPassword.
+- `interface HashPasswordOptions` — Tunable scrypt cost for hashPassword.
+- `inMemoryAuthAdapter(options?: InMemoryAuthAdapterOptions): AuthAdapter` — Build a per-process, in-memory AuthAdapter: every method group (users, accounts, verification tokens, credentials, API tokens, MFA, native app sessions, passkeys, account deletion) plus a sessions store and close(). Ids are crypto.randomUUID() unless the caller supplies one; emails are matched case-insensitively and whitespace-trimmed.
+- `interface InMemoryAuthAdapterOptions` — Options for inMemoryAuthAdapter.
+- `inMemoryRateLimitStore(options?: InMemoryRateLimitStoreOptions): RateLimitStore` — The default per-process RateLimitStore: a bounded Map of fixed windows. Expired windows are dropped on read; past maxKeys expired windows go first, then the least-recently-incremented quiet keys — never a key mid-lockout — so a flood of distinct identifiers can't grow memory without bound.
+- `interface InMemoryRateLimitStoreOptions` — Options for inMemoryRateLimitStore.
+- `inMemorySamlReplayCache(): SamlReplayCache` — A process-local SamlReplayCache. Right for one server process (and for tests); use a shared store when several replicas receive SAML Responses.
+- `inMemorySessionStore(options?: InMemorySessionStoreOptions): SessionStore` — The per-process, in-memory SessionStore. Bounded: past maxEntries expired sessions are dropped first, then the least recently used live ones; expired ones are also swept on a throttled schedule. Sessions don't survive a restart and aren't shared across replicas — use sqliteSessionStore (or your own) for that.
+- `interface InMemorySessionStoreOptions` — Options for inMemorySessionStore.
+- `installedSupabaseKeys(): SupabaseKeys | undefined` — The installed key material, or undefined when backend({ supabase }) is not configured.
+- `installGoTrue(handler: GoTrueHandlerOptions | undefined, serving?: boolean): void` — Mount the /auth/v1 flows that finish outside its own paths — an OAuth callback arrives at denext's {basePath}/callback/:provider — and start the background SAML metadata refresh (saml.metadataRefresh), or remove them with undefined. backend({ supabase }) calls it at setup and with undefined at teardown.
+- `installSupabaseKeys(keys: SupabaseKeys | undefined): void` — Install the process's key material (backend({ supabase }) does at setup), or clear it with undefined. Process-global, so a bundled copy of this module sees the same keys.
+- `issueApiToken(config: AuthConfig, options: IssueApiTokenOptions): Promise<IssuedApiToken>` — Mint a bearer API token for a user and store its hash.
+- `interface IssueApiTokenOptions` — What issueApiToken is asked for.
+- `interface IssuedApiToken` — What issueApiToken returns: the plaintext (once) plus the stored record.
+- `jwtBearerOf(header: string | null | undefined): string | undefined` — The JWT an Authorization: Bearer header carries, or undefined for none (another scheme, a native nat_… token, an opaque API key).
+- `keycloak(options: KeycloakOptions): OAuthProvider` — Keycloak (OIDC). Endpoints follow the modern (Keycloak 17+) /realms/<realm> layout; a legacy instance served under /auth is configured with the generic oidc() provider.
+- `interface KeycloakOptions extends OAuthClientOptions` — Options for keycloak.
+- `listApiTokens(config: AuthConfig, userId: string): Promise<ApiTokenRecord[]>` — A user's live API tokens (revoked and expired ones are already hidden by the adapter). The records carry tokenHash, never a usable token — redact it before sending a list to a client.
+- `listPasskeys(config: AuthConfig, userId: string): Promise<PasskeySummary[]>` — A user's passkeys, for an account-settings page — no key material.
+- `looksLikeJwt(value: string): boolean` — Whether a string has the shape of a compact JWS (three base64url segments).
+- `magicLink(options?: MagicLinkOptions): EmailProvider` — Passwordless sign-in by **magic link**: POST {basePath}/callback/email with { email } mails a single-use link (10 minutes by default, email.magicMaxAge); opening it signs the user in. By default the link opens a confirmation page (naming the account) whose button POSTs the token, so a mail gateway that pre-fetches links can't spend it and nobody is signed in without a click; confirm: false redeems on the GET instead, as in Auth.js.
+- `interface MagicLinkOptions extends EmailProviderOptions` — Options for magicLink.
+- `interface MailMessage` — One outbound message.
+- `type MaybePromise<T> = T | Promise<T>` — A value an adapter may return directly or as a promise.
+- `type MfaAttemptResult = { ok: true } | { ok: false; error: "rate_limited"; retryAfter: number }` — The outcome of spendMfaAttempt.
+- `interface MfaFactorRecord` — One MFA factor — denext's sign-in and the /auth/v1 (GoTrue) API share them: a TOTP authenticator, a phone that receives codes by SMS, or a WebAuthn authenticator enrolled as a second factor. A user may hold several of each.
+- `type MfaMethod = "totp" | "bcp" | "hwk" | "sms"` — A second factor a step-up can be completed with: a TOTP code, a backup code, an SMS code ("sms"), or a passkey ("hwk", RFC 8176's proof of possession of a hardware-secured key).
+- `interface MfaRecord` — A user's TOTP factor plus their single-use backup codes.
+- `mfaStatus(config: AuthConfig, userId: string): Promise<MfaStatus>` — A user's second-factor state — for an account-settings page.
+- `interface MfaStatus` — A user's second-factor state, as mfaStatus reports it.
+- `microsoftEntra(options: MicrosoftEntraOptions): OAuthProvider` — Microsoft Entra ID (formerly Azure AD) — OIDC v2.0 endpoints, id_token verified against the tenant's JWKS. A single tenant, or the multi-tenant aliases (common, organizations, consumers; see MicrosoftEntraOptions.tenant). Claims come from the verified id_token, so no Microsoft Graph call is made.
+- `interface MicrosoftEntraOptions extends OAuthClientOptions` — Options for microsoftEntra.
+- `interface NativeAppleConfig extends NativeIdTokenProviderConfig` — Sign in with Apple for a native app: NativeIdTokenProviderConfig plus the secret.
+- `nativeBearerToken(request: Request | undefined): string | undefined` — The native access token an Authorization header carries: the token for a Bearer nat_… header, undefined when the header is absent or carries something else (an API token, Basic auth) — so cookie sessions keep working beside bearer API tokens.
+- `interface NativeGrantRecord` — A single-use native grant: an authorization **code** (handed to the app's redirect URI), a sign-in **nonce** (for a native id_token sign-in), or an **mfa** token (a native id_token sign-in that still owes its second factor). Only the SHA-256 of the value is stored.
+- `interface NativeIdTokenProviderConfig` — A provider whose id_tokens a native app may exchange at POST {basePath}/native/<id>.
+- `interface NativeSessionRecord` — One native-app session: a refresh-token rotation chain (a "family"). The refresh token the app holds names this record and its NativeSessionRecord.generation; each refresh advances the generation, so presenting an older one is a replay and revokes the family.
+- `interface OAuthAuthorizationExpect` — What OAuthServerAdapter.updateOAuthAuthorization requires of the stored row.
+- `type OAuthAuthorizationPatch = Partial<Pick<OAuthAuthorizationRecord, "userId" | "status" | "codeHash" | "sessionId" | "expiresAt" | "ssoConsent">>` — The fields OAuthServerAdapter.updateOAuthAuthorization may change.
+- `interface OAuthAuthorizationRecord` — A pending (then settled) authorization request — /oauth/authorize creates one.
+- `type OAuthCheck = "pkce" | "state" | "nonce" | "none"` — A protection an OAuth flow runs, as Auth.js names them (its provider checks); see OAuthProvider.checks.
+- `interface OAuthClientOptions` — The client credentials every OAuth preset needs.
+- `interface OAuthClientRecord` — One registered OAuth client (Supabase's OAuthClient, secret hashed).
+- `interface OAuthConsentRecord` — A user's consent to a client (Supabase's OAuthGrant).
+- `interface OAuthProvider` — An OAuth 2.0 / OIDC provider (Authorization Code + PKCE).
+- `interface OAuthServerAdapter` — The OAuth 2.1 authorization-server group.
+- `interface OAuthSessionLink` — A session family issued to a client on a user's behalf.
+- `oidc(options: OidcOptions): OAuthProvider` — A generic OIDC provider (Authorization Code + PKCE, id_token verified via JWKS).
+- `interface OidcOptions extends OAuthClientOptions` — Options for a generic oidc provider.
+- `okta(options: OktaOptions): OAuthProvider` — Okta (OIDC, custom authorization server). Claims come from the verified id_token.
+- `interface OktaOptions extends OAuthClientOptions` — Options for okta.
+- `opaqueKeyRole(keys: SupabaseKeys, value: string): Promise<"anon" | "service_role" | null>` — The role an opaque API key grants: anon for a publishable key, service_role for a secret key, null for anything else (a JWT included — verify those with verifySupabaseJwt). Constant-time over the key's SHA-256.
+- `interface ParsedIdpMetadata extends SamlIdpConfig` — An IdP's metadata, read: the IdP plus what the document says about itself.
+- `parseIdpMetadata(xml: string): ParsedIdpMetadata` — Read an IdP's SAML 2.0 metadata (an EntityDescriptor, or an EntitiesDescriptor holding exactly one IdP). The metadata's own signature is NOT checked — fetch it over HTTPS from a URL you trust, or pin the certificate it yields.
+- `interface PasskeyChallengeRecord` — A single-use WebAuthn challenge (§13.4.3): only the SHA-256 of the challenge is stored, with the ceremony it belongs to.
+- `interface PasskeyRecord` — A registered passkey — a WebAuthn credential record (WebAuthn L3 §4, "credential record"): what verifying its later assertions needs. Nothing in it is secret: the public key verifies, it cannot sign.
+- `interface PasskeySummary` — A passkey as the app may show it — no key material.
+- `interface PeekedLogoutMessage` — What a logout message says before anything is verified — only to choose the IdP.
+- `peekLogoutMessage(input: SamlBindingInput): Promise<PeekedLogoutMessage>` — Read a logout message's kind, Issuer and RelayState WITHOUT verifying it — enough to pick the IdP whose certificates then verify it. Never act on what this returns.
+- `pendingMfaSession(): Promise<AuthSession | null>` — The current request's session **only while it still owes a second factor** — null for a complete session, and for none. For the app's pages.mfa page: render the code form (or, under mfa.required: "always" for a user with no factor yet, the enrollment step) when this returns a session, and redirect onward when it doesn't.
+- `phoneOtp(options?: PhoneProviderOptions): PhoneProvider` — Passwordless sign-in by **SMS one-time code**: POST {basePath}/callback/phone with { phone } texts a numeric code (email.otpDigits, default 6; valid 5 minutes by default, email.otpMaxAge) through sendSms / hooks.sendSms; posting { phone, code } to the same endpoint signs the user in (amr: ["sms"]). Wrong codes count against a failure budget (5 per 5 minutes per number). There is no GET: a code never rides a URL.
+- `interface PhoneProvider` — A passwordless **phone** provider: phoneOtp() texts a one-time numeric code through the SMS sender (AuthConfig.sendSms, or hooks.sendSms) and needs an adapter with the verification-token group plus getUserByPhone / createUser / updateUser.
+- `interface PhoneProviderOptions` — Options for phoneOtp.
+- `postgresAuthAdapter(options: PostgresAuthAdapterOptions): AuthAdapter` — Build the AuthAdapter on Postgres: every method group (users, accounts, verification tokens, credentials, API tokens, MFA, native app sessions, passkeys, account deletion) plus a sessions store over the **same** client and an idempotent close().
+- `interface PostgresAuthAdapterOptions extends PostgresAuthStoreOptions` — Options for postgresAuthAdapter.
+- `interface PostgresAuthStoreOptions extends PostgresConnectionOptions` — Options every Postgres auth store takes: a client or URL, a schema, and migrate.
+- `postgresRateLimitStore(options: PostgresRateLimitStoreOptions): RateLimitStore & { close(): Promise<void> }` — A shared RateLimitStore on Postgres.
+- `interface PostgresRateLimitStoreOptions extends PostgresAuthStoreOptions` — Options for postgresRateLimitStore.
+- `postgresSessionStore(options: PostgresSessionStoreOptions): SessionStore` — A durable, shared SessionStore on Postgres.
+- `interface PostgresSessionStoreOptions extends PostgresAuthStoreOptions` — Options for postgresSessionStore.
+- `interface ProfileInput` — Raw inputs a provider maps into an AuthUser.
+- `interface RateLimitOptions` — Rate-limit settings on AuthConfig.rateLimit.
+- `interface RateLimitStore` — Where the per-key failure counts live. All methods may be sync or async.
+- `interface RateLimitWindow` — One key's open failure window.
+- `redisRateLimitStore(options?: RedisRateLimitStoreOptions): RateLimitStore & { close(): Promise<void> }` — A shared RateLimitStore on Redis.
+- `type RedisRateLimitStoreOptions = RedisConnectionOptions` — Options for redisRateLimitStore.
+- `redisSessionStore(options?: RedisSessionStoreOptions): SessionStore & { close(): Promise<void> }` — A durable, shared SessionStore on Redis.
+- `type RedisSessionStoreOptions = RedisConnectionOptions` — Options for redisSessionStore.
+- `type RefreshOutcome = "refreshed" | "unchanged" | "failed" | "not_due" | "backoff"` — How a refresh of one provider ended.
+- `refreshSsoMetadata(config?: AuthConfig, options?: RefreshSsoMetadataOptions): Promise<SsoMetadataRefreshSummary>` — Fetch the metadata of every stored SSO provider registered by metadata_url whose refresh is due (a day after the last fetch, or sooner by its cacheDuration / validUntil), one at a time — the same single-flight, backed-off fetch a sign-in uses, so a job and the sign-ins never fetch one URL twice in a window. Run it from a scheduled job: defineJob({ schedule: "0 * * * *", handler: () => refreshSsoMetadata() }).
+- `interface RefreshSsoMetadataOptions` — Options for refreshSsoMetadata.
+- `requestEmailVerification(config: AuthConfig, userOrEmail: Pick<AdapterUser, "email"> | string): Promise<EmailRequestResult>` — Email a verification link to a user (or an address). The link opens email.verifyPath (default {basePath}/verify, which verifies and redirects).
+- `requestPasswordReset(config: AuthConfig, email: string): Promise<EmailRequestResult>` — Email a password-reset link. The link opens email.resetPath (default {basePath}/reset) — a page your app renders, posting email, token and password to {basePath}/reset/confirm (or calling resetPassword).
+- `requireAuth(request: Request, options?: RequireAuthOptions): Promise<Response | null>` — Middleware guard: allow the request through when signed in, otherwise return a redirect to the sign-in page carrying a callbackUrl back to the target.
+- `interface RequireAuthOptions` — Options for requireAuth.
+- `requireBearer(config: AuthConfig, options?: RequireBearerOptions): ApiMiddleware<object, BearerContext>` — Require a valid bearer API token (denext auth): verifies Authorization: Bearer tok_…, loads the token's user, and extends the handler's context with BearerContext — or fails with a 401 unauthorized envelope before any schema runs. A valid token that lacks the required scope or role fails with 403 forbidden instead, so "who are you" stays distinguishable from "may you".
+- `interface RequireBearerOptions` — Options for requireBearer.
+- `requireSession(options?: RequireSessionOptions): ApiMiddleware<object, { session: AuthSession }>` — Require a signed-in viewer (denext auth): extends the context with { session }, or fails with a 401 unauthorized envelope before any schema runs. With role, a signed-in caller who holds none of the listed roles fails with a 403 forbidden envelope instead.
+- `interface RequireSessionOptions` — Options for requireSession.
+- `interface ResealOptions` — Options for resealTotpFactors.
+- `interface ResealReport` — What resealTotpFactors found and did — counts only, never a secret.
+- `resealTotpFactors(config: AuthConfig, options?: ResealOptions): Promise<ResealReport>` — Re-seal every TOTP factor that a retired secret (or a pre-sealing plaintext row) still holds under the current secret — the job behind denext auth reseal, also callable from a jobs/ module. Idempotent and resumable: run it again after an interruption. A real run ends with a read-only verification pass, whose count is the report's remaining; drop the retired secret once it is 0.
+- `resetPassword(config: AuthConfig, input: { email: string; token: string; password: string }): Promise<ResetPasswordResult>` — Redeem a password-reset token and set a new password: the configured hasher hashes it, adapter.setCredential stores it, every passkey of the user is removed, and every server-side session and bearer API token is revoked — a reset is how an owner takes an account back, so nothing a thief set up with a stolen session (a passkey registered from it included) survives it. Fires passwordReset (after sessionRevoked).
+- `type ResetPasswordResult = { ok: true; user: AdapterUser } | { ok: false; error: "invalid_token" | "invalid_password" }` — What resetPassword reports.
+- `resolveSupabaseKeys(config?: SupabaseKeysConfig, env?: (name: string) => string | undefined): Promise<SupabaseKeys>` — Resolve the configured key material (each field falling back to its environment variable). An empty value counts as unset.
+- `revokeAllSessions(userId: string): Promise<void>` — Revoke every session of userId — "sign out everywhere", the right call after a password change or a suspected cookie theft: the session store's records, every native app session family when the adapter has that group, and — with an adapter — every cookie session signed in before now, stateless ones included (the user's sessionsValidAfter). Fires the sessionRevoked event. Throws when there is nothing to revoke through: no adapter and no sessionStore.
+- `revokeApiToken(config: AuthConfig, id: string, options: { userId?: string }): Promise<boolean>` — Revoke a token by id — it stops authenticating immediately and can never be revived. Revoking an unknown (or already revoked) id is a no-op, not an error, and fires nothing; an actual revocation fires apiTokenRevoked (reason: "revoked").
+- `revokeSession(sessionId: string): Promise<void>` — Revoke one session by id, so its cookie stops authenticating from the next read — "sign out this device". Fires the sessionRevoked event.
+- `saml(options: SamlProviderOptions): SamlProvider` — A SAML 2.0 identity provider (Okta, Entra ID, Google Workspace, ADFS, Keycloak, …) on {basePath}/signin/:id. Sign-ins are SSO sign-ins: the account is the IdP's (an SSO user), its email is bound only on the provider's domains, and an existing account is never taken over unless linkExistingAccounts is set.
+- `type SamlBindingInput = { query: string } | { form: URLSearchParams }` — How a logout message arrived: the raw query (HTTP-Redirect) or the posted form.
+- `class SamlError extends Error` — A refused SAML message or bad SAML configuration. code is a stable machine code (see SamlErrorCode); the message is human-readable detail for logs. Never echo the message to an end user — report a generic sign-in failure.
+- `type SamlErrorCode = "malformed_xml" | "doctype_forbidden" | "malformed_response" | "unexpected_markup" | "unsigned" | "bad_signature" | "signature_wrapping" | "multiple_assertions" | "encrypted_assertion_unsupported" | "decryption_failed" | "status_not_success" | "bad_destination" | "bad_recipient" | "bad_subject_confirmation" | "bad_audience" | "bad_issuer" | "expired" | "not_yet_valid" | "in_response_to_mismatch" | "idp_initiated_disallowed" | "replay" | "unsupported_algorithm" | "bad_certificate" | "bad_metadata" | "bad_key" | "bad_binding"` — The stable machine codes a SamlError carries. Switch on code, never on the message (which is for logs and may change between versions).
+- `interface SamlIdpConfig` — A trusted SAML 2.0 Identity Provider.
+- `type SamlPrivateKey = string | JsonWebKey` — An SP private key: a PKCS #8 PEM (-----BEGIN PRIVATE KEY-----) or an RSA private JWK. Only RSA keys are supported (RSA-SHA256 signatures, RSA-OAEP key transport).
+- `interface SamlProvider` — A SAML 2.0 identity provider on denextAuth's own endpoints (saml({ … })): GET {basePath}/signin/:id sends the browser to the IdP with a signed-when-configured AuthnRequest, the IdP posts its Response back to POST {basePath}/callback/:id, and GET {basePath}/saml/:id/metadata publishes this service provider's metadata. The Response is verified by the same SAML implementation /auth/v1 uses, and the user is resolved by the same SSO rules: the account is an SSO user, signed in through this IdP only.
+- `type SamlProviderOptions = Omit<SamlProvider, "type">` — Options for saml: everything on a SamlProvider but its type.
+- `interface SamlProviderSp` — This service provider, as one SamlProvider presents itself to its IdP.
+- `interface SamlReplayCache` — Where assertion IDs are remembered so each is accepted once. Back it with something every replica shares (a database table, a KV store) when the SP runs on more than one process.
+- `interface SamlSpConfig` — This SAML 2.0 Service Provider.
+- `scryptHasher(options?: HashPasswordOptions): Hasher` — The default Hasher: salted **scrypt** through node:crypto, encoded as scrypt$N=…,r=…,p=…$salt$hash. Pass it explicitly to raise the cost: ``ts denextAuth({ hasher: scryptHasher({ cost: 2 ** 16 }), … }) `` Hashes stay self-describing, so raising the cost never invalidates existing ones.
+- `type SecondFactorResult = { ok: true; method: MfaMethod; factorId?: string } | { ok: false; error: "invalid_code" | "not_enrolled" }` — The outcome of verifySecondFactor: the method that verified, or why nothing did — "invalid_code" (wrong, replayed or spent) or "not_enrolled" (no verified factor).
+- `type SendVerificationRequest = (params: VerificationRequestParams) => Promise<void> | void` — Deliver a verification token — smtpMailer({ … }) is one; email verification, password reset, magic links and one-time codes all call this, and the flows that need it refuse to start when it is absent.
+- `sessionFromClaims(claims: SupabaseJwtClaims): AuthSession` — The denext session an authenticated access token stands for. user.emailVerified is left unset: the token's user_metadata is user-writable, so it is no evidence — read the stored user for it (auth() does).
+- `interface SessionStore` — Where store-backed sessions live. Every method may be sync or async; get must return only an **unexpired** session (treat expiresAt in the past as a miss).
+- `type SignInFailedReason = "invalid_credentials" | "invalid_mfa_code" | "invalid_passkey" | "rate_limited" | "access_denied" | "account_not_linked" | "adapter_error" | "invalid_state" | "invalid_request" | "config" | "oauth_failed" | "provider_error" | "invalid_nonce" | "invalid_token" | "captcha_failed"` — Why a sign-in attempt was refused, as signInFailed reports it — a closed set, so an app can switch over it exhaustively:
+- `signSupabaseJwt(keys: SupabaseKeys, claims: Record<string, unknown>): Promise<string>` — Sign claims as a compact JWT: ES256 under the current signing key, else HS256 under the legacy secret.
+- `slack(options: OAuthClientOptions): OAuthProvider` — Slack ("Sign in with Slack", OIDC). Claims come from the verified id_token; Slack's email_verified claim is honoured by the shared mapper.
+- `interface SmtpContent` — What SmtpMailerOptions.render returns.
+- `class SmtpError extends Error` — Why a send failed: the step, and the server's reply code when it answered.
+- `smtpMailer(options: SmtpMailerOptions): SmtpMailer` — A mailer over SMTP: pass it as denextAuth({ sendVerificationRequest: smtpMailer({ … }) }), and every verification email, password reset, magic link and one-time code goes out through it; mailer.send({ to, subject, text, html? }) sends anything else.
+- `interface SmtpMailer extends SendVerificationRequest` — A configured mailer: a sendVerificationRequest, and send() for any message.
+- `interface SmtpMailerOptions` — Options for smtpMailer.
+- `class SmtpMessageError extends Error` — Why a message can't be built.
+- `spendMfaAttempt(config: AuthConfig, input: { userId: string; request?: Request }): Promise<MfaAttemptResult>` — Spend one second-factor attempt from the user's MFA budget — the one the POST {basePath}/mfa* endpoints spend — before a Server Action checks a code with verifySecondFactor or confirmTotp, which spend nothing themselves. Every attempt counts, right or wrong, so a correct guess never resets the count. The per-user budget is rateLimit.mfa (5 per 5 minutes by default), and the client IP's bucket counts too when a request is in scope. Pass the config you passed to denextAuth() so the endpoints and your actions share one budget.
+- `spMetadataXml(sp: SamlSpConfig, options: { nameIdFormat?: string; wantAssertionsSigned?: boolean }): string` — This SP's SAML 2.0 metadata (an EntityDescriptor with one SPSSODescriptor), for the IdP administrator to import: its signing and encryption certificates (when configured), its SingleLogoutService (HTTP-Redirect and HTTP-POST, when sp.sloUrl is set), the NameID format and the HTTP-POST AssertionConsumerService.
+- `sqliteAuthAdapter(options?: SqliteAuthAdapterOptions): AuthAdapter` — Build the durable AuthAdapter on Deno's built-in node:sqlite: every method group (users, accounts, verification tokens, credentials, API tokens, MFA, native app sessions, passkeys, account deletion) plus a sessions store over the **same** database handle and an idempotent close().
+- `interface SqliteAuthAdapterOptions` — Options for sqliteAuthAdapter.
+- `sqliteSessionStore(options?: SqliteSessionStoreOptions): SessionStore` — A durable SessionStore on Deno's built-in node:sqlite.
+- `interface SqliteSessionStoreOptions` — Options for sqliteSessionStore.
+- `interface SsoAttributeMapping` — GoTrue's SAML attribute_mapping.
+- `interface SsoAttributeMappingKey` — How a SAML attribute maps to a user field — GoTrue's attribute_mapping.keys[field]: the value of the attribute name (or the first of names present), else default; array keeps every value.
+- `interface SsoMetadataRefreshSummary` — What refreshSsoMetadata did.
+- `interface SsoProviderRecord` — A stored SAML 2.0 identity provider of the /auth/v1 SSO admin API (/admin/sso/providers). The entity id is unique across providers, and so is every domain.
+- `type SsoProviderWrite = "ok" | "not_found" | "entity_id_exists" | "domain_exists"` — What a create / update of an SsoProviderRecord came to.
+- `interface SsoSessionIndexRecord` — A stateless cookie session a SAML sign-in started: Single Logout's session index.
+- `interface SsoSessionRecord` — An /auth/v1 session that a SAML assertion started — what an IdP-initiated LogoutRequest (NameID + SessionIndex) is resolved to.
+- `SUPABASE_KEY_ENV: { publishableKey: string; secretKey: string; jwtSecret: string; signingKeys: string }` — Environment variables the keys default to.
+- `supabaseJwks(keys: SupabaseKeys): { keys: JsonWebKey[] }` — The JWKS document — the public halves of the ES256 keys (empty under HS256 only: a symmetric secret is never published).
+- `interface SupabaseJwtClaims` — Verified JWT claims.
+- `class SupabaseKeyError extends Error` — A refused token or API key. Its message never contains the presented value.
+- `type SupabaseKeyErrorCode = "bad_jwt" | "jwt_expired" | "invalid_api_key"` — Why a token or key was refused — GoTrue / PostgREST-shaped codes.
+- `interface SupabaseKeys` — Resolved key material. Build it with resolveSupabaseKeys.
+- `interface SupabaseKeysConfig` — The key material for backend({ supabase }). Every field defaults to its environment variable.
+- `type SupabaseRole = "anon" | "authenticated" | "service_role"` — The roles a Supabase JWT or API key can carry.
+- `interface SupabaseSigningKey` — One ES256 key: its id, the private key (signing) and the public JWK (JWKS + verifying).
+- `interface TenantIssuer` — How a multi-tenant provider's id_token issuer is checked (see OAuthProvider.tenantIssuer).
+- `totpAuthUri(options: TotpAuthUriOptions): string` — Build the otpauth://totp/… provisioning URI (Google Authenticator key-URI format) to render as a QR code or a link. The label is Issuer:account with each part percent-encoded (so a : inside either part can't forge the separator), and every query value is percent-encoded too (a space is %20, never +).
+- `interface TotpAuthUriOptions` — Options for totpAuthUri.
+- `interface TotpEnrollment` — A fresh, unconfirmed TOTP enrollment, as enrollTotp returns it.
+- `totpQrSvg(uri: string, options?: TotpQrSvgOptions): string` — Render the otpauth:// provisioning URI totpAuthUri (or enrollTotp) returns as a QR code, as SVG markup — for an authenticator app to scan. Dependency-free: the symbol comes from denext's own ISO/IEC 18004 encoder (byte mode, Reed–Solomon error correction, the smallest version that fits, the lowest-penalty mask), and the markup is a single <path> with no script and no external reference, safe to inline under a strict CSP.
+- `interface TotpQrSvgOptions` — Options for totpQrSvg.
+- `interface TotpVerifyOptions` — Options for verifyTotp.
+- `type TotpVerifyResult = { ok: true; step: number } | { ok: false; error: "invalid_code" }` — The outcome of verifyTotp: on a match, the time step the code belongs to — hand it to the adapter's claimTotpStep so the same code can't be presented twice.
+- `updateAuthSession(): Promise<AuthSession | null>` — Read the session **and** slide its expiry forward when session.updateAge has elapsed — the explicit version of what GET {basePath}/session, requireAuth and requireSession() do for you. Call it from a Server Action or a route.ts handler (anywhere the response has not been sent yet); the refreshed cookie rides that response. In a streamed Server Component use auth instead — a Set-Cookie written after the headers flush is dropped silently. A session due to slide whose user is an SSO user is ended instead (its identity provider is that user's only way in).
+- `interface UserinfoRequestInput` — What OAuthProvider.userinfoRequest gets.
+- `type VerificationPurpose = "email" | "reset" | "magic" | "otp" | "sms"` — What a verification token is for (one token space per purpose). "sms" is a phoneOtp() sign-in code, whose identifier is an E.164 phone number rather than an email address.
+- `interface VerificationRequestParams` — What AuthConfig.sendVerificationRequest is handed for each outbound token.
+- `interface VerificationTokenRecord` — A single-use token proving control of an identifier (an email verification link, a password-reset link, a magic link, a one-time code). Only the **hash** is stored, so a database read never yields a usable token.
+- `interface VerificationTokenRef` — Identifies one verification token (the tuple its uniqueness is scoped by).
+- `interface VerifiedLogoutRequest` — A LogoutRequest that passed every check.
+- `interface VerifiedLogoutResponse` — A LogoutResponse that passed every check.
+- `interface VerifiedSamlAssertion` — The claims of a Response that passed every check.
+- `verifyAccessToken(keys: SupabaseKeys, token: string, config?: AuthConfig | null, options?: VerifySupabaseJwtOptions): Promise<SupabaseJwtClaims>` — Verify a Supabase JWT and, for a user's access token, that its session is still live (when the adapter keeps sessions): not revoked, not expired, the same user.
+- `verifyApiToken(config: AuthConfig, presented: string): Promise<ApiTokenRecord | null>` — Verify a presented bearer token: hash it, look the hash up (an indexed exact match — no secret is ever compared in-process), and check it is still live.
+- `verifyEmail(config: AuthConfig, input: { email: string; token: string }): Promise<VerifyEmailResult>` — Redeem an email-verification token and mark the address verified (emailVerified, epoch seconds, through adapter.updateUser). Fires emailVerified.
+- `type VerifyEmailResult = { ok: true; user: AdapterUser } | { ok: false; error: "invalid_token" }` — What verifyEmail reports.
+- `interface VerifyLogoutOptions` — Options for verifyLogoutRequest / verifyLogoutResponse.
+- `verifyLogoutRequest(options: VerifyLogoutOptions): Promise<VerifiedLogoutRequest>` — Verify an IdP-initiated LogoutRequest.
+- `verifyLogoutResponse(options: VerifyLogoutOptions & { expectedInResponseTo: string }): Promise<VerifiedLogoutResponse>` — Verify the LogoutResponse answering an SP-initiated LogoutRequest.
+- `verifyPassword(password: string, stored: string, options?: HashPasswordOptions): Promise<boolean>` — Verify a password against a hash produced by hashPassword. The comparison is constant-time (timingSafeEqual), and a malformed/unsupported stored value — an empty column, a legacy format, a corrupted row — returns false rather than throwing, so an authorize callback can't leak a stack trace or a 500. That rejection still runs a full scrypt derivation, so an unknown account takes as long to reject as a wrong password for a known one (no user-enumeration timing oracle).
+- `verifySamlResponse(options: VerifySamlResponseOptions): Promise<VerifiedSamlAssertion>` — Verify an HTTP-POST-binding SAML 2.0 Response and return its Assertion's claims.
+- `interface VerifySamlResponseOptions` — Options for verifySamlResponse.
+- `verifySecondFactor(config: AuthConfig, input: { userId: string; code: string; challengeId?: string; factorId?: string }): Promise<SecondFactorResult>` — Check a second-factor proof for a user with a verified factor: a TOTP code from any of their TOTP factors (its step claimed — a replay is refused), the code of an open SMS challenge (challengeId), or a backup code (spent on a match).
+- `verifySupabaseJwt(keys: SupabaseKeys, token: string, options?: VerifySupabaseJwtOptions): Promise<SupabaseJwtClaims>` — Verify a JWT signed by these keys: the signature (ES256 by kid, or HS256 under the legacy secret), exp (required), nbf / iat (not in the future) and the role (one of Supabase's three; an authenticated token needs a sub).
+- `interface VerifySupabaseJwtOptions` — Options for verifySupabaseJwt.
+- `verifyTotp(secret: string, code: string, options?: TotpVerifyOptions): Promise<TotpVerifyResult>` — Verify a TOTP code (RFC 6238 over RFC 4226 HOTP, HMAC-SHA-1) against a base32 secret, accepting any step within ±window of the current one. Whitespace in the code is stripped ("123 456"); anything else malformed — non-digits, the wrong length, a secret that isn't base32 — is { ok: false }, never a throw. Every candidate step is computed and compared in constant time; the loop never exits early on a match.
+- `interface Web3NonceAdapter` — The Web3 sign-in group.
+
 ### `denext/client`
 
 - `act<T>(callback: () => T | Promise<T>): Promise<T>` — act(callback) — the React test helper. Runs callback, flushes all pending state updates and effects synchronously, and returns a thenable so both sync and async usage work.

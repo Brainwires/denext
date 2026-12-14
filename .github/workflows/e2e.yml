@@ -113,6 +113,14 @@ jobs:
           path: ${{ steps.gleam-pin.outputs.path }}
           key: ${{ steps.gleam-pin.outputs.key }}
 
+      - name: Put denext's Deno toolchain on PATH
+        # The pinned build users run (scripts/ci/toolchain-on-path.ts; verified, cached in DENO_DIR):
+        # every later step's `deno` is the toolchain (with built-in Deno.SQL for Prisma/DB E2Es).
+        run: deno run -A scripts/ci/toolchain-on-path.ts
+
+      - name: Install the pinned Gleam compiler
+        run: deno run -A cli.ts runtime install --with gleam
+
       - name: Install Playwright's Chromium and WebKit
         # tests/e2e/spa-shell.e2e.test.ts drives both engines through playwright-core (pinned in
         # deno.json); under CI=1 it fails rather than skips when they are missing.
@@ -123,11 +131,26 @@ jobs:
         # apps and drives hydration + next-compat pages in a real browser.
         run: deno task test:e2e
         env:
+          DENEXT_TEST_GLEAM: ${{ steps.gleam-pin.outputs.path }}/gleam
           # examples/clerk's keyed e2e (tests/e2e/clerk.e2e.test.ts) runs against a Clerk
           # development instance only when these repository secrets exist; without them it is
           # skipped with a message. The test never prints them.
           CLERK_TEST_PUBLISHABLE_KEY: ${{ secrets.CLERK_TEST_PUBLISHABLE_KEY }}
           CLERK_TEST_SECRET_KEY: ${{ secrets.CLERK_TEST_SECRET_KEY }}
+
+      - name: TanStack Start installed-example compiler/mock/export probes
+        # These 3 probes are ignored in test:unit when examples/tanstack-start is not installed;
+        # test:e2e above installed it, so run them here and verify none are ignored.
+        run: |
+          set -o pipefail
+          NO_COLOR=1 deno test -A \
+            tests/tanstack-start-plugin.test.ts \
+            tests/tanstack-start-mock.test.ts \
+            tests/tanstack-start-export.test.ts 2>&1 | tee "$RUNNER_TEMP/tss-probes.txt"
+          if grep -E '\.\.\. ignored|[1-9][0-9]* ignored' "$RUNNER_TEMP/tss-probes.txt"; then
+            echo "::error::a TanStack Start probe test was ignored"
+            exit 1
+          fi
 
   # Migration beds: clone SHA-pinned real-world apps (tests/migration-bed/*.test.ts), run
   # `denext migrate` against this checkout, build, serve, and render-assert routes. Every
@@ -175,6 +198,9 @@ jobs:
           key: ${{ runner.os }}-deno-${{ hashFiles('deno.lock') }}
           restore-keys: ${{ runner.os }}-deno-
 
+      - name: Put denext's Deno toolchain on PATH
+        run: deno run -A scripts/ci/toolchain-on-path.ts
+
       - name: Install Chromium's system libraries
         # A bed with a `browser` check (tests/migration-bed/_bed.ts) hydrates a page in headless
         # Chromium through astral, which downloads its own pinned Chromium but not the shared
@@ -213,6 +239,9 @@ jobs:
           path: ~/.cache/deno
           key: ${{ runner.os }}-deno-${{ hashFiles('deno.lock') }}
           restore-keys: ${{ runner.os }}-deno-
+
+      - name: Put denext's Deno toolchain on PATH
+        run: deno run -A scripts/ci/toolchain-on-path.ts
 
       - name: Timer stress (10 seeded runs)
         run: deno task test:stress --runs 10

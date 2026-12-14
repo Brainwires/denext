@@ -17,7 +17,7 @@ import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { copy } from "@std/fs";
 import { fromFileUrl, join } from "@std/path";
 import type { Page } from "@astral/astral";
-import { buildAndServe, launchBrowser, pollFor, startDevOnDir } from "./harness.ts";
+import { buildAndServe, launchBrowser, pollFor, skipOrFailInCi, startDevOnDir } from "./harness.ts";
 import { staticExport } from "../../src/build/export.ts";
 import { stopNextCompat } from "../../src/build/next-compat.ts";
 import { sha256Base64 } from "../../src/server/csp.ts";
@@ -64,12 +64,15 @@ async function setup(): Promise<string | null> {
       signal: AbortSignal.timeout(INSTALL_TIMEOUT_MS),
     }).output();
     if (out.success) return dir;
-    console.warn("e2e: npm install failed — skipping.\n" + new TextDecoder().decode(out.stderr));
+    await Deno.remove(dir, { recursive: true }).catch(() => {});
+    skipOrFailInCi("e2e: npm install failed — skipping.\n" + new TextDecoder().decode(out.stderr));
+    return null;
   } catch (e) {
-    console.warn(`e2e: npm install unavailable (${e}) — skipping.`);
+    await Deno.remove(dir, { recursive: true }).catch(() => {});
+    if (e instanceof Error && e.message.startsWith("CI cannot skip")) throw e;
+    skipOrFailInCi(`e2e: npm install unavailable (${e}) — skipping.`);
+    return null;
   }
-  await Deno.remove(dir, { recursive: true }).catch(() => {});
-  return null;
 }
 
 /** The server render's checks: react-native-web's markup, and its sheet in the head. */

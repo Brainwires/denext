@@ -10,7 +10,7 @@
 
 import { assert, assertStringIncludes } from "@std/assert";
 import { fromFileUrl, join } from "@std/path";
-import { assertServerActionInsert, runDeno, startCliServer } from "./harness.ts";
+import { assertServerActionInsert, runDeno, skipOrFailInCi, startCliServer } from "./harness.ts";
 
 const EXAMPLE = fromFileUrl(new URL("../../examples/prisma", import.meta.url));
 const CLI = fromFileUrl(new URL("../../cli.ts", import.meta.url));
@@ -32,7 +32,7 @@ Deno.test({
   // 1. Full setup: bundle the compat shim, install, prisma generate, prisma db push.
   const setup = await runDeno(["task", "setup"], EXAMPLE, SETUP_TIMEOUT_MS);
   if (!setup.ok) {
-    console.warn(
+    skipOrFailInCi(
       "e2e: `deno task setup` failed (offline / npm unreachable?) — skipping.\n" + setup.out,
     );
     return;

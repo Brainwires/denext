@@ -14,7 +14,7 @@
 
 import { assert, assertStringIncludes } from "@std/assert";
 import { fromFileUrl } from "@std/path";
-import { assertServerActionInsert, runDeno, startCliServer } from "./harness.ts";
+import { assertServerActionInsert, runDeno, skipOrFailInCi, startCliServer } from "./harness.ts";
 
 const EXAMPLE = fromFileUrl(new URL("../../examples/drizzle", import.meta.url));
 const CLI = fromFileUrl(new URL("../../cli.ts", import.meta.url));
@@ -33,7 +33,7 @@ Deno.test({
   // 1. Install deps (drizzle-orm from npm + the local better-sqlite3 shim).
   const install = await runDeno(["install"], EXAMPLE, INSTALL_TIMEOUT_MS);
   if (!install.ok) {
-    console.warn(
+    skipOrFailInCi(
       "e2e: `deno install` failed (npm unreachable / offline?) — skipping.\n" + install.out,
     );
     return;

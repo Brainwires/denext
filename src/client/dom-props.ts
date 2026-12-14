@@ -195,18 +195,25 @@ function setFormDefault(el: Element, name: string, value: unknown, oldValue: unk
   else if (oldValue === undefined) field.value = field.value || String(value);
 }
 
+/** Sync a `<select>`'s selected `<option>`s from a scalar or array `value`. */
+function syncSelect(el: Element, value: unknown, multiple: boolean): void {
+  if (!Array.isArray(value) && "value" in el) (el as unknown as { value: unknown }).value = value;
+  const opts = (el as HTMLSelectElement).options;
+  if (!opts) return;
+  const want = [value].flat().map(String);
+  for (const o of opts) {
+    const on = want.includes(o.value);
+    if (on || multiple) o.selected = on;
+  }
+}
+
 /**
  * Select a freshly mounted `<select>`'s options from its `value` (else `defaultValue`), once
  * its options are in it — react-dom's postMountWrapper. Later `defaultValue` changes don't apply.
  */
 export function initSelect(el: Element, props: Record<string, unknown>): void {
   const v = props.value ?? props.defaultValue;
-  if (v == null) return;
-  const want = [v].flat().map(String);
-  for (const o of (el as HTMLSelectElement).options) {
-    const on = want.includes(o.value);
-    if (on || props.multiple) o.selected = on;
-  }
+  if (v != null) syncSelect(el, v, !!props.multiple);
 }
 
 function removeClearedProps(
@@ -492,53 +499,33 @@ function removeListener(el: Element, state: HostState, prop: string): void {
   }
 }
 
-const XLINK_NAMESPACE = "http://www.w3.org/1999/xlink";
-const XML_NAMESPACE = "http://www.w3.org/XML/1998/namespace";
-const XMLNS_NAMESPACE = "http://www.w3.org/2000/xmlns/";
-
-/** React camelCase aliases for XML/XLink namespaced SVG attributes. */
-const NAMESPACED_ATTR_ALIASES: Readonly<Record<string, string>> = {
-  xlinkActuate: "xlink:actuate",
-  xlinkArcrole: "xlink:arcrole",
-  xlinkHref: "xlink:href",
-  xlinkRole: "xlink:role",
-  xlinkShow: "xlink:show",
-  xlinkTitle: "xlink:title",
-  xlinkType: "xlink:type",
-  xmlBase: "xml:base",
-  xmlLang: "xml:lang",
-  xmlSpace: "xml:space",
-  xmlnsXlink: "xmlns:xlink",
+const NS_URIS: Record<string, string> = {
+  xlink: "http://www.w3.org/1999/xlink",
+  xml: "http://www.w3.org/XML/1998/namespace",
+  xmlns: "http://www.w3.org/2000/xmlns/",
 };
+const NS_ALIAS = /^(xlink|xmlns|xml)([A-Z][a-z]+)$/;
 
-/** Namespace URI for a prefixed XML/XLink attribute name, or null for unprefixed attributes. */
-function attrNamespace(attr: string): string | null {
-  if (attr.startsWith("xlink:")) return XLINK_NAMESPACE;
-  if (attr.startsWith("xml:")) return XML_NAMESPACE;
-  if (attr.startsWith("xmlns:")) return XMLNS_NAMESPACE;
-  return null;
-}
-
-/** Set an attribute (using `setAttributeNS` for `xlink:`/`xml:`/`xmlns:` namespaced attrs). */
+/** Set or remove a DOM attribute, using `*AttributeNS` for `xlink:`/`xml:`/`xmlns:` namespaced attrs. */
 function writeDomAttribute(el: Element, attr: string, value: string): void {
-  const ns = attrNamespace(attr);
-  if (ns && typeof el.setAttributeNS === "function") el.setAttributeNS(ns, attr, value);
+  const i = attr.indexOf(":");
+  const ns = i > 0 ? NS_URIS[attr.slice(0, i)] : undefined;
+  if (ns && el.setAttributeNS) el.setAttributeNS(ns, attr, value);
   else el.setAttribute(attr, value);
 }
 
-/** Remove an attribute (using `removeAttributeNS` for `xlink:`/`xml:`/`xmlns:` namespaced attrs). */
 function removeDomAttribute(el: Element, attr: string): void {
-  const ns = attrNamespace(attr);
-  if (ns && typeof el.removeAttributeNS === "function") {
-    el.removeAttributeNS(ns, attr.slice(attr.indexOf(":") + 1));
-  } else el.removeAttribute(attr);
+  const i = attr.indexOf(":");
+  const ns = i > 0 ? NS_URIS[attr.slice(0, i)] : undefined;
+  if (ns && el.removeAttributeNS) el.removeAttributeNS(ns, attr.slice(i + 1));
+  else el.removeAttribute(attr);
 }
 
 function normalizeAttr(name: string): string {
   if (name === "className") return "class";
   if (name === "htmlFor") return "for";
-  if (hasOwn.call(NAMESPACED_ATTR_ALIASES, name)) return NAMESPACED_ATTR_ALIASES[name];
-  return name;
+  const m = NS_ALIAS.exec(name);
+  return m ? `${m[1]}:${m[2].toLowerCase()}` : name;
 }
 
 // SVG attributes that are genuinely camelCase in the DOM and must NOT be kebab-cased.
@@ -575,25 +562,6 @@ export function domAttrName(el: Element, name: string): string {
     return base.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
   }
   return base;
-}
-
-/** Sync a controlled `<select>`'s selected `<option>`s from a scalar or array `value`. */
-function setSelectValue(el: Element, value: unknown): void {
-  const sel = el as HTMLSelectElement;
-  if (Array.isArray(value)) {
-    const want = value.map(String);
-    if (sel.options) {
-      for (const o of sel.options) o.selected = want.includes(o.value);
-    }
-    return;
-  }
-  if ("value" in el) (el as unknown as { value: unknown }).value = value;
-  if (sel.options) {
-    const str = String(value);
-    for (const o of sel.options) {
-      if (o.value === str) o.selected = true;
-    }
-  }
 }
 
 function shouldDropAttr(name: string, value: unknown, tag: string): boolean {
@@ -637,7 +605,7 @@ function setAttribute(el: Element, name: string, value: unknown): void {
   }
   if (attr === "value") {
     if (tag === "select") {
-      setSelectValue(el, value);
+      syncSelect(el, value, Array.isArray(value));
       return;
     }
     // Reflect form values onto the property too so inputs stay controlled.

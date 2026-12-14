@@ -263,6 +263,12 @@ async function assertSharedRuntimeChunk(clientDir: string): Promise<void> {
  * chaining in the effect checks, with no budget change (measured 64,916 → 64,912 B on the
  * toolchain; only a real promise or iterable takes the seam, any other object goes straight to the
  * element-brand refusal).
+ * Raised 65,000 → 66,500 B on 2026-12-14 (measured 66,047 B on the toolchain, +1,135 B): Wave 2
+ * React core reliability fixes — controlled `<input checked>` and `<select multiple>` sync,
+ * `undefined`-cleared prop teardown (`dangerouslySetInnerHTML`/`action`/`style`), XML/XLink
+ * namespaced SVG attributes (`setAttributeNS`/`removeAttributeNS`), `unmountRoot` multi-sibling
+ * cleanup + concurrent transition cancellation, and commit-phase deferral of hydrated host
+ * mutations/listeners so `SUSPENDED_ROOT` retries never dirty live server DOM.
  */
 async function assertBundleBudgets(clientDir: string): Promise<void> {
   let sharedTotal = 0;
@@ -279,7 +285,7 @@ async function assertBundleBudgets(clientDir: string): Promise<void> {
 }
 
 /** The shared-chunk budget for examples/hello, in raw bytes (its history is in the comment above). */
-const SHARED_BUDGET = 65_000;
+const SHARED_BUDGET = 66_500;
 
 /** The over-budget message: how far over, how to reproduce it, and the two ways out. */
 function budgetMessage(total: number): string {

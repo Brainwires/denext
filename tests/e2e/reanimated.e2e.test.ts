@@ -33,6 +33,7 @@ import {
   launchBrowser,
   pollFor,
   type RunningServer,
+  skipOrFailInCi,
   startSpaDevOnDir,
 } from "./harness.ts";
 
@@ -83,12 +84,15 @@ async function setup(): Promise<string | null> {
       signal: AbortSignal.timeout(INSTALL_TIMEOUT_MS),
     }).output();
     if (out.success) return dir;
-    console.warn("e2e: npm install failed — skipping.\n" + new TextDecoder().decode(out.stderr));
+    await Deno.remove(dir, { recursive: true }).catch(() => {});
+    skipOrFailInCi("e2e: npm install failed — skipping.\n" + new TextDecoder().decode(out.stderr));
+    return null;
   } catch (e) {
-    console.warn(`e2e: npm install unavailable (${e}) — skipping.`);
+    await Deno.remove(dir, { recursive: true }).catch(() => {});
+    if (e instanceof Error && e.message.startsWith("CI cannot skip")) throw e;
+    skipOrFailInCi(`e2e: npm install unavailable (${e}) — skipping.`);
+    return null;
   }
-  await Deno.remove(dir, { recursive: true }).catch(() => {});
-  return null;
 }
 
 /** `[data-testid=<id>]` in the page. */
