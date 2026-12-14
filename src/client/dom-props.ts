@@ -89,7 +89,7 @@ function removeValue(el: Element, name: string, oldValue: unknown): void {
     return patchStyle(el, oldValue as Record<string, unknown>, undefined);
   }
   const attr = domAttrName(el, name);
-  if (isValidAttrName(attr)) el.removeAttribute(attr);
+  if (isValidAttrName(attr)) removeDomAttribute(el, attr);
 }
 
 /**
@@ -115,6 +115,10 @@ function htmlOf(value: unknown): unknown {
 /** Raw HTML injection (React parity): apply innerHTML; warn (dev) about the XSS sink. */
 function applyDangerousHtml(el: Element, value: unknown): void {
   const html = htmlOf(value);
+  if (html == null) {
+    el.innerHTML = "";
+    return;
+  }
   if (typeof html !== "string") return;
   devWarnings?.html(el.tagName.toLowerCase());
   el.innerHTML = html;
@@ -141,6 +145,12 @@ function setProp(
       return setFormAction(el, state, value as (payload: unknown) => void, onError);
     }
     reportError(reconcilerError(ERR_FORM_ACTIONS_OFF, name));
+  } else if (
+    (typeof __DENEXT_FORM_ACTIONS__ === "undefined" || __DENEXT_FORM_ACTIONS__) &&
+    isFormActionProp(name, oldValue)
+  ) {
+    // Switched from `action={fn}` to a string URL or null: tear down the function action first.
+    removeFormAction(el, state);
   }
   // Compared by `__html` (React parity): a fresh `{ __html }` object of the same markup each
   // render must not re-create the nodes.
@@ -161,9 +171,11 @@ function setValue(el: Element, name: string, value: unknown, oldValue: unknown):
   // inline properties — floating-ui's `--available-*`/`--anchor-*` vars, any imperative
   // `element.style` write — survive re-renders. A whole-attribute rewrite would wipe them
   // and drive a reposition loop. String styles fall through to setAttribute.
-  if (name === "style" && typeof value === "object") {
-    const prev = typeof oldValue === "object" ? oldValue as Record<string, unknown> : undefined;
-    return patchStyle(el, prev, value as Record<string, unknown>);
+  if (name === "style" && (value === null || typeof value === "object")) {
+    const prev = oldValue !== null && typeof oldValue === "object"
+      ? oldValue as Record<string, unknown>
+      : undefined;
+    return patchStyle(el, prev, (value ?? undefined) as Record<string, unknown> | undefined);
   }
   setAttribute(el, name, value);
 }
@@ -197,6 +209,21 @@ export function initSelect(el: Element, props: Record<string, unknown>): void {
   }
 }
 
+function removeClearedProps(
+  el: Element,
+  state: HostState,
+  oldProps: Record<string, unknown>,
+  newProps: Record<string, unknown>,
+): void {
+  // Remove props gone or explicitly cleared to `undefined`. (`for…in` + own-key check:
+  // Object.keys' keys, in its order, without the array — applyProps runs for every element.)
+  for (const name in oldProps) {
+    if (!hasOwn.call(oldProps, name) || isReconcilerProp(name)) continue;
+    if (hasOwn.call(newProps, name) && newProps[name] !== undefined) continue;
+    if (oldProps[name] !== undefined) removeProp(el, state, name, oldProps[name]);
+  }
+}
+
 export function applyProps(
   el: Element,
   state: HostState,
@@ -205,12 +232,7 @@ export function applyProps(
   onError: ErrorRouter,
   attachRef = true,
 ): void {
-  // Remove props gone or changed. (`for…in` + own-key check: Object.keys' keys, in its order,
-  // without the array — applyProps runs for every element a render mounts or changes.)
-  for (const name in oldProps) {
-    if (!hasOwn.call(oldProps, name) || isReconcilerProp(name) || name in newProps) continue;
-    removeProp(el, state, name, oldProps[name]);
-  }
+  removeClearedProps(el, state, oldProps, newProps);
   // Refs: attach/detach with React-19 semantics (support cleanup-returning callback refs;
   // detach the old ref when it changes). Handled outside the loop so the previous and next
   // ref can be compared. A fresh MOUNT skips this (`attachRef: false`) and defers the ref to
@@ -218,7 +240,9 @@ export function applyProps(
   if (attachRef) updateRef(state, oldProps.ref, newProps.ref, el);
   for (const name in newProps) {
     if (!hasOwn.call(newProps, name) || isReconcilerProp(name)) continue;
-    setProp(el, state, name, newProps[name], oldProps[name], onError);
+    const next = newProps[name];
+    if (next === undefined) continue;
+    setProp(el, state, name, next, oldProps[name], onError);
   }
 }
 
@@ -468,9 +492,52 @@ function removeListener(el: Element, state: HostState, prop: string): void {
   }
 }
 
+const XLINK_NAMESPACE = "http://www.w3.org/1999/xlink";
+const XML_NAMESPACE = "http://www.w3.org/XML/1998/namespace";
+const XMLNS_NAMESPACE = "http://www.w3.org/2000/xmlns/";
+
+/** React camelCase aliases for XML/XLink namespaced SVG attributes. */
+const NAMESPACED_ATTR_ALIASES: Readonly<Record<string, string>> = {
+  xlinkActuate: "xlink:actuate",
+  xlinkArcrole: "xlink:arcrole",
+  xlinkHref: "xlink:href",
+  xlinkRole: "xlink:role",
+  xlinkShow: "xlink:show",
+  xlinkTitle: "xlink:title",
+  xlinkType: "xlink:type",
+  xmlBase: "xml:base",
+  xmlLang: "xml:lang",
+  xmlSpace: "xml:space",
+  xmlnsXlink: "xmlns:xlink",
+};
+
+/** Namespace URI for a prefixed XML/XLink attribute name, or null for unprefixed attributes. */
+function attrNamespace(attr: string): string | null {
+  if (attr.startsWith("xlink:")) return XLINK_NAMESPACE;
+  if (attr.startsWith("xml:")) return XML_NAMESPACE;
+  if (attr.startsWith("xmlns:")) return XMLNS_NAMESPACE;
+  return null;
+}
+
+/** Set an attribute (using `setAttributeNS` for `xlink:`/`xml:`/`xmlns:` namespaced attrs). */
+function writeDomAttribute(el: Element, attr: string, value: string): void {
+  const ns = attrNamespace(attr);
+  if (ns && typeof el.setAttributeNS === "function") el.setAttributeNS(ns, attr, value);
+  else el.setAttribute(attr, value);
+}
+
+/** Remove an attribute (using `removeAttributeNS` for `xlink:`/`xml:`/`xmlns:` namespaced attrs). */
+function removeDomAttribute(el: Element, attr: string): void {
+  const ns = attrNamespace(attr);
+  if (ns && typeof el.removeAttributeNS === "function") {
+    el.removeAttributeNS(ns, attr.slice(attr.indexOf(":") + 1));
+  } else el.removeAttribute(attr);
+}
+
 function normalizeAttr(name: string): string {
   if (name === "className") return "class";
   if (name === "htmlFor") return "for";
+  if (hasOwn.call(NAMESPACED_ATTR_ALIASES, name)) return NAMESPACED_ATTR_ALIASES[name];
   return name;
 }
 
@@ -500,6 +567,7 @@ const SVG_KEEP_CAMELCASE = /* @__PURE__ */ new Set(
  */
 export function domAttrName(el: Element, name: string): string {
   const base = normalizeAttr(name);
+  if (base.includes(":")) return base;
   if (
     el.namespaceURI === SVG_NAMESPACE && /[a-z][A-Z]/.test(base) &&
     !SVG_KEEP_CAMELCASE.has(base) && !base.startsWith("data") && !base.startsWith("aria")
@@ -507,6 +575,37 @@ export function domAttrName(el: Element, name: string): string {
     return base.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
   }
   return base;
+}
+
+/** Sync a controlled `<select>`'s selected `<option>`s from a scalar or array `value`. */
+function setSelectValue(el: Element, value: unknown): void {
+  const sel = el as HTMLSelectElement;
+  if (Array.isArray(value)) {
+    const want = value.map(String);
+    if (sel.options) {
+      for (const o of sel.options) o.selected = want.includes(o.value);
+    }
+    return;
+  }
+  if ("value" in el) (el as unknown as { value: unknown }).value = value;
+  if (sel.options) {
+    const str = String(value);
+    for (const o of sel.options) {
+      if (o.value === str) o.selected = true;
+    }
+  }
+}
+
+function shouldDropAttr(name: string, value: unknown, tag: string): boolean {
+  if (value == null || value === false) return true;
+  if ((name === "src" || name === "href") && typeof value === "boolean") return true;
+  return dropsEmptyUrl(name, value, tag);
+}
+
+function syncCheckedProp(el: Element, attr: string, checked: boolean): void {
+  if (attr === "checked" && "checked" in el) {
+    (el as unknown as { checked: boolean }).checked = checked;
+  }
 }
 
 function setAttribute(el: Element, name: string, value: unknown): void {
@@ -519,16 +618,14 @@ function setAttribute(el: Element, name: string, value: unknown): void {
   if (typeof value === "boolean" && isBooleanishAttr(name)) value = String(value);
   const tag = el.tagName.toLowerCase();
   // React removes a boolean or an empty `src`/`href` (except `<a href="">`, a reload link).
-  const urlAttr = name === "src" || name === "href";
-  if (
-    value == null || value === false || (urlAttr && typeof value === "boolean") ||
-    dropsEmptyUrl(name, value, tag)
-  ) {
-    el.removeAttribute(attr);
+  if (shouldDropAttr(name, value, tag)) {
+    syncCheckedProp(el, attr, false);
+    removeDomAttribute(el, attr);
     return;
   }
   if (value === true) {
-    el.setAttribute(attr, "");
+    syncCheckedProp(el, attr, true);
+    writeDomAttribute(el, attr, "");
     return;
   }
   if (attr === "style" && typeof value === "object") {
@@ -538,19 +635,23 @@ function setAttribute(el: Element, name: string, value: unknown): void {
     patchStyle(el, undefined, value as Record<string, unknown>);
     return;
   }
-  // Reflect form values onto the property too so inputs stay controlled.
-  if (attr === "value" && "value" in el) {
-    (el as unknown as { value: unknown }).value = value;
+  if (attr === "value") {
+    if (tag === "select") {
+      setSelectValue(el, value);
+      return;
+    }
+    // Reflect form values onto the property too so inputs stay controlled.
+    if ("value" in el) (el as unknown as { value: unknown }).value = value;
   }
   // Drop a dangerous URL scheme (javascript:/vbscript:/executable data:) before
   // it reaches a URL-bearing attribute — the same guard the SSR serializer applies.
   const str = String(value);
   if (refusesUrlAttr(tag, attr, str)) {
     devWarnings?.url(attr, str);
-    el.removeAttribute(attr);
+    removeDomAttribute(el, attr);
     return;
   }
-  el.setAttribute(attr, str);
+  writeDomAttribute(el, attr, str);
 }
 
 /**

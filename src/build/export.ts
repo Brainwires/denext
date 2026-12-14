@@ -49,50 +49,61 @@ export type { StaticExportOptions, StaticExportResult } from "./export-pipeline/
 /** Bundle, render and write everything of one App Router export. */
 async function renderExport(ctx: ExportContext): Promise<void> {
   const { paths } = ctx;
-  // 1. Client bundles (minified) + stylesheets + fonts.
-  await classifyRoutes(ctx);
-  await emitExportCss(ctx);
-  await setupCompat(ctx);
-  // The client transforms `denext build` applies (one shared path), before any client bundle.
-  await exportClientTransforms(ctx);
-  await bundleExportRoutes(ctx);
-  await bundleExportFlight(ctx);
-  await bundleExportGlobalError(ctx);
-  await selfHostExportFonts(ctx);
-  // `<Script strategy="worker">`: the app's Partytown, at the path the pages point it at.
-  await preparePartytown(paths.config, paths.projectDir, join(ctx.outDir, "_denext", "~partytown"));
-  // 2. Render every page (× each static param set), then the 404 and global-error documents.
-  await renderAllPages(ctx);
-  // 2b. Route handlers' GET responses and the metadata files, at their URLs.
-  await writeRouteHandlers(ctx);
-  await writeMetadataFiles(ctx);
-  await writeNotFoundPage(ctx);
-  await writeGlobalErrorPage(ctx);
-  // What the build wrote so far (pages, client chunks, fonts): no build step may replace it.
-  const builtFiles = await listBuiltFiles(ctx.outDir);
-  // 3. Copy public assets.
-  await copyPublic(paths.publicDir, ctx.outDir);
-  // 3b. Plugin build steps; what they publish with `emitFile` lands at the export's root,
-  // replacing a same-named public file but never one the build wrote.
-  await runPluginBuildSteps({
-    projectRoot: paths.projectDir,
-    appDir: paths.appDir,
-    outDir: paths.outDir,
-    config: paths.config ?? {},
-  }, { emitDir: ctx.outDir, builtFiles });
-  // 3c. Mobile extras: the appLinks association files and the Background Runner script.
-  await writeMobileExportExtras(paths.projectDir, paths.config, ctx.outDir);
-  // 3d. `desktop.preload` (a desktop target only), bundled for the desktop runtime to inline
-  // first into every page.
-  await writeDesktopPreload(paths, ctx.outDir, ctx.platform);
-  // 3e. A platform export names its target (an OTA manifest of it then does too).
-  if (ctx.platform !== "web") await writePlatformStamp(ctx.outDir, ctx.platform);
-  // 3f. `--sourcemaps hidden`: move every `.map` out of the exported web root into `.denext/sourcemaps`.
-  await stashSourceMapsIfHidden(ctx.outDir, paths.outDir);
-  // Tear down the shared esbuild service the compat SSR build started (one-shot export).
-  if (ctx.compat) await stopNextCompat();
-  // 4. Everything rendered: swap the staging dir into `out/`.
-  await finishExport(ctx);
+  try {
+    // 1. Client bundles (minified) + stylesheets + fonts.
+    await classifyRoutes(ctx);
+    await emitExportCss(ctx);
+    await setupCompat(ctx);
+    // The client transforms `denext build` applies (one shared path), before any client bundle.
+    await exportClientTransforms(ctx);
+    await bundleExportRoutes(ctx);
+    await bundleExportFlight(ctx);
+    await bundleExportGlobalError(ctx);
+    await selfHostExportFonts(ctx);
+    // `<Script strategy="worker">`: the app's Partytown, at the path the pages point it at.
+    await preparePartytown(
+      paths.config,
+      paths.projectDir,
+      join(ctx.outDir, "_denext", "~partytown"),
+    );
+    // 2. Render every page (× each static param set), then the 404 and global-error documents.
+    await renderAllPages(ctx);
+    // 2b. Route handlers' GET responses and the metadata files, at their URLs.
+    await writeRouteHandlers(ctx);
+    await writeMetadataFiles(ctx);
+    await writeNotFoundPage(ctx);
+    await writeGlobalErrorPage(ctx);
+    // What the build wrote so far (pages, client chunks, fonts): no build step may replace it.
+    const builtFiles = await listBuiltFiles(ctx.outDir);
+    // 3. Copy public assets.
+    await copyPublic(paths.publicDir, ctx.outDir);
+    // 3b. Plugin build steps; what they publish with `emitFile` lands at the export's root,
+    // replacing a same-named public file but never one the build wrote.
+    await runPluginBuildSteps({
+      projectRoot: paths.projectDir,
+      appDir: paths.appDir,
+      outDir: paths.outDir,
+      config: paths.config ?? {},
+    }, { emitDir: ctx.outDir, builtFiles });
+    // 3c. Mobile extras: the appLinks association files and the Background Runner script.
+    await writeMobileExportExtras(paths.projectDir, paths.config, ctx.outDir);
+    // 3d. `desktop.preload` (a desktop target only), bundled for the desktop runtime to inline
+    // first into every page.
+    await writeDesktopPreload(paths, ctx.outDir, ctx.platform);
+    // 3e. A platform export names its target (an OTA manifest of it then does too).
+    if (ctx.platform !== "web") await writePlatformStamp(ctx.outDir, ctx.platform);
+    // 3f. `--sourcemaps hidden`: move every `.map` out of the exported web root into `.denext/sourcemaps`.
+    await stashSourceMapsIfHidden(ctx.outDir, paths.outDir);
+    // 4. Everything rendered: swap the staging dir into `out/`.
+    await finishExport(ctx);
+  } catch (err) {
+    // Never leak a half-written `out.staging/` when an export fails mid-pipeline.
+    await Deno.remove(ctx.outDir, { recursive: true }).catch(() => {});
+    throw err;
+  } finally {
+    // Always tear down the shared esbuild service started by compat mode (even on failure).
+    if (ctx.compat) await stopNextCompat();
+  }
 }
 
 /** Pre-render a denext app to a static, host-anywhere directory. */

@@ -331,11 +331,15 @@ export function externalRewriteHeaders(incoming: Headers): Headers {
   return headers;
 }
 
+/** Default body cap for middleware external rewrites when `apiMaxBodyBytes` is unset (1 MiB). */
+const DEFAULT_EXTERNAL_REWRITE_MAX_BODY = 1_048_576;
+
 /**
  * `NextResponse.rewrite("https://other.host/…")`: Next proxies the request to the other
  * origin. denext does the same through the SSRF-guarded `safeFetch` (private/internal
- * addresses are refused, redirects re-validated), forwarding method, body and headers
- * minus the hop-by-hop set. Middleware response headers are merged onto the proxied reply.
+ * addresses are refused, redirects re-validated), forwarding method, body (bounded by
+ * `readCappedBody` against memory/slow-body DoS) and headers minus the hop-by-hop set.
+ * Middleware response headers are merged onto the proxied reply.
  */
 async function proxyExternalRewrite(
   state: RequestState,
@@ -344,9 +348,22 @@ async function proxyExternalRewrite(
 ): Promise<Response> {
   const { request } = state;
   const headers = externalRewriteHeaders(request.headers);
-  const body = request.method === "GET" || request.method === "HEAD"
-    ? undefined
-    : new Uint8Array(await request.arrayBuffer());
+  let body: Uint8Array | undefined;
+  if (request.method !== "GET" && request.method !== "HEAD" && request.body) {
+    const cap = state.app.config.apiMaxBodyBytes ?? DEFAULT_EXTERNAL_REWRITE_MAX_BODY;
+    const declared = Number(request.headers.get("content-length"));
+    if (Number.isFinite(declared) && declared > cap) {
+      return finalize(state, new Response("Payload Too Large", { status: 413 }));
+    }
+    const read = await readCappedBody(request, cap);
+    if (read === TOO_LARGE) {
+      return finalize(state, new Response("Payload Too Large", { status: 413 }));
+    }
+    if (read === STALLED) {
+      return finalize(state, new Response("Request Timeout", { status: 408 }));
+    }
+    body = read;
+  }
   let upstream: Response;
   try {
     upstream = await safeFetch(target, { method: request.method, headers, body });

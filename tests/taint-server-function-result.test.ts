@@ -101,3 +101,54 @@ Deno.test("assertUntainted: a shared or cyclic graph is walked once per object",
   leaf.token = SECRET;
   assertThrows(() => assertUntainted({ root: level }), Error);
 });
+
+Deno.test("A-01: taint enforcement covers Flight text/bigint children, object keys, URL.href, and defineLiveView props", async () => {
+  const { assertRejects } = await import("@std/assert");
+  const { h } = await import("../src/jsx/jsx-runtime.ts");
+  const { renderToFlight } = await import("../src/jsx/render-to-flight.ts");
+  const { renderToHtmlFlight } = await import("../src/jsx/render-to-html-flight.ts");
+  const { tagClientExports } = await import("../src/runtime/client-reference.ts");
+  const { defineLiveView } = await import("../src/runtime/live-view.ts");
+
+  const secretKey = "sk_key_taint_wave2";
+  const secretUrl = "https://api.example.test/?token=secret_wave2";
+  const secretBig = 9876543210123456789n;
+  const keep = {};
+  experimental_taintUniqueValue("key tainted", keep, secretKey);
+  experimental_taintUniqueValue("url tainted", keep, secretUrl);
+  experimental_taintUniqueValue("big tainted", keep, secretBig);
+
+  // 1. String & bigint text children in renderToFlight and renderToHtmlFlight.
+  await assertRejects(() => renderToFlight(h("p", null, secretKey)), Error, "key tainted");
+  await assertRejects(() => renderToFlight(h("p", null, secretBig)), Error, "big tainted");
+  await assertRejects(() => renderToHtmlFlight(h("p", null, secretKey)), Error, "key tainted");
+  await assertRejects(() => renderToHtmlFlight(h("p", null, secretBig)), Error, "big tainted");
+
+  // 2. Object keys and URL.href in assertUntainted and Flight client props.
+  assertThrows(() => assertUntainted({ [secretKey]: 1 }), Error, "key tainted");
+  assertThrows(() => assertUntainted(new URL(secretUrl)), Error, "url tainted");
+  const ClientCard = () => h("div", null);
+  tagClientExports({ Card: ClientCard }, "mod");
+  await assertRejects(
+    () => renderToFlight(h(ClientCard, { data: { [secretKey]: 1 } })),
+    Error,
+    "key tainted",
+  );
+  await assertRejects(
+    () => renderToFlight(h(ClientCard, { endpoint: new URL(secretUrl) })),
+    Error,
+    "url tainted",
+  );
+
+  // 3. defineLiveView props cannot bypass taint enforcement via JSON stringification.
+  const secretObj = { passwordHash: "bcrypt$..." };
+  experimental_taintObjectReference("live view object tainted", secretObj);
+  const View = defineLiveView({
+    id: "taint-view-test",
+    init: (p: { secret: unknown }) => [p],
+    update: (_m: never, m) => [m],
+    view: () => h("div", null, "ok"),
+  });
+  await assertRejects(() => View({ secret: secretObj }), Error, "live view object tainted");
+  await assertRejects(() => View({ secret: secretKey }), Error, "key tainted");
+});

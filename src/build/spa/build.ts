@@ -9,7 +9,11 @@ import { copy, ensureDir, walk } from "@std/fs";
 import { dirname, join, relative } from "@std/path";
 import { syncDesktopAppConfigAt } from "../desktop-app-config.ts";
 import { prepareDesktopIcon } from "../desktop-icon.ts";
-import { resolveExportOutDir, writeViaStaging } from "../export-pipeline/out-dir.ts";
+import {
+  resolveExportOutDir,
+  swapStagingDir,
+  writeViaStaging,
+} from "../export-pipeline/out-dir.ts";
 import type { ProjectPaths } from "../paths.ts";
 import type { Platform } from "../platform-extensions.ts";
 import {
@@ -195,8 +199,7 @@ export async function buildSpa(paths: ProjectPaths): Promise<{ outDir: string }>
     // per-response nonce (./script-workers.ts). An export has none to give it.
     await prepareSpaPartytown(paths.config, paths.projectDir, join(staging, PARTYTOWN_BUILD_DIR));
     await stashSourceMapsIfHidden(staging, paths.outDir);
-    await Deno.remove(finalClientDir, { recursive: true }).catch(() => {});
-    await Deno.rename(staging, finalClientDir);
+    await swapStagingDir(staging, finalClientDir);
     // Plugin build steps; what they publish with `emitFile` lands in `<outDir>/emitted/`,
     // which `denext start` serves ahead of `public/`.
     await Deno.remove(join(paths.outDir, EMITTED_DIR), { recursive: true }).catch(() => {});

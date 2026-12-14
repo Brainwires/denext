@@ -23,6 +23,7 @@ import {
   flightBoundary,
   flightClientRef,
   flightHost,
+  flightPrimitiveChild,
   invokeServerComponent,
   providerScopeOf,
   pushScope,
@@ -230,12 +231,10 @@ async function flightChildren(children: VNodeChildren, ctx: FlightCtx): Promise<
 }
 
 function flightChild(child: VNodeChild, ctx: FlightCtx): FlightNode | Promise<FlightNode> {
-  if (child == null || child === false || child === true) return null;
-  if (typeof child === "string") return child;
-  if (typeof child === "number") return child;
-  if (typeof child === "bigint") return String(child); // JSON has no bigint; text either way
+  const prim = flightPrimitiveChild(child);
+  if (prim !== undefined) return prim;
   if (Array.isArray(child)) return flightChildren(child, ctx);
-  return flightObject(child, ctx);
+  return flightObject(child as object, ctx);
 }
 
 /**

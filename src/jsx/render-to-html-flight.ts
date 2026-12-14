@@ -15,6 +15,7 @@ import { type Dispatcher, setDispatcher } from "../runtime/hooks.ts";
 import { isThenable, SUSPENSE } from "../runtime/suspense.ts";
 import { iterableChildren } from "./iterable-children.ts";
 import { serializeScalar } from "./flight-scalar.ts";
+import { assertNotTaintedValue } from "../runtime/taint.ts";
 import { ACTIVITY } from "../runtime/react-extras.ts";
 import { ERROR_BOUNDARY } from "../runtime/error-boundary.ts";
 import { beginSignalCollection, endSignalCollection } from "../runtime/signal-state.ts";
@@ -207,9 +208,17 @@ function renderChildrenDual(children: VNodeChildren, ctx: Ctx): Promise<Dual> {
 
 function renderChildDual(child: VNodeChild, ctx: Ctx): Dual | Promise<Dual> {
   if (child == null || child === false || child === true) return { html: "", flight: null };
-  if (typeof child === "string") return { html: escapeHtml(child), flight: child };
+  if (typeof child === "string") {
+    assertNotTaintedValue(child);
+    return { html: escapeHtml(child), flight: child };
+  }
   if (typeof child === "number") {
     return { html: escapeHtml(String(child)), flight: child };
+  }
+  if (typeof child === "bigint") {
+    assertNotTaintedValue(child);
+    const text = String(child);
+    return { html: escapeHtml(text), flight: text };
   }
   if (Array.isArray(child)) return renderChildrenDual(child, ctx);
   // An iterable's items (read once) are a nested list, as an array's are; a promise is awaited.

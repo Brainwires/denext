@@ -6,9 +6,11 @@ import { activeRoots, currentDocument, fiberToRoot } from "./state.ts";
 import type { RootHandle } from "./state.ts";
 import { walk } from "./fiber-utils.ts";
 import {
+  concurrentHandle,
   duringRender,
   flushRoots,
   reclaimTransitions,
+  resetConcurrentState,
   runTransitionDone,
   scheduleUpdate,
   setFlushHandlers,
@@ -170,8 +172,17 @@ function renderInto(handle: RootHandle, vnode: VNode): void {
 /** Unmount a root's whole tree, then drop the root from scheduling and DevTools. */
 function unmountRoot(handle: RootHandle): void {
   getViewTransitionSupport()?.flush(); // a commit awaiting its view transition lands first
-  for (let c = handle.current.child; c !== null; c = c.sibling) commitDeletion(c);
+  if (concurrentHandle === handle) resetConcurrentState();
+  handle.pendingLanes = NoLane;
+  handle.pendingElement = null;
+  // Capture next sibling before commitDeletion severs fiber.sibling.
+  for (let c = handle.current.child; c !== null;) {
+    const next = c.sibling;
+    commitDeletion(c);
+    c = next;
+  }
   handle.current.child = null;
+  if (handle.current.alternate) handle.current.alternate.child = null;
   activeRoots.delete(handle);
   runCommitReport(handle);
 }
