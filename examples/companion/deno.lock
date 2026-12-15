@@ -178,7 +178,7 @@
           "npm:effect@^3.22.0"
         ]
       },
-      "jsr:@denext/graphql@0.7.0": {
+      "jsr:@denext/graphql@0.7.1": {
         "dependencies": [
           "jsr:@denext/denext@^4.29.0",
           "jsr:@denext/openapi@0.7",
@@ -201,7 +201,7 @@
           "jsr:@std/path@1"
         ]
       },
-      "jsr:@denext/pages-router@0.13.2": {
+      "jsr:@denext/pages-router@0.13.3": {
         "dependencies": [
           "jsr:@denext/denext@^4.29.0",
           "jsr:@std/path@1"

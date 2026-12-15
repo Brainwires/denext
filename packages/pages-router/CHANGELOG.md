@@ -3,7 +3,12 @@
 `@denext/pages-router` uses its own semver, independent of the denext version it
 plugs into.
 
-## 0.13.2 - Unreleased
+## 0.13.3 - 2026-12-14
+
+- **Security:** custom `_document` rendering resists static-sentinel XSS and `String.replace` `$`-pattern corruption, Preview Mode cookies are verified before bypassing static caches, and `pages/api/*` request bodies enforce size limits.
+- **Fixed:** on-demand `res.revalidate()` now invalidates both HTML and soft-navigation JSON entries so subsequent requests render live instead of re-seeding stale build-time disk files; time-based ISR revalidation refreshes paired soft-nav data.
+
+## 0.13.2 - 2026-12-13
 
 - A page rendered under Preview Mode (a valid preview cookie) answers `Cache-Control: private, no-cache, no-store, max-age=0, must-revalidate` unless the page sets its own, like a `getServerSideProps` answer: the document, the soft-navigation data, and a redirect or not-found resolved under preview.
 
