@@ -1,6 +1,6 @@
 {
   "name": "@denext/docs-corpus",
-  "version": "4.29.1",
+  "version": "4.30.0",
   "exports": {
     ".": "./mod.ts",
     "./native-templates": "./native-templates.ts"

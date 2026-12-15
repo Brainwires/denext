@@ -159,6 +159,8 @@ export interface RegisteredWindow {
    * Window menu's label).
    */
   readonly title?: string;
+  /** The id of the parent window it is OS-attached to, if any. */
+  readonly parentId?: string;
 }
 
 /** A keyed window the user closed ({@linkcode WindowRegistry.recentlyClosed}). */
@@ -430,6 +432,8 @@ export interface OpenWindowSettings {
   readonly minSize?: DesktopWindowSize;
   /** The largest size (default the registry's, `desktop.maxSize`). */
   readonly maxSize?: DesktopWindowSize;
+  /** The id of an open parent window to OS-attach this window to. */
+  readonly parent?: string;
 }
 
 /** `alwaysOnTop`: a boolean or a level. */
@@ -453,6 +457,39 @@ function subsetOf(value: unknown): ReadonlySet<string> | null {
   return new Set(value as string[]);
 }
 
+/** `parent`: an optional non-empty window id up to 64 characters. */
+function parentIdOf(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string" || value === "" || value.length > 64) {
+    throw invalid("parent must be a non-empty window id");
+  }
+  return value;
+}
+
+/** Optional window identity / lifecycle fields (`title`, `key`, `restoreBounds`, `macosHiddenMode`, `parent`). */
+function identitySettings(
+  a: Record<string, unknown>,
+): Pick<OpenWindowSettings, "title" | "key" | "restoreBounds" | "macosHiddenMode" | "parent"> {
+  if (a.title !== undefined && (typeof a.title !== "string" || a.title.length > MAX_TITLE)) {
+    throw invalid(`title must be a string up to ${MAX_TITLE} characters`);
+  }
+  const keyProblem = a.key === undefined ? null : windowKeyProblem(a.key);
+  if (keyProblem !== null) throw invalid(keyProblem);
+  const restoreBounds = optBool(a, "restoreBounds");
+  const hidden = a.macosHiddenMode === undefined ? null : macosHiddenModeProblem(a.macosHiddenMode);
+  if (hidden !== null) throw invalid(`macosHiddenMode ${hidden}`);
+  const parent = parentIdOf(a.parent);
+  return {
+    ...(a.title !== undefined ? { title: a.title as string } : {}),
+    ...(a.key !== undefined ? { key: a.key as string } : {}),
+    ...(restoreBounds !== undefined ? { restoreBounds } : {}),
+    ...(a.macosHiddenMode !== undefined
+      ? { macosHiddenMode: a.macosHiddenMode as DesktopMacosHiddenMode }
+      : {}),
+    ...(parent !== undefined ? { parent } : {}),
+  };
+}
+
 /**
  * Check the options of a window to open: an app path, sizes and positions, the flags, a level, an
  * opacity, a capability subset.
@@ -463,34 +500,19 @@ function subsetOf(value: unknown): ReadonlySet<string> | null {
 export function openWindowSettings(args: unknown): OpenWindowSettings {
   const a = argsOf(args);
   if (!isAppPath(a.url)) throw invalid('url must be a path of the app, like "/settings"');
-  if (a.title !== undefined && (typeof a.title !== "string" || a.title.length > MAX_TITLE)) {
-    throw invalid(`title must be a string up to ${MAX_TITLE} characters`);
-  }
-  const chrome = chromeSettings(a);
   const level = levelOf(a.alwaysOnTop);
   const opacity = optNum(a, "opacity", 0, 1);
-  const keyProblem = a.key === undefined ? null : windowKeyProblem(a.key);
-  if (keyProblem !== null) throw invalid(keyProblem);
-  const restoreBounds = optBool(a, "restoreBounds");
-  const limits = sizeLimitSettings(a);
-  const hidden = a.macosHiddenMode === undefined ? null : macosHiddenModeProblem(a.macosHiddenMode);
-  if (hidden !== null) throw invalid(`macosHiddenMode ${hidden}`);
   return {
     url: a.url,
-    ...(a.title !== undefined ? { title: a.title as string } : {}),
+    ...identitySettings(a),
     ...flagSettings(a),
     ...geometrySettings(a),
     ...(opacity !== undefined ? { opacity } : {}),
     ...(level !== undefined ? { alwaysOnTop: level } : {}),
     show: optBool(a, "show") ?? true,
     capabilities: subsetOf(a.capabilities),
-    ...(a.key !== undefined ? { key: a.key as string } : {}),
-    ...(restoreBounds !== undefined ? { restoreBounds } : {}),
-    ...(a.macosHiddenMode !== undefined
-      ? { macosHiddenMode: a.macosHiddenMode as DesktopMacosHiddenMode }
-      : {}),
-    ...chrome,
-    ...limits,
+    ...chromeSettings(a),
+    ...sizeLimitSettings(a),
   };
 }
 
@@ -652,7 +674,10 @@ function geometrySettings(a: Record<string, unknown>): Record<string, number> {
 }
 
 /** The runtime's creation options for checked settings (`focusable: false` is `noActivate`). */
-function creationOptions(o: OpenWindowSettings): Record<string, unknown> {
+function creationOptions(
+  o: OpenWindowSettings,
+  parentWindow?: RegistryWindow,
+): Record<string, unknown> {
   const pick = (key: keyof OpenWindowSettings) => o[key] !== undefined ? { [key]: o[key] } : {};
   return {
     ...pick("title"),
@@ -673,6 +698,7 @@ function creationOptions(o: OpenWindowSettings): Record<string, unknown> {
     ...pick("backgroundThrottling"),
     // Creation-time from the runtime with the macOS hidden mode (an older one ignores it).
     ...pick("macosHiddenMode"),
+    ...(parentWindow !== undefined ? { parent: parentWindow } : {}),
     ...(o.focusable === false ? { noActivate: true } : {}),
     ...(o.alwaysOnTop !== undefined ? { alwaysOnTop: o.alwaysOnTop !== false } : {}),
     // Honoured once the runtime can create a window hidden; it is hidden right after otherwise.
@@ -707,6 +733,8 @@ interface RegistryState {
   anyBound: boolean;
   /** The ids of the windows that had the focus, most recent first (each once). */
   focusOrder: string[];
+  /** Windows currently mid-close (prevents re-entry while closing attached children). */
+  readonly closing: Set<string>;
   /** The stacking order, the pointer and drag sessions (made on first use). */
   stacking?: WindowStacking;
 }
@@ -787,6 +815,7 @@ function register(
   url = "/",
   title?: string,
   frameless = false,
+  parentId?: string,
 ): RegisteredWindow {
   if (st.windows.has(id)) throw new Error(`desktop: a window "${id}" is registered already`);
   const token = (st.options.newToken ?? (() => crypto.randomUUID()))();
@@ -806,6 +835,7 @@ function register(
     ...(key !== undefined ? { key } : {}),
     url,
     ...(title !== undefined ? { title } : {}),
+    ...(parentId !== undefined ? { parentId } : {}),
   };
   st.windows.set(id, entry);
   st.tokens.set(token, id);
@@ -855,36 +885,48 @@ function sessionChanged(st: RegistryState): void {
 }
 
 /**
- * Window `id` closed for good: drop it, tell the pages and the lifecycle (with whether the app is
- * quitting), save its frame, then end the app when it was the last app window and the app is not
- * kept alive — through the lifecycle's quit hooks when there are any, at once otherwise.
+ * Window `id` closed for good: close any attached children first (so every child's `onClosed`
+ * handler fires before the parent's and before `endApp`), drop it, tell the pages and the
+ * lifecycle (with whether the app is quitting), save its frame, then end the app when it was the
+ * last app window and the app is not kept alive — through the lifecycle's quit hooks when there
+ * are any, at once otherwise.
  */
 function closed(st: RegistryState, id: string): void {
   const entry = st.windows.get(id);
-  if (!entry) return;
-  st.windows.delete(id);
-  st.tokens.delete(entry.token);
-  st.focusOrder = st.focusOrder.filter((f) => f !== id);
-  st.stacking?.windowClosed(id);
-  const quitting = isAppQuitting(st.options.api);
-  const endsApp = appWindows(st) === 0 && !st.options.keepAlive();
-  saveFrame(st, id, boundsOf(entry.window));
-  const frame = st.frames.get(id);
-  st.frames.delete(id);
-  // A window the user closed leaves the session; one a quit closes was open at exit.
-  if (frame && !quitting && !endsApp) {
-    st.session.delete(frame.key);
-    sessionChanged(st);
+  if (!entry || st.closing.has(id)) return;
+  st.closing.add(id);
+  try {
+    // Close attached children while `entry` is still registered so no child's close ends the app
+    // before the parent finishes closing.
+    const children = [...st.windows.values()].filter((w) => w.parentId === id);
+    for (const child of children) closeWindow(st, child.id);
+    st.windows.delete(id);
+    st.tokens.delete(entry.token);
+    st.focusOrder = st.focusOrder.filter((f) => f !== id);
+    st.stacking?.windowClosed(id);
+    const quitting = isAppQuitting(st.options.api);
+    const endsApp = appWindows(st) === 0 && !st.options.keepAlive();
+    saveFrame(st, id, boundsOf(entry.window));
+    const frame = st.frames.get(id);
+    st.frames.delete(id);
+    // A window the user closed leaves the session; one a quit closes was open at exit.
+    if (frame && !quitting && !endsApp) {
+      st.session.delete(frame.key);
+      sessionChanged(st);
+    }
+    st.store.flush();
+    if (!quitting && !endsApp) rememberClosed(st, entry);
+    st.options.onClosed?.(id, entry, quitting || endsApp);
+    st.options.emit("windows", "closed", { id }, undefined, LIVE_ONLY);
+    const lifecycle = lifecycleOf(st);
+    lifecycle.windowClosed({ ...infoOf(entry), appQuitting: quitting || endsApp });
+    // With quit hooks, a quit's last close is held by the lifecycle while they run, and the
+    // runtime ends the process once the quit is issued again; without any, the exit is immediate,
+    // as ever.
+    if (endsApp && (!quitting || !lifecycle.hasQuitWork())) lifecycle.endApp();
+  } finally {
+    st.closing.delete(id);
   }
-  st.store.flush();
-  if (!quitting && !endsApp) rememberClosed(st, entry);
-  st.options.onClosed?.(id, entry, quitting || endsApp);
-  st.options.emit("windows", "closed", { id }, undefined, LIVE_ONLY);
-  const lifecycle = lifecycleOf(st);
-  lifecycle.windowClosed({ ...infoOf(entry), appQuitting: quitting || endsApp });
-  // With quit hooks, a quit's last close is held by the lifecycle while they run, and the runtime
-  // ends the process once the quit is issued again; without any, the exit is immediate, as ever.
-  if (endsApp && (!quitting || !lifecycle.hasQuitWork())) lifecycle.endApp();
 }
 
 /** The key window ({@linkcode WindowRegistry.keyWindow}). */
@@ -932,6 +974,22 @@ function setTitle(st: RegistryState, id: string, title: unknown): void {
   st.options.onTitleChanged?.(id, entry.title!);
 }
 
+/** Whether every open window is `id` or attached under `id`. */
+function isLastWithDescendants(st: RegistryState, id: string): boolean {
+  const covered = new Set<string>([id]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const w of st.windows.values()) {
+      if (w.parentId !== undefined && covered.has(w.parentId) && !covered.has(w.id)) {
+        covered.add(w.id);
+        grew = true;
+      }
+    }
+  }
+  return covered.size === st.windows.size;
+}
+
 /** Window `id`'s `close` listener hook: its page's guard first, then the lifecycle's hold. */
 function interceptClose(st: RegistryState, id: string, event: Event): boolean {
   const entry = st.windows.get(id);
@@ -939,7 +997,7 @@ function interceptClose(st: RegistryState, id: string, event: Event): boolean {
   if (entry.controller.interceptClose(event)) return true;
   return lifecycleOf(st).holdQuitClose(
     event,
-    st.windows.size === 1,
+    isLastWithDescendants(st, id),
     () => {
       try {
         entry.window.hide?.();
@@ -1108,6 +1166,33 @@ function applyChrome(st: RegistryState, window: RegistryWindow, settings: OpenWi
   if (buttons) applyWindowButtonPosition(window, buttons, st.warn);
 }
 
+/** Resolve an open parent window for `settings.parent`, refusing unknown/closed or unsupported. */
+function resolveParent(
+  st: RegistryState,
+  settings: OpenWindowSettings,
+): RegisteredWindow | undefined {
+  if (settings.parent === undefined) return undefined;
+  const parent = st.windows.get(settings.parent);
+  if (!parent) {
+    throw invalid(`parent window "${settings.parent}" is unknown or already closed`);
+  }
+  if (typeof st.options.api?.windowCapabilities === "function") {
+    let supported = false;
+    try {
+      supported = st.options.api.windowCapabilities().childWindow === true;
+    } catch {
+      supported = false;
+    }
+    if (!supported) {
+      throw unsupported(
+        "attach a child window",
+        "this OS, backend or runtime does not support OS-attached child windows",
+      );
+    }
+  }
+  return parent;
+}
+
 /** Open a window from checked settings. */
 function open(st: RegistryState, args: unknown): RegisteredWindow {
   const checked = openWindowSettings(args);
@@ -1116,8 +1201,20 @@ function open(st: RegistryState, args: unknown): RegisteredWindow {
   effectiveTitleOptions(st, checked);
   const limits = effectiveSizeLimits(st, checked);
   const Ctor = checkCanOpen(st, checked);
+  const parent = resolveParent(st, checked);
   const settings = restoredGeometry(st, checked);
-  const window = new Ctor(creationOptions(settings));
+  let window: RegistryWindow;
+  try {
+    window = new Ctor(creationOptions(settings, parent?.window));
+  } catch (err) {
+    if (parent && err instanceof Deno.errors.NotSupported) {
+      throw unsupported(
+        "attach a child window",
+        "this OS, backend or runtime does not support OS-attached child windows",
+      );
+    }
+    throw err;
+  }
   const id = `window-${st.nextId++}`;
   // Open again: no longer one to bring back.
   if (settings.key !== undefined) dropRecent(st, settings.key);
@@ -1133,6 +1230,7 @@ function open(st: RegistryState, args: unknown): RegisteredWindow {
     settings.url,
     settings.title,
     settings.frameless === true,
+    parent?.id,
   );
   window.addEventListener("close", (event) => {
     if (interceptClose(st, id, event)) return;
@@ -1328,6 +1426,7 @@ export function createWindowRegistry(options: WindowRegistryOptions): WindowRegi
     nextId: 1,
     anyBound: false,
     focusOrder: [],
+    closing: new Set(),
   };
   let router: DesktopCapability | undefined;
   const capability: DesktopCapability = {

@@ -3629,6 +3629,23 @@ DENEXT_DESKTOP_HEADLESS=1 LAUFEY_HEADLESS=1 LAUFEY_ACTIVATION_POLICY=accessory \
         in CSS pixels) overrides each, and a minimum larger than the maximum the window ends up with
         is refused <code>validation</code> before it opens.
       </p>
+      <p>
+        Pass <code>parent</code> (the id of an open app window, such as <code>"main"</code>) to{" "}
+        <code>openWindow</code> or <code>windows.open</code>{" "}
+        to attach the new window as a native OS child / owned window ordered directly above the
+        parent (macOS <code>addChildWindow:ordered:NSWindowAbove</code>, Win32 owned{" "}
+        <code>HWND</code>, Linux/X11{" "}
+        <code>gtk_window_set_transient_for</code>). An attached child shares its parent&apos;s
+        stacking level (including when the parent toggles{" "}
+        <code>setAlwaysOnTop</code>), paints above embedded web views without needing{" "}
+        <code>alwaysOnTop</code>, stays visible when the parent is unfocused while naturally sitting
+        behind other apps stacked in front of the parent, and closes cleanly with its parent (firing
+        its <code>onClosed</code> handlers). Feature-detect support with{" "}
+        <code>windowCapabilities().childWindow</code> (<code>true</code>{" "}
+        on macOS, Windows and Linux/X11; <code>false</code>{" "}
+        on Wayland, CEF and older runtimes); unknown or closed parent ids reject{" "}
+        <code>validation</code>.
+      </p>
       <h3 id="desktop-title-options">Native title options</h3>
       <p>
         Two options change the OS&apos;s own title bar instead of replacing it with a page-drawn

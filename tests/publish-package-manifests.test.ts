@@ -42,10 +42,10 @@ type Publish = Extract<TargetPlan, { action: "publish" }>;
 
 /** A fake `gh`: answers by the first rule whose pattern matches the joined args, else 404. */
 function fakeGh(rules: Array<[RegExp, GhResult | ((args: string) => GhResult)]> = []) {
-  const calls: Array<{ args: string; token: string }> = [];
-  const gh: GhRunner = (args, token) => {
+  const calls: Array<{ args: string; token: string; stdin?: string }> = [];
+  const gh: GhRunner = (args, token, stdin) => {
     const joined = args.join(" ");
-    calls.push({ args: joined, token });
+    calls.push({ args: joined, token, ...(stdin !== undefined ? { stdin } : {}) });
     for (const [re, answer] of rules) {
       if (re.test(joined)) {
         return Promise.resolve(typeof answer === "function" ? answer(joined) : answer);
@@ -233,12 +233,17 @@ Deno.test("publish manifests: the flake repo gets only the files that changed", 
   assertEquals(same.calls.length, 3);
 });
 
-Deno.test("publish manifests: winget syncs the fork, branches, commits and opens the PR", async () => {
+Deno.test("publish manifests: winget syncs the fork, commits atomically via Git Data API, branches and opens the PR", async () => {
   const winget = (planPublish("v4.2.0", envOf(ALL_TOKENS), MANIFESTS) as Publish[])[2];
+  let blobN = 0;
   const { gh, calls } = fakeGh([
     // The package exists upstream (an earlier version), this version does not.
     [/^api repos\/microsoft\/winget-pkgs\/contents\/manifests\/b\/Brainwires\/denext$/, OK("[]")],
     [/git\/ref\/heads\/master/, OK("deadbeef\n")],
+    [/git\/commits\/deadbeef/, OK("basetree1\n")],
+    [/-X POST repos\/Brainwires\/winget-pkgs\/git\/blobs/, () => OK(`blob${++blobN}\n`)],
+    [/-X POST repos\/Brainwires\/winget-pkgs\/git\/trees/, OK("newtree1\n")],
+    [/-X POST repos\/Brainwires\/winget-pkgs\/git\/commits/, OK("newcommit1\n")],
   ]);
   assertEquals(await executePlan(winget, gh, envOf(ALL_TOKENS)), "published");
   assert(calls.every((c) => c.token === "winget-token"));
@@ -246,16 +251,31 @@ Deno.test("publish manifests: winget syncs the fork, branches, commits and opens
   const at = (needle: string) => seq.findIndex((a) => a.includes(needle));
   assert(at("merge-upstream") >= 0);
   assert(at("merge-upstream") < at("git/refs -f ref=refs/heads/Brainwires.denext-4.2.0"));
-  assertStringIncludes(seq[at("git/refs -f ref=")], "sha=deadbeef");
-  const puts = seq.filter((a) => a.includes("-X PUT"));
-  assertEquals(puts.length, 3);
-  for (const p of puts) {
-    assertStringIncludes(
-      p,
-      "repos/Brainwires/winget-pkgs/contents/manifests/b/Brainwires/denext/4.2.0/",
-    );
-    assertStringIncludes(p, "branch=Brainwires.denext-4.2.0");
-  }
+  assertStringIncludes(seq[at("git/refs -f ref=")], "sha=newcommit1");
+  const blobs = seq.filter((a) => a.includes("git/blobs"));
+  assertEquals(blobs.length, 3);
+  const treeCall = calls.find((c) => c.args.includes("git/trees"))!;
+  const treePayload = JSON.parse(treeCall.stdin!) as {
+    base_tree: string;
+    tree: Array<{ path: string; sha: string }>;
+  };
+  assertEquals(treePayload.base_tree, "basetree1");
+  assertEquals(
+    treePayload.tree.map((e) => [e.path, e.sha]),
+    [
+      ["manifests/b/Brainwires/denext/4.2.0/Brainwires.denext.yaml", "blob1"],
+      ["manifests/b/Brainwires/denext/4.2.0/Brainwires.denext.installer.yaml", "blob2"],
+      ["manifests/b/Brainwires/denext/4.2.0/Brainwires.denext.locale.en-US.yaml", "blob3"],
+    ],
+  );
+  const commitCall = calls.find((c) =>
+    c.args.includes("-X POST") && c.args.includes("git/commits")
+  )!;
+  assertEquals(JSON.parse(commitCall.stdin!), {
+    message: "New version: Brainwires.denext version 4.2.0",
+    tree: "newtree1",
+    parents: ["deadbeef"],
+  });
   const pr = seq.at(-1)!;
   assertStringIncludes(pr, "pr create --repo microsoft/winget-pkgs --base master");
   assertStringIncludes(pr, "--head Brainwires:Brainwires.denext-4.2.0");
@@ -264,7 +284,13 @@ Deno.test("publish manifests: winget syncs the fork, branches, commits and opens
 
 Deno.test("publish manifests: winget's first submission is a New package PR", async () => {
   const winget = (planPublish("v4.2.0", envOf(ALL_TOKENS), MANIFESTS) as Publish[])[2];
-  const { gh, calls } = fakeGh([[/git\/ref\/heads\/master/, OK("deadbeef")]]);
+  const { gh, calls } = fakeGh([
+    [/git\/ref\/heads\/master/, OK("deadbeef")],
+    [/git\/commits\/deadbeef/, OK("basetree1")],
+    [/-X POST repos\/Brainwires\/winget-pkgs\/git\/blobs/, OK("blob1")],
+    [/-X POST repos\/Brainwires\/winget-pkgs\/git\/trees/, OK("newtree1")],
+    [/-X POST repos\/Brainwires\/winget-pkgs\/git\/commits/, OK("newcommit1")],
+  ]);
   assertEquals(await executePlan(winget, gh, envOf(ALL_TOKENS)), "published");
   assertStringIncludes(calls.at(-1)!.args, "--title New package: Brainwires.denext version 4.2.0");
 });

@@ -258,6 +258,13 @@ export interface DesktopOpenWindowOptions {
    * Spaces are not restored.
    */
   readonly restoreBounds?: boolean;
+  /**
+   * The id of an open app window (e.g. `"main"`, `"window-1"`) to attach this window to as a
+   * native OS child / owned window, ordered directly above the parent. Rejects `validation` if the
+   * parent is unknown or closed, and `unsupported` where `windowCapabilities().childWindow` is
+   * `false`. Closing the parent closes its attached children.
+   */
+  readonly parent?: string;
 }
 
 /** The app's windows, as `desktop.ts` drives them (`DesktopRuntime.windows`). */

@@ -162,17 +162,36 @@ export interface GhResult {
   readonly stderr: string;
 }
 
-/** Runs `gh <args>` with `token` as GH_TOKEN. Tests pass a fake. */
-export type GhRunner = (args: readonly string[], token: string) => Promise<GhResult>;
+/** Runs `gh <args>` with `token` as GH_TOKEN (and optional UTF-8 `stdin`). Tests pass a fake. */
+export type GhRunner = (
+  args: readonly string[],
+  token: string,
+  stdin?: string,
+) => Promise<GhResult>;
 
 /** The real runner: the `gh` on PATH, the token in its environment only. */
-export const runGh: GhRunner = async (args, token) => {
-  const out = await new Deno.Command("gh", {
+export const runGh: GhRunner = async (args, token, stdin) => {
+  if (stdin === undefined) {
+    const out = await new Deno.Command("gh", {
+      args: [...args],
+      env: { GH_TOKEN: token, GH_PROMPT_DISABLED: "1" },
+      stdout: "piped",
+      stderr: "piped",
+    }).output();
+    const dec = new TextDecoder();
+    return { code: out.code, stdout: dec.decode(out.stdout), stderr: dec.decode(out.stderr) };
+  }
+  const child = new Deno.Command("gh", {
     args: [...args],
     env: { GH_TOKEN: token, GH_PROMPT_DISABLED: "1" },
+    stdin: "piped",
     stdout: "piped",
     stderr: "piped",
-  }).output();
+  }).spawn();
+  const writer = child.stdin.getWriter();
+  await writer.write(new TextEncoder().encode(stdin));
+  await writer.close();
+  const out = await child.output();
   const dec = new TextDecoder();
   return { code: out.code, stdout: dec.decode(out.stdout), stderr: dec.decode(out.stderr) };
 };
@@ -181,8 +200,13 @@ export const runGh: GhRunner = async (args, token) => {
 export type PublishOutcome = "published" | "unchanged" | "pull-request-open" | "already-merged";
 
 /** `gh` that throws (with its stderr) on a non-zero exit. */
-async function must(gh: GhRunner, token: string, args: readonly string[]): Promise<string> {
-  const r = await gh(args, token);
+async function must(
+  gh: GhRunner,
+  token: string,
+  args: readonly string[],
+  stdin?: string,
+): Promise<string> {
+  const r = await gh(args, token, stdin);
   if (r.code !== 0) {
     throw new Error(`gh ${args.slice(0, 3).join(" ")} failed (${r.code}): ${r.stderr.trim()}`);
   }
@@ -298,7 +322,9 @@ async function publishToWinget(
   }
   const title = commitMessage("winget", version, pkg.code !== 0);
 
-  // The fork's default branch at microsoft/winget-pkgs' tip, then a branch of our own from it.
+  // The fork's default branch at microsoft/winget-pkgs' tip, then one atomic commit via the Git
+  // Data API (the Contents PUT endpoint frequently times out with HTTP 502 on winget-pkgs' huge
+  // tree when called sequentially).
   await must(gh, token, [
     "api",
     "-X",
@@ -313,6 +339,40 @@ async function publishToWinget(
     "--jq",
     ".object.sha",
   ])).trim();
+  const baseTree = (await must(gh, token, [
+    "api",
+    `repos/${plan.repo}/git/commits/${base}`,
+    "--jq",
+    ".tree.sha",
+  ])).trim();
+  const treeEntries: Array<{ path: string; mode: string; type: string; sha: string }> = [];
+  for (const [path, text] of Object.entries(plan.files)) {
+    const sha = (await must(gh, token, [
+      "api",
+      "-X",
+      "POST",
+      `repos/${plan.repo}/git/blobs`,
+      "-f",
+      `content=${encodeBase64(new TextEncoder().encode(text))}`,
+      "-f",
+      "encoding=base64",
+      "--jq",
+      ".sha",
+    ])).trim();
+    treeEntries.push({ path, mode: "100644", type: "blob", sha });
+  }
+  const newTree = (await must(
+    gh,
+    token,
+    ["api", "-X", "POST", `repos/${plan.repo}/git/trees`, "--input", "-", "--jq", ".sha"],
+    JSON.stringify({ base_tree: baseTree, tree: treeEntries }),
+  )).trim();
+  const newCommit = (await must(
+    gh,
+    token,
+    ["api", "-X", "POST", `repos/${plan.repo}/git/commits`, "--input", "-", "--jq", ".sha"],
+    JSON.stringify({ message: title, tree: newTree, parents: [base] }),
+  )).trim();
   // A branch left by an earlier, unfinished run is replaced (no pull request is open from it).
   await gh(["api", "-X", "DELETE", `repos/${plan.repo}/git/refs/heads/${branch}`], token);
   await must(gh, token, [
@@ -323,11 +383,8 @@ async function publishToWinget(
     "-f",
     `ref=refs/heads/${branch}`,
     "-f",
-    `sha=${base}`,
+    `sha=${newCommit}`,
   ]);
-  for (const [path, text] of Object.entries(plan.files)) {
-    await putFile(gh, token, plan.repo, path, text, title, { branch });
-  }
   const forkOwner = plan.repo.split("/")[0];
   await must(gh, token, [
     "pr",
