@@ -8,6 +8,14 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [4.29.1] - 2026-12-15
+
+### Fixed
+
+- **React Fiber & DOM reliability.** Fixed DOM property/attribute cleanup, `checked`/`defaultChecked` synchronization, hydration mismatch recovery, commit/complete-work edge cases, and `useTransition` / `useActionState` / `useFormState` pending-state ref tracking (and synced DevTools `HOOK_CELL_KINDS`).
+- **Build, export, and variant fixes.** Fixed atomic staging & error propagation in `denext export`, Pages Router ISR `res.revalidate()` so subsequent HTML and soft-nav JSON requests render live rather than re-seeding stale disk files, and Remix resource routes so path params and `PUT`/`PATCH`/`DELETE` verbs are wired through.
+- **Docs & CI gates.** Regenerated the API reference and `llms-full.txt`, expanded `doc-lint` coverage, documented security/environment/production checklist invariants, wired `tests/backend-webhooks-integration.test.ts` into CI, and hardened E2E harness port/teardown handling.
+
 ### Security
 
 - **Hardened client IP, auth, CORS, CSRF, and middleware headers.** Trusted-proxy client IP extraction now ignores spoofed `X-Forwarded-For` / `Forwarded` headers unless trusted proxies are configured (`src/server/request-context.ts`, `src/server/request-pipeline.ts`), auth cookies default to `__Host-` / `Secure` on HTTPS and strip forged `X-Forwarded-Host` in middleware, `csrf()` rejects missing `Origin`/`Referer` on cross-site mutations (`Sec-Fetch-Site`), and `NextAuth` middleware verifies JWTs before granting access.
@@ -15,12 +23,6 @@ and this project adheres to
 - **Hardened Remix, Pages Router, Fresh, and GraphQL runtimes.** Remix `shouldRevalidate` loader data echoes are HMAC-signed with expiry so clients cannot forge skipped loader payloads; Pages Router `_document` resists static-sentinel XSS and `String.replace` `$`-pattern corruption, verifies Preview Mode cookies before bypassing static caches, and caps API request bodies; Fresh redirects reject protocol-relative `/\` bypasses; GraphQL `verifyOrigin` enforces same-origin on proxy/desktop origins and handles `OPTIONS` preflight cleanly.
 - **Hardened migration tooling and `next.config.*` evaluation.** `denext migrate` validates Vite/TanStack Start/Lustre config extraction against injection, respects JSONC comments in `minimumDependencyAge`, enforces supply-chain hold during `--check` and before destructive writes, rejects malformed `deno.json` on Fresh apps, and falls back to an inline `data:` import map when `--check` runs without write permission.
 - **Cleared expiring npm advisories.** Updated `@capacitor/cli` to `8.7.1` across example lockfiles, clearing all 21 expiring `tar` advisories from `security/npm-audit-allow.json`.
-
-### Fixed
-
-- **React Fiber & DOM reliability.** Fixed DOM property/attribute cleanup, `checked`/`defaultChecked` synchronization, hydration mismatch recovery, commit/complete-work edge cases, and `useTransition` / `useActionState` / `useFormState` pending-state ref tracking (and synced DevTools `HOOK_CELL_KINDS`).
-- **Build, export, and variant fixes.** Fixed atomic staging & error propagation in `denext export`, Pages Router ISR `res.revalidate()` so subsequent HTML and soft-nav JSON requests render live rather than re-seeding stale disk files, and Remix resource routes so path params and `PUT`/`PATCH`/`DELETE` verbs are wired through.
-- **Docs & CI gates.** Regenerated the API reference and `llms-full.txt`, expanded `doc-lint` coverage, documented security/environment/production checklist invariants, wired `tests/backend-webhooks-integration.test.ts` into CI, and hardened E2E harness port/teardown handling.
 
 ## [4.29.0] - 2026-12-13
 
@@ -23834,7 +23836,8 @@ reconciler, the router, the middleware runner, **and** the linter together.
   `notFound()`, middleware, client navigation, and the lint plugin — 75 passing.
   Ships a tiny in-memory DOM shim so reconciler tests need no third-party DOM.
 
-[Unreleased]: https://github.com/Brainwires/denext/compare/v4.29.0...development
+[Unreleased]: https://github.com/Brainwires/denext/compare/v4.29.1...development
+[4.29.1]: https://jsr.io/@denext/denext@4.29.1
 [4.29.0]: https://jsr.io/@denext/denext@4.29.0
 [4.28.0]: https://jsr.io/@denext/denext@4.28.0
 [4.27.0]: https://jsr.io/@denext/denext@4.27.0
