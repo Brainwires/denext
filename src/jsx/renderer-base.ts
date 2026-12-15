@@ -9,6 +9,7 @@
 import { FRAGMENT, PORTAL, type VNode, type VNodeChild, type VNodeChildren } from "./types.ts";
 import { type Dispatcher, releaseDispatcher, setDispatcher } from "../runtime/hooks.ts";
 import { isThenable, SUSPENSE } from "../runtime/suspense.ts";
+import { assertNotTaintedValue } from "../runtime/taint.ts";
 import { iterableChildren } from "./iterable-children.ts";
 import { ACTIVITY } from "../runtime/react-extras.ts";
 import {
@@ -126,7 +127,15 @@ export abstract class VNodeRenderer<T> {
     head: HeadCollector | null = null,
   ): T | Promise<T> {
     if (child == null || child === false || child === true) return this.empty();
-    if (typeof child === "string" || typeof child === "number") return this.text(child);
+    if (typeof child === "string") {
+      assertNotTaintedValue(child);
+      return this.text(child);
+    }
+    if (typeof child === "number") return this.text(child);
+    if (typeof child === "bigint") {
+      assertNotTaintedValue(child);
+      return this.text(String(child));
+    }
     // React flattens arbitrarily-nested children arrays (parity with the other renderers).
     if (Array.isArray(child)) return this.renderChildren(child as VNodeChildren, scopes, head);
     // A Set / generator / Map.values() renders as its items (read once); a promise as what it

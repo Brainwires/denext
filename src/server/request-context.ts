@@ -1287,10 +1287,11 @@ export function cookies(): AwaitableCookieStore {
   if (shouldPostpone()) postponeRequestRead(ctx, "cookies");
   ctx.usedDynamicApi = true; // reading/writing cookies makes the render dynamic
   const incoming = effectiveCookies(ctx);
-  // Secure-by-default: over HTTPS (directly or behind a TLS-terminating proxy that
-  // sets x-forwarded-proto), new cookies are marked `Secure` unless overridden.
+  // Secure-by-default: over HTTPS (directly or behind a trusted TLS-terminating proxy
+  // that sets x-forwarded-proto), new cookies are marked `Secure` unless overridden.
   const requestIsHttps = new URL(ctx.request.url).protocol === "https:" ||
-    ctx.request.headers.get("x-forwarded-proto")?.split(",")[0].trim() === "https";
+    (ctx.trustForwardedHeaders === true &&
+      ctx.request.headers.get("x-forwarded-proto")?.split(",")[0].trim().toLowerCase() === "https");
   return awaitable(cookieStoreOver(
     incoming,
     (name, value, options = {}) => {

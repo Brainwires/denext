@@ -11,6 +11,7 @@
 import { VERSION } from "../../mod.ts";
 import { type MigrateOptions, migrateProject, type MigrateResult } from "./migrate.ts";
 import { dryRunMigration, type PlannedChange } from "./migrate-io.ts";
+import { type EligibleOptions, pinEligible } from "./eligible-pins.ts";
 import { describeClash } from "./local-checkout-imports.ts";
 import { NEXT_CONFIG_NEEDS_RUN } from "./next-config-eval.ts";
 import { COMPUTED_ICON_FIX } from "./mobile-icon-source.ts";
@@ -474,6 +475,27 @@ function findings(r: MigrateResult): { wont: MigrateFinding[]; review: MigrateFi
   };
 }
 
+/** Check `@denext/*` pin eligibility against `minimumDependencyAge` for the planned root config. */
+async function checkPlannedEligibility(
+  dir: string,
+  changes: readonly PlannedChange[],
+  denoJsonExists: boolean,
+  eligible: boolean | EligibleOptions | undefined,
+): Promise<{ blocked?: string; notes: readonly string[] }> {
+  if (!eligible || denoJsonExists) return { notes: [] };
+  const planned = changes.find((c) =>
+    (c.path === "deno.json" || c.path === "deno.jsonc") && c.content !== undefined
+  );
+  if (!planned?.content) return { notes: [] };
+  const out = await pinEligible(
+    planned.content,
+    dir,
+    typeof eligible === "object" ? eligible : {},
+  );
+  if (!out.ok) return { blocked: out.error, notes: [] };
+  return { notes: out.offline ? [] : out.notes };
+}
+
 /**
  * Report what `denext migrate` would do to the project at `dir` with `options`, writing
  * nothing. A migration that would throw (no package.json, a Yarn PnP install, no Expo web
@@ -482,6 +504,7 @@ function findings(r: MigrateResult): { wont: MigrateFinding[]; review: MigrateFi
 export async function checkMigration(
   dir: string,
   options: MigrateOptions = {},
+  eligible?: boolean | EligibleOptions,
 ): Promise<MigrateCheckReport> {
   const base = {
     schema: "denext.migrate-check/1" as const,
@@ -506,6 +529,29 @@ export async function checkMigration(
   }
   const r = run.result;
   const { wont, review } = findings(r);
+  const pinCheck = options.denextLocalPath
+    ? { notes: [] }
+    : await checkPlannedEligibility(dir, run.changes, r.denoJsonExists, eligible);
+  if (pinCheck.blocked) {
+    return {
+      ...base,
+      source: migrateSource(r),
+      verdict: "blocked",
+      changes: run.changes.map(({ content: _content, ...c }) => c),
+      wontMigrate: wont,
+      review,
+      dependencies: {
+        aliased: r.aliased,
+        passthrough: r.passthrough,
+        dropped: r.dropped,
+        flagged: r.flagged,
+      },
+      error: pinCheck.blocked,
+    };
+  }
+  for (const note of pinCheck.notes) {
+    review.push({ item: "minimumDependencyAge", reason: note });
+  }
   return {
     ...base,
     source: migrateSource(r),

@@ -17,7 +17,7 @@ import { assert, assertEquals } from "@std/assert";
 import { copy } from "@std/fs";
 import { fromFileUrl, join } from "@std/path";
 import type { Page } from "@astral/astral";
-import { buildAndServe, launchBrowser, pollFor } from "./harness.ts";
+import { buildAndServe, launchBrowser, pollFor, skipOrFailInCi } from "./harness.ts";
 
 const FW = fromFileUrl(new URL("../../", import.meta.url)); // repo root
 const FIXTURE = fromFileUrl(new URL("./fixtures/rn-expo-router", import.meta.url));
@@ -64,12 +64,15 @@ async function setup(): Promise<string | null> {
       signal: AbortSignal.timeout(INSTALL_TIMEOUT_MS),
     }).output();
     if (out.success) return dir;
-    console.warn("e2e: npm install failed — skipping.\n" + new TextDecoder().decode(out.stderr));
+    await Deno.remove(dir, { recursive: true }).catch(() => {});
+    skipOrFailInCi("e2e: npm install failed — skipping.\n" + new TextDecoder().decode(out.stderr));
+    return null;
   } catch (e) {
-    console.warn(`e2e: npm install unavailable (${e}) — skipping.`);
+    await Deno.remove(dir, { recursive: true }).catch(() => {});
+    if (e instanceof Error && e.message.startsWith("CI cannot skip")) throw e;
+    skipOrFailInCi(`e2e: npm install unavailable (${e}) — skipping.`);
+    return null;
   }
-  await Deno.remove(dir, { recursive: true }).catch(() => {});
-  return null;
 }
 
 /** `[data-testid=<id>]` in the page. */

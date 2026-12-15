@@ -327,8 +327,9 @@ interface CsrfCookie {
  * (a browser won't store a `__Host-` cookie without `Secure`).
  */
 function csrfCookie(request: Request, custom: string | undefined): CsrfCookie {
-  if (custom !== undefined) return { read: [custom], issue: custom, secure: false };
-  if (isSecureRequest(request)) {
+  const secure = isSecureRequest(request);
+  if (custom !== undefined) return { read: [custom], issue: custom, secure };
+  if (secure) {
     return { read: [HOST_CSRF_COOKIE], issue: HOST_CSRF_COOKIE, secure: true };
   }
   return {

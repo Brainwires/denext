@@ -20,10 +20,11 @@
 //
 // What has no denext equivalent is reported, not silently dropped (`migrate --check`).
 
-import { basename, dirname, extname, join } from "@std/path";
+import { basename, dirname, extname, join, resolve } from "@std/path";
 import { parse as parseJsonc } from "@std/jsonc";
 import { DENEXT_EXCLUDE } from "./dep-age.ts";
 import { exists } from "./migrate-fs.ts";
+import { assertInsideProject } from "./project-confine.ts";
 import { isPreactPackage, PREACT_SOURCE_RULES, preactAliasImports } from "./preact-layer.ts";
 import { mfs } from "./migrate-io.ts";
 import { pluginCalls, skipToken, vitePluginsModule } from "./fresh-config-read.ts";
@@ -32,6 +33,7 @@ import { type FreshLayout, ignoredByFresh, readFreshLayout, VITE_CONFIGS } from 
 import {
   islandWrapperPath,
   islandWrapperSource,
+  isValidExportName,
   packageExportNames,
   planIslands,
   scanIslandRegistrations,
@@ -113,19 +115,62 @@ export interface FreshDetection {
 const CONFIG_NAMES = ["deno.json", "deno.jsonc"];
 const ROUTE_EXTS = new Set([".tsx", ".jsx", ".ts", ".js"]);
 
+/** Fold an external `importMap` file (Fresh 1.x `import_map.json`) into `config.imports`. */
+async function mergeExternalImportMap(
+  dir: string,
+  config: Record<string, unknown>,
+): Promise<{ config: Record<string, unknown>; parseError?: string }> {
+  const ref = config.importMap;
+  if (typeof ref !== "string" || !ref.trim()) return { config };
+  const mapPath = resolve(dir, ref);
+  await assertInsideProject(dir, mapPath);
+  const raw = await mfs.readTextFile(mapPath).catch(() => null);
+  if (raw === null) return { config };
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = (parseJsonc(raw) ?? {}) as Record<string, unknown>;
+  } catch (err) {
+    return {
+      config,
+      parseError: `Cannot parse ${ref}: ${err instanceof Error ? err.message : String(err)}; ` +
+        "fix its syntax before running denext migrate",
+    };
+  }
+  const mapImports = importsOf(parsed);
+  const inlineImports = importsOf(config);
+  const scopes = parsed.scopes && typeof parsed.scopes === "object"
+    ? { ...(parsed.scopes as Record<string, unknown>), ...((config.scopes ?? {}) as object) }
+    : config.scopes;
+  return {
+    config: {
+      ...config,
+      imports: { ...mapImports, ...inlineImports },
+      ...(scopes !== undefined ? { scopes } : {}),
+    },
+  };
+}
+
 /** The app's Deno config: the first of `deno.json` / `deno.jsonc`, parsed. */
 async function readDenoConfig(
   dir: string,
-): Promise<{ path: string | null; config: Record<string, unknown> }> {
+): Promise<{ path: string | null; config: Record<string, unknown>; parseError?: string }> {
   for (const name of CONFIG_NAMES) {
     const path = join(dir, name);
     const text = await mfs.readTextFile(path).catch(() => null);
     if (text === null) continue;
+    let parsed: Record<string, unknown>;
     try {
-      return { path, config: (parseJsonc(text) ?? {}) as Record<string, unknown> };
-    } catch {
-      return { path, config: {} };
+      parsed = (parseJsonc(text) ?? {}) as Record<string, unknown>;
+    } catch (err) {
+      return {
+        path,
+        config: {},
+        parseError: `Cannot parse ${name}: ${err instanceof Error ? err.message : String(err)}; ` +
+          "fix its syntax before running denext migrate",
+      };
     }
+    const merged = await mergeExternalImportMap(dir, parsed);
+    return { path, config: merged.config, parseError: merged.parseError };
   }
   return { path: null, config: {} };
 }
@@ -154,9 +199,11 @@ function versionFrom(imports: Record<string, string>, hasGen: boolean): 1 | 2 | 
  */
 export async function detectFresh(dir: string): Promise<FreshDetection | null> {
   if (!(await exists(join(dir, (await readFreshLayout(dir)).routes)))) return null;
-  const { path, config } = await readDenoConfig(dir);
+  const { path, config, parseError } = await readDenoConfig(dir);
   const version = versionFrom(importsOf(config), await exists(join(dir, "fresh.gen.ts")));
-  return version === null ? null : { version, configPath: path, config };
+  if (version === null) return null;
+  if (parseError) throw new Error(parseError);
+  return { version, configPath: path, config };
 }
 
 // ── Scanning ─────────────────────────────────────────────────────────────────
@@ -762,9 +809,9 @@ async function shadowed(plan: Plan, from: string, item: string, target: string):
 /** Line-based files whose entries add up (`robots.txt` rules, `ads.txt` sellers): merged. */
 const APPENDABLE = /(?:^|\/)(?:robots|humans|ads|app-ads|security)\.txt$/;
 
-/** Whether two files hold the same bytes. */
+/** Whether two files hold the same bytes (reads through `mfs` so `--check` dry runs see overlay state). */
 async function sameBytes(a: string, b: string): Promise<boolean> {
-  const [x, y] = await Promise.all([Deno.readFile(a), Deno.readFile(b)]).catch(() => [null, null]);
+  const [x, y] = await Promise.all([mfs.readFile(a), mfs.readFile(b)]).catch(() => [null, null]);
   if (!x || !y || x.length !== y.length) return false;
   return x.every((v, i) => v === y[i]);
 }
@@ -1199,7 +1246,7 @@ export function freshDenoJson(
   config: Record<string, unknown>,
   input: FreshDenoJsonInput,
 ): Record<string, unknown> {
-  const { "//": _marker, ...rest } = config;
+  const { "//": _marker, importMap: _importMap, ...rest } = config;
   const imports = { ...importsOf(config) };
   for (const key of droppedFreshImports(imports)) delete imports[key];
   const tasks = Object.fromEntries(
@@ -1487,7 +1534,7 @@ async function planRegisteredIslands(
   const overrides: Record<string, string> = {};
   for (const pkg of islands.packages) {
     const names = pkg.exportName
-      ? [pkg.exportName]
+      ? (isValidExportName(pkg.exportName) ? [pkg.exportName] : null)
       : await packageExportNames(plan.dir, pkg.target);
     if (names === null) {
       plan.review.push({

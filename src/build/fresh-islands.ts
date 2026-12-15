@@ -15,6 +15,7 @@
 import { dirname, fromFileUrl, isAbsolute, join, relative, resolve } from "@std/path";
 import { balancedGroup, literalValue, splitTopLevel } from "./fresh-config-read.ts";
 import { mfs } from "./migrate-io.ts";
+import { assertInsideProject } from "./project-confine.ts";
 
 /** One island a source registers. */
 export interface IslandRegistration {
@@ -203,56 +204,95 @@ export function islandWrapperPath(key: string): string {
   return `app/_fresh/islands/${slug(key)}.ts`;
 }
 
+/** Valid JS identifier for generated named re-exports (`export { Name } from ...`). */
+const VALID_JS_IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
+
+/** Whether `name` is a safe JS identifier (or `"default"`) for an island re-export. */
+export function isValidExportName(name: string): boolean {
+  return name === "default" || VALID_JS_IDENTIFIER.test(name);
+}
+
+/** Validate that `target` is a safe `jsr:`/`npm:` specifier or project-confined `./` path. */
+async function isAllowedDocTarget(dir: string, target: string): Promise<boolean> {
+  if (target === "" || target.startsWith("-") || /[\s\r\n\0]/.test(target)) return false;
+  if (/^(?:jsr|npm):/.test(target)) return true;
+  if (!target.startsWith("./")) return false;
+  try {
+    await assertInsideProject(dir, target);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Extract validated exported symbol names from `deno doc --json` output. */
+function exportedNamesFromDocJson(stdout: Uint8Array): string[] | null {
+  const json = JSON.parse(new TextDecoder().decode(stdout)) as {
+    nodes?: Record<
+      string,
+      { symbols?: { name: string; declarations?: { declarationKind: string }[] }[] }
+    >;
+  };
+  const names = new Set<string>();
+  for (const node of Object.values(json.nodes ?? {})) {
+    for (const sym of node.symbols ?? []) {
+      const exported = sym.declarations?.some((d) => d.declarationKind === "export");
+      if (exported && isValidExportName(sym.name)) names.add(sym.name);
+    }
+  }
+  return names.size > 0 ? [...names] : null;
+}
+
 /**
- * The export names of a package module, read with `deno doc` (parsed, not run), or null when it
- * cannot be read (offline, an unknown specifier).
+ * The export names of a package module, read offline with `deno doc` (parsed, not run, never
+ * fetching remote modules or mutating config/lockfile/node_modules), or null when it cannot be
+ * read (uncached/offline, rejected scheme, or unknown specifier).
  *
- * @param dir The app directory (its `deno.json` resolves the specifier).
- * @param target The full specifier.
- * @returns The names (`default` included when it has one).
+ * @param dir The app directory.
+ * @param target A `jsr:`/`npm:` specifier or a project-confined `./...` module path.
+ * @returns Validated export names (`default` included when present).
  */
 export async function packageExportNames(dir: string, target: string): Promise<string[] | null> {
+  if (!(await isAllowedDocTarget(dir, target))) return null;
   try {
     const cmd = new Deno.Command(Deno.execPath(), {
-      args: ["doc", "--json", target],
+      args: [
+        "doc",
+        "--json",
+        "--no-config",
+        "--no-lock",
+        "--no-remote",
+        "--no-npm",
+        "--node-modules-dir=none",
+        target,
+      ],
       cwd: dir,
       stdout: "piped",
       stderr: "null",
       signal: AbortSignal.timeout(60_000),
     });
     const out = await cmd.output();
-    if (!out.success) return null;
-    const json = JSON.parse(new TextDecoder().decode(out.stdout)) as {
-      nodes?: Record<
-        string,
-        { symbols?: { name: string; declarations?: { declarationKind: string }[] }[] }
-      >;
-    };
-    const names = new Set<string>();
-    for (const node of Object.values(json.nodes ?? {})) {
-      for (const sym of node.symbols ?? []) {
-        if (sym.declarations?.some((d) => d.declarationKind === "export")) names.add(sym.name);
-      }
-    }
-    return names.size > 0 ? [...names] : null;
+    return out.success ? exportedNamesFromDocJson(out.stdout) : null;
   } catch {
     return null;
   }
 }
 
-/** The source of a package island's `"use client"` re-export (every name it exports). */
+/** The source of a package island's `"use client"` re-export (every validated name it exports). */
 export function islandWrapperSource(
   header: string,
   key: string,
   target: string,
   names: string[],
 ): string {
-  const named = names.filter((n) => n !== "default");
+  const safeKey = key.replace(/[\r\n\u2028\u2029]/g, " ");
+  const valid = names.filter(isValidExportName);
+  const named = valid.filter((n) => n !== "default");
   const lines = [
-    `${header}// The island ${key} (registered in code): a client module re-exporting the package's.`,
+    `${header}// The island ${safeKey} (registered in code): a client module re-exporting the package's.`,
     `"use client";`,
     ...(named.length ? [`export { ${named.join(", ")} } from ${JSON.stringify(target)};`] : []),
-    ...(names.includes("default") ? [`export { default } from ${JSON.stringify(target)};`] : []),
+    ...(valid.includes("default") ? [`export { default } from ${JSON.stringify(target)};`] : []),
     "",
   ];
   return lines.join("\n");

@@ -19,6 +19,7 @@ import {
   collectConsoleErrors,
   launchBrowser,
   runDeno,
+  skipOrFailInCi,
   startCliServer,
 } from "./harness.ts";
 
@@ -34,7 +35,7 @@ Deno.test({
 }, async (t) => {
   const install = await runDeno(["install"], EXAMPLE, INSTALL_TIMEOUT_MS);
   if (!install.ok) {
-    console.warn(
+    skipOrFailInCi(
       "e2e: `deno install` failed (npm unreachable / offline?) — skipping.\n" + install.out,
     );
     return;

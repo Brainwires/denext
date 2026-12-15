@@ -125,11 +125,22 @@ export interface HandlerState {
   readonly base: string;
   /** Keys currently being regenerated in the background (ISR stampede guard). */
   readonly regenerating: Set<string>;
+  /**
+   * ISR cache keys whose build-time prerendered file has already been seeded once (or
+   * explicitly invalidated via `res.revalidate`). A subsequent cache miss renders live
+   * instead of re-seeding the stale build-time disk artifact.
+   */
+  readonly seeded: Set<string>;
 }
 
 /** Create the shared state for one handler. */
 export function createHandlerState(opts: HandlerOptions): HandlerState {
-  return { opts, base: opts.basePath?.replace(/\/$/, "") || "", regenerating: new Set() };
+  return {
+    opts,
+    base: opts.basePath?.replace(/\/$/, "") || "",
+    regenerating: new Set(),
+    seeded: new Set(),
+  };
 }
 
 /** One matched page request: what every render stage needs to know about it. */
@@ -155,6 +166,14 @@ export function html(body: string, status = 200): Response {
   return new Response(body, {
     status,
     headers: { "content-type": "text/html; charset=utf-8" },
+  });
+}
+
+/** A pre-serialized JSON response. */
+export function jsonText(body: string, status = 200): Response {
+  return new Response(body, {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8" },
   });
 }
 

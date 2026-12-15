@@ -3,7 +3,13 @@
 // `cli.ts` switch arms, now reading parsed flags instead of scanning `Deno.args`.
 
 import { basename, dirname, resolve } from "@std/path";
-import { pinEligibleFile } from "../../build/eligible-pins.ts";
+import {
+  type EligibleOptions,
+  type EligibleOutcome,
+  pinEligible,
+} from "../../build/eligible-pins.ts";
+import { dryRunMigration } from "../../build/migrate-io.ts";
+import { applyUpgrade } from "../../build/upgrade.ts";
 import { describeClash } from "../../build/local-checkout-imports.ts";
 import type { CommandContext, CommandSpec } from "../command.ts";
 import { type AppIconReport, type MigrateOptions, migrateProject } from "../../build/migrate.ts";
@@ -809,8 +815,9 @@ async function runCheck(
   options: MigrateOptions,
   json: boolean,
   codemod: boolean,
+  eligible?: EligibleOptions,
 ): Promise<void> {
-  const report = await checkMigration(target, options);
+  const report = await checkMigration(target, options, eligible ?? true);
   const plan = codemod && report.verdict !== "blocked" ? await runCodemod(target) : undefined;
   // The codemod plan reads the tree as it is now; a Remix migration first moves and rewrites
   // the route modules, so its paths are the pre-migration ones (the real run rewrites the moved
@@ -871,7 +878,10 @@ export function terminalRunner(toStderr: boolean): CommandRunner {
  * install, the export and `npx cap add`) once the user opted in to running the project's own
  * code; tests pass a recorder. By default they run with the terminal attached.
  */
-export function createMigrateCommand(run?: CommandRunner): CommandSpec {
+export function createMigrateCommand(
+  run?: CommandRunner,
+  eligible?: EligibleOptions,
+): CommandSpec {
   return {
     ...commandMeta("migrate"),
     run: async (ctx: CommandContext) => {
@@ -879,13 +889,15 @@ export function createMigrateCommand(run?: CommandRunner): CommandSpec {
       const json = ctx.global.json;
       const options = migrateOptions(ctx);
       if (ctx.flags.check === true) {
-        await runCheck(target, options, json === true, ctx.flags.codemod === true);
+        await runCheck(target, options, json === true, ctx.flags.codemod === true, eligible);
         return;
       }
       if (!json) console.log(`\n  denext migrate  ▸  ${target}\n`);
       const desktop = options.desktop === true;
+      // Check `minimumDependencyAge` pin eligibility BEFORE mutating any files on disk.
+      const preflight = await preflightEligiblePins(target, options, eligible);
       const r = await migrateProject(target, options);
-      await pinMigratedEligible(target, r, json === true);
+      await applyEligiblePins(target, r, preflight, json === true);
       if (json) {
         // Machine-readable: the result object only (no banner, no prompts). `--codemod`
         // applies with `--yes`, else reports its plan as a dry run. The Capacitor steps'
@@ -931,21 +943,50 @@ export function createMigrateCommand(run?: CommandRunner): CommandSpec {
 }
 
 /**
- * Move the migrated config's `@denext/*` pins to versions Deno's dependency-age hold lets in
- * (this CLI's own release can be too new for it), and say so; exit 1 when none is old enough.
+ * Check `@denext/*` pin eligibility against Deno's dependency-age hold via an in-memory dry run
+ * BEFORE any files are written or moved on disk.
  */
-async function pinMigratedEligible(target: string, r: MigrateResult, json: boolean) {
-  const path = r.wrote.find((p) =>
-    dirname(p) === target && (basename(p) === "deno.json" || basename(p) === "deno.jsonc")
+async function preflightEligiblePins(
+  target: string,
+  options: MigrateOptions,
+  eligible?: EligibleOptions,
+): Promise<EligibleOutcome | null> {
+  if (options.denextLocalPath) return null;
+  const dry = await dryRunMigration(target, () => migrateProject(target, options));
+  if (dry.result.denoJsonExists) return null;
+  const planned = dry.changes.find((c) =>
+    (c.path === "deno.json" || c.path === "deno.jsonc") && c.content !== undefined
   );
-  if (!path || r.denoJsonExists) return;
-  const out = await pinEligibleFile(path, target);
-  const print = json ? console.error : console.log;
-  for (const note of out.notes) print(`  ${note}\n`);
+  if (!planned?.content) return null;
+  const out = await pinEligible(planned.content, target, eligible);
   if (!out.ok) {
     console.error(`denext migrate: ${out.error}`);
     Deno.exit(1);
   }
+  return out;
+}
+
+/**
+ * Apply the preflighted `@denext/*` pin adjustments to the newly written `deno.json` /
+ * `deno.jsonc` and print any hold notes.
+ */
+async function applyEligiblePins(
+  target: string,
+  r: MigrateResult,
+  preflight: EligibleOutcome | null,
+  json: boolean,
+): Promise<void> {
+  if (!preflight) return;
+  const path = r.wrote.find((p) =>
+    dirname(p) === target && (basename(p) === "deno.json" || basename(p) === "deno.jsonc")
+  );
+  if (path && !r.denoJsonExists && preflight.steps.length > 0) {
+    const before = await Deno.readTextFile(path);
+    const next = applyUpgrade(before, preflight.steps);
+    if (next !== before) await Deno.writeTextFile(path, next);
+  }
+  const print = json ? console.error : console.log;
+  for (const note of preflight.notes) print(`  ${note}\n`);
 }
 
 export const migrateCommand: CommandSpec = createMigrateCommand();

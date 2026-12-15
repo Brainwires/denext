@@ -148,11 +148,11 @@ export const HOOK_CELL_KINDS: Record<string, readonly number[]> = {
   // Composites — derived from their implementations.
   useCallback: [4], // runtime/hooks.ts:175 → dispatcher.useMemo
   useEffectEvent: [5, 11, 4], // runtime/hooks.ts → useRef + useInsertionEffect + useMemo
-  useTransition: [1, 4], // runtime/hooks.ts:345-346 → useState + useCallback
+  useTransition: [1, 5, 4], // runtime/hooks/transition.ts → useState + useRef + useCallback
   useOptimistic: [5, 1, 5, 4], // runtime/hooks.ts:366-377 → useRef, useState, useRef, useCallback
   useImperativeHandle: [10], // runtime/hooks.ts:404 → useLayoutEffect
-  useActionState: [1, 1, 5, 4], // runtime/actions.ts:88-98 → useState×2, useRef, useCallback
-  useFormState: [1, 1, 5, 4], // runtime/actions.ts:135 — alias of useActionState
+  useActionState: [1, 1, 1, 5, 4], // runtime/actions.ts → useState×3, useRef, useCallback
+  useFormState: [1, 1, 1, 5, 4], // runtime/actions.ts — alias of useActionState
   useFormStatus: [4, 5, 7], // runtime/actions.ts:39-49 → useCallback, useRef, useSyncExternalStore
 };
 

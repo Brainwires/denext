@@ -15,6 +15,7 @@
 
 import { h } from "../../../mod.ts";
 import { fromBase64Url, hmacSign, hmacVerify, toBase64Url } from "../../server/session.ts";
+import { signRevalidationToken, verifyRevalidationToken } from "./revalidation-sign.ts";
 import { currentContext, headers as requestHeaders } from "../../server/request-context.ts";
 import type { RequestContext } from "../../server/request-context.ts";
 import {
@@ -42,6 +43,7 @@ import {
   FORM_METHOD_HEADER,
   FROM_HEADER,
   LOADER_DATA_HEADER,
+  LOADER_TOKENS_HEADER,
   PARAMS_HEADER,
   REVALIDATE_HEADER,
   type ShouldRevalidateArgs,
@@ -625,17 +627,20 @@ async function runActionInMiddleware(
 export async function runLoaderResponse(
   loader: LoaderFunction | undefined,
   request: Request,
+  paramsOrMiddleware?: Record<string, string> | readonly RouteMiddleware[],
   middleware?: readonly RouteMiddleware[],
 ): Promise<Response> {
   if (!loader) return new Response("Not Found", { status: 404 });
-  const url = new URL(request.url);
-  const params: Record<string, string> = Object.fromEntries(url.searchParams);
+  const params: Record<string, string> = Array.isArray(paramsOrMiddleware)
+    ? {}
+    : ((paramsOrMiddleware as Record<string, string> | undefined) ?? {});
+  const mw = Array.isArray(paramsOrMiddleware) ? paramsOrMiddleware : middleware;
   try {
     const context = await loadContext(request, params);
     return await composeMiddleware(
-      chainFunctions(middleware),
+      chainFunctions(mw),
       { request, params, context },
-      () => resourceResult(() => loader({ request, params, context }), !!middleware?.length),
+      () => resourceResult(() => loader({ request, params, context }), !!mw?.length),
     );
   } catch (thrown) {
     return thrownToResourceResponse(thrown); // a thrown redirect/Response IS the response
@@ -715,6 +720,7 @@ function thrownToResourceResponse(thrown: unknown): Response {
 export type RemixRouteBoundary = (props: {
   id: string;
   loaderData: unknown;
+  loaderToken?: string;
   params: Record<string, string>;
   handle?: unknown;
   formAction?: (formData: FormData) => Promise<unknown>;
@@ -746,37 +752,52 @@ export interface RemixRouteOptions {
 
 /**
  * Resolve a migrated Remix route's data + action for the client boundary: run the loader
- * (or SKIP it, emitting a keep-marker, when a client revalidation's `shouldRevalidate` opts
- * out — the client then fills the data from its own cache), bind the action, and record the
- * match in the render-scoped store. Shared by {@link RemixRoute} and {@link RemixLayout}.
+ * (or SKIP it when a client revalidation's `shouldRevalidate` opts out AND the echoed data
+ * carries a valid server-issued HMAC signature), bind the action, and record the match in
+ * the render-scoped store. Shared by {@link RemixRoute} and {@link RemixLayout}.
  */
 async function resolveRouteRender(
   options: RemixRouteOptions,
-): Promise<{ loaderData: unknown; formAction: ((fd: FormData) => Promise<unknown>) | undefined }> {
+): Promise<{
+  loaderData: unknown;
+  loaderToken: string | undefined;
+  formAction: ((fd: FormData) => Promise<unknown>) | undefined;
+}> {
   const kept = keptLoaderData(options);
   const loaderData = kept.kept
     ? kept.data
     : await runLoaderOnce(options.id, options.loader, options.params, options.middleware);
+  const loaderToken = options.shouldRevalidate
+    ? signRevalidationToken(options.id, options.params, loaderData)
+    : undefined;
   const formAction = bindAction(options.action, options.id, options.params, options.middleware);
   recordServerMatch(options.id, options.params, loaderData, options.handle);
-  return { loaderData, formAction };
+  return { loaderData, loaderToken, formAction };
 }
 
-/** Parse a JSON request header into an object map, or `{}` when absent/malformed. */
+/** Narrow an untrusted JSON value to a plain string-keyed record, or `{}`. */
+function asPlainRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {};
+}
+
+/** Parse a JSON request header into a plain object map, or `{}` when absent/malformed. */
 function jsonHeader(source: Headers, name: string): Record<string, unknown> {
   try {
     const raw = source.get(name);
-    return raw ? JSON.parse(raw) as Record<string, unknown> : {};
+    return raw ? asPlainRecord(JSON.parse(raw)) : {};
   } catch {
     return {};
   }
 }
 
-/** The client's echoed prior-render state for a revalidation (per route: params + loader data). */
+/** The client's echoed prior-render state for a revalidation (per route: params + loader data + signatures). */
 interface RevalidationInput {
   from: string | null;
   params: Record<string, Record<string, string>>;
   data: Record<string, unknown>;
+  tokens: Record<string, unknown>;
   formMethod?: string;
   formAction?: string;
 }
@@ -795,7 +816,9 @@ const SOFT_NAV_HEADER = "x-denext-nav";
 function revalidationInput(req: Request): RevalidationInput | null {
   if (req.headers.get(SOFT_NAV_HEADER) !== "1") return null;
   const body = currentContext()?.softNavBody;
-  if (body && typeof body === "object") return fromBody(body as Record<string, unknown>);
+  if (body && typeof body === "object" && !Array.isArray(body)) {
+    return fromBody(body as Record<string, unknown>);
+  }
   if (req.headers.get(REVALIDATE_HEADER) === null) return null;
   return fromHeaders();
 }
@@ -813,6 +836,7 @@ function fromHeaders(): RevalidationInput | null {
     from: tracked.get(FROM_HEADER),
     params: jsonHeader(tracked, PARAMS_HEADER) as RevalidationInput["params"],
     data: jsonHeader(tracked, LOADER_DATA_HEADER),
+    tokens: jsonHeader(tracked, LOADER_TOKENS_HEADER),
     formMethod: tracked.get(FORM_METHOD_HEADER) ?? undefined,
     formAction: tracked.get(FORM_ACTION_HEADER) ?? undefined,
   };
@@ -823,8 +847,9 @@ function fromBody(b: Record<string, unknown>): RevalidationInput {
   const str = (v: unknown) => (typeof v === "string" ? v : undefined);
   return {
     from: str(b.from) ?? null,
-    params: (b.params as RevalidationInput["params"]) ?? {},
-    data: (b.data as Record<string, unknown>) ?? {},
+    params: asPlainRecord(b.params) as RevalidationInput["params"],
+    data: asPlainRecord(b.data),
+    tokens: asPlainRecord(b.tokens),
     formMethod: str(b.formMethod),
     formAction: str(b.formAction),
   };
@@ -833,9 +858,10 @@ function fromBody(b: Record<string, unknown>): RevalidationInput {
 /**
  * Decide whether this route's loader can be SKIPPED on a client revalidation, reusing the
  * client's echoed prior data. Skips only when: this is a revalidation (soft nav / refresh), the
- * client echoed prior data for THIS route, and its `shouldRevalidate` returns `false`. Otherwise
- * the loader runs (first paint, hard nav, no `shouldRevalidate`, or an explicit `true`) — never
- * stale. The echo travels in request headers, or a POST body when it's too large for headers.
+ * client echoed prior data AND a valid server-issued HMAC signature for THIS route + params +
+ * data, and its `shouldRevalidate` returns `false`. Otherwise the loader runs (first paint,
+ * hard nav, unsigned/tampered echo, no `shouldRevalidate`, or an explicit `true`) — never
+ * trusting client-forged loader data.
  */
 function keptLoaderData(
   options: RemixRouteOptions,
@@ -844,14 +870,24 @@ function keptLoaderData(
   const req = currentContext()?.request;
   if (!req) return { kept: false };
   const input = revalidationInput(req);
-  if (!input || !(options.id in input.data)) return { kept: false }; // no echo → must revalidate
+  if (!input || !Object.hasOwn(input.data, options.id)) return { kept: false };
+  const token = Object.hasOwn(input.tokens, options.id) ? input.tokens[options.id] : undefined;
+  if (typeof token !== "string") return { kept: false };
+  const rawParams = Object.hasOwn(input.params, options.id) ? input.params[options.id] : undefined;
+  const currentParams = rawParams && typeof rawParams === "object" && !Array.isArray(rawParams)
+    ? rawParams as Record<string, string>
+    : options.params;
+  const echoedData = input.data[options.id];
+  if (!verifyRevalidationToken(token, options.id, currentParams, echoedData)) {
+    return { kept: false };
+  }
   // `shouldRevalidate` returns TRUE to re-run; keep prior data ONLY when it returns false.
-  const revalidate = options.shouldRevalidate(revalidateArgs(req, options, input));
+  const revalidate = options.shouldRevalidate(revalidateArgs(req, options, input, currentParams));
   if (revalidate !== false) return { kept: false };
   // The render now carries what this request sent: it is per-request, never cached for others.
   const ctx = currentContext();
   if (ctx) ctx.usedDynamicApi = true;
-  return { kept: true, data: input.data[options.id] };
+  return { kept: true, data: echoedData };
 }
 
 /** Build the `shouldRevalidate` argument from the client's echoed input + this route's options. */
@@ -859,12 +895,20 @@ function revalidateArgs(
   req: Request,
   options: RemixRouteOptions,
   input: RevalidationInput,
+  currentParams: Record<string, string>,
 ): ShouldRevalidateArgs {
   const nextUrl = new URL(req.url);
+  let currentUrl = nextUrl;
+  if (input.from) {
+    try {
+      const parsed = new URL(input.from, nextUrl.origin);
+      if (parsed.origin === nextUrl.origin) currentUrl = parsed;
+    } catch { /* malformed x-denext-from: fall back to nextUrl rather than throwing 500 */ }
+  }
   return {
-    currentUrl: new URL(input.from ?? nextUrl.pathname + nextUrl.search, nextUrl.origin),
+    currentUrl,
     nextUrl,
-    currentParams: input.params[options.id] ?? options.params,
+    currentParams,
     nextParams: options.params,
     formMethod: input.formMethod,
     formAction: input.formAction,
@@ -873,21 +917,31 @@ function revalidateArgs(
   };
 }
 
+/** Shared renderer for {@link RemixRoute} and {@link RemixLayout}. */
+async function renderRemixBoundary(
+  options: RemixRouteOptions,
+  children?: VNodeChildren,
+): Promise<VNode> {
+  const { loaderData, loaderToken, formAction } = await resolveRouteRender(options);
+  return h(options.Route, {
+    id: options.id,
+    loaderData,
+    ...(loaderToken ? { loaderToken } : {}),
+    params: options.params,
+    handle: options.handle,
+    formAction,
+    ...(children !== undefined ? { children } : {}),
+  });
+}
+
 /**
  * Run a migrated Remix route's loader server-side, bind its action, and render the client
  * boundary with the loader data threaded as a **prop** (it crosses Flight; the client
  * boundary establishes `useLoaderData`/matches/action context in one unit). Awaited by the
  * generated server `page.tsx`.
  */
-export async function RemixRoute(options: RemixRouteOptions): Promise<VNode> {
-  const { loaderData, formAction } = await resolveRouteRender(options);
-  return h(options.Route, {
-    id: options.id,
-    loaderData,
-    params: options.params,
-    handle: options.handle,
-    formAction,
-  });
+export function RemixRoute(options: RemixRouteOptions): Promise<VNode> {
+  return renderRemixBoundary(options);
 }
 
 /**
@@ -914,16 +968,8 @@ export interface RemixLayoutOptions extends RemixRouteOptions {
 }
 
 /** Like {@link RemixRoute}, but threads the nested-route `children` to the layout's `<Outlet/>`. */
-export async function RemixLayout(options: RemixLayoutOptions): Promise<VNode> {
-  const { loaderData, formAction } = await resolveRouteRender(options);
-  return h(options.Route, {
-    id: options.id,
-    loaderData,
-    params: options.params,
-    handle: options.handle,
-    formAction,
-    children: options.children,
-  });
+export function RemixLayout(options: RemixLayoutOptions): Promise<VNode> {
+  return renderRemixBoundary(options, options.children);
 }
 
 // ── Metadata bridge (Remix `meta` export → denext `generateMetadata`) ─────────

@@ -204,6 +204,33 @@ function existsIn(root: string): (file: string) => boolean {
   };
 }
 
+/** Walk `root` for every ratcheted source file on disk that `coverage` never loaded (0% coverage). */
+export function findUnloadedRatcheted(
+  coverage: Map<string, FileCoverage>,
+  root: string,
+): string[] {
+  const unloaded: string[] = [];
+  const walk = (dir: string) => {
+    let entries: Deno.DirEntry[];
+    try {
+      entries = [...Deno.readDirSync(dir)];
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      const abs = join(dir, e.name);
+      if (e.isDirectory) {
+        if (e.name !== "node_modules" && e.name !== "lib") walk(abs);
+      } else if (e.isFile) {
+        const rel = relative(root, abs).replaceAll("\\", "/");
+        if (ratcheted(rel) && !coverage.has(rel)) unloaded.push(rel);
+      }
+    }
+  };
+  for (const tree of RATCHETED) walk(join(root, tree));
+  return unloaded.sort();
+}
+
 /**
  * The CLI: check the ratchet, or with `--update` rewrite the baseline; returns the exit code.
  *
@@ -239,6 +266,13 @@ export async function main(args: string[], root: string = resolve(".")): Promise
         "`deno task coverage:ratchet:update`:",
     );
     for (const r of raised) console.log(`  ${r.file}: ${r.raised.join(", ")}`);
+  }
+  const unloaded = findUnloadedRatcheted(coverage, root).filter((f) => !Object.hasOwn(baseline, f));
+  if (unloaded.length > 0) {
+    console.log(
+      `coverage ratchet: ${unloaded.length} ratcheted source file(s) on disk were never loaded ` +
+        `by tests (0% coverage; sample: ${unloaded.slice(0, 5).join(", ")})`,
+    );
   }
   if (failing.length === 0) {
     console.log(`coverage ratchet: ${results.length} files at or above their baseline`);

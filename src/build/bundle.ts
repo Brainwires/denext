@@ -2028,6 +2028,7 @@ async function generatedEntryLabel(source: string, projectDir: string): Promise<
     return `the "use client" islands bundle`;
   }
   if (source.startsWith("// denext generated global-error entry")) return "the global-error entry";
+  if (source.startsWith("// denext generated SPA entry")) return "the SPA entry";
   return null;
 }
 

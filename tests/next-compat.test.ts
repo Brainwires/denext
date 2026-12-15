@@ -639,3 +639,84 @@ Deno.test("next-auth/react is a compat alias; next-auth's server modules stay ex
   assert(runtimeDepUrl("next-auth/react")!.endsWith("next-auth-react.js"));
   assert(runtimeDepUrl("next-auth/webauthn")!.endsWith("next-auth-webauthn.js"));
 });
+
+Deno.test("checkEnvPoison: rejects denext/server-only, denext/server, and next-auth server modules in client bundles", async () => {
+  const { checkEnvPoison } = await import("../src/build/next-compat.ts");
+  for (
+    const spec of ["denext/server-only", "denext/server", "denext/prisma-adapter", "next-auth"]
+  ) {
+    const err = checkEnvPoison(spec, false, "app/page.tsx");
+    assert(err && err.includes("CLIENT bundle"), `expected client error for ${spec}`);
+    assertEquals(checkEnvPoison(spec, true), null, `allowed on server: ${spec}`);
+  }
+});
+
+Deno.test({
+  name:
+    "next-compat browser bundle rejects denext/server-only, denext/server, app node:fs, and Deno.* leaks, while stubbing node_modules fs",
+}, async () => {
+  const { bundleNextCompatModules, prebuildDenextRuntime } = await import(
+    "../src/build/next-compat.ts"
+  );
+  const { assertRejects } = await import("@std/assert");
+  const { join } = await import("@std/path");
+  const dir = await Deno.realPath(await Deno.makeTempDir({ prefix: "denext_compat_leaks_" }));
+  try {
+    await Deno.writeTextFile(join(dir, "deno.json"), JSON.stringify({ imports: {} }));
+    const runtimeDir = await prebuildDenextRuntime({ outDir: join(dir, ".denext") });
+    const bundleClient = (code: string, name: string) =>
+      Deno.writeTextFile(join(dir, `${name}.ts`), code).then(() =>
+        bundleNextCompatModules({
+          entryPoints: { [name]: join(dir, `${name}.ts`) },
+          outdir: join(dir, "out", name),
+          configPath: join(dir, "deno.json"),
+          runtimeDir,
+          platform: "browser",
+          denoLoader: false,
+          resolveAllNodeModules: true,
+          absWorkingDir: dir,
+        })
+      );
+
+    await assertRejects(
+      () => bundleClient(`import "denext/server-only";\nexport const x = 1;\n`, "so"),
+      Error,
+      "CLIENT bundle",
+    );
+    await assertRejects(
+      () =>
+        bundleClient(`import { cookies } from "denext/server";\nconsole.log(cookies);\n`, "srv"),
+      Error,
+      "CLIENT bundle",
+    );
+    await assertRejects(
+      () => bundleClient(`import fs from "node:fs";\nconsole.log(fs);\n`, "nodefs"),
+      Error,
+      "CLIENT bundle",
+    );
+    await assertRejects(
+      () =>
+        bundleClient(`export const k = Deno.env.get("SECRET");\nconsole.log(k);\n`, "denoglobal"),
+      Error,
+      "Deno global",
+    );
+
+    // Legitimate npm dependency using `fs` in a Node-only branch still stubs cleanly.
+    await Deno.mkdir(join(dir, "node_modules", "browser-ish"), { recursive: true });
+    await Deno.writeTextFile(
+      join(dir, "node_modules", "browser-ish", "package.json"),
+      JSON.stringify({ name: "browser-ish", main: "index.js" }),
+    );
+    await Deno.writeTextFile(
+      join(dir, "node_modules", "browser-ish", "index.js"),
+      `const fs = require("fs");\nmodule.exports = { ok: typeof fs };\n`,
+    );
+    await bundleClient(`import lib from "browser-ish";\nconsole.log(lib.ok);\n`, "depstub");
+    const out = await Deno.readTextFile(join(dir, "out", "depstub", "depstub.js"));
+    assert(out.length > 0 && !out.includes('require("fs")'));
+  } finally {
+    const esbuild = await import("../src/build/esbuild/mod.ts");
+    await esbuild.stop();
+    await Deno.remove(dir, { recursive: true });
+  }
+});

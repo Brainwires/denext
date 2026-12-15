@@ -265,13 +265,25 @@ Deno.test("next-auth v4: the middleware default export gates on the session", as
   assertEquals(to.origin, ORIGIN);
   assertEquals(to.pathname, "/api/auth/signin");
   assertEquals(to.searchParams.get("callbackUrl"), "/dashboard?tab=1");
-  // The auth endpoints and assets are never gated.
+  // The auth endpoints and static assets are never gated.
   assertEquals((await gate("/api/auth/session")).value, undefined);
   assertEquals((await gate("/_next/static/x.js")).value, undefined);
-  assertEquals((await gate("/_denext/client.js")).value, undefined);
-  // …on a path-segment boundary: a look-alike of an ungated prefix is still gated.
-  for (const lookAlike of ["/api/authz/admin", "/_nextsecret", "/favicon.ico.bak"]) {
-    assertEquals(((await gate(lookAlike)).value as Response).status, 307, lookAlike);
+  assertEquals((await gate("/_denext/client/app.js")).value, undefined);
+  assertEquals((await gate("/_denext/fonts/inter.woff2")).value, undefined);
+  assertEquals((await gate("/_denext/~partytown/partytown.js")).value, undefined);
+  // …on a path-segment boundary, and reserved /_denext/* RPC endpoints stay gated.
+  for (
+    const gatedPath of [
+      "/api/authz/admin",
+      "/_nextsecret",
+      "/favicon.ico.bak",
+      "/_denext/action/abc123",
+      "/_denext/action",
+      "/_denext/api-batch",
+      "/_denext/client.js",
+    ]
+  ) {
+    assertEquals(((await gate(gatedPath)).value as Response).status, 307, gatedPath);
   }
   await signIn(b);
   assertEquals((await gate("/dashboard")).value, undefined, "a session continues");

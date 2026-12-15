@@ -9,8 +9,10 @@ import { getTransitionHost, type TransitionHost, useCallback, useRef, useState }
 
 /** Callbacks waiting for the transition in flight to settle (`useOptimistic`'s reverts). */
 let settledCallbacks: Array<() => void> = [];
+/** Count of active transitions (entangled so overlapping transitions don't revert early). */
+let activeTransitions = 0;
 
-/** Run the queued settled-callbacks (after the transition's own completion callback). */
+/** Run the queued settled-callbacks (after all overlapping transitions settle). */
 function runSettled(): void {
   const cbs = settledCallbacks;
   settledCallbacks = [];
@@ -36,6 +38,11 @@ function whenTransitionsFlushed(host: TransitionHost, onComplete: () => void): v
  * fires once that flush lands.
  */
 function runTransition(host: TransitionHost, cb: () => unknown, onComplete: () => void): void {
+  activeTransitions++;
+  const complete = () => {
+    onComplete();
+    if (--activeTransitions === 0) runSettled();
+  };
   host.begin();
   let result: unknown;
   try {
@@ -46,18 +53,14 @@ function runTransition(host: TransitionHost, cb: () => unknown, onComplete: () =
     result = scope ? scope.run({}, cb) : cb();
   } catch (err) {
     // A synchronous throw in the transition callback must still clear `isPending`
-    // — otherwise the transition wedges "pending" forever. Schedule onComplete
+    // — otherwise the transition wedges "pending" forever. Schedule complete
     // (after any updates already queued before the throw settle), then rethrow so
     // the error still surfaces, as React does.
-    whenTransitionsFlushed(host, onComplete);
+    whenTransitionsFlushed(host, complete);
     throw err;
   } finally {
     host.end();
   }
-  const complete = () => {
-    onComplete();
-    runSettled();
-  };
   // Async transition: the callback returned a thenable. Hold onComplete until the
   // promise settles AND the resulting transition flush lands. Without scoping, the
   // in-flight window keeps ALL updates at transition priority across the await(s)
@@ -118,11 +121,15 @@ function noop(): void {}
  */
 export function useTransition(): [boolean, (callback: () => void) => void] {
   const [isPending, setPending] = useState(false);
+  const pendingCount = useRef(0);
   const start = useCallback((callback: () => void) => {
     const host = getTransitionHost();
     if (host) {
+      pendingCount.current++;
       setPending(() => true);
-      runTransition(host, callback, () => setPending(() => false));
+      runTransition(host, callback, () => {
+        if (--pendingCount.current === 0) setPending(() => false);
+      });
     } else {
       callback();
     }

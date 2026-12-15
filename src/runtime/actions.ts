@@ -79,12 +79,21 @@ export function useActionState<State, Payload = FormData>(
 ): [State, (payload: Payload) => void, boolean] {
   const [state, setState] = useState(initialState);
   const [isPending, setPending] = useState(false);
+  const [, bumpError] = useState(0);
   // The latest state and action, read at dispatch time so `dispatch` keeps ONE identity for
   // the component's lifetime (React's does), yet never closes over stale state; and the error
   // an action threw, which this render rethrows (once) into the nearest boundary.
-  const latest = useRef<{ state: State; action: typeof action; thrown?: { error: unknown } }>({
+  const latest = useRef<{
+    state: State;
+    action: typeof action;
+    thrown?: { error: unknown };
+    inFlight: number;
+    seq: number;
+  }>({
     state,
     action,
+    inFlight: 0,
+    seq: 0,
   });
   latest.current.state = state;
   latest.current.action = action;
@@ -95,6 +104,8 @@ export function useActionState<State, Payload = FormData>(
   }
 
   const dispatch = useCallback((payload: Payload): Promise<void> => {
+    const seq = ++latest.current.seq;
+    latest.current.inFlight++;
     setPending(() => true);
     let settle!: () => void;
     const done = new Promise<void>((r) => (settle = r));
@@ -104,18 +115,28 @@ export function useActionState<State, Payload = FormData>(
     // tracks this as an ASYNC transition — otherwise it settles on the next microtask and
     // a `useOptimistic` overlay applied inside the action is reverted before it can paint.
     startTransition(() => {
-      return Promise.resolve(latest.current.action(latest.current.state, payload))
-        .then((next) => setState(() => next))
+      // Catch synchronous throws inside `action(...)` so they flow into `.catch()` and
+      // `.finally()` instead of wedging `isPending` and `useFormStatus` forever.
+      let run: Promise<State>;
+      try {
+        run = Promise.resolve(latest.current.action(latest.current.state, payload));
+      } catch (error) {
+        run = Promise.reject(error);
+      }
+      return run
+        .then((next) => {
+          if (seq === latest.current.seq) setState(() => next);
+        })
         .catch((error) => {
           // React rethrows an action's error into the nearest error boundary (a `notFound()`
-          // into the nearest not-found UI): surface it from the next render, which the pending
-          // flip schedules. Not from a throwing state updater: the setter runs it at once, so
-          // the error escaped as an unhandled rejection.
+          // into the nearest not-found UI): surface it from the next render. Incrementing a
+          // dedicated counter guarantees a re-render even when `isPending` flips true → false
+          // in the same microtask batch (e.g. a synchronous throw).
           latest.current.thrown = { error };
-          setPending(() => true);
+          bumpError((n) => n + 1);
         })
         .finally(() => {
-          setPending(() => false);
+          if (--latest.current.inFlight === 0) setPending(() => false);
           settle();
         });
     });

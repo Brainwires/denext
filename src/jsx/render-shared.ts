@@ -55,6 +55,7 @@ import type {
   FlightValue,
 } from "./render-to-flight.ts";
 import { serializeScalar, serializeThenable, warnDroppedFunctionProps } from "./flight-scalar.ts";
+import { assertNotTaintedValue } from "../runtime/taint.ts";
 import { type BrandedSignal, isSignal, signalWireId } from "../runtime/signal-brand.ts";
 import { hostTagOf, isRenderableElement } from "./host-tag.ts";
 
@@ -590,13 +591,28 @@ export async function flightOnlyChildren(
   return out;
 }
 
+/** Serialize a primitive Flight child (checking taint on strings/bigints), or `undefined` for non-primitives. */
+export function flightPrimitiveChild(child: VNodeChild): string | number | null | undefined {
+  if (child == null || child === false || child === true) return null;
+  if (typeof child === "string") {
+    assertNotTaintedValue(child);
+    return child;
+  }
+  if (typeof child === "number") return child;
+  if (typeof child === "bigint") {
+    assertNotTaintedValue(child);
+    return String(child); // JSON has no bigint; text either way
+  }
+  return undefined;
+}
+
 export function flightOnlyChild(
   child: VNodeChild,
   w: FlightWalker,
   scopes: ProviderScope[],
 ): FlightNode | Promise<FlightNode> {
-  if (child == null || child === false || child === true) return null;
-  if (typeof child === "string" || typeof child === "number") return child;
+  const prim = flightPrimitiveChild(child);
+  if (prim !== undefined) return prim;
   if (Array.isArray(child)) return flightOnlyChildren(child, w, scopes);
   // An iterable's items (read once) are a nested list, as an array's are; a promise is awaited.
   const items = iterableChildren(child);
@@ -918,6 +934,7 @@ export async function serializeFlightProps(
   const out: FlightProps = {};
   for (const [name, value] of Object.entries(props)) {
     if (isStructuralProp(name)) continue;
+    assertNotTaintedValue(name);
     const sv = await serialize(value);
     if (sv !== SKIP) out[name] = sv;
   }
@@ -1004,6 +1021,7 @@ async function serializeArray(value: unknown[], s: ValueSerializer): Promise<Fli
 async function serializeObject(value: object, s: ValueSerializer): Promise<FlightValue> {
   const obj: Record<string, FlightValue> = {};
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    assertNotTaintedValue(k);
     const sv = await s.value(v);
     if (sv !== SKIP) obj[escapeFlightKey(k)] = sv;
   }

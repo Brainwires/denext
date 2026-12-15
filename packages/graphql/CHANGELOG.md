@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## 0.7.1 - 2026-12-14
+
+### Security
+
+- **`verifyOrigin` hardening.** Enforces same-origin validation accurately behind proxies and desktop webview origins, and handles CORS `OPTIONS` preflight cleanly without bypassing origin checks.
+
 ### Changed
 
 - **A schema object the plugin can't trace reloads in `denext dev`.** One built in

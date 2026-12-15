@@ -173,6 +173,14 @@ async function overlayRead(o: Overlay, path: string): Promise<string> {
   return await Deno.readTextFile(path);
 }
 
+async function overlayReadBytes(o: Overlay, path: string): Promise<Uint8Array> {
+  const e = o.files.get(path);
+  if (e?.kind === "text") return new TextEncoder().encode(e.text);
+  if (e?.kind === "moved") return await Deno.readFile(e.from);
+  if (e?.kind === "deleted" || o.removedDirs.has(path)) throw notFound(path);
+  return await Deno.readFile(path);
+}
+
 async function overlayRemove(o: Overlay, path: string): Promise<void> {
   const kind = await mergedKind(o, path);
   if (kind === "none") throw notFound(path);
@@ -206,6 +214,10 @@ export const mfs = {
   async readTextFile(path: string): Promise<string> {
     const o = active;
     return o ? await overlayRead(o, resolve(path)) : await Deno.readTextFile(path);
+  },
+  async readFile(path: string): Promise<Uint8Array> {
+    const o = active;
+    return o ? await overlayReadBytes(o, resolve(path)) : await Deno.readFile(path);
   },
   async writeTextFile(path: string, text: string): Promise<void> {
     const o = active;

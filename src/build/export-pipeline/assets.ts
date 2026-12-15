@@ -17,6 +17,7 @@ import {
   bundleFlightEntry,
   bundleGlobalError,
   bundleRoute,
+  generateRouteEntry,
   routeSourceFiles,
   writeBundleOutput,
 } from "../bundle.ts";
@@ -217,11 +218,34 @@ function scanGates(
 
 /** Client bundles (minified): a whole-tree bundle per isomorphic (non-Flight, non-static) route. */
 export async function bundleExportRoutes(ctx: ExportContext): Promise<void> {
-  for (const route of ctx.manifest.pages) {
-    if (ctx.flightRoutes.has(route.routePath) || ctx.staticRoutes.has(route.routePath)) continue;
-    assertNoReservedRouteIds([route.routePath], routeId);
-    // A whole-route bundle stubs the actions it imports, as the Flight bundle does.
-    const server = (await boundaryManifest(ctx)).server;
+  const clientRoutes = ctx.manifest.pages.filter(
+    (r) => !ctx.flightRoutes.has(r.routePath) && !ctx.staticRoutes.has(r.routePath),
+  );
+  if (clientRoutes.length === 0) return;
+  assertNoReservedRouteIds(clientRoutes.map((r) => r.routePath), routeId);
+  // A whole-route bundle stubs the actions it imports, as the Flight bundle does.
+  const server = (await boundaryManifest(ctx)).server;
+  if (ctx.compat) {
+    // next-compat: bundle interactive non-Flight routes with esbuild (react→denext), as
+    // `denext build` does — `deno bundle` on compat/npm pages fails or ships stock React.
+    const entries = clientRoutes.map((route) => ({
+      id: routeId(route.routePath),
+      source: generateRouteEntry(route, {
+        instrumentationClient: ctx.paths.instrumentationClientPath,
+        usesActivity: ctx.usesActivity,
+        usesViewTransition: ctx.usesViewTransition,
+        usesIsoIslands: ctx.usesIsoIslands,
+      }),
+    }));
+    await buildNextCompatClientEntries({
+      ...exportCompatOptions(ctx),
+      clientDir: ctx.clientOut,
+      server,
+      entries,
+    });
+    return;
+  }
+  for (const route of clientRoutes) {
     const bundle = await bundleRoute(route, {
       configPath: ctx.paths.configPath,
       momentumSafeScroll: momentumSafeScrollEnabled(ctx.paths.config),

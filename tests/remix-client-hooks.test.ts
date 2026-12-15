@@ -21,6 +21,7 @@ import {
 import {
   FROM_HEADER,
   LOADER_DATA_HEADER,
+  LOADER_TOKENS_HEADER,
   MAX_KEPT_DATA_CHARS,
   REVALIDATE_HEADER,
 } from "../src/compat/remix/revalidation.ts";
@@ -45,9 +46,16 @@ Deno.test("useFetchers registry: surfaces in-flight fetchers, withdraws idle one
 Deno.test("buildRevalidationRequest: small echo rides in headers (a GET, no body)", () => {
   assertEquals(buildRevalidationRequest(new Map(), "/x", null), { headers: {} });
 
-  const matches = new Map<string, { params: Record<string, string>; data: unknown }>([
-    ["root", { params: {}, data: { user: "ada" } }],
-    ["routes/notes", { params: { noteId: "1" }, data: { list: [1, 2] } }],
+  const matches = new Map<
+    string,
+    { params: Record<string, string>; data: unknown; token?: string }
+  >([
+    ["root", { params: {}, data: { user: "ada" }, token: "v1.9999999999.sig1" }],
+    ["routes/notes", {
+      params: { noteId: "1" },
+      data: { list: [1, 2] },
+      token: "v1.9999999999.sig2",
+    }],
   ]);
   const { headers, body } = buildRevalidationRequest(matches, "/notes/1", null);
   assertEquals(body, undefined, "small echo needs no POST body");
@@ -57,20 +65,32 @@ Deno.test("buildRevalidationRequest: small echo rides in headers (a GET, no body
     root: { user: "ada" },
     "routes/notes": { list: [1, 2] },
   });
+  assertEquals(JSON.parse(headers[LOADER_TOKENS_HEADER]), {
+    root: "v1.9999999999.sig1",
+    "routes/notes": "v1.9999999999.sig2",
+  });
 });
 
 Deno.test("buildRevalidationRequest: an over-large echo moves to a POST body (no size limit)", () => {
   const big = "x".repeat(MAX_KEPT_DATA_CHARS + 100);
-  const matches = new Map<string, { params: Record<string, string>; data: unknown }>([
-    ["root", { params: {}, data: { small: true } }],
-    ["routes/big", { params: {}, data: { blob: big } }],
+  const matches = new Map<
+    string,
+    { params: Record<string, string>; data: unknown; token?: string }
+  >([
+    ["root", { params: {}, data: { small: true }, token: "v1.9999999999.sigA" }],
+    ["routes/big", { params: {}, data: { blob: big }, token: "v1.9999999999.sigB" }],
   ]);
   const { headers, body } = buildRevalidationRequest(matches, "/x", null);
   assert(body, "over-large echo switches to a POST body");
   assert(!(LOADER_DATA_HEADER in headers), "the data is not duplicated into a header");
+  assert(!(LOADER_TOKENS_HEADER in headers), "the tokens are not duplicated into a header");
   const payload = JSON.parse(body!);
   assertEquals(payload.data.root, { small: true });
   assertEquals(payload.data["routes/big"], { blob: big });
+  assertEquals(payload.tokens, {
+    root: "v1.9999999999.sigA",
+    "routes/big": "v1.9999999999.sigB",
+  });
 });
 
 Deno.test("useSearchParams(defaultInit) seeds default params when the URL lacks them", async () => {

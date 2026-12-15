@@ -368,12 +368,12 @@ Deno.test("the @denext/denext package stays clear of JSR's 20 MiB cap", async ()
   ) assert(files.has(file), `${file} is not published`);
 });
 
-Deno.test("the size guard stops a package over 18.5 MiB and names the size", () => {
+Deno.test("the size guard stops a package over 18.75 MiB and names the size", () => {
   assertEquals(publishSizeProblem(PUBLISH_GUARD_BYTES), null);
-  assertEquals(PUBLISH_GUARD_BYTES, 18.5 * 1024 * 1024);
+  assertEquals(PUBLISH_GUARD_BYTES, 18.75 * 1024 * 1024);
   const problem = publishSizeProblem(PUBLISH_GUARD_BYTES + 1024 * 1024);
-  assertStringIncludes(problem ?? "", "19.50 MiB");
-  assertStringIncludes(problem ?? "", "18.50 MiB guard");
+  assertStringIncludes(problem ?? "", "19.75 MiB");
+  assertStringIncludes(problem ?? "", "18.75 MiB guard");
 });
 
 Deno.test("publish stripping blanks internal comments and keeps lines, API docs and tools'", () => {

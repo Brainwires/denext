@@ -496,3 +496,58 @@ Deno.test("fetchDecodesDeflate: from 3.0.0-denext.17; stock Deno (no marker) nev
   assert(fetchDecodesDeflate("3.0.0-denext.17"));
   assert(fetchDecodesDeflate("3.0.0-denext.18"));
 });
+
+Deno.test("matchesProxyPrefix: rejects protocol-relative and backslash paths", () => {
+  assertEquals(matchesProxyPrefix("//169.254.169.254/latest", ["/"]), false);
+  assertEquals(matchesProxyPrefix("//evil.test/api", ["/api", "/"]), false);
+  assertEquals(matchesProxyPrefix("/api\\@evil.test", ["/api"]), false);
+  assertEquals(matchesProxyPrefix("/api/items", ["/"]), true);
+});
+
+Deno.test("proxyToBackend: rejects protocol-relative SSRF paths on HTTP and WebSocket without leaking extraHeaders", async () => {
+  let evilHits = 0;
+  const ac = new AbortController();
+  const { promise, resolve } = Promise.withResolvers<number>();
+  const evilServer = Deno.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    signal: ac.signal,
+    onListen: ({ port }) => resolve(port),
+  }, () => {
+    evilHits++;
+    return new Response("leaked", { status: 200 });
+  });
+  const evilPort = await promise;
+  const cfg = { prefixes: ["/"], target: "http://127.0.0.1:1" };
+  try {
+    // Protocol-relative HTTP request targeting another host:port.
+    const ssrfUrl = new URL(`http://127.0.0.1:3000//127.0.0.1:${evilPort}/secret?x=1`);
+    const httpRes = await proxyToBackend(
+      new Request(ssrfUrl),
+      ssrfUrl,
+      cfg,
+      { "x-denext-dev-token": "top-secret-token" },
+    );
+    assertEquals(httpRes.status, 400);
+
+    // Protocol-relative WebSocket upgrade request.
+    const wsRes = await proxyToBackend(
+      new Request(ssrfUrl, { headers: { upgrade: "websocket", connection: "Upgrade" } }),
+      ssrfUrl,
+      cfg,
+      { "x-denext-dev-token": "top-secret-token" },
+    );
+    assertEquals(wsRes.status, 400);
+
+    // Backslash path rejected too.
+    const slashUrl = new URL("http://127.0.0.1:3000/");
+    Object.defineProperty(slashUrl, "pathname", { value: "/\\evil.test/secret" });
+    const slashRes = await proxyToBackend(new Request("http://127.0.0.1:3000/"), slashUrl, cfg);
+    assertEquals(slashRes.status, 400);
+
+    assertEquals(evilHits, 0, "secondary host must never be contacted");
+  } finally {
+    ac.abort();
+    await evilServer.finished;
+  }
+});

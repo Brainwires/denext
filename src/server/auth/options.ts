@@ -178,10 +178,14 @@ function isLoopbackHost(hostname: string): boolean {
  * @returns `true` to name the cookies without `__Host-`.
  */
 export function plainHttpCookies(config: AuthConfig): boolean {
-  const request = currentContext()?.request;
+  const ctx = currentContext();
+  const request = ctx?.request;
   if (!request || config.canonicalOrigin?.startsWith("https:")) return false;
   const url = new URL(request.url);
-  const forwarded = request.headers.get("x-forwarded-proto")?.split(",")[0].trim().toLowerCase();
+  const trust = ctx?.trustForwardedHeaders === true;
+  const forwarded = trust
+    ? request.headers.get("x-forwarded-proto")?.split(",")[0].trim().toLowerCase()
+    : undefined;
   if (url.protocol === "https:" || forwarded === "https") return false;
   return isLoopbackHost(url.hostname) || (devServer() && !isProductionEnv());
 }

@@ -521,9 +521,17 @@ function importQuoteIndex(stmt: string, isImport: boolean): number {
   return lead + from.index + from[0].length - 1;
 }
 
-/** `server-only` in every spelling denext resolves: the bare package, `denext/server-only`, or its module path. */
+/**
+ * `server-only` in every spelling denext resolves: the bare package (`server-only` /
+ * `npm:server-only`), `denext/server-only`, `@denext/denext/server-only` (with or without
+ * `jsr:` / version), or its module path (`…/compat/server-only.ts`). Third-party browser-safe
+ * subpath helpers such as `remix-utils/server-only` (`<ServerOnly>`) are not poison markers.
+ */
 function isServerOnlyMarker(spec: string): boolean {
-  return spec === "server-only" || spec.endsWith("/server-only") ||
+  return spec === "server-only" ||
+    spec === "denext/server-only" ||
+    /^npm:server-only(?:@|$)/.test(spec) ||
+    /^(?:jsr:)?@denext\/denext(?:@[^/]+)?\/server-only$/.test(spec) ||
     spec.endsWith("/compat/server-only.ts");
 }
 

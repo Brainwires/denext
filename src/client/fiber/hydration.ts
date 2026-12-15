@@ -4,7 +4,7 @@
 import { rootHandleOf } from "./state.ts";
 import { componentErrorInfo, devHydrationActive } from "./fiber-utils.ts";
 import { safeCallback } from "./root-callbacks.ts";
-import { type Cursor, type Fiber, Placement } from "./fiber.ts";
+import { type Cursor, type Fiber, Placement, Update } from "./fiber.ts";
 import { doc } from "./state.ts";
 import { TEXT_TYPE } from "../vnode-utils.ts";
 import { getSingletonSupport } from "./singleton-support.ts";
@@ -195,7 +195,9 @@ function adoptServerText(wip: Fiber, node: Text, value: string): void {
         wip,
         `server text ${JSON.stringify(serverValue)} became ${JSON.stringify(value)}`,
       );
-      node.nodeValue = value;
+      // Defer DOM mutation to commitMutation so an aborted SUSPENDED_ROOT hydration leaves
+      // the live server text untouched.
+      wip.flags |= Update;
     }
   }
   hydrationCursor!.index++;

@@ -11,8 +11,10 @@ import { rateLimit } from "../src/server/api-middleware.ts";
 import { inMemoryRateLimitStore } from "../src/server/auth/rate-limit.ts";
 import { parseCidr, setRemoteAddr } from "../src/server/remote-addr.ts";
 import { synthesizeSubRequest } from "../src/server/sub-request.ts";
-import { createRequestContext } from "../src/server/request-context.ts";
-import { limitAddrOf } from "../src/server/remote-addr.ts";
+import { createRequestContext, runWithContext } from "../src/server/request-context.ts";
+import { limitAddrOf, remoteAddrOf } from "../src/server/remote-addr.ts";
+import { NextRequest } from "../src/compat/next/server.ts";
+import { adaptRequest } from "../src/server/middleware.ts";
 import { API_BATCH_HEADER, API_BATCH_PATH } from "../src/runtime/api-batch-protocol.ts";
 import { batchApp, ORIGIN } from "./helpers/batch-app.ts";
 
@@ -175,4 +177,68 @@ Deno.test("config rewrite: the rewritten request keeps the socket peer — each 
   assertEquals((await app(getFrom("/v1/hello", "198.51.100.1"))).status, 200);
   assertEquals((await app(getFrom("/v1/hello", "198.51.100.2"))).status, 200, "not shared");
   assertEquals((await app(getFrom("/v1/hello", "198.51.100.1"))).status, 429);
+});
+
+Deno.test("next/server request adapter keeps remoteAddr on GET and POST, blocking rateLimitHeader spoofing", async () => {
+  const rawPost = new Request(`${ORIGIN}/api/hello`, {
+    method: "POST",
+    headers: { host: "localhost", "cf-connecting-ip": "203.0.113.55" },
+    body: JSON.stringify({ a: 1 }),
+  });
+  setRemoteAddr(rawPost, { transport: "tcp", hostname: "198.51.100.42", port: 1 });
+  const adapted = adaptRequest(rawPost);
+  assertEquals(adapted instanceof NextRequest, true);
+  assertEquals(remoteAddrOf(adapted), "198.51.100.42");
+
+  // Direct peer spoofing cf-connecting-ip cannot bypass rateLimitTrustedProxies even after next/server is loaded.
+  const app = batchApp({
+    load: limitedLoad(),
+    rateLimitHeader: "cf-connecting-ip",
+    rateLimitTrustedProxies: ["127.0.0.1"],
+  });
+  const origWarn = console.warn;
+  console.warn = () => {};
+  try {
+    const req1 = new Request(`${ORIGIN}/api/hello`, {
+      headers: { host: "localhost", "cf-connecting-ip": "203.0.113.1" },
+    });
+    setRemoteAddr(req1, { transport: "tcp", hostname: "198.51.100.99", port: 1 });
+    const req2 = new Request(`${ORIGIN}/api/hello`, {
+      headers: { host: "localhost", "cf-connecting-ip": "203.0.113.2" },
+    });
+    setRemoteAddr(req2, { transport: "tcp", hostname: "198.51.100.99", port: 2 });
+    assertEquals((await app(req1)).status, 200);
+    assertEquals((await app(req2)).status, 429, "spoofed header ignored; same socket peer limited");
+  } finally {
+    console.warn = origWarn;
+  }
+
+  // Direct deployment without rateLimitHeader: distinct public peers stay in distinct buckets (never collapsed to "unknown").
+  const directApp = batchApp({ load: limitedLoad() });
+  assertEquals((await directApp(getFrom("/api/hello", "198.51.100.10"))).status, 200);
+  assertEquals((await directApp(getFrom("/api/hello", "198.51.100.11"))).status, 200);
+  assertEquals((await directApp(getFrom("/api/hello", "198.51.100.10"))).status, 429);
+});
+
+Deno.test("NextRequest.ip honors RequestContext.trustForwardedHeaders instead of trusting spoofed headers", async () => {
+  const make = () => {
+    const r = new Request(`${ORIGIN}/dash`, {
+      headers: { "x-forwarded-for": "6.6.6.6, 203.0.113.7", "x-real-ip": "203.0.113.8" },
+    });
+    setRemoteAddr(r, { transport: "tcp", hostname: "127.0.0.1", port: 1 });
+    return new NextRequest(r);
+  };
+  const untrusted = make();
+  const untrustedIp = await runWithContext(
+    createRequestContext(untrusted, undefined, { trustForwardedHeaders: false }),
+    () => untrusted.ip,
+  );
+  assertEquals(untrustedIp, "127.0.0.1", "spoofed XFF/x-real-ip ignored when proxy not trusted");
+
+  const trusted = make();
+  const trustedIp = await runWithContext(
+    createRequestContext(trusted, undefined, { trustForwardedHeaders: true }),
+    () => trusted.ip,
+  );
+  assertEquals(trustedIp, "203.0.113.7", "last XFF hop used when proxy is trusted");
 });

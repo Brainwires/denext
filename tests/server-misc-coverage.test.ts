@@ -182,13 +182,30 @@ Deno.test("cookies() reads incoming and queues secure-by-default Set-Cookie over
   assert(/SameSite=Lax/i.test(setCookie));
 });
 
-Deno.test("cookies() honors x-forwarded-proto=https and httpOnly:false opt-out", () => {
-  const ctx = ctxFor("http://example.com/", { "x-forwarded-proto": "https" });
-  runWithContext(ctx, () => {
+Deno.test("cookies() honors x-forwarded-proto=https only when trustForwardedHeaders is enabled", () => {
+  const untrusted = createRequestContext(
+    new Request("http://example.com/", { headers: { "x-forwarded-proto": "https" } }),
+    undefined,
+    { trustForwardedHeaders: false },
+  );
+  runWithContext(untrusted, () => {
+    cookies().set("plain", "v", { httpOnly: false });
+  });
+  assert(
+    !/;\s*Secure/i.test(untrusted.outgoingHeaders.getSetCookie().join("\n")),
+    "untrusted x-forwarded-proto must not set Secure",
+  );
+
+  const trusted = createRequestContext(
+    new Request("http://example.com/", { headers: { "x-forwarded-proto": "https" } }),
+    undefined,
+    { trustForwardedHeaders: true },
+  );
+  runWithContext(trusted, () => {
     cookies().set("readable", "v", { httpOnly: false });
   });
-  const sc = ctx.outgoingHeaders.getSetCookie().join("\n");
-  assert(/Secure/i.test(sc), "Secure inferred from x-forwarded-proto");
+  const sc = trusted.outgoingHeaders.getSetCookie().join("\n");
+  assert(/Secure/i.test(sc), "Secure inferred from trusted x-forwarded-proto");
   assert(!/HttpOnly/i.test(sc), "httpOnly opted out");
 });
 

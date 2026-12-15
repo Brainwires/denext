@@ -32,6 +32,10 @@ Deno.test("serverOnlySignals: node: imports, the server-only marker, and Deno.* 
   assertEquals(serverOnlySignals(`import "jsr:@denext/denext/server-only";`), [
     "server-only-marker",
   ]);
+  assertEquals(serverOnlySignals(`import "jsr:@denext/denext@4.29.0/server-only";`), [
+    "server-only-marker",
+  ]);
+  assertEquals(serverOnlySignals(`import "npm:server-only@0.0.1";`), ["server-only-marker"]);
   assertEquals(serverOnlySignals(`import { serverOnly } from "denext";\nserverOnly("db");`), [
     "server-only-marker",
   ]);
@@ -73,6 +77,13 @@ Deno.test("serverOnlySignals: no false positives for strings, comments, types, g
   assertEquals(
     serverOnlySignals(
       `"use client";\nexport default function P() { return <b onClick={() => alert("Deno.env")}/> }`,
+    ),
+    [],
+  );
+  // Third-party browser-safe subpath components (e.g. remix-utils' <ServerOnly>) are not poison markers.
+  assertEquals(
+    serverOnlySignals(
+      `import { ServerOnly } from "remix-utils/server-only"; export const X = ServerOnly;`,
     ),
     [],
   );
@@ -257,6 +268,27 @@ Deno.test("bundleRoutes leaves a foreign (non-generated) entry unchecked", async
       configPath: join(dir, "deno.json"),
     });
     assertStringIncludes(out.files.get(out.entries.get("plugin")!)!, "Deno.env.get");
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("bundleRoutes catches server-only leaks in generated SPA entries", async () => {
+  const dir = await Deno.makeTempDir({ prefix: "denext_leak_spa_" });
+  try {
+    await Deno.writeTextFile(join(dir, "deno.json"), denoJson());
+    await Deno.writeTextFile(
+      join(dir, "secret.ts"),
+      `export const token = Deno.env.get("API_SECRET");\n`,
+    );
+    const source = `// denext generated SPA entry — do not edit.\n` +
+      `import { token } from "${toFileUrl(join(dir, "secret.ts")).href}";\n` +
+      `console.log(token);\n`;
+    await assertRejects(
+      () => bundleRoutes([{ key: "index", source }], { configPath: join(dir, "deno.json") }),
+      Error,
+      "the SPA entry",
+    );
   } finally {
     await Deno.remove(dir, { recursive: true });
   }

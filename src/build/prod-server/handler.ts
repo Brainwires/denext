@@ -95,6 +95,13 @@ async function serveFrameworkEndpoint(
   if (partytown) return await partytown;
   if (assetPath.startsWith(CLIENT_PREFIX)) {
     const rel = assetPath.slice(CLIENT_PREFIX.length);
+    if (/\.map(?:\.gz)?$/i.test(rel)) {
+      return applyDefaultSecurityHeaders(
+        new Response("// not found", { status: 404 }),
+        secure,
+        hstsCfg,
+      );
+    }
     return serveImmutableAsset(clientDir, "/" + rel, request, secure, hstsCfg, "// not found");
   }
   return null;
