@@ -309,6 +309,12 @@ export interface WindowCapabilities {
    * on Wayland, or on a runtime without it).
    */
   readonly pointer: boolean;
+  /**
+   * {@linkcode openWindow}`({ parent })` attaches the new window as a native OS child / owned
+   * window ordered directly above `parent` (macOS, Windows, Linux on X11; `false` on Wayland, CEF
+   * or a runtime without it).
+   */
+  readonly childWindow: boolean;
   /** Any other key the runtime reports. */
   readonly [key: string]: boolean | string | null;
 }
@@ -1538,6 +1544,15 @@ export interface OpenWindowOptions {
   readonly key?: string;
   /** With a `key`: whether the saved frame fills in the bounds left out (default `true`). */
   readonly restoreBounds?: boolean;
+  /**
+   * The id of an open app window (e.g. `"main"`, `"window-1"`) to attach this window to as a
+   * native OS child / owned window, ordered immediately above the parent. Shares the parent's
+   * stacking level (so it stays above the parent and its embedded web views without `alwaysOnTop`,
+   * stays visible when the parent loses focus and is covered by other apps in front of the parent)
+   * and closes when the parent closes. Rejects `validation` if `parent` is unknown or already
+   * closed, and `unsupported` when {@linkcode windowCapabilities}`().childWindow` is `false`.
+   */
+  readonly parent?: string;
 }
 
 /** One of the app's windows ({@linkcode getWindows}). */

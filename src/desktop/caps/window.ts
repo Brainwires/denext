@@ -444,6 +444,9 @@ async function reportedCapabilities(
     // Reported by the runtime's windowCapabilities() where setVibrancy honours its options.
     vibrancyState: false,
     vibrancyCornerRadius: false,
+    // Reported by the runtime's windowCapabilities() where openWindow({ parent }) attaches an
+    // OS-owned child window (macOS, Windows, Linux/X11; false on Wayland and older runtimes).
+    childWindow: false,
     normalBounds: false,
     keepAlive: false,
     setPosition: has("setPosition"),
