@@ -7805,7 +7805,7 @@
           "name": "VERSION",
           "slug": "VERSION",
           "kind": "variable",
-          "signature": "VERSION: \"4.29.1\"",
+          "signature": "VERSION: \"4.30.0\"",
           "doc": "The denext framework version.",
           "docFull": "The denext framework version.",
           "params": [],
@@ -59932,6 +59932,12 @@
               "name": "restoreBounds",
               "signature": "readonly restoreBounds?: boolean",
               "doc": "With a `key`: whether the saved frame fills in the bounds this call leaves out (`x`, `y`,\n`width`, `height`; default `true`). The result is clamped onto a display connected now; macOS\nSpaces are not restored."
+            },
+            {
+              "kind": "property",
+              "name": "parent",
+              "signature": "readonly parent?: string",
+              "doc": "The id of an open app window (e.g. `\"main\"`, `\"window-1\"`) to attach this window to as a\nnative OS child / owned window, ordered directly above the parent. Rejects `validation` if the\nparent is unknown or closed, and `unsupported` where `windowCapabilities().childWindow` is\n`false`. Closing the parent closes its attached children."
             }
           ]
         },
@@ -71257,6 +71263,12 @@
               "name": "restoreBounds",
               "signature": "readonly restoreBounds?: boolean",
               "doc": "With a `key`: whether the saved frame fills in the bounds left out (default `true`)."
+            },
+            {
+              "kind": "property",
+              "name": "parent",
+              "signature": "readonly parent?: string",
+              "doc": "The id of an open app window (e.g. `\"main\"`, `\"window-1\"`) to attach this window to as a\nnative OS child / owned window, ordered immediately above the parent. Shares the parent's\nstacking level (so it stays above the parent and its embedded web views without `alwaysOnTop`,\nstays visible when the parent loses focus and is covered by other apps in front of the parent)\nand closes when the parent closes. Rejects `validation` if `parent` is unknown or already\nclosed, and `unsupported` when {@linkcode windowCapabilities}`().childWindow` is `false`."
             }
           ]
         },
@@ -73973,6 +73985,12 @@
               "name": "pointer",
               "signature": "readonly pointer: boolean",
               "doc": "`getPointer()` answers where the pointer is on the screen (macOS, Windows, Linux on X11; not\non Wayland, or on a runtime without it)."
+            },
+            {
+              "kind": "property",
+              "name": "childWindow",
+              "signature": "readonly childWindow: boolean",
+              "doc": "{@linkcode openWindow}`({ parent })` attaches the new window as a native OS child / owned\nwindow ordered directly above `parent` (macOS, Windows, Linux on X11; `false` on Wayland, CEF\nor a runtime without it)."
             }
           ]
         },

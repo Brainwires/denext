@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [4.30.0] - 2026-12-15
+
 ### Added
 
 - **Desktop OS-attached child windows (`openWindow({ parent })`, `windowCapabilities().childWindow`).** `OpenWindowOptions` and `DesktopOpenWindowOptions` now accept `parent?: string` (an open app window ID such as `"main"` or `"window-1"`) to attach the new window as a native OS child / owned window ordered directly above the parent (macOS `addChildWindow:ordered:NSWindowAbove` with `hidesOnDeactivate = NO` for non-activating panels and shared window-level propagation, Win32 owned `HWND` with `WS_EX_NOACTIVATE` and no `WS_EX_TOPMOST`, Linux/X11 `gtk_window_set_transient_for`). Attached children paint above embedded web views without `alwaysOnTop`, remain visible when unfocused while being naturally covered by other foreground apps, and close cleanly with their parent (firing all `onClosed` handlers). Unknown or closed `parent` IDs reject with `validation`; unsupported runtimes or compositors (Wayland, CEF) report `windowCapabilities().childWindow: false` and reject `unsupported`. Backed by Deno Desktop runtime `3.0.0-denext.47` (`laufey v0.17.0` / API 70).
@@ -23844,7 +23846,8 @@ reconciler, the router, the middleware runner, **and** the linter together.
   `notFound()`, middleware, client navigation, and the lint plugin — 75 passing.
   Ships a tiny in-memory DOM shim so reconciler tests need no third-party DOM.
 
-[Unreleased]: https://github.com/Brainwires/denext/compare/v4.29.1...development
+[Unreleased]: https://github.com/Brainwires/denext/compare/v4.30.0...development
+[4.30.0]: https://jsr.io/@denext/denext@4.30.0
 [4.29.1]: https://jsr.io/@denext/denext@4.29.1
 [4.29.0]: https://jsr.io/@denext/denext@4.29.0
 [4.28.0]: https://jsr.io/@denext/denext@4.28.0
