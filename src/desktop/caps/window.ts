@@ -447,6 +447,9 @@ async function reportedCapabilities(
     // Reported by the runtime's windowCapabilities() where openWindow({ parent }) attaches an
     // OS-owned child window (macOS, Windows, Linux/X11; false on Wayland and older runtimes).
     childWindow: false,
+    // Reported by the runtime's windowCapabilities() where native OS speech recognition is wired
+    // (macOS SFSpeechRecognizer, Windows WinRT SpeechRecognizer; false on Linux and older runtimes).
+    speechRecognition: false,
     normalBounds: false,
     keepAlive: false,
     setPosition: has("setPosition"),

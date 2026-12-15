@@ -2773,6 +2773,38 @@ const shortcut = desktopOs() === "darwin" ? "Cmd+K" : "Ctrl+K";`}
           </tr>
           <tr>
             <td>
+              <code>local-ipc</code>
+            </td>
+            <td>
+              <code>listenLocalIpc</code>, <code>connectLocalIpc</code>{" "}
+              (<code>denext/desktop</code>: per-user POSIX sockets in{" "}
+              <code>&lt;app data&gt;/ipc</code> and Windows per-user named pipes)
+            </td>
+            <td>
+              <code>--allow-net=unix:$DENO_DESKTOP_IPC</code> (needs{" "}
+              <code>desktop.app.identifier</code>; runtime expands read/write on POSIX)
+            </td>
+            <td>scoped</td>
+          </tr>
+          <tr>
+            <td>
+              <code>speech-recognition</code>
+            </td>
+            <td>
+              <code>startSpeechRecognition</code>, <code>stopSpeechRecognition</code>,{" "}
+              <code>speechRecognitionLocales</code>, <code>onSpeechRecognitionEvent</code>{" "}
+              (<code>denext/desktop/window</code>: macOS <code>SFSpeechRecognizer</code>{" "}
+              · Windows WinRT <code>SpeechRecognizer</code> · unsupported on Linux)
+            </td>
+            <td>
+              none (a runtime API; macOS: <code>NSSpeechRecognitionUsageDescription</code>,{" "}
+              <code>NSMicrophoneUsageDescription</code>, and{" "}
+              <code>com.apple.security.device.audio-input</code>)
+            </td>
+            <td>scoped</td>
+          </tr>
+          <tr>
+            <td>
               <code>microphone</code>
             </td>
             <td>
@@ -4980,6 +5012,53 @@ async function withOverlay(view: WebViewHandle, tile: HTMLElement, open: () => P
           <code>"keyup"</code>).
         </li>
         <li>
+          <strong>Media controls, Picture-in-Picture, and OS Now Playing.</strong>{" "}
+          <code>view.setMuted(muted)</code>, <code>view.isMuted()</code>,{" "}
+          <code>view.togglePictureInPicture()</code>, <code>view.mediaState()</code>, and the{" "}
+          <code>media-state</code> event (<code>playing</code>, <code>audible</code>,{" "}
+          <code>muted</code>, <code>pip</code>, <code>title</code>, <code>artist</code>,{" "}
+          <code>artwork</code>) expose per-view audio and PiP state across WKWebView (with{" "}
+          <code>MPNowPlayingInfoCenter</code> / <code>MPRemoteCommandCenter</code>{" "}
+          hardware media keys), WebView2, WebKitGTK, and CEF. Feature-detect via{" "}
+          <code>webViewCapabilities().pictureInPicture</code>, <code>mediaControls</code>, and{" "}
+          <code>mediaSession</code>.
+        </li>
+        <li>
+          <strong>Local token-gated CDP server and Chrome DevTools.</strong> Opt in via{" "}
+          <code>desktop.webViews.allowCdp: true</code>{" "}
+          (off by default, and unconditionally refused on <code>ephemeral:</code>{" "}
+          / private partitions). Call <code>view.enableCdp()</code>{" "}
+          to start a loopback-only (<code>127.0.0.1</code>) HTTP + WebSocket CDP server gated by a
+          256-bit random token checked in constant time, returning <code>wsUrl</code>,{" "}
+          <code>httpUrl</code>, <code>devtoolsUrl</code>, <code>token</code>,{" "}
+          <code>native</code>, and <code>unsupportedDomains</code>.{" "}
+          <code>view.openDevTools({'{ mode: "cdp" }'})</code>{" "}
+          opens the bundled DevTools UI pointed at that session; <code>view.disableCdp()</code>{" "}
+          tears it down. WebView2 and CEF bridge native CDP directly (<code>cdpNative: true</code>).
+          On WebKit (WKWebView and WebKitGTK), the Rust CDP bridge implements <code>Browser</code>,
+          {" "}
+          <code>Target</code>, <code>Page</code>, <code>Runtime</code>, <code>Console</code>,{" "}
+          <code>Log</code>, <code>DOM</code>, <code>CSS</code>, <code>Network</code>,{" "}
+          <code>Input</code>, and <code>Overlay</code>, and returns JSON-RPC <code>-32601</code>
+          {" "}
+          for WebKit-unsupported domains (<code>Debugger</code>, <code>HeapProfiler</code>,{" "}
+          <code>Performance</code>, <code>Profiler</code>, <code>Lighthouse</code>,{" "}
+          <code>Tracing</code>, <code>Memory</code>, <code>Audits</code>).
+        </li>
+        <li>
+          <strong>Browser extensions (per partition).</strong> Where{" "}
+          <code>webViewCapabilities().extensions</code> is <code>true</code> (macOS 15.4+{" "}
+          <code>WKWebExtensionController</code> and Windows WebView2{" "}
+          <code>ICoreWebView2Profile7</code>; <code>false</code> on Linux), call{" "}
+          <code>loadWebViewExtension(partition, path)</code>,{" "}
+          <code>listWebViewExtensions(partition)</code>,{" "}
+          <code>setWebViewExtensionEnabled(partition, id, enabled)</code>,{" "}
+          <code>removeWebViewExtension(partition, id)</code>,{" "}
+          <code>openWebViewExtensionPopup(partition, id, viewId)</code>, and{" "}
+          <code>respondWebViewExtensionPermission(requestId, allow)</code>, and subscribe to{" "}
+          <code>extension-event</code> for action badge/icon updates and permission prompts.
+        </li>
+        <li>
           <strong>Giving the keyboard back.</strong> <code>view.blur()</code> (capability{" "}
           <code>blur</code>) moves the keyboard from the view to the app&apos;s page if the view has
           it, without activating the app or raising or reordering a window (
@@ -6965,7 +7044,13 @@ sc.ready();`}
           <strong>An update:</strong>{" "}
           a launch whose app version differs from the record&apos;s asks the old process to shut
           down and starts a fresh one, unless <code>detached.keepAcrossUpdates: true</code>{" "}
-          (rarely right: it keeps code from a superseded build running).
+          — which releases the running daemon instead of stopping it during full-app updates and
+          reattaches across app versions. Set <code>detached.instance</code> (e.g.{" "}
+          <code>"v3"</code>) to key the registry record as{" "}
+          <code>&lt;name&gt;--&lt;instance&gt;</code> so multiple versioned daemons (such as{" "}
+          <code>ptyd--v2</code> and{" "}
+          <code>ptyd--v3</code>) coexist side-by-side without the cleanup pass killing live older
+          versions.
         </li>
         <li>
           <strong>A dropped declaration:</strong>{" "}
@@ -7264,6 +7349,18 @@ for await (const chunk of conn.readable) console.log(chunk);`}
   },
 },`}
       </Code>
+      <p>
+        For packaged apps on both POSIX and Windows, enable{" "}
+        <code>desktop.capabilities.localIpc: true</code>{" "}
+        (<code>denext desktop add local-ipc</code>) with <code>desktop.app.identifier</code>{" "}
+        set: it bakes <code>unix:$DENO_DESKTOP_IPC</code>, which the runtime expands to{" "}
+        <code>&lt;app data&gt;/ipc</code> (with matching read/write grants) on macOS/Linux and to
+        {" "}
+        <code>\\.\pipe\&lt;appId&gt;.&lt;user&gt;.</code> on Windows — no global{" "}
+        <code>--allow-write</code> or <code>net: ["*"]</code> needed. You can also list{" "}
+        <code>"unix:$DENO_DESKTOP_IPC"</code> directly in{" "}
+        <code>desktop.extraPermissions.netListen</code> / <code>netConnect</code>.
+      </p>
       <p>
         A Windows pipe (<code>\\.\pipe\&lt;appId&gt;.&lt;user&gt;.&lt;name&gt;</code>) is not in a
         folder and its name holds a per-user token, so a Windows build, or a socket outside the

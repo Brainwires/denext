@@ -63,12 +63,19 @@ export {
   type ClearBrowsingDataResult,
   createWebView,
   type CreateWebViewOptions,
+  listWebViewExtensions,
+  loadWebViewExtension,
+  openWebViewExtensionPopup,
+  removeWebViewExtension,
+  respondWebViewExtensionPermission,
+  setWebViewExtensionEnabled,
   setWebViewPrivacyPolicy,
   type WebViewAnchor,
   type WebViewAttachment,
   type WebViewBounds,
   type WebViewCapabilities,
   webViewCapabilities,
+  type WebViewCdpSession,
   type WebViewCertErrorEvent,
   type WebViewCertificateInfo,
   type WebViewClosedEvent,
@@ -81,10 +88,13 @@ export {
   type WebViewDownloadState,
   type WebViewEngine,
   type WebViewEventMap,
+  type WebViewExtensionEvent,
+  type WebViewExtensionInfo,
   type WebViewForwardKey,
   type WebViewHandle,
   type WebViewKeyEvent,
   type WebViewLoadState,
+  type WebViewMediaState,
   type WebViewNewWindowDisposition,
   type WebViewNewWindowEvent,
   type WebViewPdfOptions,
@@ -115,6 +125,17 @@ export {
   setPartitionContentRules,
   type WebViewTarget,
 } from "./webview-content-rules.ts";
+// Native OS speech recognition (macOS SFSpeechRecognizer, Windows WinRT SpeechRecognizer).
+export {
+  onSpeechRecognitionEvent,
+  type SpeechRecognitionCapabilities,
+  speechRecognitionCapabilities,
+  type SpeechRecognitionEvent,
+  speechRecognitionLocales,
+  startSpeechRecognition,
+  type StartSpeechRecognitionOptions,
+  stopSpeechRecognition,
+} from "./speech-recognition.ts";
 
 /** The capability every call goes to. */
 const CAP = "window";
@@ -315,6 +336,11 @@ export interface WindowCapabilities {
    * or a runtime without it).
    */
   readonly childWindow: boolean;
+  /**
+   * Native OS speech recognition (`startSpeechRecognition` / `speechRecognitionLocales`) is
+   * supported on this OS and runtime (macOS, Windows; `false` on Linux or older runtimes).
+   */
+  readonly speechRecognition: boolean;
   /** Any other key the runtime reports. */
   readonly [key: string]: boolean | string | null;
 }

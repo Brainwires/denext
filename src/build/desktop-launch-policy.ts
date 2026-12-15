@@ -15,6 +15,7 @@ import {
   supportsDesktopBakedCapabilities,
   supportsDesktopCacheToken,
   supportsDesktopDataToken,
+  supportsDesktopIpcToken,
   supportsDesktopUnixToken,
   supportsInitialOverlay,
   supportsMacosHiddenMode,
@@ -298,6 +299,26 @@ export function desktopUnixTokenRuntime(
   compiler: DenoIdentity = currentDenoIdentity(),
 ): boolean {
   return pinnedRuntimeHas(env, version, supportsDesktopUnixToken) &&
+    compilerBakesAppIdentifier(compiler);
+}
+
+/**
+ * Whether a package script or `denext desktop run` / `dev` in this process builds on a runtime that
+ * expands `unix:$DENO_DESKTOP_IPC` to the app's per-user local IPC namespace: denext's pinned
+ * runtime from `FIRST_DESKTOP_IPC_TOKEN_RUNTIME`, compiled by a Deno that bakes
+ * `desktop.app.identifier`.
+ *
+ * @param env Reads an environment variable (default `Deno.env.get`, a denied read as unset).
+ * @param version The pinned runtime's version (default: the pin's).
+ * @param compiler The Deno that compiles the app (default: this process's).
+ * @returns Whether `unix:$DENO_DESKTOP_IPC` may be baked.
+ */
+export function desktopIpcTokenRuntime(
+  env: EnvGet = processEnv,
+  version: string = pinJson.version,
+  compiler: DenoIdentity = currentDenoIdentity(),
+): boolean {
+  return pinnedRuntimeHas(env, version, supportsDesktopIpcToken) &&
     compilerBakesAppIdentifier(compiler);
 }
 

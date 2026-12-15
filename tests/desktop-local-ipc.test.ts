@@ -218,7 +218,7 @@ Deno.test("localIpcDirError: owner and group/other write, sticky exempt, unknown
   assertEquals(localIpcDirError("/d", dir(0o40777, 501), null), null);
 });
 
-Deno.test("localIpcPermissionError: names the path, both grants and the packaged-app escape", () => {
+Deno.test("localIpcPermissionError: names the path, both grants and the packaged-app capability", () => {
   const err = localIpcPermissionError("/s/a.sock", "listen", new Error("x"));
   assert(err instanceof Deno.errors.NotCapable);
   for (
@@ -227,10 +227,15 @@ Deno.test("localIpcPermissionError: names the path, both grants and the packaged
       "--allow-write=/s/a.sock",
       "--allow-net-listen=unix:/s/a.sock",
       "--allow-net=unix:/s/a.sock",
-      'netListen: ["*"]',
+      "desktop.capabilities.localIpc: true",
+      "unix:$DENO_DESKTOP_IPC",
     ]
   ) assert(err.message.includes(part), part);
-  assert(localIpcPermissionError("/s", "connect", null).message.includes('netConnect: ["*"]'));
+  assert(
+    localIpcPermissionError("/s", "connect", null).message.includes(
+      "desktop.extraPermissions.netConnect",
+    ),
+  );
 });
 
 // ---------------------------------------------------------------------------------------------

@@ -41,6 +41,12 @@ export interface DesktopWebViewSettings {
    * (`desktop.webViews.allowCertBypass`).
    */
   readonly allowCertBypass?: boolean;
+  /**
+   * Whether embedded web views may expose a local loopback token-gated Chrome DevTools Protocol
+   * server (`enableCdp()` / `openDevTools({ mode: "cdp" })`). Off by default; never allowed on
+   * private / ephemeral partitions.
+   */
+  readonly allowCdp?: boolean;
 }
 
 /** The settings with nothing configured. */
@@ -75,7 +81,7 @@ export function webViewsConfigProblem(value: unknown): [string, string] | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return [
       "webViews",
-      "must be an object: { limit?, allowedOrigins?, allowFileUrls?, allowInspectable?, allowCertBypass? }",
+      "must be an object: { limit?, allowedOrigins?, allowFileUrls?, allowInspectable?, allowCertBypass?, allowCdp? }",
     ];
   }
   const v = value as {
@@ -84,6 +90,7 @@ export function webViewsConfigProblem(value: unknown): [string, string] | null {
     allowFileUrls?: unknown;
     allowInspectable?: unknown;
     allowCertBypass?: unknown;
+    allowCdp?: unknown;
   };
   if (
     v.limit !== undefined &&
@@ -92,7 +99,9 @@ export function webViewsConfigProblem(value: unknown): [string, string] | null {
   ) {
     return ["webViews.limit", `must be an integer from 1 to ${MAX_WEBVIEW_LIMIT}`];
   }
-  for (const key of ["allowFileUrls", "allowInspectable", "allowCertBypass"] as const) {
+  for (
+    const key of ["allowFileUrls", "allowInspectable", "allowCertBypass", "allowCdp"] as const
+  ) {
     if (v[key] !== undefined && typeof v[key] !== "boolean") {
       return [`webViews.${key}`, "must be a boolean"];
     }
@@ -132,6 +141,7 @@ export function resolveDesktopWebViewSettings(desktop: unknown): DesktopWebViewS
     allowFileUrls?: boolean;
     allowInspectable?: boolean;
     allowCertBypass?: boolean;
+    allowCdp?: boolean;
   };
   return {
     devTools,
@@ -142,5 +152,6 @@ export function resolveDesktopWebViewSettings(desktop: unknown): DesktopWebViewS
     ...(v.allowFileUrls === true ? { allowFileUrls: true } : {}),
     ...(v.allowInspectable === true ? { allowInspectable: true } : {}),
     ...(v.allowCertBypass === true ? { allowCertBypass: true } : {}),
+    ...(v.allowCdp === true ? { allowCdp: true } : {}),
   };
 }

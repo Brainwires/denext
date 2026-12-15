@@ -8,6 +8,15 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **Desktop Browser Wave 2 — Media Controls, Picture-in-Picture & OS Now Playing.** `WebViewHandle` adds `setMuted(muted)`, `isMuted()`, `togglePictureInPicture()`, `mediaState()`, and the `"media-state"` event across WKWebView (+ `MPNowPlayingInfoCenter` / `MPRemoteCommandCenter` hardware media keys), WebView2, WebKitGTK, and CEF. Feature-detect via `webViewCapabilities().{pictureInPicture, mediaControls, mediaSession}`.
+- **Desktop Browser Wave 3 — Local Token-Gated CDP Server & Bundled DevTools UI.** Opt in via `desktop.webViews.allowCdp: true` (off by default; unconditionally refused on private/ephemeral partitions). `view.enableCdp()` starts a loopback-only (`127.0.0.1`), 256-bit token-gated HTTP + WebSocket CDP server in Rust (`cdpNative: true` native passthrough on WebView2/CEF; Rust WebKit CDP bridge for `Browser`/`Target`/`Page`/`Runtime`/`Console`/`Log`/`DOM`/`CSS`/`Network`/`Input`/`Overlay` on WKWebView/WebKitGTK with `-32601` for unsupported domains) plus a self-contained DevTools HTML UI launched via `view.openDevTools({ mode: "cdp" })`.
+- **Desktop Browser Wave 4 — Per-Partition WebView Browser Extensions.** Added `loadWebViewExtension`, `listWebViewExtensions`, `setWebViewExtensionEnabled`, `removeWebViewExtension`, `openWebViewExtensionPopup`, `respondWebViewExtensionPermission`, `"extension-event"`, and `webViewCapabilities().extensions` (macOS 15.4+ `WKWebExtensionController`, Windows WebView2 `ICoreWebView2Profile7`, `false` on Linux).
+- **Desktop Managed Detached Sidecars Across Updates & Per-Version Instances.** `detached.keepAcrossUpdates: true` now releases instead of stopping detached sidecars during full-app updates (`updateAll()` / `killAll("update")`), and `detached.instance?: string` keys registry records as `<name>--<instance>` so versioned daemons (e.g. `ptyd--v2` and `ptyd--v3`) coexist side-by-side without cleanup killing live older instances.
+- **Desktop Packaged Per-User `localIpc` Capability.** Added `desktop.capabilities.localIpc: true` (`denext desktop add local-ipc`) and standalone `unix:$DENO_DESKTOP_IPC` permission-entry support, scoping packaged POSIX Unix sockets (`<app data>/ipc`) and Windows per-user named pipes (`\\.\pipe\<appId>.<user>.`) without global `--allow-write` or `net: ["*"]`.
+- **Desktop Native OS Speech Recognition Capability.** Added `desktop.capabilities.speechRecognition` (`denext desktop add speech-recognition`) and `startSpeechRecognition` / `stopSpeechRecognition` / `speechRecognitionLocales` / `onSpeechRecognitionEvent` / `speechRecognitionCapabilities` from `denext/desktop/window` (macOS `SFSpeechRecognizer` with automatic `NSSpeechRecognitionUsageDescription` + `NSMicrophoneUsageDescription` + `com.apple.security.device.audio-input`, Windows WinRT `SpeechRecognizer`, unsupported on Linux). Backed by Deno Desktop runtime `3.0.0-denext.48` (`laufey v0.18.0` / API 71).
+
 ## [4.30.0] - 2026-12-15
 
 ### Added

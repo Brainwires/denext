@@ -66,6 +66,7 @@ import {
   DENO_JSON_MEDIA_CAPTURE_FIX,
   denoJsonMediaCaptureProblem,
   type DesktopMediaKind,
+  desktopSpeechRecognition,
   mediaCaptureLaunchGrant,
   withMediaUsageDescriptions,
 } from "./desktop-media-capture.ts";
@@ -606,7 +607,7 @@ async function writeMacBundleKeys(
   // The text macOS shows when it asks for the microphone / camera: without it macOS ends the app
   // the first time the page captures. Only beside the grant: on a runtime that does not enforce
   // it, the missing text is what keeps any other origin from capturing (packaging refuses one).
-  if (launch.mediaCapture) {
+  if (launch.mediaCapture || desktopSpeechRecognition(config) !== undefined) {
     await editInfoPlist(plist, (text) => withMediaUsageDescriptions(text, config));
   }
   // Only for a runtime that reads the policy: on one without activation policies an LSUIElement

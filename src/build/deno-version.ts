@@ -485,6 +485,24 @@ export function supportsDesktopUnixToken(version: string): boolean {
 }
 
 /**
+ * The first Deno Desktop runtime that expands `unix:$DENO_DESKTOP_IPC` to the packaged app's
+ * per-user local IPC namespace (`<app data>/ipc` + read/write on POSIX, `\\.\pipe\<appId>.<user>.`
+ * on Windows; Brainwires/deno DENEXT.md item 619).
+ */
+const FIRST_DESKTOP_IPC_TOKEN_RUNTIME = "3.0.0-denext.38";
+
+/**
+ * Whether the Deno Desktop runtime `version` expands `unix:$DENO_DESKTOP_IPC` (from
+ * {@linkcode FIRST_DESKTOP_IPC_TOKEN_RUNTIME}). A version that does not parse does not.
+ *
+ * @param version A Deno Desktop runtime version (`3.0.0-denext.N`).
+ * @returns Whether `unix:$DENO_DESKTOP_IPC` may be baked.
+ */
+export function supportsDesktopIpcToken(version: string): boolean {
+  return compareDenoVersions(version, FIRST_DESKTOP_IPC_TOKEN_RUNTIME) >= 0;
+}
+
+/**
  * The first Deno Desktop runtime with `Deno.openPty` (a pseudo-terminal: a program started on a
  * PTY, its output as a stream, `resize` and `kill`; checked against `--allow-run` like
  * `Deno.Command`), which the `pty` desktop capability is built on. (Its work was tagged

@@ -342,6 +342,7 @@ export {
   type DesktopSidecarRunConfig,
   type DesktopSidecarShutdownConfig,
   type DesktopSize,
+  type DesktopSpeechRecognitionConfig,
   type DesktopTrayConfig,
   type DesktopTrayIconPair,
   type DesktopTrayIconSet,

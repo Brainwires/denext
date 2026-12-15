@@ -67,11 +67,14 @@ import type {
   CreateWebViewOptions,
   WebViewBounds,
   WebViewCapabilities,
+  WebViewCdpSession,
   WebViewDownloadAction,
   WebViewEngine,
   WebViewEventMap,
+  WebViewExtensionInfo,
   WebViewHandle,
   WebViewKeyEvent,
+  WebViewMediaState,
   WebViewPdfOptions,
   WebViewPrivacyPolicyOptions,
   WebViewProcessInfo,
@@ -103,6 +106,8 @@ const WEBVIEW_EVENTS: readonly (keyof WebViewEventMap)[] = [
   "responsive",
   "security-changed",
   "certificate-error",
+  "media-state",
+  "extension-event",
   "closed",
 ];
 
@@ -173,7 +178,7 @@ interface RuntimeWebView extends EventTarget {
   getZoom?(): number;
   find?(text: string, options?: { forward?: boolean; matchCase?: boolean }): boolean;
   stopFind?(): boolean;
-  openDevTools?(): void;
+  openDevTools?(options?: { mode?: "native" | "cdp" }): void | Promise<unknown>;
   print?(): boolean;
   setForwardKeys?(keys: string[]): boolean;
   // A runtime with app-decided downloads and permission requests.
@@ -188,6 +193,13 @@ interface RuntimeWebView extends EventTarget {
   setInspectable?(inspectable: boolean): void;
   isInspectable?(): boolean;
   printToPdf?(options?: WebViewPdfOptions): Promise<Uint8Array>;
+  // laufey API 71: Wave 2 media/PiP & Wave 3 CDP.
+  setMuted?(muted: boolean): void;
+  isMuted?(): boolean;
+  togglePictureInPicture?(): Promise<boolean>;
+  mediaState?(): Promise<unknown>;
+  enableCdp?(): Promise<unknown>;
+  disableCdp?(): boolean;
 }
 
 /** The runtime's web view options (`BrowserWindow.prototype.createWebView`'s argument). */
@@ -232,6 +244,12 @@ const FEATURES: ReadonlyArray<readonly [keyof WebViewCapabilities, readonly stri
   ["gpcHeader", []],
   ["inspectable", ["setInspectable", "isInspectable"]],
   ["printToPdf", ["printToPdf"]],
+  ["pictureInPicture", ["togglePictureInPicture"]],
+  ["mediaControls", ["setMuted", "isMuted"]],
+  ["mediaSession", []],
+  ["cdp", ["enableCdp", "disableCdp"]],
+  ["cdpNative", []],
+  ["extensions", []],
 ];
 
 /** `Deno.desktop.clearBrowsingData`'s argument (the runtime's shape). */
@@ -254,6 +272,16 @@ export interface WebViewHostOptions {
     webViewCapabilities?(): unknown;
     clearBrowsingData?(options: RuntimeClearBrowsingDataOptions): Promise<unknown>;
     setWebViewPrivacyPolicy?(options: WebViewPrivacyPolicyOptions): Promise<void>;
+    loadWebViewExtension?(partition: string | null, path: string): Promise<unknown>;
+    listWebViewExtensions?(partition?: string | null): Promise<unknown>;
+    setWebViewExtensionEnabled?(
+      partition: string | null,
+      id: string,
+      enabled: boolean,
+    ): Promise<void>;
+    removeWebViewExtension?(partition: string | null, id: string): Promise<void>;
+    openWebViewExtensionPopup?(partition: string | null, id: string, viewId: number): void;
+    respondWebViewExtensionPermission?(requestId: number, allow: boolean): void;
     contentRules?: RuntimeContentRules;
   } | undefined;
   /** `desktop.webViews` as resolved (default: 8 per window, any http(s) origin). */
@@ -282,6 +310,7 @@ interface Entry extends WebViewListeners {
   readonly id: string;
   readonly view: RuntimeWebView;
   readonly owner: Owner;
+  readonly partition: string;
   /** A page's view: its downloads still waiting for the page's answer. */
   readonly undecided: Set<number>;
   /** A page's view: its permission requests still waiting for the page's answer. */
@@ -822,6 +851,12 @@ function capabilitiesOf(h: HostState): WebViewCapabilities {
     gpcHeader: false,
     inspectable: false,
     printToPdf: false,
+    pictureInPicture: false,
+    mediaControls: false,
+    mediaSession: false,
+    cdp: false,
+    cdpNative: false,
+    extensions: false,
   };
   if (!supported) return out;
   const engine = caps.engine;
@@ -1145,15 +1180,22 @@ async function open(h: HostState, raw: unknown, owner: Owner): Promise<Entry> {
   if (typeof view !== "object" || view === null || typeof view.addEventListener !== "function") {
     throw fail("failed", "the runtime answered no web view");
   }
-  return register(h, view, owner);
+  return register(h, view, owner, undefined, options.partition ?? "webview:default");
 }
 
 /** Register runtime `view` (a created one, or a popup) and follow its events. */
-function register(h: HostState, view: RuntimeWebView, owner: Owner, popup?: Entry["popup"]): Entry {
+function register(
+  h: HostState,
+  view: RuntimeWebView,
+  owner: Owner,
+  popup?: Entry["popup"],
+  partition = "webview:default",
+): Entry {
   const entry: Entry = {
     id: String(view.id),
     view,
     owner,
+    partition,
     listeners: new Map(),
     closed: false,
     undecided: new Set(),
@@ -1453,8 +1495,18 @@ const VIEW_METHODS: Readonly<Record<string, ViewMethod>> = {
   },
   find: feature("find", "find in its page", findArgs),
   stopFind: feature("stopFind", "stop finding", () => []),
-  openDevTools: (h, entry) => {
+  openDevTools: async (h, entry, a) => {
+    const mode = a.mode ?? "native";
+    if (mode !== "native" && mode !== "cdp") {
+      throw invalid('mode must be "native" or "cdp"');
+    }
     const s = settingsOf(h);
+    if (mode === "cdp") {
+      assertCdpAllowed(s, entry.partition);
+      const fn = member(entry, "openDevTools", "open CDP DevTools");
+      await runAsync(entry, "open CDP DevTools", (v) => Promise.resolve(fn.call(v, { mode })));
+      return null;
+    }
     if (!s.devTools && !s.allowInspectable) {
       throw fail(
         "not_allowed",
@@ -1464,6 +1516,50 @@ const VIEW_METHODS: Readonly<Record<string, ViewMethod>> = {
     }
     const fn = member(entry, "openDevTools", "open its DevTools");
     run(entry, "open its DevTools", (v) => fn.call(v));
+    return null;
+  },
+  setMuted: (_h, entry, a) => {
+    if (typeof a.muted !== "boolean") throw invalid("muted must be a boolean");
+    const fn = member(entry, "setMuted", "mute or unmute audio");
+    run(entry, "mute or unmute audio", (v) => fn.call(v, a.muted));
+    return null;
+  },
+  isMuted: (_h, entry) => {
+    const fn = member(entry, "isMuted", "report mute state");
+    const flag = run(entry, "report mute state", (v) => fn.call(v));
+    return { muted: flag === true };
+  },
+  togglePictureInPicture: async (_h, entry) => {
+    const fn = member(entry, "togglePictureInPicture", "toggle Picture-in-Picture");
+    const pip = await runAsync(
+      entry,
+      "toggle Picture-in-Picture",
+      (v) => fn.call(v) as Promise<unknown>,
+    );
+    return { pip: pip === true };
+  },
+  mediaState: async (_h, entry) => {
+    const fn = member(entry, "mediaState", "report media state");
+    const raw = await runAsync(
+      entry,
+      "report media state",
+      (v) => fn.call(v) as Promise<unknown>,
+    );
+    return detailOf(raw) as WebViewMediaState;
+  },
+  enableCdp: async (h, entry) => {
+    assertCdpAllowed(settingsOf(h), entry.partition);
+    const fn = member(entry, "enableCdp", "enable local CDP");
+    const raw = await runAsync(
+      entry,
+      "enable local CDP",
+      (v) => fn.call(v) as Promise<unknown>,
+    );
+    return detailOf(raw) as WebViewCdpSession;
+  },
+  disableCdp: (_h, entry) => {
+    const fn = member(entry, "disableCdp", "disable local CDP");
+    run(entry, "disable local CDP", (v) => fn.call(v));
     return null;
   },
   loadFile: async (h, entry, a) => {
@@ -1802,6 +1898,134 @@ async function setPrivacyPolicy(h: HostState, raw: unknown): Promise<void> {
   }
 }
 
+/** Enforce opt-in (`desktop.webViews.allowCdp`) and non-ephemeral partition for CDP. */
+function assertCdpAllowed(s: DesktopWebViewSettings, partition: string): void {
+  if (!s.allowCdp) {
+    throw fail(
+      "not_allowed",
+      "enabling CDP requires desktop.webViews.allowCdp: true in denext.config.ts",
+    );
+  }
+  if (partition === "ephemeral" || partition.startsWith("ephemeral:")) {
+    throw fail(
+      "not_allowed",
+      "CDP is disabled on private / ephemeral web view partitions",
+    );
+  }
+}
+
+/** Wave 4 extension RPC helpers. */
+async function extensionLoad(h: HostState, raw: unknown): Promise<WebViewExtensionInfo> {
+  const o = objectOf(raw);
+  if (!o || typeof o.path !== "string" || o.path === "") {
+    throw invalid("path must be a non-empty string");
+  }
+  const part = o.partition !== undefined ? partitionOf(o.partition) : "webview:default";
+  const api = h.options.api;
+  if (typeof api?.loadWebViewExtension !== "function") {
+    throw fail("unsupported", "this Deno Desktop runtime does not support browser extensions");
+  }
+  try {
+    return await api.loadWebViewExtension(part, o.path) as WebViewExtensionInfo;
+  } catch (err) {
+    throw fromRuntime(err, "load the web view extension");
+  }
+}
+
+async function extensionList(h: HostState, raw: unknown): Promise<WebViewExtensionInfo[]> {
+  const o = objectOf(raw) ?? {};
+  const part = o.partition !== undefined ? partitionOf(o.partition) : "webview:default";
+  const api = h.options.api;
+  if (typeof api?.listWebViewExtensions !== "function") {
+    throw fail("unsupported", "this Deno Desktop runtime does not support browser extensions");
+  }
+  try {
+    return await api.listWebViewExtensions(part) as WebViewExtensionInfo[];
+  } catch (err) {
+    throw fromRuntime(err, "list web view extensions");
+  }
+}
+
+async function extensionSetEnabled(h: HostState, raw: unknown): Promise<null> {
+  const o = objectOf(raw);
+  if (!o || typeof o.id !== "string" || o.id === "" || typeof o.enabled !== "boolean") {
+    throw invalid("id (string) and enabled (boolean) are required");
+  }
+  const part = o.partition !== undefined ? partitionOf(o.partition) : "webview:default";
+  const api = h.options.api;
+  if (typeof api?.setWebViewExtensionEnabled !== "function") {
+    throw fail("unsupported", "this Deno Desktop runtime does not support browser extensions");
+  }
+  try {
+    await api.setWebViewExtensionEnabled(part, o.id, o.enabled);
+    return null;
+  } catch (err) {
+    throw fromRuntime(err, "update the web view extension");
+  }
+}
+
+function parseExtensionTarget(raw: unknown): {
+  o: Record<string, unknown>;
+  id: string;
+  part: string;
+} {
+  const o = objectOf(raw);
+  if (!o || typeof o.id !== "string" || o.id === "") {
+    throw invalid("id must be a non-empty string");
+  }
+  const part = o.partition !== undefined ? partitionOf(o.partition) : "webview:default";
+  return { o, id: o.id, part };
+}
+
+async function extensionRemove(h: HostState, raw: unknown): Promise<null> {
+  const { id, part } = parseExtensionTarget(raw);
+  const api = h.options.api;
+  if (typeof api?.removeWebViewExtension !== "function") {
+    throw fail("unsupported", "this Deno Desktop runtime does not support browser extensions");
+  }
+  try {
+    await api.removeWebViewExtension(part, id);
+    return null;
+  } catch (err) {
+    throw fromRuntime(err, "remove the web view extension");
+  }
+}
+
+function extensionOpenPopup(h: HostState, raw: unknown): null {
+  const { o, id, part } = parseExtensionTarget(raw);
+  const entry = pageView(h, o.viewId);
+  const api = h.options.api;
+  if (typeof api?.openWebViewExtensionPopup !== "function") {
+    throw fail("unsupported", "this Deno Desktop runtime does not support browser extensions");
+  }
+  try {
+    api.openWebViewExtensionPopup(part, id, entry.view.id);
+    return null;
+  } catch (err) {
+    throw fromRuntime(err, "open the web view extension popup");
+  }
+}
+
+function extensionRespondPermission(h: HostState, raw: unknown): null {
+  const o = objectOf(raw);
+  if (
+    !o || !Number.isSafeInteger(o.requestId) || (o.requestId as number) <= 0 ||
+    typeof o.allow !== "boolean"
+  ) {
+    throw invalid("requestId (positive integer) and allow (boolean) are required");
+  }
+  const api = h.options.api;
+  if (typeof api?.respondWebViewExtensionPermission !== "function") {
+    throw fail("unsupported", "this Deno Desktop runtime does not support browser extensions");
+  }
+  try {
+    api.respondWebViewExtensionPermission(o.requestId as number, o.allow);
+    return null;
+  } catch (err) {
+    throw fromRuntime(err, "respond to extension permission request");
+  }
+}
+
 /**
  * Make the web view host of one window.
  *
@@ -1824,6 +2048,14 @@ export function createWebViewHost(options: WebViewHostOptions): WebViewHost {
           await setPrivacyPolicy(h, args);
           return null;
         },
+      },
+      loadWebViewExtension: { handler: (args) => extensionLoad(h, args) },
+      listWebViewExtensions: { handler: (args) => extensionList(h, args) },
+      setWebViewExtensionEnabled: { handler: (args) => extensionSetEnabled(h, args) },
+      removeWebViewExtension: { handler: (args) => extensionRemove(h, args) },
+      openWebViewExtensionPopup: { handler: (args) => extensionOpenPopup(h, args) },
+      respondWebViewExtensionPermission: {
+        handler: (args) => extensionRespondPermission(h, args),
       },
       webViewCall: {
         handler: (args) => {

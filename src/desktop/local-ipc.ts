@@ -318,15 +318,14 @@ export function localIpcPermissionError(
   direction: "listen" | "connect",
   cause: unknown,
 ): Error {
+  const dirKey = direction === "listen" ? "netListen" : "netConnect";
   return new Deno.errors.NotCapable(
     `local IPC: ${direction} on ${path} needs read and write access to that path and the ` +
       `network grant unix:${path} (deno: --allow-read=${path} --allow-write=${path} ` +
       `--allow-net-${direction}=unix:${path}, or --allow-net=unix:${path} where the runtime has ` +
-      "no split network flags). A packaged desktop app cannot name a per-user path in " +
-      "desktop.extraPermissions.net (the runtime expands no folder token in a network grant): " +
-      `grant the folder (write: ["$APPDATA/ipc"]) and net${
-        direction === "listen" ? "Listen" : "Connect"
-      }: ["*"]`,
+      "no split network flags). In a packaged desktop app, enable " +
+      'desktop.capabilities.localIpc: true (or add "unix:$DENO_DESKTOP_IPC" to ' +
+      `desktop.extraPermissions.${dirKey} / net) with desktop.app.identifier set`,
     { cause },
   );
 }

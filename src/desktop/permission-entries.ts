@@ -47,7 +47,8 @@ export function netHostError(entry: string, options: PermissionEntryOptions = {}
   if (options.desktopTokens) {
     if (isDesktopUnixTokenEntry(entry)) return null;
     return `has ${JSON.stringify(entry)}: a unix: entry is an absolute socket path ` +
-      "(unix:/run/app.sock, unix:\\\\.\\pipe\\app) or a path in the app's own folders " +
+      "(unix:/run/app.sock, unix:\\\\.\\pipe\\app), unix:$DENO_DESKTOP_IPC (the app's local IPC " +
+      "namespace, with no path or suffix), or a path in the app's own folders " +
       "(unix:$DENO_DESKTOP_DATA/ipc/app.sock, unix:$DENO_DESKTOP_CACHE/x.sock, with no .. " +
       "segment); the runtime expands no other token or relative path in a network grant and " +
       "refuses to start";
@@ -57,19 +58,34 @@ export function netHostError(entry: string, options: PermissionEntryOptions = {}
     "or relative path in a network grant and refuses to start";
 }
 
+/** The standalone network entry for a packaged desktop app's per-user local IPC namespace. */
+export const DESKTOP_IPC_NET_ENTRY = "unix:$DENO_DESKTOP_IPC";
+
 /** The folder tokens a desktop `unix:` entry may start with (the app's data and cache folders). */
 const DESKTOP_UNIX_TOKEN = /^unix:\$DENO_DESKTOP_(?:DATA|CACHE)(?:[\\/](.*))?$/;
 
 /**
- * Whether `entry` is a `unix:` network entry in the app's own folders that a Deno Desktop runtime
- * expands at launch: `unix:$DENO_DESKTOP_DATA` or `unix:$DENO_DESKTOP_CACHE`, alone or followed by
- * a separator and a path with no `..` segment. The runtime drops an allow entry it cannot expand
- * (never widens it); one with the token anywhere else is not a token entry.
+ * Whether `entry` is the standalone `unix:$DENO_DESKTOP_IPC` local IPC namespace grant.
  *
  * @param entry The entry.
- * @returns Whether the runtime expands it to a path in the app's folders.
+ * @returns Whether it is `unix:$DENO_DESKTOP_IPC`.
+ */
+export function isDesktopIpcTokenEntry(entry: string): boolean {
+  return entry === DESKTOP_IPC_NET_ENTRY;
+}
+
+/**
+ * Whether `entry` is a `unix:` network entry in the app's own folders or local IPC namespace that
+ * a Deno Desktop runtime expands at launch: `unix:$DENO_DESKTOP_IPC` (alone, no path or suffix),
+ * or `unix:$DENO_DESKTOP_DATA` / `unix:$DENO_DESKTOP_CACHE`, alone or followed by a separator and a
+ * path with no `..` segment. The runtime drops an allow entry it cannot expand (never widens it);
+ * one with the token anywhere else is not a token entry.
+ *
+ * @param entry The entry.
+ * @returns Whether the runtime expands it to a path/namespace in the app's folders.
  */
 export function isDesktopUnixTokenEntry(entry: string): boolean {
+  if (entry === DESKTOP_IPC_NET_ENTRY) return true;
   const m = DESKTOP_UNIX_TOKEN.exec(entry);
   if (!m) return false;
   return !(m[1] ?? "").split(/[\\/]/).includes("..");

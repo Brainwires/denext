@@ -186,10 +186,17 @@ export interface SidecarDetached {
   readonly exitAfterMs?: number;
   /**
    * Keep a running instance started by another version of the app instead of replacing it at
-   * launch (default `false`: an update replaces it, so code from a superseded build does not
-   * linger). Should be rare.
+   * launch, and leave it running across full-app updates (default `false`: an update stops and
+   * replaces it, so code from a superseded build does not linger).
    */
   readonly keepAcrossUpdates?: boolean;
+  /**
+   * Optional per-version / named instance suffix (e.g. `"v2"`, `"v3"`, lowercase alphanumeric and
+   * hyphens, 1–32 chars). Keys the detached registry record as `<name>--<instance>` so multiple
+   * versioned instances of the same logical sidecar can run side-by-side without replacing older
+   * live instances.
+   */
+  readonly instance?: string;
 }
 
 /** A value a sidecar shares with the page ({@linkcode SidecarDefinition.expose}). */
@@ -766,12 +773,19 @@ function detachedConflictError(d: Record<string, unknown>): string | null {
   return null;
 }
 
+/** A detached instance suffix (`detached.instance`): lowercase alphanumeric and hyphens. */
+const DETACHED_INSTANCE_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
+
 /** The problem with `detached`'s options object, or `null`. */
-function detachedObjectError(detached: Record<string, unknown>): string | null {
+function detachedObjectError(
+  detached: Record<string, unknown>,
+  sidecarName: string,
+): string | null {
   const ms = detached.exitAfterMs;
   const keep = detached.keepAcrossUpdates;
+  const inst = detached.instance;
   return first([
-    () => unknownOption(detached, "detached", ["exitAfterMs", "keepAcrossUpdates"]),
+    () => unknownOption(detached, "detached", ["exitAfterMs", "keepAcrossUpdates", "instance"]),
     () =>
       ms === undefined || (isMs(ms) && (ms as number) >= 1000)
         ? null
@@ -780,6 +794,16 @@ function detachedObjectError(detached: Record<string, unknown>): string | null {
       keep === undefined || typeof keep === "boolean"
         ? null
         : "detached.keepAcrossUpdates must be a boolean",
+    () => {
+      if (inst === undefined) return null;
+      if (typeof inst !== "string" || !DETACHED_INSTANCE_RE.test(inst)) {
+        return "detached.instance must be 1–32 lowercase letters, digits or hyphens";
+      }
+      if (sidecarName.length + 2 + inst.length > 64) {
+        return "name + detached.instance must be at most 62 characters combined";
+      }
+      return null;
+    },
   ]);
 }
 
@@ -788,9 +812,11 @@ function detachedError(d: Record<string, unknown>): string | null {
   const detached = d.detached;
   if (detached === undefined || detached === false) return null;
   if (detached !== true && !isObject(detached)) {
-    return "detached must be a boolean or { exitAfterMs, keepAcrossUpdates }";
+    return "detached must be a boolean or { exitAfterMs, keepAcrossUpdates, instance }";
   }
-  return detachedConflictError(d) ?? (detached === true ? null : detachedObjectError(detached));
+  const name = typeof d.name === "string" ? d.name : "";
+  return detachedConflictError(d) ??
+    (detached === true ? null : detachedObjectError(detached, name));
 }
 
 /**
@@ -805,19 +831,30 @@ export function isDetachedSidecar(definition: SidecarDefinition): boolean {
 }
 
 /**
- * A detached sidecar's settled options: `exitAfterMs` (`undefined`: none) and `keepAcrossUpdates`.
+ * A detached sidecar's settled options: `exitAfterMs` (`undefined`: none), `keepAcrossUpdates`,
+ * and optional `instance` suffix.
  *
  * @param definition The sidecar.
  * @returns The options.
  */
 export function detachedOptions(
   definition: SidecarDefinition,
-): { exitAfterMs?: number; keepAcrossUpdates: boolean } {
+): { exitAfterMs?: number; keepAcrossUpdates: boolean; instance?: string } {
   const d = typeof definition.detached === "object" ? definition.detached : {};
   return {
     ...(d.exitAfterMs !== undefined ? { exitAfterMs: d.exitAfterMs } : {}),
     keepAcrossUpdates: d.keepAcrossUpdates === true,
+    ...(d.instance !== undefined ? { instance: d.instance } : {}),
   };
+}
+
+/**
+ * The registry record / lock key of a detached sidecar: `<name>--<instance>` when
+ * `detached.instance` is set, otherwise `<name>`.
+ */
+export function detachedRegistryKey(definition: SidecarDefinition): string {
+  const { instance } = detachedOptions(definition);
+  return instance !== undefined ? `${definition.name}--${instance}` : definition.name;
 }
 
 /** The problem with the scalar fields (`args`, `cwd`, `port`, `portEnv`, `logs`, `proxy`). */
