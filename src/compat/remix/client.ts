@@ -43,6 +43,7 @@ import {
   FORM_METHOD_HEADER,
   FROM_HEADER,
   LOADER_DATA_HEADER,
+  LOADER_TOKENS_HEADER,
   MAX_KEPT_DATA_CHARS,
   PARAMS_HEADER,
   REVALIDATE_HEADER,
@@ -126,29 +127,39 @@ function subscribeNav(listener: () => void): () => void {
 // avoided without round-tripping the data. All state is browser-only (SSR leaves it empty).
 
 const isBrowser = typeof document !== "undefined";
-/** Each mounted route's prior loader data + params — echoed on a revalidation so the server can skip. */
-const mountedMatches = new Map<string, { params: Record<string, string>; data: unknown }>();
+/** Each mounted route's prior loader data + params + server signature — echoed on revalidation. */
+const mountedMatches = new Map<
+  string,
+  { params: Record<string, string>; data: unknown; token?: string }
+>();
 /** Set by a submission so the revalidation right after it carries the form context. One-shot. */
 let pendingFormContext: { method: string; action: string } | null = null;
 
 /**
  * Build the soft-nav revalidation request from the mounted routes: the ids being offered, the
- * URL we're leaving, each route's prior params, and its prior loader data — echoed so the server
- * can skip an unchanged loader and render from the echo. The echo rides in request HEADERS when
- * small; when it would exceed the header budget it moves to a JSON `body` (a POST), so there is
- * NO size limit. Pure over its inputs, so it's unit-testable. @internal
+ * URL we're leaving, each route's prior params, its prior loader data, and the server-issued
+ * HMAC token authorizing each echo — echoed so the server can skip an unchanged loader and
+ * render from the verified echo. The echo rides in request HEADERS when small; when it would
+ * exceed the header budget it moves to a JSON `body` (a POST), so there is NO size limit. Pure
+ * over its inputs, so it's unit-testable. @internal
  */
 export function buildRevalidationRequest(
-  matches: Map<string, { params: Record<string, string>; data: unknown }>,
+  matches: Map<string, { params: Record<string, string>; data: unknown; token?: string }>,
   from: string,
   form: { method: string; action: string } | null,
 ): { headers: Record<string, string>; body?: string } {
   if (matches.size === 0) return { headers: {} };
   const params: Record<string, Record<string, string>> = {};
   const data: Record<string, unknown> = {};
+  const tokens: Record<string, string> = {};
+  let hasTokens = false;
   for (const [id, m] of matches) {
     params[id] = m.params;
     data[id] = m.data;
+    if (m.token) {
+      tokens[id] = m.token;
+      hasTokens = true;
+    }
   }
   const headers: Record<string, string> = {
     [REVALIDATE_HEADER]: [...matches.keys()].join(","),
@@ -160,10 +171,17 @@ export function buildRevalidationRequest(
     headers[FORM_ACTION_HEADER] = form.action;
   }
   const dataJson = JSON.stringify(data);
+  const tokensJson = hasTokens ? JSON.stringify(tokens) : "";
   // Small echo → a header (plain GET). Large echo → a POST body (no size limit); the server
   // reads it from the soft-nav body instead of the header.
-  if (dataJson.length <= MAX_KEPT_DATA_CHARS) {
-    return { headers: { ...headers, [LOADER_DATA_HEADER]: dataJson } };
+  if (dataJson.length + tokensJson.length <= MAX_KEPT_DATA_CHARS) {
+    return {
+      headers: {
+        ...headers,
+        [LOADER_DATA_HEADER]: dataJson,
+        ...(hasTokens ? { [LOADER_TOKENS_HEADER]: tokensJson } : {}),
+      },
+    };
   }
   return {
     headers,
@@ -173,6 +191,7 @@ export function buildRevalidationRequest(
       formAction: form?.action,
       params,
       data,
+      ...(hasTokens ? { tokens } : {}),
     }),
   };
 }
@@ -194,6 +213,8 @@ export interface RemixRouteProviderProps {
   id: string;
   /** Data returned by the route's `loader` (serialized across the Flight boundary). */
   loaderData: unknown;
+  /** Server-issued HMAC signature authorizing this route's loader data for `shouldRevalidate` reuse. */
+  loaderToken?: string;
   /** The route's URL params. */
   params: Record<string, string>;
   /** The route's `handle` export. */
@@ -218,11 +239,15 @@ export function RemixRouteProvider(props: RemixRouteProviderProps): VNode {
   // for the server to keep (see the `shouldRevalidate` optimization above).
   useEffect(() => {
     if (!isBrowser) return;
-    mountedMatches.set(props.id, { params: props.params, data: props.loaderData });
+    mountedMatches.set(props.id, {
+      params: props.params,
+      data: props.loaderData,
+      token: props.loaderToken,
+    });
     return () => {
       mountedMatches.delete(props.id);
     };
-  }, [props.id, props.params, props.loaderData]);
+  }, [props.id, props.params, props.loaderData, props.loaderToken]);
   const match: RemixMatch = {
     id: props.id,
     pathname,

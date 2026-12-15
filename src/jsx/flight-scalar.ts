@@ -11,7 +11,7 @@
 // with the same `decodeTagged` switch.
 
 import { isServerAction } from "../runtime/server-action.ts";
-import { taintMessageFor } from "../runtime/taint.ts";
+import { assertNotTaintedValue, taintMessageFor } from "../runtime/taint.ts";
 import { isAsyncProps } from "../runtime/async-props.ts";
 import { isQrl } from "../runtime/qrl.ts";
 import { isChannel } from "../runtime/channel-brand.ts";
@@ -57,7 +57,10 @@ export function serializeScalar(value: unknown): ScalarResult {
   if (ref) return ref;
   if (t === "function") return SKIP_RESULT;
   if (value instanceof Date) return { kind: "value", value: { $: "D", v: value.toISOString() } };
-  if (value instanceof URL) return { kind: "value", value: { $: "U", v: value.href } };
+  if (value instanceof URL) {
+    assertNotTaintedValue(value.href);
+    return { kind: "value", value: { $: "U", v: value.href } };
+  }
   // A thenable (a Remix `defer()` field / promise data): the caller resolves it and
   // re-serializes the result, so deferred data crosses the boundary as its value.
   // `params`/`searchParams` are awaitable-to-themselves (Next 15 shape); they are DATA, not

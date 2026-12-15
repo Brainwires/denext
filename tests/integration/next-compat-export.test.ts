@@ -110,3 +110,74 @@ Deno.test({
     await Deno.remove(dir, { recursive: true }).catch(() => {});
   }
 });
+
+Deno.test({
+  name:
+    "C-04: export (next-compat) bundles interactive non-Flight routes via esbuild and cleans out.staging on error",
+}, async () => {
+  const { assertEquals, assertRejects } = await import("@std/assert");
+  const { staticExport } = await import("../../src/build/export.ts");
+  const dir = await Deno.makeTempDir({ prefix: "denext_nc_nonflight_" });
+  try {
+    await Deno.writeTextFile(
+      join(dir, "deno.json"),
+      JSON.stringify({ nodeModulesDir: "auto", imports: {} }),
+    );
+    await Deno.writeTextFile(
+      join(dir, "denext.config.ts"),
+      "export default { compatibilityMode: true };\n",
+    );
+    await Deno.mkdir(join(dir, "app"), { recursive: true });
+    // Interactive non-Flight route (calls `useState` directly in `page.tsx`, importing from `"react"`).
+    await Deno.writeTextFile(
+      join(dir, "app", "page.tsx"),
+      `import { createElement as h, useState } from "react";
+export default function Page() {
+  const [n, setN] = useState(0);
+  return h("button", { onClick: () => setN(n + 1) }, "NONFLIGHT_COUNT:" + n);
+}
+`,
+    );
+    const result = await staticExport(dir);
+    const html = await Deno.readTextFile(join(result.outDir, "index.html"));
+    assertStringIncludes(html, "NONFLIGHT_COUNT:0");
+    assertStringIncludes(html, "/_denext/client/index.js");
+    const clientJs = await Deno.readTextFile(join(result.outDir, "_denext", "client", "index.js"));
+    assertStringIncludes(clientJs, "NONFLIGHT_COUNT:");
+
+    // Now break the page with an unresolvable import so compat bundling fails mid-export:
+    // `out.staging` must be cleaned up, esbuild stopped, and prior `out/` kept untouched.
+    await Deno.writeTextFile(
+      join(dir, "app", "page.tsx"),
+      `import "./does-not-exist.ts";\nexport default function Page() { return null; }\n`,
+    );
+    await assertRejects(() => staticExport(dir), Error);
+    const stagingExists = await Deno.stat(join(dir, "out.staging")).then(() => true, () => false);
+    assertEquals(stagingExists, false, "out.staging must not leak on failed export");
+    // Previous good out/index.html is untouched.
+    assertStringIncludes(
+      await Deno.readTextFile(join(dir, "out", "index.html")),
+      "NONFLIGHT_COUNT:0",
+    );
+  } finally {
+    await stopNextCompat();
+    await Deno.remove(dir, { recursive: true }).catch(() => {});
+  }
+});
+
+Deno.test("C-05: swapStagingDir rolls back previous output when staging rename fails", async () => {
+  const { assertEquals, assertRejects } = await import("@std/assert");
+  const { swapStagingDir } = await import("../../src/build/export-pipeline/out-dir.ts");
+  const dir = await Deno.makeTempDir({ prefix: "denext_swap_rollback_" });
+  try {
+    const finalDir = join(dir, "client");
+    await Deno.mkdir(finalDir);
+    await Deno.writeTextFile(join(finalDir, "good.js"), "console.log('good');");
+    // Missing staging dir forces rename(staging, finalDir) to fail.
+    await assertRejects(() => swapStagingDir(join(dir, "does-not-exist"), finalDir));
+    // Previous `client/good.js` MUST be restored intact.
+    assertEquals(await Deno.readTextFile(join(finalDir, "good.js")), "console.log('good');");
+  } finally {
+    await Deno.remove(dir, { recursive: true }).catch(() => {});
+  }
+});

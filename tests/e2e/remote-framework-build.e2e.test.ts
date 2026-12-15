@@ -14,7 +14,7 @@
 
 import { assert } from "@std/assert";
 import { fromFileUrl } from "@std/path";
-import { killTree } from "./harness.ts";
+import { killTree, skipOrFailInCi } from "./harness.ts";
 
 const REPO = fromFileUrl(new URL("../../", import.meta.url));
 const DENO = Deno.execPath();
@@ -80,7 +80,7 @@ Deno.test({
   try {
     const origin = await readServerOrigin(server.stdout);
     if (!origin) {
-      console.warn("e2e: file-server did not start (offline?) — skipping.");
+      skipOrFailInCi("e2e: file-server did not start (offline?) — skipping.");
       return;
     }
 

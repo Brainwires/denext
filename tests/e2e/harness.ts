@@ -32,6 +32,17 @@ export function launchBrowser(): Promise<Browser> {
 }
 
 /**
+ * Guard against silent green skips under CI: throws when `CI` is set, otherwise warns so
+ * offline local developer runs can skip networked package installs gracefully.
+ */
+export function skipOrFailInCi(reason: string): void {
+  if (Deno.env.get("CI")) {
+    throw new Error(`CI cannot skip e2e setup: ${reason}`);
+  }
+  console.warn(reason);
+}
+
+/**
  * The status of `res`, its body cancelled: a body never read keeps the response (and on a file
  * body its handle) open past the test, which the resource sanitizer reports.
  */

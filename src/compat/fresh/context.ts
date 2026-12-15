@@ -2,8 +2,8 @@
 // and the per-request record the generated `middleware.ts`, pages, layouts and route handlers
 // share. Server-only.
 
-import { currentContext } from "../../server/request-context.ts";
-import { clientIp } from "../../server/request-context.ts";
+import { clientIp, currentContext } from "../../server/request-context.ts";
+import { safeRedirectLocation } from "../../server/config.ts";
 import type { VNode } from "../../jsx/types.ts";
 import { HttpError } from "./http-error.ts";
 import { CONTINUE_HEADER, PARTIAL_SEARCH_PARAM } from "./constants.ts";
@@ -238,12 +238,13 @@ export class Context<State = Record<string, unknown>, Data = unknown> {
    * @returns The response.
    */
   redirect(pathOrUrl: string, status = 302): Response {
-    let location = pathOrUrl;
-    if (pathOrUrl !== "/" && pathOrUrl.startsWith("/")) {
-      let idx = pathOrUrl.indexOf("?");
-      if (idx === -1) idx = pathOrUrl.indexOf("#");
-      const pathname = idx > -1 ? pathOrUrl.slice(0, idx) : pathOrUrl;
-      const search = idx > -1 ? pathOrUrl.slice(idx) : "";
+    // Neutralize control chars, `//host`, and `/\host` backslash open redirects first.
+    let location = safeRedirectLocation(pathOrUrl);
+    if (location !== "/" && location.startsWith("/")) {
+      let idx = location.indexOf("?");
+      if (idx === -1) idx = location.indexOf("#");
+      const pathname = idx > -1 ? location.slice(0, idx) : location;
+      const search = idx > -1 ? location.slice(idx) : "";
       location = `${pathname.replaceAll(/\/+/g, "/")}${search}`;
     }
     if (this.isPartial) location = withPartialParam(location);

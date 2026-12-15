@@ -186,16 +186,29 @@ export async function configIsolation(
   return await withMapFile(flags, map);
 }
 
-/** `flags` plus `--import-map` naming `map` written to a temp file (removed by `dispose`). */
+/** Encode an import map as a `data:application/json;base64,…` URL for `--import-map`. */
+function dataImportMapUrl(json: string): string {
+  const bytes = new TextEncoder().encode(json);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return `data:application/json;base64,${btoa(bin)}`;
+}
+
+/**
+ * `flags` plus `--import-map` naming `map`: a temp file when write permission is granted
+ * (removed by `dispose`, avoiding Windows' command-line limit on large migrated alias maps),
+ * falling back to an inline `data:` URL when write permission is absent (read-only `--check`)
+ * so `--import-map` is never silently dropped.
+ */
 async function withMapFile(flags: string[], map: ImportMap): Promise<ConfigIsolation> {
   const nothing = () => Promise.resolve();
-  // A file, not a `data:` URL: a migrated app's alias map can pass Windows' command-line limit.
-  // Nothing in the evaluator may write, and the grant doesn't reach this file unless the project
-  // itself is under the temp directory, where a config reads only what its own project declared.
+  const json = JSON.stringify(map);
   const path = await Deno.makeTempFile({ prefix: "denext-next-eval-", suffix: ".json" })
     .catch(() => null);
-  if (path === null) return { flags, dispose: nothing };
-  await Deno.writeTextFile(path, JSON.stringify(map));
+  if (path === null) {
+    return { flags: [...flags, `--import-map=${dataImportMapUrl(json)}`], dispose: nothing };
+  }
+  await Deno.writeTextFile(path, json);
   return {
     flags: [...flags, `--import-map=${path}`],
     dispose: () => Deno.remove(path).catch(() => {}),

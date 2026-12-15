@@ -349,49 +349,130 @@ export function holdMessage(
  * @returns The new text and whether the entry was there.
  */
 export function stripDenextExclude(text: string): { text: string; removed: boolean } {
-  let parsed: { minimumDependencyAge?: { exclude?: unknown } } | undefined;
-  try {
-    parsed = parseJsonc(text) as typeof parsed;
-  } catch {
-    return { text, removed: false };
-  }
+  const parsed = safeParseJsonc(text);
   const age = parsed?.minimumDependencyAge;
   const exclude = age && typeof age === "object" && Array.isArray(age.exclude) ? age.exclude : [];
   if (!exclude.includes(DENEXT_EXCLUDE)) return { text, removed: false };
-  const keyAt = text.search(/"minimumDependencyAge"\s*:/);
-  if (keyAt < 0) return { text, removed: false };
-  const open = text.indexOf("{", keyAt);
-  const close = matchingBrace(text, open);
-  if (open < 0 || close < 0) return { text, removed: false };
+  const mda = findDelimitedMember(text, "minimumDependencyAge", 0, text.length, "{", "}");
+  if (!mda) return { text, removed: false };
   const rest = Object.keys(age as object).filter((k) => k !== "exclude");
   const kept = exclude.filter((e) => e !== DENEXT_EXCLUDE);
-  const body = text.slice(open, close + 1);
-  let next: string;
-  if (kept.length) {
-    next = body.replace(
-      /("exclude"\s*:\s*)\[[^\]]*\]/,
-      (_m, key: string) => `${key}[${kept.map((e) => JSON.stringify(e)).join(", ")}]`,
-    );
-  } else if (rest.length) {
-    next = body.replace(
-      /,?\s*"exclude"\s*:\s*\[[^\]]*\]\s*,?/,
-      (m) => m.trimStart().startsWith(",") && m.trimEnd().endsWith(",") ? "," : "",
-    );
-  } else {
-    return { text: removeMember(text, keyAt, close), removed: true };
+  if (kept.length === 0 && rest.length === 0) {
+    return { text: removeMember(text, mda.keyAt, mda.close), removed: true };
   }
-  return { text: text.slice(0, open) + next + text.slice(close + 1), removed: true };
+  const ex = findDelimitedMember(text, "exclude", mda.open + 1, mda.close, "[", "]");
+  if (!ex) return { text, removed: false };
+  if (kept.length > 0) {
+    const replacement = `[${kept.map((e) => JSON.stringify(e)).join(", ")}]`;
+    return { text: text.slice(0, ex.open) + replacement + text.slice(ex.close + 1), removed: true };
+  }
+  return { text: removeMember(text, ex.keyAt, ex.close), removed: true };
 }
 
-/** The index of the `}` closing the `{` at `open` (strings respected), or -1. */
-function matchingBrace(text: string, open: number): number {
+function safeParseJsonc(
+  text: string,
+): { minimumDependencyAge?: { exclude?: unknown } } | undefined {
+  try {
+    return parseJsonc(text) as { minimumDependencyAge?: { exclude?: unknown } };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Find `"key": <openCh>…<closeCh>` outside JSONC comments within `[from, limit)`. */
+function findDelimitedMember(
+  text: string,
+  key: string,
+  from: number,
+  limit: number,
+  openCh: string,
+  closeCh: string,
+): { keyAt: number; open: number; close: number } | null {
+  const found = findJsoncKey(text, key, from, limit);
+  if (!found) return null;
+  const open = nextJsoncChar(text, found.colonAt + 1, limit);
+  if (open < 0 || text[open] !== openCh) return null;
+  const close = matchingDelim(text, open, openCh, closeCh);
+  if (close < 0 || close >= limit) return null;
+  return { keyAt: found.keyAt, open, close };
+}
+
+/** End index of a JSON string starting at `i` (at `"`), capped at `limit - 1`. */
+function skipString(text: string, i: number, limit: number): number {
+  for (let j = i + 1; j < limit; j++) {
+    if (text[j] === "\\") j++;
+    else if (text[j] === '"') return j;
+  }
+  return limit - 1;
+}
+
+/** End index of a JSONC comment starting at `i` (at `/`), or -1 if not a comment. */
+function skipComment(text: string, i: number, limit: number): number {
+  const next = text[i + 1];
+  if (next === "/") {
+    const nl = text.indexOf("\n", i + 2);
+    return nl < 0 || nl >= limit ? limit - 1 : nl;
+  }
+  if (next === "*") {
+    const end = text.indexOf("*/", i + 2);
+    return end < 0 || end + 1 >= limit ? limit - 1 : end + 1;
+  }
+  return -1;
+}
+
+/** End index of a JSONC string or comment starting at `i`, or -1 if `text[i]` is neither. */
+function skipJsoncToken(text: string, i: number, limit = text.length): number {
+  if (text[i] === '"') return skipString(text, i, limit);
+  if (text[i] === "/") return skipComment(text, i, limit);
+  return -1;
+}
+
+/** Next non-whitespace, non-comment character index in `[from, limit)`, or -1. */
+function nextJsoncChar(text: string, from: number, limit: number): number {
+  for (let i = from; i < limit; i++) {
+    if (/\s/.test(text[i])) continue;
+    if (text[i] === "/" && (text[i + 1] === "/" || text[i + 1] === "*")) {
+      i = skipJsoncToken(text, i, limit);
+      continue;
+    }
+    return i;
+  }
+  return -1;
+}
+
+/** Find `"key" :` outside JSONC comments and string values within `[from, limit)`. */
+function findJsoncKey(
+  text: string,
+  key: string,
+  from: number,
+  limit: number,
+): { keyAt: number; colonAt: number } | null {
+  const literal = JSON.stringify(key);
+  for (let i = from; i < limit; i++) {
+    const c = text[i];
+    if (c === '"') {
+      const end = skipJsoncToken(text, i, limit);
+      if (text.slice(i, end + 1) === literal) {
+        const next = nextJsoncChar(text, end + 1, limit);
+        if (next >= 0 && text[next] === ":") return { keyAt: i, colonAt: next };
+      }
+      i = end;
+    } else if (c === "/" && (text[i + 1] === "/" || text[i + 1] === "*")) {
+      i = skipJsoncToken(text, i, limit);
+    }
+  }
+  return null;
+}
+
+/** The index of `closeChar` matching `openChar` at `open` (strings & JSONC comments respected), or -1. */
+function matchingDelim(text: string, open: number, openChar: string, closeChar: string): number {
   let depth = 0;
   for (let i = open; i < text.length; i++) {
     const c = text[i];
-    if (c === '"') {
-      for (i++; i < text.length && text[i] !== '"'; i++) if (text[i] === "\\") i++;
-    } else if (c === "{") depth++;
-    else if (c === "}" && --depth === 0) return i;
+    if (c === '"' || (c === "/" && (text[i + 1] === "/" || text[i + 1] === "*"))) {
+      i = skipJsoncToken(text, i);
+    } else if (c === openChar) depth++;
+    else if (c === closeChar && --depth === 0) return i;
   }
   return -1;
 }

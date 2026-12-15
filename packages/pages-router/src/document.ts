@@ -8,16 +8,26 @@
  * @module
  */
 
-import { Fragment, h } from "@denext/denext";
+import { createContext, Fragment, h, useContext } from "@denext/denext";
 import type { VNode } from "@denext/denext";
 import type { PageComponent } from "./render.ts";
 
 export type { VNode } from "@denext/denext";
 export type { PageComponent } from "./render.ts";
 
-const MAIN_TOKEN = "__DENEXT_PAGES_MAIN__";
-const HEAD_TOKEN = "__DENEXT_PAGES_HEAD__";
-const SCRIPTS_TOKEN = "__DENEXT_PAGES_SCRIPTS__";
+interface DocumentTokens {
+  head: string;
+  main: string;
+  scripts: string;
+}
+
+const DEFAULT_TOKENS: DocumentTokens = {
+  head: "__DENEXT_PAGES_HEAD__",
+  main: "__DENEXT_PAGES_MAIN__",
+  scripts: "__DENEXT_PAGES_SCRIPTS__",
+};
+
+const DocumentTokensContext = createContext<DocumentTokens>(DEFAULT_TOKENS);
 
 /** `<Html>` — the document root. Renders `<html>` with its attributes. */
 // deno-lint-ignore no-explicit-any
@@ -30,20 +40,23 @@ export function Html(props: any): VNode {
 // deno-lint-ignore no-explicit-any
 export function Head(props: any): VNode {
   const { children, ...rest } = props ?? {};
-  return h("head", rest, children, HEAD_TOKEN);
+  const { head } = useContext(DocumentTokensContext);
+  return h("head", rest, children, head);
 }
 
 /** `<Main>` — where the rendered app HTML is spliced in. */
 export function Main(): VNode {
+  const { main } = useContext(DocumentTokensContext);
   return h("div", {
     id: "__next",
-    dangerouslySetInnerHTML: { __html: MAIN_TOKEN },
+    dangerouslySetInnerHTML: { __html: main },
   });
 }
 
 /** `<NextScript>` — where the hydration data + client bundle scripts are spliced in. */
 export function NextScript(): VNode {
-  return h(Fragment, null, SCRIPTS_TOKEN);
+  const { scripts } = useContext(DocumentTokensContext);
+  return h(Fragment, null, scripts);
 }
 
 /** The default `_document` used when the app doesn't provide one. */
@@ -68,7 +81,9 @@ export interface DocumentParts {
 
 /**
  * Render a (possibly custom) `_document` component to a full HTML document,
- * substituting the app HTML, head extras, and scripts into their placeholders.
+ * substituting the app HTML, head extras, and scripts into per-render random
+ * placeholders in a single pass (preventing sentinel injection across fragments
+ * and `String.prototype.replace` `$`-pattern expansion).
  *
  * @param Document The `_document` default export, or a default is used.
  * @param parts The rendered fragments to splice in.
@@ -80,15 +95,31 @@ export async function renderWithDocument(
   renderDoc: (node: VNode) => Promise<string>,
 ): Promise<string> {
   const Doc = (Document ?? DefaultDocument) as PageComponent;
-  let html = await renderDoc(h(Doc, null));
-  // Ensure managed head tags land inside <head> even if a custom Head omitted the
-  // token (fallback: inject before </head>).
-  if (html.includes(HEAD_TOKEN)) {
-    html = html.replace(HEAD_TOKEN, parts.headHtml);
-  } else html = html.replace("</head>", parts.headHtml + "</head>");
-  html = html.replace(MAIN_TOKEN, parts.appHtml);
-  if (html.includes(SCRIPTS_TOKEN)) {
-    html = html.replace(SCRIPTS_TOKEN, parts.scriptsHtml);
-  } else html = html.replace("</body>", parts.scriptsHtml + "</body>");
+  const nonce = crypto.randomUUID();
+  const tokens: DocumentTokens = {
+    head: `__DENEXT_PAGES_HEAD_${nonce}__`,
+    main: `__DENEXT_PAGES_MAIN_${nonce}__`,
+    scripts: `__DENEXT_PAGES_SCRIPTS_${nonce}__`,
+  };
+  let template = await renderDoc(
+    h(DocumentTokensContext.Provider, { value: tokens }, h(Doc, null)),
+  );
+  // Ensure managed head/scripts land inside <head>/<body> even if a custom _document
+  // omitted <Head>/<NextScript>, BEFORE splicing any untrusted fragment content.
+  if (!template.includes(tokens.head)) {
+    template = template.replace("</head>", () => `${tokens.head}</head>`);
+  }
+  if (!template.includes(tokens.scripts)) {
+    template = template.replace("</body>", () => `${tokens.scripts}</body>`);
+  }
+  const pattern = new RegExp(`${tokens.head}|${tokens.main}|${tokens.scripts}`, "g");
+  const used = new Set<string>();
+  const html = template.replace(pattern, (tok) => {
+    if (used.has(tok)) return tok;
+    used.add(tok);
+    if (tok === tokens.head) return parts.headHtml;
+    if (tok === tokens.main) return parts.appHtml;
+    return parts.scriptsHtml;
+  });
   return "<!DOCTYPE html>" + html;
 }

@@ -92,9 +92,27 @@ export interface PatchOptions {
   runtime?: string | null;
 }
 
+/** Strict npm package name grammar (scoped or unscoped, no path traversal or extra slashes). */
+const VALID_PATCH_PKG = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i;
+
+/** Whether `name` is a safe, valid npm/denext package name for a patch file name. */
+export function isValidPatchPackageName(name: string): boolean {
+  if (!VALID_PATCH_PKG.test(name)) return false;
+  return !name.split("/").some((seg) => seg === "." || seg === ".." || seg.includes(".."));
+}
+
 /** `left-pad` @ `1.3.0` → `left-pad+1.3.0.patch`; `@scope/name` → `@scope+name+1.2.3.patch`. */
 export function patchFileName(name: string, version: string): string {
-  return `${name.replace("/", "+")}+${version}.patch`;
+  if (!isValidPatchPackageName(name)) {
+    throw new Error(`denext: invalid patch package name: ${JSON.stringify(name)}`);
+  }
+  if (
+    version === "" || version.includes("/") || version.includes("\\") || version.includes("..") ||
+    version.includes("\0")
+  ) {
+    throw new Error(`denext: invalid patch version: ${JSON.stringify(version)}`);
+  }
+  return `${name.replaceAll("/", "+")}+${version}.patch`;
 }
 
 /** The inverse of {@link patchFileName}, or null for a file that isn't one. */

@@ -26,6 +26,8 @@ export interface EligibleOutcome {
   readonly notes: readonly string[];
   /** Why nothing could be pinned. */
   readonly error?: string;
+  /** `true` when JSR could not be reached so publish times were unknown. */
+  readonly offline?: boolean;
 }
 
 /** The injectable parts (tests). */
@@ -65,7 +67,7 @@ export async function pinEligible(
   const plan: EligiblePlan = await planEligiblePins(text, lookups, rule, now);
   if (!plan.ok) {
     return plan.offline
-      ? { ok: true, text, steps: [], notes: [offlineNote(plan.reason)] }
+      ? { ok: true, offline: true, text, steps: [], notes: [offlineNote(plan.reason)] }
       : { ok: false, text, steps: [], notes: [], error: plan.reason };
   }
   return {
@@ -74,25 +76,6 @@ export async function pinEligible(
     steps: plan.steps.filter((s) => s.from !== s.to),
     notes: plan.held.map((h) => holdMessage(h.held, h.pinned, now)),
   };
-}
-
-/**
- * {@link pinEligible} on a config file already written: rewrites it when a pin moved.
- *
- * @param path The `deno.json` / `deno.jsonc`.
- * @param dir The project directory.
- * @param opts Injected lookups, rule and clock.
- * @returns The outcome (its `text` is what the file now holds).
- */
-export async function pinEligibleFile(
-  path: string,
-  dir: string,
-  opts: EligibleOptions = {},
-): Promise<EligibleOutcome> {
-  const before = await Deno.readTextFile(path);
-  const out = await pinEligible(before, dir, opts);
-  if (out.ok && out.text !== before) await Deno.writeTextFile(path, out.text);
-  return out;
 }
 
 /**

@@ -16,7 +16,7 @@
 
 import { assert, assertStringIncludes } from "@std/assert";
 import { fromFileUrl, join } from "@std/path";
-import { killTree } from "./harness.ts";
+import { killTree, skipOrFailInCi } from "./harness.ts";
 import { readSpaExportEntry } from "../helpers/spa-export.ts";
 
 const REPO = fromFileUrl(new URL("../../", import.meta.url));
@@ -128,7 +128,7 @@ Deno.test({
   try {
     const origin = await readServerOrigin(server.stdout);
     if (!origin) {
-      console.warn("e2e: file-server did not start (offline?) — skipping.");
+      skipOrFailInCi("e2e: file-server did not start (offline?) — skipping.");
       return;
     }
     const app = await writeMonorepo(root, origin);

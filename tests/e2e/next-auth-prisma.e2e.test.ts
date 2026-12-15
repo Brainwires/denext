@@ -15,7 +15,7 @@ import { assert, assertEquals } from "@std/assert";
 import { copy } from "@std/fs/copy";
 import { fromFileUrl, join, toFileUrl } from "@std/path";
 import { migrateProject } from "../../src/build/migrate.ts";
-import { runDeno } from "./harness.ts";
+import { runDeno, skipOrFailInCi } from "./harness.ts";
 
 const REPO = fromFileUrl(new URL("../../", import.meta.url));
 const FIXTURE = fromFileUrl(new URL("../fixtures/next-auth-prisma-app", import.meta.url));
@@ -163,7 +163,7 @@ Deno.test({
       );
       const setup = await runDeno(["task", "prisma:setup"], dir, SETUP_TIMEOUT_MS);
       if (!setup.ok) {
-        console.warn("e2e: `prisma:setup` failed (offline?) — skipping.\n" + setup.out);
+        skipOrFailInCi("e2e: `prisma:setup` failed (offline?) — skipping.\n" + setup.out);
         return;
       }
 

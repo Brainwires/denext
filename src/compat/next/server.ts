@@ -27,6 +27,7 @@ import {
   MIDDLEWARE_REWRITE_HEADER,
   setRequestAdapter,
 } from "../../server/middleware.ts";
+import { copyRemoteAddr } from "../../server/remote-addr.ts";
 import { NextRequest } from "./request.ts";
 import { ResponseCookies } from "./cookies.ts";
 
@@ -94,7 +95,12 @@ export class NextFetchEvent {
 // the original request's body — the runner still routes the original downstream
 // to the page/route/Server-Action handler, which must be able to read it.
 // Idempotent: identity for anything already a NextRequest.
-setRequestAdapter((r) => r instanceof NextRequest ? r : new NextRequest(r.body ? r.clone() : r));
+setRequestAdapter((r) => {
+  if (r instanceof NextRequest) return r;
+  const adapted = new NextRequest(r.body ? r.clone() : r);
+  copyRemoteAddr(r, adapted);
+  return adapted;
+});
 
 /**
  * `NextResponse` — a `Response` with a cookie writer. Use its statics from a

@@ -91,6 +91,9 @@ function hasDep(toml: GleamToml, name: string, dev = false): boolean {
  * @param dir The project directory.
  * @returns The detection, or null when `dir` holds no Lustre web app.
  */
+/** Valid Gleam package name grammar (`[a-z][a-z0-9_]*`). */
+const GLEAM_PACKAGE_NAME = /^[a-z][a-z0-9_]*$/;
+
 export async function detectLustre(dir: string): Promise<LustreDetection | null> {
   let text: string;
   try {
@@ -101,6 +104,12 @@ export async function detectLustre(dir: string): Promise<LustreDetection | null>
   const toml = parseGleamToml(text);
   const name = toml.get("")!.get("name");
   if (!name || !hasDep(toml, "lustre")) return null;
+  if (!GLEAM_PACKAGE_NAME.test(name)) {
+    throw new Error(
+      `invalid Gleam package name in gleam.toml: ${JSON.stringify(name)} ` +
+        "(expected lowercase letters, digits and underscores starting with a letter)",
+    );
+  }
   const target = toml.get("")!.get("target");
   const web = target === "javascript" || hasDep(toml, "lustre_dev_tools", true);
   return web ? { toml, name } : null;
@@ -321,8 +330,12 @@ export function lustreAppFiles(
   info: Pick<LustreMigrateInfo, "package" | "entry" | "selector">,
   title: string,
 ): LustreAppFiles {
+  if (!GLEAM_PACKAGE_NAME.test(info.package)) {
+    throw new Error(`invalid Gleam package name: ${JSON.stringify(info.package)}`);
+  }
   const mount = mountAttributes(info.selector) ?? `id="app"`;
   const module = `@gleam/${info.package}/${info.package}.mjs`;
+  const safeEntry = info.entry.replace(/[\r\n]+/g, " ");
   return {
     "app/layout.tsx": `${marker}
 // The document lustre_dev_tools' index.html was: add the app's stylesheets and <head> tags here.
@@ -339,7 +352,7 @@ export default function RootLayout({ children }: LayoutProps) {
 }
 `,
     "app/page.tsx": `${marker}
-// The Lustre app (${info.entry}), mounted as an island.
+// The Lustre app (${safeEntry}), mounted as an island.
 import { LustreApp } from "./lustre-app.tsx";
 
 export default function Home() {
@@ -348,7 +361,7 @@ export default function Home() {
 `,
     "app/lustre-app.tsx": `"use client";
 ${marker}
-// Runs the Lustre app's own \`main\` (${info.entry}) in the browser. \`main\` mounts the app on
+// Runs the Lustre app's own \`main\` (${safeEntry}) in the browser. \`main\` mounts the app on
 // ${
       JSON.stringify(info.selector)
     }, the element rendered here, as it did on lustre_dev_tools' index.html.
@@ -356,7 +369,7 @@ ${marker}
 // For a server-rendered first paint, export the app (\`lustre.simple(…)\`) from Gleam and use
 // lustreIsland from "denext/gleam" instead (https://denext.dev/docs/gleam).
 import { useEffect } from "denext";
-import { main } from "${module}";
+import { main } from ${JSON.stringify(module)};
 
 export function LustreApp() {
   useEffect(() => {

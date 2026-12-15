@@ -261,3 +261,24 @@ Deno.test("bundleRoutes leaves a foreign (non-generated) entry unchecked", async
     await Deno.remove(dir, { recursive: true });
   }
 });
+
+Deno.test("bundleRoutes catches server-only leaks in generated SPA entries", async () => {
+  const dir = await Deno.makeTempDir({ prefix: "denext_leak_spa_" });
+  try {
+    await Deno.writeTextFile(join(dir, "deno.json"), denoJson());
+    await Deno.writeTextFile(
+      join(dir, "secret.ts"),
+      `export const token = Deno.env.get("API_SECRET");\n`,
+    );
+    const source = `// denext generated SPA entry — do not edit.\n` +
+      `import { token } from "${toFileUrl(join(dir, "secret.ts")).href}";\n` +
+      `console.log(token);\n`;
+    await assertRejects(
+      () => bundleRoutes([{ key: "index", source }], { configPath: join(dir, "deno.json") }),
+      Error,
+      "the SPA entry",
+    );
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});

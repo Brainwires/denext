@@ -14,8 +14,10 @@ import {
 } from "./fiber-utils.ts";
 import { runCommitReport } from "./devtools-seam.ts";
 import { onErrorFor, scheduleEffectError } from "./boundaries.ts";
-import { applyProps, detachRef, updateRef } from "../dom-props.ts";
+import { applyProps, detachRef, NO_PROPS, updateRef } from "../dom-props.ts";
 import { stampFiber } from "../dom-fiber-map.ts";
+import { FOREIGN_PROP } from "../../runtime/lazy-directive.ts";
+import { adoptServerHtml } from "./hydration.ts";
 import { getClassSupport } from "./class-support.ts";
 import { profilerCommit, takeOffscreen } from "./state.ts";
 import { getActivitySupport } from "./activity-support.ts";
@@ -115,13 +117,13 @@ function commitMutation(wipRoot: Fiber): void {
       getSingletonSupport()!.commit(f);
     } else if (f.tag === "host") {
       stampFiber(f.stateNode, f); // its committed props are now these (event dispatch reads them)
-      applyProps(
-        f.stateNode as Element,
-        f,
-        (f.alternate?.vnode.props ?? {}) as Record<string, unknown>,
-        (f.vnode.props ?? {}) as Record<string, unknown>,
-        onErrorFor(f),
-      );
+      const el = f.stateNode as Element;
+      const nextProps = (f.vnode.props ?? NO_PROPS) as Record<string, unknown>;
+      const alt = f.alternate;
+      const prevProps = alt === null
+        ? (adoptServerHtml(f, el, rawHtmlOf(nextProps)) ?? NO_PROPS)
+        : (alt.vnode.props ?? NO_PROPS) as Record<string, unknown>;
+      applyProps(el, f, prevProps, nextProps, onErrorFor(f), alt !== null);
     } else if (f.tag === "text") {
       (f.stateNode as Text).nodeValue = String(f.vnode.props.nodeValue ?? "");
     }
@@ -136,9 +138,13 @@ function commitPlacement(handle: RootHandle, wipRoot: Fiber): void {
   if (handle.documentRoot) placePortalChildren(handle.container, childrenDom(wipRoot));
   else syncChildren(handle.container, childrenDom(wipRoot));
   walkFlagged(wipRoot, Placement | ChildDeletion | ChildrenChanged, (f) => {
-    if (f.tag === "host" && f.alternate !== null && needsSync(f)) {
-      // A raw-HTML host owns no reconciled children: a sync would prune its markup.
-      if (rawHtmlOf(f.vnode.props) !== undefined) return;
+    if (
+      f.tag === "host" &&
+      (f.alternate !== null || (f.flags & ChildrenChanged) !== 0) &&
+      needsSync(f)
+    ) {
+      // A raw-HTML or foreign host owns no reconciled children: a sync would prune its markup.
+      if (rawHtmlOf(f.vnode.props) !== undefined || f.vnode.props?.[FOREIGN_PROP] === true) return;
       syncChildren(f.stateNode as Element, childrenDom(f));
     } else if (f.tag === "singleton" && needsSync(f)) {
       getSingletonSupport()!.place(f); // an adopted <head>'s children go into the page's head

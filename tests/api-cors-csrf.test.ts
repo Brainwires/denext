@@ -285,13 +285,56 @@ Deno.test("csrf({ doubleSubmit }): either name is read — but a secure request 
   assertEquals(await status(tossed), [403, "csrf_failed"]);
 });
 
-Deno.test("csrf({ doubleSubmit }): custom cookie and header names", async () => {
+Deno.test("csrf({ doubleSubmit }): custom cookie and header names (with Secure over HTTPS)", async () => {
   const handler = csrfApp({ doubleSubmit: { cookie: "xsrf", header: "x-xsrf" } });
+  const issued = await handler(req("GET"));
+  const setCookie = issued.headers.getSetCookie().find((c) => c.startsWith("xsrf=")) ?? "";
+  assert(
+    /;\s*Secure\b/i.test(setCookie),
+    `custom CSRF cookie over HTTPS must set Secure: ${setCookie}`,
+  );
+  await issued.body?.cancel();
   const ok = await handler(
     req("POST", { cookie: "xsrf=tok123", origin: "https://api.test", "x-xsrf": "tok123" }),
   );
   assertEquals(ok.status, 200);
   await ok.body?.cancel();
+});
+
+Deno.test("B-03: middleware external rewrite enforces apiMaxBodyBytes cap (413) instead of unbounded arrayBuffer", async () => {
+  const { composeMiddleware } = await import("../src/server/middleware.ts");
+  const { NextResponse } = await import("../src/compat/next/server.ts");
+  const runner = composeMiddleware([{
+    handler: () => NextResponse.rewrite("https://example.com/upstream"),
+  }])!;
+  const handler = createApp({
+    getManifest: () => MANIFEST,
+    load: () => Promise.resolve({} as never),
+    apiMaxBodyBytes: 32,
+    getMiddleware: () => runner,
+  });
+  // Over-cap declared Content-Length → 413 immediately without dialing upstream.
+  const declared = await handler(
+    new Request("https://app.test/proxy", {
+      method: "POST",
+      headers: { "content-length": "1024" },
+      body: "x".repeat(1024),
+    }),
+  );
+  assertEquals(declared.status, 413);
+  await declared.body?.cancel();
+  // Over-cap streamed body (no Content-Length) → 413 via readCappedBody.
+  const stream = new ReadableStream({
+    start(c) {
+      c.enqueue(new TextEncoder().encode("y".repeat(64)));
+      c.close();
+    },
+  });
+  const chunked = await handler(
+    new Request("https://app.test/proxy", { method: "POST", body: stream }),
+  );
+  assertEquals(chunked.status, 413);
+  await chunked.body?.cancel();
 });
 
 Deno.test("csrf(): documents csrf_failed on the endpoint (for @denext/openapi); own spec wins", () => {

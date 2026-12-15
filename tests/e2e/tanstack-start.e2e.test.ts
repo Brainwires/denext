@@ -25,6 +25,7 @@ import {
   collectConsoleErrors,
   launchBrowser,
   runDeno,
+  skipOrFailInCi,
   spawnOnBoundPort,
   startCliServer,
   statusOf,
@@ -67,7 +68,7 @@ Deno.test({
 }, async (t) => {
   const install = await runDeno(["install"], EXAMPLE, 180_000);
   if (!install.ok) {
-    console.warn("e2e: `deno install` failed (npm unreachable?) — skipping.\n" + install.out);
+    skipOrFailInCi("e2e: `deno install` failed (npm unreachable?) — skipping.\n" + install.out);
     return;
   }
   const built = await runDeno(["run", "-A", CLI, "build", "."], EXAMPLE, 240_000);
@@ -342,7 +343,7 @@ Deno.test({
 }, async (t) => {
   const install = await runDeno(["install"], EXAMPLE, 180_000);
   if (!install.ok) {
-    console.warn("e2e: `deno install` failed (npm unreachable?) — skipping.\n" + install.out);
+    skipOrFailInCi("e2e: `deno install` failed (npm unreachable?) — skipping.\n" + install.out);
     return;
   }
   const exported = await runDeno(["run", "-A", CLI, "export", "."], EXAMPLE, 240_000);
@@ -521,7 +522,7 @@ Deno.test({
 }, async (t) => {
   const install = await runDeno(["install"], EXAMPLE, 180_000);
   if (!install.ok) {
-    console.warn("e2e: `deno install` failed (npm unreachable?) — skipping.\n" + install.out);
+    skipOrFailInCi("e2e: `deno install` failed (npm unreachable?) — skipping.\n" + install.out);
     return;
   }
   const dev = await startDev();

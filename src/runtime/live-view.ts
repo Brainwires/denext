@@ -35,6 +35,7 @@ import { WIRE_ENC } from "./wire-codec.ts";
 import { prepareWire } from "./wire-encode.ts";
 import { LiveViewIsland } from "../client/live-view-island.ts";
 import { processShared } from "./process-shared.ts";
+import { assertUntainted } from "./taint.ts";
 
 /** The connection a live view runs for (`null` for the server render of the page). */
 export interface LiveViewContext {
@@ -294,6 +295,7 @@ export function defineLiveView<Model, Msg, Props = Record<string, never>>(
     else if (!(await config.authorize(props, { connection: null }))) return null;
     const [model] = config.init(props);
     const { send } = createHandlerTable<Msg>();
+    assertUntainted(props);
     const prepared = prepareWire(props);
     const json = JSON.stringify(prepared.value ?? {});
     const token = await signLiveViewToken(config.id, json);

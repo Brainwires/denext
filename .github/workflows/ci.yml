@@ -795,6 +795,7 @@ jobs:
             tests/backend-supabase-auth.test.ts \
             tests/backend-supabase-auth-integration.test.ts \
             tests/backend-platform-integration.test.ts \
+            tests/backend-webhooks-integration.test.ts \
             tests/backend-auth-replicas-integration.test.ts \
             tests/backend-rest-reload-integration.test.ts \
             tests/doctor-backend.test.ts \

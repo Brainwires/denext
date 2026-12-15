@@ -348,3 +348,68 @@ Deno.test({
     }
   },
 });
+
+Deno.test({
+  name:
+    "denext export --sourcemaps hidden stashes maps on App Router exports and prod handler refuses .map requests",
+  fn: async () => {
+    const { createProdHandler } = await import("../src/build/prod-server/handler.ts");
+    const { resolveProject } = await import("../src/build/paths.ts");
+    const dir = await Deno.makeTempDir({ prefix: "denext_hidden_maps_app_" });
+    try {
+      await write(dir, {
+        "deno.json": JSON.stringify({
+          compilerOptions: { jsx: "react-jsx", jsxImportSource: "denext" },
+          imports: {
+            "denext": abs("mod.ts"),
+            "denext/jsx-runtime": abs("src/jsx/jsx-runtime.ts"),
+            "denext/jsx-dev-runtime": abs("src/jsx/jsx-runtime.ts"),
+            "denext/server": abs("src/server/mod.ts"),
+            "denext/client": abs("src/client/mod.ts"),
+          },
+        }),
+        "app/layout.tsx":
+          `export default function L({ children }: { children: unknown }) { return <html><body>{children}</body></html>; }\n`,
+        "app/counter.tsx":
+          `"use client";\nimport { useState } from "denext";\nexport function Counter() { const [n, setN] = useState(0); return <button type="button" onClick={() => setN(n + 1)}>{n}</button>; }\n`,
+        "app/page.tsx":
+          `import { Counter } from "./counter.tsx";\nexport default function Home() { return <Counter />; }\n`,
+      });
+      const { outDir } = await withEnv("hidden", () => staticExport(dir));
+      const shipped = await filesUnder(outDir);
+      assertEquals(
+        shipped.filter((f) => f.endsWith(".map")),
+        [],
+        "no .map leaked into App Router out/",
+      );
+      const stash = join(dir, ".denext", "sourcemaps");
+      const maps = (await filesUnder(stash)).filter((f) => f.endsWith(".map"));
+      assert(maps.length > 0, "maps stashed in .denext/sourcemaps");
+
+      // Defense-in-depth: even if a .map exists in clientDir, prod handler refuses it with 404.
+      const fakeClient = join(dir, ".denext", "client");
+      await Deno.mkdir(fakeClient, { recursive: true });
+      await Deno.writeTextFile(join(fakeClient, "app.js"), "console.log(1);");
+      await Deno.writeTextFile(join(fakeClient, "app.js.map"), '{"version":3}');
+      const paths = await resolveProject(dir);
+      const handler = createProdHandler(
+        paths,
+        fakeClient,
+        "",
+        false,
+        () => Promise.resolve(new Response("app")),
+      );
+      const jsRes = await handler(new Request("http://localhost/_denext/client/app.js"));
+      assertEquals(jsRes.status, 200);
+      await jsRes.body?.cancel();
+      const mapRes = await handler(new Request("http://localhost/_denext/client/app.js.map"));
+      assertEquals(mapRes.status, 404);
+      await mapRes.body?.cancel();
+      const mapGzRes = await handler(new Request("http://localhost/_denext/client/app.js.map.gz"));
+      assertEquals(mapGzRes.status, 404);
+      await mapGzRes.body?.cancel();
+    } finally {
+      await Deno.remove(dir, { recursive: true });
+    }
+  },
+});

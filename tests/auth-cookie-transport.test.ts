@@ -28,6 +28,7 @@ async function sessionCookieAt(
   origin: string,
   cfg = config(),
   headers: Record<string, string> = {},
+  trustForwardedHeaders = false,
 ): Promise<string> {
   const request = new Request(`${origin}/auth/callback/credentials`, {
     method: "POST",
@@ -40,7 +41,7 @@ async function sessionCookieAt(
     },
     body: JSON.stringify({ email: "a@b.co", password: "x" }),
   });
-  const ctx = createRequestContext(request);
+  const ctx = createRequestContext(request, undefined, { trustForwardedHeaders });
   const res = await runWithContext(ctx, () => handleAuthRequest(request, cfg));
   assertEquals(res?.status, 200);
   const line = ctx.outgoingHeaders.getSetCookie().find((c) => c.includes("denext_auth="))!;
@@ -57,10 +58,45 @@ Deno.test("auth cookies: __Host- over https, plain over http on localhost", asyn
   assertEquals(await sessionCookieAt("https://app.test"), "__Host-denext_auth");
   assertEquals(await sessionCookieAt("http://localhost:3000"), "denext_auth");
   assertEquals(await sessionCookieAt("http://127.0.0.1:3000"), "denext_auth");
-  // Behind a TLS-terminating proxy the scheme comes from x-forwarded-proto.
+  // Behind a trusted TLS-terminating proxy the scheme comes from x-forwarded-proto.
   assertEquals(
-    await sessionCookieAt("http://localhost:3000", config(), { "x-forwarded-proto": "https" }),
+    await sessionCookieAt("http://localhost:3000", config(), {
+      "x-forwarded-proto": "https",
+      origin: "https://localhost:3000",
+    }, true),
     "__Host-denext_auth",
+  );
+  // Untrusted x-forwarded-proto on localhost is ignored.
+  assertEquals(
+    await sessionCookieAt(
+      "http://localhost:3000",
+      config(),
+      { "x-forwarded-proto": "https" },
+      false,
+    ),
+    "denext_auth",
+  );
+});
+
+Deno.test("B-04: auth isSameOrigin rejects http Origin downgrade on https requests without canonicalOrigin", async () => {
+  const { isSameOrigin } = await import("../src/server/auth/routes-shared.ts");
+  const cfg = config();
+  const downgrade = new Request("https://app.test/auth/signout", {
+    method: "POST",
+    headers: { host: "app.test", origin: "http://app.test" },
+  });
+  assertEquals(
+    runWithContext(createRequestContext(downgrade), () => isSameOrigin(downgrade, cfg)),
+    false,
+    "http Origin must not satisfy https request",
+  );
+  const matched = new Request("https://app.test/auth/signout", {
+    method: "POST",
+    headers: { host: "app.test", origin: "https://app.test" },
+  });
+  assertEquals(
+    runWithContext(createRequestContext(matched), () => isSameOrigin(matched, cfg)),
+    true,
   );
 });
 

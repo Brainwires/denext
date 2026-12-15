@@ -193,15 +193,19 @@ function bindingsRead(key: string, value: string | null, bindings: string[]): st
   if (value === null) return [key];
   const code = codeOnly(value);
   return bindings.filter((b) =>
-    new RegExp(`(?<![\\w$.])${b.replace("$", "\\$")}(?![\\w$])`).test(code)
+    new RegExp(`(?<![\\w$.])${b.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w$])`).test(code)
   );
 }
 
 /** A Vinxi-era `tsr: { appDirectory }`, carried as `srcDirectory`. */
 function carryLegacyTsr(value: string | null, info: TanstackStartMigrateInfo): void {
-  const appDirectory = /\bappDirectory\s*:\s*(["'])([^"']+)\1/.exec(value ?? "")?.[2];
+  const m = /\bappDirectory\s*:\s*(?:'([^'\\]*)'|"([^"\\]*)")/.exec(value ?? "");
+  const appDirectory = m?.[1] ?? m?.[2];
   if (appDirectory) {
-    info.carried.push({ key: "srcDirectory", source: `srcDirectory: "${appDirectory}"` });
+    info.carried.push({
+      key: "srcDirectory",
+      source: `srcDirectory: ${JSON.stringify(appDirectory)}`,
+    });
   }
 }
 

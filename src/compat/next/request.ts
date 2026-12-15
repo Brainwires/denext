@@ -7,7 +7,7 @@
  */
 
 import { currentContext } from "../../server/request-context.ts";
-import { remoteAddrOf } from "../../server/remote-addr.ts";
+import { copyRemoteAddr, remoteAddrOf } from "../../server/remote-addr.ts";
 import { RequestCookies } from "./cookies.ts";
 
 /** What a {@link NextURL} needs to know about the app's routing (the request context's). */
@@ -146,6 +146,7 @@ export class NextRequest extends Request {
    */
   constructor(input: RequestInfo | URL, init?: RequestInit) {
     super(input, init);
+    if (input instanceof Request) copyRemoteAddr(input, this);
     // Inside the pipeline the resolved basePath / locale are known: expose them like Next
     // (`nextUrl.pathname` is the path without its locale prefix).
     this.nextUrl = NextURL.forRouting(this.url, currentContext()?.routing);
@@ -153,13 +154,21 @@ export class NextRequest extends Request {
   }
 
   /**
-   * The client IP. The socket peer denext recorded for this request wins (it cannot be
-   * spoofed); behind a proxy that is the proxy, so the LAST `x-forwarded-for` hop (the one
-   * your own proxy appended) is used next, then `x-real-ip`. Never the first XFF hop —
-   * that is whatever the client chose to send.
+   * The client IP. Inside a request context, forwarded headers (`x-forwarded-for`'s last
+   * proxy-appended hop, then `x-real-ip`) are read only when the app trusts its fronting proxy
+   * (`trustForwardedHeaders`); otherwise only the socket peer is returned so a direct client
+   * cannot spoof `req.ip`. Outside a request context (standalone `new NextRequest(...)`), a
+   * non-local recorded peer wins, else the last `x-forwarded-for` hop or `x-real-ip`.
    */
   get ip(): string | undefined {
     const peer = remoteAddrOf(this);
+    const ctx = currentContext();
+    if (ctx) {
+      if (ctx.trustForwardedHeaders !== true) return peer;
+      const fwd = this.headers.get("x-forwarded-for");
+      if (fwd) return fwd.split(",").map((h) => h.trim()).filter(Boolean).at(-1);
+      return this.headers.get("x-real-ip") ?? peer;
+    }
     if (peer && !isLoopbackOrPrivate(peer)) return peer;
     const fwd = this.headers.get("x-forwarded-for");
     if (fwd) return fwd.split(",").map((h) => h.trim()).filter(Boolean).at(-1);

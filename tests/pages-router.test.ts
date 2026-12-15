@@ -1292,3 +1292,36 @@ Deno.test("pagesRouter: a hybrid (app/ + pages/) static export skips the Pages R
     await Deno.remove(dir, { recursive: true });
   }
 });
+
+Deno.test("custom _document: resists static sentinel XSS and String.replace $-pattern corruption", async () => {
+  const { Html, Head, Main, NextScript, renderWithDocument } = await import(
+    "../packages/pages-router/src/document.ts"
+  );
+  const { renderToString } = await import("denext");
+
+  const CustomDoc = () =>
+    h(
+      Html,
+      { lang: "en" },
+      h(Head, null),
+      h("body", null, h(Main, null), h(NextScript, null)),
+    );
+
+  // Attacker-controlled title/head containing the old static sentinels + `$'` / `$&` / `` $` `` patterns.
+  const headHtml = `<title>__DENEXT_PAGES_MAIN__ __DENEXT_PAGES_SCRIPTS__ $' $& $\`</title>`;
+  const appHtml = `<p>__DENEXT_PAGES_SCRIPTS__ __DENEXT_PAGES_HEAD__ price=$& $' $\` $$1</p>`;
+  const scriptsHtml =
+    `<script id="__NEXT_DATA__" type="application/json">{"s":"$' $& __DENEXT_PAGES_MAIN__"}</script>`;
+
+  const html = await renderWithDocument(
+    CustomDoc,
+    { headHtml, appHtml, scriptsHtml },
+    (node) => renderToString(node),
+  );
+
+  // Every fragment appears verbatim, in its own slot, exactly once — no cross-slot splicing or $ expansion.
+  assertStringIncludes(html, `<head>${headHtml}</head>`);
+  assertStringIncludes(html, `<div id="__next">${appHtml}</div>${scriptsHtml}</body>`);
+  assertEquals(html.split(scriptsHtml).length - 1, 1, "scriptsHtml spliced exactly once");
+  assertEquals(html.split(appHtml).length - 1, 1, "appHtml spliced exactly once");
+});

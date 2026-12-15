@@ -191,6 +191,13 @@ function spaLocalServer(ctx: {
   return async (request, url, secure) => {
     if (url.pathname.startsWith(prefix)) {
       const rel = "/" + url.pathname.slice(prefix.length);
+      if (/\.map(?:\.gz)?$/i.test(rel)) {
+        return applyDefaultSecurityHeaders(
+          new Response("not found", { status: 404 }),
+          secure,
+          hstsCfg,
+        );
+      }
       const asset = await serveImmutableAsset(clientDir, rel, request, secure, hstsCfg);
       // `spa.assetsDir` shares its directory with `public/` (as Vite's `assets/` does): a path
       // the build does not hold falls through to the public files below.

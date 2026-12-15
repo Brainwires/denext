@@ -311,14 +311,25 @@ export function graphql(options: GraphqlOptions): DenextPlugin {
         maxDepth,
         maxCost,
       } = settingsOf(options, ctx);
-      const originOptions = { allowedOrigins: options.allowedOrigins };
+      const devOrigins = dev ? ctx.config.allowedDevOrigins ?? [] : [];
+      const readEnv = (k: string): string | undefined => {
+        try {
+          return Deno.env.get(k);
+        } catch {
+          return undefined;
+        }
+      };
+      const originOptions = {
+        allowedOrigins: [...(options.allowedOrigins ?? []), ...devOrigins],
+        canonicalOrigin: ctx.config.canonicalOrigin ?? readEnv("DENEXT_CANONICAL_ORIGIN"),
+        trustForwardedHeaders: ctx.config.trustForwardedHeaders ??
+          readEnv("DENEXT_TRUST_PROXY") === "1",
+        desktopAppOrigin: ctx.config.desktop?.app?.origin,
+      };
       // One budget for both long-lived transports (WebSocket, streamed responses).
       const caps = resolveCaps(options, ctx.config.live?.limits);
       const connections = createConnectionLimiter(() => caps);
-      const upgradeOptions = {
-        allowedOrigins: options.allowedOrigins,
-        desktopAppOrigin: ctx.config.desktop?.app?.origin,
-      };
+      const upgradeOptions = originOptions;
       // One schema generation: its schema, Yoga and SDL, and the signal that ends the
       // subscriptions it serves. A dev reload starts a new one and aborts the old.
       let ended = new AbortController();
@@ -384,7 +395,9 @@ export function graphql(options: GraphqlOptions): DenextPlugin {
       };
       /** An HTTP request through Yoga; a streamed response holds a connection slot until it ends. */
       const serveHttp = async (request: Request): Promise<Response> => {
-        const mutating = request.method !== "GET" && request.method !== "HEAD";
+        // OPTIONS is a CORS preflight (no mutation): let Yoga's CORS handler answer it.
+        const mutating = request.method !== "GET" && request.method !== "HEAD" &&
+          request.method !== "OPTIONS";
         if (mutating && sameOrigin && !verifyOrigin(request, originOptions)) {
           return new Response("forbidden", { status: 403 });
         }

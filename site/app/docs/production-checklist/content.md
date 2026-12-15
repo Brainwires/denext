@@ -40,6 +40,24 @@ Each line: what to set → where it is documented. Config keys go in
   **throws in production**. Pass an array to rotate (`[new, old]`: all verify,
   the first signs). →
   [Cookies are secure by default](/docs/deploy#7-cookies-are-secure-by-default)
+- `AUTH_SECRET` (or `NEXTAUTH_SECRET` for migrated apps) — at least **32 random
+  characters**; signs `denext/auth` and migrated `next-auth` / Auth.js sessions,
+  OAuth state cookies and PKCE verifiers across restarts and replicas. →
+  [Authentication](/docs/auth)
+- `DENEXT_ACTION_ID_SECRET` — at least **16 random characters**; salts build-time
+  Server Action ids. Pin one shared value at `denext build` and `denext start`
+  whenever multiple builds or replicas serve the same app. →
+  [Server Actions › Action ids](/docs/server-actions#action-ids-and-which-actions-are-exposed)
+- `DENEXT_SERVER_ACTIONS_ENCRYPTION_KEY` — base64-encoded 32-byte AES-256-GCM key
+  used to seal bound Server Action closure arguments (`.bind()`); set a shared
+  key across instances and deploys so in-flight forms keep submitting across
+  restarts. → [Environment variables](/docs/environment#variables-denext-reads)
+- `DENEXT_LIVE_VIEW_SECRET` — at least **16 random characters** when using
+  `defineLiveView`; signs and verifies LiveView reconnect resume tokens across
+  instances. → [Live Views](/docs/live-views)
+- `DENEXT_PREVIEW_SECRET` — at least **32 random characters** when using Draft
+  Mode or Pages Router Preview Mode; signs preview cookies so sessions survive
+  restarts and work across replicas. → [Environment variables](/docs/environment#variables-denext-reads)
 - `DENEXT_ENV=production` (or `NODE_ENV`) — `denext start` sets it when neither
   is present, so every "refuse in production" guard is armed. Your
   `.env.production` (and `.env.production.local`) load for that mode; the shell
@@ -197,10 +215,12 @@ Each line: what to set → where it is documented. Config keys go in
   request, ctx)` for your error sink (Sentry-shaped
   context); `register()` runs once at boot. →
   [Observability](/docs/deploy#14-observability)
-- `/_denext/health` — GET/HEAD, always `200`; the body's `cache` (`ok` /
-  `degraded`) and `cacheStore` (`sqlite` / `memory` / `custom`) are the two
-  fields to alert on. Point the load balancer here, or build a readiness route
-  on `cacheStoreHealthy()`. →
+- `/_denext/health` — GET/HEAD, returns `200` when ready or `503` while draining
+  or when a production misconfiguration (such as a weak `SESSION_SECRET`) takes
+  the instance out of rotation; the body's `cache` (`ok` / `degraded`) and
+  `cacheStore` (`sqlite` / `memory` / `custom`) are the two fields to alert on.
+  Point the load balancer here, or build a custom readiness route on
+  `cacheStoreHealthy()`. →
   [Health & readiness](/docs/deploy#13-health--readiness)
 - Propagate your edge's trace id as `x-request-id`; with `trustForwardedHeaders`
   (or `DENEXT_TRUST_PROXY=1`) denext keeps it (sanitized) and echoes it on every
@@ -261,8 +281,12 @@ PORT=3000                                        # every PaaS injects one; --por
 ```
 
 ```sh
-deno run --allow-net --allow-read --allow-env --allow-write=.denext jsr:@denext/denext@^4.0.0/cli start .
+denext task start
 ```
+
+(Runs on denext's toolchain — or use the container image / systemd unit
+`denext deploy prepare` writes. Stock Deno refuses least-privilege `start`
+because `Deno.SQL` is absent; see [Toolchain](/docs/toolchain).)
 
 And the config keys that belong in `denext.config.ts` rather than the
 environment, because they describe the app and not the host:

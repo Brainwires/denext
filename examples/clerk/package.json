@@ -13,7 +13,7 @@
     "react-dom": "^19.2.0"
   },
   "devDependencies": {
-    "@capacitor/cli": "8.6.0"
+    "@capacitor/cli": "8.7.1"
   },
   "overrides": {
     "ws": "^8.23.1"

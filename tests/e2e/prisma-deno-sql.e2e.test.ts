@@ -13,6 +13,7 @@ import { assert, assertEquals } from "@std/assert";
 import { copy } from "@std/fs/copy";
 import { fromFileUrl, join } from "@std/path";
 import { denoSqlHasColumns } from "../../src/server/prisma-adapter/mod.ts";
+import { skipOrFailInCi } from "./harness.ts";
 
 const ADAPTER_SRC = fromFileUrl(new URL("../../src/server/prisma-adapter/", import.meta.url));
 const PRISMA = "npm:prisma@7.10.1";
@@ -205,7 +206,7 @@ async function setUp(dir: string, provider: "sqlite" | "postgresql", env: Record
   ) {
     const r = await run(args, dir, env);
     if (!r.ok) {
-      console.warn(`e2e: \`deno ${args.join(" ")}\` failed (offline?) — skipping.\n${r.out}`);
+      skipOrFailInCi(`e2e: \`deno ${args.join(" ")}\` failed (offline?) — skipping.\n${r.out}`);
       return false;
     }
   }

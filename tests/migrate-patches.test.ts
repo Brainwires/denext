@@ -332,3 +332,56 @@ Deno.test("denext migrate (CLI): prints the carried patches and the ones left fo
     await Deno.remove(dir, { recursive: true });
   }
 });
+
+Deno.test("carryPackageManagerPatches: blocks out-of-tree paths, escaping symlinks, non-diff files, and key traversal", async () => {
+  const parent = await Deno.realPath(await Deno.makeTempDir({ prefix: "denext_patch_sec_" }));
+  const dir = join(parent, "project");
+  const secretFile = join(parent, "secret.txt");
+  try {
+    await Deno.mkdir(join(dir, ".git"), { recursive: true });
+    await Deno.mkdir(join(dir, "patches"), { recursive: true });
+    await Deno.mkdir(join(dir, "public"), { recursive: true });
+    await Deno.writeTextFile(secretFile, "TOP_SECRET_CREDENTIAL=12345\n");
+    await Deno.symlink(secretFile, join(dir, "patches", "symlink-escape.patch"));
+    await Deno.writeTextFile(join(dir, "patches", "not-a-diff.patch"), "plain secret text\n");
+    await Deno.writeTextFile(
+      join(dir, "patches", "valid.patch"),
+      "diff --git a/index.js b/index.js\n--- a/index.js\n+++ b/index.js\n@@ -1 +1 @@\n-a\n+b\n",
+    );
+    await Deno.writeTextFile(
+      join(dir, "patches", "dotdot-target.patch"),
+      "diff --git a/../../escape.js b/../../escape.js\n--- a/../../escape.js\n+++ b/../../escape.js\n@@ -1 +1 @@\n-a\n+b\n",
+    );
+    await Deno.writeTextFile(
+      join(dir, "package.json"),
+      JSON.stringify({
+        patchedDependencies: {
+          "abs@1.0.0": secretFile,
+          "rel@1.0.0": "../secret.txt",
+          "sym@1.0.0": "patches/symlink-escape.patch",
+          "raw@1.0.0": "patches/not-a-diff.patch",
+          "dotdot@1.0.0": "patches/dotdot-target.patch",
+          "x/../../public/leak@1.0.0": "patches/valid.patch",
+        },
+      }),
+    );
+    await Deno.writeTextFile(join(dir, "deno.json"), "{}\n");
+
+    const r = await carryPackageManagerPatches(dir, { runtime: RUNTIME });
+    assert(r);
+    assertEquals(r.carried, [], "no malicious patch entry may be carried");
+    assertEquals(r.review.length, 6, "every malicious entry is rejected to review");
+    assertEquals(
+      await Deno.stat(join(dir, "public", "leak+1.0.0.patch")).then(() => true, () => false),
+      false,
+      "key traversal must not write outside patches/npm",
+    );
+    assertEquals(
+      await Deno.stat(join(dir, "patches", "npm")).then(() => true, () => false),
+      false,
+      "no files written to patches/npm",
+    );
+  } finally {
+    await Deno.remove(parent, { recursive: true });
+  }
+});

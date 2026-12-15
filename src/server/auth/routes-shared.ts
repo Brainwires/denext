@@ -145,9 +145,14 @@ export function isSameOrigin(request: Request, config: AuthConfig): boolean {
       return false;
     }
   }
-  // Otherwise fall back to the request's own Host.
+  // Otherwise fall back to the request's own Host, enforcing scheme when the site is known HTTPS.
   const host = request.headers.get("host");
-  return !!host && u.host === host;
+  if (!host || u.host !== host) return false;
+  const ctx = currentContext();
+  const knownHttps = new URL(request.url).protocol === "https:" ||
+    (ctx?.trustForwardedHeaders === true &&
+      request.headers.get("x-forwarded-proto")?.split(",")[0].trim().toLowerCase() === "https");
+  return !knownHttps || u.protocol === "https:";
 }
 
 /** C0 controls, space and DEL: the URL parser drops or trims them, so they are removed first. */

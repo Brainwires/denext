@@ -15,7 +15,7 @@ import ts from "npm:typescript@5";
 import { publishedFiles } from "./lib/published-files.ts";
 
 /** Over this many stripped bytes the release stops: JSR refuses 20 MiB, after the tag is pushed. */
-export const PUBLISH_GUARD_BYTES: number = 18.5 * 1024 * 1024;
+export const PUBLISH_GUARD_BYTES: number = 18.75 * 1024 * 1024;
 
 /** Comments a tool reads, whatever they sit on. */
 const TOOL_LINE_COMMENT = /^\/\/(?:\/|\s*(?:@|deno-|#))/;

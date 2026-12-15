@@ -277,11 +277,13 @@ function relativeImports(
 ): Map<string, { spec: string; imported: string | "default" }> {
   const out = new Map<string, { spec: string; imported: string | "default" }>();
   const re =
-    /import\s+(?!type\b)(?:(\w+)\s*,?\s*)?(?:\{([^}]*)\})?\s*from\s*(["'])(\.{1,2}\/[^"']+)\3/g;
+    /import\s+(?!type\b)(?:([A-Za-z_$][\w$]*)\s*,?\s*)?(?:\{([^}]*)\})?\s*from\s*(["'])(\.{1,2}\/[^"']+)\3/g;
   for (const m of text.matchAll(re)) {
     if (m[1]) out.set(m[1], { spec: m[4], imported: "default" });
     for (const [imported, local] of namedSpecifiers(m[2] ?? "")) {
-      out.set(local, { spec: m[4], imported });
+      if (VALID_JS_IDENT.test(imported) && VALID_JS_IDENT.test(local)) {
+        out.set(local, { spec: m[4], imported });
+      }
     }
   }
   return out;
@@ -307,6 +309,13 @@ function emitsFiles(source: string): boolean {
   return /\bgenerateBundle\b/.test(source) && /\bemitFile\s*\(/.test(source);
 }
 
+/** Escape regex metacharacters so an identifier cannot alter the pattern or trigger ReDoS. */
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+const VALID_JS_IDENT = /^[A-Za-z_$][\w$]*$/;
+
 /**
  * The module an imported plugin factory comes from, with its source, when vite.config calls the
  * factory and the module emits files; null otherwise (not a file emitter).
@@ -317,7 +326,9 @@ async function emitterModule(
   local: string,
   spec: string,
 ): Promise<{ file: string; source: string; callAt: number } | null> {
-  const call = text.matchAll(new RegExp(`(?<![.\\w$])${local}\\s*\\(`, "g")).next().value;
+  if (!VALID_JS_IDENT.test(local)) return null;
+  const call = text.matchAll(new RegExp(`(?<![.\\w$])${escapeRegExp(local)}\\s*\\(`, "g"))
+    .next().value;
   const file = call ? await resolveModule(dir, spec) : null;
   if (!call || !file) return null;
   const source = await mfs.readTextFile(file).catch(() => "");
