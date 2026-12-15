@@ -32,6 +32,10 @@ Deno.test("serverOnlySignals: node: imports, the server-only marker, and Deno.* 
   assertEquals(serverOnlySignals(`import "jsr:@denext/denext/server-only";`), [
     "server-only-marker",
   ]);
+  assertEquals(serverOnlySignals(`import "jsr:@denext/denext@4.29.0/server-only";`), [
+    "server-only-marker",
+  ]);
+  assertEquals(serverOnlySignals(`import "npm:server-only@0.0.1";`), ["server-only-marker"]);
   assertEquals(serverOnlySignals(`import { serverOnly } from "denext";\nserverOnly("db");`), [
     "server-only-marker",
   ]);
@@ -73,6 +77,13 @@ Deno.test("serverOnlySignals: no false positives for strings, comments, types, g
   assertEquals(
     serverOnlySignals(
       `"use client";\nexport default function P() { return <b onClick={() => alert("Deno.env")}/> }`,
+    ),
+    [],
+  );
+  // Third-party browser-safe subpath components (e.g. remix-utils' <ServerOnly>) are not poison markers.
+  assertEquals(
+    serverOnlySignals(
+      `import { ServerOnly } from "remix-utils/server-only"; export const X = ServerOnly;`,
     ),
     [],
   );
