@@ -241,6 +241,12 @@ export const DOC_LINT_MODULES: readonly string[] = [
   "packages/backend/client.ts",
   "packages/docs-corpus/mod.ts",
   "packages/docs-corpus/native-templates.ts",
+  "packages/lean/mod.ts",
+  "packages/lean/verify.ts",
+  "packages/lean/codegen.ts",
+  "packages/lean/runtime.ts",
+  "packages/lean/oracle.ts",
+  "packages/lean/command.ts",
 ];
 
 /** The module the generated `next-auth/providers/*` modules are listed after. */

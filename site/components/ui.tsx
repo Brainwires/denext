@@ -62,6 +62,7 @@ export const NAV: {
       { slug: "tanstack-start", label: "TanStack Start" },
       { slug: "effect", label: "Effect" },
       { slug: "gleam", label: "Gleam" },
+      { slug: "lean", label: "Lean 4 verification" },
       { slug: "spa", label: "SPA mode" },
       { slug: "react-native", label: "React Native / Expo" },
       { slug: "native-code", label: "Your own native code" },

@@ -1,0 +1,10 @@
+name = "denext_security"
+version = "0.1.0"
+defaultTargets = ["denext-security-oracle"]
+
+[[lean_lib]]
+name = "DenextSecurity"
+
+[[lean_exe]]
+name = "denext-security-oracle"
+root = "Main"

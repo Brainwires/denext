@@ -117,6 +117,7 @@ jobs:
             lightningcss-v*) cfg=packages/lightningcss/deno.json ;;
             swc-v*)          cfg=packages/swc/deno.json ;;
             docs-corpus-v*)  cfg=packages/docs-corpus/deno.json ;;
+            lean-v*)         cfg=packages/lean/deno.json ;;
             v*)              cfg=deno.json ;;
             *) echo "::error::unrecognized tag '$GITHUB_REF_NAME'"; exit 1 ;;
           esac
