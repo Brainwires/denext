@@ -1010,6 +1010,30 @@ Deno.test("GHSA-pc58-hwjq-p385 / CVE-2026-119348: cached and re-wrapped fetch re
   assertEquals(cloned.get("content-length"), null);
   assertEquals(cloned.get("transfer-encoding"), null);
   assertEquals(cloned.get("x-custom"), "keep");
+
+  // Local (non-fetched) response keeps its explicit framing headers untouched.
+  const localRes = new Response("ok", {
+    headers: { "content-encoding": "br", "content-length": "2" },
+  });
+  assertEquals(cloneForwardHeaders(localRes).get("content-encoding"), "br");
+
+  // Brotli & deflate (when runtime decodes deflate) strip framing; deflate preserved when not decoded.
+  const brRes = new Response("ok", {
+    headers: { "content-encoding": "br", "content-length": "2" },
+  });
+  Object.defineProperty(brRes, "url", { value: "https://upstream.example/br" });
+  assertEquals(cloneForwardHeaders(brRes).get("content-encoding"), null);
+
+  const defRes = new Response("ok", {
+    headers: { "content-encoding": "deflate", "content-length": "2" },
+  });
+  Object.defineProperty(defRes, "url", { value: "https://upstream.example/def" });
+  assertEquals(cloneForwardHeaders(defRes, true).get("content-encoding"), null);
+  assertEquals(cloneForwardHeaders(defRes, false).get("content-encoding"), "deflate");
+
+  const plainRes = new Response("ok", { headers: { "x-plain": "1" } });
+  Object.defineProperty(plainRes, "url", { value: "https://upstream.example/plain" });
+  assertEquals(cloneForwardHeaders(plainRes).get("x-plain"), "1");
 });
 
 Deno.test("GHSA-vvgp-ww4w-46vf / CVE-2026-119350: placeholder route params cannot poison another route's shell cache", async () => {

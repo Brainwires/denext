@@ -36,8 +36,7 @@ export function hstsHeaderValue(hsts?: HstsConfig | false): string | null {
 }
 
 /** Whether this runtime's `fetch()` transparently decompresses `deflate` (denext Deno >= 3.0.0-denext.17). */
-const FETCH_DECODES_DEFLATE = typeof Deno !== "undefined" &&
-  /-denext\.(?:[2-9]\d|1[7-9]|[1-9]\d{2,})\b/.test(Deno.version?.deno ?? "");
+const FETCH_DECODES_DEFLATE = /-denext\.(?:[2-9]\d|1[7-9]|[1-9]\d{2,})\b/.test(Deno.version.deno);
 
 /**
  * Clone `res.headers` when re-wrapping a response, stripping stale framing headers if `res`
@@ -47,14 +46,18 @@ const FETCH_DECODES_DEFLATE = typeof Deno !== "undefined" &&
  * when re-framing (GHSA-pc58-hwjq-p385).
  *
  * @param res The response whose headers are being cloned.
+ * @param decodesDeflate Whether `fetch()` transparently decodes `deflate` (defaults to this runtime).
  * @returns A mutable `Headers` copy safe to attach to a newly constructed `Response`.
  */
-export function cloneForwardHeaders(res: Response): Headers {
+export function cloneForwardHeaders(
+  res: Response,
+  decodesDeflate = FETCH_DECODES_DEFLATE,
+): Headers {
   const headers = new Headers(res.headers);
   if (res.url) {
     headers.delete("transfer-encoding");
     const enc = headers.get("content-encoding")?.trim().toLowerCase();
-    if (enc === "gzip" || enc === "br" || (FETCH_DECODES_DEFLATE && enc === "deflate")) {
+    if (enc === "gzip" || enc === "br" || (decodesDeflate && enc === "deflate")) {
       headers.delete("content-encoding");
       headers.delete("content-length");
     }

@@ -375,3 +375,112 @@ Deno.test("Wave 4: WebView browser extensions CRUD, popup, permissions, and even
     resetDesktopBridgeForTesting();
   }
 });
+
+Deno.test("Waves 2-4: validation errors on media, DevTools, and extensions", async () => {
+  const { host } = makeHost({ allowCdp: true });
+  const ctx = {} as never;
+  const view = await host.methods.webViewCreate.handler(
+    { options: { url: "https://example.com", bounds: BOUNDS } },
+    ctx,
+  ) as { id: string };
+  for (
+    const call of [
+      () =>
+        host.methods.webViewCall.handler(
+          { id: view.id, method: "openDevTools", args: { mode: "bad" } },
+          ctx,
+        ),
+      () =>
+        host.methods.webViewCall.handler(
+          { id: view.id, method: "setMuted", args: { muted: "yes" } },
+          ctx,
+        ),
+      () => host.methods.loadWebViewExtension.handler({ path: "" }, ctx),
+      () => host.methods.setWebViewExtensionEnabled.handler({ id: "", enabled: true }, ctx),
+      () => host.methods.removeWebViewExtension.handler({ id: "" }, ctx),
+      () => host.methods.openWebViewExtensionPopup.handler({ id: "", viewId: view.id }, ctx),
+      () =>
+        host.methods.respondWebViewExtensionPermission.handler({ requestId: 0, allow: true }, ctx),
+    ]
+  ) {
+    await assertRejects(async () => await call(), DesktopCapError);
+  }
+});
+
+Deno.test("Wave 4: unsupported runtime rejects all extension methods", async () => {
+  const ctx = {} as never;
+  const bare = createWebViewHost({
+    window: {
+      id: 1,
+      createWebView: () => ({ id: 1, close() {}, addEventListener() {}, removeEventListener() {} }),
+    } as never,
+    api: { webViewCapabilities: () => ({}) } as never,
+    appOrigins: () => ["https://app.local"],
+    emit: () => {},
+  });
+  const v = await bare.methods.webViewCreate.handler(
+    { options: { url: "https://example.com", bounds: BOUNDS } },
+    ctx,
+  ) as { id: string };
+  for (
+    const call of [
+      () => bare.methods.loadWebViewExtension.handler({ path: "/tmp/ext" }, ctx),
+      () => bare.methods.listWebViewExtensions.handler({}, ctx),
+      () => bare.methods.setWebViewExtensionEnabled.handler({ id: "e1", enabled: false }, ctx),
+      () => bare.methods.removeWebViewExtension.handler({ id: "e1" }, ctx),
+      () => bare.methods.openWebViewExtensionPopup.handler({ id: "e1", viewId: v.id }, ctx),
+      () =>
+        bare.methods.respondWebViewExtensionPermission.handler({ requestId: 1, allow: true }, ctx),
+    ]
+  ) {
+    await assertRejects(
+      async () => await call(),
+      DesktopCapError,
+      "does not support browser extensions",
+    );
+  }
+});
+
+Deno.test("Wave 4: runtime errors in extension methods map through DesktopCapError", async () => {
+  const boom = () => {
+    throw new Error("native boom");
+  };
+  const throwing = createWebViewHost({
+    window: {
+      id: 1,
+      createWebView: () => ({ id: 1, close() {}, addEventListener() {}, removeEventListener() {} }),
+    } as never,
+    api: {
+      webViewCapabilities: () => ({ extensions: true }),
+      loadWebViewExtension: boom,
+      listWebViewExtensions: boom,
+      setWebViewExtensionEnabled: boom,
+      removeWebViewExtension: boom,
+      openWebViewExtensionPopup: boom,
+      respondWebViewExtensionPermission: boom,
+    } as never,
+    appOrigins: () => ["https://app.local"],
+    emit: () => {},
+  });
+  const ctx = {} as never;
+  const v = await throwing.methods.webViewCreate.handler(
+    { options: { url: "https://example.com", bounds: BOUNDS } },
+    ctx,
+  ) as { id: string };
+  for (
+    const call of [
+      () => throwing.methods.loadWebViewExtension.handler({ path: "/tmp/ext" }, ctx),
+      () => throwing.methods.listWebViewExtensions.handler({}, ctx),
+      () => throwing.methods.setWebViewExtensionEnabled.handler({ id: "e1", enabled: true }, ctx),
+      () => throwing.methods.removeWebViewExtension.handler({ id: "e1" }, ctx),
+      () => throwing.methods.openWebViewExtensionPopup.handler({ id: "e1", viewId: v.id }, ctx),
+      () =>
+        throwing.methods.respondWebViewExtensionPermission.handler(
+          { requestId: 1, allow: true },
+          ctx,
+        ),
+    ]
+  ) {
+    await assertRejects(async () => await call(), DesktopCapError);
+  }
+});
