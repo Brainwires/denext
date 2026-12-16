@@ -700,6 +700,20 @@
       "runFrom": "example"
     },
     {
+      "name": "supabase",
+      "title": "Supabase (@denext/supabase)",
+      "blurb": "First-class Supabase client & @supabase/ssr-compatible cookie authentication powered by Brainwires rust-supabase-client v0.8.0 WASM, with automatic WASM serving, middleware session refresh, and a…",
+      "url": "https://github.com/Brainwires/denext/tree/main/examples/supabase",
+      "tags": [
+        "plugin:supabase",
+        "app-router"
+      ],
+      "hasReadme": true,
+      "category": "apis",
+      "run": "cd examples/supabase\nSUPABASE_URL=https://your-project.supabase.co \\\nSUPABASE_PUBLISHABLE_KEY=sb_publishable_... \\\ndeno task dev",
+      "runFrom": "root"
+    },
+    {
       "name": "tailwind",
       "title": "denext + Tailwind example",
       "blurb": "A minimal denext app styled with Tailwind CSS v4 — no npm, no PostCSS config.",

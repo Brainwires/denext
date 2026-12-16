@@ -47,6 +47,7 @@ export const NAV: {
       { slug: "navigation-native", label: "Native-feel navigation" },
       { slug: "uploads", label: "File uploads" },
       { slug: "backend", label: "Backend" },
+      { slug: "supabase", label: "Supabase" },
       { slug: "error-handling", label: "Error handling" },
       { slug: "errors-as-values", label: "Errors as values" },
       { slug: "jobs", label: "Scheduled jobs" },

@@ -15,6 +15,7 @@ name: Publish to JSR
 #   git tag pages-router-v0.3.1 && git push origin pages-router-v0.3.1  # @denext/pages-router
 #   git tag photon-v1.1.0     && git push origin photon-v1.1.0       # @denext/photon
 #   git tag htmx-v2.0.10      && git push origin htmx-v2.0.10        # @denext/htmx
+#   git tag supabase-v0.1.0   && git push origin supabase-v0.1.0     # @denext/supabase
 #   git tag effect-v0.1.0     && git push origin effect-v0.1.0       # @denext/effect
 #   git tag openapi-v0.1.0    && git push origin openapi-v0.1.0      # @denext/openapi
 #   git tag graphql-v0.1.0    && git push origin graphql-v0.1.0      # @denext/graphql
@@ -43,6 +44,7 @@ on:
       - "sqlite-v*" # @denext/sqlite
       - "pages-router-v*" # @denext/pages-router
       - "htmx-v*" # @denext/htmx
+      - "supabase-v*" # @denext/supabase
       - "effect-v*" # @denext/effect
       - "openapi-v*" # @denext/openapi
       - "graphql-v*" # @denext/graphql
@@ -107,6 +109,7 @@ jobs:
             sqlite-v*)       echo "::error::@denext/sqlite is on hold (unpublished) — see packages/sqlite/README.md"; exit 1 ;;
             pages-router-v*) cfg=packages/pages-router/deno.json ;;
             htmx-v*)         cfg=packages/htmx/deno.json ;;
+            supabase-v*)     cfg=packages/supabase/deno.json ;;
             effect-v*)       cfg=packages/effect/deno.json ;;
             openapi-v*)      cfg=packages/openapi/deno.json ;;
             graphql-v*)      cfg=packages/graphql/deno.json ;;

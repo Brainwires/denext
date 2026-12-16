@@ -47,6 +47,7 @@
     "jsr:@std/path@1": "1.1.6",
     "jsr:@std/path@^1.0.6": "1.1.6",
     "jsr:@std/path@^1.0.8": "1.1.6",
+    "jsr:@std/path@^1.1.0": "1.1.6",
     "jsr:@std/path@^1.1.5": "1.1.6",
     "jsr:@std/path@^1.1.6": "1.1.6",
     "jsr:@std/streams@^1.0.17": "1.1.2",
@@ -2347,6 +2348,12 @@
           "jsr:@denext/denext@^4.30.0",
           "jsr:@std/fs@1",
           "jsr:@std/path@1"
+        ]
+      },
+      "packages/supabase": {
+        "dependencies": [
+          "jsr:@denext/denext@^4.30.0",
+          "jsr:@std/path@^1.1.0"
         ]
       },
       "packages/tanstack-start": {
