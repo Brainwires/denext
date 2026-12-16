@@ -66095,6 +66095,88 @@
           ]
         },
         {
+          "name": "WebViewCaptureClip",
+          "slug": "WebViewCaptureClip",
+          "kind": "interface",
+          "signature": "interface WebViewCaptureClip",
+          "doc": "Clip rectangle in CSS pixels for WebViewHandle.capture.",
+          "docFull": "Clip rectangle in CSS pixels for {@linkcode WebViewHandle.capture}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "x",
+              "signature": "x: number",
+              "doc": "Left edge in CSS pixels (`>= 0`)."
+            },
+            {
+              "kind": "property",
+              "name": "y",
+              "signature": "y: number",
+              "doc": "Top edge in CSS pixels (`>= 0`)."
+            },
+            {
+              "kind": "property",
+              "name": "width",
+              "signature": "width: number",
+              "doc": "Width in CSS pixels (`> 0`, up to `16384`)."
+            },
+            {
+              "kind": "property",
+              "name": "height",
+              "signature": "height: number",
+              "doc": "Height in CSS pixels (`> 0`, up to `16384`)."
+            }
+          ]
+        },
+        {
+          "name": "WebViewCaptureOptions",
+          "slug": "WebViewCaptureOptions",
+          "kind": "interface",
+          "signature": "interface WebViewCaptureOptions",
+          "doc": "Options for WebViewHandle.capture.",
+          "docFull": "Options for {@linkcode WebViewHandle.capture}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "format",
+              "signature": "format?: \"png\" | \"jpeg\"",
+              "doc": "Image encoding format (default `\"png\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "quality",
+              "signature": "quality?: number",
+              "doc": "JPEG compression quality `0..100` (default `90`)."
+            },
+            {
+              "kind": "property",
+              "name": "scale",
+              "signature": "scale?: number",
+              "doc": "Output pixels per CSS pixel (`> 0`, up to `4`; default device pixels)."
+            },
+            {
+              "kind": "property",
+              "name": "fullPage",
+              "signature": "fullPage?: boolean",
+              "doc": "Capture the entire scrollable document beyond the viewport (`webViewCapabilities().captureFullPage`)."
+            },
+            {
+              "kind": "property",
+              "name": "clip",
+              "signature": "clip?: WebViewCaptureClip",
+              "doc": "Crop the capture to a specific rectangle in CSS pixels (`webViewCapabilities().captureClip`)."
+            }
+          ]
+        },
+        {
           "name": "WebViewCdpSession",
           "slug": "WebViewCdpSession",
           "kind": "interface",
@@ -66273,6 +66355,106 @@
               "name": "openerId",
               "signature": "openerId?: string",
               "doc": "A popup's (`allowPopups: \"window\"`): the id of the view that opened it."
+            }
+          ]
+        },
+        {
+          "name": "WebViewCookie",
+          "slug": "WebViewCookie",
+          "kind": "interface",
+          "signature": "interface WebViewCookie",
+          "doc": "A cookie stored in a web view partition (including HttpOnly), from listWebViewCookies.",
+          "docFull": "A cookie stored in a web view partition (including `HttpOnly`), from {@linkcode listWebViewCookies}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "name",
+              "signature": "name: string",
+              "doc": "Cookie name."
+            },
+            {
+              "kind": "property",
+              "name": "value",
+              "signature": "value: string",
+              "doc": "Cookie value."
+            },
+            {
+              "kind": "property",
+              "name": "domain",
+              "signature": "domain: string",
+              "doc": "Cookie domain (may start with `.` for subdomain cookies)."
+            },
+            {
+              "kind": "property",
+              "name": "path",
+              "signature": "path: string",
+              "doc": "Cookie path."
+            },
+            {
+              "kind": "property",
+              "name": "expires",
+              "signature": "expires?: number",
+              "doc": "Expiration timestamp in Unix epoch seconds (omitted for session cookies)."
+            },
+            {
+              "kind": "property",
+              "name": "httpOnly",
+              "signature": "httpOnly: boolean",
+              "doc": "Whether the cookie is marked `HttpOnly`."
+            },
+            {
+              "kind": "property",
+              "name": "secure",
+              "signature": "secure: boolean",
+              "doc": "Whether the cookie is marked `Secure`."
+            },
+            {
+              "kind": "property",
+              "name": "sameSite",
+              "signature": "sameSite?: \"none\" | \"lax\" | \"strict\"",
+              "doc": "`SameSite` policy, if reported by the engine."
+            },
+            {
+              "kind": "property",
+              "name": "session",
+              "signature": "session: boolean",
+              "doc": "Whether the cookie expires at the end of the session."
+            }
+          ]
+        },
+        {
+          "name": "WebViewCookieDescriptor",
+          "slug": "WebViewCookieDescriptor",
+          "kind": "interface",
+          "signature": "interface WebViewCookieDescriptor",
+          "doc": "Descriptor selecting cookie(s) to remove via deleteWebViewCookie.",
+          "docFull": "Descriptor selecting cookie(s) to remove via {@linkcode deleteWebViewCookie}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "name",
+              "signature": "name: string",
+              "doc": "Exact cookie name."
+            },
+            {
+              "kind": "property",
+              "name": "domain",
+              "signature": "domain: string",
+              "doc": "Cookie domain."
+            },
+            {
+              "kind": "property",
+              "name": "path",
+              "signature": "path?: string",
+              "doc": "Optional cookie path filter (omit to match any path for `name` + `domain`)."
             }
           ]
         },
@@ -67151,6 +67333,32 @@
           "denextOnly": true
         },
         {
+          "name": "WebViewMediaCommand",
+          "slug": "WebViewMediaCommand",
+          "kind": "interface",
+          "signature": "interface WebViewMediaCommand",
+          "doc": "OS hardware media key or Now Playing remote command payload (\"media-command\" event).",
+          "docFull": "OS hardware media key or Now Playing remote command payload (`\"media-command\"` event).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "command",
+              "signature": "command: \"play\" | \"pause\" | \"toggle\" | \"next\" | \"previous\" | \"stop\" | \"seek\"",
+              "doc": "Transport command pressed on the keyboard, Control Center, SMTC, or MPRIS."
+            },
+            {
+              "kind": "property",
+              "name": "positionSec",
+              "signature": "positionSec?: number",
+              "doc": "Target playback position in seconds (present when `command === \"seek\"`)."
+            }
+          ]
+        },
+        {
           "name": "WebViewMediaState",
           "slug": "WebViewMediaState",
           "kind": "interface",
@@ -67229,6 +67437,80 @@
           "returns": "",
           "examples": [],
           "denextOnly": true
+        },
+        {
+          "name": "WebViewNowPlaying",
+          "slug": "WebViewNowPlaying",
+          "kind": "interface",
+          "signature": "interface WebViewNowPlaying",
+          "doc": "OS Now Playing metadata and transport state for WebViewHandle.setNowPlaying.",
+          "docFull": "OS Now Playing metadata and transport state for {@linkcode WebViewHandle.setNowPlaying}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "title",
+              "signature": "title?: string",
+              "doc": "Media track title."
+            },
+            {
+              "kind": "property",
+              "name": "artist",
+              "signature": "artist?: string",
+              "doc": "Artist or channel name."
+            },
+            {
+              "kind": "property",
+              "name": "album",
+              "signature": "album?: string",
+              "doc": "Album or collection name."
+            },
+            {
+              "kind": "property",
+              "name": "artwork",
+              "signature": "artwork?: string",
+              "doc": "Artwork URL or data URI."
+            },
+            {
+              "kind": "property",
+              "name": "playing",
+              "signature": "playing?: boolean",
+              "doc": "Whether playback is currently active (`true`) or paused (`false`)."
+            },
+            {
+              "kind": "property",
+              "name": "durationSec",
+              "signature": "durationSec?: number",
+              "doc": "Total media duration in seconds."
+            },
+            {
+              "kind": "property",
+              "name": "positionSec",
+              "signature": "positionSec?: number",
+              "doc": "Current playback position in seconds."
+            },
+            {
+              "kind": "property",
+              "name": "canNext",
+              "signature": "canNext?: boolean",
+              "doc": "Whether the Next Track media key is enabled."
+            },
+            {
+              "kind": "property",
+              "name": "canPrevious",
+              "signature": "canPrevious?: boolean",
+              "doc": "Whether the Previous Track media key is enabled."
+            },
+            {
+              "kind": "property",
+              "name": "active",
+              "signature": "active?: boolean",
+              "doc": "Set `false` to clear Now Playing ownership for this view."
+            }
+          ]
         },
         {
           "name": "WebViewPdfOptions",

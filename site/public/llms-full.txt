@@ -3712,10 +3712,14 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `V8_ENTITLEMENTS: Readonly<Record<string, boolean>>` — The entitlements the main executable is signed with by default: it hosts V8 (Deno). Deno signs its own release binary with these (cli/entitlements.plist in denoland/deno, applied by tools/release/promote_to_release.ts); its other two keys there, allow-dyld-environment-variables and disable-executable-page-protection, are left out: V8 needs neither, and both widen what can be injected into a signed app.
 - `interface VibrancyOptions` — The options of the runtime's setVibrancy(material, options).
 - `interface WebViewBounds` — A web view's rectangle: CSS pixels, relative to the top-left of the window's page viewport.
+- `interface WebViewCaptureClip` — Clip rectangle in CSS pixels for WebViewHandle.capture.
+- `interface WebViewCaptureOptions` — Options for WebViewHandle.capture.
 - `interface WebViewCdpSession` — Local loopback token-gated CDP server session returned by WebViewHandle.enableCdp.
 - `interface WebViewCertErrorEvent` — An interceptable TLS certificate error event (certificate-error).
 - `interface WebViewCertificateInfo` — Parsed X.509 certificate metadata for a leaf or chain certificate.
 - `interface WebViewClosedEvent` — A web view's closed event (WebViewEventMap).
+- `interface WebViewCookie` — A cookie stored in a web view partition (including HttpOnly), from listWebViewCookies.
+- `interface WebViewCookieDescriptor` — Descriptor selecting cookie(s) to remove via deleteWebViewCookie.
 - `type WebViewDownloadAction = "save" | "saveAs" | "cancel" | "pause" | "resume"` — What a download item's control calls send the runtime.
 - `interface WebViewDownloadDestination` — Where WebViewDownloadItem.save writes a download from the page: a file in one of the app's folders (directory "data", "cache" or "documents", path relative to it, missing folders created), or a writable picked item ({ picked: handle } from saveFile — the file itself, path "" — or from pickFolder, path relative to the folder). The same rules as the fs capability's and startFileDrag's: no absolute path, no .. or symlink out of the folder, never the runtime's own folders, and a read-only handle refused.
 - `interface WebViewDownloadDone` — What a download item's done listeners get: how it ended.
@@ -3730,9 +3734,11 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface WebViewHandle` — A web view (from createWebView, or win.createWebView in desktop.ts).
 - `interface WebViewKeyEvent` — A key event of a web view (WebViewEventMap's keydown / keyup).
 - `type WebViewLoadState = "loading" | "interactive" | "complete" | "failed"` — A web view's last load state.
+- `interface WebViewMediaCommand` — OS hardware media key or Now Playing remote command payload ("media-command" event).
 - `interface WebViewMediaState` — Media playback, mute, Picture-in-Picture, and MediaSession state of a web view.
 - `type WebViewNewWindowDisposition = "popup" | "tab" | "background-tab" | "foreground-tab" | "popup-window"` — Where a new-window link or popup was headed:
 - `type WebViewNewWindowEvent = { url: string; disposition: "popup" | "tab" | "background-tab" | "foreground-tab" } | { url: string; disposition: "popup-window"; windowId: number; webViewId: string; webView: WebViewHandle }` — A web view's new-window event (WebViewEventMap). For "popup-window" the popup is already open in a window of its own, with a view of its own: webView is its handle (the same calls and events as a view from createWebView; its openerId is this view's id), whose closed ends only the popup. The popup's window is not one of the app's windows (getWindows() doesn't list it): windowId is the runtime's id for it. A popup handed over while nothing listens to the opener's new-window is closed at once.
+- `interface WebViewNowPlaying` — OS Now Playing metadata and transport state for WebViewHandle.setNowPlaying.
 - `interface WebViewPdfOptions` — Options for WebViewHandle.printToPdf.
 - `type WebViewPermission = string` — A permission a page in a web view asks for ("camera", "microphone", "screen", "geolocation", "notifications", "midi", "pointer-lock", "storage-access", "sensors", "clipboard-read", "window-management", "local-fonts", "file-system", "multiple-downloads", "autoplay"; the engine decides which it raises).
 - `type WebViewPermissionHandler = (request: WebViewPermissionRequest) => boolean | Promise<boolean>` — Answers a web view's permission requests: true allows, anything else refuses. A throw, a rejection or no answer within 5 minutes refuses.
