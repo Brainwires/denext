@@ -157,6 +157,13 @@
           "jsr:@std/path@1"
         ]
       },
+      "jsr:@denext/skia@0.1.0": {
+        "dependencies": [
+          "jsr:@denext/denext@^4.30.0",
+          "jsr:@std/path@1",
+          "npm:@brainwires/react-skia-pack@2"
+        ]
+      },
       "jsr:@denext/swc@76.0.2": {},
       "jsr:@denext/tanstack-start@0.2.0": {
         "dependencies": [

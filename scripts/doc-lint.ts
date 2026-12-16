@@ -212,6 +212,13 @@ export const DOC_LINT_MODULES: readonly string[] = [
   "packages/htmx/mod.ts",
   "packages/htmx/types.ts",
   "packages/htmx/command.ts",
+  // `packages/skia/{client,charts,widgets,primitives,utils}.ts` re-export upstream npm types
+  // from `@brainwires/react-skia-pack` (same pattern as `packages/effect` and `packages/graphql`).
+  "packages/skia/mod.ts",
+  "packages/skia/constants.ts",
+  "packages/skia/assets.ts",
+  "packages/skia/server.ts",
+  "packages/skia/command.ts",
   "packages/pages-router/mod.ts",
   "packages/pages-router/src/document.ts",
   "packages/pages-router/router.ts",
