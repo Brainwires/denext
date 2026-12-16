@@ -40,6 +40,9 @@ ignoreDependencies = [
   # (their own deno.json maps it); there is no package.json for fallow to read.
   "denext",
   "@denext/denext",
+  "@denext/supabase",
+  "@denext/skia",
+  "@denext/lean",
   # Example-only specifiers mapped in that example's deno.json (jsr:/npm:), or resolved by
   # the tool that consumes the file (`@import "tailwindcss"` is read by the Tailwind binary).
   "@db/postgres", # examples/postgres-load/deno.json: jsr:@db/postgres@^0.19
@@ -283,6 +286,29 @@ entry = [
   "bench/load/denext-server.ts",
   "bench/packages/*_bench.ts",
   # The realtime sources' write-path benchmark (`deno run -A bench/realtime-source.ts`).
+  "packages/supabase/mod.ts",
+  "packages/supabase/client.ts",
+  "packages/supabase/server.ts",
+  "packages/supabase/types.ts",
+  "packages/supabase/constants.ts",
+  "packages/supabase/assets.ts",
+  "packages/supabase/command.ts",
+  "packages/skia/mod.ts",
+  "packages/skia/client.ts",
+  "packages/skia/charts.ts",
+  "packages/skia/widgets.ts",
+  "packages/skia/primitives.ts",
+  "packages/skia/utils.ts",
+  "packages/skia/server.ts",
+  "packages/skia/constants.ts",
+  "packages/skia/assets.ts",
+  "packages/skia/command.ts",
+  "packages/lean/mod.ts",
+  "packages/lean/verify.ts",
+  "packages/lean/codegen.ts",
+  "packages/lean/oracle.ts",
+  "packages/lean/runtime.ts",
+  "packages/lean/command.ts",
   "bench/realtime-source.ts",
 ]
 

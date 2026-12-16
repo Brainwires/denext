@@ -81,6 +81,7 @@ export const EXAMPLE_CATEGORY: Readonly<Record<string, string>> = {
   graphql: "apis",
   auth: "apis",
   "backend-storage": "apis",
+  supabase: "apis",
   clerk: "apis",
   htmx: "apis",
   "effect-runtime": "apis",

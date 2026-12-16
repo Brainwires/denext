@@ -33,14 +33,12 @@
  * @module
  */
 
-import type {
-  CspSetting,
-  DenextPlugin,
-  PluginBuildStep,
-  PluginContext,
-  PluginRequestHandler,
-} from "@denext/denext/server";
-import { join } from "@std/path";
+import type { DenextPlugin, PluginContext } from "@denext/denext/server";
+import {
+  createWasmAssetBuildStep,
+  createWasmAssetRequestHandler,
+  cspMissingWasmUnsafeEval,
+} from "@denext/denext/plugin-kit";
 import {
   isSkiaAssetFileName,
   normalizeSkiaMountPath,
@@ -49,7 +47,7 @@ import {
   type SkiaResolvedAssets,
 } from "./assets.ts";
 import { createSkiaCommand } from "./command.ts";
-import { SKIA_CORE_FILES, SKIA_PACK_PACKAGE, type SkiaAssetFileName } from "./constants.ts";
+import { SKIA_CORE_FILES, SKIA_PACK_PACKAGE } from "./constants.ts";
 
 // Re-export Denext plugin types referenced in public signatures so `deno doc --lint` is complete.
 export type {
@@ -147,98 +145,7 @@ export interface SkiaOptions {
   readonly includeFont?: boolean;
 }
 
-/**
- * Check whether a Denext {@linkcode CspSetting} omits `'wasm-unsafe-eval'` from `script-src`.
- * Note: Denext defaults to `"strict"` when `csp` is omitted.
- */
-export function cspMissingWasmUnsafeEval(csp: CspSetting | undefined): boolean {
-  if (csp === "off") return false;
-  if (!csp || csp === "strict") return true;
-  const sources = csp.scriptSrc ?? [];
-  return !sources.some((v) => v.includes("'wasm-unsafe-eval'") || v.includes("'unsafe-eval'"));
-}
-
-async function writeFallbackFile(
-  outDir: string,
-  fileName: string,
-  bytes: Uint8Array,
-): Promise<void> {
-  const dest = join(outDir, ...fileName.split("/"));
-  await Deno.mkdir(join(dest, ".."), { recursive: true });
-  await Deno.writeFile(dest, bytes);
-}
-
-function requestedSkiaFile(
-  request: Request,
-  mountPath: string,
-  includeFont: boolean,
-): SkiaAssetFileName | null {
-  if (request.method !== "GET" && request.method !== "HEAD") return null;
-  const { pathname } = new URL(request.url);
-  if (!pathname.startsWith(mountPath)) return null;
-  const fileName = pathname.slice(mountPath.length);
-  if (!isSkiaAssetFileName(fileName)) return null;
-  const isCore = (SKIA_CORE_FILES as readonly string[]).includes(fileName);
-  return includeFont || isCore ? fileName : null;
-}
-
-function createSkiaRequestHandler(
-  mountPath: string,
-  includeFont: boolean,
-  cacheControl: string,
-  getResolved: () => Promise<SkiaResolvedAssets | null>,
-): PluginRequestHandler {
-  return async (request) => {
-    const fileName = requestedSkiaFile(request, mountPath, includeFont);
-    if (!fileName) return null;
-    const resolved = await getResolved();
-    const payload = resolved ? await readSkiaAsset(resolved.dir, fileName) : null;
-    if (!payload) return null;
-    if (request.headers.get("if-none-match") === payload.etag) {
-      return new Response(null, {
-        status: 304,
-        headers: { etag: payload.etag, "cache-control": cacheControl },
-      });
-    }
-    return new Response(request.method === "HEAD" ? null : (payload.bytes as BodyInit), {
-      headers: {
-        "content-type": payload.contentType,
-        "cache-control": cacheControl,
-        etag: payload.etag,
-      },
-    });
-  };
-}
-
-function createSkiaBuildStep(
-  mountPath: string,
-  includeFont: boolean,
-  getResolved: () => Promise<SkiaResolvedAssets | null>,
-): PluginBuildStep {
-  return async ({ outDir, emitFile }) => {
-    const resolved = await getResolved();
-    if (!resolved) {
-      throw new Error(
-        `@denext/skia: could not find CanvasKit WASM assets during build. ` +
-          `Install ${SKIA_PACK_PACKAGE}, pass sourceDir to skia(), or set cdn: true.`,
-      );
-    }
-    const prefix = mountPath.split("/").filter(Boolean).join("/");
-    const files = resolved.files.filter((f) =>
-      includeFont || (SKIA_CORE_FILES as readonly string[]).includes(f)
-    );
-    for (const file of files) {
-      const payload = await readSkiaAsset(resolved.dir, file);
-      if (!payload) continue;
-      const fileName = prefix ? `${prefix}/${file}` : file;
-      if (typeof emitFile === "function") {
-        await emitFile({ fileName, source: payload.bytes });
-      } else {
-        await writeFallbackFile(outDir, fileName, payload.bytes);
-      }
-    }
-  };
-}
+export { cspMissingWasmUnsafeEval };
 
 /**
  * Create the `@denext/skia` plugin for `denext.config.ts`.
@@ -253,6 +160,8 @@ function createSkiaBuildStep(
 export function skia(options: SkiaOptions = {}): DenextPlugin {
   const mountPath = normalizeSkiaMountPath(options.path);
   const includeFont = options.includeFont ?? true;
+  const allowFile = (f: string) =>
+    includeFont || (SKIA_CORE_FILES as readonly string[]).includes(f);
 
   return {
     name: "@denext/skia",
@@ -273,10 +182,21 @@ export function skia(options: SkiaOptions = {}): DenextPlugin {
       const cacheControl = ctx.mode === "dev"
         ? "public, max-age=3600"
         : "public, max-age=31536000, immutable";
-      ctx.addRequestHandler(
-        createSkiaRequestHandler(mountPath, includeFont, cacheControl, getResolved),
-      );
-      ctx.addBuildStep(createSkiaBuildStep(mountPath, includeFont, getResolved));
+      ctx.addRequestHandler(createWasmAssetRequestHandler({
+        mountPath,
+        cacheControl,
+        matchFile: (name) => (isSkiaAssetFileName(name) && allowFile(name) ? name : null),
+        getResolved,
+        readAsset: readSkiaAsset,
+      }));
+      ctx.addBuildStep(createWasmAssetBuildStep({
+        mountPath,
+        missingAssetsError: `@denext/skia: could not find CanvasKit WASM assets during build. ` +
+          `Install ${SKIA_PACK_PACKAGE}, pass sourceDir to skia(), or set cdn: true.`,
+        filterFile: allowFile,
+        getResolved,
+        readAsset: readSkiaAsset,
+      }));
     },
   };
 }

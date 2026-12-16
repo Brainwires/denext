@@ -19,6 +19,7 @@ export const DOC_LINT_MODULES: readonly string[] = [
   "src/cli/command.ts",
   "src/plugin/kit.ts",
   "src/plugin/vite-emitter.ts",
+  "src/plugin/wasm-assets.ts",
   "src/ui/kit.ts",
   "src/jsx/jsx-runtime.ts",
   "src/server/mod.ts",

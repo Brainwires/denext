@@ -8,7 +8,7 @@ lead: "@denext/backend puts backend services inside your app as one opt-in plugi
 denext plugin add @denext/backend
 ```
 
-Or by hand: add `"@denext/backend": "jsr:@denext/backend@^0.8.1"` to `deno.json`'s `imports`, then
+Or by hand: add `"@denext/backend": "jsr:@denext/backend@^1.0.0"` to `deno.json`'s `imports`, then
 the plugin to `denext.config.ts`.
 
 Moving a project from Supabase? [Coming from Supabase](/docs/coming-from-supabase) maps each
@@ -1910,6 +1910,27 @@ empty. The image runs on denext's Deno toolchain, which has the `Deno.SQL` clien
 from a `create extension vector` migration), and `--dev` adds an overlay running `denext dev`
 against the same services. Flags, the service table and the storage-endpoint note:
 [Deployment › Self-hosted stack](/docs/deploy#self-hosted-stack-postgres-storage-migrations).
+
+## Scope, stability & non-goals (`1.0.0`)
+
+As of `1.0.0`, `@denext/backend` is **feature-complete and maintenance-stable**: it stays a
+lightweight, zero-Docker embedded backend inside your Denext app (bugfixes, security hardening, and
+runtime updates only).
+
+**Intentionally out of scope** (use [`@denext/supabase`](/docs/supabase) against hosted or
+self-hosted Supabase when you need these):
+
+- Hosted platform control-plane APIs (Supabase Management API, project/branch lifecycle, billing,
+  read-replica routing)
+- `pg_graphql` GraphQL translation over Postgres
+- Analytics / Apache Iceberg storage buckets
+- Multi-tenant managed Postgres pooling, automated PITR backups, or enterprise SSO control planes
+
+Because `@denext/backend({ supabase })` implements Supabase's standard wire protocol (`/auth/v1`,
+`/rest/v1`, `/storage/v1`, `/realtime/v1`, `/functions/v1`), applications written against
+[`@denext/supabase`](/docs/supabase) (`rust-supabase-client` v0.8.0) can start on embedded
+`@denext/backend` and later move to self-hosted or hosted Supabase solely by updating
+`SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` — with zero client code changes.
 
 ## More services
 
