@@ -35,6 +35,8 @@ export function devOriginAllowed(request: Request, url: URL, allowed: string[]):
   // sent must therefore be a loopback name or an explicitly allowed dev origin.
   if (!devHostAllowed(url.hostname, allowed)) return false;
   const origin = request.headers.get("origin");
+  // Opaque/sandboxed contexts send `Origin: null`; never admit them (GHSA-jcc7-9wpm-mj36).
+  if (origin === "null") return false;
   if (origin !== null && allowed.some((a) => customSchemeOrigin(a) === origin)) return true;
   // A present Sec-Fetch-Site is authoritative: same-origin allowed, anything else
   // (cross-site/same-site/none) refused — this is what closes the Origin-less

@@ -45,6 +45,7 @@ import { actionEndpoint } from "../src/runtime/server-action.ts";
 import { serverAction } from "../src/runtime/action-stub.ts";
 import { handleAction } from "../src/server/action-handler.ts";
 import { devOriginAllowed } from "../src/build/dev-server.ts";
+import { uiOriginAllowed } from "../src/ui/security.ts";
 import { createPagesHandler } from "../packages/pages-router/src/handler.ts";
 import { runApiRoute } from "../packages/pages-router/src/api.ts";
 import type { PagesScan } from "../packages/pages-router/src/scan.ts";
@@ -1178,6 +1179,154 @@ Deno.test("GHSA-v7pf-f7p7-pj9g: cross-origin link prefetch never fetches or swap
 Deno.test("GHSA-ccxq-p9j9-rxm5: denext has no Turbopack font fetcher or custom-CA TLS bypass", async () => {
   const denoJson = await Deno.readTextFile(new URL("../deno.json", import.meta.url));
   assert(!denoJson.includes("turbopack"), "no turbopack dependency in denext");
+});
+
+// ===========================================================================
+// Earlier 2026 advisories (2026-01-26 – 2026-07-21) completing 100% 2026 coverage
+// ===========================================================================
+
+Deno.test("GHSA-jcc7-9wpm-mj36 / CVE-2026-27977: Origin: null is rejected by devOriginAllowed and uiOriginAllowed even with allowedDevOrigins", () => {
+  const url = new URL("http://localhost:3000/_denext/dev-state");
+  const allowed = ["localhost", "127.0.0.1", "https://dev.example", "null"];
+  for (
+    const headers of [
+      { origin: "null" },
+      { origin: "null", "sec-fetch-site": "same-origin" },
+      { origin: "null", "sec-fetch-site": "none" },
+      { origin: "null", "sec-fetch-site": "cross-site" },
+    ] as Record<string, string>[]
+  ) {
+    const req = new Request(url, { headers });
+    assertEquals(devOriginAllowed(req, url, allowed), false, JSON.stringify(headers));
+    assertEquals(uiOriginAllowed(req, url), false, JSON.stringify(headers));
+  }
+});
+
+Deno.test("GHSA-wfc6-r584-vfw7 / CVE-2026-44576: soft-nav Flight responses emit Vary: x-denext-nav + no-store and never poison HTML page cache", async () => {
+  const m = manifest([pageRoute("/about", "about.tsx")]);
+  const handler = appOf(m, {
+    "about.tsx": {
+      revalidate: 60,
+      default: () => h("p", null, "ABOUT"),
+    },
+  });
+  const soft = await get(handler, "/about", { headers: { "x-denext-nav": "1" } });
+  assertEquals(soft.status, 200);
+  assertStringIncludes(soft.res.headers.get("vary") ?? "", "x-denext-nav");
+  assertStringIncludes(soft.res.headers.get("cache-control") ?? "", "no-store");
+
+  const hard = await get(handler, "/about");
+  assertEquals(hard.status, 200);
+  assertStringIncludes(hard.res.headers.get("content-type") ?? "", "text/html");
+  assertStringIncludes(hard.res.headers.get("vary") ?? "", "x-denext-nav");
+  assertStringIncludes(hard.body, "ABOUT");
+});
+
+Deno.test("GHSA-26hh-7cqf-hhc6 / CVE-2026-45109: middleware runs unconditionally on soft-nav / prefetch requests", async () => {
+  const m = manifest([pageRoute("/admin", "admin.tsx")]);
+  const handler = createApp({
+    getManifest: () => m,
+    load: () => Promise.resolve({ default: () => h("p", null, "SECRET-ADMIN") }),
+    getMiddleware: () =>
+      createMiddlewareRunner({
+        default: () => new Response("unauthorized", { status: 401 }),
+        config: { matcher: "/admin/:path*" },
+      } as never),
+  });
+  for (
+    const headers of [
+      { "x-denext-nav": "1" },
+      {
+        "x-denext-nav": "1",
+        "next-router-prefetch": "1",
+        "next-router-segment-prefetch": "/admin",
+      },
+      { rsc: "1", "next-router-segment-prefetch": "/_tree" },
+    ] as Record<string, string>[]
+  ) {
+    const res = await get(handler, "/admin", { headers });
+    assertEquals(res.status, 401, JSON.stringify(headers));
+    assert(!res.body.includes("SECRET-ADMIN"));
+  }
+});
+
+Deno.test("GHSA-mg66-mrh9-m8jx / GHSA-h27x-g6w4-24gq / GHSA-5f7q-jpqc-wp7h: Next-Resume POST requests are ignored (no PPR resume endpoint)", async () => {
+  const m = manifest([pageRoute("/ppr", "ppr.tsx")]);
+  const handler = appOf(m, {
+    "ppr.tsx": { default: () => h("p", null, "PPR") },
+  });
+  const res = await handler(
+    new Request("http://localhost/ppr", {
+      method: "POST",
+      headers: { "next-resume": "1", "content-type": "application/octet-stream" },
+      body: new Uint8Array(64).fill(0x78),
+    }),
+  );
+  await res.body?.cancel();
+  assertEquals(res.status, 405, "POST with next-resume is refused (no resume endpoint)");
+});
+
+Deno.test("GHSA-9g9p-9gw9-jx7f / CVE-2025-59471: fetchRemoteImage caps streamed remote bodies at MAX_SOURCE_BYTES", async () => {
+  let cancelled = false;
+  let chunks = 0;
+  const hugeStream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      chunks++;
+      controller.enqueue(new Uint8Array(4 * 1024 * 1024)); // 4 MiB per chunk, no Content-Length
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  const out = await fetchRemoteImage(
+    new URL("https://cdn.example.com/huge.png"),
+    { allowedHosts: ["cdn.example.com"] },
+    () => Promise.resolve(new Response(hugeStream, { status: 200 })),
+  );
+  assertEquals(out, null, "oversized streamed remote image is rejected");
+  assert(cancelled, "stream was cancelled once MAX_SOURCE_BYTES was exceeded");
+  assert(chunks <= 8, `stopped early after ${chunks} chunks`);
+});
+
+Deno.test("GHSA-4c39-4ccg-62r3 / CVE-2026-64646: Server Action streaming body cap rejects oversized chunked payloads with 413", async () => {
+  serverAction("ghsa_4c39", (..._args: unknown[]) => "ok");
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      controller.enqueue(new Uint8Array(256 * 1024));
+    },
+  });
+  const req = new Request("http://localhost" + actionEndpoint("ghsa_4c39"), {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      host: "localhost",
+      origin: "http://localhost",
+      "x-denext-action": "1",
+    },
+    body: stream,
+  });
+  const res = await runWithContext(createRequestContext(req), () => handleAction(req));
+  await res.body?.cancel();
+  assertEquals(res.status, 413);
+});
+
+Deno.test("GHSA-wx67-qw84-cm4g / GHSA-rv78-f8rc-xrxh / GHSA-8h8q-6873-q5fj / GHSA-q4gf-8mx6-v5v3 / GHSA-479c-33wc-g2pg / GHSA-h25m-26qc-wcjf / GHSA-83fc-fqcc-2hmg: no react-server-dom packages and Server Action decoding stays bounded", async () => {
+  const denoJson = await Deno.readTextFile(new URL("../deno.json", import.meta.url));
+  assert(!denoJson.includes("react-server-dom"), "no react-server-dom-* packages");
+  serverAction("ghsa_wx67", (..._args: unknown[]) => "ok");
+  const req = new Request("http://localhost" + actionEndpoint("ghsa_wx67"), {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      host: "localhost",
+      origin: "http://localhost",
+      "x-denext-action": "1",
+    },
+    body: JSON.stringify({ args: new Array(2000).fill(0) }),
+  });
+  const res = await runWithContext(createRequestContext(req), () => handleAction(req));
+  await res.body?.cancel();
+  assertEquals(res.status, 400, "excessive argument counts are rejected with 400");
 });
 
 // ===========================================================================

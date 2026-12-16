@@ -409,6 +409,216 @@
       "test": "GHSA-ccxq-p9j9-rxm5: denext has no Turbopack font fetcher or custom-CA TLS bypass",
       "file": "tests/security-nextjs-advisories.test.ts",
       "url": "https://github.com/vercel/next.js/security/advisories/GHSA-ccxq-p9j9-rxm5"
+    },
+    {
+      "id": "GHSA-jcc7-9wpm-mj36",
+      "aliases": [
+        "CVE-2026-27977"
+      ],
+      "package": "next (dev server)",
+      "published": "2026-03-16",
+      "severity": "moderate",
+      "class": "Origin: null bypassing allowedDevOrigins on internal dev endpoints",
+      "status": "fixed",
+      "test": "GHSA-jcc7-9wpm-mj36 / CVE-2026-27977: Origin: null is rejected by devOriginAllowed and uiOriginAllowed even with allowedDevOrigins",
+      "file": "tests/security-nextjs-advisories.test.ts",
+      "url": "https://github.com/vercel/next.js/security/advisories/GHSA-jcc7-9wpm-mj36"
+    },
+    {
+      "id": "GHSA-wfc6-r584-vfw7",
+      "aliases": [
+        "CVE-2026-44576"
+      ],
+      "package": "next (RSC responses)",
+      "published": "2026-05-06",
+      "severity": "moderate",
+      "class": "cache poisoning in React Server Component responses",
+      "status": "not-affected",
+      "test": "GHSA-wfc6-r584-vfw7 / CVE-2026-44576: soft-nav Flight responses emit Vary: x-denext-nav + no-store and never poison HTML page cache",
+      "file": "tests/security-nextjs-advisories.test.ts",
+      "url": "https://github.com/vercel/next.js/security/advisories/GHSA-wfc6-r584-vfw7"
+    },
+    {
+      "id": "GHSA-26hh-7cqf-hhc6",
+      "aliases": [
+        "CVE-2026-45109"
+      ],
+      "package": "next (middleware / segment-prefetch)",
+      "published": "2026-05-07",
+      "severity": "high",
+      "class": "middleware bypass via segment-prefetch routes",
+      "status": "not-affected",
+      "test": "GHSA-26hh-7cqf-hhc6 / CVE-2026-45109: middleware runs unconditionally on soft-nav / prefetch requests",
+      "file": "tests/security-nextjs-advisories.test.ts",
+      "url": "https://github.com/vercel/next.js/security/advisories/GHSA-26hh-7cqf-hhc6"
+    },
+    {
+      "id": "GHSA-mg66-mrh9-m8jx",
+      "aliases": [
+        "CVE-2026-44579"
+      ],
+      "package": "next (Cache Components / Next-Resume)",
+      "published": "2026-05-06",
+      "severity": "high",
+      "class": "DoS via connection exhaustion on Next-Resume POST",
+      "status": "not-affected",
+      "test": "GHSA-mg66-mrh9-m8jx / GHSA-h27x-g6w4-24gq / GHSA-5f7q-jpqc-wp7h: Next-Resume POST requests are ignored (no PPR resume endpoint)",
+      "file": "tests/security-nextjs-advisories.test.ts",
+      "url": "https://github.com/vercel/next.js/security/advisories/GHSA-mg66-mrh9-m8jx"
+    },
+    {
+      "id": "GHSA-h27x-g6w4-24gq",
+      "aliases": [
+        "CVE-2026-27979"
+      ],
+      "package": "next (PPR / Next-Resume)",
+      "published": "2026-03-16",
+      "severity": "moderate",
+      "class": "unbounded postponed resume body buffering DoS",
+      "status": "not-affected",
+      "test": "GHSA-mg66-mrh9-m8jx / GHSA-h27x-g6w4-24gq / GHSA-5f7q-jpqc-wp7h: Next-Resume POST requests are ignored (no PPR resume endpoint)",
+      "file": "tests/security-nextjs-advisories.test.ts",
+      "url": "https://github.com/vercel/next.js/security/advisories/GHSA-h27x-g6w4-24gq"
+    },
+    {
+      "id": "GHSA-5f7q-jpqc-wp7h",
+      "aliases": [
+        "CVE-2025-59472"
+      ],
+      "package": "next (PPR / Next-Resume)",
+      "published": "2026-01-26",
+      "severity": "moderate",
+      "class": "PPR resume unbounded buffering / zipbomb DoS",
+      "status": "not-affected",
+      "test": "GHSA-mg66-mrh9-m8jx / GHSA-h27x-g6w4-24gq / GHSA-5f7q-jpqc-wp7h: Next-Resume POST requests are ignored (no PPR resume endpoint)",
+      "file": "tests/security-nextjs-advisories.test.ts",
+      "url": "https://github.com/vercel/next.js/security/advisories/GHSA-5f7q-jpqc-wp7h"
+    },
+    {
+      "id": "GHSA-9g9p-9gw9-jx7f",
+      "aliases": [
+        "CVE-2025-59471"
+      ],
+      "package": "next (image optimizer)",
+      "published": "2026-01-26",
+      "severity": "moderate",
+      "class": "unbounded remote image download memory exhaustion DoS",
+      "status": "not-affected",
+      "test": "GHSA-9g9p-9gw9-jx7f / CVE-2025-59471: fetchRemoteImage caps streamed remote bodies at MAX_SOURCE_BYTES",
+      "file": "tests/security-nextjs-advisories.test.ts",
+      "url": "https://github.com/vercel/next.js/security/advisories/GHSA-9g9p-9gw9-jx7f"
+    },
+    {
+      "id": "GHSA-4c39-4ccg-62r3",
+      "aliases": [
+        "CVE-2026-64646"
+      ],
+      "package": "next (Server Actions Edge runtime)",
+      "published": "2026-07-21",
+      "severity": "moderate",
+      "class": "unbounded Server Action payload DoS",
+      "status": "not-affected",
+      "test": "GHSA-4c39-4ccg-62r3 / CVE-2026-64646: Server Action streaming body cap rejects oversized chunked payloads with 413",
+      "file": "tests/security-nextjs-advisories.test.ts",
+      "url": "https://github.com/vercel/next.js/security/advisories/GHSA-4c39-4ccg-62r3"
+    },
+    {
+      "id": "GHSA-wx67-qw84-cm4g",
+      "aliases": [
+        "CVE-2026-44907"
+      ],
+      "package": "react-server-dom-* (Server Functions)",
+      "published": "2026-07-21",
+      "severity": "high",
+      "class": "CPU / memory DoS in Server Functions",
+      "status": "not-affected",
+      "test": "GHSA-wx67-qw84-cm4g / GHSA-rv78-f8rc-xrxh / GHSA-8h8q-6873-q5fj / GHSA-q4gf-8mx6-v5v3 / GHSA-479c-33wc-g2pg / GHSA-h25m-26qc-wcjf / GHSA-83fc-fqcc-2hmg: no react-server-dom packages and Server Action decoding stays bounded",
+      "file": "tests/security-nextjs-advisories.test.ts",
+      "url": "https://github.com/facebook/react/security/advisories/GHSA-wx67-qw84-cm4g"
+    },
+    {
+      "id": "GHSA-rv78-f8rc-xrxh",
+      "aliases": [
+        "CVE-2026-23870"
+      ],
+      "package": "react-server-dom-* (Server Functions)",
+      "published": "2026-05-06",
+      "severity": "high",
+      "class": "CPU / memory DoS in React Server Components",
+      "status": "not-affected",
+      "test": "GHSA-wx67-qw84-cm4g / GHSA-rv78-f8rc-xrxh / GHSA-8h8q-6873-q5fj / GHSA-q4gf-8mx6-v5v3 / GHSA-479c-33wc-g2pg / GHSA-h25m-26qc-wcjf / GHSA-83fc-fqcc-2hmg: no react-server-dom packages and Server Action decoding stays bounded",
+      "file": "tests/security-nextjs-advisories.test.ts",
+      "url": "https://github.com/facebook/react/security/advisories/GHSA-rv78-f8rc-xrxh"
+    },
+    {
+      "id": "GHSA-8h8q-6873-q5fj",
+      "aliases": [
+        "CVE-2026-23870"
+      ],
+      "package": "next (Server Components)",
+      "published": "2026-05-06",
+      "severity": "high",
+      "class": "CPU / memory DoS in React Server Components",
+      "status": "not-affected",
+      "test": "GHSA-wx67-qw84-cm4g / GHSA-rv78-f8rc-xrxh / GHSA-8h8q-6873-q5fj / GHSA-q4gf-8mx6-v5v3 / GHSA-479c-33wc-g2pg / GHSA-h25m-26qc-wcjf / GHSA-83fc-fqcc-2hmg: no react-server-dom packages and Server Action decoding stays bounded",
+      "file": "tests/security-nextjs-advisories.test.ts",
+      "url": "https://github.com/vercel/next.js/security/advisories/GHSA-8h8q-6873-q5fj"
+    },
+    {
+      "id": "GHSA-q4gf-8mx6-v5v3",
+      "aliases": [
+        "CVE-2026-23869"
+      ],
+      "package": "next (Server Components)",
+      "published": "2026-04-08",
+      "severity": "high",
+      "class": "CPU DoS in React Server Components",
+      "status": "not-affected",
+      "test": "GHSA-wx67-qw84-cm4g / GHSA-rv78-f8rc-xrxh / GHSA-8h8q-6873-q5fj / GHSA-q4gf-8mx6-v5v3 / GHSA-479c-33wc-g2pg / GHSA-h25m-26qc-wcjf / GHSA-83fc-fqcc-2hmg: no react-server-dom packages and Server Action decoding stays bounded",
+      "file": "tests/security-nextjs-advisories.test.ts",
+      "url": "https://github.com/vercel/next.js/security/advisories/GHSA-q4gf-8mx6-v5v3"
+    },
+    {
+      "id": "GHSA-479c-33wc-g2pg",
+      "aliases": [
+        "CVE-2026-23869"
+      ],
+      "package": "react-server-dom-* (Server Components)",
+      "published": "2026-04-08",
+      "severity": "high",
+      "class": "CPU DoS in React Server Components",
+      "status": "not-affected",
+      "test": "GHSA-wx67-qw84-cm4g / GHSA-rv78-f8rc-xrxh / GHSA-8h8q-6873-q5fj / GHSA-q4gf-8mx6-v5v3 / GHSA-479c-33wc-g2pg / GHSA-h25m-26qc-wcjf / GHSA-83fc-fqcc-2hmg: no react-server-dom packages and Server Action decoding stays bounded",
+      "file": "tests/security-nextjs-advisories.test.ts",
+      "url": "https://github.com/facebook/react/security/advisories/GHSA-479c-33wc-g2pg"
+    },
+    {
+      "id": "GHSA-h25m-26qc-wcjf",
+      "aliases": [
+        "CVE-2026-23864"
+      ],
+      "package": "next (Server Components)",
+      "published": "2026-01-26",
+      "severity": "high",
+      "class": "CPU / memory DoS in React Server Components",
+      "status": "not-affected",
+      "test": "GHSA-wx67-qw84-cm4g / GHSA-rv78-f8rc-xrxh / GHSA-8h8q-6873-q5fj / GHSA-q4gf-8mx6-v5v3 / GHSA-479c-33wc-g2pg / GHSA-h25m-26qc-wcjf / GHSA-83fc-fqcc-2hmg: no react-server-dom packages and Server Action decoding stays bounded",
+      "file": "tests/security-nextjs-advisories.test.ts",
+      "url": "https://github.com/vercel/next.js/security/advisories/GHSA-h25m-26qc-wcjf"
+    },
+    {
+      "id": "GHSA-83fc-fqcc-2hmg",
+      "aliases": [
+        "CVE-2026-23864"
+      ],
+      "package": "react-server-dom-* (Server Components)",
+      "published": "2026-01-26",
+      "severity": "high",
+      "class": "CPU / memory DoS in React Server Components",
+      "status": "not-affected",
+      "test": "GHSA-wx67-qw84-cm4g / GHSA-rv78-f8rc-xrxh / GHSA-8h8q-6873-q5fj / GHSA-q4gf-8mx6-v5v3 / GHSA-479c-33wc-g2pg / GHSA-h25m-26qc-wcjf / GHSA-83fc-fqcc-2hmg: no react-server-dom packages and Server Action decoding stays bounded",
+      "file": "tests/security-nextjs-advisories.test.ts",
+      "url": "https://github.com/facebook/react/security/advisories/GHSA-83fc-fqcc-2hmg"
     }
   ]
 }

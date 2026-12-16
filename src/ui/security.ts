@@ -184,6 +184,9 @@ export function uiOriginAllowed(
   hostAllowed: (url: URL) => boolean = (u) => loopbackHost(u.hostname),
 ): boolean {
   if (!hostAllowed(url)) return false;
+  const origin = request.headers.get("origin");
+  // Opaque/sandboxed contexts send `Origin: null`; never admit them (GHSA-jcc7-9wpm-mj36).
+  if (origin === "null") return false;
   const site = request.headers.get("sec-fetch-site");
   // `none` is a navigation the user started themselves: the printed URL handed to the browser
   // launcher, typed, or opened from a bookmark. No other site's page can produce it — a
@@ -191,7 +194,6 @@ export function uiOriginAllowed(
   // the UI with, and it is how every browser asks for the first page. A mutation still has to
   // come from the UI's own page (`same-origin`), and passes the CSRF gate besides.
   if (site) return site === "same-origin" || (site === "none" && !isMutation(request.method));
-  const origin = request.headers.get("origin");
   if (!origin) return true; // curl / tests — no ambient-credential risk
   try {
     return new URL(origin).host === url.host;
