@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 1.0.0 - 2026-12-16
+
+First stable release of `@denext/backend`: embedded Storage, Postgres + RLS, Auto-REST, Realtime,
+Edge Functions, Queues, Vault, pgvector, webhooks, and the Supabase-compatible wire surface. Going
+forward, `@denext/backend` stays lightweight and maintenance-stable (security, bugfixes, and
+runtime updates); apps needing hosted/cloud Supabase platform features can point
+`@denext/supabase` (`rust-supabase-client` v0.8.0) at hosted or self-hosted Supabase with zero
+client code changes.
+
 ### Added
 
 - **`requireUploadSize` per bucket.** `buckets: { docs: { requireUploadSize: true } }` refuses a
