@@ -67,7 +67,11 @@ import type {
   CreateWebViewOptions,
   WebViewBounds,
   WebViewCapabilities,
+  WebViewCaptureClip,
+  WebViewCaptureOptions,
   WebViewCdpSession,
+  WebViewCookie,
+  WebViewCookieDescriptor,
   WebViewDownloadAction,
   WebViewEngine,
   WebViewEventMap,
@@ -75,6 +79,7 @@ import type {
   WebViewHandle,
   WebViewKeyEvent,
   WebViewMediaState,
+  WebViewNowPlaying,
   WebViewPdfOptions,
   WebViewPrivacyPolicyOptions,
   WebViewProcessInfo,
@@ -108,6 +113,7 @@ const WEBVIEW_EVENTS: readonly (keyof WebViewEventMap)[] = [
   "certificate-error",
   "media-state",
   "extension-event",
+  "media-command",
   "closed",
 ];
 
@@ -165,9 +171,7 @@ interface RuntimeWebView extends EventTarget {
   focus(): void;
   blur?(): boolean | void;
   state(): unknown;
-  capture(
-    options?: { format?: "png" | "jpeg"; quality?: number; scale?: number },
-  ): Promise<Uint8Array>;
+  capture(options?: WebViewCaptureOptions): Promise<Uint8Array>;
   evaluate(script: string): Promise<unknown>;
   close(): void;
   // The stacking, zoom, find, DevTools and print members (a runtime with each capability).
@@ -200,6 +204,10 @@ interface RuntimeWebView extends EventTarget {
   mediaState?(): Promise<unknown>;
   enableCdp?(): Promise<unknown>;
   disableCdp?(): boolean;
+  // laufey API 72: tab suspension and OS Now Playing metadata.
+  setSuspended?(suspended: boolean): Promise<boolean>;
+  isSuspended?(): boolean;
+  setNowPlaying?(metadata: WebViewNowPlaying | null): void;
 }
 
 /** The runtime's web view options (`BrowserWindow.prototype.createWebView`'s argument). */
@@ -250,6 +258,11 @@ const FEATURES: ReadonlyArray<readonly [keyof WebViewCapabilities, readonly stri
   ["cdp", ["enableCdp", "disableCdp"]],
   ["cdpNative", []],
   ["extensions", []],
+  ["suspend", ["setSuspended", "isSuspended"]],
+  ["captureFullPage", []],
+  ["captureClip", []],
+  ["cookies", []],
+  ["isolatedProcess", []],
 ];
 
 /** `Deno.desktop.clearBrowsingData`'s argument (the runtime's shape). */
@@ -282,6 +295,11 @@ export interface WebViewHostOptions {
     removeWebViewExtension?(partition: string | null, id: string): Promise<void>;
     openWebViewExtensionPopup?(partition: string | null, id: string, viewId: number): void;
     respondWebViewExtensionPermission?(requestId: number, allow: boolean): void;
+    listWebViewCookies?(partition?: string | null, domain?: string): Promise<unknown>;
+    deleteWebViewCookie?(
+      partition: string | null,
+      cookie: WebViewCookieDescriptor,
+    ): Promise<number>;
     contentRules?: RuntimeContentRules;
   } | undefined;
   /** `desktop.webViews` as resolved (default: 8 per window, any http(s) origin). */
@@ -610,6 +628,7 @@ function createOptionsOf(raw: unknown): RuntimeWebViewOptions {
     "globalPrivacyControl",
     "globalPrivacyControl",
   );
+  const isolatedProcess = optBool(o, "isolatedProcess", "isolatedProcess");
   return {
     ...(hasFileUrl
       ? {
@@ -625,6 +644,7 @@ function createOptionsOf(raw: unknown): RuntimeWebViewOptions {
     ...(inspectable !== undefined ? { inspectable } : {}),
     ...(blockThirdPartyCookies !== undefined ? { blockThirdPartyCookies } : {}),
     ...(globalPrivacyControl !== undefined ? { globalPrivacyControl } : {}),
+    ...(isolatedProcess !== undefined ? { isolatedProcess } : {}),
   };
 }
 
@@ -857,6 +877,11 @@ function capabilitiesOf(h: HostState): WebViewCapabilities {
     cdp: false,
     cdpNative: false,
     extensions: false,
+    suspend: false,
+    captureFullPage: false,
+    captureClip: false,
+    cookies: false,
+    isolatedProcess: false,
   };
   if (!supported) return out;
   const engine = caps.engine;
@@ -1255,9 +1280,21 @@ function inRange(v: unknown, min: number, max: number): v is number {
 }
 
 /** `capture`'s options, checked. */
+function captureClipOf(raw: unknown): WebViewCaptureClip {
+  const c = objectOf(raw);
+  if (
+    !c || !inRange(c.x, 0, 1e6) || !inRange(c.y, 0, 1e6) ||
+    !inRange(c.width, 0, 16384) || c.width === 0 ||
+    !inRange(c.height, 0, 16384) || c.height === 0
+  ) {
+    throw invalid("clip must have non-negative x/y and positive width/height <= 16384");
+  }
+  return { x: c.x, y: c.y, width: c.width, height: c.height };
+}
+
 function captureOptionsOf(
   a: Record<string, unknown>,
-): { format: "png" | "jpeg"; quality?: number; scale?: number } {
+): WebViewCaptureOptions & { format: "png" | "jpeg" } {
   const format = oneOf(a.format, "format", ["png", "jpeg"]) ?? "png";
   const q = a.quality;
   if (q !== undefined && !inRange(q, 0, 100)) {
@@ -1267,10 +1304,14 @@ function captureOptionsOf(
   if (scale !== undefined && (!inRange(scale, 0, 4) || scale === 0)) {
     throw invalid("scale must be a number above 0, at most 4 (output pixels per CSS pixel)");
   }
+  const fullPage = optBool(a, "fullPage", "fullPage");
+  const clip = a.clip !== undefined ? captureClipOf(a.clip) : undefined;
   return {
     format,
     ...(q !== undefined ? { quality: Math.round(q) } : {}),
     ...(scale !== undefined ? { scale } : {}),
+    ...(fullPage !== undefined ? { fullPage } : {}),
+    ...(clip !== undefined ? { clip } : {}),
   };
 }
 
@@ -1524,6 +1565,30 @@ const VIEW_METHODS: Readonly<Record<string, ViewMethod>> = {
     run(entry, "mute or unmute audio", (v) => fn.call(v, a.muted));
     return null;
   },
+  setSuspended: async (_h, entry, a) => {
+    if (typeof a.suspended !== "boolean") throw invalid("suspended must be a boolean");
+    const fn = member(entry, "setSuspended", "suspend or resume");
+    await runAsync(entry, "suspend or resume", (v) => fn.call(v, a.suspended) as Promise<unknown>);
+    return null;
+  },
+  isSuspended: (_h, entry) => {
+    const fn = member(entry, "isSuspended", "report suspension state");
+    const flag = run(entry, "report suspension state", (v) => fn.call(v));
+    return { suspended: flag === true };
+  },
+  setNowPlaying: (_h, entry, a) => {
+    const meta = a.metadata;
+    if (meta !== null && meta !== undefined && !objectOf(meta)) {
+      throw invalid("metadata must be an object or null");
+    }
+    const fn = member(entry, "setNowPlaying", "update OS Now Playing state");
+    run(
+      entry,
+      "update OS Now Playing state",
+      (v) => fn.call(v, (meta ?? null) as WebViewNowPlaying | null),
+    );
+    return null;
+  },
   isMuted: (_h, entry) => {
     const fn = member(entry, "isMuted", "report mute state");
     const flag = run(entry, "report mute state", (v) => fn.call(v));
@@ -1775,7 +1840,7 @@ function backendHandle(h: HostState, entry: Entry): WebViewHandle {
   return webViewHandle(entry.id, entry, entry.popup?.openerId, {
     call: async (method, args) => await callMethod(h, entry, method, args),
     capture: async (opts) => {
-      const bytes = await capture(entry, opts);
+      const bytes = await capture(entry, { ...opts });
       const copy = new Uint8Array(bytes.byteLength);
       copy.set(bytes);
       return new Blob([copy], { type: opts.format === "jpeg" ? "image/jpeg" : "image/png" });
@@ -2026,6 +2091,52 @@ function extensionRespondPermission(h: HostState, raw: unknown): null {
   }
 }
 
+async function cookiesList(h: HostState, raw: unknown): Promise<WebViewCookie[]> {
+  const o = objectOf(raw) ?? {};
+  const part = o.partition !== undefined ? partitionOf(o.partition) : "webview:default";
+  if (o.domain !== undefined && typeof o.domain !== "string") {
+    throw invalid("domain must be a string");
+  }
+  const api = h.options.api;
+  if (typeof api?.listWebViewCookies !== "function") {
+    throw fail("unsupported", "this Deno Desktop runtime does not support cookie inspection");
+  }
+  try {
+    return await api.listWebViewCookies(part, o.domain) as WebViewCookie[];
+  } catch (err) {
+    throw fromRuntime(err, "list web view cookies");
+  }
+}
+
+async function cookieDelete(h: HostState, raw: unknown): Promise<{ deleted: number }> {
+  const o = objectOf(raw);
+  const c = objectOf(o?.cookie);
+  if (
+    !o || !c || typeof c.name !== "string" || c.name === "" || typeof c.domain !== "string" ||
+    c.domain === ""
+  ) {
+    throw invalid("cookie.name and cookie.domain must be non-empty strings");
+  }
+  if (c.path !== undefined && typeof c.path !== "string") {
+    throw invalid("cookie.path must be a string");
+  }
+  const part = o.partition !== undefined ? partitionOf(o.partition) : "webview:default";
+  const api = h.options.api;
+  if (typeof api?.deleteWebViewCookie !== "function") {
+    throw fail("unsupported", "this Deno Desktop runtime does not support cookie deletion");
+  }
+  try {
+    const deleted = await api.deleteWebViewCookie(part, {
+      name: c.name,
+      domain: c.domain,
+      ...(c.path !== undefined ? { path: c.path } : {}),
+    });
+    return { deleted: typeof deleted === "number" ? deleted : 0 };
+  } catch (err) {
+    throw fromRuntime(err, "delete web view cookie");
+  }
+}
+
 /**
  * Make the web view host of one window.
  *
@@ -2057,6 +2168,8 @@ export function createWebViewHost(options: WebViewHostOptions): WebViewHost {
       respondWebViewExtensionPermission: {
         handler: (args) => extensionRespondPermission(h, args),
       },
+      listWebViewCookies: { handler: (args) => cookiesList(h, args) },
+      deleteWebViewCookie: { handler: (args) => cookieDelete(h, args) },
       webViewCall: {
         handler: (args) => {
           const a = argsOf(args);

@@ -124,6 +124,11 @@ export interface CreateWebViewOptions {
   blockThirdPartyCookies?: boolean;
   /** Per-view override for Global Privacy Control (`navigator.globalPrivacyControl = true` + `Sec-GPC: 1`). */
   globalPrivacyControl?: boolean;
+  /**
+   * Strict per-tab process isolation: unrelated tabs never coalesce onto a shared web content
+   * process (only `window.opener` popups share).
+   */
+  isolatedProcess?: boolean;
 }
 
 /**
@@ -266,12 +271,104 @@ export interface WebViewEventMap {
   "media-state": WebViewMediaState;
   /** Browser extension action badge/title update or permission prompt in this view's partition. */
   "extension-event": WebViewExtensionEvent;
+  /** OS hardware media key or Now Playing remote command for this view. */
+  "media-command": WebViewMediaCommand;
   /**
    * The view closed (its `close()`, or its window closed; a popup's also when its page called
    * `window.close()`). Nothing follows it. A popup's carries `openerId`, the id of the view that
    * opened it.
    */
   closed: WebViewClosedEvent;
+}
+
+/** Clip rectangle in CSS pixels for {@linkcode WebViewHandle.capture}. */
+export interface WebViewCaptureClip {
+  /** Left edge in CSS pixels (`>= 0`). */
+  x: number;
+  /** Top edge in CSS pixels (`>= 0`). */
+  y: number;
+  /** Width in CSS pixels (`> 0`, up to `16384`). */
+  width: number;
+  /** Height in CSS pixels (`> 0`, up to `16384`). */
+  height: number;
+}
+
+/** Options for {@linkcode WebViewHandle.capture}. */
+export interface WebViewCaptureOptions {
+  /** Image encoding format (default `"png"`). */
+  format?: "png" | "jpeg";
+  /** JPEG compression quality `0..100` (default `90`). */
+  quality?: number;
+  /** Output pixels per CSS pixel (`> 0`, up to `4`; default device pixels). */
+  scale?: number;
+  /** Capture the entire scrollable document beyond the viewport (`webViewCapabilities().captureFullPage`). */
+  fullPage?: boolean;
+  /** Crop the capture to a specific rectangle in CSS pixels (`webViewCapabilities().captureClip`). */
+  clip?: WebViewCaptureClip;
+}
+
+/** A cookie stored in a web view partition (including `HttpOnly`), from {@linkcode listWebViewCookies}. */
+export interface WebViewCookie {
+  /** Cookie name. */
+  name: string;
+  /** Cookie value. */
+  value: string;
+  /** Cookie domain (may start with `.` for subdomain cookies). */
+  domain: string;
+  /** Cookie path. */
+  path: string;
+  /** Expiration timestamp in Unix epoch seconds (omitted for session cookies). */
+  expires?: number;
+  /** Whether the cookie is marked `HttpOnly`. */
+  httpOnly: boolean;
+  /** Whether the cookie is marked `Secure`. */
+  secure: boolean;
+  /** `SameSite` policy, if reported by the engine. */
+  sameSite?: "none" | "lax" | "strict";
+  /** Whether the cookie expires at the end of the session. */
+  session: boolean;
+}
+
+/** Descriptor selecting cookie(s) to remove via {@linkcode deleteWebViewCookie}. */
+export interface WebViewCookieDescriptor {
+  /** Exact cookie name. */
+  name: string;
+  /** Cookie domain. */
+  domain: string;
+  /** Optional cookie path filter (omit to match any path for `name` + `domain`). */
+  path?: string;
+}
+
+/** OS Now Playing metadata and transport state for {@linkcode WebViewHandle.setNowPlaying}. */
+export interface WebViewNowPlaying {
+  /** Media track title. */
+  title?: string;
+  /** Artist or channel name. */
+  artist?: string;
+  /** Album or collection name. */
+  album?: string;
+  /** Artwork URL or data URI. */
+  artwork?: string;
+  /** Whether playback is currently active (`true`) or paused (`false`). */
+  playing?: boolean;
+  /** Total media duration in seconds. */
+  durationSec?: number;
+  /** Current playback position in seconds. */
+  positionSec?: number;
+  /** Whether the Next Track media key is enabled. */
+  canNext?: boolean;
+  /** Whether the Previous Track media key is enabled. */
+  canPrevious?: boolean;
+  /** Set `false` to clear Now Playing ownership for this view. */
+  active?: boolean;
+}
+
+/** OS hardware media key or Now Playing remote command payload (`"media-command"` event). */
+export interface WebViewMediaCommand {
+  /** Transport command pressed on the keyboard, Control Center, SMTC, or MPRIS. */
+  command: "play" | "pause" | "toggle" | "next" | "previous" | "stop" | "seek";
+  /** Target playback position in seconds (present when `command === "seek"`). */
+  positionSec?: number;
 }
 
 /** Media playback, mute, Picture-in-Picture, and MediaSession state of a web view. */
@@ -423,6 +520,8 @@ export interface WebViewProcessInfo {
   pid?: number;
   /** Resident / working-set memory in bytes, where exposed by the engine. */
   memoryBytes?: number;
+  /** Recent CPU usage percentage (`0..100+` across cores), where exposed by the engine. */
+  cpuPercent?: number;
 }
 
 /** Options for {@linkcode setWebViewPrivacyPolicy}. */
@@ -843,6 +942,16 @@ export interface WebViewCapabilities {
   cdpNative: boolean;
   /** Whether per-partition browser extensions (`loadWebViewExtension`, etc.) are supported. */
   extensions: boolean;
+  /** Whether native tab suspension (`setSuspended` / `isSuspended`) is supported. */
+  suspend: boolean;
+  /** Whether full-page beyond-viewport capture (`capture({ fullPage: true })`) is supported. */
+  captureFullPage: boolean;
+  /** Whether clipped region capture (`capture({ clip })`) is supported. */
+  captureClip: boolean;
+  /** Whether per-cookie inspection and deletion (`listWebViewCookies`, `deleteWebViewCookie`) are supported. */
+  cookies: boolean;
+  /** Whether strict per-tab process isolation (`isolatedProcess: true`) is supported. */
+  isolatedProcess: boolean;
 }
 
 /** A web view (from {@linkcode createWebView}, or `win.createWebView` in `desktop.ts`). */
@@ -910,9 +1019,10 @@ export interface WebViewHandle {
   state(): Promise<WebViewState>;
   /**
    * What the view shows now: PNG by default (JPEG `quality` 0..100), at device pixels unless
-   * `scale` (output pixels per CSS pixel, up to 4) says.
+   * `scale` (output pixels per CSS pixel, up to 4) says. Set `fullPage: true` for a full-document
+   * capture or `clip` for a sub-rectangle where supported.
    */
-  capture(opts?: { format?: "png" | "jpeg"; quality?: number; scale?: number }): Promise<Blob>;
+  capture(opts?: WebViewCaptureOptions): Promise<Blob>;
   /**
    * Run `script` (a classic script; its completion value is the result) in the view's main frame,
    * in an isolated world (`laufey-webview`): it shares the DOM but none of the page's globals (a
@@ -962,6 +1072,18 @@ export interface WebViewHandle {
   enableCdp(): Promise<WebViewCdpSession>;
   /** Stop the local CDP server for this view, if running. */
   disableCdp(): Promise<void>;
+  /**
+   * Suspend (`true`) or resume (`false`) this view to reclaim RAM while preserving scroll position
+   * and form state.
+   */
+  setSuspended(suspended: boolean): Promise<void>;
+  /** Whether this view is currently suspended. */
+  isSuspended(): Promise<boolean>;
+  /**
+   * Update (or pass `null` to clear) OS Now Playing metadata and media-key routing for this view
+   * (macOS Control Center / `MPRemoteCommandCenter`, Windows SMTC, Linux MPRIS).
+   */
+  setNowPlaying(metadata: WebViewNowPlaying | null): Promise<void>;
   /** Show the OS print dialog for its page. */
   print(): Promise<void>;
   /** Replace its `forwardKeys` (an empty list forwards none). */
@@ -1002,6 +1124,7 @@ const EVENT_NAMES: ReadonlySet<string> = new Set([
   "certificate-error",
   "media-state",
   "extension-event",
+  "media-command",
   "closed",
 ]);
 
@@ -1316,6 +1439,11 @@ export async function webViewCapabilities(): Promise<WebViewCapabilities> {
     cdp: flag("cdp"),
     cdpNative: flag("cdpNative"),
     extensions: flag("extensions"),
+    suspend: flag("suspend"),
+    captureFullPage: flag("captureFullPage"),
+    captureClip: flag("captureClip"),
+    cookies: flag("cookies"),
+    isolatedProcess: flag("isolatedProcess"),
   };
 }
 
@@ -1366,6 +1494,43 @@ export async function respondWebViewExtensionPermission(
   allow: boolean,
 ): Promise<void> {
   await desktopRpc<unknown>(CAP, "respondWebViewExtensionPermission", { requestId, allow });
+}
+
+/**
+ * Inspect cookies stored in a web view partition (including `HttpOnly` cookies not visible to page
+ * JavaScript), optionally filtered to `domain`.
+ *
+ * @param partition Storage partition name (default `"webview:default"`).
+ * @param domain Optional domain suffix filter (e.g. `"example.com"`).
+ * @returns Matching cookies.
+ */
+export async function listWebViewCookies(
+  partition = "webview:default",
+  domain?: string,
+): Promise<WebViewCookie[]> {
+  return await desktopRpc<WebViewCookie[]>(
+    CAP,
+    "listWebViewCookies",
+    definedOnly({ partition, domain }),
+  );
+}
+
+/**
+ * Delete matching cookie(s) from a web view partition without clearing the entire profile.
+ *
+ * @param partition Storage partition name (e.g. `"webview:default"`).
+ * @param cookie Cookie selector (`name`, `domain`, and optional `path`).
+ * @returns Number of matching cookies deleted.
+ */
+export async function deleteWebViewCookie(
+  partition: string,
+  cookie: WebViewCookieDescriptor,
+): Promise<number> {
+  const out = await desktopRpc<{ deleted?: unknown }>(CAP, "deleteWebViewCookie", {
+    partition,
+    cookie: definedOnly(cookie),
+  });
+  return typeof out?.deleted === "number" ? out.deleted : 0;
 }
 
 /**

@@ -297,6 +297,11 @@ const ALL_ON = {
   cdp: false,
   cdpNative: false,
   extensions: false,
+  suspend: false,
+  captureFullPage: false,
+  captureClip: false,
+  cookies: false,
+  isolatedProcess: false,
 };
 /** What an older runtime (or no engine) answers. */
 const NONE = {
@@ -341,6 +346,11 @@ const NONE = {
   cdp: false,
   cdpNative: false,
   extensions: false,
+  suspend: false,
+  captureFullPage: false,
+  captureClip: false,
+  cookies: false,
+  isolatedProcess: false,
 };
 const BOUNDS = { x: 10, y: 20, width: 300, height: 200 };
 

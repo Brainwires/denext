@@ -3864,6 +3864,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `createWebView(opts: CreateWebViewOptions): Promise<WebViewHandle>` — Open a web view of another site inside this window, above the page, at bounds. It belongs to this window and closes with it; a reload or navigation of the page does not close it.
 - `interface CreateWebViewOptions` — What createWebView opens.
 - `currentWindowId(): Promise<string>` — The id of the window this page is in ("main" for the window the app started with, and where the runtime cannot tell windows apart).
+- `deleteWebViewCookie(partition: string, cookie: WebViewCookieDescriptor): Promise<number>` — Delete matching cookie(s) from a web view partition without clearing the entire profile.
 - `interface DesktopBridgeError extends Error` — A failed desktop bridge call. Narrow with isDesktopBridgeError.
 - `type DesktopErrorCode = "unavailable" | "forbidden" | "validation" | "timeout" | "too_large" | "bridge_error" | (string & Record<never, never>)` — Why a desktop call failed:
 - `interface DesktopPointer` — The pointer on the screen (getPointer).
@@ -3889,6 +3890,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `getWindowState(): Promise<WindowState>` — The window's state: maximized / minimized / fullscreen / visible, its bounds, and its display.
 - `hideWindow(): Promise<void>` — Hide the window (the app keeps running). @returns Once hidden.
 - `isDesktopBridgeError(value: unknown): value is DesktopBridgeError` — Whether value is a DesktopBridgeError.
+- `listWebViewCookies(partition?: string, domain?: string): Promise<WebViewCookie[]>` — Inspect cookies stored in a web view partition (including HttpOnly cookies not visible to page JavaScript), optionally filtered to domain.
 - `listWebViewExtensions(partition?: string): Promise<WebViewExtensionInfo[]>` — List loaded browser extensions for a web view storage partition.
 - `loadWebViewExtension(partition: string, path: string): Promise<WebViewExtensionInfo>` — Load an unpacked browser extension into a web view storage partition (macOS 15.4+ WKWebExtension, Windows WebView2).
 - `makeWindowDraggable(element: DraggableElement): () => void` — Make element a window drag region — what a page needs once the title bar is hidden (desktop.titleBar: "hidden"): pressing and dragging it moves the window, like the OS title bar, and a double click does what a double click on a title bar does for this user (TitleBarPreferences.doubleClick: maximize / restore, minimize, or nothing). Interactive children (buttons, links, inputs, [data-no-window-drag]) keep working.
@@ -3960,10 +3962,14 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface WebViewBounds` — A web view's rectangle: CSS pixels, relative to the top-left of the window's page viewport.
 - `webViewCapabilities(): Promise<WebViewCapabilities>` — Whether this window can host web views, on which engine, and which of their features work (capture, evaluate, zOrder, zoom, find, devTools, contextMenu, print, clipboard, menuAccelerators, unhandledKeys, forwardKeys, blur, keyUp, forwardKeysBeforeMenu, downloadEvents, downloadPause, permissionRequests, popupWindows, clearBrowsingData, contentBlocking, contentBlockedCount). On a runtime without web views it resolves supported: false and every feature false; a feature the engine or runtime lacks is false, and its call rejects unsupported.
 - `interface WebViewCapabilities` — What webViewCapabilities answers.
+- `interface WebViewCaptureClip` — Clip rectangle in CSS pixels for WebViewHandle.capture.
+- `interface WebViewCaptureOptions` — Options for WebViewHandle.capture.
 - `interface WebViewCdpSession` — Local loopback token-gated CDP server session returned by WebViewHandle.enableCdp.
 - `interface WebViewCertErrorEvent` — An interceptable TLS certificate error event (certificate-error).
 - `interface WebViewCertificateInfo` — Parsed X.509 certificate metadata for a leaf or chain certificate.
 - `interface WebViewClosedEvent` — A web view's closed event (WebViewEventMap).
+- `interface WebViewCookie` — A cookie stored in a web view partition (including HttpOnly), from listWebViewCookies.
+- `interface WebViewCookieDescriptor` — Descriptor selecting cookie(s) to remove via deleteWebViewCookie.
 - `type WebViewDownloadAction = "save" | "saveAs" | "cancel" | "pause" | "resume"` — What a download item's control calls send the runtime.
 - `interface WebViewDownloadDestination` — Where WebViewDownloadItem.save writes a download from the page: a file in one of the app's folders (directory "data", "cache" or "documents", path relative to it, missing folders created), or a writable picked item ({ picked: handle } from saveFile — the file itself, path "" — or from pickFolder, path relative to the folder). The same rules as the fs capability's and startFileDrag's: no absolute path, no .. or symlink out of the folder, never the runtime's own folders, and a read-only handle refused.
 - `interface WebViewDownloadDone` — What a download item's done listeners get: how it ended.
@@ -3979,9 +3985,11 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface WebViewHandle` — A web view (from createWebView, or win.createWebView in desktop.ts).
 - `interface WebViewKeyEvent` — A key event of a web view (WebViewEventMap's keydown / keyup).
 - `type WebViewLoadState = "loading" | "interactive" | "complete" | "failed"` — A web view's last load state.
+- `interface WebViewMediaCommand` — OS hardware media key or Now Playing remote command payload ("media-command" event).
 - `interface WebViewMediaState` — Media playback, mute, Picture-in-Picture, and MediaSession state of a web view.
 - `type WebViewNewWindowDisposition = "popup" | "tab" | "background-tab" | "foreground-tab" | "popup-window"` — Where a new-window link or popup was headed:
 - `type WebViewNewWindowEvent = { url: string; disposition: "popup" | "tab" | "background-tab" | "foreground-tab" } | { url: string; disposition: "popup-window"; windowId: number; webViewId: string; webView: WebViewHandle }` — A web view's new-window event (WebViewEventMap). For "popup-window" the popup is already open in a window of its own, with a view of its own: webView is its handle (the same calls and events as a view from createWebView; its openerId is this view's id), whose closed ends only the popup. The popup's window is not one of the app's windows (getWindows() doesn't list it): windowId is the runtime's id for it. A popup handed over while nothing listens to the opener's new-window is closed at once.
+- `interface WebViewNowPlaying` — OS Now Playing metadata and transport state for WebViewHandle.setNowPlaying.
 - `interface WebViewPdfOptions` — Options for WebViewHandle.printToPdf.
 - `type WebViewPermission = string` — A permission a page in a web view asks for ("camera", "microphone", "screen", "geolocation", "notifications", "midi", "pointer-lock", "storage-access", "sensors", "clipboard-read", "window-management", "local-fonts", "file-system", "multiple-downloads", "autoplay"; the engine decides which it raises).
 - `type WebViewPermissionHandler = (request: WebViewPermissionRequest) => boolean | Promise<boolean>` — Answers a web view's permission requests: true allows, anything else refuses. A throw, a rejection or no answer within 5 minutes refuses.
@@ -4894,6 +4902,10 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `compileMdxSource(path: string, source: string, opts?: MdxBuildOptions): Promise<string>` — Compile one MDX/Markdown source to a JS module string (React automatic runtime, jsxImportSource: "react" → aliased to denext downstream). With no opts this is the baseline plain-MDX/CommonMark path; when the app configures mdx in denext.config.ts, its unified remark/rehype/recma plugin lists (e.g. Codehike, GFM) are forwarded verbatim to MDX's compile. Exported for unit testing the plugin wiring.
 - `type Component<P> = (props: P & { children?: VNodeChildren }) => VNode | Promise<VNode>` — A component is a function that receives props and returns a renderable node.
 - `createNextCompatServerLoader(base: ModuleLoader, opts: NextCompatServerLoaderOptions): ModuleLoader` — Wrap a base ModuleLoader so route source modules that have a react→denext rewritten server bundle load from that bundle instead of source (a keyed ref resolves to the module's namespace inside the single server bundle).
+- `createWasmAssetBuildStep<TFile>(opts: WasmAssetBuildStepOptions<TFile>): PluginBuildStep` — Create a PluginBuildStep that emits allowlisted WASM assets via emitFile (or directly under outDir when emitFile is absent).
+- `createWasmAssetCommand<TFile>(opts: WasmAssetCommandOptions<TFile>): CommandSpec` — Build a denext <name> status | sync [dest] CommandSpec for a WASM asset plugin.
+- `createWasmAssetRequestHandler<TFile>(opts: WasmAssetRequestHandlerOptions<TFile>): PluginRequestHandler` — Create a PluginRequestHandler that serves allowlisted WASM assets with ETag / 304 Not Modified, HEAD, and Cache-Control.
+- `cspMissingWasmUnsafeEval(csp: CspSetting | undefined): boolean` — Check whether a Denext CspSetting omits 'wasm-unsafe-eval' from scriptSrc. Denext defaults to "strict" when csp is omitted.
 - `interface CssAssets` — The generated CSS assets for a set of source files.
 - `interface DenextConfig` — Project configuration exported from denext.config.{ts,js} (as default or named).
 - `interface DenextPlugin` — A denext plugin. Declared in denext.config.ts as plugins: [myPlugin()]; its setup runs once per process, before the first route scan.
@@ -4979,6 +4991,13 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `type VNodeChildren = VNodeChild | VNodeChild[] | Iterable<ReactNode> | Promise<ReactNode>` — One child or an array of children, as accepted by JSX. Any React ReactNode is assignable, its Iterable<ReactNode> and Promise<ReactNode> members included, so a value typed ReactNode (a library's prop, a PropsWithChildren child) is a child of a component typed with this, as it is of an intrinsic element. Objects, functions and symbols are still refused.
 - `type VNodeType = string | Component<any> | typeof FRAGMENT` — The type field of a VNode: an intrinsic tag name, a component fn, or a fragment marker.
 - `interface VProps` — Props passed to a virtual node. children is normalized separately.
+- `interface WasmAssetBuildStepOptions<TFile>` — Options for createWasmAssetBuildStep.
+- `interface WasmAssetCommandIo` — Injectable I/O seam for createWasmAssetCommand.
+- `interface WasmAssetCommandOptions<TFile>` — Options for createWasmAssetCommand.
+- `interface WasmAssetPayload` — Loaded binary asset payload with HTTP metadata.
+- `interface WasmAssetRequestHandlerOptions<TFile>` — Options for createWasmAssetRequestHandler.
+- `interface WasmResolvedAssets<TFile>` — Resolved directory + present allowlisted files for a WASM asset plugin.
+- `interface WasmSyncResult<TFile>` — Result returned by a WASM asset sync function.
 
 ### `denext/plugin-kit/vite-emitter`
 
