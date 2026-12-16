@@ -552,7 +552,7 @@ export const DESKTOP_CAPABILITIES: Readonly<Record<string, DesktopCapabilityEntr
     notes:
       "per-user local IPC (Unix domain sockets / Windows named pipes) scoped to the app's runtime directory (pinned runtime)",
     manual: [
-      "local-ipc: bakes unix:$DENO_DESKTOP_IPC (scoped to <app data>/ipc with read/write on macOS/Linux, and \\\\.\\pipe\\<appId>.<user>. on Windows); requires desktop.app.identifier and a Deno Desktop runtime from 3.0.0-denext.38.",
+      "local-ipc: bakes unix:$DENO_DESKTOP_IPC (scoped to <app data>/ipc with read/write on macOS/Linux, and \\\\.\\pipe\\<appId>.<user>. on Windows); requires desktop.app.identifier and a Deno Desktop runtime that expands $DENO_DESKTOP_IPC.",
     ],
   },
   "speech-recognition": {
@@ -1639,7 +1639,7 @@ function checkUnixTokenGrants(
   if (ipcTokens.length > 0 && !(options.ipcTokenScope ?? desktopIpcTokenRuntime())) {
     throw new Error(
       `denext: the network grant ${ipcTokens.map((e) => JSON.stringify(e)).join(", ")} needs a ` +
-        "Deno Desktop runtime that expands $DENO_DESKTOP_IPC after unix: (3.0.0-denext.38+), " +
+        "Deno Desktop runtime that expands $DENO_DESKTOP_IPC after unix:, " +
         "else the app would refuse to start. Build on denext's pinned runtime and toolchain " +
         "(unset DENEXT_DESKTOP_RUNTIME / DENEXT_DESKTOP_RUNTIME_DIR; `denext upgrade` for a newer pin)",
     );
