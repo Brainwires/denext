@@ -17,7 +17,8 @@
     "./packages/backend",
     "./packages/lightningcss",
     "./packages/swc",
-    "./packages/docs-corpus"
+    "./packages/docs-corpus",
+    "./packages/lean"
   ],
   "exports": {
     ".": "./mod.ts",
