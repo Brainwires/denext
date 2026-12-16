@@ -291,6 +291,12 @@ const ALL_ON = {
   gpcHeader: false,
   inspectable: false,
   printToPdf: false,
+  pictureInPicture: false,
+  mediaControls: false,
+  mediaSession: false,
+  cdp: false,
+  cdpNative: false,
+  extensions: false,
 };
 /** What an older runtime (or no engine) answers. */
 const NONE = {
@@ -329,6 +335,12 @@ const NONE = {
   gpcHeader: false,
   inspectable: false,
   printToPdf: false,
+  pictureInPicture: false,
+  mediaControls: false,
+  mediaSession: false,
+  cdp: false,
+  cdpNative: false,
+  extensions: false,
 };
 const BOUNDS = { x: 10, y: 20, width: 300, height: 200 };
 

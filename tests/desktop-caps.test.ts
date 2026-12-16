@@ -55,6 +55,7 @@ import { notificationsCapability } from "../src/desktop/caps/notifications.ts";
 import { contextMenuCapability } from "../src/desktop/caps/context-menu.ts";
 import { shortcutsCapability } from "../src/desktop/caps/shortcuts.ts";
 import { launchAtLoginCapability } from "../src/desktop/caps/launch-at-login.ts";
+import { speechRecognitionCapability } from "../src/desktop/caps/speech-recognition.ts";
 import { systemStatsCapability } from "../src/desktop/caps/system-stats.ts";
 import { updatesCapability } from "../src/desktop/caps/updates.ts";
 import { PickedPaths } from "../src/desktop/picked-paths.ts";
@@ -1919,7 +1920,7 @@ Deno.test("resolver: a bad extension path fails fast", async () => {
  * `handleDesktopAuthSession`, gated by the capability, and covered by the auth-session tests), and
  * `microphone` / `camera` (the webview's own getUserMedia, granted by the launch file; no Deno
  * permission, covered by desktop-media-capture.test.ts). */
-const WEBVIEW_ONLY = new Set(["auth-session", "microphone", "camera"]);
+const WEBVIEW_ONLY = new Set(["auth-session", "microphone", "camera", "local-ipc"]);
 
 /** A dummy DesktopAppDirs — only the permission DECLARATIONS matter here, no I/O runs. */
 const DRIFT_DIRS: DesktopAppDirs = { data: "/a", cache: "/b", documents: "/c" };
@@ -1936,6 +1937,7 @@ const DRIFT_FACTORIES: Record<string, (os: DesktopOs) => DesktopCapability> = {
   "global-shortcuts": () => shortcutsCapability({ api: {} }),
   "launch-at-login": () => launchAtLoginCapability({ api: {} }),
   "system-stats": () => systemStatsCapability({ api: {} }),
+  "speech-recognition": () => speechRecognitionCapability({ api: {} }),
   updates: () => updatesCapability(),
   fs: () => {
     const all = DESKTOP_CAPABILITIES.fs.all!;
