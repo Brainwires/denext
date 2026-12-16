@@ -780,7 +780,7 @@ export interface DesktopBuildFlagOptions {
   readonly unixTokenScope?: boolean;
   /**
    * The runtime expands `unix:$DENO_DESKTOP_IPC` to the app's per-user local IPC namespace
-   * (`desktopIpcTokenRuntime` detects it: `3.0.0-denext.38`+). Needs `desktop.app.identifier`.
+   * (`desktopIpcTokenRuntime` detects it). Needs `desktop.app.identifier`.
    * Default: `desktopIpcTokenRuntime()`.
    */
   readonly ipcTokenScope?: boolean;

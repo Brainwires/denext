@@ -1061,8 +1061,8 @@ export interface DesktopCapabilitiesConfig {
    * Per-user local IPC (`listenLocalIpc` / `connectLocalIpc` from `denext/desktop`): grants
    * `unix:$DENO_DESKTOP_IPC` (the app's per-user POSIX socket folder `<app data>/ipc` or Windows
    * per-user named pipe prefix `\\.\pipe\<appId>.<user>.`) without global `--allow-write` or
-   * `--allow-net`. Requires `desktop.app.identifier` and a Deno Desktop runtime from
-   * `3.0.0-denext.38`.
+   * `--allow-net`. Requires `desktop.app.identifier` and a Deno Desktop runtime that expands
+   * `$DENO_DESKTOP_IPC`.
    */
   localIpc?: boolean;
   /**

@@ -17128,7 +17128,7 @@
               "kind": "property",
               "name": "localIpc",
               "signature": "localIpc?: boolean",
-              "doc": "Per-user local IPC (`listenLocalIpc` / `connectLocalIpc` from `denext/desktop`): grants\n`unix:$DENO_DESKTOP_IPC` (the app's per-user POSIX socket folder `<app data>/ipc` or Windows\nper-user named pipe prefix `\\\\.\\pipe\\<appId>.<user>.`) without global `--allow-write` or\n`--allow-net`. Requires `desktop.app.identifier` and a Deno Desktop runtime from\n`3.0.0-denext.38`."
+              "doc": "Per-user local IPC (`listenLocalIpc` / `connectLocalIpc` from `denext/desktop`): grants\n`unix:$DENO_DESKTOP_IPC` (the app's per-user POSIX socket folder `<app data>/ipc` or Windows\nper-user named pipe prefix `\\\\.\\pipe\\<appId>.<user>.`) without global `--allow-write` or\n`--allow-net`. Requires `desktop.app.identifier` and a Deno Desktop runtime that expands\n`$DENO_DESKTOP_IPC`."
             },
             {
               "kind": "property",
@@ -57355,7 +57355,7 @@
               "kind": "property",
               "name": "ipcTokenScope",
               "signature": "readonly ipcTokenScope?: boolean",
-              "doc": "The runtime expands `unix:$DENO_DESKTOP_IPC` to the app's per-user local IPC namespace\n(`desktopIpcTokenRuntime` detects it: `3.0.0-denext.38`+). Needs `desktop.app.identifier`.\nDefault: `desktopIpcTokenRuntime()`."
+              "doc": "The runtime expands `unix:$DENO_DESKTOP_IPC` to the app's per-user local IPC namespace\n(`desktopIpcTokenRuntime` detects it). Needs `desktop.app.identifier`.\nDefault: `desktopIpcTokenRuntime()`."
             },
             {
               "kind": "property",
