@@ -29,6 +29,8 @@ import { prepareSidecarModules } from "./sidecar-modules.ts";
 import { encodeBase64Url } from "@std/encoding/base64url";
 import { type DesktopCapability, DesktopCapError } from "./extension.ts";
 import {
+  detachedOptions,
+  detachedRegistryKey,
   isDetachedSidecar,
   SIDECAR_DEFAULTS,
   type SidecarDefinition,
@@ -437,7 +439,17 @@ function nameArg(args: unknown): string {
 export async function createSidecarHost(options: SidecarHostOptions): Promise<SidecarHost> {
   const problem = sidecarListError(options.sidecars);
   if (problem) throw new Error(`desktop: sidecars${problem}`);
-  const detachedNames = options.sidecars.filter(isDetachedSidecar).map((d) => d.name);
+  const detachedDefs = options.sidecars.filter(isDetachedSidecar);
+  const detachedNames = detachedDefs.map((d) => d.name);
+  const detachedKeys = detachedDefs.map(detachedRegistryKey);
+  const keepAcrossUpdates = new Set(
+    detachedDefs.filter((d) => detachedOptions(d).keepAcrossUpdates).map((d) => d.name),
+  );
+  const keepLivePrefixes = detachedDefs
+    .filter((d) =>
+      detachedOptions(d).keepAcrossUpdates && detachedOptions(d).instance !== undefined
+    )
+    .map((d) => `${d.name}--`);
   if (detachedNames.length > 0 && !options.dataDir) {
     throw new Error(
       `desktop: sidecar "${detachedNames[0]}" is detached, which needs the app's data folder for ` +
@@ -468,15 +480,23 @@ export async function createSidecarHost(options: SidecarHostOptions): Promise<Si
   };
 
   const killAll = (reason: SidecarKillReason = "exit") => {
-    for (const s of supervisors.values()) {
-      if (reason === "exit" && s.detached) s.release();
+    for (const [name, s] of supervisors.entries()) {
+      if (s.detached && (reason === "exit" || keepAcrossUpdates.has(name))) s.release();
       else void s.stop().catch(() => {});
     }
     killExecSidecars();
   };
-  /** Before a full-app update: every sidecar stopped and waited for (detached ones too). */
+  /**
+   * Before a full-app update: stop every non-kept sidecar and wait for it; detached sidecars with
+   * `keepAcrossUpdates: true` are released so their daemon keeps running across the upgrade.
+   */
   const updateAll = async () => {
-    const results = await Promise.allSettled([...supervisors.values()].map((s) => s.stop()));
+    const stops: Promise<void>[] = [];
+    for (const [name, s] of supervisors.entries()) {
+      if (s.detached && keepAcrossUpdates.has(name)) s.release();
+      else stops.push(s.stop());
+    }
+    const results = await Promise.allSettled(stops);
     killExecSidecars();
     const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
     if (failed) throw failed.reason;
@@ -518,14 +538,19 @@ export async function createSidecarHost(options: SidecarHostOptions): Promise<Si
       registerSidecarStopper({ kill: killAll, stop: stopAll, update: updateAll });
       // Undeclared leftovers (an update dropped them) and stale records, in the background.
       if (registryDir) {
-        void cleanDetachedLeftovers(registryDir, detachedNames, SIDECAR_DEFAULTS.graceMs);
+        void cleanDetachedLeftovers(
+          registryDir,
+          detachedKeys,
+          SIDECAR_DEFAULTS.graceMs,
+          keepLivePrefixes,
+        );
       }
       for (const s of supervisors.values()) s.start();
     },
     stopAll,
     killAll,
     detachedSidecars: () =>
-      registryDir ? listDetachedSidecars(registryDir, detachedNames) : Promise.resolve([]),
+      registryDir ? listDetachedSidecars(registryDir, detachedKeys) : Promise.resolve([]),
     async stopDetachedSidecar(name) {
       const declared = supervisors.get(name);
       const running = ["starting", "ready", "backoff", "stopping"];

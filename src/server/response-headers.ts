@@ -35,6 +35,36 @@ export function hstsHeaderValue(hsts?: HstsConfig | false): string | null {
   return value;
 }
 
+/** Whether this runtime's `fetch()` transparently decompresses `deflate` (denext Deno >= 3.0.0-denext.17). */
+const FETCH_DECODES_DEFLATE = /-denext\.(?:[2-9]\d|1[7-9]|[1-9]\d{2,})\b/.test(Deno.version.deno);
+
+/**
+ * Clone `res.headers` when re-wrapping a response, stripping stale framing headers if `res`
+ * came directly from `fetch()` (`res.url !== ""`): Deno's `fetch()` transparently decompresses
+ * `gzip`/`br` (and `deflate` on denext Deno >= .17) while retaining upstream `Content-Encoding`
+ * and compressed `Content-Length`, and hop-by-hop `Transfer-Encoding` must not be re-emitted
+ * when re-framing (GHSA-pc58-hwjq-p385).
+ *
+ * @param res The response whose headers are being cloned.
+ * @param decodesDeflate Whether `fetch()` transparently decodes `deflate` (defaults to this runtime).
+ * @returns A mutable `Headers` copy safe to attach to a newly constructed `Response`.
+ */
+export function cloneForwardHeaders(
+  res: Response,
+  decodesDeflate = FETCH_DECODES_DEFLATE,
+): Headers {
+  const headers = new Headers(res.headers);
+  if (res.url) {
+    headers.delete("transfer-encoding");
+    const enc = headers.get("content-encoding")?.trim().toLowerCase();
+    if (enc === "gzip" || enc === "br" || (decodesDeflate && enc === "deflate")) {
+      headers.delete("content-encoding");
+      headers.delete("content-length");
+    }
+  }
+  return headers;
+}
+
 /**
  * Add opinionated hardening headers to a response, but never override one the app
  * already set (via `headers()` or middleware). `X-Content-Type-Options`,
@@ -63,8 +93,8 @@ export function applyDefaultSecurityHeaders(
     }
     return res;
   } catch {
-    // Immutable headers (e.g. a Response.redirect() from a route handler): rebuild.
-    const headers = new Headers(res.headers);
+    // Immutable headers (e.g. a Response.redirect() or fetch() from a route handler): rebuild.
+    const headers = cloneForwardHeaders(res);
     for (const [name, value] of defaults) {
       if (!headers.has(name)) headers.set(name, value);
     }

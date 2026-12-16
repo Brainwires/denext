@@ -356,11 +356,29 @@ export interface DesktopAppApi {
    */
   readonly speech?: DesktopSpeechApi;
   /**
+   * Native OS speech recognition (runtime 3.0.0-denext.48+, behind the `speechRecognition`
+   * capability): macOS `SFSpeechRecognizer`, Windows WinRT `SpeechRecognizer`.
+   */
+  readonly speechRecognition?: DesktopSpeechRecognitionApi;
+  /**
    * Aggregate CPU, GPU and memory load (denext's Deno Desktop runtime from 3.0.0-denext.16, behind
    * the `systemStats` capability and `system.stats` in `denext/desktop` / `denext/desktop/client`).
    * Its calls reject `NotCapable` unless the app bakes the `systemStats` capability.
    */
   readonly systemStats?: DenoSystemStatsApi;
+}
+
+/** The runtime's native OS speech recognition (`Deno.desktop.speechRecognition`). */
+export interface DesktopSpeechRecognitionApi {
+  start(options?: {
+    locale?: string;
+    onDevice?: boolean;
+    interimResults?: boolean;
+    continuous?: boolean;
+  }): void;
+  stop(): void;
+  locales(): Promise<string[]>;
+  onEvent(listener: (event: Record<string, unknown>) => void): () => void;
 }
 
 /** The runtime's text to speech (`Deno.desktop.speech`), as denext expects it. */

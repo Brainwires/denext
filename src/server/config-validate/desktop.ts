@@ -657,10 +657,14 @@ function validateDesktopCapabilities(caps: unknown, fail: Fail): void {
   validateCapabilityOptions(c, fail);
 }
 
-/** The capabilities that take an options object: `fs`, `shell`, `passkeys`, `pty`, `microphone`, `camera`. */
+/** The capabilities that take an options object: `fs`, `shell`, `passkeys`, `pty`, `microphone`, `camera`, `speechRecognition`. */
 function validateCapabilityOptions(c: Record<string, unknown>, fail: Fail): void {
   validatePasskeys(c.passkeys, fail);
   for (const key of ["microphone", "camera"]) validateMediaCapture(key, c[key], fail);
+  validateSpeechRecognition(c.speechRecognition, fail);
+  if (c.localIpc !== undefined && typeof c.localIpc !== "boolean") {
+    fail("desktop.capabilities.localIpc", "must be a boolean");
+  }
   for (const key of ["fs", "shell", "passkeys"]) {
     const v = c[key];
     const ok = v === undefined || typeof v === "boolean" ||
@@ -723,6 +727,45 @@ function validateMediaCapture(key: string, value: unknown, fail: Fail): void {
     if (typeof text === "string" && hasXmlIllegal(text)) {
       fail(
         `desktop.capabilities.${key}.${option}`,
+        "must not contain control characters other than tab and newline (Info.plist is XML)",
+      );
+    }
+  }
+}
+
+/**
+ * `desktop.capabilities.speechRecognition`: a boolean, or
+ * `{ usageDescription?: string, microphoneUsageDescription?: string }`.
+ */
+function validateSpeechRecognition(value: unknown, fail: Fail): void {
+  if (value === undefined || typeof value === "boolean") return;
+  const options = ["usageDescription", "microphoneUsageDescription"] as const;
+  if (!isPlainObject(value)) {
+    fail(
+      "desktop.capabilities.speechRecognition",
+      "must be a boolean or { usageDescription?: string, microphoneUsageDescription?: string }",
+    );
+  }
+  const obj = value as Record<string, unknown>;
+  for (const other of Object.keys(obj)) {
+    if (!(options as readonly string[]).includes(other)) {
+      fail(
+        `desktop.capabilities.speechRecognition.${other}`,
+        `is not an option (only ${options.join(" / ")})`,
+      );
+    }
+  }
+  for (const option of options) {
+    const text = obj[option];
+    if (text !== undefined && (typeof text !== "string" || text.trim() === "")) {
+      fail(
+        `desktop.capabilities.speechRecognition.${option}`,
+        "must be a non-empty string (what macOS shows when it asks the user)",
+      );
+    }
+    if (typeof text === "string" && hasXmlIllegal(text)) {
+      fail(
+        `desktop.capabilities.speechRecognition.${option}`,
         "must not contain control characters other than tab and newline (Info.plist is XML)",
       );
     }

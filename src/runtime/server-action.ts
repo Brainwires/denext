@@ -2,7 +2,7 @@
 import { djb2 } from "./djb2.ts";
 import { detachedFromRequest } from "./root-context-bridge.ts";
 import { isChannel, registerChannelIfLoaded } from "./channel-brand.ts";
-import { decodeWire, WIRE_ENC } from "./wire-codec.ts";
+import { decodeWire, WIRE_ENC, WireCodecError } from "./wire-codec.ts";
 import type { ResolvedRestart } from "./restart.ts";
 import { processShared } from "./process-shared.ts";
 //
@@ -479,9 +479,20 @@ export function actionRefreshHandler(): (() => void) | null {
   return onActionRefresh;
 }
 
+/** Hard cap on decoded Server Action arguments so `handler(...args)` never overflows the stack. */
+const MAX_ACTION_ARGS = 1024;
+
 /** Un-envelope a codec-flagged field (`enc: 1`); a plain field is returned as-is. */
 function decodeEnvelope(env: { enc?: unknown }, value: unknown): unknown {
   return env.enc === WIRE_ENC ? decodeWire(value) : value;
+}
+
+/** Reject oversized argument lists with `WireCodecError` (mapped to HTTP 400). */
+function checkedArgs(args: unknown[]): unknown[] {
+  if (args.length > MAX_ACTION_ARGS) {
+    throw new WireCodecError(`server action argument count exceeds limit (${MAX_ACTION_ARGS})`);
+  }
+  return args;
 }
 
 /**
@@ -498,7 +509,7 @@ export async function decodeActionArgs(request: Request): Promise<unknown[]> {
     const body = (await request.json().catch(() => ({}))) as { args?: unknown; enc?: unknown };
     // A malformed codec payload throws (WireCodecError) → the action handler's 400.
     const args = decodeEnvelope(body, body.args);
-    return Array.isArray(args) ? args : [];
+    return Array.isArray(args) ? checkedArgs(args) : [];
   }
   const fd = await request.formData();
   const metaRaw = fd.get(META_FIELD);
@@ -525,7 +536,7 @@ export async function decodeActionArgs(request: Request): Promise<unknown[]> {
     ) {
       return [fd];
     }
-    const args = [...meta.others];
+    const args = [...checkedArgs(meta.others)];
     args[meta.fdIndex] = fd;
     return args;
   }

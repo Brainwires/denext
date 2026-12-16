@@ -650,6 +650,68 @@ Deno.test("config.matcher has/missing gates the middleware end to end", async ()
   assertEquals(ran, 1);
 });
 
+Deno.test("matcher query conditions fail closed on duplicate query params (GHSA-v3w4-h9c5-whmh)", async () => {
+  const ctx = (url: string) => {
+    const request = new Request(url);
+    return { request, url: new URL(request.url) };
+  };
+  // `has`: matches if ANY duplicate value matches (cannot bypass by prepending a decoy value).
+  const hasAdmin = {
+    matcher: [{
+      source: "/secret",
+      has: [{ type: "query" as const, key: "role", value: "admin" }],
+    }],
+  };
+  assertEquals(matches(hasAdmin, "/secret", ctx("http://a/secret?role=user")), false);
+  assertEquals(matches(hasAdmin, "/secret", ctx("http://a/secret?role=admin")), true);
+  assertEquals(matches(hasAdmin, "/secret", ctx("http://a/secret?role=user&role=admin")), true);
+  assertEquals(matches(hasAdmin, "/secret", ctx("http://a/secret?role=admin&role=user")), true);
+
+  // `missing`: exempts ONLY when EVERY duplicate value matches (cannot smuggle a privileged value).
+  const missingPublic = {
+    matcher: [{
+      source: "/secret",
+      missing: [{ type: "query" as const, key: "mode", value: "public" }],
+    }],
+  };
+  assertEquals(matches(missingPublic, "/secret", ctx("http://a/secret")), true);
+  assertEquals(matches(missingPublic, "/secret", ctx("http://a/secret?mode=public")), false);
+  assertEquals(
+    matches(missingPublic, "/secret", ctx("http://a/secret?mode=public&mode=public")),
+    false,
+  );
+  assertEquals(
+    matches(missingPublic, "/secret", ctx("http://a/secret?mode=public&mode=admin")),
+    true,
+  );
+  assertEquals(
+    matches(missingPublic, "/secret", ctx("http://a/secret?mode=admin&mode=public")),
+    true,
+  );
+
+  // End-to-end: duplicate query params cannot skip an auth middleware guarded by `has` or `missing`.
+  const hasApp = appWith({
+    default: () => new Response("blocked", { status: 403 }),
+    config: hasAdmin,
+  });
+  const smuggledHas = await hasApp(new Request("http://localhost/secret?role=user&role=admin"));
+  assertEquals(smuggledHas.status, 403);
+  await smuggledHas.body?.cancel();
+
+  const missingApp = appWith({
+    default: () => new Response("blocked", { status: 403 }),
+    config: missingPublic,
+  });
+  const allowedPublic = await missingApp(new Request("http://localhost/secret?mode=public"));
+  assertEquals(allowedPublic.status, 200);
+  await allowedPublic.body?.cancel();
+  const smuggledMissing = await missingApp(
+    new Request("http://localhost/secret?mode=public&mode=admin"),
+  );
+  assertEquals(smuggledMissing.status, 403);
+  await smuggledMissing.body?.cancel();
+});
+
 Deno.test("setRequestAdapter: one registration serves every copy of the middleware module", async () => {
   // A next-compat bundle carries its own copy of `next/server` (and of this module, in the
   // prebuilt runtime): the adapter it registers must reach the server's runner. It lives on

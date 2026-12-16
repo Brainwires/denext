@@ -1250,10 +1250,20 @@ export async function cleanDetachedLeftovers(
   registryDir: string,
   declared: readonly string[],
   graceMs: number,
+  keepLivePrefixes: readonly string[] = [],
 ): Promise<string[]> {
   const removed: string[] = [];
   for (const record of await listDetachedRecords(registryDir)) {
     if (declared.includes(record.name)) continue;
+    // Live older versioned instances of a keepAcrossUpdates sidecar (e.g. `ptyd--v2` while
+    // `ptyd--v3` is active) stay running until they exit; stale/dead records are still cleaned.
+    if (keepLivePrefixes.some((prefix) => record.name.startsWith(prefix))) {
+      const session = await probeDetachedRecord(record);
+      if (session) {
+        session.close();
+        continue;
+      }
+    }
     try {
       await stopDetachedRecord(registryDir, record.name, graceMs);
       removed.push(record.name);

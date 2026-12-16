@@ -41,8 +41,17 @@ const KINDS: Readonly<
   },
 };
 
-/** The Info.plist key for the microphone's speech recognition text. */
+/** The Info.plist key for speech recognition text. */
 const SPEECH_RECOGNITION_PLIST_KEY = "NSSpeechRecognitionUsageDescription";
+
+/** Enabled native OS speech recognition capability (`desktop.capabilities.speechRecognition`). */
+export interface DesktopSpeechRecognitionGrant {
+  readonly usageDescription?: string;
+  readonly microphoneUsageDescription?: string;
+}
+
+/** Option keys accepted by `desktop.capabilities.speechRecognition`. */
+const SPEECH_OPTION_KEYS: readonly string[] = ["usageDescription", "microphoneUsageDescription"];
 
 /** The kinds, in the order they are written. */
 const DESKTOP_MEDIA_KINDS: readonly DesktopMediaKind[] = ["microphone", "camera"];
@@ -98,6 +107,36 @@ export function desktopMediaCapture(
     }
   }
   return out;
+}
+
+/**
+ * Whether `desktop.capabilities.speechRecognition` is enabled (`true` or
+ * `{ usageDescription?, microphoneUsageDescription? }`), returning its trimmed usage text.
+ *
+ * @param config The project config.
+ * @returns The grant, or `undefined` when off.
+ */
+export function desktopSpeechRecognition(
+  config: unknown,
+): DesktopSpeechRecognitionGrant | undefined {
+  const caps = (config as { desktop?: { capabilities?: unknown } } | null | undefined)?.desktop
+    ?.capabilities;
+  if (typeof caps !== "object" || caps === null) return undefined;
+  const value = (caps as Record<string, unknown>).speechRecognition;
+  if (value === true) return {};
+  if (
+    typeof value === "object" && value !== null && !Array.isArray(value) &&
+    Object.keys(value).every((k) => SPEECH_OPTION_KEYS.includes(k))
+  ) {
+    const opts = value as Record<string, unknown>;
+    const usage = text(opts.usageDescription);
+    const mic = text(opts.microphoneUsageDescription);
+    return {
+      ...(usage ? { usageDescription: usage } : {}),
+      ...(mic ? { microphoneUsageDescription: mic } : {}),
+    };
+  }
+  return undefined;
 }
 
 /**
@@ -169,15 +208,25 @@ export const DENO_JSON_MEDIA_CAPTURE_FIX = "remove desktop.app.mediaCapture from
  */
 export function mediaCaptureEntitlements(config: unknown): Record<string, boolean> {
   const enabled = desktopMediaCapture(config);
-  return Object.fromEntries(
+  const out: Record<string, boolean> = Object.fromEntries(
     DESKTOP_MEDIA_KINDS.filter((k) => enabled[k]).map((k) => [KINDS[k].entitlement, true]),
   );
+  if (desktopSpeechRecognition(config) !== undefined) {
+    out[KINDS.microphone.entitlement] = true;
+  }
+  return out;
 }
 
 /** The text macOS shows for `kind` when the config gives none: names the app by `name`. */
 export function defaultUsageDescription(kind: DesktopMediaKind, name: string | undefined): string {
   const app = name?.trim() || "This app";
   return kind === "microphone" ? `${app} uses your microphone.` : `${app} uses your camera.`;
+}
+
+/** Default macOS speech recognition usage description when `speechRecognition` is enabled. */
+function defaultSpeechUsageDescription(name: string | undefined): string {
+  const app = name?.trim() || "This app";
+  return `${app} uses speech recognition.`;
 }
 
 /** A dict's string value, if it has one. */
@@ -199,7 +248,8 @@ function plistString(entries: ReadonlyArray<[string, PlistNode]>, key: string): 
 export function withMediaUsageDescriptions(text: string, config: unknown): string {
   const enabled = desktopMediaCapture(config);
   const kinds = DESKTOP_MEDIA_KINDS.filter((k) => enabled[k]);
-  if (kinds.length === 0) return text;
+  const stt = desktopSpeechRecognition(config);
+  if (kinds.length === 0 && stt === undefined) return text;
   const root = parsePlist(text);
   if (root.kind !== "dict") throw new Error("Info.plist is not a dict");
   const name = plistString(root.entries, "CFBundleDisplayName") ??
@@ -208,7 +258,16 @@ export function withMediaUsageDescriptions(text: string, config: unknown): strin
     KINDS[kind].plistKey,
     enabled[kind]?.usageDescription ?? defaultUsageDescription(kind, name),
   ]);
-  const speech = enabled.microphone?.speechRecognitionUsageDescription;
+  if (stt !== undefined && !enabled.microphone) {
+    written.push([
+      KINDS.microphone.plistKey,
+      stt.microphoneUsageDescription ?? defaultUsageDescription("microphone", name),
+    ]);
+  }
+  const speech = stt !== undefined
+    ? (stt.usageDescription ?? enabled.microphone?.speechRecognitionUsageDescription ??
+      defaultSpeechUsageDescription(name))
+    : enabled.microphone?.speechRecognitionUsageDescription;
   if (speech) written.push([SPEECH_RECOGNITION_PLIST_KEY, speech]);
   const keys = new Set(written.map(([k]) => k));
   const entries: Array<[string, PlistNode]> = root.entries.filter(([k]) => !keys.has(k));

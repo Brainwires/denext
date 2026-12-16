@@ -262,6 +262,10 @@ export interface WebViewEventMap {
    * `desktop.webViews.allowCertBypass: true`; fail-closed on close, reload, or timeout).
    */
   "certificate-error": WebViewCertErrorEvent;
+  /** Media playback, audio/mute, Picture-in-Picture, or MediaSession metadata changed. */
+  "media-state": WebViewMediaState;
+  /** Browser extension action badge/title update or permission prompt in this view's partition. */
+  "extension-event": WebViewExtensionEvent;
   /**
    * The view closed (its `close()`, or its window closed; a popup's also when its page called
    * `window.close()`). Nothing follows it. A popup's carries `openerId`, the id of the view that
@@ -269,6 +273,77 @@ export interface WebViewEventMap {
    */
   closed: WebViewClosedEvent;
 }
+
+/** Media playback, mute, Picture-in-Picture, and MediaSession state of a web view. */
+export interface WebViewMediaState {
+  /** Whether media is actively playing inside the view. */
+  playing: boolean;
+  /** Whether the view is currently producing audible audio. */
+  audible: boolean;
+  /** Whether audio output for the view is muted. */
+  muted: boolean;
+  /** Whether the view currently has an active Picture-in-Picture video. */
+  pip: boolean;
+  /** MediaSession track title, if reported by the page. */
+  title?: string;
+  /** MediaSession artist name, if reported by the page. */
+  artist?: string;
+  /** MediaSession artwork URL, if reported by the page. */
+  artwork?: string;
+}
+
+/** Local loopback token-gated CDP server session returned by {@linkcode WebViewHandle.enableCdp}. */
+export interface WebViewCdpSession {
+  /** Authenticated WebSocket debugger URL (`ws://127.0.0.1:<port>/devtools/page/<id>?token=…`). */
+  wsUrl: string;
+  /** Loopback HTTP base URL (`http://127.0.0.1:<port>`). */
+  httpUrl: string;
+  /** Authenticated URL to the bundled DevTools frontend UI. */
+  inspectorUrl: string;
+  /** Per-session 256-bit bearer token required on HTTP and WebSocket CDP endpoints. */
+  token: string;
+  /** `true` when backed by native Chromium/WebView2 CDP; `false` when using the WebKit CDP bridge. */
+  native: boolean;
+  /** CDP domains unsupported by the active engine's bridge (returning JSON-RPC `-32601`). */
+  unsupportedDomains: string[];
+}
+
+/** Metadata for a loaded browser extension in a web view partition. */
+export interface WebViewExtensionInfo {
+  /** Engine-assigned extension identifier. */
+  id: string;
+  /** Extension display name from its manifest. */
+  name: string;
+  /** Extension version string from its manifest. */
+  version: string;
+  /** Whether the extension is currently enabled. */
+  enabled: boolean;
+  /** Storage partition the extension is loaded into. */
+  partition: string;
+  /** Unpacked directory path on disk, if known. */
+  path?: string;
+  /** Whether the extension declares a browser action popup page. */
+  hasPopup: boolean;
+}
+
+/** Extension action or permission prompt event emitted on a web view. */
+export type WebViewExtensionEvent =
+  | {
+    kind: "action-updated";
+    partition: string;
+    extensionId: string;
+    enabled: boolean;
+    badgeText?: string;
+    title?: string;
+  }
+  | {
+    kind: "permission-request";
+    requestId: number;
+    partition: string;
+    extensionId: string;
+    permissions: string[];
+    origins: string[];
+  };
 
 /** Parsed X.509 certificate metadata for a leaf or chain certificate. */
 export interface WebViewCertificateInfo {
@@ -756,6 +831,18 @@ export interface WebViewCapabilities {
   inspectable: boolean;
   /** Whether saving the page as PDF bytes (`printToPdf`) is supported. */
   printToPdf: boolean;
+  /** Whether Picture-in-Picture (`togglePictureInPicture`) is supported. */
+  pictureInPicture: boolean;
+  /** Whether per-view mute & playback state (`setMuted`, `isMuted`, `"media-state"`) are supported. */
+  mediaControls: boolean;
+  /** Whether OS Now Playing & hardware media keys integration is supported. */
+  mediaSession: boolean;
+  /** Whether a local token-gated Chrome DevTools Protocol server (`enableCdp`) is supported. */
+  cdp: boolean;
+  /** Whether CDP uses native engine passthrough (WebView2 / CEF) vs WebKit CDP bridge. */
+  cdpNative: boolean;
+  /** Whether per-partition browser extensions (`loadWebViewExtension`, etc.) are supported. */
+  extensions: boolean;
 }
 
 /** A web view (from {@linkcode createWebView}, or `win.createWebView` in `desktop.ts`). */
@@ -855,10 +942,26 @@ export interface WebViewHandle {
   /** End the find (its highlights go). */
   stopFind(): Promise<void>;
   /**
-   * Open the engine's DevTools for the view: rejects `not_allowed` unless the app's DevTools are
-   * on (`denext desktop dev`, or `desktop.inspectable: true`).
+   * Open DevTools for the view: `mode: "native"` (default) opens the engine's own inspector;
+   * `mode: "cdp"` starts the local token-gated CDP server (requires `desktop.webViews.allowCdp:
+   * true`, refused on ephemeral partitions) and opens the bundled DevTools frontend.
    */
-  openDevTools(): Promise<void>;
+  openDevTools(options?: { mode?: "native" | "cdp" }): Promise<void>;
+  /** Mute or unmute audio playback in this view. */
+  setMuted(muted: boolean): Promise<void>;
+  /** Whether audio playback is currently muted in this view. */
+  isMuted(): Promise<boolean>;
+  /** Toggle Picture-in-Picture mode for the active video in this view. */
+  togglePictureInPicture(): Promise<boolean>;
+  /** Query the current media playback, mute, PiP, and MediaSession state. */
+  mediaState(): Promise<WebViewMediaState>;
+  /**
+   * Start a local loopback token-gated CDP server for this view (requires
+   * `desktop.webViews.allowCdp: true`; refused on private / ephemeral partitions).
+   */
+  enableCdp(): Promise<WebViewCdpSession>;
+  /** Stop the local CDP server for this view, if running. */
+  disableCdp(): Promise<void>;
   /** Show the OS print dialog for its page. */
   print(): Promise<void>;
   /** Replace its `forwardKeys` (an empty list forwards none). */
@@ -897,6 +1000,8 @@ const EVENT_NAMES: ReadonlySet<string> = new Set([
   "responsive",
   "security-changed",
   "certificate-error",
+  "media-state",
+  "extension-event",
   "closed",
 ]);
 
@@ -1205,7 +1310,62 @@ export async function webViewCapabilities(): Promise<WebViewCapabilities> {
     gpcHeader: flag("gpcHeader"),
     inspectable: flag("inspectable"),
     printToPdf: flag("printToPdf"),
+    pictureInPicture: flag("pictureInPicture"),
+    mediaControls: flag("mediaControls"),
+    mediaSession: flag("mediaSession"),
+    cdp: flag("cdp"),
+    cdpNative: flag("cdpNative"),
+    extensions: flag("extensions"),
   };
+}
+
+/**
+ * Load an unpacked browser extension into a web view storage partition (macOS 15.4+ WKWebExtension,
+ * Windows WebView2).
+ */
+export async function loadWebViewExtension(
+  partition: string,
+  path: string,
+): Promise<WebViewExtensionInfo> {
+  return await desktopRpc<WebViewExtensionInfo>(CAP, "loadWebViewExtension", { partition, path });
+}
+
+/** List loaded browser extensions for a web view storage partition. */
+export async function listWebViewExtensions(
+  partition = "webview:default",
+): Promise<WebViewExtensionInfo[]> {
+  return await desktopRpc<WebViewExtensionInfo[]>(CAP, "listWebViewExtensions", { partition });
+}
+
+/** Enable or disable a loaded browser extension in `partition`. */
+export async function setWebViewExtensionEnabled(
+  partition: string,
+  id: string,
+  enabled: boolean,
+): Promise<void> {
+  await desktopRpc<unknown>(CAP, "setWebViewExtensionEnabled", { partition, id, enabled });
+}
+
+/** Remove a loaded browser extension from `partition`. */
+export async function removeWebViewExtension(partition: string, id: string): Promise<void> {
+  await desktopRpc<unknown>(CAP, "removeWebViewExtension", { partition, id });
+}
+
+/** Open a browser extension's action popup anchored to `viewId`. */
+export async function openWebViewExtensionPopup(
+  partition: string,
+  id: string,
+  viewId: string,
+): Promise<void> {
+  await desktopRpc<unknown>(CAP, "openWebViewExtensionPopup", { partition, id, viewId });
+}
+
+/** Answer a pending browser extension permission prompt (`requestId` from `"extension-event"`). */
+export async function respondWebViewExtensionPermission(
+  requestId: number,
+  allow: boolean,
+): Promise<void> {
+  await desktopRpc<unknown>(CAP, "respondWebViewExtensionPermission", { requestId, allow });
 }
 
 /**

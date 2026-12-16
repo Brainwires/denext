@@ -26,7 +26,7 @@ import { addRequestCookies, type FetchCookieJar, storeResponseCookies } from "./
 
 /** True for a hostname/IP that must never be fetched (loopback/private/etc.). */
 export function isForbiddenAddress(hostname: string): boolean {
-  const h = hostname.toLowerCase();
+  const h = hostname.toLowerCase().replace(/\.+$/, "");
   if (h === "localhost" || h.endsWith(".localhost")) return true;
   if (h.startsWith("[") || h.includes(":")) {
     return isForbiddenIPv6(h.replace(/^\[|\]$/g, ""));

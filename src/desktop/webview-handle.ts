@@ -11,8 +11,10 @@
 import type {
   ClearBrowsingDataKind,
   ClearBrowsingDataResult,
+  WebViewCdpSession,
   WebViewDownloadAction,
   WebViewHandle,
+  WebViewMediaState,
   WebViewPdfOptions,
   WebViewProcessInfo,
   WebViewSecurityInfo,
@@ -236,7 +238,19 @@ export function webViewHandle(
     },
     find: (text, opts) => act("find", { text, ...definedOnly(opts) }),
     stopFind: () => act("stopFind"),
-    openDevTools: () => act("openDevTools"),
+    openDevTools: (opts) => act("openDevTools", definedOnly(opts)),
+    setMuted: (muted) => act("setMuted", { muted }),
+    isMuted: async () => {
+      const out = await ops.call("isMuted", {}) as { muted?: unknown } | null;
+      return out?.muted === true;
+    },
+    togglePictureInPicture: async () => {
+      const out = await ops.call("togglePictureInPicture", {}) as { pip?: unknown } | null;
+      return out?.pip === true;
+    },
+    mediaState: async () => await ops.call("mediaState", {}) as WebViewMediaState,
+    enableCdp: async () => await ops.call("enableCdp", {}) as WebViewCdpSession,
+    disableCdp: () => act("disableCdp"),
     print: () => act("print"),
     setForwardKeys: (keys) =>
       act("setForwardKeys", {

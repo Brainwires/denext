@@ -1833,7 +1833,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `useWindowSize(): WindowSize` — Track the viewport size, re-rendering on resize.
 - `type ValueResult<R> = [Exclude<R, Response | Err<unknown, unknown>>] extends [never] ? unknown : Exclude<R, Response | Err<unknown, unknown>>` — A defineApi handler's returned VALUE type: a returned Response carries no body type, and a returned err(...) is an error envelope, not a body.
 - `class Variable<T>` — A value scoped to an async control flow. Set it for the duration of a callback with run, read the innermost enclosing value with get.
-- `VERSION: "4.30.0"` — The denext framework version.
+- `VERSION: "4.31.0"` — The denext framework version.
 - `interface ViewabilityConfig` — React Native's ViewabilityConfig.
 - `interface ViewabilityConfigCallbackPair<T>` — A viewabilityConfigCallbackPairs entry.
 - `interface ViewableItemsChanged<T>` — What onViewableItemsChanged receives.
@@ -2097,6 +2097,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface DesktopSidecarRunConfig` — DesktopSidecarConfig.run: module (run in a worker of the app's own runtime; with nodeModules, external, exclude and entries for a Node backend) or exec (a program, with bootstrapFd), not both.
 - `interface DesktopSidecarShutdownConfig` — DesktopSidecarConfig.shutdown.
 - `interface DesktopSize` — A window size in CSS pixels (DesktopConfig.minSize / DesktopConfig.maxSize).
+- `interface DesktopSpeechRecognitionConfig` — desktop.capabilities.speechRecognition options.
 - `interface DesktopTrayConfig` — The backend-owned tray icon (DesktopConfig.tray).
 - `interface DesktopTrayIconPair` — A tray icon with its dark-mode variant (DesktopTrayIconVariant).
 - `interface DesktopTrayIconSet` — DesktopTrayConfig.icon per OS; an OS left out takes default.
@@ -3711,6 +3712,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `V8_ENTITLEMENTS: Readonly<Record<string, boolean>>` — The entitlements the main executable is signed with by default: it hosts V8 (Deno). Deno signs its own release binary with these (cli/entitlements.plist in denoland/deno, applied by tools/release/promote_to_release.ts); its other two keys there, allow-dyld-environment-variables and disable-executable-page-protection, are left out: V8 needs neither, and both widen what can be injected into a signed app.
 - `interface VibrancyOptions` — The options of the runtime's setVibrancy(material, options).
 - `interface WebViewBounds` — A web view's rectangle: CSS pixels, relative to the top-left of the window's page viewport.
+- `interface WebViewCdpSession` — Local loopback token-gated CDP server session returned by WebViewHandle.enableCdp.
 - `interface WebViewCertErrorEvent` — An interceptable TLS certificate error event (certificate-error).
 - `interface WebViewCertificateInfo` — Parsed X.509 certificate metadata for a leaf or chain certificate.
 - `interface WebViewClosedEvent` — A web view's closed event (WebViewEventMap).
@@ -3722,10 +3724,13 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface WebViewDownloadItem` — A download of a view created with downloads: "app" (the will-download event): its identity, its live state, and the calls that decide and control it. Each call resolves once the runtime took it and rejects with the desktop error shape: validation (a download that is over, an action its state does not take, a bad destination), unsupported (pause / resume where webViewCapabilities().downloadPause is false), forbidden (a destination outside the rules), closed (its view closed), failed.
 - `type WebViewDownloadState = "requested" | "progressing" | "completed" | "cancelled" | "interrupted"` — Where a download is in its life.
 - `interface WebViewEventMap` — The events a web view fires (WebViewHandle.on) and their payloads.
+- `type WebViewExtensionEvent = { kind: "action-updated"; partition: string; extensionId: string; enabled: boolean; badgeText?: string; title?: string } | { kind: "permission-request"; requestId: number; partition: string; extensionId: string; permissions: string[]; origins: string[] }` — Extension action or permission prompt event emitted on a web view.
+- `interface WebViewExtensionInfo` — Metadata for a loaded browser extension in a web view partition.
 - `type WebViewForwardKey = string | { readonly accelerator: string; readonly beforeMenu?: boolean }` — One forwardKeys entry: an accelerator ("CmdOrCtrl+W"), or { accelerator, beforeMenu }.
 - `interface WebViewHandle` — A web view (from createWebView, or win.createWebView in desktop.ts).
 - `interface WebViewKeyEvent` — A key event of a web view (WebViewEventMap's keydown / keyup).
 - `type WebViewLoadState = "loading" | "interactive" | "complete" | "failed"` — A web view's last load state.
+- `interface WebViewMediaState` — Media playback, mute, Picture-in-Picture, and MediaSession state of a web view.
 - `type WebViewNewWindowDisposition = "popup" | "tab" | "background-tab" | "foreground-tab" | "popup-window"` — Where a new-window link or popup was headed:
 - `type WebViewNewWindowEvent = { url: string; disposition: "popup" | "tab" | "background-tab" | "foreground-tab" } | { url: string; disposition: "popup-window"; windowId: number; webViewId: string; webView: WebViewHandle }` — A web view's new-window event (WebViewEventMap). For "popup-window" the popup is already open in a window of its own, with a view of its own: webView is its handle (the same calls and events as a view from createWebView; its openerId is this view's id), whose closed ends only the popup. The popup's window is not one of the app's windows (getWindows() doesn't list it): windowId is the runtime's id for it. A popup handed over while nothing listens to the opener's new-window is closed at once.
 - `interface WebViewPdfOptions` — Options for WebViewHandle.printToPdf.
@@ -3884,6 +3889,8 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `getWindowState(): Promise<WindowState>` — The window's state: maximized / minimized / fullscreen / visible, its bounds, and its display.
 - `hideWindow(): Promise<void>` — Hide the window (the app keeps running). @returns Once hidden.
 - `isDesktopBridgeError(value: unknown): value is DesktopBridgeError` — Whether value is a DesktopBridgeError.
+- `listWebViewExtensions(partition?: string): Promise<WebViewExtensionInfo[]>` — List loaded browser extensions for a web view storage partition.
+- `loadWebViewExtension(partition: string, path: string): Promise<WebViewExtensionInfo>` — Load an unpacked browser extension into a web view storage partition (macOS 15.4+ WKWebExtension, Windows WebView2).
 - `makeWindowDraggable(element: DraggableElement): () => void` — Make element a window drag region — what a page needs once the title bar is hidden (desktop.titleBar: "hidden"): pressing and dragging it moves the window, like the OS title bar, and a double click does what a double click on a title bar does for this user (TitleBarPreferences.doubleClick: maximize / restore, minimize, or nothing). Interactive children (buttons, links, inputs, [data-no-window-drag]) keep working.
 - `maximizeWindow(): Promise<void>` — Maximize the window (zoom on macOS). @returns Once requested (the OS may animate it).
 - `minimizeWindow(): Promise<void>` — Minimize the window. @returns Once requested.
@@ -3892,14 +3899,18 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `onDisplayChanged(handler: (screens: WindowScreen[]) => void): () => void` — Call handler with the displays whenever one is added, removed, rearranged or rescaled.
 - `onDragSession(handler: (event: DragSessionEvent) => void): () => void` — Hear the drag sessions that pass over this window (startDragSession, from this window or another of the app): enter, over, leave and drop, with the pointer in this page's coordinates and the data the origin attached.
 - `onFileDrop(handler: (drop: FileDrop) => void): () => void` — Call handler when files or folders are dropped on the window, with a READ-ONLY handle for each (the dropped item is untrusted input: the page reads it through the handle, never by path). The page still gets its own DOM dragenter / dragover / drop events (with File objects, for a hover style); this is where the native handles are. Needs denext's pinned runtime (fileDrop in windowCapabilities).
+- `onSpeechRecognitionEvent(handler: (event: SpeechRecognitionEvent) => void): () => void` — Subscribe to live events (partial, final, end, error) from the active speech recognition session.
 - `onTitleBarPreferencesChange(handler: (preferences: TitleBarPreferences) => void): () => void` — Call handler with the new preferences whenever the user changes them (moves the window buttons, picks another double-click action, colour scheme or accent colour). Needs a runtime that reads them (source is not "unknown"); elsewhere the handler is never called.
 - `onWindowBlur(handler: () => void): () => void` — Call handler when the window loses the keyboard focus (the user clicked another window or app): where a panel hides itself.
 - `onWindowFocus(handler: () => void): () => void` — Call handler when the window gains the keyboard focus.
 - `onWindowStateChange(handler: (state: WindowState) => void): () => void` — Call handler with the window's state whenever it is maximized, unmaximized, minimized, restored, or enters or leaves fullscreen.
+- `openWebViewExtensionPopup(partition: string, id: string, viewId: string): Promise<void>` — Open a browser extension's action popup anchored to viewId.
 - `openWindow(options: OpenWindowOptions): Promise<DesktopWindowHandle>` — Open another window of the app on one of its pages (Electron's new BrowserWindow() + loadURL, Tauri's WebviewWindow): a settings window, a document, a frameless overlay. Its page is a page of the same app, with the same desktop capabilities (or the capabilities subset), and its denext/desktop/window calls act on itself. The app stays up while any window is open. At most 8 windows at once besides the main one and the tray panel.
 - `interface OpenWindowOptions` — The options of a window to open (openWindow).
 - `quitApp(): Promise<boolean>` — Quit the app, like Electron's app.quit(): the onBeforeQuit handlers and then the onCloseRequested ones (with reason: "quit") of every guarded window are asked first, so a handler that answers false keeps it running.
 - `removeContentRules(identifier: string): Promise<void>` — Remove the list installed as identifier from every view and partition.
+- `removeWebViewExtension(partition: string, id: string): Promise<void>` — Remove a loaded browser extension from partition.
+- `respondWebViewExtensionPermission(requestId: number, allow: boolean): Promise<void>` — Answer a pending browser extension permission prompt (requestId from "extension-event").
 - `restoreWindow(): Promise<void>` — Bring the window back from minimized. @returns Once requested.
 - `setAlwaysOnTop(alwaysOnTop: boolean, level?: WindowLevel): Promise<void>` — Keep the window above other windows.
 - `setContentRules(webView: WebViewTarget, identifiers: string[] | null): Promise<void>` — The lists a web view this page made applies, in order, instead of its partition's ([]: none); null: its partition's again, as a new view does. A popup starts with its opener's. The view's next requests and documents see the change; a page already loaded keeps what it has until it reloads.
@@ -3914,6 +3925,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `setTitleVisibility(visibility: TitleVisibility): Promise<void>` — Hide the title text (or show it again) while the native title bar, its buttons and its drag area stay; the title still names the window in the Dock / taskbar, the Window menu, Mission Control and alt-tab. Each OS does it natively: macOS, Windows, and Linux only where GTK draws the title bar itself (client-side decorations). Under the "hidden" / "hiddenInset" title bar styles the title is never drawn; the choice applies again under "default".
 - `setToolbarStyle(style: ToolbarStyle): Promise<void>` — Lay the macOS title bar out with an empty toolbar in this style (macOS 11 and later; "automatic" removes it). Under the "hiddenInset" title bar style it sets the inset toolbar's style ("unifiedCompact": a shorter inset). While it is not "automatic", setTitleBarStyle("hidden") answers false.
 - `setVisibleOnAllWorkspaces(visible: boolean, options: { readonly visibleOnFullScreen?: boolean }): Promise<void>` — Show the window on every Space / virtual desktop (Electron's setVisibleOnAllWorkspaces), and with visibleOnFullScreen over full-screen apps too (macOS). Needs a runtime with it (visibleOnAllWorkspaces in windowCapabilities); on macOS a focusable: false window already joins every Space.
+- `setWebViewExtensionEnabled(partition: string, id: string, enabled: boolean): Promise<void>` — Enable or disable a loaded browser extension in partition.
 - `setWebViewPrivacyPolicy(opts: WebViewPrivacyPolicyOptions): Promise<void>` — Configure per-partition privacy controls (third-party cookie blocking and Global Privacy Control) for embedded web views.
 - `setWindowBackdrop(backdrop: WindowBackdrop, options?: WindowBackdropOptions): Promise<boolean>` — Put a backdrop behind the page: Mica / Acrylic / tabbed Mica on Windows 11, vibrancy on macOS. It shows where the page's background is transparent; "none" removes it.
 - `setWindowBounds(bounds: Partial<WindowBounds>): Promise<void>` — Move and / or resize the frame; missing fields keep their value. To reopen a window where the user left it, save normalBounds (and maximized / fullscreen) from getWindowState, then restore them here on the next launch.
@@ -3925,8 +3937,15 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `setWindowTitle(title: string): Promise<void>` — Set the native window title.
 - `shareFromWindow(data: WindowShareData): Promise<WindowShareResult>` — Show the OS share sheet over the window: macOS NSSharingServicePicker (anchored at x / y), Windows DataTransferManager (files go as their paths in the text). Linux has none (outcome "not_supported"). Needs a denext Deno Desktop runtime with share sheets (share in windowCapabilities); elsewhere it rejects unsupported. A file the app may not read rejects forbidden. share() in denext/mobile uses it for text and URLs, and falls back to the web where it can't.
 - `showWindow(): Promise<void>` — Show the window. @returns Once shown.
+- `speechRecognitionCapabilities(): Promise<SpeechRecognitionCapabilities>` — Query whether native OS speech recognition is supported on this machine and enabled in the app.
+- `interface SpeechRecognitionCapabilities` — Capabilities reported for native OS speech recognition.
+- `interface SpeechRecognitionEvent` — An event emitted by an active native speech recognition session.
+- `speechRecognitionLocales(): Promise<string[]>` — List BCP-47 locales supported by the OS speech recognizer (empty array off desktop or where unsupported).
 - `startDragSession(options?: DragSessionOptions): Promise<DragSession>` — Start a drag that can cross the app's windows, from a pointerdown or dragstart handler (while the mouse button is held). The OS is asked where the pointer is once per frame for as long as the button stays down, so the session follows the pointer over any window of the app and outside them: onMove reports the pointer on the screen and the window under it, the window under the pointer hears onDragSession events with the pointer in ITS page's coordinates, and releasing the button drops there.
 - `startFileDrag(items: readonly DragOutItem[], options: { readonly icon?: string }): Promise<DragOutResult>` — Drag files out of the window to another app or the desktop, as a copy. Call it while the mouse button is held: from the page's dragstart (call event.preventDefault() there) or a pointerdown followed by a move. Needs denext's pinned runtime (fileDragOut in windowCapabilities).
+- `startSpeechRecognition(options?: StartSpeechRecognitionOptions): Promise<void>` — Start native OS speech recognition. Transcription updates arrive via onSpeechRecognitionEvent.
+- `interface StartSpeechRecognitionOptions` — Options for startSpeechRecognition.
+- `stopSpeechRecognition(): Promise<void>` — Stop the active native OS speech recognition session.
 - `type TitleBarButton = "close" | "minimize" | "maximize" | "appmenu" | "menu" | "icon"` — A window button, as GTK's decoration layout names them.
 - `type TitleBarDoubleClick = "maximize" | "minimize" | "shade" | "lower" | "menu" | "none"` — What a double click on a title bar does: "maximize" (toggle), "minimize", "shade" (roll up), "lower", "menu" (the window menu) or "none".
 - `interface TitleBarPreferences` — How the user set up title bars (getTitleBarPreferences), for a page that hides the title bar and draws its own: put the window buttons where the user's other windows have them, and make a double click on the drag region do what a double click on a title bar does.
@@ -3941,6 +3960,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface WebViewBounds` — A web view's rectangle: CSS pixels, relative to the top-left of the window's page viewport.
 - `webViewCapabilities(): Promise<WebViewCapabilities>` — Whether this window can host web views, on which engine, and which of their features work (capture, evaluate, zOrder, zoom, find, devTools, contextMenu, print, clipboard, menuAccelerators, unhandledKeys, forwardKeys, blur, keyUp, forwardKeysBeforeMenu, downloadEvents, downloadPause, permissionRequests, popupWindows, clearBrowsingData, contentBlocking, contentBlockedCount). On a runtime without web views it resolves supported: false and every feature false; a feature the engine or runtime lacks is false, and its call rejects unsupported.
 - `interface WebViewCapabilities` — What webViewCapabilities answers.
+- `interface WebViewCdpSession` — Local loopback token-gated CDP server session returned by WebViewHandle.enableCdp.
 - `interface WebViewCertErrorEvent` — An interceptable TLS certificate error event (certificate-error).
 - `interface WebViewCertificateInfo` — Parsed X.509 certificate metadata for a leaf or chain certificate.
 - `interface WebViewClosedEvent` — A web view's closed event (WebViewEventMap).
@@ -3953,10 +3973,13 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `type WebViewDownloadState = "requested" | "progressing" | "completed" | "cancelled" | "interrupted"` — Where a download is in its life.
 - `type WebViewEngine = "cef" | "wkwebview" | "webview2" | "webkitgtk"` — An engine that hosts web views.
 - `interface WebViewEventMap` — The events a web view fires (WebViewHandle.on) and their payloads.
+- `type WebViewExtensionEvent = { kind: "action-updated"; partition: string; extensionId: string; enabled: boolean; badgeText?: string; title?: string } | { kind: "permission-request"; requestId: number; partition: string; extensionId: string; permissions: string[]; origins: string[] }` — Extension action or permission prompt event emitted on a web view.
+- `interface WebViewExtensionInfo` — Metadata for a loaded browser extension in a web view partition.
 - `type WebViewForwardKey = string | { readonly accelerator: string; readonly beforeMenu?: boolean }` — One forwardKeys entry: an accelerator ("CmdOrCtrl+W"), or { accelerator, beforeMenu }.
 - `interface WebViewHandle` — A web view (from createWebView, or win.createWebView in desktop.ts).
 - `interface WebViewKeyEvent` — A key event of a web view (WebViewEventMap's keydown / keyup).
 - `type WebViewLoadState = "loading" | "interactive" | "complete" | "failed"` — A web view's last load state.
+- `interface WebViewMediaState` — Media playback, mute, Picture-in-Picture, and MediaSession state of a web view.
 - `type WebViewNewWindowDisposition = "popup" | "tab" | "background-tab" | "foreground-tab" | "popup-window"` — Where a new-window link or popup was headed:
 - `type WebViewNewWindowEvent = { url: string; disposition: "popup" | "tab" | "background-tab" | "foreground-tab" } | { url: string; disposition: "popup-window"; windowId: number; webViewId: string; webView: WebViewHandle }` — A web view's new-window event (WebViewEventMap). For "popup-window" the popup is already open in a window of its own, with a view of its own: webView is its handle (the same calls and events as a view from createWebView; its openerId is this view's id), whose closed ends only the popup. The popup's window is not one of the app's windows (getWindows() doesn't list it): windowId is the runtime's id for it. A popup handed over while nothing listens to the opener's new-window is closed at once.
 - `interface WebViewPdfOptions` — Options for WebViewHandle.printToPdf.

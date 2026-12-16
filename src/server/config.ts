@@ -1057,6 +1057,22 @@ export interface DesktopCapabilitiesConfig {
    * (`NSCameraUsageDescription`, `com.apple.security.device.camera`).
    */
   camera?: boolean | DesktopMediaCaptureConfig;
+  /**
+   * Per-user local IPC (`listenLocalIpc` / `connectLocalIpc` from `denext/desktop`): grants
+   * `unix:$DENO_DESKTOP_IPC` (the app's per-user POSIX socket folder `<app data>/ipc` or Windows
+   * per-user named pipe prefix `\\.\pipe\<appId>.<user>.`) without global `--allow-write` or
+   * `--allow-net`. Requires `desktop.app.identifier` and a Deno Desktop runtime that expands
+   * `$DENO_DESKTOP_IPC`.
+   */
+  localIpc?: boolean;
+  /**
+   * Native OS speech recognition (`startSpeechRecognition` / `stopSpeechRecognition` /
+   * `speechRecognitionLocales` / `onSpeechRecognitionEvent` from `denext/desktop/window`):
+   * macOS `SFSpeechRecognizer`, Windows WinRT `SpeechRecognizer` (unsupported on Linux). On macOS,
+   * packaging writes `NSSpeechRecognitionUsageDescription` + `NSMicrophoneUsageDescription` into
+   * `Info.plist` and adds `com.apple.security.device.audio-input` to signed builds.
+   */
+  speechRecognition?: boolean | DesktopSpeechRecognitionConfig;
   /** The `echo` diagnostic capability (bridge connectivity check). */
   echo?: boolean;
   /** User extension module paths (`defineDesktopExtension`); each module's `name` is its cap name. */
@@ -1110,6 +1126,22 @@ export interface DesktopMicrophoneConfig {
    * ends an app that starts speech recognition without it. It needs no entitlement of its own.
    */
   speechRecognitionUsageDescription?: string;
+}
+
+/** `desktop.capabilities.speechRecognition` options. */
+export interface DesktopSpeechRecognitionConfig {
+  /**
+   * What macOS shows when asking the user for speech recognition permission
+   * (`NSSpeechRecognitionUsageDescription` in `Info.plist`). Default: `"<app name> uses speech
+   * recognition."`.
+   */
+  usageDescription?: string;
+  /**
+   * What macOS shows when asking the user for microphone permission if `microphone` is not also
+   * configured (`NSMicrophoneUsageDescription` in `Info.plist`). Default: `"<app name> uses your
+   * microphone."`.
+   */
+  microphoneUsageDescription?: string;
 }
 
 /** `desktop.capabilities.passkeys` options. */
@@ -1525,8 +1557,18 @@ export interface DesktopSidecarConfig {
 export interface DesktopSidecarDetachedConfig {
   /** End it once no app instance was attached this long, at least 1 000 ms (default: never). */
   exitAfterMs?: number;
-  /** Keep an instance another app version started instead of replacing it (default `false`). */
+  /**
+   * Keep an instance running across full-app updates (releasing rather than stopping on update,
+   * and reattaching instead of replacing an older app version's instance at launch; default
+   * `false`).
+   */
   keepAcrossUpdates?: boolean;
+  /**
+   * Optional version/generation label (letters, digits, `.`, `_`, `-`, 1–64 chars) so multiple
+   * versioned detached daemons for the same sidecar name (e.g. `"v2"` and `"v3"`) can coexist
+   * side-by-side in the registry without evicting each other.
+   */
+  instance?: string;
 }
 
 /**
@@ -1912,6 +1954,12 @@ export interface DesktopWebViewsConfig {
    * Denying (`false`) is always allowed. Default `false`.
    */
   allowCertBypass?: boolean;
+  /**
+   * Allow starting a local loopback, token-gated Chrome DevTools Protocol (CDP) server per
+   * non-ephemeral web view (`enableCdp()`, `openDevTools({ mode: "cdp" })`). Never allowed on
+   * private/ephemeral partitions. Default `false`.
+   */
+  allowCdp?: boolean;
 }
 
 /** A window size in CSS pixels ({@link DesktopConfig.minSize} / {@link DesktopConfig.maxSize}). */

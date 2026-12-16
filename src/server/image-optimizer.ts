@@ -278,11 +278,10 @@ function pathGlobMatches(pattern: string, pathname: string): boolean {
 
 /**
  * Read an image's intrinsic pixel dimensions straight from its header bytes —
- * PNG, GIF, JPEG, and WebP — WITHOUT decoding it. Lets the optimizer reject a
+ * PNG, GIF, JPEG, WebP, and AVIF — WITHOUT decoding it. Lets the optimizer reject a
  * decompression bomb (a tiny file that expands to an enormous raster) *before*
  * `new_from_byteslice` allocates the full bitmap. Returns null when the format
- * is unrecognized or the header is truncated; the caller then falls back to the
- * post-decode dimension guard.
+ * is unrecognized or the header is truncated; the caller refuses the source before decoding.
  *
  * @param b The raw source bytes.
  * @returns The intrinsic `{ width, height }`, or null if it can't be read.
@@ -660,7 +659,8 @@ const ascii = (text: string): number[] => [...text].map((c) => c.charCodeAt(0));
 
 /**
  * Raster image signatures, each a list of `[offset, bytes]` parts that must all match: PNG, JPEG,
- * GIF, WebP, AVIF / HEIF (an ISO-BMFF `ftyp` box), BMP, TIFF (both byte orders) and ICO.
+ * GIF, WebP, and AVIF / HEIF (an ISO-BMFF `ftyp` box). Formats without pre-decode dimension
+ * probing (TIFF, BMP, ICO) are refused before WASM decode (GHSA-8887-pcm3-cj28).
  */
 const IMAGE_SIGNATURES: ReadonlyArray<ReadonlyArray<readonly [number, readonly number[]]>> = [
   [[0, [0x89, 0x50, 0x4e, 0x47]]],
@@ -668,10 +668,6 @@ const IMAGE_SIGNATURES: ReadonlyArray<ReadonlyArray<readonly [number, readonly n
   [[0, ascii("GIF8")]],
   [[0, ascii("RIFF")], [8, ascii("WEBP")]],
   [[4, ascii("ftyp")]],
-  [[0, ascii("BM")]],
-  [[0, [0x49, 0x49, 0x2a, 0x00]]],
-  [[0, [0x4d, 0x4d, 0x00, 0x2a]]],
-  [[0, [0x00, 0x00, 0x01, 0x00]]],
 ];
 
 /** Whether `bytes` open with one of {@linkcode IMAGE_SIGNATURES}. */
@@ -847,10 +843,15 @@ async function loadAndEncode(
   }
   return await decodeResizeEncode(
     bytes,
-    (sw, sh) => ({
-      width,
-      height: Math.max(1, Math.round(width * (sh / sw))),
-    }),
+    (sw, sh) => {
+      // Never upscale past the source width: an extreme-aspect-ratio image (e.g. 1×12000)
+      // requested at w=3840 would otherwise expand to 3840×46,080,000 pixels (GHSA-7v27-pfr2-q832).
+      const tw = Math.min(width, sw);
+      return {
+        width: tw,
+        height: Math.max(1, Math.round(tw * (sh / sw))),
+      };
+    },
     format,
     quality,
   );
@@ -879,10 +880,13 @@ async function decodeResizeEncode(
   if (looksLikeSvg(bytes)) return new Response("unsupported image type", { status: 400 });
   const avif = isAvif(bytes);
   const probed = probeImageDimensions(bytes);
-  // An AVIF is decoded only once its declared size passed the limits: libavif would allocate
-  // whatever the file claims.
-  if (avif && !probed) return new Response("unsupported image type", { status: 400 });
-  if (probed && exceedsSourceLimits(probed.width, probed.height)) {
+  // Every source is decoded only once its header declares valid dimensions within the limits:
+  // unprobed formats (TIFF/BMP/ICO, truncated headers, non-images) are refused before WASM
+  // decode (GHSA-8887-pcm3-cj28).
+  if (!probed || probed.width <= 0 || probed.height <= 0) {
+    return new Response("unsupported image type", { status: 400 });
+  }
+  if (exceedsSourceLimits(probed.width, probed.height)) {
     return new Response("image too large", { status: 413 });
   }
   // Loaded outside the request: the codec is shared by every request (src/server/root-context.ts).
@@ -903,6 +907,9 @@ async function decodeResizeEncode(
     const sh = img.get_height();
     if (exceedsSourceLimits(sw, sh)) return new Response("image too large", { status: 413 });
     const size = target(sw, sh);
+    if (exceedsSourceLimits(size.width, size.height)) {
+      return new Response("image too large", { status: 413 });
+    }
     resized = resize(img, size.width, size.height, SamplingFilter.Lanczos3);
     if (!size.crop) return await encodeOutput(resized, size.width, size.height, format, quality);
     cropped = new PhotonImage(

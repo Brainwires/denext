@@ -1,224 +1,224 @@
 {
   "schema": 1,
-  "version": "3.0.0-denext.47",
-  "tag": "denext-runtime-v3.0.0-denext.47",
+  "version": "3.0.0-denext.48",
+  "tag": "denext-runtime-v3.0.0-denext.48",
   "repository": "https://github.com/Brainwires/deno",
   "deno": "2.9.8",
-  "denoSha": "2f9de60a1bdbe3a23ebd86cd231b87fed20c5544",
-  "laufeySha": "cb371cadc60e714ae93cefeef57b2988cc4ec3f0",
-  "laufeyApiVersion": 70,
+  "denoSha": "74d5d47f2b209d28d626342e8c5f51fd3601a559",
+  "laufeySha": "c7cec11799e4add66fc913078c0c09fb51f23519",
+  "laufeyApiVersion": 71,
   "targets": {
     "aarch64-apple-darwin": {
       "runtimeLib": "libdenort.dylib",
       "webview": {
-        "file": "deno-desktop-runtime-3.0.0-denext.47-aarch64-apple-darwin-webview.tar.gz",
-        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.47/deno-desktop-runtime-3.0.0-denext.47-aarch64-apple-darwin-webview.tar.gz",
-        "sha256": "d77175807054c83fbcd7816962c6fb85bb9e2857c314afce7dccefa3355536dc",
-        "size": 37143212,
+        "file": "deno-desktop-runtime-3.0.0-denext.48-aarch64-apple-darwin-webview.tar.gz",
+        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.48/deno-desktop-runtime-3.0.0-denext.48-aarch64-apple-darwin-webview.tar.gz",
+        "sha256": "50aed1b31e8622c4706c2f57c691a8ace232b7e632658bbf2c66cc4878839098",
+        "size": 37771071,
         "format": "tar.gz"
       },
       "cef": {
-        "file": "deno-desktop-runtime-3.0.0-denext.47-aarch64-apple-darwin-cef.tar.gz",
-        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.47/deno-desktop-runtime-3.0.0-denext.47-aarch64-apple-darwin-cef.tar.gz",
-        "sha256": "d7a15052697a7b84be067004144c11bfebdce56f9acf8753d6c4c8547a16059b",
-        "size": 192073738,
+        "file": "deno-desktop-runtime-3.0.0-denext.48-aarch64-apple-darwin-cef.tar.gz",
+        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.48/deno-desktop-runtime-3.0.0-denext.48-aarch64-apple-darwin-cef.tar.gz",
+        "sha256": "5181da3e8424cb37937210b155208f7b8f95943436dbf4c3fae163e111676c56",
+        "size": 192678296,
         "format": "tar.gz"
       }
     },
     "aarch64-pc-windows-msvc": {
       "runtimeLib": "denort.dll",
       "webview": {
-        "file": "deno-desktop-runtime-3.0.0-denext.47-aarch64-pc-windows-msvc-webview.zip",
-        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.47/deno-desktop-runtime-3.0.0-denext.47-aarch64-pc-windows-msvc-webview.zip",
-        "sha256": "3c8c42bedd53c40865b5c6a62aa75c2e2c403b83b9b52fd06f3d057b2fd2842d",
-        "size": 36705396,
+        "file": "deno-desktop-runtime-3.0.0-denext.48-aarch64-pc-windows-msvc-webview.zip",
+        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.48/deno-desktop-runtime-3.0.0-denext.48-aarch64-pc-windows-msvc-webview.zip",
+        "sha256": "f6682ec5c0fca51d0ff9475a8d80d3e3917254d9d98e4e40a5002d8a095579a7",
+        "size": 36818774,
         "format": "zip"
       },
       "cef": {
-        "file": "deno-desktop-runtime-3.0.0-denext.47-aarch64-pc-windows-msvc-cef.zip",
-        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.47/deno-desktop-runtime-3.0.0-denext.47-aarch64-pc-windows-msvc-cef.zip",
-        "sha256": "2acedf421740392f7a6047c1e422f90af16f8fbe376df78ba94358a6eb5c8529",
-        "size": 220163598,
+        "file": "deno-desktop-runtime-3.0.0-denext.48-aarch64-pc-windows-msvc-cef.zip",
+        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.48/deno-desktop-runtime-3.0.0-denext.48-aarch64-pc-windows-msvc-cef.zip",
+        "sha256": "d4eea33aac3f61df87be9c8f731903f6f1b6adff67004a4ef431d45414b0fc37",
+        "size": 220266010,
         "format": "zip"
       }
     },
     "aarch64-unknown-linux-gnu": {
       "runtimeLib": "libdenort.so",
       "webview": {
-        "file": "deno-desktop-runtime-3.0.0-denext.47-aarch64-unknown-linux-gnu-webview.tar.gz",
-        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.47/deno-desktop-runtime-3.0.0-denext.47-aarch64-unknown-linux-gnu-webview.tar.gz",
-        "sha256": "beb9e4008817ce90ba2577cffc305e27925805a2ad37fef1bd609b5e4d563ac6",
-        "size": 50077061,
+        "file": "deno-desktop-runtime-3.0.0-denext.48-aarch64-unknown-linux-gnu-webview.tar.gz",
+        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.48/deno-desktop-runtime-3.0.0-denext.48-aarch64-unknown-linux-gnu-webview.tar.gz",
+        "sha256": "c9cff2c8892387f014242400e756543e7fb361d4f181c9fef3b270dac74f2caf",
+        "size": 50178011,
         "format": "tar.gz"
       },
       "cef": {
-        "file": "deno-desktop-runtime-3.0.0-denext.47-aarch64-unknown-linux-gnu-cef.tar.gz",
-        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.47/deno-desktop-runtime-3.0.0-denext.47-aarch64-unknown-linux-gnu-cef.tar.gz",
-        "sha256": "526a9c1e6f2f81a0018a9b9c38bbc77b33e76d596cb6bbb06b4d14cadd50ec9f",
-        "size": 234399981,
+        "file": "deno-desktop-runtime-3.0.0-denext.48-aarch64-unknown-linux-gnu-cef.tar.gz",
+        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.48/deno-desktop-runtime-3.0.0-denext.48-aarch64-unknown-linux-gnu-cef.tar.gz",
+        "sha256": "b04dadcf7bb76148d1b7696f25920ea5b4c2e5683a0a2a2e41a2f50837a16047",
+        "size": 234512656,
         "format": "tar.gz"
       }
     },
     "x86_64-apple-darwin": {
       "runtimeLib": "libdenort.dylib",
       "webview": {
-        "file": "deno-desktop-runtime-3.0.0-denext.47-x86_64-apple-darwin-webview.tar.gz",
-        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.47/deno-desktop-runtime-3.0.0-denext.47-x86_64-apple-darwin-webview.tar.gz",
-        "sha256": "27ac21865dbbac55e0a41a9b7176119a26b8fb123b2cb5a5cef60c6bcad4d4ef",
-        "size": 41398331,
+        "file": "deno-desktop-runtime-3.0.0-denext.48-x86_64-apple-darwin-webview.tar.gz",
+        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.48/deno-desktop-runtime-3.0.0-denext.48-x86_64-apple-darwin-webview.tar.gz",
+        "sha256": "ac6707eaca50fb5be70dd211d68e0af477bb3c8f6a131ffa51738285e5aeb8ba",
+        "size": 41535868,
         "format": "tar.gz"
       },
       "cef": {
-        "file": "deno-desktop-runtime-3.0.0-denext.47-x86_64-apple-darwin-cef.tar.gz",
-        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.47/deno-desktop-runtime-3.0.0-denext.47-x86_64-apple-darwin-cef.tar.gz",
-        "sha256": "a7b5f55b986b620e244a090eb070163565d1294702f5dbbe844cf9fa563db80a",
-        "size": 207023937,
+        "file": "deno-desktop-runtime-3.0.0-denext.48-x86_64-apple-darwin-cef.tar.gz",
+        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.48/deno-desktop-runtime-3.0.0-denext.48-x86_64-apple-darwin-cef.tar.gz",
+        "sha256": "2d8481045a64349850743208f8715b2d4719c3534d8d069c0e77a8cb2619a3a1",
+        "size": 207143437,
         "format": "tar.gz"
       }
     },
     "x86_64-pc-windows-msvc": {
       "runtimeLib": "denort.dll",
       "webview": {
-        "file": "deno-desktop-runtime-3.0.0-denext.47-x86_64-pc-windows-msvc-webview.zip",
-        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.47/deno-desktop-runtime-3.0.0-denext.47-x86_64-pc-windows-msvc-webview.zip",
-        "sha256": "2c0f3a0fad587a9a3a2460bf480f66455183af17704f38326388091a142d3f4c",
-        "size": 39188377,
+        "file": "deno-desktop-runtime-3.0.0-denext.48-x86_64-pc-windows-msvc-webview.zip",
+        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.48/deno-desktop-runtime-3.0.0-denext.48-x86_64-pc-windows-msvc-webview.zip",
+        "sha256": "2517428ddba353c244b9d2350654cfa50c6267f11f03599b66f7cd9a7c5078d8",
+        "size": 39305002,
         "format": "zip"
       },
       "cef": {
-        "file": "deno-desktop-runtime-3.0.0-denext.47-x86_64-pc-windows-msvc-cef.zip",
-        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.47/deno-desktop-runtime-3.0.0-denext.47-x86_64-pc-windows-msvc-cef.zip",
-        "sha256": "74d52f478cba26fc3ebe0f3d074b1f9d0a754dac300e84189740e10a91cbce03",
-        "size": 228159649,
+        "file": "deno-desktop-runtime-3.0.0-denext.48-x86_64-pc-windows-msvc-cef.zip",
+        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.48/deno-desktop-runtime-3.0.0-denext.48-x86_64-pc-windows-msvc-cef.zip",
+        "sha256": "0766b3dc4e3219767aa05f335b1ce90db4c9873af66965959d63b5ec5407860f",
+        "size": 228266330,
         "format": "zip"
       }
     },
     "x86_64-unknown-linux-gnu": {
       "runtimeLib": "libdenort.so",
       "webview": {
-        "file": "deno-desktop-runtime-3.0.0-denext.47-x86_64-unknown-linux-gnu-webview.tar.gz",
-        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.47/deno-desktop-runtime-3.0.0-denext.47-x86_64-unknown-linux-gnu-webview.tar.gz",
-        "sha256": "3829328da9dcd4271d10cdfe8acf8f7a996324c76fb3e777bfe43d908cbb6174",
-        "size": 49373039,
+        "file": "deno-desktop-runtime-3.0.0-denext.48-x86_64-unknown-linux-gnu-webview.tar.gz",
+        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.48/deno-desktop-runtime-3.0.0-denext.48-x86_64-unknown-linux-gnu-webview.tar.gz",
+        "sha256": "f18085e18a0ac0092f32ea566875391409344eeae4a6e744a56cc9a2b9189f1f",
+        "size": 49492278,
         "format": "tar.gz"
       },
       "cef": {
-        "file": "deno-desktop-runtime-3.0.0-denext.47-x86_64-unknown-linux-gnu-cef.tar.gz",
-        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.47/deno-desktop-runtime-3.0.0-denext.47-x86_64-unknown-linux-gnu-cef.tar.gz",
-        "sha256": "6203a5afbe55f4c5db9b95c8ea36b3f297b6773b460c8c696cbc95218a9ba12b",
-        "size": 219811586,
+        "file": "deno-desktop-runtime-3.0.0-denext.48-x86_64-unknown-linux-gnu-cef.tar.gz",
+        "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.48/deno-desktop-runtime-3.0.0-denext.48-x86_64-unknown-linux-gnu-cef.tar.gz",
+        "sha256": "d65fa0a39b210e4bc3fd5c074dfe0cda66999480b301ab833418308add37b4da",
+        "size": 219923053,
         "format": "tar.gz"
       }
     }
   },
   "rollback": {
-    "version": "3.0.0-denext.46",
-    "tag": "denext-runtime-v3.0.0-denext.46",
+    "version": "3.0.0-denext.47",
+    "tag": "denext-runtime-v3.0.0-denext.47",
     "repository": "https://github.com/Brainwires/deno",
     "deno": "2.9.8",
-    "denoSha": "f288fadc3c24ba469ebb8033d4aed37cc825baf2",
-    "laufeySha": "3795e4927e4a4d211a730da4624c12dfea6ee441",
-    "laufeyApiVersion": 69,
+    "denoSha": "2f9de60a1bdbe3a23ebd86cd231b87fed20c5544",
+    "laufeySha": "cb371cadc60e714ae93cefeef57b2988cc4ec3f0",
+    "laufeyApiVersion": 70,
     "targets": {
       "aarch64-apple-darwin": {
         "runtimeLib": "libdenort.dylib",
         "webview": {
-          "file": "deno-desktop-runtime-3.0.0-denext.46-aarch64-apple-darwin-webview.tar.gz",
-          "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.46/deno-desktop-runtime-3.0.0-denext.46-aarch64-apple-darwin-webview.tar.gz",
-          "sha256": "3b16ba7cb76f1951aa1b4e0be1980f7014fae9fade155ffca0c7091940184d87",
-          "size": 37639047,
+          "file": "deno-desktop-runtime-3.0.0-denext.47-aarch64-apple-darwin-webview.tar.gz",
+          "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.47/deno-desktop-runtime-3.0.0-denext.47-aarch64-apple-darwin-webview.tar.gz",
+          "sha256": "d77175807054c83fbcd7816962c6fb85bb9e2857c314afce7dccefa3355536dc",
+          "size": 37143212,
           "format": "tar.gz"
         },
         "cef": {
-          "file": "deno-desktop-runtime-3.0.0-denext.46-aarch64-apple-darwin-cef.tar.gz",
-          "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.46/deno-desktop-runtime-3.0.0-denext.46-aarch64-apple-darwin-cef.tar.gz",
-          "sha256": "df9b842ca4c9b63cee61c1f8d7bdfe129a20c4fcd955412839fb9720fdea1502",
-          "size": 192574572,
+          "file": "deno-desktop-runtime-3.0.0-denext.47-aarch64-apple-darwin-cef.tar.gz",
+          "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.47/deno-desktop-runtime-3.0.0-denext.47-aarch64-apple-darwin-cef.tar.gz",
+          "sha256": "d7a15052697a7b84be067004144c11bfebdce56f9acf8753d6c4c8547a16059b",
+          "size": 192073738,
           "format": "tar.gz"
         }
       },
       "aarch64-pc-windows-msvc": {
         "runtimeLib": "denort.dll",
         "webview": {
-          "file": "deno-desktop-runtime-3.0.0-denext.46-aarch64-pc-windows-msvc-webview.zip",
-          "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.46/deno-desktop-runtime-3.0.0-denext.46-aarch64-pc-windows-msvc-webview.zip",
-          "sha256": "d30ec81c17fbb19f69c63ce58ce2208f50368999f119ef6f4ed4f8975f38a7eb",
-          "size": 36699535,
+          "file": "deno-desktop-runtime-3.0.0-denext.47-aarch64-pc-windows-msvc-webview.zip",
+          "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.47/deno-desktop-runtime-3.0.0-denext.47-aarch64-pc-windows-msvc-webview.zip",
+          "sha256": "3c8c42bedd53c40865b5c6a62aa75c2e2c403b83b9b52fd06f3d057b2fd2842d",
+          "size": 36705396,
           "format": "zip"
         },
         "cef": {
-          "file": "deno-desktop-runtime-3.0.0-denext.46-aarch64-pc-windows-msvc-cef.zip",
-          "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.46/deno-desktop-runtime-3.0.0-denext.46-aarch64-pc-windows-msvc-cef.zip",
-          "sha256": "2dd73b752550c92808a52d059f72555bd3ee9928f9508f22de879d6e694befb9",
-          "size": 220157899,
+          "file": "deno-desktop-runtime-3.0.0-denext.47-aarch64-pc-windows-msvc-cef.zip",
+          "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.47/deno-desktop-runtime-3.0.0-denext.47-aarch64-pc-windows-msvc-cef.zip",
+          "sha256": "2acedf421740392f7a6047c1e422f90af16f8fbe376df78ba94358a6eb5c8529",
+          "size": 220163598,
           "format": "zip"
         }
       },
       "aarch64-unknown-linux-gnu": {
         "runtimeLib": "libdenort.so",
         "webview": {
-          "file": "deno-desktop-runtime-3.0.0-denext.46-aarch64-unknown-linux-gnu-webview.tar.gz",
-          "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.46/deno-desktop-runtime-3.0.0-denext.46-aarch64-unknown-linux-gnu-webview.tar.gz",
-          "sha256": "372a008f42049dafd4ce0673ee4003b8e3ab7a5d746d5c65e64818d71c793039",
-          "size": 50066756,
+          "file": "deno-desktop-runtime-3.0.0-denext.47-aarch64-unknown-linux-gnu-webview.tar.gz",
+          "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.47/deno-desktop-runtime-3.0.0-denext.47-aarch64-unknown-linux-gnu-webview.tar.gz",
+          "sha256": "beb9e4008817ce90ba2577cffc305e27925805a2ad37fef1bd609b5e4d563ac6",
+          "size": 50077061,
           "format": "tar.gz"
         },
         "cef": {
-          "file": "deno-desktop-runtime-3.0.0-denext.46-aarch64-unknown-linux-gnu-cef.tar.gz",
-          "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.46/deno-desktop-runtime-3.0.0-denext.46-aarch64-unknown-linux-gnu-cef.tar.gz",
-          "sha256": "ebd6354e77d5f9ae7b32d86c2923b0c3f876bf475683465fd6d19f5bdd06abb7",
-          "size": 234407506,
+          "file": "deno-desktop-runtime-3.0.0-denext.47-aarch64-unknown-linux-gnu-cef.tar.gz",
+          "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.47/deno-desktop-runtime-3.0.0-denext.47-aarch64-unknown-linux-gnu-cef.tar.gz",
+          "sha256": "526a9c1e6f2f81a0018a9b9c38bbc77b33e76d596cb6bbb06b4d14cadd50ec9f",
+          "size": 234399981,
           "format": "tar.gz"
         }
       },
       "x86_64-apple-darwin": {
         "runtimeLib": "libdenort.dylib",
         "webview": {
-          "file": "deno-desktop-runtime-3.0.0-denext.46-x86_64-apple-darwin-webview.tar.gz",
-          "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.46/deno-desktop-runtime-3.0.0-denext.46-x86_64-apple-darwin-webview.tar.gz",
-          "sha256": "a7e2b5af944124ece5295da98165e31efe0ed53ea552c34a31b38058a6abe7a6",
-          "size": 41395294,
+          "file": "deno-desktop-runtime-3.0.0-denext.47-x86_64-apple-darwin-webview.tar.gz",
+          "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.47/deno-desktop-runtime-3.0.0-denext.47-x86_64-apple-darwin-webview.tar.gz",
+          "sha256": "27ac21865dbbac55e0a41a9b7176119a26b8fb123b2cb5a5cef60c6bcad4d4ef",
+          "size": 41398331,
           "format": "tar.gz"
         },
         "cef": {
-          "file": "deno-desktop-runtime-3.0.0-denext.46-x86_64-apple-darwin-cef.tar.gz",
-          "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.46/deno-desktop-runtime-3.0.0-denext.46-x86_64-apple-darwin-cef.tar.gz",
-          "sha256": "08626e331155662d3160a759715308f17b0f751285874a2a81ed28312a911dbd",
-          "size": 207021675,
+          "file": "deno-desktop-runtime-3.0.0-denext.47-x86_64-apple-darwin-cef.tar.gz",
+          "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.47/deno-desktop-runtime-3.0.0-denext.47-x86_64-apple-darwin-cef.tar.gz",
+          "sha256": "a7b5f55b986b620e244a090eb070163565d1294702f5dbbe844cf9fa563db80a",
+          "size": 207023937,
           "format": "tar.gz"
         }
       },
       "x86_64-pc-windows-msvc": {
         "runtimeLib": "denort.dll",
         "webview": {
-          "file": "deno-desktop-runtime-3.0.0-denext.46-x86_64-pc-windows-msvc-webview.zip",
-          "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.46/deno-desktop-runtime-3.0.0-denext.46-x86_64-pc-windows-msvc-webview.zip",
-          "sha256": "9e0893fc8e9474f7ebc7f49667e50342f2d0b5eaf2026f76061703e48ee8fd6d",
-          "size": 39190947,
+          "file": "deno-desktop-runtime-3.0.0-denext.47-x86_64-pc-windows-msvc-webview.zip",
+          "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.47/deno-desktop-runtime-3.0.0-denext.47-x86_64-pc-windows-msvc-webview.zip",
+          "sha256": "2c0f3a0fad587a9a3a2460bf480f66455183af17704f38326388091a142d3f4c",
+          "size": 39188377,
           "format": "zip"
         },
         "cef": {
-          "file": "deno-desktop-runtime-3.0.0-denext.46-x86_64-pc-windows-msvc-cef.zip",
-          "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.46/deno-desktop-runtime-3.0.0-denext.46-x86_64-pc-windows-msvc-cef.zip",
-          "sha256": "b7a55e2302aea4f4966677e677499e1fa8ead8a6d3cefb119fcc882fadc1ae56",
-          "size": 228162534,
+          "file": "deno-desktop-runtime-3.0.0-denext.47-x86_64-pc-windows-msvc-cef.zip",
+          "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.47/deno-desktop-runtime-3.0.0-denext.47-x86_64-pc-windows-msvc-cef.zip",
+          "sha256": "74d52f478cba26fc3ebe0f3d074b1f9d0a754dac300e84189740e10a91cbce03",
+          "size": 228159649,
           "format": "zip"
         }
       },
       "x86_64-unknown-linux-gnu": {
         "runtimeLib": "libdenort.so",
         "webview": {
-          "file": "deno-desktop-runtime-3.0.0-denext.46-x86_64-unknown-linux-gnu-webview.tar.gz",
-          "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.46/deno-desktop-runtime-3.0.0-denext.46-x86_64-unknown-linux-gnu-webview.tar.gz",
-          "sha256": "27578b839a05c12f708abfc5e988b75a5a35ad7f19a720b3a74232d9feef1524",
-          "size": 49370132,
+          "file": "deno-desktop-runtime-3.0.0-denext.47-x86_64-unknown-linux-gnu-webview.tar.gz",
+          "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.47/deno-desktop-runtime-3.0.0-denext.47-x86_64-unknown-linux-gnu-webview.tar.gz",
+          "sha256": "3829328da9dcd4271d10cdfe8acf8f7a996324c76fb3e777bfe43d908cbb6174",
+          "size": 49373039,
           "format": "tar.gz"
         },
         "cef": {
-          "file": "deno-desktop-runtime-3.0.0-denext.46-x86_64-unknown-linux-gnu-cef.tar.gz",
-          "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.46/deno-desktop-runtime-3.0.0-denext.46-x86_64-unknown-linux-gnu-cef.tar.gz",
-          "sha256": "f1897f58cc4979907a5e0fcb2c44487787360aeca239845c852cc721cea4357d",
-          "size": 219812155,
+          "file": "deno-desktop-runtime-3.0.0-denext.47-x86_64-unknown-linux-gnu-cef.tar.gz",
+          "url": "https://github.com/Brainwires/deno/releases/download/denext-runtime-v3.0.0-denext.47/deno-desktop-runtime-3.0.0-denext.47-x86_64-unknown-linux-gnu-cef.tar.gz",
+          "sha256": "6203a5afbe55f4c5db9b95c8ea36b3f297b6773b460c8c696cbc95218a9ba12b",
+          "size": 219811586,
           "format": "tar.gz"
         }
       }

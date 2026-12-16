@@ -29,6 +29,7 @@ import {
   desktopBakedCapabilitiesRuntime,
   desktopDataTokenRuntime,
   desktopDataTokenRuntimeProblem,
+  desktopIpcTokenRuntime,
   desktopSidecarIntegrityRuntime,
   desktopUnixTokenRuntime,
   macSecureStoreRuntime,
@@ -42,7 +43,12 @@ import {
 import { netSplitFlags } from "./net-permissions.ts";
 import type { SidecarDefinition } from "../desktop/sidecar.ts";
 import { LOGIN_SHELL_PATHS } from "../desktop/sidecar-login-env.ts";
-import { isDesktopUnixTokenEntry, permissionListError } from "../desktop/permission-entries.ts";
+import {
+  DESKTOP_IPC_NET_ENTRY,
+  isDesktopIpcTokenEntry,
+  isDesktopUnixTokenEntry,
+  permissionListError,
+} from "../desktop/permission-entries.ts";
 import { PTY_DEFAULT_SHELLS, resolvePtyConfig } from "../desktop/pty-config.ts";
 import {
   WINDOWS_EXPLORER,
@@ -537,6 +543,35 @@ export const DESKTOP_CAPABILITIES: Readonly<Record<string, DesktopCapabilityEntr
       'camera: macOS asks the user once, with the text in desktop.capabilities.camera = { usageDescription } (Info.plist NSCameraUsageDescription; default "<app> uses your camera."); a signed build gets the com.apple.security.device.camera entitlement. Windows has no prompt: with its privacy switch off (Settings › Privacy & security › Camera, "Let desktop apps access your camera") the window refuses the device and appCapabilities().cameraAccess reads "denied" with the reason (where the runtime reports device access, as the pinned one does; "unknown" elsewhere). Linux asks nobody.',
     ],
   },
+  "local-ipc": {
+    key: "localIpc",
+    value: true,
+    api: ["listenLocalIpc (denext/desktop)", "connectLocalIpc (denext/desktop)"],
+    all: { net: [DESKTOP_IPC_NET_ENTRY] },
+    trust: "scoped",
+    notes:
+      "per-user local IPC (Unix domain sockets / Windows named pipes) scoped to the app's runtime directory (pinned runtime)",
+    manual: [
+      "local-ipc: bakes unix:$DENO_DESKTOP_IPC (scoped to <app data>/ipc with read/write on macOS/Linux, and \\\\.\\pipe\\<appId>.<user>. on Windows); requires desktop.app.identifier and a Deno Desktop runtime that expands $DENO_DESKTOP_IPC.",
+    ],
+  },
+  "speech-recognition": {
+    key: "speechRecognition",
+    value: true,
+    api: [
+      "speechRecognitionCapabilities (denext/desktop/window)",
+      "startSpeechRecognition (denext/desktop/window)",
+      "stopSpeechRecognition (denext/desktop/window)",
+      "speechRecognitionLocales (denext/desktop/window)",
+      "onSpeechRecognitionEvent (denext/desktop/window)",
+    ],
+    trust: "scoped",
+    notes:
+      "native on-device speech recognition: macOS SFSpeechRecognizer, Windows WinRT SpeechRecognizer (pinned runtime)",
+    manual: [
+      "speech-recognition: macOS asks the user once using NSSpeechRecognitionUsageDescription (desktop.capabilities.speechRecognition = { usageDescription }) and NSMicrophoneUsageDescription, and a signed build gets the com.apple.security.device.audio-input entitlement. Linux reports unsupported.",
+    ],
+  },
   passkeys: {
     key: "passkeys",
     // Fail closed: an empty pin allows no relying party until the project lists its own.
@@ -743,6 +778,12 @@ export interface DesktopBuildFlagOptions {
    * Needs `desktop.app.identifier`. Default: `desktopUnixTokenRuntime()`.
    */
   readonly unixTokenScope?: boolean;
+  /**
+   * The runtime expands `unix:$DENO_DESKTOP_IPC` to the app's per-user local IPC namespace
+   * (`desktopIpcTokenRuntime` detects it). Needs `desktop.app.identifier`.
+   * Default: `desktopIpcTokenRuntime()`.
+   */
+  readonly ipcTokenScope?: boolean;
   /**
    * What `desktop.permissions: "strict"` does when it cannot be honoured (the runtime does not
    * expand the folder tokens, or `desktop.app.identifier` is unset; see
@@ -1590,17 +1631,27 @@ function checkUnixTokenGrants(
   const listed = tokens.map((e) => JSON.stringify(e)).join(", ");
   if (!hasIdentifier(cfg)) {
     throw new Error(
-      `denext: the network grant ${listed} names the app's folders, which needs ` +
-        "desktop.app.identifier (the runtime expands the token from it)",
+      `denext: the network grant ${listed} names the app's folders or local IPC namespace, ` +
+        "which needs desktop.app.identifier (the runtime expands the token from it)",
     );
   }
-  if (!(options.unixTokenScope ?? desktopUnixTokenRuntime())) {
+  const ipcTokens = tokens.filter(isDesktopIpcTokenEntry);
+  if (ipcTokens.length > 0 && !(options.ipcTokenScope ?? desktopIpcTokenRuntime())) {
     throw new Error(
-      `denext: the network grant ${listed} names the app's folders, but the Deno Desktop runtime ` +
-        "this build uses does not expand $DENO_DESKTOP_DATA / $DENO_DESKTOP_CACHE after unix: and " +
-        "the app would refuse to start. Build on denext's pinned runtime and toolchain (unset " +
-        "DENEXT_DESKTOP_RUNTIME / DENEXT_DESKTOP_RUNTIME_DIR; `denext upgrade` for a newer pin), " +
-        "or name an absolute socket path",
+      `denext: the network grant ${ipcTokens.map((e) => JSON.stringify(e)).join(", ")} needs a ` +
+        "Deno Desktop runtime that expands $DENO_DESKTOP_IPC after unix:, " +
+        "else the app would refuse to start. Build on denext's pinned runtime and toolchain " +
+        "(unset DENEXT_DESKTOP_RUNTIME / DENEXT_DESKTOP_RUNTIME_DIR; `denext upgrade` for a newer pin)",
+    );
+  }
+  const folderTokens = tokens.filter((e) => !isDesktopIpcTokenEntry(e));
+  if (folderTokens.length > 0 && !(options.unixTokenScope ?? desktopUnixTokenRuntime())) {
+    throw new Error(
+      `denext: the network grant ${folderTokens.map((e) => JSON.stringify(e)).join(", ")} names ` +
+        "the app's folders, but the Deno Desktop runtime this build uses does not expand " +
+        "$DENO_DESKTOP_DATA / $DENO_DESKTOP_CACHE after unix: and the app would refuse to start. " +
+        "Build on denext's pinned runtime and toolchain (unset DENEXT_DESKTOP_RUNTIME / " +
+        "DENEXT_DESKTOP_RUNTIME_DIR; `denext upgrade` for a newer pin), or name an absolute socket path",
     );
   }
 }
@@ -1718,6 +1769,33 @@ function strictEnvFlag(extra: DesktopPermissionSet, cfg: DesktopFlagConfig): str
   return `--allow-env=${[...names].sort().join(",")}`;
 }
 
+/** Build the outbound (`connect`) and inbound (`listen`) network grant sets for `desktopBuildFlags`. */
+function desktopNetGrantSets(
+  cfg: DesktopFlagConfig,
+  extra: DesktopPermissionSet,
+  options: DesktopBuildFlagOptions,
+): { connect: Set<string>; listen: Set<string> } {
+  const connect = new Set<string>([
+    ...DESKTOP_LISTEN_BASELINE,
+    ...(extra.net ?? []),
+    ...(extra.netConnect ?? []),
+  ]);
+  const proxyHost = proxyNetHost(cfg.spa?.proxy);
+  if (proxyHost) connect.add(proxyHost);
+  for (const host of updateNetHosts(cfg.desktop?.update)) connect.add(host);
+  const listen = new Set<string>([
+    ...DESKTOP_LISTEN_BASELINE,
+    ...(extra.net ?? []),
+    ...(extra.netListen ?? []),
+  ]);
+  if ((cfg.desktop?.capabilities as { localIpc?: unknown } | undefined)?.localIpc === true) {
+    connect.add(DESKTOP_IPC_NET_ENTRY);
+    listen.add(DESKTOP_IPC_NET_ENTRY);
+  }
+  checkUnixTokenGrants([...connect, ...listen], cfg, options);
+  return { connect, listen };
+}
+
 /**
  * The full `--allow-*` flag list to bake into the `deno desktop` binary for `os` — the
  * least-privilege replacement for `-A` in the package scripts — derived from the WHOLE project
@@ -1788,21 +1866,8 @@ export function desktopBuildFlags(
   const capFlags = capabilityFlags(cfg, os, options);
 
   // net: baseline loopback + a non-loopback spa.proxy host + the update hosts (all outbound) +
-  // extraPermissions' net (both ways), netConnect and netListen.
-  const connect = new Set<string>([
-    ...DESKTOP_LISTEN_BASELINE,
-    ...(extra.net ?? []),
-    ...(extra.netConnect ?? []),
-  ]);
-  const proxyHost = proxyNetHost(cfg.spa?.proxy);
-  if (proxyHost) connect.add(proxyHost);
-  for (const host of updateNetHosts(cfg.desktop?.update)) connect.add(host);
-  const listen = new Set<string>([
-    ...DESKTOP_LISTEN_BASELINE,
-    ...(extra.net ?? []),
-    ...(extra.netListen ?? []),
-  ]);
-  checkUnixTokenGrants([...connect, ...listen], cfg, options);
+  // extraPermissions' net (both ways), netConnect and netListen + localIpc token.
+  const { connect, listen } = desktopNetGrantSets(cfg, extra, options);
 
   const { run, ffi, sys } = bakeableSets(capFlags, extra);
   const strict = strictMode(cfg, options);

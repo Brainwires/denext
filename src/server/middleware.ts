@@ -275,17 +275,41 @@ function passthroughHeaders(source: Headers): Headers | undefined {
     any = true;
   }
   for (const [k, v] of source) {
-    if (
-      k === MIDDLEWARE_NEXT_HEADER || k === MIDDLEWARE_REWRITE_HEADER ||
-      k === MIDDLEWARE_OVERRIDE_HEADER || k.startsWith(MIDDLEWARE_REQUEST_PREFIX) ||
-      k === "set-cookie"
-    ) {
-      continue; // intent/request-override markers must not leak to the client
+    if (k.startsWith("x-middleware-") || k === "set-cookie") {
+      continue; // internal middleware headers must never leak to the client (GHSA-f3mh-rxg3-f5g2)
     }
     out.set(k, v);
     any = true;
   }
   return any ? out : undefined;
+}
+
+/**
+ * Strip any internal `x-middleware-*` headers from an outgoing HTTP response so
+ * `x-middleware-request-cookie`, `x-middleware-set-cookie`, `x-middleware-next`, etc.
+ * can never leak to clients (GHSA-f3mh-rxg3-f5g2). Zero-allocation when none are present.
+ *
+ * @param res The outgoing response.
+ * @returns `res` unchanged when clean, or a copy without `x-middleware-*` headers.
+ */
+export function stripMiddlewareResponseHeaders(res: Response): Response {
+  let hasInternal = false;
+  for (const [k] of res.headers) {
+    if (k.startsWith("x-middleware-")) {
+      hasInternal = true;
+      break;
+    }
+  }
+  if (!hasInternal) return res;
+  const headers = new Headers(res.headers);
+  for (const [k] of res.headers) {
+    if (k.startsWith("x-middleware-")) headers.delete(k);
+  }
+  return new Response(res.body, {
+    status: res.status,
+    statusText: res.statusText,
+    headers,
+  });
 }
 
 /**
@@ -460,18 +484,42 @@ export function matches(
 
 /** `has` all hold and `missing` none hold. */
 function conditionsHold(entry: MatcherEntry, ctx: MatchContext): boolean {
-  return (entry.has ?? []).every((c) => conditionHolds(c, ctx)) &&
-    !(entry.missing ?? []).some((c) => conditionHolds(c, ctx));
+  return (entry.has ?? []).every((c) => conditionHolds(c, ctx, "has")) &&
+    !(entry.missing ?? []).some((c) => conditionHolds(c, ctx, "missing"));
 }
 
-function conditionHolds(c: MatcherCondition, ctx: MatchContext): boolean {
+function conditionHolds(
+  c: MatcherCondition,
+  ctx: MatchContext,
+  kind: "has" | "missing",
+): boolean {
+  if (c.type === "query") return queryConditionHolds(c, ctx, kind);
   const actual = conditionValue(c, ctx);
   if (actual === null || actual === undefined) return false;
   if (c.value === undefined) return true;
   return valueMatcher(c.value).test(actual);
 }
 
-/** The request's current value for a condition, or null when absent. */
+/**
+ * Evaluate a `query` condition across ALL occurrences of `c.key` (GHSA-v3w4-h9c5-whmh):
+ * fail closed for middleware execution so duplicate params like `?admin=0&admin=1` or
+ * `?mode=public&mode=admin` cannot smuggle past a matcher. `has` holds when ANY occurrence
+ * matches; `missing` exempts only when EVERY occurrence matches.
+ */
+function queryConditionHolds(
+  c: MatcherCondition,
+  ctx: MatchContext,
+  kind: "has" | "missing",
+): boolean {
+  if (!c.key) return false;
+  const values = ctx.url.searchParams.getAll(c.key);
+  if (values.length === 0) return false;
+  if (c.value === undefined) return true;
+  const re = valueMatcher(c.value);
+  return kind === "has" ? values.some((v) => re.test(v)) : values.every((v) => re.test(v));
+}
+
+/** The request's current value for a non-query condition, or null when absent. */
 function conditionValue(c: MatcherCondition, ctx: MatchContext): string | null {
   switch (c.type) {
     case "header":
@@ -482,8 +530,6 @@ function conditionValue(c: MatcherCondition, ctx: MatchContext): string | null {
       if (!c.key) return null;
       noteMatcherHeaderRead("cookie");
       return getCookies(ctx.request.headers)[c.key] ?? null;
-    case "query":
-      return c.key ? ctx.url.searchParams.get(c.key) : null;
     case "host":
       return ctx.url.hostname;
     default:
@@ -594,13 +640,13 @@ async function runEntry(
     return {
       type: "rewrite",
       url: rewriteUrl(result.destination, url),
-      headers: result.headers ? new Headers(result.headers) : undefined,
+      headers: result.headers ? passthroughHeaders(new Headers(result.headers)) : undefined,
     };
   }
   if (isNext(result)) {
     return {
       type: "next",
-      headers: result.headers ? new Headers(result.headers) : undefined,
+      headers: result.headers ? passthroughHeaders(new Headers(result.headers)) : undefined,
     };
   }
   return { type: "next" };

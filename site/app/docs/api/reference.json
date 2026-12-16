@@ -7805,7 +7805,7 @@
           "name": "VERSION",
           "slug": "VERSION",
           "kind": "variable",
-          "signature": "VERSION: \"4.30.0\"",
+          "signature": "VERSION: \"4.31.0\"",
           "doc": "The denext framework version.",
           "docFull": "The denext framework version.",
           "params": [],
@@ -17126,6 +17126,18 @@
             },
             {
               "kind": "property",
+              "name": "localIpc",
+              "signature": "localIpc?: boolean",
+              "doc": "Per-user local IPC (`listenLocalIpc` / `connectLocalIpc` from `denext/desktop`): grants\n`unix:$DENO_DESKTOP_IPC` (the app's per-user POSIX socket folder `<app data>/ipc` or Windows\nper-user named pipe prefix `\\\\.\\pipe\\<appId>.<user>.`) without global `--allow-write` or\n`--allow-net`. Requires `desktop.app.identifier` and a Deno Desktop runtime that expands\n`$DENO_DESKTOP_IPC`."
+            },
+            {
+              "kind": "property",
+              "name": "speechRecognition",
+              "signature": "speechRecognition?: boolean | DesktopSpeechRecognitionConfig",
+              "doc": "Native OS speech recognition (`startSpeechRecognition` / `stopSpeechRecognition` /\n`speechRecognitionLocales` / `onSpeechRecognitionEvent` from `denext/desktop/window`):\nmacOS `SFSpeechRecognizer`, Windows WinRT `SpeechRecognizer` (unsupported on Linux). On macOS,\npackaging writes `NSSpeechRecognitionUsageDescription` + `NSMicrophoneUsageDescription` into\n`Info.plist` and adds `com.apple.security.device.audio-input` to signed builds."
+            },
+            {
+              "kind": "property",
               "name": "echo",
               "signature": "echo?: boolean",
               "doc": "The `echo` diagnostic capability (bridge connectivity check)."
@@ -18050,7 +18062,13 @@
               "kind": "property",
               "name": "keepAcrossUpdates",
               "signature": "keepAcrossUpdates?: boolean",
-              "doc": "Keep an instance another app version started instead of replacing it (default `false`)."
+              "doc": "Keep an instance running across full-app updates (releasing rather than stopping on update,\nand reattaching instead of replacing an older app version's instance at launch; default\n`false`)."
+            },
+            {
+              "kind": "property",
+              "name": "instance",
+              "signature": "instance?: string",
+              "doc": "Optional version/generation label (letters, digits, `.`, `_`, `-`, 1–64 chars) so multiple\nversioned detached daemons for the same sidecar name (e.g. `\"v2\"` and `\"v3\"`) can coexist\nside-by-side in the registry without evicting each other."
             }
           ]
         },
@@ -18273,6 +18291,32 @@
               "name": "height",
               "signature": "height: number",
               "doc": "Height in CSS pixels."
+            }
+          ]
+        },
+        {
+          "name": "DesktopSpeechRecognitionConfig",
+          "slug": "DesktopSpeechRecognitionConfig",
+          "kind": "interface",
+          "signature": "interface DesktopSpeechRecognitionConfig",
+          "doc": "desktop.capabilities.speechRecognition options.",
+          "docFull": "`desktop.capabilities.speechRecognition` options.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "usageDescription",
+              "signature": "usageDescription?: string",
+              "doc": "What macOS shows when asking the user for speech recognition permission\n(`NSSpeechRecognitionUsageDescription` in `Info.plist`). Default: `\"<app name> uses speech\nrecognition.\"`."
+            },
+            {
+              "kind": "property",
+              "name": "microphoneUsageDescription",
+              "signature": "microphoneUsageDescription?: string",
+              "doc": "What macOS shows when asking the user for microphone permission if `microphone` is not also\nconfigured (`NSMicrophoneUsageDescription` in `Info.plist`). Default: `\"<app name> uses your\nmicrophone.\"`."
             }
           ]
         },
@@ -18695,6 +18739,12 @@
               "name": "allowCertBypass",
               "signature": "allowCertBypass?: boolean",
               "doc": "Allow bypassing TLS certificate errors via `respondToCertificateError(id, true)`.\nDenying (`false`) is always allowed. Default `false`."
+            },
+            {
+              "kind": "property",
+              "name": "allowCdp",
+              "signature": "allowCdp?: boolean",
+              "doc": "Allow starting a local loopback, token-gated Chrome DevTools Protocol (CDP) server per\nnon-ephemeral web view (`enableCdp()`, `openDevTools({ mode: \"cdp\" })`). Never allowed on\nprivate/ephemeral partitions. Default `false`."
             }
           ]
         },
@@ -57303,6 +57353,12 @@
             },
             {
               "kind": "property",
+              "name": "ipcTokenScope",
+              "signature": "readonly ipcTokenScope?: boolean",
+              "doc": "The runtime expands `unix:$DENO_DESKTOP_IPC` to the app's per-user local IPC namespace\n(`desktopIpcTokenRuntime` detects it). Needs `desktop.app.identifier`.\nDefault: `desktopIpcTokenRuntime()`."
+            },
+            {
+              "kind": "property",
               "name": "strictFallback",
               "signature": "readonly strictFallback?: boolean",
               "doc": "What `desktop.permissions: \"strict\"` does when it cannot be honoured (the runtime does not\nexpand the folder tokens, or `desktop.app.identifier` is unset; see\n{@linkcode strictPermissionsProblem}): `false` (the default, every packaging build) throws,\nnaming the reason and the fix; `true` bakes the default unscoped `--allow-read` /\n`--allow-env` instead, for `denext desktop run` / `dev`, which build a local test copy and\nprint a warning. Never set it for a build that ships."
@@ -62153,6 +62209,12 @@
               "name": "allowCertBypass",
               "signature": "readonly allowCertBypass?: boolean",
               "doc": "Whether `respondToCertificateError(id, true)` may bypass a TLS certificate error\n(`desktop.webViews.allowCertBypass`)."
+            },
+            {
+              "kind": "property",
+              "name": "allowCdp",
+              "signature": "readonly allowCdp?: boolean",
+              "doc": "Whether embedded web views may expose a local loopback token-gated Chrome DevTools Protocol\nserver (`enableCdp()` / `openDevTools({ mode: \"cdp\" })`). Off by default; never allowed on\nprivate / ephemeral partitions."
             }
           ]
         },
@@ -64924,7 +64986,13 @@
               "kind": "property",
               "name": "keepAcrossUpdates",
               "signature": "readonly keepAcrossUpdates?: boolean",
-              "doc": "Keep a running instance started by another version of the app instead of replacing it at\nlaunch (default `false`: an update replaces it, so code from a superseded build does not\nlinger). Should be rare."
+              "doc": "Keep a running instance started by another version of the app instead of replacing it at\nlaunch, and leave it running across full-app updates (default `false`: an update stops and\nreplaces it, so code from a superseded build does not linger)."
+            },
+            {
+              "kind": "property",
+              "name": "instance",
+              "signature": "readonly instance?: string",
+              "doc": "Optional per-version / named instance suffix (e.g. `\"v2\"`, `\"v3\"`, lowercase alphanumeric and\nhyphens, 1–32 chars). Keys the detached registry record as `<name>--<instance>` so multiple\nversioned instances of the same logical sidecar can run side-by-side without replacing older\nlive instances."
             }
           ]
         },
@@ -66021,6 +66089,56 @@
           ]
         },
         {
+          "name": "WebViewCdpSession",
+          "slug": "WebViewCdpSession",
+          "kind": "interface",
+          "signature": "interface WebViewCdpSession",
+          "doc": "Local loopback token-gated CDP server session returned by WebViewHandle.enableCdp.",
+          "docFull": "Local loopback token-gated CDP server session returned by {@linkcode WebViewHandle.enableCdp}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "wsUrl",
+              "signature": "wsUrl: string",
+              "doc": "Authenticated WebSocket debugger URL (`ws://127.0.0.1:<port>/devtools/page/<id>?token=…`)."
+            },
+            {
+              "kind": "property",
+              "name": "httpUrl",
+              "signature": "httpUrl: string",
+              "doc": "Loopback HTTP base URL (`http://127.0.0.1:<port>`)."
+            },
+            {
+              "kind": "property",
+              "name": "inspectorUrl",
+              "signature": "inspectorUrl: string",
+              "doc": "Authenticated URL to the bundled DevTools frontend UI."
+            },
+            {
+              "kind": "property",
+              "name": "token",
+              "signature": "token: string",
+              "doc": "Per-session 256-bit bearer token required on HTTP and WebSocket CDP endpoints."
+            },
+            {
+              "kind": "property",
+              "name": "native",
+              "signature": "native: boolean",
+              "doc": "`true` when backed by native Chromium/WebView2 CDP; `false` when using the WebKit CDP bridge."
+            },
+            {
+              "kind": "property",
+              "name": "unsupportedDomains",
+              "signature": "unsupportedDomains: string[]",
+              "doc": "CDP domains unsupported by the active engine's bridge (returning JSON-RPC `-32601`)."
+            }
+          ]
+        },
+        {
           "name": "WebViewCertErrorEvent",
           "slug": "WebViewCertErrorEvent",
           "kind": "interface",
@@ -66564,9 +66682,89 @@
             },
             {
               "kind": "property",
+              "name": "media-state",
+              "signature": "\"media-state\": WebViewMediaState",
+              "doc": "Media playback, audio/mute, Picture-in-Picture, or MediaSession metadata changed."
+            },
+            {
+              "kind": "property",
+              "name": "extension-event",
+              "signature": "\"extension-event\": WebViewExtensionEvent",
+              "doc": "Browser extension action badge/title update or permission prompt in this view's partition."
+            },
+            {
+              "kind": "property",
               "name": "closed",
               "signature": "closed: WebViewClosedEvent",
               "doc": "The view closed (its `close()`, or its window closed; a popup's also when its page called\n`window.close()`). Nothing follows it. A popup's carries `openerId`, the id of the view that\nopened it."
+            }
+          ]
+        },
+        {
+          "name": "WebViewExtensionEvent",
+          "slug": "WebViewExtensionEvent",
+          "kind": "typeAlias",
+          "signature": "type WebViewExtensionEvent = { kind: \"action-updated\"; partition: string; extensionId: string; enabled: boolean; badgeText?: string; title?: string } | { kind: \"permission-request\"; requestId: number; partition: string; extensionId: string; permissions: string[]; origins: string[] }",
+          "doc": "Extension action or permission prompt event emitted on a web view.",
+          "docFull": "Extension action or permission prompt event emitted on a web view.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "WebViewExtensionInfo",
+          "slug": "WebViewExtensionInfo",
+          "kind": "interface",
+          "signature": "interface WebViewExtensionInfo",
+          "doc": "Metadata for a loaded browser extension in a web view partition.",
+          "docFull": "Metadata for a loaded browser extension in a web view partition.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "id",
+              "signature": "id: string",
+              "doc": "Engine-assigned extension identifier."
+            },
+            {
+              "kind": "property",
+              "name": "name",
+              "signature": "name: string",
+              "doc": "Extension display name from its manifest."
+            },
+            {
+              "kind": "property",
+              "name": "version",
+              "signature": "version: string",
+              "doc": "Extension version string from its manifest."
+            },
+            {
+              "kind": "property",
+              "name": "enabled",
+              "signature": "enabled: boolean",
+              "doc": "Whether the extension is currently enabled."
+            },
+            {
+              "kind": "property",
+              "name": "partition",
+              "signature": "partition: string",
+              "doc": "Storage partition the extension is loaded into."
+            },
+            {
+              "kind": "property",
+              "name": "path",
+              "signature": "path?: string",
+              "doc": "Unpacked directory path on disk, if known."
+            },
+            {
+              "kind": "property",
+              "name": "hasPopup",
+              "signature": "hasPopup: boolean",
+              "doc": "Whether the extension declares a browser action popup page."
             }
           ]
         },
@@ -66771,8 +66969,44 @@
             {
               "kind": "method",
               "name": "openDevTools",
-              "signature": "openDevTools(): Promise<void>",
-              "doc": "Open the engine's DevTools for the view: rejects `not_allowed` unless the app's DevTools are\non (`denext desktop dev`, or `desktop.inspectable: true`)."
+              "signature": "openDevTools(options?: { mode?: \"native\" | \"cdp\" }): Promise<void>",
+              "doc": "Open DevTools for the view: `mode: \"native\"` (default) opens the engine's own inspector;\n`mode: \"cdp\"` starts the local token-gated CDP server (requires `desktop.webViews.allowCdp:\ntrue`, refused on ephemeral partitions) and opens the bundled DevTools frontend."
+            },
+            {
+              "kind": "method",
+              "name": "setMuted",
+              "signature": "setMuted(muted: boolean): Promise<void>",
+              "doc": "Mute or unmute audio playback in this view."
+            },
+            {
+              "kind": "method",
+              "name": "isMuted",
+              "signature": "isMuted(): Promise<boolean>",
+              "doc": "Whether audio playback is currently muted in this view."
+            },
+            {
+              "kind": "method",
+              "name": "togglePictureInPicture",
+              "signature": "togglePictureInPicture(): Promise<boolean>",
+              "doc": "Toggle Picture-in-Picture mode for the active video in this view."
+            },
+            {
+              "kind": "method",
+              "name": "mediaState",
+              "signature": "mediaState(): Promise<WebViewMediaState>",
+              "doc": "Query the current media playback, mute, PiP, and MediaSession state."
+            },
+            {
+              "kind": "method",
+              "name": "enableCdp",
+              "signature": "enableCdp(): Promise<WebViewCdpSession>",
+              "doc": "Start a local loopback token-gated CDP server for this view (requires\n`desktop.webViews.allowCdp: true`; refused on private / ephemeral partitions)."
+            },
+            {
+              "kind": "method",
+              "name": "disableCdp",
+              "signature": "disableCdp(): Promise<void>",
+              "doc": "Stop the local CDP server for this view, if running."
             },
             {
               "kind": "method",
@@ -66885,6 +67119,62 @@
           "returns": "",
           "examples": [],
           "denextOnly": true
+        },
+        {
+          "name": "WebViewMediaState",
+          "slug": "WebViewMediaState",
+          "kind": "interface",
+          "signature": "interface WebViewMediaState",
+          "doc": "Media playback, mute, Picture-in-Picture, and MediaSession state of a web view.",
+          "docFull": "Media playback, mute, Picture-in-Picture, and MediaSession state of a web view.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "playing",
+              "signature": "playing: boolean",
+              "doc": "Whether media is actively playing inside the view."
+            },
+            {
+              "kind": "property",
+              "name": "audible",
+              "signature": "audible: boolean",
+              "doc": "Whether the view is currently producing audible audio."
+            },
+            {
+              "kind": "property",
+              "name": "muted",
+              "signature": "muted: boolean",
+              "doc": "Whether audio output for the view is muted."
+            },
+            {
+              "kind": "property",
+              "name": "pip",
+              "signature": "pip: boolean",
+              "doc": "Whether the view currently has an active Picture-in-Picture video."
+            },
+            {
+              "kind": "property",
+              "name": "title",
+              "signature": "title?: string",
+              "doc": "MediaSession track title, if reported by the page."
+            },
+            {
+              "kind": "property",
+              "name": "artist",
+              "signature": "artist?: string",
+              "doc": "MediaSession artist name, if reported by the page."
+            },
+            {
+              "kind": "property",
+              "name": "artwork",
+              "signature": "artwork?: string",
+              "doc": "MediaSession artwork URL, if reported by the page."
+            }
+          ]
         },
         {
           "name": "WebViewNewWindowDisposition",
@@ -70860,6 +71150,30 @@
           "denextOnly": true
         },
         {
+          "name": "listWebViewExtensions",
+          "slug": "listWebViewExtensions",
+          "kind": "function",
+          "signature": "listWebViewExtensions(partition?: string): Promise<WebViewExtensionInfo[]>",
+          "doc": "List loaded browser extensions for a web view storage partition.",
+          "docFull": "List loaded browser extensions for a web view storage partition.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "loadWebViewExtension",
+          "slug": "loadWebViewExtension",
+          "kind": "function",
+          "signature": "loadWebViewExtension(partition: string, path: string): Promise<WebViewExtensionInfo>",
+          "doc": "Load an unpacked browser extension into a web view storage partition (macOS 15.4+ WKWebExtension, Windows WebView2).",
+          "docFull": "Load an unpacked browser extension into a web view storage partition (macOS 15.4+ WKWebExtension,\nWindows WebView2).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
           "name": "makeWindowDraggable",
           "slug": "makeWindowDraggable",
           "kind": "function",
@@ -70992,6 +71306,23 @@
           "denextOnly": true
         },
         {
+          "name": "onSpeechRecognitionEvent",
+          "slug": "onSpeechRecognitionEvent",
+          "kind": "function",
+          "signature": "onSpeechRecognitionEvent(handler: (event: SpeechRecognitionEvent) => void): () => void",
+          "doc": "Subscribe to live events (partial, final, end, error) from the active speech recognition session.",
+          "docFull": "Subscribe to live events (`partial`, `final`, `end`, `error`) from the active speech recognition\nsession.",
+          "params": [
+            {
+              "name": "handler",
+              "doc": "Listener invoked for each recognition event."
+            }
+          ],
+          "returns": "Unsubscribe function.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
           "name": "onTitleBarPreferencesChange",
           "slug": "onTitleBarPreferencesChange",
           "kind": "function",
@@ -71056,6 +71387,18 @@
             }
           ],
           "returns": "A function that unsubscribes.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "openWebViewExtensionPopup",
+          "slug": "openWebViewExtensionPopup",
+          "kind": "function",
+          "signature": "openWebViewExtensionPopup(partition: string, id: string, viewId: string): Promise<void>",
+          "doc": "Open a browser extension's action popup anchored to viewId.",
+          "docFull": "Open a browser extension's action popup anchored to `viewId`.",
+          "params": [],
+          "returns": "",
           "examples": [],
           "denextOnly": true
         },
@@ -71298,6 +71641,30 @@
             }
           ],
           "returns": "Resolves once removed. Rejects validation when no list has that name, unsupported where webViewCapabilities().contentBlocking is false, failed; off desktop unavailable.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "removeWebViewExtension",
+          "slug": "removeWebViewExtension",
+          "kind": "function",
+          "signature": "removeWebViewExtension(partition: string, id: string): Promise<void>",
+          "doc": "Remove a loaded browser extension from partition.",
+          "docFull": "Remove a loaded browser extension from `partition`.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "respondWebViewExtensionPermission",
+          "slug": "respondWebViewExtensionPermission",
+          "kind": "function",
+          "signature": "respondWebViewExtensionPermission(requestId: number, allow: boolean): Promise<void>",
+          "doc": "Answer a pending browser extension permission prompt (requestId from \"extension-event\").",
+          "docFull": "Answer a pending browser extension permission prompt (`requestId` from `\"extension-event\"`).",
+          "params": [],
+          "returns": "",
           "examples": [],
           "denextOnly": true
         },
@@ -71565,6 +71932,18 @@
           "denextOnly": true
         },
         {
+          "name": "setWebViewExtensionEnabled",
+          "slug": "setWebViewExtensionEnabled",
+          "kind": "function",
+          "signature": "setWebViewExtensionEnabled(partition: string, id: string, enabled: boolean): Promise<void>",
+          "doc": "Enable or disable a loaded browser extension in partition.",
+          "docFull": "Enable or disable a loaded browser extension in `partition`.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
           "name": "setWebViewPrivacyPolicy",
           "slug": "setWebViewPrivacyPolicy",
           "kind": "function",
@@ -71763,6 +72142,100 @@
           "denextOnly": true
         },
         {
+          "name": "speechRecognitionCapabilities",
+          "slug": "speechRecognitionCapabilities-fn",
+          "kind": "function",
+          "signature": "speechRecognitionCapabilities(): Promise<SpeechRecognitionCapabilities>",
+          "doc": "Query whether native OS speech recognition is supported on this machine and enabled in the app.",
+          "docFull": "Query whether native OS speech recognition is supported on this machine and enabled in the app.",
+          "params": [],
+          "returns": "{ supported: true } when enabled and supported, { supported: false } otherwise.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "SpeechRecognitionCapabilities",
+          "slug": "SpeechRecognitionCapabilities-iface",
+          "kind": "interface",
+          "signature": "interface SpeechRecognitionCapabilities",
+          "doc": "Capabilities reported for native OS speech recognition.",
+          "docFull": "Capabilities reported for native OS speech recognition.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "supported",
+              "signature": "readonly supported: boolean",
+              "doc": "Whether the running OS and desktop runtime support native speech recognition."
+            }
+          ]
+        },
+        {
+          "name": "SpeechRecognitionEvent",
+          "slug": "SpeechRecognitionEvent",
+          "kind": "interface",
+          "signature": "interface SpeechRecognitionEvent",
+          "doc": "An event emitted by an active native speech recognition session.",
+          "docFull": "An event emitted by an active native speech recognition session.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "type",
+              "signature": "readonly type: \"partial\" | \"final\" | \"end\" | \"error\"",
+              "doc": "Event kind: `\"partial\"`, `\"final\"`, `\"end\"`, or `\"error\"`."
+            },
+            {
+              "kind": "property",
+              "name": "text",
+              "signature": "readonly text?: string",
+              "doc": "Recognized transcript text (for `\"partial\"` and `\"final\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "isFinal",
+              "signature": "readonly isFinal?: boolean",
+              "doc": "Whether this result is final."
+            },
+            {
+              "kind": "property",
+              "name": "confidence",
+              "signature": "readonly confidence?: number",
+              "doc": "Optional recognizer confidence score in `[0, 1]`."
+            },
+            {
+              "kind": "property",
+              "name": "error",
+              "signature": "readonly error?: string",
+              "doc": "Human-readable error detail (for `\"error\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "code",
+              "signature": "readonly code?: string",
+              "doc": "Machine-readable error code (for `\"error\"`, e.g. `\"denied\"`, `\"unsupported\"`)."
+            }
+          ]
+        },
+        {
+          "name": "speechRecognitionLocales",
+          "slug": "speechRecognitionLocales",
+          "kind": "function",
+          "signature": "speechRecognitionLocales(): Promise<string[]>",
+          "doc": "List BCP-47 locales supported by the OS speech recognizer (empty array off desktop or where unsupported).",
+          "docFull": "List BCP-47 locales supported by the OS speech recognizer (empty array off desktop or where\nunsupported).",
+          "params": [],
+          "returns": "Supported BCP-47 locale identifiers.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
           "name": "startDragSession",
           "slug": "startDragSession",
           "kind": "function",
@@ -71802,6 +72275,73 @@
           "examples": [
             "```ts\nimport { startFileDrag } from \"denext/desktop/window\";\n\nel.addEventListener(\"dragstart\", (e) => {\n  e.preventDefault();\n  void startFileDrag([{ directory: \"cache\", path: \"export/report.pdf\" }]);\n});\n```"
           ],
+          "denextOnly": true
+        },
+        {
+          "name": "startSpeechRecognition",
+          "slug": "startSpeechRecognition",
+          "kind": "function",
+          "signature": "startSpeechRecognition(options?: StartSpeechRecognitionOptions): Promise<void>",
+          "doc": "Start native OS speech recognition. Transcription updates arrive via onSpeechRecognitionEvent.",
+          "docFull": "Start native OS speech recognition. Transcription updates arrive via\n{@linkcode onSpeechRecognitionEvent}.",
+          "params": [
+            {
+              "name": "options",
+              "doc": "Optional recognition settings (locale, on-device, interim results, continuous)."
+            }
+          ],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "StartSpeechRecognitionOptions",
+          "slug": "StartSpeechRecognitionOptions",
+          "kind": "interface",
+          "signature": "interface StartSpeechRecognitionOptions",
+          "doc": "Options for startSpeechRecognition.",
+          "docFull": "Options for {@linkcode startSpeechRecognition}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "locale",
+              "signature": "readonly locale?: string",
+              "doc": "BCP-47 locale identifier (e.g. `\"en-US\"`). Unset uses the OS default locale."
+            },
+            {
+              "kind": "property",
+              "name": "onDevice",
+              "signature": "readonly onDevice?: boolean",
+              "doc": "Prefer on-device recognition without network audio upload (default `true` where supported)."
+            },
+            {
+              "kind": "property",
+              "name": "interimResults",
+              "signature": "readonly interimResults?: boolean",
+              "doc": "Emit partial transcription updates before utterance finalization (default `true`)."
+            },
+            {
+              "kind": "property",
+              "name": "continuous",
+              "signature": "readonly continuous?: boolean",
+              "doc": "Keep recognizing across utterances until {@linkcode stopSpeechRecognition} is called."
+            }
+          ]
+        },
+        {
+          "name": "stopSpeechRecognition",
+          "slug": "stopSpeechRecognition",
+          "kind": "function",
+          "signature": "stopSpeechRecognition(): Promise<void>",
+          "doc": "Stop the active native OS speech recognition session.",
+          "docFull": "Stop the active native OS speech recognition session.",
+          "params": [],
+          "returns": "",
+          "examples": [],
           "denextOnly": true
         },
         {
@@ -72297,6 +72837,92 @@
               "name": "printToPdf",
               "signature": "printToPdf: boolean",
               "doc": "Whether saving the page as PDF bytes (`printToPdf`) is supported."
+            },
+            {
+              "kind": "property",
+              "name": "pictureInPicture",
+              "signature": "pictureInPicture: boolean",
+              "doc": "Whether Picture-in-Picture (`togglePictureInPicture`) is supported."
+            },
+            {
+              "kind": "property",
+              "name": "mediaControls",
+              "signature": "mediaControls: boolean",
+              "doc": "Whether per-view mute & playback state (`setMuted`, `isMuted`, `\"media-state\"`) are supported."
+            },
+            {
+              "kind": "property",
+              "name": "mediaSession",
+              "signature": "mediaSession: boolean",
+              "doc": "Whether OS Now Playing & hardware media keys integration is supported."
+            },
+            {
+              "kind": "property",
+              "name": "cdp",
+              "signature": "cdp: boolean",
+              "doc": "Whether a local token-gated Chrome DevTools Protocol server (`enableCdp`) is supported."
+            },
+            {
+              "kind": "property",
+              "name": "cdpNative",
+              "signature": "cdpNative: boolean",
+              "doc": "Whether CDP uses native engine passthrough (WebView2 / CEF) vs WebKit CDP bridge."
+            },
+            {
+              "kind": "property",
+              "name": "extensions",
+              "signature": "extensions: boolean",
+              "doc": "Whether per-partition browser extensions (`loadWebViewExtension`, etc.) are supported."
+            }
+          ]
+        },
+        {
+          "name": "WebViewCdpSession",
+          "slug": "WebViewCdpSession",
+          "kind": "interface",
+          "signature": "interface WebViewCdpSession",
+          "doc": "Local loopback token-gated CDP server session returned by WebViewHandle.enableCdp.",
+          "docFull": "Local loopback token-gated CDP server session returned by {@linkcode WebViewHandle.enableCdp}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "wsUrl",
+              "signature": "wsUrl: string",
+              "doc": "Authenticated WebSocket debugger URL (`ws://127.0.0.1:<port>/devtools/page/<id>?token=…`)."
+            },
+            {
+              "kind": "property",
+              "name": "httpUrl",
+              "signature": "httpUrl: string",
+              "doc": "Loopback HTTP base URL (`http://127.0.0.1:<port>`)."
+            },
+            {
+              "kind": "property",
+              "name": "inspectorUrl",
+              "signature": "inspectorUrl: string",
+              "doc": "Authenticated URL to the bundled DevTools frontend UI."
+            },
+            {
+              "kind": "property",
+              "name": "token",
+              "signature": "token: string",
+              "doc": "Per-session 256-bit bearer token required on HTTP and WebSocket CDP endpoints."
+            },
+            {
+              "kind": "property",
+              "name": "native",
+              "signature": "native: boolean",
+              "doc": "`true` when backed by native Chromium/WebView2 CDP; `false` when using the WebKit CDP bridge."
+            },
+            {
+              "kind": "property",
+              "name": "unsupportedDomains",
+              "signature": "unsupportedDomains: string[]",
+              "doc": "CDP domains unsupported by the active engine's bridge (returning JSON-RPC `-32601`)."
             }
           ]
         },
@@ -72856,9 +73482,89 @@
             },
             {
               "kind": "property",
+              "name": "media-state",
+              "signature": "\"media-state\": WebViewMediaState",
+              "doc": "Media playback, audio/mute, Picture-in-Picture, or MediaSession metadata changed."
+            },
+            {
+              "kind": "property",
+              "name": "extension-event",
+              "signature": "\"extension-event\": WebViewExtensionEvent",
+              "doc": "Browser extension action badge/title update or permission prompt in this view's partition."
+            },
+            {
+              "kind": "property",
               "name": "closed",
               "signature": "closed: WebViewClosedEvent",
               "doc": "The view closed (its `close()`, or its window closed; a popup's also when its page called\n`window.close()`). Nothing follows it. A popup's carries `openerId`, the id of the view that\nopened it."
+            }
+          ]
+        },
+        {
+          "name": "WebViewExtensionEvent",
+          "slug": "WebViewExtensionEvent",
+          "kind": "typeAlias",
+          "signature": "type WebViewExtensionEvent = { kind: \"action-updated\"; partition: string; extensionId: string; enabled: boolean; badgeText?: string; title?: string } | { kind: \"permission-request\"; requestId: number; partition: string; extensionId: string; permissions: string[]; origins: string[] }",
+          "doc": "Extension action or permission prompt event emitted on a web view.",
+          "docFull": "Extension action or permission prompt event emitted on a web view.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "WebViewExtensionInfo",
+          "slug": "WebViewExtensionInfo",
+          "kind": "interface",
+          "signature": "interface WebViewExtensionInfo",
+          "doc": "Metadata for a loaded browser extension in a web view partition.",
+          "docFull": "Metadata for a loaded browser extension in a web view partition.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "id",
+              "signature": "id: string",
+              "doc": "Engine-assigned extension identifier."
+            },
+            {
+              "kind": "property",
+              "name": "name",
+              "signature": "name: string",
+              "doc": "Extension display name from its manifest."
+            },
+            {
+              "kind": "property",
+              "name": "version",
+              "signature": "version: string",
+              "doc": "Extension version string from its manifest."
+            },
+            {
+              "kind": "property",
+              "name": "enabled",
+              "signature": "enabled: boolean",
+              "doc": "Whether the extension is currently enabled."
+            },
+            {
+              "kind": "property",
+              "name": "partition",
+              "signature": "partition: string",
+              "doc": "Storage partition the extension is loaded into."
+            },
+            {
+              "kind": "property",
+              "name": "path",
+              "signature": "path?: string",
+              "doc": "Unpacked directory path on disk, if known."
+            },
+            {
+              "kind": "property",
+              "name": "hasPopup",
+              "signature": "hasPopup: boolean",
+              "doc": "Whether the extension declares a browser action popup page."
             }
           ]
         },
@@ -73063,8 +73769,44 @@
             {
               "kind": "method",
               "name": "openDevTools",
-              "signature": "openDevTools(): Promise<void>",
-              "doc": "Open the engine's DevTools for the view: rejects `not_allowed` unless the app's DevTools are\non (`denext desktop dev`, or `desktop.inspectable: true`)."
+              "signature": "openDevTools(options?: { mode?: \"native\" | \"cdp\" }): Promise<void>",
+              "doc": "Open DevTools for the view: `mode: \"native\"` (default) opens the engine's own inspector;\n`mode: \"cdp\"` starts the local token-gated CDP server (requires `desktop.webViews.allowCdp:\ntrue`, refused on ephemeral partitions) and opens the bundled DevTools frontend."
+            },
+            {
+              "kind": "method",
+              "name": "setMuted",
+              "signature": "setMuted(muted: boolean): Promise<void>",
+              "doc": "Mute or unmute audio playback in this view."
+            },
+            {
+              "kind": "method",
+              "name": "isMuted",
+              "signature": "isMuted(): Promise<boolean>",
+              "doc": "Whether audio playback is currently muted in this view."
+            },
+            {
+              "kind": "method",
+              "name": "togglePictureInPicture",
+              "signature": "togglePictureInPicture(): Promise<boolean>",
+              "doc": "Toggle Picture-in-Picture mode for the active video in this view."
+            },
+            {
+              "kind": "method",
+              "name": "mediaState",
+              "signature": "mediaState(): Promise<WebViewMediaState>",
+              "doc": "Query the current media playback, mute, PiP, and MediaSession state."
+            },
+            {
+              "kind": "method",
+              "name": "enableCdp",
+              "signature": "enableCdp(): Promise<WebViewCdpSession>",
+              "doc": "Start a local loopback token-gated CDP server for this view (requires\n`desktop.webViews.allowCdp: true`; refused on private / ephemeral partitions)."
+            },
+            {
+              "kind": "method",
+              "name": "disableCdp",
+              "signature": "disableCdp(): Promise<void>",
+              "doc": "Stop the local CDP server for this view, if running."
             },
             {
               "kind": "method",
@@ -73177,6 +73919,62 @@
           "returns": "",
           "examples": [],
           "denextOnly": true
+        },
+        {
+          "name": "WebViewMediaState",
+          "slug": "WebViewMediaState",
+          "kind": "interface",
+          "signature": "interface WebViewMediaState",
+          "doc": "Media playback, mute, Picture-in-Picture, and MediaSession state of a web view.",
+          "docFull": "Media playback, mute, Picture-in-Picture, and MediaSession state of a web view.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "playing",
+              "signature": "playing: boolean",
+              "doc": "Whether media is actively playing inside the view."
+            },
+            {
+              "kind": "property",
+              "name": "audible",
+              "signature": "audible: boolean",
+              "doc": "Whether the view is currently producing audible audio."
+            },
+            {
+              "kind": "property",
+              "name": "muted",
+              "signature": "muted: boolean",
+              "doc": "Whether audio output for the view is muted."
+            },
+            {
+              "kind": "property",
+              "name": "pip",
+              "signature": "pip: boolean",
+              "doc": "Whether the view currently has an active Picture-in-Picture video."
+            },
+            {
+              "kind": "property",
+              "name": "title",
+              "signature": "title?: string",
+              "doc": "MediaSession track title, if reported by the page."
+            },
+            {
+              "kind": "property",
+              "name": "artist",
+              "signature": "artist?: string",
+              "doc": "MediaSession artist name, if reported by the page."
+            },
+            {
+              "kind": "property",
+              "name": "artwork",
+              "signature": "artwork?: string",
+              "doc": "MediaSession artwork URL, if reported by the page."
+            }
+          ]
         },
         {
           "name": "WebViewNewWindowDisposition",
@@ -73991,6 +74789,12 @@
               "name": "childWindow",
               "signature": "readonly childWindow: boolean",
               "doc": "{@linkcode openWindow}`({ parent })` attaches the new window as a native OS child / owned\nwindow ordered directly above `parent` (macOS, Windows, Linux on X11; `false` on Wayland, CEF\nor a runtime without it)."
+            },
+            {
+              "kind": "property",
+              "name": "speechRecognition",
+              "signature": "readonly speechRecognition: boolean",
+              "doc": "Native OS speech recognition (`startSpeechRecognition` / `speechRecognitionLocales`) is\nsupported on this OS and runtime (macOS, Windows; `false` on Linux or older runtimes)."
             }
           ]
         },

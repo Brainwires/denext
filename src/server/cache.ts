@@ -57,6 +57,7 @@ export function cache<A extends unknown[], R>(fn: (...args: A) => R): (...args: 
       perFn = new Map();
       ctx.memo.set(fn, perFn);
     }
+    if (!isJsonSafe(args)) return fn(...args);
     const key = safeKey(args);
     if (perFn.has(key)) return perFn.get(key)!;
     const value = fn(...args);
@@ -927,6 +928,13 @@ export function unstable_cache<A extends unknown[], R>(
   // different data, and one must never be answered with the other's entry.
   const loader = sourceHash(fn);
   return async (...args: A): Promise<R> => {
+    // Non-JSON-safe args (Uint8Array, ArrayBuffer, DataView, Blob, Map, Set, …) would
+    // otherwise collapse or collide under JSON.stringify (GHSA-rhh4-g77r-r9qj): match
+    // `"use cache"` and run uncached inside the `"unstable"` cache scope.
+    if (!isJsonSafe(args)) {
+      collectTags(tags);
+      return (await withCacheScope(() => fn(...args), "unstable")).value;
+    }
     const key = safeKey([loader, keyParts, args]);
     // Tag the enclosing render whether or not the data itself is a cache hit.
     collectTags(tags);
@@ -1464,9 +1472,13 @@ export const cachedFetch = async (
   // entry — response-body cache confusion (cf. Next.js CVE-2026-64648/64647).
   // Buffer it to bytes first: a Uint8Array serializes distinctly, so the key
   // reflects the exact body, and the buffered bytes are what we actually send.
+  const urlStr = typeof input === "string" ? input : input.href;
+  let bodyKey = "";
+  let rawBody: Uint8Array<ArrayBuffer> | undefined;
   if (request.body != null && typeof request.body !== "string") {
-    const bytes = new Uint8Array(await new Response(request.body as BodyInit).arrayBuffer());
-    request = { ...request, body: bytes };
+    rawBody = new Uint8Array(await new Response(request.body as BodyInit).arrayBuffer());
+    bodyKey = Array.from(rawBody, (b) => b.toString(16).padStart(2, "0")).join("");
+    request = { ...request, body: rawBody };
   }
   // Fold the request headers into the key too: a `Headers` instance serializes to
   // "{}" (and a plain-object header list keys by casing/order), so two requests to
@@ -1479,12 +1491,18 @@ export const cachedFetch = async (
   }
   if (revalidate === 0) {
     collectTags(tags);
-    return fetchText(input, request);
+    return fetchText(urlStr, request);
   }
   // One entry per URL + request AND per cache options, so two call sites tagging the same URL
-  // differently never share an entry carrying only the first one's tags.
-  const keyParts = ["denext:cachedFetch", String(revalidate ?? ""), ...tags];
-  return unstable_cache(fetchText, keyParts, { revalidate, tags })(input, request);
+  // differently never share an entry carrying only the first one's tags. Keep cache-key args
+  // strictly JSON-safe (binary body hex-encoded in `keyParts`, URL as string).
+  const keyInit = rawBody ? { ...request, body: undefined } : request;
+  const keyParts = ["denext:cachedFetch", String(revalidate ?? ""), ...tags, bodyKey];
+  return unstable_cache(
+    (u: string, r: RequestInit) => fetchText(u, rawBody ? { ...r, body: rawBody } : r),
+    keyParts,
+    { revalidate, tags },
+  )(urlStr, keyInit);
 };
 
 // ---- Automatic fetch() caching (uncached by default) -----------------------
@@ -1559,7 +1577,9 @@ export async function cachedResponse(
     const res = await doFetch();
     const value: CachedResponse = {
       status: res.status,
-      headers: [...res.headers],
+      // `body` is the decompressed text string, so upstream framing/encoding headers no
+      // longer describe it and must not be re-emitted (GHSA-pc58-hwjq-p385).
+      headers: [...res.headers].filter(([k]) => !STRIPPED_CACHED_HEADERS.has(k.toLowerCase())),
       body: await res.text(),
     };
     // Only a successful response is cached (Next's fetch cache does the same): a transient
@@ -2033,6 +2053,31 @@ function ttlToExpiry(revalidate: number | false | undefined): number {
   return now() + revalidate * 1000;
 }
 
+/** Framing headers stripped when caching a decoded text body (`cachedResponse`). */
+const STRIPPED_CACHED_HEADERS = new Set([
+  "content-encoding",
+  "content-length",
+  "transfer-encoding",
+]);
+
+/**
+ * Reject non-plain objects (TypedArrays, ArrayBuffer, DataView, Blob, File, Map, Set, RegExp…)
+ * before `JSON.stringify` collapses them to `"{}"` or colliding index maps (GHSA-rhh4-g77r-r9qj).
+ */
+function rejectLossyKeyValue(this: unknown, k: string, v: unknown): unknown {
+  const raw = this !== null && typeof this === "object" ? (this as Record<string, unknown>)[k] : v;
+  if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
+    const proto = Object.getPrototypeOf(raw);
+    if (proto !== Object.prototype && proto !== null) {
+      throw new TypeError(
+        `denext: cache key arguments cannot include ${raw.constructor?.name ?? "non-plain"} ` +
+          "values — binary or class instances would collapse in JSON.stringify.",
+      );
+    }
+  }
+  return v;
+}
+
 /**
  * Stable string key for arguments. Throws on non-serializable input rather than
  * returning a lossy `String()` fallback: `String([{a:1}])` and `String([{b:2}])`
@@ -2043,11 +2088,11 @@ function ttlToExpiry(revalidate: number | false | undefined): number {
 export function safeKey(args: unknown): string {
   let key: string | undefined;
   try {
-    key = JSON.stringify(args);
+    key = JSON.stringify(args, rejectLossyKeyValue);
   } catch (err) {
     throw new TypeError(
-      "denext: cache key arguments must be JSON-serializable — a BigInt, circular " +
-        "reference, or similar cannot be used as a cache key.",
+      "denext: cache key arguments must be JSON-serializable — a BigInt, binary/non-plain " +
+        "object, circular reference, or similar cannot be used as a cache key.",
       { cause: err },
     );
   }

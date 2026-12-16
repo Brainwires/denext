@@ -41,6 +41,7 @@ import { registeredLocalIpcAppId } from "./local-ipc.ts";
 import { basename, dirname, fromFileUrl, isAbsolute, join } from "@std/path";
 import {
   detachedOptions,
+  detachedRegistryKey,
   SIDECAR_DEFAULTS,
   SIDECAR_DETACHED_ENV,
   type SidecarDefinition,
@@ -658,10 +659,11 @@ export function detachedInit(
 ) {
   const def = ctx.definition;
   const { exitAfterMs } = detachedOptions(def);
+  const regKey = detachedRegistryKey(def);
   const appId = registeredLocalIpcAppId();
   return {
     t: "init",
-    name: def.name,
+    name: regKey,
     ...(ctx.port !== undefined ? { port: ctx.port } : {}),
     bootstrap: ctx.bootstrap ?? null,
     secrets: ctx.secrets,
@@ -669,7 +671,7 @@ export function detachedInit(
     appVersion: o.appVersion,
     startedAt: start.startedAt,
     ...(exitAfterMs !== undefined ? { exitAfterMs } : {}),
-    recordPath: detachedRecordPath(o.registryDir, def.name),
+    recordPath: detachedRecordPath(o.registryDir, regKey),
     ...(o.recordPollMs !== undefined ? { recordPollMs: o.recordPollMs } : {}),
     graceMs: def.shutdown?.graceMs ?? SIDECAR_DEFAULTS.graceMs,
     // The process rotates its own log while it runs (the app's rotation covers only a start).
@@ -689,7 +691,7 @@ function detachedRecordOf(
 ): DetachedRecord {
   return {
     v: 1,
-    name: ctx.definition.name,
+    name: detachedRegistryKey(ctx.definition),
     pid: control.pid,
     startedAt: start.startedAt,
     appVersion: o.appVersion,
@@ -767,13 +769,14 @@ async function spawnDetached(
     );
     const record = detachedRecordOf(o, ctx, start, control);
     await writeDetachedRecord(o.registryDir, record);
+    const regKey = detachedRegistryKey(def);
     const session = await connectDetachedControl({
       port: control.port,
       key: start.key,
-      name: def.name,
+      name: regKey,
     });
     if (!session) {
-      await removeDetachedRecord(o.registryDir, def.name, start.key);
+      await removeDetachedRecord(o.registryDir, regKey, start.key);
       throw new Error("its control endpoint did not authenticate");
     }
     // Attached: nothing ties the process to the app any more.
@@ -808,7 +811,7 @@ async function recordedSession(
   }
   if (probe.state === "session") return probe.session;
   // Stale (a reboot, a crash, another process on its port): dropped, its pid never touched.
-  await removeDetachedRecord(o.registryDir, def.name, record.key);
+  await removeDetachedRecord(o.registryDir, detachedRegistryKey(def), record.key);
   return null;
 }
 
@@ -821,7 +824,7 @@ async function replaceOtherVersion(
 ): Promise<void> {
   const graceMs = def.shutdown?.graceMs ?? SIDECAR_DEFAULTS.graceMs;
   const result = await endDetachedSession(session, graceMs, o.stopOptions);
-  await removeDetachedRecord(o.registryDir, def.name, record.key);
+  await removeDetachedRecord(o.registryDir, detachedRegistryKey(def), record.key);
   if (!result.ended) {
     throw new Error(`the instance app version ${record.appVersion} started ${result.reason}`);
   }
@@ -833,7 +836,7 @@ async function attachOrStart(
   ctx: SidecarLaunchContext,
 ): Promise<DetachedAttach> {
   const def = ctx.definition;
-  const record = await readDetachedRecord(o.registryDir, def.name);
+  const record = await readDetachedRecord(o.registryDir, detachedRegistryKey(def));
   const session = record ? await recordedSession(o, def, record) : null;
   if (record && session) {
     if (record.appVersion === o.appVersion || detachedOptions(def).keepAcrossUpdates) {
@@ -869,9 +872,10 @@ export function detachedSidecarLauncher(options: DetachedLauncherOptions): Sidec
   return async (ctx) => {
     const def: SidecarDefinition = ctx.definition;
     if ("error" in options.child) throw new Error(options.child.error);
+    const regKey = detachedRegistryKey(def);
     const { session, record, reattached } = await withDetachedLock(
       options.registryDir,
-      def.name,
+      regKey,
       () => attachOrStart(options, ctx),
     );
     if (!session.ready) void session.whenReady().then(() => ctx.onReadySignal());
@@ -897,7 +901,7 @@ export function detachedSidecarLauncher(options: DetachedLauncherOptions): Sidec
       stop: async (graceMs) => {
         asked = true;
         const result = await endDetachedSession(session, graceMs, options.stopOptions);
-        await removeDetachedRecord(options.registryDir, def.name, record.key);
+        await removeDetachedRecord(options.registryDir, regKey, record.key);
         if (!result.ended) throw new Error(`sidecar ${def.name}: ${result.reason}`);
       },
     };

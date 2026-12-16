@@ -8,6 +8,24 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [4.31.0] - 2026-12-16
+
+### Added
+
+- **Desktop Browser Wave 2 — Media Controls, Picture-in-Picture & OS Now Playing.** `WebViewHandle` adds `setMuted(muted)`, `isMuted()`, `togglePictureInPicture()`, `mediaState()`, and the `"media-state"` event across WKWebView (+ `MPNowPlayingInfoCenter` / `MPRemoteCommandCenter` hardware media keys), WebView2, WebKitGTK, and CEF. Feature-detect via `webViewCapabilities().{pictureInPicture, mediaControls, mediaSession}`.
+- **Desktop Browser Wave 3 — Local Token-Gated CDP Server & Bundled DevTools UI.** Opt in via `desktop.webViews.allowCdp: true` (off by default; unconditionally refused on private/ephemeral partitions). `view.enableCdp()` starts a loopback-only (`127.0.0.1`), 256-bit token-gated HTTP + WebSocket CDP server in Rust (`cdpNative: true` native passthrough on WebView2/CEF; Rust WebKit CDP bridge for `Browser`/`Target`/`Page`/`Runtime`/`Console`/`Log`/`DOM`/`CSS`/`Network`/`Input`/`Overlay` on WKWebView/WebKitGTK with `-32601` for unsupported domains) plus a self-contained DevTools HTML UI launched via `view.openDevTools({ mode: "cdp" })`.
+- **Desktop Browser Wave 4 — Per-Partition WebView Browser Extensions.** Added `loadWebViewExtension`, `listWebViewExtensions`, `setWebViewExtensionEnabled`, `removeWebViewExtension`, `openWebViewExtensionPopup`, `respondWebViewExtensionPermission`, `"extension-event"`, and `webViewCapabilities().extensions` (macOS 15.4+ `WKWebExtensionController`, Windows WebView2 `ICoreWebView2Profile7`, `false` on Linux).
+- **Desktop Managed Detached Sidecars Across Updates & Per-Version Instances.** `detached.keepAcrossUpdates: true` now releases instead of stopping detached sidecars during full-app updates (`updateAll()` / `killAll("update")`), and `detached.instance?: string` keys registry records as `<name>--<instance>` so versioned daemons (e.g. `ptyd--v2` and `ptyd--v3`) coexist side-by-side without cleanup killing live older instances.
+- **Desktop Packaged Per-User `localIpc` Capability.** Added `desktop.capabilities.localIpc: true` (`denext desktop add local-ipc`) and standalone `unix:$DENO_DESKTOP_IPC` permission-entry support, scoping packaged POSIX Unix sockets (`<app data>/ipc`) and Windows per-user named pipes (`\\.\pipe\<appId>.<user>.`) without global `--allow-write` or `net: ["*"]`.
+- **Desktop Native OS Speech Recognition Capability.** Added `desktop.capabilities.speechRecognition` (`denext desktop add speech-recognition`) and `startSpeechRecognition` / `stopSpeechRecognition` / `speechRecognitionLocales` / `onSpeechRecognitionEvent` / `speechRecognitionCapabilities` from `denext/desktop/window` (macOS `SFSpeechRecognizer` with automatic `NSSpeechRecognitionUsageDescription` + `NSMicrophoneUsageDescription` + `com.apple.security.device.audio-input`, Windows WinRT `SpeechRecognizer`, unsupported on Linux). Backed by Deno Desktop runtime `3.0.0-denext.48` (`laufey v0.18.0` / API 71).
+
+### Security
+
+- **Hardened `/_denext/image` and `transformImageBytes` against extreme-aspect-ratio resize and unprobed-format DoS (GHSA-7v27-pfr2-q832, GHSA-8887-pcm3-cj28).** `optimizeImage` no longer upscales past the source width, `decodeResizeEncode` enforces `MAX_SOURCE_DIMENSION` / `MAX_SOURCE_PIXELS` on computed target dimensions before resizing, and formats without pre-decode header probing (TIFF, BMP, ICO, or truncated headers) are refused with `400` before entering WASM decode.
+- **Hardened middleware `has`/`missing` query matchers against duplicate query parameter bypasses (GHSA-v3w4-h9c5-whmh).** `type: "query"` matcher conditions now inspect all occurrences via `URLSearchParams.getAll()`, failing closed for middleware execution (`has` holds if any occurrence matches; `missing` exempts only when every occurrence matches).
+- **Hardened `unstable_cache()`, `safeKey()`, egress `x-middleware-*` headers, Pages Router ISR regeneration, metadata image `dynamicParams`, and forwarded `fetch()` framing (90-day React/Next.js advisory audit).** `unstable_cache()` and `cache()` bypass caching on non-JSON-safe binary/class arguments and `safeKey()` throws on lossy non-plain objects (GHSA-rhh4-g77r-r9qj); `finalize()` / `passthroughHeaders()` / Pages Router API routes strip all `x-middleware-*` headers on egress (GHSA-f3mh-rxg3-f5g2); Pages Router ISR regeneration uses a clean query- and header-free request (GHSA-4jqv-mc3x-m676); nested metadata images enforce `dynamicParams = false` even on literal bracketed paths like `/blog/[slug]/opengraph-image` (GHSA-f87g-xv8r-7p7x); `cachedResponse()` and re-wrapped `fetch()` responses strip stale `content-encoding`/`content-length`/`transfer-encoding` headers (GHSA-pc58-hwjq-p385); `markInheritedRequestRead` enforces cache-scope isolation; `isForbiddenAddress` normalizes trailing dots; and `decodeActionArgs` caps argument count at 1024. Cataloged all 15 new advisories in `security/nextjs-advisories.json`.
+- **Completed full 2026 React/Next.js advisory sweep (all 65 advisories covered).** Explicitly rejected `Origin: null` ahead of `Sec-Fetch-Site` in `devOriginAllowed` and `uiOriginAllowed` (`GHSA-jcc7-9wpm-mj36`), and added regression tests + catalog entries in `security/nextjs-advisories.json` for all remaining 15 earlier-2026 advisories (`GHSA-jcc7-9wpm-mj36`, `GHSA-wfc6-r584-vfw7`, `GHSA-26hh-7cqf-hhc6`, `GHSA-mg66-mrh9-m8jx`, `GHSA-h27x-g6w4-24gq`, `GHSA-5f7q-jpqc-wp7h`, `GHSA-9g9p-9gw9-jx7f`, `GHSA-4c39-4ccg-62r3`, and the 7 `react-server-dom-*` DoS advisories).
+
 ## [4.30.0] - 2026-12-15
 
 ### Added
@@ -23846,7 +23864,8 @@ reconciler, the router, the middleware runner, **and** the linter together.
   `notFound()`, middleware, client navigation, and the lint plugin — 75 passing.
   Ships a tiny in-memory DOM shim so reconciler tests need no third-party DOM.
 
-[Unreleased]: https://github.com/Brainwires/denext/compare/v4.30.0...development
+[Unreleased]: https://github.com/Brainwires/denext/compare/v4.31.0...development
+[4.31.0]: https://jsr.io/@denext/denext@4.31.0
 [4.30.0]: https://jsr.io/@denext/denext@4.30.0
 [4.29.1]: https://jsr.io/@denext/denext@4.29.1
 [4.29.0]: https://jsr.io/@denext/denext@4.29.0

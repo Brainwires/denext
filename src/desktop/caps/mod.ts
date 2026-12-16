@@ -53,6 +53,7 @@ import { shortcutsCapability } from "./shortcuts.ts";
 import { launchAtLoginCapability } from "./launch-at-login.ts";
 import { updatesCapability } from "./updates.ts";
 import { ptyCapability } from "./pty.ts";
+import { speechRecognitionCapability } from "./speech-recognition.ts";
 import { systemStatsCapability } from "./system-stats.ts";
 import { type PtyOs, resolvePtyConfig } from "../pty-config.ts";
 import type { DesktopUpdaterConfig } from "../updater.ts";
@@ -457,6 +458,7 @@ function appCaps(caps: DesktopCapabilitiesConfig): DesktopCapability[] {
     ...(caps.globalShortcuts ? [shortcutsCapability()] : []),
     ...(caps.launchAtLogin ? [launchAtLoginCapability()] : []),
     ...(caps.systemStats ? [systemStatsCapability()] : []),
+    ...(caps.speechRecognition ? [speechRecognitionCapability()] : []),
     ...(caps.pty
       ? [ptyCapability({ config: resolvePtyConfig(caps.pty, Deno.build.os as PtyOs) })]
       : []),
