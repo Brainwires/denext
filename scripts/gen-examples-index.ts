@@ -92,6 +92,7 @@ export const EXAMPLE_CATEGORY: Readonly<Record<string, string>> = {
   "tanstack-start": "routers",
   "tanstack-router": "routers",
   "plugin-aliases": "routers",
+  skia: "routers",
   "next-compat": "compat",
   "next-compat-recharts": "compat",
   "next-compat-feasibility": "compat",

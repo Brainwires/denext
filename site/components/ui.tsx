@@ -58,6 +58,7 @@ export const NAV: {
       { slug: "resumability", label: "Resumability" },
       { slug: "signals", label: "Preact Signals" },
       { slug: "htmx", label: "htmx" },
+      { slug: "skia", label: "Skia graphics & charts" },
       { slug: "react-router", label: "React Router" },
       { slug: "tanstack-start", label: "TanStack Start" },
       { slug: "effect", label: "Effect" },

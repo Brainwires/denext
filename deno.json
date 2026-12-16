@@ -8,6 +8,7 @@
     "./packages/og",
     "./packages/pages-router",
     "./packages/htmx",
+    "./packages/skia",
     "./packages/effect",
     "./packages/openapi",
     "./packages/graphql",
