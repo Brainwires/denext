@@ -162,3 +162,109 @@ Deno.test("speechRecognition capability: start, events, locales, stop, and valid
     resetDesktopBridgeForTesting();
   }
 });
+
+Deno.test("speechRecognition client & capability: off-desktop, errors, validation, and lifecycle", async () => {
+  // Off desktop: capabilities returns false, locales returns [].
+  resetDesktopBridgeForTesting();
+  assertEquals(await speechRecognitionCapabilities(), { supported: false });
+  assertEquals(await speechRecognitionLocales(), []);
+
+  // Bridge RPC failure on capabilities falls back to { supported: false }.
+  const failingRt = createFakeDesktopRuntime({
+    speechRecognition: {
+      capabilities: () => Promise.reject(new Error("boom")),
+      start: () => null,
+    },
+  });
+  const restoreFailing = failingRt.install();
+  try {
+    assertEquals(await speechRecognitionCapabilities(), { supported: false });
+    await startSpeechRecognition();
+  } finally {
+    restoreFailing();
+    resetDesktopBridgeForTesting();
+  }
+
+  // Runtime without speechRecognition API: unsupported on start, empty locales, supported: false.
+  const noStt = speechRecognitionCapability({ api: {} });
+  const ctx = { windowId: "win-1", emit: () => {} } as never;
+  assertEquals(noStt.methods.capabilities.handler({}, ctx), { supported: false });
+  assertEquals(await noStt.methods.locales.handler({}, ctx), []);
+  assertThrows(() => noStt.methods.start.handler({}, ctx), Error, "not available");
+
+  // Option validation, error mapping, and teardown hooks (onPageLoad, onWindowClosed, onAppQuit).
+  let stops = 0;
+  let throwOnStart: unknown = null;
+  let throwOnLocales: unknown = null;
+  let throwOnStop = false;
+  let throwOnOff = false;
+  const cap = speechRecognitionCapability({
+    api: {
+      speechRecognition: {
+        start: () => {
+          if (throwOnStart) throw throwOnStart;
+        },
+        stop: () => {
+          stops++;
+          if (throwOnStop) throw new Error("stop boom");
+        },
+        locales: () => {
+          if (throwOnLocales) return Promise.reject(throwOnLocales);
+          return Promise.resolve(["en-US"]);
+        },
+        onEvent: () => () => {
+          if (throwOnOff) throw new Error("off boom");
+        },
+      },
+    },
+  });
+
+  // No windowCapabilities -> defaults to supported: true when speechRecognition exists.
+  assertEquals(cap.methods.capabilities.handler({}, ctx), { supported: true });
+  // Undefined / null options and boolean options.
+  assertEquals(cap.methods.start.handler(undefined, ctx), null);
+  assertEquals(cap.methods.start.handler(null, { emit: () => {} } as never), null);
+  assertEquals(cap.methods.start.handler({ continuous: true }, ctx), null);
+  assertThrows(() => cap.methods.start.handler([], ctx), Error, "must be an object");
+  assertThrows(
+    () => cap.methods.start.handler({ onDevice: "yes" }, ctx),
+    Error,
+    "onDevice must be a boolean",
+  );
+
+  // Lifecycle hooks: non-matching window does nothing, matching window stops.
+  const before = stops;
+  cap.onPageLoad?.("other");
+  assertEquals(stops, before);
+  cap.onPageLoad?.("win-1");
+  assertEquals(stops, before + 1);
+
+  cap.methods.start.handler({}, ctx);
+  cap.onWindowClosed?.({ id: "other" } as never);
+  assertEquals(stops, before + 1);
+  cap.onWindowClosed?.({ id: "win-1" } as never);
+  assertEquals(stops, before + 2);
+
+  // Throwing offEvent and stop during onAppQuit are swallowed.
+  cap.methods.start.handler({}, ctx);
+  throwOnOff = true;
+  throwOnStop = true;
+  cap.onAppQuit?.();
+  throwOnOff = false;
+  throwOnStop = false;
+
+  // Error mapping: unsupported, generic Error, non-Error string.
+  throwOnStart = new Error("Speech recognition is not supported on Linux");
+  assertThrows(() => cap.methods.start.handler({}, ctx), Error, "not supported");
+  throwOnStart = "raw failure";
+  assertThrows(() => cap.methods.start.handler({}, ctx), Error, "raw failure");
+  throwOnStart = null;
+
+  throwOnLocales = new Error("locales failed");
+  await assertRejects(
+    () => cap.methods.locales.handler({}, ctx) as Promise<unknown>,
+    Error,
+    "locales failed",
+  );
+  throwOnLocales = null;
+});
