@@ -14,7 +14,7 @@ import {
   type RedirectRule,
   type RewriteRule,
 } from "./config.ts";
-import { mergeHeaders, withHeaders } from "./middleware.ts";
+import { mergeHeaders, stripMiddlewareResponseHeaders, withHeaders } from "./middleware.ts";
 import { applyOutgoing } from "./response-headers.ts";
 
 /** The config-driven URL rules (denext.config redirects/rewrites/headers), compiled. */
@@ -129,10 +129,12 @@ function withInjectedHeaders(state: RequestState, res: Response): Response {
  * status override (`data(value, { status })`).
  */
 export function finalize(state: RequestState, res: Response): Response {
-  return applyOutgoing(
-    withInjectedHeaders(state, res),
-    state.ctx.outgoingHeaders,
-    state.ctx.responseStatus,
+  return stripMiddlewareResponseHeaders(
+    applyOutgoing(
+      withInjectedHeaders(state, res),
+      state.ctx.outgoingHeaders,
+      state.ctx.responseStatus,
+    ),
   );
 }
 
@@ -153,8 +155,10 @@ export function finalizeLacking(state: RequestState, res: Response): Response {
   // Outgoing after injected, as in `finalize`: a header both set takes the outgoing value.
   const added = addLacking(res.headers, headers, cookies, state.injectedHeaders) +
     addLacking(res.headers, headers, cookies, state.ctx.outgoingHeaders);
-  if (added === 0) return res;
-  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+  if (added === 0) return stripMiddlewareResponseHeaders(res);
+  return stripMiddlewareResponseHeaders(
+    new Response(res.body, { status: res.status, statusText: res.statusText, headers }),
+  );
 }
 
 /** Add to `headers` what `from` has and `own` lacks (a Set-Cookie not in `cookies`); the count. */
@@ -200,9 +204,11 @@ export function finalizeNew(
   const own = state.injectedHeaders
     ? mergeHeaders(new Headers(headers), state.injectedHeaders)
     : headers;
-  return applyOutgoing(
-    new Response(body, { status, headers: own }),
-    state.ctx.outgoingHeaders,
-    state.ctx.responseStatus,
+  return stripMiddlewareResponseHeaders(
+    applyOutgoing(
+      new Response(body, { status, headers: own }),
+      state.ctx.outgoingHeaders,
+      state.ctx.responseStatus,
+    ),
   );
 }

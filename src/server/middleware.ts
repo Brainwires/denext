@@ -275,17 +275,41 @@ function passthroughHeaders(source: Headers): Headers | undefined {
     any = true;
   }
   for (const [k, v] of source) {
-    if (
-      k === MIDDLEWARE_NEXT_HEADER || k === MIDDLEWARE_REWRITE_HEADER ||
-      k === MIDDLEWARE_OVERRIDE_HEADER || k.startsWith(MIDDLEWARE_REQUEST_PREFIX) ||
-      k === "set-cookie"
-    ) {
-      continue; // intent/request-override markers must not leak to the client
+    if (k.startsWith("x-middleware-") || k === "set-cookie") {
+      continue; // internal middleware headers must never leak to the client (GHSA-f3mh-rxg3-f5g2)
     }
     out.set(k, v);
     any = true;
   }
   return any ? out : undefined;
+}
+
+/**
+ * Strip any internal `x-middleware-*` headers from an outgoing HTTP response so
+ * `x-middleware-request-cookie`, `x-middleware-set-cookie`, `x-middleware-next`, etc.
+ * can never leak to clients (GHSA-f3mh-rxg3-f5g2). Zero-allocation when none are present.
+ *
+ * @param res The outgoing response.
+ * @returns `res` unchanged when clean, or a copy without `x-middleware-*` headers.
+ */
+export function stripMiddlewareResponseHeaders(res: Response): Response {
+  let hasInternal = false;
+  for (const [k] of res.headers) {
+    if (k.startsWith("x-middleware-")) {
+      hasInternal = true;
+      break;
+    }
+  }
+  if (!hasInternal) return res;
+  const headers = new Headers(res.headers);
+  for (const [k] of res.headers) {
+    if (k.startsWith("x-middleware-")) headers.delete(k);
+  }
+  return new Response(res.body, {
+    status: res.status,
+    statusText: res.statusText,
+    headers,
+  });
 }
 
 /**
@@ -616,13 +640,13 @@ async function runEntry(
     return {
       type: "rewrite",
       url: rewriteUrl(result.destination, url),
-      headers: result.headers ? new Headers(result.headers) : undefined,
+      headers: result.headers ? passthroughHeaders(new Headers(result.headers)) : undefined,
     };
   }
   if (isNext(result)) {
     return {
       type: "next",
-      headers: result.headers ? new Headers(result.headers) : undefined,
+      headers: result.headers ? passthroughHeaders(new Headers(result.headers)) : undefined,
     };
   }
   return { type: "next" };

@@ -145,11 +145,19 @@ async function servePage(
     (await readPreview(rawPreview, previewSecrets())) !== null;
   if (!nonDefaultLocale && !inPreview) {
     // ISR regen is reached only for the default locale (non-default renders live).
-    const isrReq = {
-      ...req,
-      pathname: routingPath,
-      locale: st.opts.i18n?.defaultLocale,
-    };
+    // Use a clean, query- and header-free request so the triggering visitor's query string,
+    // cookies, or headers can never poison the shared `pr:${routingPath}` cache entry
+    // (GHSA-4jqv-mc3x-m676).
+    const cleanUrl = new URL(req.url.origin);
+    cleanUrl.pathname = routingPath;
+    const isrReq = pageRequest(
+      entry,
+      req.params,
+      new Request(cleanUrl, { method: "GET" }),
+      cleanUrl,
+      routingPath,
+      st.opts.i18n?.defaultLocale,
+    );
     const regenHtml = () => renderMatched(st, scan, entry, isrReq);
     const regenData = () => renderData(st, entry, isrReq, scan.app);
     const pre = await servePrerendered(st, routingPath, wantsData, regenHtml, regenData);

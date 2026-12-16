@@ -79,8 +79,8 @@
       "package": "next (Pages Router SSG/ISR)",
       "published": "2026-09-30",
       "severity": "moderate",
-      "class": "cross-route cache poisoning",
-      "status": "not-affected",
+      "class": "cross-route and visitor-query ISR cache poisoning",
+      "status": "fixed",
       "test": "GHSA-4jqv-mc3x-m676 / CVE-2026-94543: a crafted path never rewrites another Pages Router ISR entry",
       "file": "tests/security-nextjs-advisories.test.ts",
       "url": "https://github.com/vercel/next.js/security/advisories/GHSA-4jqv-mc3x-m676"
@@ -94,7 +94,7 @@
       "published": "2026-09-30",
       "severity": "moderate",
       "class": "dynamicParams bypass (information disclosure)",
-      "status": "fixed in a4a8ece1",
+      "status": "fixed",
       "test": "GHSA-f87g-xv8r-7p7x / CVE-2026-94485: a metadata image honours dynamicParams = false",
       "file": "tests/security-nextjs-advisories.test.ts",
       "url": "https://github.com/vercel/next.js/security/advisories/GHSA-f87g-xv8r-7p7x"
@@ -223,6 +223,192 @@
       "file": "tests/nextjs-cve-parity.test.ts",
       "url": "https://github.com/vercel/next.js/security/advisories/GHSA-p293-qw3h-jr36",
       "note": "Published 2026-08-25 by Vercel, reviewed into the GitHub Advisory Database 2026-09-08."
+    },
+    {
+      "id": "GHSA-rhh4-g77r-r9qj",
+      "aliases": [
+        "CVE-2026-119349"
+      ],
+      "package": "next (use cache / unstable_cache)",
+      "published": "2026-11-03",
+      "severity": "moderate",
+      "class": "cache key collision on binary arguments",
+      "status": "fixed",
+      "test": "GHSA-rhh4-g77r-r9qj / CVE-2026-119349: binary args never collide in use cache, unstable_cache, or safeKey",
+      "file": "tests/security-nextjs-advisories.test.ts",
+      "url": "https://github.com/vercel/next.js/security/advisories/GHSA-rhh4-g77r-r9qj"
+    },
+    {
+      "id": "GHSA-f3mh-rxg3-f5g2",
+      "aliases": [
+        "CVE-2026-119346"
+      ],
+      "package": "next (middleware / response headers)",
+      "published": "2026-11-03",
+      "severity": "moderate",
+      "class": "HttpOnly cookie exposure via internal x-middleware-* response headers",
+      "status": "fixed",
+      "test": "GHSA-f3mh-rxg3-f5g2 / CVE-2026-119346: internal x-middleware-* headers never leak on egress",
+      "file": "tests/security-nextjs-advisories.test.ts",
+      "url": "https://github.com/vercel/next.js/security/advisories/GHSA-f3mh-rxg3-f5g2"
+    },
+    {
+      "id": "GHSA-pc58-hwjq-p385",
+      "aliases": [
+        "CVE-2026-119348"
+      ],
+      "package": "next (forwarded fetch responses)",
+      "published": "2026-11-03",
+      "severity": "moderate",
+      "class": "response framing mismatch on forwarded fetched responses",
+      "status": "fixed",
+      "test": "GHSA-pc58-hwjq-p385 / CVE-2026-119348: cached and re-wrapped fetch responses strip stale framing headers",
+      "file": "tests/security-nextjs-advisories.test.ts",
+      "url": "https://github.com/vercel/next.js/security/advisories/GHSA-pc58-hwjq-p385"
+    },
+    {
+      "id": "GHSA-vvgp-ww4w-46vf",
+      "aliases": [
+        "CVE-2026-119350"
+      ],
+      "package": "next (Cache Components)",
+      "published": "2026-11-03",
+      "severity": "moderate",
+      "class": "shared fallback shell cache poisoning via placeholder route params",
+      "status": "not-affected",
+      "test": "GHSA-vvgp-ww4w-46vf / CVE-2026-119350: placeholder route params cannot poison another route's shell cache",
+      "file": "tests/security-nextjs-advisories.test.ts",
+      "url": "https://github.com/vercel/next.js/security/advisories/GHSA-vvgp-ww4w-46vf"
+    },
+    {
+      "id": "GHSA-vc7v-qv4w-wrv8",
+      "aliases": [
+        "CVE-2026-119351"
+      ],
+      "package": "next (use cache)",
+      "published": "2026-11-03",
+      "severity": "moderate",
+      "class": "root param cache leak via delayed inner stream metadata",
+      "status": "not-affected",
+      "test": "GHSA-vc7v-qv4w-wrv8 / CVE-2026-119351: nested use cache with delayed inner promises keeps inputs distinct",
+      "file": "tests/security-nextjs-advisories.test.ts",
+      "url": "https://github.com/vercel/next.js/security/advisories/GHSA-vc7v-qv4w-wrv8"
+    },
+    {
+      "id": "GHSA-mfr8-8qww-v76h",
+      "aliases": [
+        "CVE-2026-119790"
+      ],
+      "package": "next (use cache + unstable_cache)",
+      "published": "2026-11-03",
+      "severity": "moderate",
+      "class": "root param disclosure across nested use cache inside unstable_cache",
+      "status": "not-affected",
+      "test": "GHSA-mfr8-8qww-v76h / CVE-2026-119790: use cache inside unstable_cache keeps request APIs blocked and keys distinct",
+      "file": "tests/security-nextjs-advisories.test.ts",
+      "url": "https://github.com/vercel/next.js/security/advisories/GHSA-mfr8-8qww-v76h"
+    },
+    {
+      "id": "GHSA-7qx7-33qx-rqx2",
+      "aliases": [
+        "CVE-2026-119347"
+      ],
+      "package": "next (image optimizer)",
+      "published": "2026-11-03",
+      "severity": "moderate",
+      "class": "SVG rejection bypass in image optimization",
+      "status": "not-affected",
+      "test": "GHSA-7qx7-33qx-rqx2 / CVE-2026-119347: padded XML/SVG payloads never bypass image optimizer rejection",
+      "file": "tests/security-nextjs-advisories.test.ts",
+      "url": "https://github.com/vercel/next.js/security/advisories/GHSA-7qx7-33qx-rqx2"
+    },
+    {
+      "id": "GHSA-7v27-pfr2-q832",
+      "package": "next (image optimizer)",
+      "published": "2026-12-15",
+      "severity": "high",
+      "class": "DoS via extreme-aspect-ratio image resize upscaling",
+      "status": "fixed in 7edf19ad6",
+      "test": "optimizeImage never upscales extreme-aspect-ratio sources (GHSA-7v27-pfr2-q832)",
+      "file": "tests/image-next16.test.ts",
+      "url": "https://github.com/vercel/next.js/security/advisories/GHSA-7v27-pfr2-q832"
+    },
+    {
+      "id": "GHSA-8887-pcm3-cj28",
+      "package": "next (image optimizer)",
+      "published": "2026-12-15",
+      "severity": "high",
+      "class": "DoS via crafted TIFF/unprobed raster image",
+      "status": "fixed in 7edf19ad6",
+      "test": "optimizeImage refuses TIFF/BMP/ICO before WASM decode (GHSA-8887-pcm3-cj28)",
+      "file": "tests/image-next16.test.ts",
+      "url": "https://github.com/vercel/next.js/security/advisories/GHSA-8887-pcm3-cj28"
+    },
+    {
+      "id": "GHSA-v3w4-h9c5-whmh",
+      "package": "next (middleware matcher)",
+      "published": "2026-12-15",
+      "severity": "moderate",
+      "class": "authorization bypass via duplicate query parameters",
+      "status": "fixed in 7edf19ad6",
+      "test": "matcher query conditions fail closed on duplicate query params (GHSA-v3w4-h9c5-whmh)",
+      "file": "tests/middleware.test.ts",
+      "url": "https://github.com/vercel/next.js/security/advisories/GHSA-v3w4-h9c5-whmh"
+    },
+    {
+      "id": "GHSA-4f2j-f7g9-g3gf",
+      "package": "next (Server Actions)",
+      "published": "2026-12-15",
+      "severity": "high",
+      "class": "platform credential disclosure via Server Action redirect chains",
+      "status": "not-affected",
+      "test": "GHSA-4f2j-f7g9-g3gf: Server Action redirect returns a redirect signal without chasing upstream credentials",
+      "file": "tests/security-nextjs-advisories.test.ts",
+      "url": "https://github.com/vercel/next.js/security/advisories/GHSA-4f2j-f7g9-g3gf"
+    },
+    {
+      "id": "GHSA-rq6j-fh97-5944",
+      "package": "next (distDir / build artifacts)",
+      "published": "2026-12-15",
+      "severity": "high",
+      "class": "unsafe distDir exposing private build artifacts and action keys",
+      "status": "not-affected",
+      "test": "GHSA-rq6j-fh97-5944: serveStatic confines reads to publicDir and never exposes .denext build artifacts",
+      "file": "tests/security-nextjs-advisories.test.ts",
+      "url": "https://github.com/vercel/next.js/security/advisories/GHSA-rq6j-fh97-5944"
+    },
+    {
+      "id": "GHSA-88fg-wmqf-r2vf",
+      "package": "next (streaming Route Handlers)",
+      "published": "2026-12-15",
+      "severity": "high",
+      "class": "DoS in automatic HEAD handling of streaming Route Handlers",
+      "status": "not-affected",
+      "test": "GHSA-88fg-wmqf-r2vf: automatic HEAD cancels streaming GET route bodies without hanging",
+      "file": "tests/security-nextjs-advisories.test.ts",
+      "url": "https://github.com/vercel/next.js/security/advisories/GHSA-88fg-wmqf-r2vf"
+    },
+    {
+      "id": "GHSA-v7pf-f7p7-pj9g",
+      "package": "next (App Router Link prefetch)",
+      "published": "2026-12-15",
+      "severity": "moderate",
+      "class": "XSS via cross-origin link prefetch",
+      "status": "not-affected",
+      "test": "GHSA-v7pf-f7p7-pj9g: cross-origin link prefetch never fetches or swaps remote origins",
+      "file": "tests/security-nextjs-advisories.test.ts",
+      "url": "https://github.com/vercel/next.js/security/advisories/GHSA-v7pf-f7p7-pj9g"
+    },
+    {
+      "id": "GHSA-ccxq-p9j9-rxm5",
+      "package": "next (Turbopack font fetching)",
+      "published": "2026-12-15",
+      "severity": "moderate",
+      "class": "Turbopack font fetching trusting compromised CAs",
+      "status": "not-affected",
+      "test": "GHSA-ccxq-p9j9-rxm5: denext has no Turbopack font fetcher or custom-CA TLS bypass",
+      "file": "tests/security-nextjs-advisories.test.ts",
+      "url": "https://github.com/vercel/next.js/security/advisories/GHSA-ccxq-p9j9-rxm5"
     }
   ]
 }

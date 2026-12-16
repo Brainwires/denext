@@ -16,7 +16,7 @@ import { createRequestContext, runWithContext, withoutRequestContext } from "./r
 import { installFetchCache } from "./cache.ts";
 import { installApiDispatcher } from "./api-dispatcher.ts";
 import { setBasePath } from "../client/navigation.ts";
-import { applyDefaultSecurityHeaders } from "./response-headers.ts";
+import { applyDefaultSecurityHeaders, cloneForwardHeaders } from "./response-headers.ts";
 import { type AppRuntime, type CompiledRules, compileRules } from "./pipeline-state.ts";
 import { runPipeline } from "./request-pipeline.ts";
 import { resolveCors } from "./cors.ts";
@@ -393,7 +393,7 @@ function withRequestTimeout(
     return new Response(body, {
       status: res.status,
       statusText: res.statusText,
-      headers: res.headers,
+      headers: cloneForwardHeaders(res),
     });
   }
 }

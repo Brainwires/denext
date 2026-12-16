@@ -417,10 +417,14 @@ export async function runApiRoute(
   }
   const { res, done, finish, preview, streaming } = buildRes(onRevalidate);
   const secure = url.protocol === "https:";
-  // Finalize: apply any recorded preview cookie (async signing) to the response.
+  // Finalize: apply any recorded preview cookie (async signing) and strip internal
+  // `x-middleware-*` headers so they can never leak to clients (GHSA-f3mh-rxg3-f5g2).
   const finalize = async (response: Response): Promise<Response> => {
     const action = preview();
     if (action) await applyPreview(response, action, secure);
+    for (const [k] of [...response.headers]) {
+      if (k.startsWith("x-middleware-")) response.headers.delete(k);
+    }
     return response;
   };
 

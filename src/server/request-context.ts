@@ -1028,6 +1028,7 @@ function postponeRequestRead(ctx: RequestContext, api: string): never {
 export function markInheritedRequestRead(api: string): void {
   const ctx = storage.getStore();
   if (!ctx) return;
+  assertNotInCacheScope(api);
   if (shouldPostpone()) postponeRequestRead(ctx, api);
   ctx.usedDynamicApi = true;
 }

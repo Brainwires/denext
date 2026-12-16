@@ -433,7 +433,10 @@ function imageConventionFor(manifest: RouteManifest, pathname: string): ImageHit
 /** A nested `imageRoutes` entry matching `pathname` (patterns may hold `[param]` segments). */
 function nestedImageFor(manifest: RouteManifest, pathname: string): ImageHit | undefined {
   const exact = manifest.imageRoutes?.get(pathname);
-  if (exact) return { file: exact, params: {} };
+  // Only take the static fast-path when the route has no dynamic bracket segments; a
+  // literal request like `/blog/[slug]/opengraph-image` must still resolve `segment` and
+  // `params` so `dynamicParams = false` is enforced (GHSA-f87g-xv8r-7p7x).
+  if (exact && !pathname.includes("[")) return { file: exact, params: {} };
   for (const [route, file] of manifest.imageRoutes ?? []) {
     const pattern = parsePattern(route);
     const segment = route.slice(0, route.lastIndexOf("/")) || "/";
@@ -500,8 +503,9 @@ async function imageSegmentModules(
   const sibling = manifest.pages.find((p) => p.routePath === hit.segment);
   const owner = sibling ?? manifest.pages.find((p) => p.routePath.startsWith(`${hit.segment}/`));
   const imageDir = normalizeDir(dirname(hit.file));
+  const layoutChain = owner?.layoutChain ?? (manifest.rootLayout ? [manifest.rootLayout] : []);
   const modules: unknown[] = [];
-  for (const layout of owner?.layoutChain ?? []) {
+  for (const layout of layoutChain) {
     const dir = normalizeDir(dirname(layout));
     if (imageDir === dir || imageDir.startsWith(`${dir}/`)) modules.push(await load(layout));
   }

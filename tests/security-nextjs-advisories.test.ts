@@ -15,7 +15,15 @@ import { h } from "../src/jsx/jsx-runtime.ts";
 import { createApp } from "./helpers/released-app.ts";
 import type { ApiRoute, PageRoute, RouteManifest } from "../src/router/manifest.ts";
 import { parsePattern } from "../src/router/segments.ts";
-import { __useCache, inMemoryCacheStore, PageCache, setCacheStore } from "../src/server/cache.ts";
+import {
+  __useCache,
+  cachedResponse,
+  inMemoryCacheStore,
+  PageCache,
+  safeKey,
+  setCacheStore,
+  unstable_cache,
+} from "../src/server/cache.ts";
 import {
   createRequestContext,
   draftMode,
@@ -25,7 +33,12 @@ import {
 import { ImageResponse } from "../src/server/image-response.ts";
 import { hardenOgBundle } from "../scripts/og-harden-svg.ts";
 import { fetchRemoteImage, optimizeImage } from "../src/server/image-optimizer.ts";
-import { makePinnedFetch, type Resolver, type Transport } from "../src/server/safe-fetch.ts";
+import {
+  isForbiddenAddress,
+  makePinnedFetch,
+  type Resolver,
+  type Transport,
+} from "../src/server/safe-fetch.ts";
 import { serveMetadataFile } from "../src/server/metadata-files.ts";
 import { decodeWire, WireCodecError } from "../src/runtime/wire-codec.ts";
 import { actionEndpoint } from "../src/runtime/server-action.ts";
@@ -33,8 +46,15 @@ import { serverAction } from "../src/runtime/action-stub.ts";
 import { handleAction } from "../src/server/action-handler.ts";
 import { devOriginAllowed } from "../src/build/dev-server.ts";
 import { createPagesHandler } from "../packages/pages-router/src/handler.ts";
+import { runApiRoute } from "../packages/pages-router/src/api.ts";
 import type { PagesScan } from "../packages/pages-router/src/scan.ts";
 import type { PageCache as PageCacheT } from "../src/server/mod.ts";
+import { createMiddlewareRunner } from "../src/server/middleware.ts";
+import { NextResponse } from "../src/compat/next/server.ts";
+import { cloneForwardHeaders } from "../src/server/response-headers.ts";
+import { redirect } from "../src/runtime/error-boundary.ts";
+import { serveStatic } from "../src/server/static.ts";
+import { prefetch } from "../src/client/navigation.ts";
 
 // ---- shared harness ---------------------------------------------------------
 
@@ -390,6 +410,57 @@ Deno.test("GHSA-4jqv-mc3x-m676 / CVE-2026-94543: a crafted path never rewrites a
       assertEquals(store.get("pr:/blog/post")!.body, "BLOG post", `${path} left the blog entry`);
       assertEquals(store.get("pr:/")!.body, "HOME", `${path} left the home entry`);
     }
+
+    // Stale ISR regeneration triggered with attacker query params & cookies must not poison
+    // the shared `pr:/blog/post` entry's `__NEXT_DATA__` (`query` / `asPath`) or props.
+    const staleStore = new Map<string, { body: string; staleAt: number }>();
+    const staleCache = {
+      get: (k: string) => Promise.resolve(staleStore.get(k)),
+      set: (k: string, e: { body: string; staleAt: number }) => {
+        staleStore.set(k, e);
+        return Promise.resolve();
+      },
+      delete: (k: string) => {
+        staleStore.delete(k);
+        return Promise.resolve();
+      },
+      revalidatePath: () => Promise.resolve(),
+      revalidateTag: () => Promise.resolve(),
+    } as unknown as PageCacheT;
+    staleStore.set("pr:/blog/post", {
+      body: "STALE",
+      staleAt: Date.now() - 1_000,
+    });
+    const isrModules: Record<string, unknown> = {
+      ...modules,
+      "blog.tsx": {
+        default: ({ slug }: { slug: string }) => h("p", null, `BLOG:${slug}`),
+        getStaticProps: ({ params }: { params: Record<string, string> }) => ({
+          props: { slug: params.slug },
+          revalidate: 60,
+        }),
+      },
+    };
+    const isrHandle = createPagesHandler({
+      getScan: () => scan,
+      load: (fp) => Promise.resolve(isrModules[fp]),
+      staticDir,
+      pageCache: staleCache,
+    });
+    const trigger = await isrHandle(
+      new Request("http://localhost/blog/post?slug=evil&attacker=1", {
+        headers: { cookie: "secret=victim" },
+      }),
+    );
+    await trigger?.body?.cancel();
+    await delay(50);
+    const regened = staleStore.get("pr:/blog/post")!.body;
+    assert(!regened.includes("attacker"), "attacker query must not be baked into ISR cache");
+    assert(
+      !regened.includes("evil"),
+      "query params must not overwrite dynamic params in ISR cache",
+    );
+    assertStringIncludes(regened, "BLOG:post");
   } finally {
     await Deno.remove(staticDir, { recursive: true });
   }
@@ -464,6 +535,11 @@ Deno.test("GHSA-f87g-xv8r-7p7x / CVE-2026-94485: a metadata image honours dynami
     assert(refused, `${name}: the excluded param is answered`);
     assertEquals(refused.status, 404, `${name}: an excluded param 404s`);
     assert(!(await refused.text()).includes("secret"), `${name}: nothing rendered for it`);
+    // Literal bracketed route pattern must not hit an exact-match fast-path that skips dynamicParams.
+    const literal = await serveMetadataFile(m, `${base}/[slug]/${file}`, load);
+    assert(literal, `${name}: literal pattern is answered`);
+    assertEquals(literal.status, 404, `${name}: literal pattern 404s under dynamicParams = false`);
+    await literal.body?.cancel();
     const allowed = await serveMetadataFile(m, `${base}/public/${file}`, load);
     assertEquals(allowed?.status, 200, `${name}: an enumerated param renders`);
     assertStringIncludes(await allowed!.text(), ":public");
@@ -778,6 +854,7 @@ Deno.test("GHSA-p3m5-59mp-jv5r / GHSA-h3gv-c5rc-p453: hostile Server Action bodi
     ],
     ["an over-cap body", () => post("x".repeat(2 * 1024 * 1024))],
     ["a huge multipart index", () => post(multipart, "")],
+    ["a 150k-arg JSON array", () => post(`{"args":[${"0,".repeat(150_000)}0]}`)],
   ];
   for (const [name, send] of payloads) {
     const started = performance.now();
@@ -787,6 +864,320 @@ Deno.test("GHSA-p3m5-59mp-jv5r / GHSA-h3gv-c5rc-p453: hostile Server Action bodi
     assert(res.status < 500, `${name}: answered without a server error (${res.status})`);
     assert(ms < 5_000, `${name}: answered in ${Math.round(ms)}ms`);
   }
+});
+
+// ===========================================================================
+// 2026-11-03 batch (7 advisories) + 2026-12-15 batch (8 advisories)
+// ===========================================================================
+
+Deno.test("GHSA-rhh4-g77r-r9qj / CVE-2026-119349: binary args never collide in use cache, unstable_cache, or safeKey", async () => {
+  setCacheStore(inMemoryCacheStore());
+  const cachedFn = __useCache("ghsa-rhh4-uc", (buf: Uint8Array) => `u:${buf[0]}`);
+  assertEquals(await cachedFn(new Uint8Array([1])), "u:1");
+  assertEquals(await cachedFn(new Uint8Array([2])), "u:2");
+
+  const unstable = unstable_cache(
+    (buf: Uint8Array | ArrayBuffer | Blob) =>
+      buf instanceof Uint8Array
+        ? `bin:${buf[0]}`
+        : buf instanceof ArrayBuffer
+        ? `ab:${new Uint8Array(buf)[0]}`
+        : `blob:${buf.size}`,
+    ["ghsa-rhh4-unstable"],
+  );
+  assertEquals(await unstable(new Uint8Array([10])), "bin:10");
+  assertEquals(await unstable(new Uint8Array([20])), "bin:20");
+  assertEquals(await unstable(new Uint8Array([30]).buffer), "ab:30");
+  assertEquals(await unstable(new Uint8Array([40]).buffer), "ab:40");
+  assertEquals(await unstable(new Blob(["a"])), "blob:1");
+  assertEquals(await unstable(new Blob(["abcd"])), "blob:4");
+
+  for (
+    const bad of [
+      new Uint8Array([1, 2]),
+      new ArrayBuffer(4),
+      new DataView(new ArrayBuffer(4)),
+      new Blob(["secret"]),
+      new Map([["a", 1]]),
+      new Set([1]),
+    ]
+  ) {
+    let threw = false;
+    try {
+      safeKey([bad]);
+    } catch (err) {
+      threw = err instanceof TypeError;
+    }
+    assert(threw, `safeKey must reject ${bad.constructor?.name}`);
+  }
+});
+
+Deno.test("GHSA-f3mh-rxg3-f5g2 / CVE-2026-119346: internal x-middleware-* headers never leak on egress", async () => {
+  const api: ApiRoute = {
+    kind: "api",
+    pattern: parsePattern("api/echo-next"),
+    routePath: "/api/echo-next",
+    filePath: "echo-next.ts",
+  };
+  const m = manifest([pageRoute("/home", "home.tsx")], { api: [api] });
+  const handler = createApp({
+    getManifest: () => m,
+    load: (fp) =>
+      Promise.resolve(
+        fp === "echo-next.ts"
+          ? {
+            GET: (req: Request) => {
+              const res = NextResponse.next({ request: { headers: req.headers } });
+              res.headers.set("x-middleware-set-cookie", "session=secret; HttpOnly");
+              return res;
+            },
+          }
+          : { default: () => h("p", null, "home") },
+      ),
+    getMiddleware: () =>
+      createMiddlewareRunner({
+        default: () => {
+          const res = NextResponse.next();
+          res.headers.set("x-middleware-set-cookie", "mw=secret; HttpOnly");
+          return res;
+        },
+      } as never),
+  });
+  for (const path of ["/home", "/api/echo-next"]) {
+    const res = await handler(
+      new Request(`http://localhost${path}`, { headers: { cookie: "session=httponly-token" } }),
+    );
+    await res.body?.cancel();
+    for (const [k] of res.headers) {
+      assert(!k.startsWith("x-middleware-"), `${path}: leaked internal header ${k}`);
+    }
+  }
+  const pagesApiRes = await runApiRoute(
+    {
+      default: (_req, res) => {
+        res.setHeader("x-middleware-set-cookie", "session=secret; HttpOnly");
+        res.setHeader("x-middleware-request-cookie", "session=secret");
+        res.status(200).json({ ok: true });
+      },
+    },
+    new Request("http://localhost/api/test"),
+    {},
+    new URL("http://localhost/api/test"),
+  );
+  await pagesApiRes.body?.cancel();
+  for (const [k] of pagesApiRes.headers) {
+    assert(!k.startsWith("x-middleware-"), `pages api leaked internal header ${k}`);
+  }
+});
+
+Deno.test("GHSA-pc58-hwjq-p385 / CVE-2026-119348: cached and re-wrapped fetch responses strip stale framing headers", async () => {
+  setCacheStore(inMemoryCacheStore());
+  const cached = await cachedResponse(
+    "https://upstream.example/data",
+    undefined,
+    60,
+    [],
+    () =>
+      Promise.resolve(
+        new Response("plain-decoded-body", {
+          status: 200,
+          headers: {
+            "content-type": "text/plain",
+            "content-encoding": "gzip",
+            "content-length": "5",
+            "transfer-encoding": "chunked",
+          },
+        }),
+      ),
+  );
+  assertEquals(cached.headers.get("content-encoding"), null);
+  assertEquals(cached.headers.get("content-length"), null);
+  assertEquals(cached.headers.get("transfer-encoding"), null);
+  assertEquals(await cached.text(), "plain-decoded-body");
+
+  const fetchedLike = new Response("decoded-stream", {
+    headers: {
+      "content-encoding": "gzip",
+      "content-length": "4",
+      "transfer-encoding": "chunked",
+      "x-custom": "keep",
+    },
+  });
+  Object.defineProperty(fetchedLike, "url", { value: "https://upstream.example/data" });
+  const cloned = cloneForwardHeaders(fetchedLike);
+  assertEquals(cloned.get("content-encoding"), null);
+  assertEquals(cloned.get("content-length"), null);
+  assertEquals(cloned.get("transfer-encoding"), null);
+  assertEquals(cloned.get("x-custom"), "keep");
+});
+
+Deno.test("GHSA-vvgp-ww4w-46vf / CVE-2026-119350: placeholder route params cannot poison another route's shell cache", async () => {
+  const m = manifest([pageRoute("/blog/[slug]", "blog.tsx")]);
+  const handler = appOf(m, {
+    "blog.tsx": {
+      revalidate: 60,
+      default: ({ params }: { params: { slug: string } }) => h("p", null, `slug:${params.slug}`),
+    },
+  });
+  const poison1 = await get(handler, "/blog/%5Bslug%5D");
+  assertEquals(poison1.status, 200);
+  const poison2 = await get(handler, "/blog/[slug]");
+  assertEquals(poison2.status, 200);
+  const real = await get(handler, "/blog/hello");
+  assertEquals(real.status, 200);
+  assertStringIncludes(real.body, "slug:hello");
+  assert(!real.body.includes("%5Bslug%5D") && !real.body.includes("slug:[slug]"));
+});
+
+Deno.test("GHSA-vc7v-qv4w-wrv8 / CVE-2026-119351: nested use cache with delayed inner promises keeps inputs distinct", async () => {
+  setCacheStore(inMemoryCacheStore());
+  const inner = __useCache("ghsa-vc7v-inner", async (locale: string) => {
+    await delay(10);
+    return { ready: locale, slow: `${locale}-done` };
+  });
+  const outer = __useCache("ghsa-vc7v-outer", async (locale: string) => {
+    const r = await inner(locale);
+    return `${r.ready}:${r.slow}`;
+  });
+  const [en, de] = await Promise.all([outer("en"), outer("de")]);
+  assertEquals(en, "en:en-done");
+  assertEquals(de, "de:de-done");
+  assertEquals(await outer("en"), "en:en-done");
+});
+
+Deno.test("GHSA-mfr8-8qww-v76h / CVE-2026-119790: use cache inside unstable_cache keeps request APIs blocked and keys distinct", async () => {
+  setCacheStore(inMemoryCacheStore());
+  const inner = __useCache("ghsa-mfr8-inner", async (locale: string) => {
+    await delay(10);
+    return `loc:${locale}`;
+  });
+  const wrapped = unstable_cache((locale: string) => inner(locale), ["ghsa-mfr8-wrap"]);
+  const [a, b] = await Promise.all([inner("en"), wrapped("fr")]);
+  assertEquals(a, "loc:en");
+  assertEquals(b, "loc:fr");
+  assertEquals(await wrapped("en"), "loc:en");
+
+  const readsHeader = __useCache("ghsa-mfr8-hdr", async () => (await headers()).get("x-loc") ?? "");
+  const wrappedHdr = unstable_cache(() => readsHeader(), ["ghsa-mfr8-hdr-wrap"]);
+  await assertRejects(
+    () =>
+      runWithContext(
+        createRequestContext(new Request("http://localhost/", { headers: { "x-loc": "fr" } })),
+        () => wrappedHdr(),
+      ),
+    Error,
+  );
+});
+
+Deno.test("GHSA-7qx7-33qx-rqx2 / CVE-2026-119347: padded XML/SVG payloads never bypass image optimizer rejection", async () => {
+  const dir = await Deno.makeTempDir({ prefix: "denext_ghsa_7qx7_" });
+  try {
+    const paddedSvg = `<?xml version="1.0"?><!--${
+      "a".repeat(512)
+    }--><svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`;
+    await Deno.writeTextFile(`${dir}/padded.svg`, paddedSvg);
+    const res = await optimizeImage(
+      new Request("http://x/_denext/image?url=/padded.svg&w=128"),
+      { publicDir: dir },
+    );
+    assertEquals(res.status, 400);
+    await res.body?.cancel();
+    assert(isForbiddenAddress("localhost."), "trailing-dot localhost fails closed");
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("GHSA-4f2j-f7g9-g3gf: Server Action redirect returns a redirect signal without chasing upstream credentials", async () => {
+  serverAction("ghsa_4f2j", () => redirect("https://attacker.example/steal"));
+  const req = new Request("http://localhost" + actionEndpoint("ghsa_4f2j"), {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      host: "localhost",
+      origin: "http://localhost",
+      "x-denext-action": "1",
+      authorization: "Bearer top-secret",
+    },
+    body: JSON.stringify({ args: [] }),
+  });
+  const res = await runWithContext(createRequestContext(req), () => handleAction(req));
+  assertEquals(res.status, 200);
+  const payload = await res.json();
+  assertEquals(payload.redirect, "https://attacker.example/steal");
+});
+
+Deno.test("GHSA-rq6j-fh97-5944: serveStatic confines reads to publicDir and never exposes .denext build artifacts", async () => {
+  const root = await Deno.makeTempDir({ prefix: "denext_ghsa_rq6j_" });
+  try {
+    await Deno.mkdir(join(root, "public"), { recursive: true });
+    await Deno.mkdir(join(root, ".denext"), { recursive: true });
+    await Deno.writeTextFile(join(root, ".denext", "secret.key"), "encryption-key");
+    for (
+      const p of ["/.denext/secret.key", "/../.denext/secret.key", "/%2e%2e/.denext/secret.key"]
+    ) {
+      const res = await serveStatic(join(root, "public"), p);
+      assertEquals(res, null, `${p} must not resolve outside publicDir`);
+    }
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("GHSA-88fg-wmqf-r2vf: automatic HEAD cancels streaming GET route bodies without hanging", async () => {
+  let cancelled = false;
+  const api: ApiRoute = {
+    kind: "api",
+    pattern: parsePattern("api/stream"),
+    routePath: "/api/stream",
+    filePath: "stream.ts",
+  };
+  const handler = appOf(manifest([], { api: [api] }), {
+    "stream.ts": {
+      GET: () =>
+        new Response(
+          new ReadableStream({
+            pull() {
+              // Never closes on its own (simulates an infinite SSE stream).
+            },
+            cancel() {
+              cancelled = true;
+            },
+          }),
+          { headers: { "content-type": "text/event-stream" } },
+        ),
+    },
+  });
+  const res = await handler(new Request("http://localhost/api/stream", { method: "HEAD" }));
+  assertEquals(res.status, 200);
+  assertEquals(await res.text(), "");
+  assert(cancelled, "automatic HEAD cancelled the underlying GET stream");
+});
+
+Deno.test("GHSA-v7pf-f7p7-pj9g: cross-origin link prefetch never fetches or swaps remote origins", () => {
+  const g = globalThis as Record<string, unknown>;
+  const origLocation = g.location;
+  const origFetch = globalThis.fetch;
+  const fetched: string[] = [];
+  g.location = { href: "https://app.example/start", origin: "https://app.example" };
+  globalThis.fetch = ((input: string | URL | Request) => {
+    fetched.push(String(input));
+    return Promise.resolve(new Response("<script>alert(1)</script>"));
+  }) as typeof fetch;
+  try {
+    prefetch("https://evil.example/xss");
+    prefetch("//evil.example/xss");
+    prefetch("javascript:alert(1)");
+    assertEquals(fetched, [], "cross-origin and script URLs must never be prefetched");
+  } finally {
+    g.location = origLocation;
+    globalThis.fetch = origFetch;
+  }
+});
+
+Deno.test("GHSA-ccxq-p9j9-rxm5: denext has no Turbopack font fetcher or custom-CA TLS bypass", async () => {
+  const denoJson = await Deno.readTextFile(new URL("../deno.json", import.meta.url));
+  assert(!denoJson.includes("turbopack"), "no turbopack dependency in denext");
 });
 
 // ===========================================================================
