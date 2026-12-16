@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [4.31.0] - 2026-12-16
+
 ### Added
 
 - **Desktop Browser Wave 2 — Media Controls, Picture-in-Picture & OS Now Playing.** `WebViewHandle` adds `setMuted(muted)`, `isMuted()`, `togglePictureInPicture()`, `mediaState()`, and the `"media-state"` event across WKWebView (+ `MPNowPlayingInfoCenter` / `MPRemoteCommandCenter` hardware media keys), WebView2, WebKitGTK, and CEF. Feature-detect via `webViewCapabilities().{pictureInPicture, mediaControls, mediaSession}`.
@@ -23862,7 +23864,8 @@ reconciler, the router, the middleware runner, **and** the linter together.
   `notFound()`, middleware, client navigation, and the lint plugin — 75 passing.
   Ships a tiny in-memory DOM shim so reconciler tests need no third-party DOM.
 
-[Unreleased]: https://github.com/Brainwires/denext/compare/v4.30.0...development
+[Unreleased]: https://github.com/Brainwires/denext/compare/v4.31.0...development
+[4.31.0]: https://jsr.io/@denext/denext@4.31.0
 [4.30.0]: https://jsr.io/@denext/denext@4.30.0
 [4.29.1]: https://jsr.io/@denext/denext@4.29.1
 [4.29.0]: https://jsr.io/@denext/denext@4.29.0
