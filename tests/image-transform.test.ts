@@ -117,7 +117,23 @@ Deno.test("transformImageBytes: caches by identity, refuses SVG, bombs and garba
   await big.body?.cancel();
   const garbage = await transformImageBytes(new Uint8Array([0, 1, 2, 3, 4, 5]), { width: 32 });
   assertEquals(garbage.status, 400);
-  assertEquals(await garbage.text(), "image transform failed");
+  assertEquals(await garbage.text(), "unsupported image type");
+  // Unprobed formats (TIFF/BMP/ICO) are refused before WASM decode (GHSA-8887-pcm3-cj28).
+  const tiff = new Uint8Array([0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00]);
+  const tiffRes = await transformImageBytes(tiff, { width: 32 });
+  assertEquals([tiffRes.status, await tiffRes.text()], [400, "unsupported image type"]);
+  // resize: "fill" target dimensions exceeding MAX_SOURCE_PIXELS / MAX_SOURCE_DIMENSION are refused.
+  const hugeFill = await transformImageBytes(samplePng(), {
+    width: 8000,
+    height: 8000,
+    resize: "fill",
+  }, { maxDimension: 10_000 });
+  assertEquals([hugeFill.status, await hugeFill.text()], [413, "image too large"]);
+  // A valid PNG header over a corrupt IDAT body still fails decode cleanly with 400.
+  const corruptPng = samplePng().slice();
+  corruptPng.fill(0xff, 32);
+  const corruptRes = await transformImageBytes(corruptPng, { width: 32 });
+  assertEquals([corruptRes.status, await corruptRes.text()], [400, "image transform failed"]);
   const busy = await transformImageBytes(
     samplePng(),
     { width: 48 },

@@ -144,3 +144,53 @@ Deno.test("D4: dangerouslyAllowLocalIP gates the SSRF address guard for remote s
   );
   assert(allowed !== null && allowed.byteLength > 0, "escape hatch allows the loopback fetch");
 });
+
+Deno.test("optimizeImage refuses TIFF/BMP/ICO before WASM decode (GHSA-8887-pcm3-cj28)", async () => {
+  const dir = await Deno.makeTempDir({ prefix: "denext_tiff_" });
+  try {
+    const cases: Array<[string, Uint8Array]> = [
+      ["a.tif", new Uint8Array([0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00])],
+      ["b.tif", new Uint8Array([0x4d, 0x4d, 0x00, 0x2a, 0x00, 0x00, 0x00, 0x08])],
+      ["c.bmp", new Uint8Array([0x42, 0x4d, 0x36, 0x00, 0x00, 0x00, 0x00, 0x00])],
+      ["d.ico", new Uint8Array([0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x10, 0x10])],
+    ];
+    for (const [name, bytes] of cases) {
+      await Deno.writeFile(`${dir}/${name}`, bytes);
+      const res = await optimizeImage(
+        new Request(`http://x/_denext/image?url=/${name}&w=128`),
+        { publicDir: dir },
+      );
+      assertEquals(res.status, 400, `${name} must be rejected before decode`);
+      await res.body?.cancel();
+    }
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("optimizeImage never upscales extreme-aspect-ratio sources (GHSA-7v27-pfr2-q832)", async () => {
+  const dir = await Deno.makeTempDir({ prefix: "denext_aspect_" });
+  try {
+    // 2×2000 PNG requested at w=3840: upscaling would attempt 3840×3,840,000 (~59 GB RGBA).
+    const { PhotonImage } = await import("@denext/photon");
+    const srcImg = new PhotonImage(new Uint8Array(2 * 2000 * 4).fill(180), 2, 2000);
+    const tallPng = srcImg.get_bytes();
+    srcImg.free();
+    await Deno.writeFile(`${dir}/tall.png`, tallPng);
+
+    const res = await optimizeImage(
+      new Request("http://x/_denext/image?url=/tall.png&w=3840"),
+      { publicDir: dir },
+    );
+    assertEquals(res.status, 200);
+    const out = PhotonImage.new_from_byteslice(new Uint8Array(await res.arrayBuffer()));
+    try {
+      assertEquals(out.get_width(), 2, "must not upscale past source width");
+      assertEquals(out.get_height(), 2000, "height preserves aspect ratio at clamped width");
+    } finally {
+      out.free();
+    }
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});

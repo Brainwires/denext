@@ -460,18 +460,42 @@ export function matches(
 
 /** `has` all hold and `missing` none hold. */
 function conditionsHold(entry: MatcherEntry, ctx: MatchContext): boolean {
-  return (entry.has ?? []).every((c) => conditionHolds(c, ctx)) &&
-    !(entry.missing ?? []).some((c) => conditionHolds(c, ctx));
+  return (entry.has ?? []).every((c) => conditionHolds(c, ctx, "has")) &&
+    !(entry.missing ?? []).some((c) => conditionHolds(c, ctx, "missing"));
 }
 
-function conditionHolds(c: MatcherCondition, ctx: MatchContext): boolean {
+function conditionHolds(
+  c: MatcherCondition,
+  ctx: MatchContext,
+  kind: "has" | "missing",
+): boolean {
+  if (c.type === "query") return queryConditionHolds(c, ctx, kind);
   const actual = conditionValue(c, ctx);
   if (actual === null || actual === undefined) return false;
   if (c.value === undefined) return true;
   return valueMatcher(c.value).test(actual);
 }
 
-/** The request's current value for a condition, or null when absent. */
+/**
+ * Evaluate a `query` condition across ALL occurrences of `c.key` (GHSA-v3w4-h9c5-whmh):
+ * fail closed for middleware execution so duplicate params like `?admin=0&admin=1` or
+ * `?mode=public&mode=admin` cannot smuggle past a matcher. `has` holds when ANY occurrence
+ * matches; `missing` exempts only when EVERY occurrence matches.
+ */
+function queryConditionHolds(
+  c: MatcherCondition,
+  ctx: MatchContext,
+  kind: "has" | "missing",
+): boolean {
+  if (!c.key) return false;
+  const values = ctx.url.searchParams.getAll(c.key);
+  if (values.length === 0) return false;
+  if (c.value === undefined) return true;
+  const re = valueMatcher(c.value);
+  return kind === "has" ? values.some((v) => re.test(v)) : values.every((v) => re.test(v));
+}
+
+/** The request's current value for a non-query condition, or null when absent. */
 function conditionValue(c: MatcherCondition, ctx: MatchContext): string | null {
   switch (c.type) {
     case "header":
@@ -482,8 +506,6 @@ function conditionValue(c: MatcherCondition, ctx: MatchContext): string | null {
       if (!c.key) return null;
       noteMatcherHeaderRead("cookie");
       return getCookies(ctx.request.headers)[c.key] ?? null;
-    case "query":
-      return c.key ? ctx.url.searchParams.get(c.key) : null;
     case "host":
       return ctx.url.hostname;
     default:

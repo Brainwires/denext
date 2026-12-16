@@ -17,6 +17,11 @@ and this project adheres to
 - **Desktop Packaged Per-User `localIpc` Capability.** Added `desktop.capabilities.localIpc: true` (`denext desktop add local-ipc`) and standalone `unix:$DENO_DESKTOP_IPC` permission-entry support, scoping packaged POSIX Unix sockets (`<app data>/ipc`) and Windows per-user named pipes (`\\.\pipe\<appId>.<user>.`) without global `--allow-write` or `net: ["*"]`.
 - **Desktop Native OS Speech Recognition Capability.** Added `desktop.capabilities.speechRecognition` (`denext desktop add speech-recognition`) and `startSpeechRecognition` / `stopSpeechRecognition` / `speechRecognitionLocales` / `onSpeechRecognitionEvent` / `speechRecognitionCapabilities` from `denext/desktop/window` (macOS `SFSpeechRecognizer` with automatic `NSSpeechRecognitionUsageDescription` + `NSMicrophoneUsageDescription` + `com.apple.security.device.audio-input`, Windows WinRT `SpeechRecognizer`, unsupported on Linux). Backed by Deno Desktop runtime `3.0.0-denext.48` (`laufey v0.18.0` / API 71).
 
+### Security
+
+- **Hardened `/_denext/image` and `transformImageBytes` against extreme-aspect-ratio resize and unprobed-format DoS (GHSA-7v27-pfr2-q832, GHSA-8887-pcm3-cj28).** `optimizeImage` no longer upscales past the source width, `decodeResizeEncode` enforces `MAX_SOURCE_DIMENSION` / `MAX_SOURCE_PIXELS` on computed target dimensions before resizing, and formats without pre-decode header probing (TIFF, BMP, ICO, or truncated headers) are refused with `400` before entering WASM decode.
+- **Hardened middleware `has`/`missing` query matchers against duplicate query parameter bypasses (GHSA-v3w4-h9c5-whmh).** `type: "query"` matcher conditions now inspect all occurrences via `URLSearchParams.getAll()`, failing closed for middleware execution (`has` holds if any occurrence matches; `missing` exempts only when every occurrence matches).
+
 ## [4.30.0] - 2026-12-15
 
 ### Added

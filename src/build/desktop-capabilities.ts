@@ -1769,6 +1769,33 @@ function strictEnvFlag(extra: DesktopPermissionSet, cfg: DesktopFlagConfig): str
   return `--allow-env=${[...names].sort().join(",")}`;
 }
 
+/** Build the outbound (`connect`) and inbound (`listen`) network grant sets for `desktopBuildFlags`. */
+function desktopNetGrantSets(
+  cfg: DesktopFlagConfig,
+  extra: DesktopPermissionSet,
+  options: DesktopBuildFlagOptions,
+): { connect: Set<string>; listen: Set<string> } {
+  const connect = new Set<string>([
+    ...DESKTOP_LISTEN_BASELINE,
+    ...(extra.net ?? []),
+    ...(extra.netConnect ?? []),
+  ]);
+  const proxyHost = proxyNetHost(cfg.spa?.proxy);
+  if (proxyHost) connect.add(proxyHost);
+  for (const host of updateNetHosts(cfg.desktop?.update)) connect.add(host);
+  const listen = new Set<string>([
+    ...DESKTOP_LISTEN_BASELINE,
+    ...(extra.net ?? []),
+    ...(extra.netListen ?? []),
+  ]);
+  if ((cfg.desktop?.capabilities as { localIpc?: unknown } | undefined)?.localIpc === true) {
+    connect.add(DESKTOP_IPC_NET_ENTRY);
+    listen.add(DESKTOP_IPC_NET_ENTRY);
+  }
+  checkUnixTokenGrants([...connect, ...listen], cfg, options);
+  return { connect, listen };
+}
+
 /**
  * The full `--allow-*` flag list to bake into the `deno desktop` binary for `os` — the
  * least-privilege replacement for `-A` in the package scripts — derived from the WHOLE project
@@ -1813,33 +1840,6 @@ function strictEnvFlag(extra: DesktopPermissionSet, cfg: DesktopFlagConfig): str
  * @returns The flags, ready to splice into the `deno desktop` argv (never `-A`).
  * @throws When `desktop.permissions` is invalid, or `"strict"` cannot be honoured or scoped.
  */
-/** Build the outbound (`connect`) and inbound (`listen`) network grant sets for `desktopBuildFlags`. */
-function desktopNetGrantSets(
-  cfg: DesktopFlagConfig,
-  extra: DesktopPermissionSet,
-  options: DesktopBuildFlagOptions,
-): { connect: Set<string>; listen: Set<string> } {
-  const connect = new Set<string>([
-    ...DESKTOP_LISTEN_BASELINE,
-    ...(extra.net ?? []),
-    ...(extra.netConnect ?? []),
-  ]);
-  const proxyHost = proxyNetHost(cfg.spa?.proxy);
-  if (proxyHost) connect.add(proxyHost);
-  for (const host of updateNetHosts(cfg.desktop?.update)) connect.add(host);
-  const listen = new Set<string>([
-    ...DESKTOP_LISTEN_BASELINE,
-    ...(extra.net ?? []),
-    ...(extra.netListen ?? []),
-  ]);
-  if ((cfg.desktop?.capabilities as { localIpc?: unknown } | undefined)?.localIpc === true) {
-    connect.add(DESKTOP_IPC_NET_ENTRY);
-    listen.add(DESKTOP_IPC_NET_ENTRY);
-  }
-  checkUnixTokenGrants([...connect, ...listen], cfg, options);
-  return { connect, listen };
-}
-
 export function desktopBuildFlags(
   config: unknown,
   os: DesktopOs,
