@@ -42,6 +42,8 @@ export const SERIAL_TESTS: readonly string[] = [
   "tests/cli-generate-ops.test.ts",
   "tests/config.test.ts",
   "tests/conformance.test.ts",
+  "tests/coverage-tighten-cli-compat.test.ts",
+  "tests/coverage-tighten-core.test.ts",
   "tests/deno-exec.test.ts",
   "tests/dep-age.test.ts",
   "tests/desktop-app-dirs.test.ts",

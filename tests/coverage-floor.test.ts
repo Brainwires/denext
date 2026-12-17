@@ -158,6 +158,7 @@ Deno.test("main: exit 1 naming the files under the floor, 0 when all pass, --rep
 Deno.test("flooredFiles --full: the whole-suite floor adds the 4.x files raised past 50% lines", async () => {
   assertEquals(FLOORED_FULL.map((f) => f.dir), [
     "src/cli",
+    "src/cli/commands",
     "src/build",
     "src/client",
     "src/jsx",
@@ -170,8 +171,11 @@ Deno.test("flooredFiles --full: the whole-suite floor adds the 4.x files raised 
         "src/desktop/a.ts",
         "src/cli/cli-cache.ts",
         "src/cli/run-verb.ts",
+        "src/cli/commands/dashboard.ts",
+        "src/cli/commands/deploy.ts",
         "packages/tanstack-start/src/use-server.ts",
         "packages/tanstack-start/src/toolchain.ts",
+        "src/build/deploy-flow.ts",
         "src/build/runtime-channel.ts",
         "src/build/runtime-select.ts",
         "src/build/signed-envelope.ts",
@@ -190,10 +194,13 @@ Deno.test("flooredFiles --full: the whole-suite floor adds the 4.x files raised 
     // the client-side guards among them).
     const full = [
       "packages/tanstack-start/src/use-server.ts",
+      "src/build/deploy-flow.ts",
       "src/build/runtime-channel.ts",
       "src/build/runtime-select.ts",
       "src/build/signed-envelope.ts",
       "src/cli/cli-cache.ts",
+      "src/cli/commands/dashboard.ts",
+      "src/cli/commands/deploy.ts",
       "src/client/nav-scheme.ts",
       "src/desktop/a.ts",
       "src/jsx/host-tag.ts",
