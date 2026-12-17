@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [4.32.1] - 2026-12-17
+
 ### Added
 
 - **First-class `@denext/lean` plugin & core Lean 4 security specifications.** Opt-in formal verification (`lean()` plugin, `denext lean init | verify | codegen`, `verifyLeanProject`, `leanOracle`, `loadLeanKernel`) plus machine-checked core security specs under `specs/lean/` (`BundleBoundary`, `OriginGuard`, `ResponseHeaders`).
@@ -23877,7 +23879,8 @@ reconciler, the router, the middleware runner, **and** the linter together.
   `notFound()`, middleware, client navigation, and the lint plugin — 75 passing.
   Ships a tiny in-memory DOM shim so reconciler tests need no third-party DOM.
 
-[Unreleased]: https://github.com/Brainwires/denext/compare/v4.32.0...development
+[Unreleased]: https://github.com/Brainwires/denext/compare/v4.32.1...development
+[4.32.1]: https://jsr.io/@denext/denext@4.32.1
 [4.32.0]: https://jsr.io/@denext/denext@4.32.0
 [4.31.0]: https://jsr.io/@denext/denext@4.31.0
 [4.30.0]: https://jsr.io/@denext/denext@4.30.0
