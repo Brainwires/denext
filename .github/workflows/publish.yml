@@ -54,6 +54,8 @@ on:
       - "lightningcss-v*" # @denext/lightningcss
       - "swc-v*" # @denext/swc
       - "docs-corpus-v*" # @denext/docs-corpus
+      - "lean-v*" # @denext/lean
+      - "supabase-v*" # @denext/supabase
 
 permissions:
   contents: read
@@ -120,6 +122,7 @@ jobs:
             swc-v*)          cfg=packages/swc/deno.json ;;
             docs-corpus-v*)  cfg=packages/docs-corpus/deno.json ;;
             lean-v*)         cfg=packages/lean/deno.json ;;
+            supabase-v*)     cfg=packages/supabase/deno.json ;;
             v*)              cfg=deno.json ;;
             *) echo "::error::unrecognized tag '$GITHUB_REF_NAME'"; exit 1 ;;
           esac

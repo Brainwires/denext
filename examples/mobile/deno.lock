@@ -2890,6 +2890,12 @@
           "npm:@brainwires/react-skia-pack@2"
         ]
       },
+      "jsr:@denext/supabase@0.1.0": {
+        "dependencies": [
+          "jsr:@denext/denext@^4.32.0",
+          "jsr:@std/path@^1.1.0"
+        ]
+      },
       "jsr:@denext/swc@76.0.2": {},
       "jsr:@denext/tanstack-start@0.2.0": {
         "dependencies": [

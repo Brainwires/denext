@@ -8,6 +8,10 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- **Workspace & JSR publish manifest:** Registered `./packages/supabase` as a Deno workspace member (adding `@denext/supabase` to the plugin catalog and `supabase-v*` / `lean-v*` tags to the JSR publish workflow) and excluded `specs/` and `packaging/` from the root `@denext/denext` publish set so nested package manifests never ship inside the root JSR tarball.
+
 ## [4.32.0] - 2026-12-17
 
 ### Added
