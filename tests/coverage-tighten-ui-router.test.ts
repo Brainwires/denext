@@ -3143,7 +3143,10 @@ Deno.test("pages-router/client-runtime: App wrapper, IntersectionObserver prefet
     removeEventListener: (t: string, fn: EventListener) => {
       winEvents.get(t)?.delete(fn);
     },
-    fetch: () => {
+    fetch: (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      // Ignore background probes from devtools-inspect-sink installed in an earlier test.
+      if (url.includes("/_denext/")) return Promise.resolve(Response.json({ armed: false }));
       const next = responses.shift();
       return next ? next() : Promise.reject(new Error("no scripted response"));
     },
