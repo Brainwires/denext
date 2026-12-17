@@ -868,10 +868,13 @@ esac
       });
     }
 
-    // hostFreeBytes on real directory and non-existent directory
+    // hostFreeBytes on real directory and non-existent / drive-less path
     const free = await hostFreeBytes(dir);
     assert(typeof free === "number" && free >= 0);
-    assertEquals(await hostFreeBytes(join(dir, "definitely-missing-subdir")), undefined);
+    const missingPath = Deno.build.os === "windows"
+      ? "no-drive-prefix"
+      : join(dir, "definitely-missing-subdir");
+    assertEquals(await hostFreeBytes(missingPath), undefined);
 
     // isTerminal, sleep, confirm, fetch
     assertEquals(typeof terminalIo.isTerminal(), "boolean");

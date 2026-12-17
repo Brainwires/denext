@@ -10,7 +10,7 @@ import {
   assertStringIncludes,
   assertThrows,
 } from "@std/assert";
-import { join } from "@std/path";
+import { join, toFileUrl } from "@std/path";
 import { h } from "../src/jsx/jsx-runtime.ts";
 import type { VNode, VNodeChild } from "../src/jsx/types.ts";
 import { createRoot, flushSync, setDocument } from "../src/client/reconciler.ts";
@@ -2805,12 +2805,14 @@ Deno.test("tanstack-start/bundles & mod: createBundles full build, export refusa
       `console.log("boot");\n`,
     );
 
+    const loadFile = (p: string) => import(p.startsWith("file:") ? p : toFileUrl(p).href);
+
     // Missing deno.json throws in prepareApp
     const noDenoCtx = {
       projectRoot: dir,
       config: {},
       mode: "build" as const,
-      load: (p: string) => import(p),
+      load: loadFile,
       addPrepareStep() {},
       addRequestHandler() {},
       addBuildStep() {},
@@ -2838,7 +2840,7 @@ Deno.test("tanstack-start/bundles & mod: createBundles full build, export refusa
         desktop: { app: { origin: "app://local" } },
       },
       mode: "build" as const,
-      load: (p: string) => import(p),
+      load: loadFile,
       servesRoutes() {},
       addPrepareStep: (fn: () => Promise<void> | void) => prepareSteps.push(fn),
       addRequestHandler: (fn: (req: Request) => Promise<Response | null>) => {
@@ -2930,7 +2932,7 @@ Deno.test("tanstack-start/bundles & mod: createBundles full build, export refusa
         projectRoot: dir,
         config: { experimental: { cacheComponents: true } },
         mode: "prod",
-        load: (p: string) => import(p),
+        load: loadFile,
       } as Any,
       app,
     );
@@ -2959,7 +2961,7 @@ Deno.test("tanstack-start/bundles & mod: createBundles full build, export refusa
         projectRoot: dir,
         config: {},
         mode: "prod",
-        load: (p: string) => import(p),
+        load: loadFile,
       } as Any, app).client(),
       app.clientDir,
     );
