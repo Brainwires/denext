@@ -761,7 +761,7 @@ jobs:
           test ! -e /usr/share/applications/$id.desktop
       - name: .rpm — install through dnf on Fedora, check, remove
         run: |
-          docker run --rm -v "$PWD/dist:/dist" fedora:latest bash -euxc '
+          docker run --rm -v "$PWD/dist:/dist" quay.io/fedora/fedora:latest bash -euxc '
             id=com.example.denext-native
             rpm -qpR /dist/denext-native-x64.rpm | grep -Eq "^libsecret[[:space:]]*$"
             dnf install -y /dist/denext-native-x64.rpm
@@ -782,7 +782,7 @@ jobs:
       - name: .rpm — the app launches on Fedora (Xvfb, then headless Wayland)
         run: |
           docker run --rm -v "$PWD/dist:/dist:ro" -v "$PWD/../../scripts/ci:/ci:ro" \
-            -e WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 fedora:latest bash -euxc '
+            -e WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 quay.io/fedora/fedora:latest bash -euxc '
             dnf install -y /dist/denext-native-x64.rpm /usr/bin/xvfb-run /usr/bin/xauth /usr/bin/dbus-run-session /usr/bin/weston
             bash /ci/desktop-linux-launch-smoke.sh x11 /usr/bin/denext-native
             bash /ci/desktop-linux-launch-smoke.sh wayland /usr/bin/denext-native'

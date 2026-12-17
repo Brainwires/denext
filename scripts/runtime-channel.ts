@@ -593,9 +593,21 @@ export function refuseDroppedReleases(
 export function withEntry(
   entries: readonly RuntimeChannelRelease[],
   entry: RuntimeChannelRelease,
-): { entries: RuntimeChannelRelease[]; added: boolean; markedSecurity: boolean } {
+): {
+  entries: RuntimeChannelRelease[];
+  added: boolean;
+  markedSecurity: boolean;
+  loweredMinDenext: boolean;
+} {
   const i = entries.findIndex((e) => e.version === entry.version);
-  if (i === -1) return { entries: [...entries, entry], added: true, markedSecurity: false };
+  if (i === -1) {
+    return {
+      entries: [...entries, entry],
+      added: true,
+      markedSecurity: false,
+      loweredMinDenext: false,
+    };
+  }
   const existing = entries[i];
   if (existing.doc.sha256 !== entry.doc.sha256 || existing.doc.size !== entry.doc.size) {
     fail(
@@ -605,8 +617,15 @@ export function withEntry(
   }
   const out = [...entries];
   const markedSecurity = entry.security === true && existing.security !== true;
-  if (markedSecurity) out[i] = { ...existing, security: true };
-  return { entries: out, added: false, markedSecurity };
+  const loweredMinDenext = compareDenoVersions(entry.minDenext, existing.minDenext) < 0;
+  if (markedSecurity || loweredMinDenext) {
+    out[i] = {
+      ...existing,
+      ...(markedSecurity ? { security: true } : {}),
+      ...(loweredMinDenext ? { minDenext: entry.minDenext } : {}),
+    };
+  }
+  return { entries: out, added: false, markedSecurity, loweredMinDenext };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -857,12 +876,18 @@ async function publishRelease(deps: ChannelDeps, tag: string, flags: Flags) {
     security: flags.security === true,
   });
   const current = await agreedPublishedChannel(deps, flags);
-  const { entries, added, markedSecurity } = withEntry(
+  const { entries, added, markedSecurity, loweredMinDenext } = withEntry(
     await startingEntries(deps, current, flags),
     entry,
   );
   const what = `${
-    added ? "added" : markedSecurity ? "marked as a security release:" : "kept"
+    added
+      ? "added"
+      : markedSecurity
+      ? "marked as a security release:"
+      : loweredMinDenext
+      ? "lowered minDenext for"
+      : "kept"
   } ${version} (minDenext ${minDenext}, released ${releasedAt})`;
   await signSaveAndPublish(deps, { entries, current, what, docs: [{ version, text }] }, flags);
 }

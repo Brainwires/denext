@@ -1,0 +1,52 @@
+{
+  "name": "@denext/lean",
+  "version": "0.1.0",
+  "license": "MIT",
+  "exports": {
+    ".": "./mod.ts",
+    "./verify": "./verify.ts",
+    "./codegen": "./codegen.ts",
+    "./runtime": "./runtime.ts",
+    "./oracle": "./oracle.ts",
+    "./command": "./command.ts"
+  },
+  "imports": {
+    "@denext/denext": "jsr:@denext/denext@^4.31.0",
+    "@denext/denext/server": "jsr:@denext/denext@^4.30.0/server",
+    "@denext/denext/cli/command": "jsr:@denext/denext@^4.30.0/cli/command",
+    "@std/path": "jsr:@std/path@^1.0.0"
+  },
+  "denext": {
+    "catalog": {
+      "kind": "plugin",
+      "factory": "lean",
+      "optionsType": "LeanPluginOptions",
+      "verb": "lean",
+      "configKeys": [
+        "dir",
+        "lake",
+        "mode",
+        "strict",
+        "allowAxioms",
+        "executable",
+        "library",
+        "watch",
+        "attestation"
+      ]
+    }
+  },
+  "publish": {
+    "include": [
+      "mod.ts",
+      "verify.ts",
+      "codegen.ts",
+      "runtime.ts",
+      "oracle.ts",
+      "command.ts",
+      "README.md",
+      "CHANGELOG.md",
+      "LICENSE",
+      "deno.json"
+    ]
+  }
+}

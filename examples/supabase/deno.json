@@ -1,0 +1,19 @@
+{
+  "tasks": {
+    "dev": "deno run -A ../../cli.ts dev",
+    "build": "deno run -A ../../cli.ts build",
+    "start": "deno run -A ../../cli.ts start"
+  },
+  "imports": {
+    "denext": "../../mod.ts",
+    "denext/server": "../../src/server/mod.ts",
+    "denext/client": "../../src/client/mod.ts",
+    "@denext/supabase": "../../packages/supabase/mod.ts",
+    "@denext/supabase/client": "../../packages/supabase/client.ts",
+    "@denext/supabase/server": "../../packages/supabase/server.ts"
+  },
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "jsxImportSource": "denext"
+  }
+}

@@ -11,6 +11,7 @@
 import type {
   ClearBrowsingDataKind,
   ClearBrowsingDataResult,
+  WebViewCaptureOptions,
   WebViewCdpSession,
   WebViewDownloadAction,
   WebViewHandle,
@@ -28,7 +29,7 @@ export interface WebViewOps {
   /** Run `method` with `args` (the wire's names); resolves its result. */
   call(method: string, args: Record<string, unknown>): Promise<unknown>;
   /** `capture` as a Blob. */
-  capture(opts: { format?: "png" | "jpeg"; quality?: number; scale?: number }): Promise<Blob>;
+  capture(opts: WebViewCaptureOptions): Promise<Blob>;
   /** `printToPdf` as raw PDF bytes. */
   printToPdf(opts?: WebViewPdfOptions): Promise<Uint8Array>;
   /** `evaluate`'s JSON value. */
@@ -251,6 +252,12 @@ export function webViewHandle(
     mediaState: async () => await ops.call("mediaState", {}) as WebViewMediaState,
     enableCdp: async () => await ops.call("enableCdp", {}) as WebViewCdpSession,
     disableCdp: () => act("disableCdp"),
+    setSuspended: (suspended) => act("setSuspended", { suspended }),
+    isSuspended: async () => {
+      const out = await ops.call("isSuspended", {}) as { suspended?: unknown } | null;
+      return out?.suspended === true;
+    },
+    setNowPlaying: (metadata) => act("setNowPlaying", { metadata }),
     print: () => act("print"),
     setForwardKeys: (keys) =>
       act("setForwardKeys", {

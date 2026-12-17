@@ -1,0 +1,49 @@
+{
+  "name": "@denext/skia",
+  "version": "0.1.0",
+  "license": "MIT",
+  "exports": {
+    ".": "./mod.ts",
+    "./assets": "./assets.ts",
+    "./server": "./server.ts",
+    "./command": "./command.ts",
+    "./client": "./client.ts",
+    "./charts": "./charts.ts",
+    "./widgets": "./widgets.ts",
+    "./primitives": "./primitives.ts",
+    "./utils": "./utils.ts"
+  },
+  "imports": {
+    "@denext/denext": "jsr:@denext/denext@^4.31.0",
+    "@denext/denext/server": "jsr:@denext/denext@^4.30.0/server",
+    "@std/path": "jsr:@std/path@^1.0.0",
+    "@brainwires/react-skia-pack": "npm:@brainwires/react-skia-pack@^2.0.0"
+  },
+  "denext": {
+    "catalog": {
+      "kind": "plugin",
+      "factory": "skia",
+      "verb": "skia",
+      "optionsType": "SkiaOptions",
+      "configKeys": ["path", "sourceDir", "cdn", "includeFont"]
+    }
+  },
+  "publish": {
+    "include": [
+      "mod.ts",
+      "constants.ts",
+      "assets.ts",
+      "server.ts",
+      "command.ts",
+      "client.ts",
+      "charts.ts",
+      "widgets.ts",
+      "primitives.ts",
+      "utils.ts",
+      "README.md",
+      "CHANGELOG.md",
+      "LICENSE",
+      "deno.json"
+    ]
+  }
+}

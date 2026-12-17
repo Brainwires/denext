@@ -56047,6 +56047,12 @@
               "name": "globalPrivacyControl",
               "signature": "globalPrivacyControl?: boolean",
               "doc": "Per-view override for Global Privacy Control (`navigator.globalPrivacyControl = true` + `Sec-GPC: 1`)."
+            },
+            {
+              "kind": "property",
+              "name": "isolatedProcess",
+              "signature": "isolatedProcess?: boolean",
+              "doc": "Strict per-tab process isolation: unrelated tabs never coalesce onto a shared web content\nprocess (only `window.opener` popups share)."
             }
           ]
         },
@@ -66089,6 +66095,88 @@
           ]
         },
         {
+          "name": "WebViewCaptureClip",
+          "slug": "WebViewCaptureClip",
+          "kind": "interface",
+          "signature": "interface WebViewCaptureClip",
+          "doc": "Clip rectangle in CSS pixels for WebViewHandle.capture.",
+          "docFull": "Clip rectangle in CSS pixels for {@linkcode WebViewHandle.capture}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "x",
+              "signature": "x: number",
+              "doc": "Left edge in CSS pixels (`>= 0`)."
+            },
+            {
+              "kind": "property",
+              "name": "y",
+              "signature": "y: number",
+              "doc": "Top edge in CSS pixels (`>= 0`)."
+            },
+            {
+              "kind": "property",
+              "name": "width",
+              "signature": "width: number",
+              "doc": "Width in CSS pixels (`> 0`, up to `16384`)."
+            },
+            {
+              "kind": "property",
+              "name": "height",
+              "signature": "height: number",
+              "doc": "Height in CSS pixels (`> 0`, up to `16384`)."
+            }
+          ]
+        },
+        {
+          "name": "WebViewCaptureOptions",
+          "slug": "WebViewCaptureOptions",
+          "kind": "interface",
+          "signature": "interface WebViewCaptureOptions",
+          "doc": "Options for WebViewHandle.capture.",
+          "docFull": "Options for {@linkcode WebViewHandle.capture}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "format",
+              "signature": "format?: \"png\" | \"jpeg\"",
+              "doc": "Image encoding format (default `\"png\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "quality",
+              "signature": "quality?: number",
+              "doc": "JPEG compression quality `0..100` (default `90`)."
+            },
+            {
+              "kind": "property",
+              "name": "scale",
+              "signature": "scale?: number",
+              "doc": "Output pixels per CSS pixel (`> 0`, up to `4`; default device pixels)."
+            },
+            {
+              "kind": "property",
+              "name": "fullPage",
+              "signature": "fullPage?: boolean",
+              "doc": "Capture the entire scrollable document beyond the viewport (`webViewCapabilities().captureFullPage`)."
+            },
+            {
+              "kind": "property",
+              "name": "clip",
+              "signature": "clip?: WebViewCaptureClip",
+              "doc": "Crop the capture to a specific rectangle in CSS pixels (`webViewCapabilities().captureClip`)."
+            }
+          ]
+        },
+        {
           "name": "WebViewCdpSession",
           "slug": "WebViewCdpSession",
           "kind": "interface",
@@ -66267,6 +66355,106 @@
               "name": "openerId",
               "signature": "openerId?: string",
               "doc": "A popup's (`allowPopups: \"window\"`): the id of the view that opened it."
+            }
+          ]
+        },
+        {
+          "name": "WebViewCookie",
+          "slug": "WebViewCookie",
+          "kind": "interface",
+          "signature": "interface WebViewCookie",
+          "doc": "A cookie stored in a web view partition (including HttpOnly), from listWebViewCookies.",
+          "docFull": "A cookie stored in a web view partition (including `HttpOnly`), from {@linkcode listWebViewCookies}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "name",
+              "signature": "name: string",
+              "doc": "Cookie name."
+            },
+            {
+              "kind": "property",
+              "name": "value",
+              "signature": "value: string",
+              "doc": "Cookie value."
+            },
+            {
+              "kind": "property",
+              "name": "domain",
+              "signature": "domain: string",
+              "doc": "Cookie domain (may start with `.` for subdomain cookies)."
+            },
+            {
+              "kind": "property",
+              "name": "path",
+              "signature": "path: string",
+              "doc": "Cookie path."
+            },
+            {
+              "kind": "property",
+              "name": "expires",
+              "signature": "expires?: number",
+              "doc": "Expiration timestamp in Unix epoch seconds (omitted for session cookies)."
+            },
+            {
+              "kind": "property",
+              "name": "httpOnly",
+              "signature": "httpOnly: boolean",
+              "doc": "Whether the cookie is marked `HttpOnly`."
+            },
+            {
+              "kind": "property",
+              "name": "secure",
+              "signature": "secure: boolean",
+              "doc": "Whether the cookie is marked `Secure`."
+            },
+            {
+              "kind": "property",
+              "name": "sameSite",
+              "signature": "sameSite?: \"none\" | \"lax\" | \"strict\"",
+              "doc": "`SameSite` policy, if reported by the engine."
+            },
+            {
+              "kind": "property",
+              "name": "session",
+              "signature": "session: boolean",
+              "doc": "Whether the cookie expires at the end of the session."
+            }
+          ]
+        },
+        {
+          "name": "WebViewCookieDescriptor",
+          "slug": "WebViewCookieDescriptor",
+          "kind": "interface",
+          "signature": "interface WebViewCookieDescriptor",
+          "doc": "Descriptor selecting cookie(s) to remove via deleteWebViewCookie.",
+          "docFull": "Descriptor selecting cookie(s) to remove via {@linkcode deleteWebViewCookie}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "name",
+              "signature": "name: string",
+              "doc": "Exact cookie name."
+            },
+            {
+              "kind": "property",
+              "name": "domain",
+              "signature": "domain: string",
+              "doc": "Cookie domain."
+            },
+            {
+              "kind": "property",
+              "name": "path",
+              "signature": "path?: string",
+              "doc": "Optional cookie path filter (omit to match any path for `name` + `domain`)."
             }
           ]
         },
@@ -66694,6 +66882,12 @@
             },
             {
               "kind": "property",
+              "name": "media-command",
+              "signature": "\"media-command\": WebViewMediaCommand",
+              "doc": "OS hardware media key or Now Playing remote command for this view."
+            },
+            {
+              "kind": "property",
               "name": "closed",
               "signature": "closed: WebViewClosedEvent",
               "doc": "The view closed (its `close()`, or its window closed; a popup's also when its page called\n`window.close()`). Nothing follows it. A popup's carries `openerId`, the id of the view that\nopened it."
@@ -66915,8 +67109,8 @@
             {
               "kind": "method",
               "name": "capture",
-              "signature": "capture(opts?: { format?: \"png\" | \"jpeg\"; quality?: number; scale?: number }): Promise<Blob>",
-              "doc": "What the view shows now: PNG by default (JPEG `quality` 0..100), at device pixels unless\n`scale` (output pixels per CSS pixel, up to 4) says."
+              "signature": "capture(opts?: WebViewCaptureOptions): Promise<Blob>",
+              "doc": "What the view shows now: PNG by default (JPEG `quality` 0..100), at device pixels unless\n`scale` (output pixels per CSS pixel, up to 4) says. Set `fullPage: true` for a full-document\ncapture or `clip` for a sub-rectangle where supported."
             },
             {
               "kind": "method",
@@ -67007,6 +67201,24 @@
               "name": "disableCdp",
               "signature": "disableCdp(): Promise<void>",
               "doc": "Stop the local CDP server for this view, if running."
+            },
+            {
+              "kind": "method",
+              "name": "setSuspended",
+              "signature": "setSuspended(suspended: boolean): Promise<void>",
+              "doc": "Suspend (`true`) or resume (`false`) this view to reclaim RAM while preserving scroll position\nand form state."
+            },
+            {
+              "kind": "method",
+              "name": "isSuspended",
+              "signature": "isSuspended(): Promise<boolean>",
+              "doc": "Whether this view is currently suspended."
+            },
+            {
+              "kind": "method",
+              "name": "setNowPlaying",
+              "signature": "setNowPlaying(metadata: WebViewNowPlaying | null): Promise<void>",
+              "doc": "Update (or pass `null` to clear) OS Now Playing metadata and media-key routing for this view\n(macOS Control Center / `MPRemoteCommandCenter`, Windows SMTC, Linux MPRIS)."
             },
             {
               "kind": "method",
@@ -67121,6 +67333,32 @@
           "denextOnly": true
         },
         {
+          "name": "WebViewMediaCommand",
+          "slug": "WebViewMediaCommand",
+          "kind": "interface",
+          "signature": "interface WebViewMediaCommand",
+          "doc": "OS hardware media key or Now Playing remote command payload (\"media-command\" event).",
+          "docFull": "OS hardware media key or Now Playing remote command payload (`\"media-command\"` event).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "command",
+              "signature": "command: \"play\" | \"pause\" | \"toggle\" | \"next\" | \"previous\" | \"stop\" | \"seek\"",
+              "doc": "Transport command pressed on the keyboard, Control Center, SMTC, or MPRIS."
+            },
+            {
+              "kind": "property",
+              "name": "positionSec",
+              "signature": "positionSec?: number",
+              "doc": "Target playback position in seconds (present when `command === \"seek\"`)."
+            }
+          ]
+        },
+        {
           "name": "WebViewMediaState",
           "slug": "WebViewMediaState",
           "kind": "interface",
@@ -67199,6 +67437,80 @@
           "returns": "",
           "examples": [],
           "denextOnly": true
+        },
+        {
+          "name": "WebViewNowPlaying",
+          "slug": "WebViewNowPlaying",
+          "kind": "interface",
+          "signature": "interface WebViewNowPlaying",
+          "doc": "OS Now Playing metadata and transport state for WebViewHandle.setNowPlaying.",
+          "docFull": "OS Now Playing metadata and transport state for {@linkcode WebViewHandle.setNowPlaying}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "title",
+              "signature": "title?: string",
+              "doc": "Media track title."
+            },
+            {
+              "kind": "property",
+              "name": "artist",
+              "signature": "artist?: string",
+              "doc": "Artist or channel name."
+            },
+            {
+              "kind": "property",
+              "name": "album",
+              "signature": "album?: string",
+              "doc": "Album or collection name."
+            },
+            {
+              "kind": "property",
+              "name": "artwork",
+              "signature": "artwork?: string",
+              "doc": "Artwork URL or data URI."
+            },
+            {
+              "kind": "property",
+              "name": "playing",
+              "signature": "playing?: boolean",
+              "doc": "Whether playback is currently active (`true`) or paused (`false`)."
+            },
+            {
+              "kind": "property",
+              "name": "durationSec",
+              "signature": "durationSec?: number",
+              "doc": "Total media duration in seconds."
+            },
+            {
+              "kind": "property",
+              "name": "positionSec",
+              "signature": "positionSec?: number",
+              "doc": "Current playback position in seconds."
+            },
+            {
+              "kind": "property",
+              "name": "canNext",
+              "signature": "canNext?: boolean",
+              "doc": "Whether the Next Track media key is enabled."
+            },
+            {
+              "kind": "property",
+              "name": "canPrevious",
+              "signature": "canPrevious?: boolean",
+              "doc": "Whether the Previous Track media key is enabled."
+            },
+            {
+              "kind": "property",
+              "name": "active",
+              "signature": "active?: boolean",
+              "doc": "Set `false` to clear Now Playing ownership for this view."
+            }
+          ]
         },
         {
           "name": "WebViewPdfOptions",
@@ -67435,6 +67747,12 @@
               "name": "memoryBytes",
               "signature": "memoryBytes?: number",
               "doc": "Resident / working-set memory in bytes, where exposed by the engine."
+            },
+            {
+              "kind": "property",
+              "name": "cpuPercent",
+              "signature": "cpuPercent?: number",
+              "doc": "Recent CPU usage percentage (`0..100+` across cores), where exposed by the engine."
             }
           ]
         },
@@ -70378,6 +70696,12 @@
               "name": "globalPrivacyControl",
               "signature": "globalPrivacyControl?: boolean",
               "doc": "Per-view override for Global Privacy Control (`navigator.globalPrivacyControl = true` + `Sec-GPC: 1`)."
+            },
+            {
+              "kind": "property",
+              "name": "isolatedProcess",
+              "signature": "isolatedProcess?: boolean",
+              "doc": "Strict per-tab process isolation: unrelated tabs never coalesce onto a shared web content\nprocess (only `window.opener` popups share)."
             }
           ]
         },
@@ -70390,6 +70714,27 @@
           "docFull": "The id of the window this page is in (`\"main\"` for the window the app started with, and where\nthe runtime cannot tell windows apart).",
           "params": [],
           "returns": "The id.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "deleteWebViewCookie",
+          "slug": "deleteWebViewCookie",
+          "kind": "function",
+          "signature": "deleteWebViewCookie(partition: string, cookie: WebViewCookieDescriptor): Promise<number>",
+          "doc": "Delete matching cookie(s) from a web view partition without clearing the entire profile.",
+          "docFull": "Delete matching cookie(s) from a web view partition without clearing the entire profile.",
+          "params": [
+            {
+              "name": "partition",
+              "doc": "Storage partition name (e.g. \"webview:default\")."
+            },
+            {
+              "name": "cookie",
+              "doc": "Cookie selector (name, domain, and optional path)."
+            }
+          ],
+          "returns": "Number of matching cookies deleted.",
           "examples": [],
           "denextOnly": true
         },
@@ -71146,6 +71491,27 @@
             }
           ],
           "returns": "true for a failed desktop bridge call.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "listWebViewCookies",
+          "slug": "listWebViewCookies",
+          "kind": "function",
+          "signature": "listWebViewCookies(partition?: string, domain?: string): Promise<WebViewCookie[]>",
+          "doc": "Inspect cookies stored in a web view partition (including HttpOnly cookies not visible to page JavaScript), optionally filtered to domain.",
+          "docFull": "Inspect cookies stored in a web view partition (including `HttpOnly` cookies not visible to page\nJavaScript), optionally filtered to `domain`.",
+          "params": [
+            {
+              "name": "partition",
+              "doc": "Storage partition name (default \"webview:default\")."
+            },
+            {
+              "name": "domain",
+              "doc": "Optional domain suffix filter (e.g. \"example.com\")."
+            }
+          ],
+          "returns": "Matching cookies.",
           "examples": [],
           "denextOnly": true
         },
@@ -72873,6 +73239,118 @@
               "name": "extensions",
               "signature": "extensions: boolean",
               "doc": "Whether per-partition browser extensions (`loadWebViewExtension`, etc.) are supported."
+            },
+            {
+              "kind": "property",
+              "name": "suspend",
+              "signature": "suspend: boolean",
+              "doc": "Whether native tab suspension (`setSuspended` / `isSuspended`) is supported."
+            },
+            {
+              "kind": "property",
+              "name": "captureFullPage",
+              "signature": "captureFullPage: boolean",
+              "doc": "Whether full-page beyond-viewport capture (`capture({ fullPage: true })`) is supported."
+            },
+            {
+              "kind": "property",
+              "name": "captureClip",
+              "signature": "captureClip: boolean",
+              "doc": "Whether clipped region capture (`capture({ clip })`) is supported."
+            },
+            {
+              "kind": "property",
+              "name": "cookies",
+              "signature": "cookies: boolean",
+              "doc": "Whether per-cookie inspection and deletion (`listWebViewCookies`, `deleteWebViewCookie`) are supported."
+            },
+            {
+              "kind": "property",
+              "name": "isolatedProcess",
+              "signature": "isolatedProcess: boolean",
+              "doc": "Whether strict per-tab process isolation (`isolatedProcess: true`) is supported."
+            }
+          ]
+        },
+        {
+          "name": "WebViewCaptureClip",
+          "slug": "WebViewCaptureClip",
+          "kind": "interface",
+          "signature": "interface WebViewCaptureClip",
+          "doc": "Clip rectangle in CSS pixels for WebViewHandle.capture.",
+          "docFull": "Clip rectangle in CSS pixels for {@linkcode WebViewHandle.capture}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "x",
+              "signature": "x: number",
+              "doc": "Left edge in CSS pixels (`>= 0`)."
+            },
+            {
+              "kind": "property",
+              "name": "y",
+              "signature": "y: number",
+              "doc": "Top edge in CSS pixels (`>= 0`)."
+            },
+            {
+              "kind": "property",
+              "name": "width",
+              "signature": "width: number",
+              "doc": "Width in CSS pixels (`> 0`, up to `16384`)."
+            },
+            {
+              "kind": "property",
+              "name": "height",
+              "signature": "height: number",
+              "doc": "Height in CSS pixels (`> 0`, up to `16384`)."
+            }
+          ]
+        },
+        {
+          "name": "WebViewCaptureOptions",
+          "slug": "WebViewCaptureOptions",
+          "kind": "interface",
+          "signature": "interface WebViewCaptureOptions",
+          "doc": "Options for WebViewHandle.capture.",
+          "docFull": "Options for {@linkcode WebViewHandle.capture}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "format",
+              "signature": "format?: \"png\" | \"jpeg\"",
+              "doc": "Image encoding format (default `\"png\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "quality",
+              "signature": "quality?: number",
+              "doc": "JPEG compression quality `0..100` (default `90`)."
+            },
+            {
+              "kind": "property",
+              "name": "scale",
+              "signature": "scale?: number",
+              "doc": "Output pixels per CSS pixel (`> 0`, up to `4`; default device pixels)."
+            },
+            {
+              "kind": "property",
+              "name": "fullPage",
+              "signature": "fullPage?: boolean",
+              "doc": "Capture the entire scrollable document beyond the viewport (`webViewCapabilities().captureFullPage`)."
+            },
+            {
+              "kind": "property",
+              "name": "clip",
+              "signature": "clip?: WebViewCaptureClip",
+              "doc": "Crop the capture to a specific rectangle in CSS pixels (`webViewCapabilities().captureClip`)."
             }
           ]
         },
@@ -73055,6 +73533,106 @@
               "name": "openerId",
               "signature": "openerId?: string",
               "doc": "A popup's (`allowPopups: \"window\"`): the id of the view that opened it."
+            }
+          ]
+        },
+        {
+          "name": "WebViewCookie",
+          "slug": "WebViewCookie",
+          "kind": "interface",
+          "signature": "interface WebViewCookie",
+          "doc": "A cookie stored in a web view partition (including HttpOnly), from listWebViewCookies.",
+          "docFull": "A cookie stored in a web view partition (including `HttpOnly`), from {@linkcode listWebViewCookies}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "name",
+              "signature": "name: string",
+              "doc": "Cookie name."
+            },
+            {
+              "kind": "property",
+              "name": "value",
+              "signature": "value: string",
+              "doc": "Cookie value."
+            },
+            {
+              "kind": "property",
+              "name": "domain",
+              "signature": "domain: string",
+              "doc": "Cookie domain (may start with `.` for subdomain cookies)."
+            },
+            {
+              "kind": "property",
+              "name": "path",
+              "signature": "path: string",
+              "doc": "Cookie path."
+            },
+            {
+              "kind": "property",
+              "name": "expires",
+              "signature": "expires?: number",
+              "doc": "Expiration timestamp in Unix epoch seconds (omitted for session cookies)."
+            },
+            {
+              "kind": "property",
+              "name": "httpOnly",
+              "signature": "httpOnly: boolean",
+              "doc": "Whether the cookie is marked `HttpOnly`."
+            },
+            {
+              "kind": "property",
+              "name": "secure",
+              "signature": "secure: boolean",
+              "doc": "Whether the cookie is marked `Secure`."
+            },
+            {
+              "kind": "property",
+              "name": "sameSite",
+              "signature": "sameSite?: \"none\" | \"lax\" | \"strict\"",
+              "doc": "`SameSite` policy, if reported by the engine."
+            },
+            {
+              "kind": "property",
+              "name": "session",
+              "signature": "session: boolean",
+              "doc": "Whether the cookie expires at the end of the session."
+            }
+          ]
+        },
+        {
+          "name": "WebViewCookieDescriptor",
+          "slug": "WebViewCookieDescriptor",
+          "kind": "interface",
+          "signature": "interface WebViewCookieDescriptor",
+          "doc": "Descriptor selecting cookie(s) to remove via deleteWebViewCookie.",
+          "docFull": "Descriptor selecting cookie(s) to remove via {@linkcode deleteWebViewCookie}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "name",
+              "signature": "name: string",
+              "doc": "Exact cookie name."
+            },
+            {
+              "kind": "property",
+              "name": "domain",
+              "signature": "domain: string",
+              "doc": "Cookie domain."
+            },
+            {
+              "kind": "property",
+              "name": "path",
+              "signature": "path?: string",
+              "doc": "Optional cookie path filter (omit to match any path for `name` + `domain`)."
             }
           ]
         },
@@ -73494,6 +74072,12 @@
             },
             {
               "kind": "property",
+              "name": "media-command",
+              "signature": "\"media-command\": WebViewMediaCommand",
+              "doc": "OS hardware media key or Now Playing remote command for this view."
+            },
+            {
+              "kind": "property",
               "name": "closed",
               "signature": "closed: WebViewClosedEvent",
               "doc": "The view closed (its `close()`, or its window closed; a popup's also when its page called\n`window.close()`). Nothing follows it. A popup's carries `openerId`, the id of the view that\nopened it."
@@ -73715,8 +74299,8 @@
             {
               "kind": "method",
               "name": "capture",
-              "signature": "capture(opts?: { format?: \"png\" | \"jpeg\"; quality?: number; scale?: number }): Promise<Blob>",
-              "doc": "What the view shows now: PNG by default (JPEG `quality` 0..100), at device pixels unless\n`scale` (output pixels per CSS pixel, up to 4) says."
+              "signature": "capture(opts?: WebViewCaptureOptions): Promise<Blob>",
+              "doc": "What the view shows now: PNG by default (JPEG `quality` 0..100), at device pixels unless\n`scale` (output pixels per CSS pixel, up to 4) says. Set `fullPage: true` for a full-document\ncapture or `clip` for a sub-rectangle where supported."
             },
             {
               "kind": "method",
@@ -73807,6 +74391,24 @@
               "name": "disableCdp",
               "signature": "disableCdp(): Promise<void>",
               "doc": "Stop the local CDP server for this view, if running."
+            },
+            {
+              "kind": "method",
+              "name": "setSuspended",
+              "signature": "setSuspended(suspended: boolean): Promise<void>",
+              "doc": "Suspend (`true`) or resume (`false`) this view to reclaim RAM while preserving scroll position\nand form state."
+            },
+            {
+              "kind": "method",
+              "name": "isSuspended",
+              "signature": "isSuspended(): Promise<boolean>",
+              "doc": "Whether this view is currently suspended."
+            },
+            {
+              "kind": "method",
+              "name": "setNowPlaying",
+              "signature": "setNowPlaying(metadata: WebViewNowPlaying | null): Promise<void>",
+              "doc": "Update (or pass `null` to clear) OS Now Playing metadata and media-key routing for this view\n(macOS Control Center / `MPRemoteCommandCenter`, Windows SMTC, Linux MPRIS)."
             },
             {
               "kind": "method",
@@ -73921,6 +74523,32 @@
           "denextOnly": true
         },
         {
+          "name": "WebViewMediaCommand",
+          "slug": "WebViewMediaCommand",
+          "kind": "interface",
+          "signature": "interface WebViewMediaCommand",
+          "doc": "OS hardware media key or Now Playing remote command payload (\"media-command\" event).",
+          "docFull": "OS hardware media key or Now Playing remote command payload (`\"media-command\"` event).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "command",
+              "signature": "command: \"play\" | \"pause\" | \"toggle\" | \"next\" | \"previous\" | \"stop\" | \"seek\"",
+              "doc": "Transport command pressed on the keyboard, Control Center, SMTC, or MPRIS."
+            },
+            {
+              "kind": "property",
+              "name": "positionSec",
+              "signature": "positionSec?: number",
+              "doc": "Target playback position in seconds (present when `command === \"seek\"`)."
+            }
+          ]
+        },
+        {
           "name": "WebViewMediaState",
           "slug": "WebViewMediaState",
           "kind": "interface",
@@ -73999,6 +74627,80 @@
           "returns": "",
           "examples": [],
           "denextOnly": true
+        },
+        {
+          "name": "WebViewNowPlaying",
+          "slug": "WebViewNowPlaying",
+          "kind": "interface",
+          "signature": "interface WebViewNowPlaying",
+          "doc": "OS Now Playing metadata and transport state for WebViewHandle.setNowPlaying.",
+          "docFull": "OS Now Playing metadata and transport state for {@linkcode WebViewHandle.setNowPlaying}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "title",
+              "signature": "title?: string",
+              "doc": "Media track title."
+            },
+            {
+              "kind": "property",
+              "name": "artist",
+              "signature": "artist?: string",
+              "doc": "Artist or channel name."
+            },
+            {
+              "kind": "property",
+              "name": "album",
+              "signature": "album?: string",
+              "doc": "Album or collection name."
+            },
+            {
+              "kind": "property",
+              "name": "artwork",
+              "signature": "artwork?: string",
+              "doc": "Artwork URL or data URI."
+            },
+            {
+              "kind": "property",
+              "name": "playing",
+              "signature": "playing?: boolean",
+              "doc": "Whether playback is currently active (`true`) or paused (`false`)."
+            },
+            {
+              "kind": "property",
+              "name": "durationSec",
+              "signature": "durationSec?: number",
+              "doc": "Total media duration in seconds."
+            },
+            {
+              "kind": "property",
+              "name": "positionSec",
+              "signature": "positionSec?: number",
+              "doc": "Current playback position in seconds."
+            },
+            {
+              "kind": "property",
+              "name": "canNext",
+              "signature": "canNext?: boolean",
+              "doc": "Whether the Next Track media key is enabled."
+            },
+            {
+              "kind": "property",
+              "name": "canPrevious",
+              "signature": "canPrevious?: boolean",
+              "doc": "Whether the Previous Track media key is enabled."
+            },
+            {
+              "kind": "property",
+              "name": "active",
+              "signature": "active?: boolean",
+              "doc": "Set `false` to clear Now Playing ownership for this view."
+            }
+          ]
         },
         {
           "name": "WebViewPdfOptions",
@@ -74235,6 +74937,12 @@
               "name": "memoryBytes",
               "signature": "memoryBytes?: number",
               "doc": "Resident / working-set memory in bytes, where exposed by the engine."
+            },
+            {
+              "kind": "property",
+              "name": "cpuPercent",
+              "signature": "cpuPercent?: number",
+              "doc": "Recent CPU usage percentage (`0..100+` across cores), where exposed by the engine."
             }
           ]
         },
@@ -97621,6 +98329,54 @@
           "denextOnly": true
         },
         {
+          "name": "createWasmAssetBuildStep",
+          "slug": "createWasmAssetBuildStep",
+          "kind": "function",
+          "signature": "createWasmAssetBuildStep<TFile>(opts: WasmAssetBuildStepOptions<TFile>): PluginBuildStep",
+          "doc": "Create a PluginBuildStep that emits allowlisted WASM assets via emitFile (or directly under outDir when emitFile is absent).",
+          "docFull": "Create a {@linkcode PluginBuildStep} that emits allowlisted WASM assets via `emitFile`\n(or directly under `outDir` when `emitFile` is absent).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "createWasmAssetCommand",
+          "slug": "createWasmAssetCommand",
+          "kind": "function",
+          "signature": "createWasmAssetCommand<TFile>(opts: WasmAssetCommandOptions<TFile>): CommandSpec",
+          "doc": "Build a denext <name> status | sync [dest] CommandSpec for a WASM asset plugin.",
+          "docFull": "Build a `denext <name> status | sync [dest]` {@linkcode CommandSpec} for a WASM asset plugin.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "createWasmAssetRequestHandler",
+          "slug": "createWasmAssetRequestHandler",
+          "kind": "function",
+          "signature": "createWasmAssetRequestHandler<TFile>(opts: WasmAssetRequestHandlerOptions<TFile>): PluginRequestHandler",
+          "doc": "Create a PluginRequestHandler that serves allowlisted WASM assets with ETag / 304 Not Modified, HEAD, and Cache-Control.",
+          "docFull": "Create a {@linkcode PluginRequestHandler} that serves allowlisted WASM assets with\n`ETag` / `304 Not Modified`, `HEAD`, and `Cache-Control`.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "cspMissingWasmUnsafeEval",
+          "slug": "cspMissingWasmUnsafeEval",
+          "kind": "function",
+          "signature": "cspMissingWasmUnsafeEval(csp: CspSetting | undefined): boolean",
+          "doc": "Check whether a Denext CspSetting omits 'wasm-unsafe-eval' from scriptSrc. Denext defaults to \"strict\" when csp is omitted.",
+          "docFull": "Check whether a Denext {@linkcode CspSetting} omits `'wasm-unsafe-eval'` from `scriptSrc`.\nDenext defaults to `\"strict\"` when `csp` is omitted.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
           "name": "CssAssets",
           "slug": "CssAssets",
           "kind": "interface",
@@ -100283,6 +101039,314 @@
               "name": "key",
               "signature": "key?: Key",
               "doc": "Optional reconciliation key for this node."
+            }
+          ]
+        },
+        {
+          "name": "WasmAssetBuildStepOptions",
+          "slug": "WasmAssetBuildStepOptions",
+          "kind": "interface",
+          "signature": "interface WasmAssetBuildStepOptions<TFile>",
+          "doc": "Options for createWasmAssetBuildStep.",
+          "docFull": "Options for {@linkcode createWasmAssetBuildStep}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "mountPath",
+              "signature": "readonly mountPath: string",
+              "doc": "Normalized URL mount prefix (leading and trailing `/`)."
+            },
+            {
+              "kind": "property",
+              "name": "missingAssetsError",
+              "signature": "readonly missingAssetsError: string",
+              "doc": "Error message thrown when no asset directory can be resolved at build time."
+            },
+            {
+              "kind": "property",
+              "name": "filterFile",
+              "signature": "readonly filterFile?: (fileName: TFile) => boolean",
+              "doc": "Optional filter over `resolved.files`."
+            },
+            {
+              "kind": "property",
+              "name": "getResolved",
+              "signature": "readonly getResolved: () => Promise<WasmResolvedAssets<TFile> | null>",
+              "doc": "Resolve the asset directory."
+            },
+            {
+              "kind": "property",
+              "name": "readAsset",
+              "signature": "readonly readAsset: (dir: string, fileName: TFile) => Promise<WasmAssetPayload | null>",
+              "doc": "Read a single allowlisted file from `dir`."
+            }
+          ]
+        },
+        {
+          "name": "WasmAssetCommandIo",
+          "slug": "WasmAssetCommandIo",
+          "kind": "interface",
+          "signature": "interface WasmAssetCommandIo",
+          "doc": "Injectable I/O seam for createWasmAssetCommand.",
+          "docFull": "Injectable I/O seam for {@linkcode createWasmAssetCommand}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "log",
+              "signature": "readonly log: (line: string) => void",
+              "doc": "Standard output logger (default: `console.log`)."
+            },
+            {
+              "kind": "property",
+              "name": "error",
+              "signature": "readonly error: (line: string) => void",
+              "doc": "Standard error logger (default: `console.error`)."
+            }
+          ]
+        },
+        {
+          "name": "WasmAssetCommandOptions",
+          "slug": "WasmAssetCommandOptions",
+          "kind": "interface",
+          "signature": "interface WasmAssetCommandOptions<TFile>",
+          "doc": "Options for createWasmAssetCommand.",
+          "docFull": "Options for {@linkcode createWasmAssetCommand}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "name",
+              "signature": "readonly name: string",
+              "doc": "CLI verb name (e.g. `\"skia\"`, `\"supabase\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "summary",
+              "signature": "readonly summary: string",
+              "doc": "One-line CLI help summary."
+            },
+            {
+              "kind": "property",
+              "name": "usage",
+              "signature": "readonly usage: string",
+              "doc": "Usage text shown by `--help`."
+            },
+            {
+              "kind": "property",
+              "name": "banner",
+              "signature": "readonly banner: string",
+              "doc": "Banner line printed at the top of `<verb> status`."
+            },
+            {
+              "kind": "property",
+              "name": "mountPath",
+              "signature": "readonly mountPath: string",
+              "doc": "URL mount prefix printed by `<verb> status`."
+            },
+            {
+              "kind": "property",
+              "name": "missingHint",
+              "signature": "readonly missingHint: string",
+              "doc": "Hint printed when assets are not found."
+            },
+            {
+              "kind": "property",
+              "name": "destHelp",
+              "signature": "readonly destHelp: string",
+              "doc": "Default destination description for the `dest` positional."
+            },
+            {
+              "kind": "property",
+              "name": "sourceFlagHelp",
+              "signature": "readonly sourceFlagHelp: string",
+              "doc": "Help text for the `--source` flag."
+            },
+            {
+              "kind": "property",
+              "name": "extraFlags",
+              "signature": "readonly extraFlags?: readonly FlagSpec[]",
+              "doc": "Optional extra CLI flags (e.g. `--no-font`)."
+            },
+            {
+              "kind": "property",
+              "name": "defaultSourceDir",
+              "signature": "readonly defaultSourceDir?: string",
+              "doc": "Default source directory override from plugin options."
+            },
+            {
+              "kind": "property",
+              "name": "resolveDir",
+              "signature": "readonly resolveDir: (projectRoot: string, sourceDir: string | undefined) => Promise<WasmResolvedAssets<TFile> | null>",
+              "doc": "Resolve the asset directory for `status`."
+            },
+            {
+              "kind": "property",
+              "name": "sync",
+              "signature": "readonly sync: (opts: { projectRoot: string; sourceDir: string | undefined; destDir: string | undefined; flags: Readonly<Record<string, unknown>> }) => Promise<WasmSyncResult<TFile>>",
+              "doc": "Sync assets for `sync [dest]`."
+            },
+            {
+              "kind": "property",
+              "name": "io",
+              "signature": "readonly io?: WasmAssetCommandIo",
+              "doc": "Optional I/O override for tests."
+            }
+          ]
+        },
+        {
+          "name": "WasmAssetPayload",
+          "slug": "WasmAssetPayload",
+          "kind": "interface",
+          "signature": "interface WasmAssetPayload",
+          "doc": "Loaded binary asset payload with HTTP metadata.",
+          "docFull": "Loaded binary asset payload with HTTP metadata.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "bytes",
+              "signature": "readonly bytes: Uint8Array",
+              "doc": "Raw bytes."
+            },
+            {
+              "kind": "property",
+              "name": "contentType",
+              "signature": "readonly contentType: string",
+              "doc": "HTTP `Content-Type` header value."
+            },
+            {
+              "kind": "property",
+              "name": "etag",
+              "signature": "readonly etag: string",
+              "doc": "Strong quoted ETag header value."
+            }
+          ]
+        },
+        {
+          "name": "WasmAssetRequestHandlerOptions",
+          "slug": "WasmAssetRequestHandlerOptions",
+          "kind": "interface",
+          "signature": "interface WasmAssetRequestHandlerOptions<TFile>",
+          "doc": "Options for createWasmAssetRequestHandler.",
+          "docFull": "Options for {@linkcode createWasmAssetRequestHandler}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "mountPath",
+              "signature": "readonly mountPath: string",
+              "doc": "Normalized URL mount prefix (leading and trailing `/`)."
+            },
+            {
+              "kind": "property",
+              "name": "cacheControl",
+              "signature": "readonly cacheControl: string",
+              "doc": "`Cache-Control` header value."
+            },
+            {
+              "kind": "property",
+              "name": "matchFile",
+              "signature": "readonly matchFile: (fileName: string) => TFile | null",
+              "doc": "Return the allowlisted filename if allowed, else `null`."
+            },
+            {
+              "kind": "property",
+              "name": "getResolved",
+              "signature": "readonly getResolved: () => Promise<WasmResolvedAssets<TFile> | null>",
+              "doc": "Resolve the asset directory (cached by the caller)."
+            },
+            {
+              "kind": "property",
+              "name": "readAsset",
+              "signature": "readonly readAsset: (dir: string, fileName: TFile) => Promise<WasmAssetPayload | null>",
+              "doc": "Read a single allowlisted file from `dir`."
+            }
+          ]
+        },
+        {
+          "name": "WasmResolvedAssets",
+          "slug": "WasmResolvedAssets",
+          "kind": "interface",
+          "signature": "interface WasmResolvedAssets<TFile>",
+          "doc": "Resolved directory + present allowlisted files for a WASM asset plugin.",
+          "docFull": "Resolved directory + present allowlisted files for a WASM asset plugin.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "dir",
+              "signature": "readonly dir: string",
+              "doc": "Absolute directory containing the assets."
+            },
+            {
+              "kind": "property",
+              "name": "source",
+              "signature": "readonly source: string",
+              "doc": "Human-readable discovery source label."
+            },
+            {
+              "kind": "property",
+              "name": "files",
+              "signature": "readonly files: readonly TFile[]",
+              "doc": "Present allowlisted filenames."
+            }
+          ]
+        },
+        {
+          "name": "WasmSyncResult",
+          "slug": "WasmSyncResult",
+          "kind": "interface",
+          "signature": "interface WasmSyncResult<TFile>",
+          "doc": "Result returned by a WASM asset sync function.",
+          "docFull": "Result returned by a WASM asset sync function.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "sourceDir",
+              "signature": "readonly sourceDir: string",
+              "doc": "Resolved source directory."
+            },
+            {
+              "kind": "property",
+              "name": "destDir",
+              "signature": "readonly destDir: string",
+              "doc": "Destination directory written to."
+            },
+            {
+              "kind": "property",
+              "name": "copied",
+              "signature": "readonly copied: readonly TFile[]",
+              "doc": "Files newly written or updated."
+            },
+            {
+              "kind": "property",
+              "name": "skipped",
+              "signature": "readonly skipped: readonly TFile[]",
+              "doc": "Files skipped because bytes already matched."
             }
           ]
         }

@@ -5059,6 +5059,26 @@ async function withOverlay(view: WebViewHandle, tile: HTMLElement, open: () => P
           <code>extension-event</code> for action badge/icon updates and permission prompts.
         </li>
         <li>
+          <strong>
+            Tab suspension, CPU %, full-page/clipped capture, cookies &amp; Now Playing.
+          </strong>{" "}
+          Call <code>view.setSuspended(true)</code> / <code>view.isSuspended()</code> (capability
+          {" "}
+          <code>suspend</code>) to sleep background tabs while preserving scroll/form state; read
+          {" "}
+          <code>cpuPercent</code> from <code>view.processInfo()</code>; pass{" "}
+          <code>{`{ fullPage: true }`}</code> or <code>{`{ clip: { x, y, width, height } }`}</code>
+          {" "}
+          to <code>view.capture()</code> (capabilities <code>captureFullPage</code> /{" "}
+          <code>captureClip</code>); inspect and delete individual cookies including{" "}
+          <code>HttpOnly</code> via <code>listWebViewCookies(partition?, domain?)</code> and{" "}
+          <code>deleteWebViewCookie(partition, {`{ name, domain, path? }`})</code> (capability{" "}
+          <code>cookies</code>); drive OS Now Playing metadata &amp; media keys via{" "}
+          <code>view.setNowPlaying(metadata | null)</code> and the <code>media-command</code>{" "}
+          event; and pass <code>isolatedProcess: true</code> to <code>createWebView()</code>{" "}
+          (capability <code>isolatedProcess</code>) for strict per-tab process isolation.
+        </li>
+        <li>
           <strong>Giving the keyboard back.</strong> <code>view.blur()</code> (capability{" "}
           <code>blur</code>) moves the keyboard from the view to the app&apos;s page if the view has
           it, without activating the app or raising or reordering a window (

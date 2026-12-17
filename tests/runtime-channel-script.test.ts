@@ -889,6 +889,13 @@ Deno.test("entries: canonical text, one per version, and the committed file is c
   const kept = withEntry(raised.entries, a);
   assertEquals(kept.markedSecurity, false);
   assertEquals(kept.entries[0].security, true);
+  // A lower proven minDenext updates an existing entry; a higher one never raises it.
+  const lowered = withEntry(kept.entries, { ...a, minDenext: "4.10.0" });
+  assertEquals(lowered.loweredMinDenext, true);
+  assertEquals(lowered.entries[0].minDenext, "4.10.0");
+  const notRaised = withEntry(lowered.entries, { ...a, minDenext: "4.99.0" });
+  assertEquals(notRaised.loweredMinDenext, false);
+  assertEquals(notRaised.entries[0].minDenext, "4.10.0");
   const committed = await Deno.readTextFile(new URL("security/runtime-channel.json", ROOT));
   assertEquals(committed, entriesText(readEntries(JSON.parse(committed))));
   // A published release the entries leave out is refused; with no published index nothing is.

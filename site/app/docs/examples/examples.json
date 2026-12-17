@@ -674,6 +674,20 @@
       "runFrom": "example"
     },
     {
+      "name": "skia",
+      "title": "denext + Skia example",
+      "blurb": "GPU-accelerated Skia charts, interactive widgets, and server-side PNG rendering on denext via @denext/skia and @brainwires/react-skia-pack.",
+      "url": "https://github.com/Brainwires/denext/tree/main/examples/skia",
+      "tags": [
+        "plugin:skia",
+        "app-router"
+      ],
+      "hasReadme": true,
+      "category": "routers",
+      "run": "# from this directory\ndenext task dev      # http://localhost:3000\ndenext task build    # emits /wasm/canvaskit/* into the build\ndenext task start    # serve the build",
+      "runFrom": "example"
+    },
+    {
       "name": "spa",
       "title": "SPA example (mode: \"spa\")",
       "blurb": "A client-only React SPA on denext — \"React but not Next.\" There is no app/ directory: denext bundles a single entry (src/main.tsx), wraps it in an HTML shell, and serves that shell for every…",
@@ -698,6 +712,20 @@
       "category": "rendering",
       "run": "# from this directory\ndenext task dev             # http://localhost:3000\ndenext task build && denext task start",
       "runFrom": "example"
+    },
+    {
+      "name": "supabase",
+      "title": "Supabase (@denext/supabase)",
+      "blurb": "First-class Supabase client & @supabase/ssr-compatible cookie authentication powered by Brainwires rust-supabase-client v0.8.0 WASM, with automatic WASM serving, middleware session refresh, and a…",
+      "url": "https://github.com/Brainwires/denext/tree/main/examples/supabase",
+      "tags": [
+        "plugin:supabase",
+        "app-router"
+      ],
+      "hasReadme": true,
+      "category": "apis",
+      "run": "cd examples/supabase\nSUPABASE_URL=https://your-project.supabase.co \\\nSUPABASE_PUBLISHABLE_KEY=sb_publishable_... \\\ndeno task dev",
+      "runFrom": "root"
     },
     {
       "name": "tailwind",

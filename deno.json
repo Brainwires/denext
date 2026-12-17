@@ -8,6 +8,7 @@
     "./packages/og",
     "./packages/pages-router",
     "./packages/htmx",
+    "./packages/skia",
     "./packages/effect",
     "./packages/openapi",
     "./packages/graphql",
@@ -17,7 +18,9 @@
     "./packages/backend",
     "./packages/lightningcss",
     "./packages/swc",
-    "./packages/docs-corpus"
+    "./packages/docs-corpus",
+    "./packages/lean",
+    "./packages/supabase"
   ],
   "exports": {
     ".": "./mod.ts",
@@ -589,7 +592,9 @@
       "src/plugin/catalog.json",
       "SECURITY.md",
       "fallow-plugin-vitest.toml",
-      ".gitattributes"
+      ".gitattributes",
+      "specs/",
+      "packaging/"
     ]
   }
 }

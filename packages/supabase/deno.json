@@ -1,0 +1,43 @@
+{
+  "name": "@denext/supabase",
+  "version": "0.1.0",
+  "license": "MIT",
+  "description": "First-class Supabase client & cookie-backed SSR auth for Denext, powered by Brainwires rust-supabase-client v0.8.0 WASM.",
+  "exports": {
+    ".": "./mod.ts",
+    "./client": "./client.ts",
+    "./server": "./server.ts",
+    "./types": "./types.ts",
+    "./constants": "./constants.ts",
+    "./assets": "./assets.ts",
+    "./command": "./command.ts"
+  },
+  "imports": {
+    "@denext/denext": "jsr:@denext/denext@^4.31.0",
+    "@std/path": "jsr:@std/path@^1.1.0"
+  },
+  "denext": {
+    "catalog": {
+      "kind": "plugin",
+      "factory": "supabase",
+      "verb": "supabase",
+      "optionsType": "SupabasePluginOptions",
+      "configKeys": ["path", "sourceDir", "cdn"]
+    }
+  },
+  "publish": {
+    "include": [
+      "mod.ts",
+      "client.ts",
+      "server.ts",
+      "types.ts",
+      "constants.ts",
+      "assets.ts",
+      "command.ts",
+      "README.md",
+      "CHANGELOG.md",
+      "LICENSE",
+      "deno.json"
+    ]
+  }
+}

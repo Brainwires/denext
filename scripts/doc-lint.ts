@@ -19,6 +19,7 @@ export const DOC_LINT_MODULES: readonly string[] = [
   "src/cli/command.ts",
   "src/plugin/kit.ts",
   "src/plugin/vite-emitter.ts",
+  "src/plugin/wasm-assets.ts",
   "src/ui/kit.ts",
   "src/jsx/jsx-runtime.ts",
   "src/server/mod.ts",
@@ -212,6 +213,13 @@ export const DOC_LINT_MODULES: readonly string[] = [
   "packages/htmx/mod.ts",
   "packages/htmx/types.ts",
   "packages/htmx/command.ts",
+  // `packages/skia/{client,charts,widgets,primitives,utils}.ts` re-export upstream npm types
+  // from `@brainwires/react-skia-pack` (same pattern as `packages/effect` and `packages/graphql`).
+  "packages/skia/mod.ts",
+  "packages/skia/constants.ts",
+  "packages/skia/assets.ts",
+  "packages/skia/server.ts",
+  "packages/skia/command.ts",
   "packages/pages-router/mod.ts",
   "packages/pages-router/src/document.ts",
   "packages/pages-router/router.ts",
@@ -241,6 +249,12 @@ export const DOC_LINT_MODULES: readonly string[] = [
   "packages/backend/client.ts",
   "packages/docs-corpus/mod.ts",
   "packages/docs-corpus/native-templates.ts",
+  "packages/lean/mod.ts",
+  "packages/lean/verify.ts",
+  "packages/lean/codegen.ts",
+  "packages/lean/runtime.ts",
+  "packages/lean/oracle.ts",
+  "packages/lean/command.ts",
 ];
 
 /** The module the generated `next-auth/providers/*` modules are listed after. */

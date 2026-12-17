@@ -40,6 +40,9 @@ ignoreDependencies = [
   # (their own deno.json maps it); there is no package.json for fallow to read.
   "denext",
   "@denext/denext",
+  "@denext/supabase",
+  "@denext/skia",
+  "@denext/lean",
   # Example-only specifiers mapped in that example's deno.json (jsr:/npm:), or resolved by
   # the tool that consumes the file (`@import "tailwindcss"` is read by the Tailwind binary).
   "@db/postgres", # examples/postgres-load/deno.json: jsr:@db/postgres@^0.19
@@ -47,6 +50,7 @@ ignoreDependencies = [
   "graphql", # packages/graphql/deno.json + examples/graphql/deno.json: npm:graphql@^16.9.0
   "graphql-yoga", # packages/graphql/deno.json + examples/graphql/deno.json: npm:graphql-yoga@^5.24.6
   "@pothos/core", # examples/graphql/deno.json: npm:@pothos/core@^4.6.0 (the recommended schema builder)
+  "@brainwires/react-skia-pack", # packages/skia/deno.json: npm:@brainwires/react-skia-pack@^2.0.0
   "zod", # examples/openapi/deno.json: npm:zod@^4 (defineApi schemas → OpenAPI via Standard JSON Schema)
   "@node-rs/crc32", # examples/desktop-kitchen-sink/deno.json: npm:@node-rs/crc32, the Node-API addon its extension loads
   "@clerk/nextjs", # examples/clerk/deno.json + package.json: npm:@clerk/nextjs (Clerk's Next.js SDK, run unchanged)
@@ -282,6 +286,29 @@ entry = [
   "bench/load/denext-server.ts",
   "bench/packages/*_bench.ts",
   # The realtime sources' write-path benchmark (`deno run -A bench/realtime-source.ts`).
+  "packages/supabase/mod.ts",
+  "packages/supabase/client.ts",
+  "packages/supabase/server.ts",
+  "packages/supabase/types.ts",
+  "packages/supabase/constants.ts",
+  "packages/supabase/assets.ts",
+  "packages/supabase/command.ts",
+  "packages/skia/mod.ts",
+  "packages/skia/client.ts",
+  "packages/skia/charts.ts",
+  "packages/skia/widgets.ts",
+  "packages/skia/primitives.ts",
+  "packages/skia/utils.ts",
+  "packages/skia/server.ts",
+  "packages/skia/constants.ts",
+  "packages/skia/assets.ts",
+  "packages/skia/command.ts",
+  "packages/lean/mod.ts",
+  "packages/lean/verify.ts",
+  "packages/lean/codegen.ts",
+  "packages/lean/oracle.ts",
+  "packages/lean/runtime.ts",
+  "packages/lean/command.ts",
   "bench/realtime-source.ts",
 ]
 

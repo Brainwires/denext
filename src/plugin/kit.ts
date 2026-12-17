@@ -83,6 +83,21 @@ export type { CommandContext, CommandSpec } from "../cli/command.ts";
 
 // For running a Vite plugin's `generateBundle` emitter (`this.emitFile`) as a build step.
 export { viteBuildPlugin, viteEmitterPlugin } from "./vite-emitter.ts";
+export {
+  createWasmAssetBuildStep,
+  createWasmAssetCommand,
+  createWasmAssetRequestHandler,
+  cspMissingWasmUnsafeEval,
+} from "./wasm-assets.ts";
+export type {
+  WasmAssetBuildStepOptions,
+  WasmAssetCommandIo,
+  WasmAssetCommandOptions,
+  WasmAssetPayload,
+  WasmAssetRequestHandlerOptions,
+  WasmResolvedAssets,
+  WasmSyncResult,
+} from "./wasm-assets.ts";
 export type {
   GenerateBundleHook,
   ViteEmittedFile,

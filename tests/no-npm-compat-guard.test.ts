@@ -27,6 +27,9 @@
 //
 // `@denext/graphql` is the same kind of bridge: GraphQL Yoga and `graphql` are npm-only, and
 // a consumer pulls them only by choosing the plugin. Same list, same principle.
+//
+// `@denext/skia` is likewise an opt-in bridge to `npm:@brainwires/react-skia-pack` (Skia /
+// CanvasKit WASM bindings distributed on npm). A consumer pulls it only by choosing the plugin.
 
 import { assert } from "@std/assert";
 import { walk } from "@std/fs";
@@ -36,7 +39,7 @@ const RUNTIME_DIRS = ["jsx", "runtime", "client", "server", "compat", "plugin"] 
 // Workspace members that are intentional npm bridges (see the header note): excluded
 // from the "shipped packages must be zero-npm" scan because depending on npm is their
 // entire purpose. Keep this list tiny and deliberate.
-const NPM_BRIDGE_PACKAGES = new Set(["effect", "graphql"]);
+const NPM_BRIDGE_PACKAGES = new Set(["effect", "graphql", "skia"]);
 
 /** Load a deno.json's import map (empty when the file is missing or has none). */
 async function loadImportMap(url: URL): Promise<Record<string, string>> {

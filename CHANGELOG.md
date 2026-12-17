@@ -8,6 +8,19 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **First-class `@denext/lean` plugin & core Lean 4 security specifications.** Opt-in formal verification (`lean()` plugin, `denext lean init | verify | codegen`, `verifyLeanProject`, `leanOracle`, `loadLeanKernel`) plus machine-checked core security specs under `specs/lean/` (`BundleBoundary`, `OriginGuard`, `ResponseHeaders`).
+- **First-class `@denext/skia` plugin & server-side CanvasKit renderer.** Wraps `@brainwires/react-skia-pack` (`skia()` plugin, zero-copy CanvasKit WASM + Inter font serving & build emission, `denext skia status | sync`, `@denext/skia/{client,charts,widgets,primitives,utils}`, and `@denext/skia/server` PNG/WebP/OG rendering via `renderSkiaToPng` / `skiaImageResponse`).
+- **First-class `@denext/supabase` plugin on `rust-supabase-client` v0.8.0 WASM.** Wraps `@brainwires/supabase-client-wasm` (`supabase()` plugin, `@denext/supabase/client` `<SupabaseProvider>` / hooks, `@denext/supabase/server` `createServerClient` / `createSupabaseMiddleware` / `createPkceCallbackHandler` with `@supabase/ssr`-compatible chunked `HttpOnly` cookies & Lean-4-verified open-redirect validation, and `denext supabase status | sync`), interoperating seamlessly with hosted Supabase, self-hosted Supabase, and `@denext/backend({ supabase })`.
+- **`@denext/backend` `1.0.0` stability freeze.** Documented explicit scope & non-goals, verified live ES256 JWKS + `/storage/v1` interop with `@denext/supabase`, and froze `@denext/backend` at `1.0.0` (maintenance-stable).
+- **`denext/plugin-kit` WASM asset primitives.** Exported `cspMissingWasmUnsafeEval`, `createWasmAssetRequestHandler`, `createWasmAssetBuildStep`, and `createWasmAssetCommand` for plugins that ship WebAssembly runtimes.
+- **Desktop WebView Tab Suspension, CPU %, Full-Page/Clipped Capture, Per-Cookie Inspector, OS Hardware Media Keys & Strict Process Isolation.** Added `view.setSuspended(suspended)` / `view.isSuspended()` (`webViewCapabilities().suspend`), `cpuPercent?: number` on `WebViewProcessInfo` from `view.processInfo()`, `fullPage?: boolean` and `clip?: { x, y, width, height }` on `view.capture()` (`captureFullPage` / `captureClip`), `listWebViewCookies(partition?, domain?)` and `deleteWebViewCookie(partition, { name, domain, path? })` including `HttpOnly` cookies (`cookies`), `view.setNowPlaying(metadata | null)` and the `"media-command"` event (`play`/`pause`/`toggle`/`next`/`previous`/`stop`/`seek`), and `isolatedProcess?: boolean` on `createWebView()` (`isolatedProcess`). Backed by Deno Desktop runtime `3.0.0-denext.49` (`laufey v0.19.0` / API 72).
+
+### Fixed
+
+- **Workspace & JSR publish manifest:** Registered `./packages/supabase` as a Deno workspace member (adding `@denext/supabase` to the plugin catalog and `supabase-v*` / `lean-v*` tags to the JSR publish workflow) and excluded `specs/` and `packaging/` from the root `@denext/denext` publish set so nested package manifests never ship inside the root JSR tarball.
+
 ## [4.31.0] - 2026-12-16
 
 ### Added
@@ -23864,7 +23877,8 @@ reconciler, the router, the middleware runner, **and** the linter together.
   `notFound()`, middleware, client navigation, and the lint plugin — 75 passing.
   Ships a tiny in-memory DOM shim so reconciler tests need no third-party DOM.
 
-[Unreleased]: https://github.com/Brainwires/denext/compare/v4.31.0...development
+[Unreleased]: https://github.com/Brainwires/denext/compare/v4.32.0...development
+[4.32.0]: https://jsr.io/@denext/denext@4.32.0
 [4.31.0]: https://jsr.io/@denext/denext@4.31.0
 [4.30.0]: https://jsr.io/@denext/denext@4.30.0
 [4.29.1]: https://jsr.io/@denext/denext@4.29.1

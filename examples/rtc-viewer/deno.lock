@@ -68,7 +68,7 @@
     ],
     "links": {
       "jsr:@denext/avif@0.2.0": {},
-      "jsr:@denext/backend@0.8.1": {
+      "jsr:@denext/backend@1.0.0": {
         "dependencies": [
           "jsr:@denext/denext@^4.31.0",
           "jsr:@std/path@1"
@@ -135,6 +135,13 @@
           "jsr:@std/path@1"
         ]
       },
+      "jsr:@denext/lean@0.1.0": {
+        "dependencies": [
+          "jsr:@denext/denext@^4.30.0",
+          "jsr:@denext/denext@^4.31.0",
+          "jsr:@std/path@1"
+        ]
+      },
       "jsr:@denext/lightningcss@1.0.0-rc.72.1": {},
       "jsr:@denext/og@0.1.2": {},
       "jsr:@denext/openapi@0.7.0": {
@@ -155,6 +162,20 @@
           "jsr:@denext/denext@^4.31.0",
           "jsr:@std/fs@1",
           "jsr:@std/path@1"
+        ]
+      },
+      "jsr:@denext/skia@0.1.0": {
+        "dependencies": [
+          "jsr:@denext/denext@^4.30.0",
+          "jsr:@denext/denext@^4.31.0",
+          "jsr:@std/path@1",
+          "npm:@brainwires/react-skia-pack@2"
+        ]
+      },
+      "jsr:@denext/supabase@0.1.0": {
+        "dependencies": [
+          "jsr:@denext/denext@^4.31.0",
+          "jsr:@std/path@^1.1.0"
         ]
       },
       "jsr:@denext/swc@76.0.2": {},

@@ -19,6 +19,8 @@ import {
 import { resetWebViewsForTesting } from "../src/desktop/webview.ts";
 import {
   createWebView,
+  deleteWebViewCookie,
+  listWebViewCookies,
   listWebViewExtensions,
   loadWebViewExtension,
   openWebViewExtensionPopup,
@@ -26,6 +28,7 @@ import {
   respondWebViewExtensionPermission,
   setWebViewExtensionEnabled,
   webViewCapabilities,
+  type WebViewMediaCommand,
   type WebViewMediaState,
 } from "../src/desktop/window.ts";
 import { createFakeDesktopRuntime, type FakeMethod } from "./helpers/desktop-fake-runtime.ts";
@@ -37,6 +40,7 @@ class FakeRuntimeView extends EventTarget {
   closed = false;
   muted = false;
   pip = false;
+  suspended = false;
   readonly calls: Array<[string, ...unknown[]]> = [];
 
   constructor(id: number) {
@@ -63,7 +67,8 @@ class FakeRuntimeView extends EventTarget {
       canGoForward: false,
     };
   }
-  capture() {
+  capture(opts?: unknown) {
+    this.calls.push(["capture", opts]);
     return Promise.resolve(new Uint8Array([1, 2, 3]));
   }
   evaluate() {
@@ -112,6 +117,20 @@ class FakeRuntimeView extends EventTarget {
   disableCdp() {
     this.calls.push(["disableCdp"]);
   }
+  processInfo() {
+    return Promise.resolve({ pid: 4242, memoryBytes: 12_345_678, cpuPercent: 14.5 });
+  }
+  setSuspended(suspended: boolean) {
+    this.calls.push(["setSuspended", suspended]);
+    this.suspended = suspended;
+    return Promise.resolve(suspended);
+  }
+  isSuspended() {
+    return this.suspended;
+  }
+  setNowPlaying(metadata: unknown) {
+    this.calls.push(["setNowPlaying", metadata]);
+  }
 }
 
 function makeHost(settings: Partial<DesktopWebViewSettings> = {}) {
@@ -128,13 +147,42 @@ function makeHost(settings: Partial<DesktopWebViewSettings> = {}) {
     webViewCapabilities: () => ({
       supported: true,
       engine: "wkwebview",
+      capture: true,
+      processInfo: true,
       pictureInPicture: true,
       mediaControls: true,
       mediaSession: true,
       cdp: true,
       cdpNative: false,
       extensions: true,
+      suspend: true,
+      captureFullPage: true,
+      captureClip: true,
+      cookies: true,
+      isolatedProcess: true,
     }),
+    listWebViewCookies: (partition?: string | null, domain?: string) => {
+      extCalls.push(["listCookies", partition, domain]);
+      return Promise.resolve([
+        {
+          name: "sid",
+          value: "secret",
+          domain: domain ?? "example.com",
+          path: "/",
+          httpOnly: true,
+          secure: true,
+          sameSite: "lax",
+          session: true,
+        },
+      ]);
+    },
+    deleteWebViewCookie: (
+      partition: string | null,
+      cookie: { name: string; domain: string; path?: string },
+    ) => {
+      extCalls.push(["deleteCookie", partition, cookie]);
+      return Promise.resolve(1);
+    },
     loadWebViewExtension: (partition: string, path: string) => {
       extCalls.push(["load", partition, path]);
       const info = { id: "ext-1", name: "uBlock Lite", version: "1.0.0", enabled: true, path };
@@ -166,7 +214,8 @@ function makeHost(settings: Partial<DesktopWebViewSettings> = {}) {
   };
 
   const win = {
-    createWebView: () => {
+    createWebView: (opts?: unknown) => {
+      extCalls.push(["createWebView", opts]);
       const v = new FakeRuntimeView(nextId++);
       views.set(v.id, v);
       return v;
@@ -483,4 +532,267 @@ Deno.test("Wave 4: runtime errors in extension methods map through DesktopCapErr
   ) {
     await assertRejects(async () => await call(), DesktopCapError);
   }
+});
+
+Deno.test("API 72: suspension, CPU%, full-page/clipped capture, cookies, Now Playing & isolatedProcess", async () => {
+  const { host, views, extCalls } = makeHost();
+  const { restore } = installRuntime(host);
+  try {
+    resetDesktopBridgeForTesting();
+    resetWebViewsForTesting();
+
+    const caps = await webViewCapabilities();
+    assertEquals(caps.suspend, true);
+    assertEquals(caps.captureFullPage, true);
+    assertEquals(caps.captureClip, true);
+    assertEquals(caps.cookies, true);
+    assertEquals(caps.isolatedProcess, true);
+
+    const view = await createWebView({
+      url: "https://example.com",
+      bounds: BOUNDS,
+      isolatedProcess: true,
+    });
+    const createdCall = extCalls.find(([k]) => k === "createWebView");
+    assertEquals((createdCall?.[1] as { isolatedProcess?: boolean })?.isolatedProcess, true);
+
+    assertEquals(await view.isSuspended(), false);
+    await view.setSuspended(true);
+    assertEquals(await view.isSuspended(), true);
+    await view.setSuspended(false);
+    assertEquals(await view.isSuspended(), false);
+
+    const info = await view.processInfo();
+    assertEquals(info.pid, 4242);
+    assertEquals(info.cpuPercent, 14.5);
+
+    const fullBlob = await view.capture({ fullPage: true });
+    assertEquals(fullBlob.size, 3);
+    const clipBlob = await view.capture({
+      format: "jpeg",
+      quality: 80,
+      clip: { x: 10, y: 20, width: 300, height: 200 },
+    });
+    assertEquals(clipBlob.type, "image/jpeg");
+
+    const runtimeView = views.get(1)!;
+    const captureCalls = runtimeView.calls.filter(([k]) => k === "capture");
+    assertEquals(captureCalls[0]?.[1], { format: "png", fullPage: true });
+    assertEquals(captureCalls[1]?.[1], {
+      format: "jpeg",
+      quality: 80,
+      clip: { x: 10, y: 20, width: 300, height: 200 },
+    });
+
+    const commands: WebViewMediaCommand[] = [];
+    view.on("media-command", (ev) => commands.push(ev));
+    await view.setNowPlaying({
+      title: "Track 1",
+      artist: "Artist",
+      album: "Album",
+      playing: true,
+      durationSec: 210,
+      positionSec: 42,
+      canNext: true,
+      canPrevious: false,
+    });
+    await view.setNowPlaying(null);
+    const npCalls = runtimeView.calls.filter(([k]) => k === "setNowPlaying");
+    assertEquals((npCalls[0]?.[1] as { title?: string })?.title, "Track 1");
+    assertEquals(npCalls[1]?.[1], null);
+
+    const cookies = await listWebViewCookies("profile-a", "example.com");
+    assertEquals(cookies.length, 1);
+    assertEquals(cookies[0]?.httpOnly, true);
+    assertEquals(cookies[0]?.domain, "example.com");
+
+    const defaultCookies = await listWebViewCookies();
+    assertEquals(defaultCookies.length, 1);
+
+    const deleted = await deleteWebViewCookie("profile-a", {
+      name: "sid",
+      domain: "example.com",
+      path: "/",
+    });
+    assertEquals(deleted, 1);
+    const delCall = extCalls.find(([k]) => k === "deleteCookie");
+    assertEquals(delCall?.[1], "profile-a");
+    assertEquals(delCall?.[2], { name: "sid", domain: "example.com", path: "/" });
+  } finally {
+    resetWebViewsForTesting();
+    resetDesktopBridgeForTesting();
+    restore();
+  }
+  // Non-numeric deleted response falls back to 0, non-string printToPdf base64 falls back to empty,
+  // and malformed/duplicate popup-window events are dropped on the page bridge.
+  const rtBad = createFakeDesktopRuntime({
+    window: {
+      webViewCreate: () => ({ id: "v-1" }),
+      webViewCall: () => ({ base64: 123 }),
+      deleteWebViewCookie: () => ({ deleted: "invalid" }),
+    },
+  });
+  const restoreBad = rtBad.install();
+  try {
+    resetWebViewsForTesting();
+    resetDesktopBridgeForTesting();
+    assertEquals(
+      await deleteWebViewCookie("webview:default", { name: "a", domain: "b.com" }),
+      0,
+    );
+    const v = await createWebView({ url: "https://example.com", bounds: BOUNDS });
+    assertEquals((await v.printToPdf()).length, 0);
+    const seen: unknown[] = [];
+    const done = new Promise<void>((resolve) => {
+      v.on("new-window", (e) => {
+        seen.push(e);
+        resolve();
+      });
+    });
+    rtBad.emit("window", "webview", {
+      id: "v-1",
+      event: "new-window",
+      detail: { disposition: "popup-window", webViewId: "" },
+    });
+    rtBad.emit("window", "webview", {
+      id: "v-1",
+      event: "new-window",
+      detail: {
+        disposition: "popup-window",
+        webViewId: "v-1",
+        url: "https://example.com",
+        windowId: 2,
+      },
+    });
+    rtBad.emit("window", "webview", {
+      id: "v-1",
+      event: "new-window",
+      detail: { disposition: "new-tab", url: "https://example.com/ok" },
+    });
+    await done;
+    assertEquals(seen.length, 1);
+  } finally {
+    resetWebViewsForTesting();
+    resetDesktopBridgeForTesting();
+    restoreBad();
+  }
+});
+
+Deno.test("API 72: validation, unsupported runtime, and error mapping for suspension, capture, cookies & Now Playing", async () => {
+  const { host } = makeHost();
+  const ctx = {} as never;
+  const created = await host.methods.webViewCreate.handler(
+    { options: { url: "https://example.com", bounds: BOUNDS } },
+    ctx,
+  ) as { id: string };
+
+  await assertRejects(
+    async () =>
+      await host.methods.webViewCall.handler(
+        { id: created.id, method: "setSuspended", args: { suspended: "yes" } },
+        ctx,
+      ),
+    DesktopCapError,
+    "suspended must be a boolean",
+  );
+  await assertRejects(
+    async () =>
+      await host.methods.webViewCall.handler(
+        { id: created.id, method: "setNowPlaying", args: { metadata: "bad" } },
+        ctx,
+      ),
+    DesktopCapError,
+    "metadata must be an object or null",
+  );
+  await assertRejects(
+    async () =>
+      await host.methods.webViewCall.handler(
+        {
+          id: created.id,
+          method: "capture",
+          args: { clip: { x: -1, y: 0, width: 100, height: 100 } },
+        },
+        ctx,
+      ),
+    DesktopCapError,
+    "clip must have non-negative",
+  );
+  await assertRejects(
+    async () => await host.methods.listWebViewCookies.handler({ domain: 123 }, ctx),
+    DesktopCapError,
+    "domain must be a string",
+  );
+  await assertRejects(
+    async () =>
+      await host.methods.deleteWebViewCookie.handler(
+        { cookie: { name: "", domain: "example.com" } },
+        ctx,
+      ),
+    DesktopCapError,
+    "cookie.name and cookie.domain",
+  );
+  await assertRejects(
+    async () =>
+      await host.methods.deleteWebViewCookie.handler(
+        { cookie: { name: "sid", domain: "example.com", path: 42 } },
+        ctx,
+      ),
+    DesktopCapError,
+    "cookie.path must be a string",
+  );
+
+  // Bare runtime without cookie APIs -> unsupported.
+  const bare = createWebViewHost({
+    window: {
+      id: 1,
+      createWebView: () => ({ id: 1, close() {}, addEventListener() {}, removeEventListener() {} }),
+    } as never,
+    api: { webViewCapabilities: () => ({}) } as never,
+    appOrigins: () => ["https://app.local"],
+    emit: () => {},
+  });
+  await assertRejects(
+    async () => await bare.methods.listWebViewCookies.handler({}, ctx),
+    DesktopCapError,
+    "does not support cookie inspection",
+  );
+  await assertRejects(
+    async () =>
+      await bare.methods.deleteWebViewCookie.handler(
+        { cookie: { name: "sid", domain: "example.com" } },
+        ctx,
+      ),
+    DesktopCapError,
+    "does not support cookie deletion",
+  );
+
+  // Runtime errors map through DesktopCapError.
+  const boom = () => {
+    throw new Error("cookie boom");
+  };
+  const throwing = createWebViewHost({
+    window: {
+      id: 1,
+      createWebView: () => ({ id: 1, close() {}, addEventListener() {}, removeEventListener() {} }),
+    } as never,
+    api: {
+      webViewCapabilities: () => ({ cookies: true }),
+      listWebViewCookies: boom,
+      deleteWebViewCookie: boom,
+    } as never,
+    appOrigins: () => ["https://app.local"],
+    emit: () => {},
+  });
+  await assertRejects(
+    async () => await throwing.methods.listWebViewCookies.handler({}, ctx),
+    DesktopCapError,
+  );
+  await assertRejects(
+    async () =>
+      await throwing.methods.deleteWebViewCookie.handler(
+        { cookie: { name: "sid", domain: "example.com" } },
+        ctx,
+      ),
+    DesktopCapError,
+  );
 });
