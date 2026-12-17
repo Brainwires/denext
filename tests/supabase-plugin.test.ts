@@ -398,6 +398,70 @@ Deno.test("supabase/server: PKCE callback handler sets cookies, blocks open redi
   assertEquals(fail.headers.get("location"), "http://localhost:3000/login?error=auth_callback");
 });
 
+Deno.test("supabase/server: createServerClient covers all methods and error paths with mock WASM", async () => {
+  resetServerSupabaseWasmCacheForTesting();
+  const fake = makeFakeWasmModule({
+    session: {
+      access_token: "tok",
+      refresh_token: "rt",
+      expires_in: 3600,
+      token_type: "bearer",
+      user: { id: "u-1" },
+    },
+    cookies: ["sb-auth=1; Path=/; HttpOnly"],
+  });
+  const srv = await createServerClient({
+    url: "http://127.0.0.1:54321",
+    key: "anon",
+    loader: fake.loader,
+  });
+  assertEquals((await srv.initializeSession())?.access_token, "tok");
+  assertEquals((await srv.verifiedUser())?.id, "u-1");
+  assertEquals((await srv.verifiedClaims())?.claims.sub, "u-1");
+  assertEquals((await srv.hydrationSession())?.user?.id, "u-1");
+  assertEquals(srv.setCookieHeaders(), ["sb-auth=1; Path=/; HttpOnly"]);
+  assertEquals(srv.cookieWrites(), []);
+  assertEquals(srv.client !== null, true);
+  assertEquals(srv.auth() !== null, true);
+  const hdrs = new Headers();
+  srv.applyHeaders(hdrs);
+  assertEquals(hdrs.get("set-cookie"), "sb-auth=1; Path=/; HttpOnly");
+  const patched = srv.applyToResponse(new Response("hi"));
+  assertEquals(patched.headers.get("set-cookie"), "sb-auth=1; Path=/; HttpOnly");
+  const cb = await srv.handlePkceCallback({ code: "abc", next: "/home" }, "/");
+  assertEquals(cb.redirectTo, "/home");
+  srv.dispose();
+
+  const emptyFake = makeFakeWasmModule({ session: null, cookies: [] });
+  const emptySrv = await createServerClient({
+    url: "http://127.0.0.1:54321",
+    key: "anon",
+    request: new Request("https://app.example.com/profile"),
+    loader: emptyFake.loader,
+  });
+  const orig = new Response("unchanged");
+  assertEquals(emptySrv.applyToResponse(orig), orig);
+  emptySrv.dispose();
+
+  const tmp = await Deno.makeTempDir({ prefix: "denext-sb-missing-" });
+  try {
+    resetServerSupabaseWasmCacheForTesting();
+    await assertRejects(
+      () =>
+        createServerClient({
+          url: "http://127.0.0.1:54321",
+          key: "anon",
+          projectRoot: tmp,
+          sourceDir: join(tmp, "nope"),
+        }),
+      Error,
+      "could not locate",
+    );
+  } finally {
+    await Deno.remove(tmp, { recursive: true });
+  }
+});
+
 async function findLocalBuiltWasmDir(): Promise<string | null> {
   const candidates = [
     Deno.env.get("DENEXT_SUPABASE_WASM_DIR"),

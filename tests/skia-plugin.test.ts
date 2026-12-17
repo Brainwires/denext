@@ -256,6 +256,14 @@ Deno.test("skia: CLI command handles status, sync, and unknown actions", async (
     assertStringIncludes(logs.join("\n"), "+ canvaskit.wasm");
     assertEquals((await Deno.stat(join(tmp, "out-ck", "canvaskit.wasm"))).isFile, true);
 
+    logs.length = 0;
+    await cmd.run({
+      positionals: ["sync", "out-ck-font"],
+      flags: {},
+      global: { cwd: tmp },
+    } as never);
+    assertStringIncludes(logs.join("\n"), "+ Inter-Regular.ttf");
+
     await assertRejects(
       async () => {
         await cmd.run({ positionals: ["wat"], flags: {}, global: { cwd: tmp } } as never);

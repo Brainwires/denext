@@ -5,7 +5,7 @@
       "tag": "denext-runtime-v3.0.0-denext.49",
       "deno": "2.9.8",
       "releasedAt": "2026-12-17T05:35:57Z",
-      "minDenext": "4.32.0",
+      "minDenext": "4.30.0",
       "esbuild": "0.25.5",
       "laufeyApi": 72,
       "minGlibc": "2.27",

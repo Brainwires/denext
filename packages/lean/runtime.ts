@@ -76,6 +76,7 @@ export function createLeanWorkerKernel(options: LeanWorkerKernelOptions): LeanKe
   const timeoutMs = options.timeoutMs ?? 5000;
   let child: Deno.ChildProcess | null = null;
   let writer: WritableStreamDefaultWriter<Uint8Array> | null = null;
+  let readerDone: Promise<void> | null = null;
   let nextId = 1;
   let closed = false;
   const pending = new Map<number, PendingCall>();
@@ -130,7 +131,7 @@ export function createLeanWorkerKernel(options: LeanWorkerKernelOptions): LeanKe
       }
     }
 
-    (async () => {
+    readerDone = (async () => {
       try {
         while (true) {
           const { value, done } = await reader.read();
@@ -145,8 +146,12 @@ export function createLeanWorkerKernel(options: LeanWorkerKernelOptions): LeanKe
       } catch (err) {
         failAll(new LeanRuntimeError("protocol_error", `Lean worker stream error: ${String(err)}`));
       } finally {
-        child = null;
+        const w = writer;
         writer = null;
+        if (w) await w.close().catch(() => {});
+        const c = child;
+        child = null;
+        if (c) await c.status.catch(() => {});
         failAll(new LeanRuntimeError("worker_exited", "Lean worker process exited unexpectedly"));
       }
     })();
@@ -199,6 +204,11 @@ export function createLeanWorkerKernel(options: LeanWorkerKernelOptions): LeanKe
           // already exited
         }
         await c.status.catch(() => {});
+      }
+      if (readerDone) {
+        const done = readerDone;
+        readerDone = null;
+        await done;
       }
     },
   };

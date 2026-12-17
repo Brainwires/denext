@@ -606,6 +606,9 @@ Deno.test("API 72: suspension, CPU%, full-page/clipped capture, cookies, Now Pla
     assertEquals(cookies[0]?.httpOnly, true);
     assertEquals(cookies[0]?.domain, "example.com");
 
+    const defaultCookies = await listWebViewCookies();
+    assertEquals(defaultCookies.length, 1);
+
     const deleted = await deleteWebViewCookie("profile-a", {
       name: "sid",
       domain: "example.com",
@@ -619,6 +622,59 @@ Deno.test("API 72: suspension, CPU%, full-page/clipped capture, cookies, Now Pla
     resetWebViewsForTesting();
     resetDesktopBridgeForTesting();
     restore();
+  }
+  // Non-numeric deleted response falls back to 0, non-string printToPdf base64 falls back to empty,
+  // and malformed/duplicate popup-window events are dropped on the page bridge.
+  const rtBad = createFakeDesktopRuntime({
+    window: {
+      webViewCreate: () => ({ id: "v-1" }),
+      webViewCall: () => ({ base64: 123 }),
+      deleteWebViewCookie: () => ({ deleted: "invalid" }),
+    },
+  });
+  const restoreBad = rtBad.install();
+  try {
+    resetWebViewsForTesting();
+    resetDesktopBridgeForTesting();
+    assertEquals(
+      await deleteWebViewCookie("webview:default", { name: "a", domain: "b.com" }),
+      0,
+    );
+    const v = await createWebView({ url: "https://example.com", bounds: BOUNDS });
+    assertEquals((await v.printToPdf()).length, 0);
+    const seen: unknown[] = [];
+    const done = new Promise<void>((resolve) => {
+      v.on("new-window", (e) => {
+        seen.push(e);
+        resolve();
+      });
+    });
+    rtBad.emit("window", "webview", {
+      id: "v-1",
+      event: "new-window",
+      detail: { disposition: "popup-window", webViewId: "" },
+    });
+    rtBad.emit("window", "webview", {
+      id: "v-1",
+      event: "new-window",
+      detail: {
+        disposition: "popup-window",
+        webViewId: "v-1",
+        url: "https://example.com",
+        windowId: 2,
+      },
+    });
+    rtBad.emit("window", "webview", {
+      id: "v-1",
+      event: "new-window",
+      detail: { disposition: "new-tab", url: "https://example.com/ok" },
+    });
+    await done;
+    assertEquals(seen.length, 1);
+  } finally {
+    resetWebViewsForTesting();
+    resetDesktopBridgeForTesting();
+    restoreBad();
   }
 });
 
