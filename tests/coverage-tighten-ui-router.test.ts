@@ -203,6 +203,16 @@ async function settle(ms = 0): Promise<void> {
   }
 }
 
+async function waitUntil(pred: () => boolean, timeoutMs = 2000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    flushSync();
+    if (pred()) return;
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  flushSync();
+}
+
 // ============================================================================
 // 1. src/navigation/vt-hold.ts
 // ============================================================================
@@ -3184,7 +3194,7 @@ Deno.test("pages-router/client-runtime: App wrapper, IntersectionObserver prefet
     );
     bootstrapPages({ App: CustomApp as Any });
     bootstrapPages({ App: null }); // idempotent second call
-    await settle();
+    await waitUntil(() => container.textContent.includes("APP:Loaded"));
     assertStringIncludes(container.textContent, "APP:Loaded");
 
     // Shallow navigation on same page swaps query without fetching
@@ -3248,7 +3258,7 @@ Deno.test("pages-router/client-runtime: App wrapper, IntersectionObserver prefet
     // Popstate event triggers fromPop navigation (and reload on failure)
     responses.push(() => Promise.resolve(new Response("bad", { status: 500 })));
     for (const fn of winEvents.get("popstate") ?? []) fn(new Event("popstate"));
-    await settle();
+    await waitUntil(() => calls.reload >= 1);
     assert(calls.reload >= 1);
 
     // Redirect with unparseable URL exercises hardNavigate's catch branch
@@ -3302,6 +3312,7 @@ Deno.test("pages-router/client-runtime: App wrapper, IntersectionObserver prefet
     // Drive IntersectionObserver callback (non-intersecting then intersecting)
     ioCb?.([{ isIntersecting: false, target: prefetchAnchor }]);
     ioCb?.([{ isIntersecting: true, target: prefetchAnchor }]);
+    await waitUntil(() => responses.length === 0);
     await settle();
     await prefetchRoute("/prefetched"); // deduped
     await prefetchRoute("https://other.test/x"); // cross-origin ignored
@@ -3342,7 +3353,7 @@ Deno.test("pages-router/client-runtime: App wrapper, IntersectionObserver prefet
       button: 0,
       target: mkClickTarget("http://app.test/app/about", { "data-denext-replace": "" }),
     });
-    await settle();
+    await waitUntil(() => container.textContent.includes("About:2"));
 
     // Modified, target=_blank, #hash, cross-origin, download, rel=external anchors are ignored
     doc.dispatch("click", { button: 0, ctrlKey: true, target: mkClickTarget("http://app.test/x") });
