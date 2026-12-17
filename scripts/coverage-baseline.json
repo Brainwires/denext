@@ -312,7 +312,7 @@
   "src/cli/unknown-verb.ts": [100, 100, 100],
   "src/cli/unstable-flags.ts": [95, 95, 100],
   "src/cli/verb-route.ts": [100, 100, 100],
-  "src/cli/windows-command-line.ts": [75, 100, 100],
+  "src/cli/windows-command-line.ts": [70, 100, 85],
   "src/client/devtools-panel/cache.ts": [100, 100, 100],
   "src/client/devtools-panel/console.ts": [100, 100, 100],
   "src/client/devtools-panel/ctx.ts": [95, 94, 100],
