@@ -13,7 +13,7 @@
     "./command": "./command.ts"
   },
   "imports": {
-    "@denext/denext": "jsr:@denext/denext@^4.31.0",
+    "@denext/denext": "jsr:@denext/denext@^4.32.0",
     "@std/path": "jsr:@std/path@^1.1.0"
   },
   "denext": {
