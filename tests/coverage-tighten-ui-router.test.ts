@@ -2217,7 +2217,7 @@ Deno.test("device-apis: Vibration web repeat, Share invalid content, Clipboard l
   }, async () => {
     Vibration.vibrate(20, false);
     Vibration.vibrate([5, 10], true);
-    await new Promise((r) => setTimeout(r, 25));
+    await waitUntil(() => patterns.length >= 3);
     Vibration.cancel();
     assert(patterns.length >= 2);
   });
@@ -2238,7 +2238,7 @@ Deno.test("device-apis: Vibration web repeat, Share invalid content, Clipboard l
     },
   }, async () => {
     Vibration.vibrate([0, 8, 5, 8], true);
-    await new Promise((r) => setTimeout(r, 30));
+    await waitUntil(() => nativeVibs.length >= 2);
     Vibration.cancel();
     assert(nativeVibs.length >= 2);
   });
@@ -2303,7 +2303,7 @@ Deno.test("device-apis: Vibration web repeat, Share invalid content, Clipboard l
   }, async () => {
     assertEquals(Clipboard.isAvailable(), true);
     Clipboard.setString("hello");
-    await new Promise((r) => setTimeout(r, 10));
+    await waitUntil(() => execCopied);
     assertEquals(execCopied, true);
 
     throwExec = true;
