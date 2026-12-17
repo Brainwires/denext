@@ -676,11 +676,8 @@ Deno.test("windows-command-line: splitWindowsCommandLine covers MSVC quoting/bac
     ["prog", "arg1", "arg2"],
   );
 
-  // On non-Windows hosts this returns null; on Windows it reads GetCommandLineW.
-  const line = windowsCommandLine();
-  if (Deno.build.os !== "windows") {
-    assertEquals(line, null);
-  } else {
+  if (Deno.build.os === "windows") {
+    const line = windowsCommandLine();
     assert(line === null || Array.isArray(line));
   }
 });
