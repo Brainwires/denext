@@ -1176,13 +1176,29 @@ export default defineJob({
     assertEquals(badDue.exits, [1]);
     assertStringIncludes(badDue.errs, "denext: --if-due:");
 
-    // `denext job install`: dry-run (exit 0) and conflicting flags (exit 1)
+    // `denext job install`: dry-run (exit 0) and conflicting flags (exit 1).
+    // Minimal Linux containers may lack both `systemctl` and `crontab` on PATH; append a
+    // harmless stub `crontab` at the end of PATH so `--dry-run` finds a backend everywhere.
     clearJobs();
-    const instOk = await runJobCmd(dir, {
-      positionals: ["install"],
-      flags: { "dry-run": true },
-    });
-    assertEquals(instOk.exits, []);
+    const prevPath = Deno.env.get("PATH");
+    const fakeBin = await Deno.makeTempDir({ prefix: "denext_w1b_cronbin_" });
+    try {
+      if (Deno.build.os !== "windows") {
+        const stub = join(fakeBin, "crontab");
+        await Deno.writeTextFile(stub, "#!/bin/sh\nexit 0\n");
+        await Deno.chmod(stub, 0o755);
+        Deno.env.set("PATH", prevPath ? `${prevPath}:${fakeBin}` : fakeBin);
+      }
+      const instOk = await runJobCmd(dir, {
+        positionals: ["install"],
+        flags: { "dry-run": true },
+      });
+      assertEquals(instOk.exits, []);
+    } finally {
+      if (prevPath === undefined) Deno.env.delete("PATH");
+      else Deno.env.set("PATH", prevPath);
+      await Deno.remove(fakeBin, { recursive: true });
+    }
 
     const instFail = await runJobCmd(dir, {
       positionals: ["install"],
