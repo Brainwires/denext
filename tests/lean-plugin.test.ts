@@ -595,7 +595,7 @@ Deno.test("lean: verify, CLI, plugin, and runtime edge/error branches", async ()
     await Deno.remove(emptyDir, { recursive: true });
   }
 
-  // Worker runtime edge cases: blank/non-JSON/unknown-id stdout, timeout, closed call.
+  // Worker runtime edge cases: blank/non-JSON/unknown-id stdout, default error, timeout, closed call.
   const workerScript = `
     const dec = new TextDecoder();
     const enc = new TextEncoder();
@@ -604,9 +604,6 @@ Deno.test("lean: verify, CLI, plugin, and runtime edge/error branches", async ()
       const line = dec.decode(chunk).trim();
       if (!line) continue;
       const req = JSON.parse(line);
-      if (req.kernel === "slow") {
-        await new Promise((r) => setTimeout(r, 500));
-      }
       if (req.kernel === "err-default") {
         await Deno.stdout.write(enc.encode(JSON.stringify({ id: req.id, ok: false }) + "\\n"));
         continue;
@@ -618,7 +615,6 @@ Deno.test("lean: verify, CLI, plugin, and runtime edge/error branches", async ()
     executable: Deno.execPath(),
     args: ["eval", workerScript],
     cwd: Deno.cwd(),
-    timeoutMs: 40,
   });
   try {
     assertEquals(await worker.call("fast", { ok: 1 }), { ok: 1 });
@@ -627,22 +623,22 @@ Deno.test("lean: verify, CLI, plugin, and runtime edge/error branches", async ()
       LeanRuntimeError,
       "Lean kernel returned error",
     );
+  } finally {
+    await worker.close();
+  }
+  const timeoutWorker = createLeanWorkerKernel({
+    executable: Deno.execPath(),
+    args: ["eval", "await new Promise((r) => setTimeout(r, 30_000));"],
+    timeoutMs: 80,
+  });
+  try {
     await assertRejects(
-      () => worker.call("slow", {}),
+      () => timeoutWorker.call("slow", {}),
       LeanRuntimeError,
       "timed out",
     );
   } finally {
-    await worker.close();
-  }
-  const defaultTimeoutWorker = createLeanWorkerKernel({
-    executable: Deno.execPath(),
-    args: ["eval", workerScript],
-  });
-  try {
-    assertEquals(await defaultTimeoutWorker.call("fast", { ok: 2 }), { ok: 2 });
-  } finally {
-    await defaultTimeoutWorker.close();
+    await timeoutWorker.close();
   }
   await assertRejects(
     () => worker.call("fast", {}),
