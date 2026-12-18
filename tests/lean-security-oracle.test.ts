@@ -31,7 +31,7 @@ const ORACLE_BIN = join(
 );
 
 async function hasLeanToolchain(): Promise<boolean> {
-  return (await DEFAULT_LEAN_HOST.locateLake()) !== null;
+  return (await DEFAULT_LEAN_HOST.locateLake(undefined, SPECS_DIR)) !== null;
 }
 
 const LEAN_AVAILABLE = await hasLeanToolchain();
@@ -50,7 +50,7 @@ let oracleBuilt = false;
  */
 async function withCompiledOracle<T>(fn: (client: LeanOracleClient) => Promise<T>): Promise<T> {
   if (!oracleBuilt) {
-    const lake = await DEFAULT_LEAN_HOST.locateLake();
+    const lake = await DEFAULT_LEAN_HOST.locateLake(undefined, SPECS_DIR);
     if (!lake) {
       throw new Error("lake binary not found on PATH or in ~/.elan/bin");
     }

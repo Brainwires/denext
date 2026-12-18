@@ -120,7 +120,7 @@ export interface LeanHost {
     stdin?: string,
   ) => Promise<LeanCommandResult>;
   /** Resolve the `lake` binary path (or `null` when unavailable). */
-  readonly locateLake: (configured?: string) => Promise<string | null>;
+  readonly locateLake: (configured?: string, cwd?: string) => Promise<string | null>;
 }
 
 /** Options controlling Lean verification. */
@@ -274,19 +274,19 @@ export const DEFAULT_LEAN_HOST: LeanHost = {
       };
     }
   },
-  async locateLake(configured) {
+  async locateLake(configured, cwd = ".") {
     const candidates: string[] = [];
     if (configured) candidates.push(configured);
     const envLake = Deno.env.get("DENEXT_LAKE");
     if (envLake) candidates.push(envLake);
     candidates.push("lake");
-    const home = Deno.env.get("HOME") ?? Deno.env.get("USERPROFILE");
-    if (home) {
+    const binDir = elanBinDir();
+    if (binDir) {
       const exe = Deno.build.os === "windows" ? "lake.exe" : "lake";
-      candidates.push(join(home, ".elan", "bin", exe));
+      candidates.push(join(binDir, exe));
     }
     for (const c of candidates) {
-      const res = await DEFAULT_LEAN_HOST.run(c, ["--version"], ".");
+      const res = await DEFAULT_LEAN_HOST.run(c, ["--version"], cwd);
       if (res.success) return c;
     }
     return null;
@@ -827,7 +827,7 @@ async function runLakeBuildAndAudit(params: {
   allowedAxioms: ReadonlySet<string>;
   diagnostics: LeanDiagnostic[];
 }): Promise<string | undefined> {
-  const lakeBin = await params.host.locateLake(params.lake);
+  const lakeBin = await params.host.locateLake(params.lake, params.dir);
   if (!lakeBin) {
     params.diagnostics.push({
       code: "toolchain_missing",
