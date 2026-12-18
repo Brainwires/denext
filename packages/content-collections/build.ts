@@ -7,7 +7,7 @@
  * @module
  */
 
-import { dirname, join, toFileUrl } from "@std/path";
+import { dirname, join, resolve, toFileUrl } from "@std/path";
 import { compileMdxSource } from "@denext/denext/plugin-kit";
 import type { ContentConfig, StandardIssue } from "./config.ts";
 import type { MarkdownOptions } from "./markdown.ts";
@@ -124,16 +124,32 @@ function hashOf(text: string): string {
  * `@mdx-js/mdx` — nothing MDX-related ships to the runtime, which only imports the emitted
  * module. A compile failure is a per-entry diagnostic (the entry is dropped), never fatal.
  */
+function isUnsafeSegment(s: string): boolean {
+  return !s || s === "." || s === ".." || s.includes("\\") || s.includes("\0");
+}
+
+/** Confine a collection directory or compiled MDX target strictly inside `<outDir>/content/`. */
+function confinedContentPath(outDir: string, collection: string, id?: string): string {
+  const base = resolve(outDir, "content");
+  if (isUnsafeSegment(collection) || collection.includes("/")) {
+    throw new Error(`content: unsafe collection name "${collection}"`);
+  }
+  if (id !== undefined && (!id || id.startsWith("/") || id.split("/").some(isUnsafeSegment))) {
+    throw new Error(`content: unsafe entry id "${id}"`);
+  }
+  return id !== undefined ? resolve(base, collection, `${id}.js`) : resolve(base, collection);
+}
+
 async function compileMdxEntry(
   collection: string,
   entry: { id: string; body: string; filePath?: string },
   ctx: ContentBuildContext,
 ): Promise<{ v: string } | { diagnostic: ContentDiagnostic }> {
   try {
+    const target = confinedContentPath(ctx.outDir, collection, entry.id);
     const js = await compileMdxSource(entry.filePath ?? `${entry.id}.mdx`, entry.body, {
       jsxImportSource: "denext",
     });
-    const target = join(ctx.outDir, "content", collection, `${entry.id}.js`);
     await Deno.mkdir(dirname(target), { recursive: true });
     await Deno.writeTextFile(target, js);
     return { v: hashOf(entry.body) };
@@ -237,7 +253,7 @@ async function buildCollection(
     return { entries: [], diagnostics };
   }
   // Compiled MDX modules are regenerated from scratch so a removed entry leaves no stale module.
-  await Deno.remove(join(ctx.outDir, "content", name), { recursive: true }).catch(() => {});
+  await Deno.remove(confinedContentPath(ctx.outDir, name), { recursive: true }).catch(() => {});
   const entries: StoreEntry[] = [];
   for (const entry of raw) {
     const result = await validateEntry(

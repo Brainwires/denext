@@ -20,7 +20,13 @@
 // bound is closed rather than buffered without end.
 
 import { clientIpForLimits } from "@denext/denext/server";
-import { captureRequestContext, verifyOrigin } from "@denext/denext/plugin-kit";
+import {
+  captureRequestContext,
+  readCappedBody,
+  STALLED,
+  TOO_LARGE as BODY_TOO_LARGE,
+  verifyOrigin,
+} from "@denext/denext/plugin-kit";
 import type { RealtimeBinding, RealtimeEngine } from "./realtime.ts";
 import { DEFAULT_SOCKET_LIMITS, type ResolvedTable, type SocketLimits } from "./realtime-sql.ts";
 import {
@@ -1353,12 +1359,12 @@ async function restIdentity(request: Request): Promise<SocketIdentity | ExpiredT
   return await tokenIdentity(bearer, fallback);
 }
 
-/** Read the body (capped). */
+/** Read the body (stream-capped so chunked transfers cannot OOM before checking size). */
 async function readBody(request: Request): Promise<Uint8Array | null> {
   const declared = Number(request.headers.get("content-length") ?? "0");
   if (declared > REST_BODY_LIMIT) return null;
-  const bytes = new Uint8Array(await request.arrayBuffer());
-  return bytes.byteLength > REST_BODY_LIMIT ? null : bytes;
+  const out = await readCappedBody(request, REST_BODY_LIMIT);
+  return out === BODY_TOO_LARGE || out === STALLED ? null : out;
 }
 
 /**

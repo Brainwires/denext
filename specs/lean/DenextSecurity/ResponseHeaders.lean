@@ -55,11 +55,7 @@ theorem egress_strips_all_middleware_headers (headers : List Header) (h : Header
 
 theorem strip_middleware_idempotent (headers : List Header) :
     stripMiddlewareHeaders (stripMiddlewareHeaders headers) = stripMiddlewareHeaders headers := by
-  induction headers with
-  | nil => rfl
-  | cons hd tl ih =>
-    simp [stripMiddlewareHeaders] at *
-    cases h : isMiddlewareHeaderName hd.name <;> simp [h, ih]
+  simp [stripMiddlewareHeaders]
 
 theorem fetch_rewrap_strips_transfer_encoding
     (headers : List Header) (decodesDeflate : Bool) (h : Header) :

@@ -53,9 +53,11 @@ export function fs(options: FsDriverOptions): StorageDriver {
   }
   let root = resolve(options.dir);
   let realRoot: Promise<string> | undefined;
+  const bucketPath = (bucket: string) => safeBucketDir(root, bucket);
   const paths = {
-    object: (bucket: string, key: string) => confined(join(root, bucket), key),
-    meta: (bucket: string, key: string) => confined(join(root, META_DIR, bucket), key) + ".json",
+    object: (bucket: string, key: string) => confined(bucketPath(bucket), key),
+    meta: (bucket: string, key: string) =>
+      confined(safeBucketDir(join(root, META_DIR), bucket), key) + ".json",
     realRoot: () => (realRoot ??= ensureDir(root).then(() => Deno.realPath(root))),
   };
   return {
@@ -81,7 +83,8 @@ export function fs(options: FsDriverOptions): StorageDriver {
       await removeIfExists(path);
       await removeIfExists(paths.meta(bucket, key));
     },
-    list: (bucket, prefix, opts) => listObjects(join(root, bucket), paths, bucket, prefix, opts),
+    list: async (bucket, prefix, opts) =>
+      await listObjects(bucketPath(bucket), paths, bucket, prefix, opts),
   };
 }
 
@@ -90,6 +93,21 @@ type Paths = {
   meta(bucket: string, key: string): string;
   realRoot(): Promise<string>;
 };
+
+/** Confine a bucket name to a single direct child directory of `base`. */
+function safeBucketDir(base: string, bucket: string): string {
+  if (
+    !bucket ||
+    bucket === "." ||
+    bucket === ".." ||
+    bucket.includes("/") ||
+    bucket.includes("\\") ||
+    NON_PORTABLE.test(bucket)
+  ) {
+    throw new StorageError("invalid_key", "bucket name has a character the fs driver cannot store");
+  }
+  return confined(base, bucket);
+}
 
 /** `base/<key>`, refusing a non-portable segment or anything that escapes `base`. */
 function confined(base: string, key: string): string {
@@ -306,8 +324,12 @@ async function listObjects(
 ): Promise<ListResult> {
   const after = decodeCursor(options.cursor);
   const dirPart = prefix.includes("/") ? prefix.slice(0, prefix.lastIndexOf("/")) : "";
+  const startDir = dirPart ? confined(bucketDir, dirPart) : bucketDir;
+  const realStart = await Deno.realPath(startDir).catch(() => null);
   const keys: string[] = [];
-  await walkKeys(dirPart ? join(bucketDir, ...dirPart.split("/")) : bucketDir, dirPart, keys);
+  if (realStart && await underRoot(paths, realStart)) {
+    await walkKeys(realStart, dirPart, keys);
+  }
   const matching = keys
     .filter((k) => k.startsWith(prefix) && k > after)
     .sort((a, b) => (a < b ? -1 : 1));

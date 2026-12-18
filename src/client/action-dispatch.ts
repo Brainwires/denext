@@ -137,12 +137,19 @@ function accessSignal(signal: string | undefined): Error | undefined {
   return err;
 }
 
+/** Zero-import defense-in-depth scheme check before handing an action redirect to `location`. */
+const UNSAFE_REDIRECT_SCHEME = /^(?:javascript|vbscript|data):/i;
+
 /**
  * A `replace`-type redirect swaps the current history entry (no back-stack entry); otherwise push
  * a new one. Both are full navigations from a Server Action (none outside a browser).
  */
 function navigate(url: string, replace: boolean | undefined): void {
   if (typeof location === "undefined") return;
+  // Refuse script/data schemes even if a custom server skipped safeRedirectLocation
+  // (React Router GHSA-8646-j5j9-6r62 / GHSA-mjj8-rxh9-q8f5).
+  // deno-lint-ignore no-control-regex -- intentionally stripping C0/DEL control bytes before scheme check
+  if (UNSAFE_REDIRECT_SCHEME.test(url.replace(/[\u0000-\u0020\u007f]+/g, ""))) return;
   if (replace) location.replace(url);
   else location.href = url;
 }

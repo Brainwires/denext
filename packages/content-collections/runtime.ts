@@ -19,7 +19,7 @@
  * @module
  */
 
-import { dirname, join, toFileUrl } from "@std/path";
+import { dirname, join, resolve, toFileUrl } from "@std/path";
 import { h } from "@denext/denext/jsx-runtime";
 import type { CollectionConfig, ContentConfig, StandardSchemaV1 } from "./config.ts";
 import { markdownElements, type MarkdownOptions, renderMarkdown } from "./markdown.ts";
@@ -205,12 +205,23 @@ async function collectionOf(entry: CollectionEntry): Promise<string> {
   throw new Error(`content: entry "${entry.id}" is not in the built store`);
 }
 
-/** Import the precompiled MDX component module of an entry. */
+/** Import the precompiled MDX component module of an entry (strictly confined under `content/`). */
 async function mdxComponent(
   entry: CollectionEntry,
 ): Promise<(props: Record<string, unknown>) => unknown> {
   const collection = await collectionOf(entry);
-  const file = join(dirname(resolvedStorePath()), "content", collection, `${entry.id}.js`);
+  const contentRoot = resolve(dirname(resolvedStorePath()), "content");
+  const bad = (s: string) => !s || s === "." || s === ".." || s.includes("\\") || s.includes("\0");
+  if (
+    bad(collection) ||
+    collection.includes("/") ||
+    !entry.id ||
+    entry.id.startsWith("/") ||
+    entry.id.split("/").some(bad)
+  ) {
+    throw new Error(`content: unsafe MDX path "${collection}/${entry.id}"`);
+  }
+  const file = resolve(contentRoot, collection, `${entry.id}.js`);
   const url = `${toFileUrl(file).href}?v=${entry.v ?? "0"}`;
   const mod = await detached(() => import(url)) as {
     default?: (props: Record<string, unknown>) => unknown;

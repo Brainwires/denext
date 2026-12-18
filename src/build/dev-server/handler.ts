@@ -291,7 +291,7 @@ function devPartytownDir(st: DevState): string {
 /** A Partytown file under `/_denext/~partytown/` (below `basePath`), or null. */
 function devPartytownResponse(st: DevState, request: Request, url: URL): Promise<Response> | null {
   const base = st.paths.config?.basePath?.replace(/\/$/, "") ?? "";
-  const path = base && url.pathname.startsWith(base)
+  const path = base && (url.pathname === base || url.pathname.startsWith(base + "/"))
     ? url.pathname.slice(base.length)
     : url.pathname;
   return servePartytown(devPartytownDir(st), path, request, false, undefined);

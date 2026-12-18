@@ -58,7 +58,10 @@ theorem cross_site_always_rejected (req : OriginRequest)
     uiOriginAllowedSpec req = false := by
   cases ha : req.hostAllowed
   · simp [uiOriginAllowedSpec, ha]
-  · cases ho : (req.origin == some "null") <;> simp [uiOriginAllowedSpec, ha, ho, h]
+  · cases ho : (req.origin == some "null")
+    · have hne : ("cross-site" : String).isEmpty = false := by decide
+      simp [uiOriginAllowedSpec, ha, ho, h, hne]
+    · simp [uiOriginAllowedSpec, ha, ho, h]
 
 theorem mutation_with_site_none_rejected (req : OriginRequest)
     (hs : req.secFetchSite = some "none")
@@ -66,7 +69,10 @@ theorem mutation_with_site_none_rejected (req : OriginRequest)
     uiOriginAllowedSpec req = false := by
   cases ha : req.hostAllowed
   · simp [uiOriginAllowedSpec, ha]
-  · cases ho : (req.origin == some "null") <;> simp [uiOriginAllowedSpec, ha, ho, hs, hm]
+  · cases ho : (req.origin == some "null")
+    · have hne : ("none" : String).isEmpty = false := by decide
+      simp [uiOriginAllowedSpec, ha, ho, hs, hm, hne]
+    · simp [uiOriginAllowedSpec, ha, ho, hs, hm]
 
 theorem same_origin_non_null_allowed (req : OriginRequest)
     (ha : req.hostAllowed = true)
@@ -77,7 +83,8 @@ theorem same_origin_non_null_allowed (req : OriginRequest)
     cases h : (req.origin == some "null")
     · rfl
     · exact absurd (beq_iff_eq.mp h) hn
-  simp [uiOriginAllowedSpec, ha, hbeq, hs]
+  have hne : ("same-origin" : String).isEmpty = false := by decide
+  simp [uiOriginAllowedSpec, ha, hbeq, hs, hne]
 
 -- @denext.export name="uiOriginAllowedSpec" input=json output=json inputType="{ hostAllowed: boolean; method: string; requestHost: string; origin?: string; originHost?: string; secFetchSite?: string }" outputType="boolean" description="Formally verified loopback/dev-server origin guard spec"
 @[export denext_ui_origin_allowed_spec]

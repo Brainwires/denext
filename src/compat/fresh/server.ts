@@ -157,7 +157,12 @@ function matchPattern(pattern: string, pathname: string): Record<string, string>
   if (!m) return null;
   const params: Record<string, string> = {};
   for (const [k, v] of Object.entries(m.pathname.groups)) {
-    if (v !== undefined) params[k] = decodeURIComponent(v);
+    if (v === undefined) continue;
+    try {
+      params[k] = decodeURIComponent(v);
+    } catch {
+      return null;
+    }
   }
   return params;
 }

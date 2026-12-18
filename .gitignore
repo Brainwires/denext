@@ -45,3 +45,7 @@ examples/*/.env.local
 # test's config is ever imported from the repo root
 /auth.db*
 bench/.migrated/
+
+# Lean 4 build artifacts
+.lake/
+specs/lean/lake-manifest.json

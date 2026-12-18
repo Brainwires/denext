@@ -120,8 +120,13 @@ async function dispatchToHandler(
   // caller's cache flow — so record it on the request context like a page render does.
   const ctx = currentContext();
   if (ctx) ctx.segmentConfig = readSegmentConfig(mod);
-  const handler = mod[method];
-  if (!handler && !(method === "HEAD" && mod.GET)) return methodNotAllowed(mod);
+  // Only dispatch standard HTTP method exports (never arbitrary uppercase helpers or prototype keys;
+  // Hono GHSA-656w-x92q-369m).
+  const rawHandler = (METHODS as readonly string[]).includes(method) ? mod[method] : undefined;
+  const handler = typeof rawHandler === "function" ? rawHandler : undefined;
+  if (!handler && !(method === "HEAD" && typeof mod.GET === "function")) {
+    return methodNotAllowed(mod);
+  }
 
   const meta = apiDefinitionOf(handler ?? mod.GET);
   const cap = meta?.def.maxBodyBytes ?? readApiBodyLimit(mod) ?? options.maxBodyBytes ??

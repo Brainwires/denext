@@ -571,7 +571,10 @@ function queryRecord(request: Request): QueryRecord {
 /** The JSON body of a request whose endpoint declares `body`; an empty body is `undefined`. */
 async function readJsonBody(request: Request): Promise<unknown> {
   const ct = request.headers.get("content-type") ?? "";
-  if (!ct.includes("application/json")) {
+  // Match exact media-type essence (before any `;` parameter) so a CORS-safelisted header like
+  // `text/plain; x=application/json` cannot slip past browser preflight (Hono GHSA-j3r2-rrfw-mq2r).
+  const mediaType = ct.split(";")[0].trim().toLowerCase();
+  if (mediaType !== "application/json" && !mediaType.endsWith("+json")) {
     throw new ApiError(400, "bad_request", { message: "expected an application/json body" });
   }
   const text = await request.text(); // reads through the body cap (→ 413 on overflow)

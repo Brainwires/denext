@@ -2,11 +2,14 @@ import { assert, assertEquals, assertRejects, assertStringIncludes } from "@std/
 import { join } from "@std/path";
 import {
   assertMatchesLeanOracle,
+  assertMatchesLeanStateMachine,
   createLeanCommand,
   createLeanFfiKernel,
+  createLeanOracleClient,
   createLeanWorkerKernel,
   createVerifiedGuard,
   createVerifiedReducer,
+  DEFAULT_LEAN_HOST,
   emitLeanBindings,
   gen,
   lean,
@@ -20,6 +23,7 @@ import {
   renderLeanFfiBridgeC,
   scaffoldLeanProject,
   scanLeanSource,
+  shrink,
   verifyLeanProject,
 } from "../packages/lean/mod.ts";
 import {
@@ -780,5 +784,258 @@ Deno.test("lean: verify, CLI, plugin, and runtime edge/error branches", async ()
     }
   } finally {
     await Deno.remove(devDir, { recursive: true });
+  }
+});
+
+Deno.test("lean: shrinkers & automatic counterexample shrinking minimize failing inputs", async () => {
+  // Primitive and composite shrinkers.
+  assertEquals(shrink.int(0), []);
+  assertEquals(shrink.int(Number.NaN), []);
+  assert(shrink.int(10).includes(0));
+  assert(shrink.int(10).includes(5));
+  assert(shrink.int(10).includes(9));
+  assert(shrink.int(-6).includes(0));
+  assert(shrink.int(-6).includes(-5));
+
+  assertEquals(shrink.string(""), []);
+  assertEquals(shrink.string("a"), [""]);
+  assert(shrink.string("abcd").includes(""));
+  assert(shrink.string("abcd").includes("ab"));
+  assert(shrink.string("abcd").includes("bcd"));
+
+  assertEquals(shrink.array<number>()([]), []);
+  assertEquals(shrink.array<number>()([1]), [[]]);
+  const arrShrunk = shrink.array(shrink.int)([4, 8]);
+  assert(arrShrunk.some((a) => a.length === 0));
+  assert(arrShrunk.some((a) => a.length === 1 && a[0] === 4));
+  assert(arrShrunk.some((a) => a.length === 2 && a[0] === 0 && a[1] === 8));
+  // Hit the 32-candidate cap on shrink.array with an element shrinker.
+  const manyShrunk = shrink.array(shrink.int)([100, 200, 300, 400, 500, 600, 700, 800, 900]);
+  assertEquals(manyShrunk.length, 32);
+
+  const optShrink = shrink.optional(shrink.int);
+  assertEquals(optShrink(undefined), []);
+  assertEquals(optShrink(2)[0], undefined);
+
+  interface Pair {
+    n: number;
+    s: string;
+    keep: boolean;
+  }
+  const pairShrink = shrink.record<Pair>({ n: shrink.int, s: shrink.string, keep: undefined });
+  const pairs = pairShrink({ n: 4, s: "hi", keep: true });
+  assert(pairs.some((p) => p.n === 0 && p.s === "hi" && p.keep === true));
+  assert(pairs.some((p) => p.n === 4 && p.s === "" && p.keep === true));
+
+  // Exercise gen.array, gen.record, gen.optional, and gen.oneOf (rng.pick) deterministically.
+  const recGen = gen.record({
+    tags: gen.array(gen.oneOf(["a", "b", "c"]), 1, 3),
+    opt: gen.optional(gen.int(0, 5)),
+    flag: gen.bool(),
+  });
+  await assertMatchesLeanOracle({
+    name: "gen-record-array-identity",
+    oracle: (v) => v.tags.length >= 1 && v.tags.length <= 3,
+    impl: (v) => v.tags.every((t) => t === "a" || t === "b" || t === "c"),
+    generator: recGen,
+    count: 10,
+    seed: 123,
+  });
+
+  // assertMatchesLeanOracle shrinks a failing counterexample to the minimal violating input.
+  let err: LeanOracleMismatchError | null = null;
+  try {
+    await assertMatchesLeanOracle<{ n: number; s: string }, boolean>({
+      name: "threshold-bug",
+      oracle: () => true,
+      impl: ({ n }) => n < 10, // bug triggers for any n >= 10
+      cases: [{ n: 1000, s: "noise-payload" }],
+      shrink: shrink.record<{ n: number; s: string }>({ n: shrink.int, s: shrink.string }),
+      maxShrinkSteps: 64,
+    });
+  } catch (e) {
+    if (e instanceof LeanOracleMismatchError) err = e;
+    else throw e;
+  }
+  assert(err !== null);
+  assertEquals(err.input, { n: 10, s: "" });
+  assertEquals(err.shrunkFrom, { n: 1000, s: "noise-payload" });
+  assert((err.shrinkSteps ?? 0) > 0);
+  assertStringIncludes(err.message, "shrunk in");
+});
+
+Deno.test("lean: assertMatchesLeanStateMachine validates traces and shrinks failing sequences", async () => {
+  type Action = { kind: "inc"; by: number } | { kind: "reset" };
+  const runSpec = (actions: readonly Action[]): number[] => {
+    let n = 0;
+    return actions.map((a) => {
+      n = a.kind === "reset" ? 0 : n + a.by;
+      return n;
+    });
+  };
+
+  // Passing stateful trace run.
+  const ok = await assertMatchesLeanStateMachine<Action, number>({
+    name: "counter-ok",
+    oracleTrace: runSpec,
+    implTrace: runSpec,
+    cases: [[{ kind: "inc", by: 3 }, { kind: "reset" }]],
+    actionGenerator: (rng) =>
+      rng.bool(0.3) ? { kind: "reset" } : { kind: "inc", by: rng.int(1, 5) },
+    minLength: 1,
+    maxLength: 8,
+    count: 25,
+    seed: 42,
+  });
+  assertEquals(ok.checked, 26);
+
+  // Failing stateful trace: bug only triggers on reset when n >= 5; shrinker isolates minimal sequence.
+  let err: LeanOracleMismatchError | null = null;
+  try {
+    await assertMatchesLeanStateMachine<Action, number>({
+      name: "counter-bug",
+      oracleTrace: runSpec,
+      implTrace: (actions) => {
+        let n = 0;
+        return actions.map((a) => {
+          if (a.kind === "reset") {
+            n = n >= 5 ? -1 : 0; // bug!
+          } else {
+            n += a.by;
+          }
+          return n;
+        });
+      },
+      cases: [[
+        { kind: "inc", by: 1 },
+        { kind: "inc", by: 9 },
+        { kind: "inc", by: 2 },
+        { kind: "reset" },
+        { kind: "inc", by: 4 },
+      ]],
+      shrinkAction: (a) =>
+        a.kind === "inc" ? shrink.int(a.by).map((by) => ({ kind: "inc", by })) : [],
+    });
+  } catch (e) {
+    if (e instanceof LeanOracleMismatchError) err = e;
+    else throw e;
+  }
+  assert(err !== null);
+  assertEquals(err.input, [{ kind: "inc", by: 5 }, { kind: "reset" }]);
+});
+
+Deno.test("lean: createLeanOracleClient speaks JSON-lines, surfaces errors, and disposes cleanly", async () => {
+  const echoScript = `
+    const dec = new TextDecoder();
+    const enc = new TextEncoder();
+    let buf = "";
+    for await (const chunk of Deno.stdin.readable) {
+      buf += dec.decode(chunk, { stream: true });
+      let nl;
+      while ((nl = buf.indexOf("\\n")) >= 0) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        if (!line) continue;
+        const req = JSON.parse(line);
+        const resp = req.op === "fail"
+          ? { ok: false, error: "boom-op" }
+          : { ok: true, result: { echoed: req.input, op: req.op } };
+        await Deno.stdout.write(enc.encode(JSON.stringify(resp) + "\\n"));
+      }
+    }
+  `;
+  const client = createLeanOracleClient({
+    binaryPath: Deno.execPath(),
+    args: ["eval", echoScript],
+  });
+  try {
+    const res = await client.call<{ x: number }, { echoed: { x: number }; op: string }>(
+      "ping",
+      { x: 7 },
+    );
+    assertEquals(res, { echoed: { x: 7 }, op: "ping" });
+    await assertRejects(
+      () => client.call("fail", {}),
+      Error,
+      "[lean-oracle:fail] boom-op",
+    );
+  } finally {
+    await client.close();
+    // Idempotent close
+    await client.close();
+  }
+
+  await assertRejects(
+    () => client.call("ping", {}),
+    Error,
+    "Lean oracle client is closed",
+  );
+
+  // Unexpected early exit includes stderr in the error message.
+  const crashClient = createLeanOracleClient({
+    binaryPath: Deno.execPath(),
+    args: ["eval", 'console.error("fatal-oracle"); Deno.exit(2);'],
+  });
+  try {
+    await assertRejects(
+      () => crashClient.call("ping", {}),
+      Error,
+      "fatal-oracle",
+    );
+  } finally {
+    await crashClient[Symbol.asyncDispose]();
+  }
+
+  // DEFAULT_LEAN_HOST.run supports stdin piping and locateLake rejects a nonexistent configured path.
+  const stdinRes = await DEFAULT_LEAN_HOST.run(
+    Deno.execPath(),
+    ["eval", "const t = await new Response(Deno.stdin.readable).text(); console.log(t.trim());"],
+    ".",
+    "hello-lean\n",
+  );
+  assertEquals(stdinRes.success, true);
+  assertEquals(stdinRes.stdout.trim(), "hello-lean");
+  const missingCmd = await DEFAULT_LEAN_HOST.run("definitely-missing-lean-tool-xyz", [], ".");
+  assertEquals(missingCmd.success, false);
+  const located = await DEFAULT_LEAN_HOST.locateLake("/nonexistent/definitely-no-lake-here");
+  assert(located !== "/nonexistent/definitely-no-lake-here");
+
+  // Empty Lean project (lakefile.lean + no theorems/kernels) exercises the empty-audit short-circuit
+  // and stdout fallback when --version / build fail with empty stderr.
+  const emptyDir = await Deno.makeTempDir({ prefix: "denext-lean-empty-" });
+  try {
+    await Deno.writeTextFile(join(emptyDir, "lakefile.lean"), "import Lake\n");
+    const emptyReport = await verifyLeanProject({
+      projectRoot: emptyDir,
+      dir: ".",
+      host: {
+        locateLake: () => Promise.resolve("/usr/local/bin/lake"),
+        run: (_c, args) =>
+          Promise.resolve(
+            args[0] === "--version"
+              ? { success: false, stdout: "", stderr: "" }
+              : { success: true, stdout: "", stderr: "" },
+          ),
+      },
+    });
+    assertEquals(emptyReport.ok, true);
+    assertEquals(emptyReport.leanVersion, undefined);
+    const buildFailStdout = await verifyLeanProject({
+      projectRoot: emptyDir,
+      dir: ".",
+      host: {
+        locateLake: () => Promise.resolve("/usr/local/bin/lake"),
+        run: (_c, args) =>
+          Promise.resolve(
+            args[0] === "build"
+              ? { success: false, stdout: "stdout-build-err", stderr: "" }
+              : { success: true, stdout: "", stderr: "Lake 5.0" },
+          ),
+      },
+    });
+    assertEquals(buildFailStdout.ok, false);
+    assertStringIncludes(buildFailStdout.diagnostics[0].message, "stdout-build-err");
+  } finally {
+    await Deno.remove(emptyDir, { recursive: true });
   }
 });

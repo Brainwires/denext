@@ -48,13 +48,20 @@ import {
 } from "./command.ts";
 import {
   assertMatchesLeanOracle,
+  assertMatchesLeanStateMachine,
+  createLeanOracleClient,
   createSeededRng,
   type DifferentialOracleOptions,
   type DifferentialOracleResult,
   gen,
   type Generator,
+  type LeanOracleClient,
+  type LeanOracleClientOptions,
   LeanOracleMismatchError,
   type SeededRng,
+  shrink,
+  type Shrinker,
+  type StateMachineOracleOptions,
 } from "./oracle.ts";
 import {
   createLeanFfiKernel,
@@ -92,8 +99,10 @@ import {
 
 export {
   assertMatchesLeanOracle,
+  assertMatchesLeanStateMachine,
   createLeanCommand,
   createLeanFfiKernel,
+  createLeanOracleClient,
   createLeanWorkerKernel,
   createSeededRng,
   createVerifiedGuard,
@@ -113,6 +122,7 @@ export {
   resolveLeanProjectDir,
   scaffoldLeanProject,
   scanLeanSource,
+  shrink,
   STANDARD_LEAN_AXIOMS,
   verifyLeanProject,
 };
@@ -135,6 +145,8 @@ export type {
   LeanKernelClient,
   LeanKernelSpec,
   LeanManifest,
+  LeanOracleClient,
+  LeanOracleClientOptions,
   LeanSourceScan,
   LeanTemplate,
   LeanTheoremSpec,
@@ -142,6 +154,8 @@ export type {
   LeanVerificationReport,
   LeanWorkerKernelOptions,
   SeededRng,
+  Shrinker,
+  StateMachineOracleOptions,
   VerifiedDecision,
   VerifyLeanOptions,
 };

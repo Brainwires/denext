@@ -132,20 +132,25 @@ export interface Robots {
   host?: string;
 }
 
+/** Strip CR/LF from a robots.txt directive value so app-supplied strings can't inject directives. */
+function singleLine(v: string): string {
+  return v.replace(/[\r\n]+/g, "");
+}
+
 /** Serialize a robots config to `robots.txt` text. */
 export function serializeRobots(robots: Robots): string {
   const lines: string[] = [];
   const rules = Array.isArray(robots.rules) ? robots.rules : [robots.rules];
   for (const rule of rules) {
     const agents = toArray(rule.userAgent ?? "*");
-    for (const ua of agents) lines.push(`User-Agent: ${ua}`);
-    for (const a of toArray(rule.allow)) lines.push(`Allow: ${a}`);
-    for (const d of toArray(rule.disallow)) lines.push(`Disallow: ${d}`);
+    for (const ua of agents) lines.push(`User-Agent: ${singleLine(ua)}`);
+    for (const a of toArray(rule.allow)) lines.push(`Allow: ${singleLine(a)}`);
+    for (const d of toArray(rule.disallow)) lines.push(`Disallow: ${singleLine(d)}`);
     if (typeof rule.crawlDelay === "number") lines.push(`Crawl-delay: ${rule.crawlDelay}`);
     lines.push("");
   }
-  for (const s of toArray(robots.sitemap)) lines.push(`Sitemap: ${s}`);
-  if (robots.host) lines.push(`Host: ${robots.host}`);
+  for (const s of toArray(robots.sitemap)) lines.push(`Sitemap: ${singleLine(s)}`);
+  if (robots.host) lines.push(`Host: ${singleLine(robots.host)}`);
   return lines.join("\n").trimEnd() + "\n";
 }
 

@@ -137,7 +137,7 @@ export function glob(options: GlobOptions): Loader {
       } catch {
         return entries;
       }
-      for await (const item of walk(root, { includeDirs: false })) {
+      for await (const item of walk(root, { includeDirs: false, includeSymlinks: false })) {
         const rel = relative(baseDir, item.path).replaceAll("\\", "/");
         if (!regexps.some((re) => re.test(rel))) continue;
         const id = rel.replace(/\.[^./]+$/, "");
