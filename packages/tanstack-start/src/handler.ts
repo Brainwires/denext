@@ -50,6 +50,47 @@ export function routerManifest(src: string): unknown {
 
 const isRead = (method: string) => method === "GET" || method === "HEAD";
 
+/** Browser navigation destinations that must never render `/_serverFn/*` directly (GHSA-qx66-fv34-fjm8). */
+const FORBIDDEN_SERVER_FN_DEST = new Set(["document", "iframe", "embed", "object", "frame"]);
+
+/** Response media types that can execute active script if navigated directly. */
+const ACTIVE_CONTENT_TYPE =
+  /^(?:text\/html|application\/xhtml\+xml|image\/svg\+xml|text\/xml|application\/xml)\b/i;
+
+/** Whether `path` targets `/_serverFn/` directly or via percent-encoded slashes (`/_serverFn%2F`). */
+function isServerFnPath(path: string): boolean {
+  if (path.startsWith(SERVER_FN_SEGMENT)) return true;
+  if (!path.includes("%")) return false;
+  const decodedSlashes = path.replace(/%(?:2f|5c)/gi, "/");
+  return decodedSlashes.startsWith(SERVER_FN_SEGMENT);
+}
+
+/**
+ * Defense-in-depth on `/_serverFn/*` responses (TanStack Start GHSA-qx66-fv34-fjm8 /
+ * CVE-2026-102989): enforce `X-Content-Type-Options: nosniff` and sandbox any active
+ * HTML/SVG/XML/untyped response so a server-function endpoint can never execute script
+ * in the app's origin.
+ */
+function hardenServerFnResponse(response: Response): Response {
+  const ct = response.headers.get("content-type")?.trim() ?? "";
+  const needsSandbox = !ct || ACTIVE_CONTENT_TYPE.test(ct);
+  const needsNosniff = response.headers.get("x-content-type-options")?.toLowerCase() !== "nosniff";
+  if (!needsSandbox && !needsNosniff) return response;
+  const headers = new Headers(response.headers);
+  headers.set("x-content-type-options", "nosniff");
+  if (needsSandbox) {
+    headers.set("content-security-policy", "default-src 'none'; sandbox");
+    if (!headers.has("content-disposition")) {
+      headers.set("content-disposition", "attachment");
+    }
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
 /** The plugin's request handler. */
 export function createHandler(
   opts: HandlerOptions,
@@ -60,38 +101,77 @@ export function createHandler(
       return isRead(request.method) ? await clientFile(opts, path) : null;
     }
     if (await isDenextFile(path, opts)) return null;
-    const forwarded = await guarded(request, path.startsWith(SERVER_FN_SEGMENT), opts);
+    const serverFn = isServerFnPath(path);
+    const forwarded = await guarded(request, serverFn, opts);
     if (forwarded instanceof Response) return forwarded;
     await opts.client();
     const entry = await opts.loadServerEntry();
-    return await entry.fetch(forwarded);
+    const res = await entry.fetch(forwarded);
+    return serverFn ? hardenServerFnResponse(res) : res;
   };
 }
 
-/** The request path without the app's `basePath`. */
+/** The request path without the app's `basePath` (enforcing a `/` segment boundary). */
 function appPath(pathname: string, basePath: string): string {
-  if (!basePath || !pathname.startsWith(basePath)) return pathname;
+  if (!basePath) return pathname;
+  if (pathname !== basePath && !pathname.startsWith(basePath + "/")) return pathname;
   return pathname.slice(basePath.length) || "/";
 }
 
 /** denext's own files (`/_denext/`), and a file request that `public/` holds. */
 async function isDenextFile(path: string, opts: HandlerOptions): Promise<boolean> {
   if (path.startsWith("/_denext/")) return true;
-  if (path.startsWith(SERVER_FN_SEGMENT) || !/\.[a-z0-9]+$/i.test(path)) return false;
+  if (isServerFnPath(path) || !/\.[a-z0-9]+$/i.test(path)) return false;
   return await opts.isStaticFile(path);
 }
 
+function isForbiddenServerFnNav(request: Request): boolean {
+  const dest = (request.headers.get("sec-fetch-dest") ?? "").trim().toLowerCase();
+  const mode = (request.headers.get("sec-fetch-mode") ?? "").trim().toLowerCase();
+  return FORBIDDEN_SERVER_FN_DEST.has(dest) || mode === "navigate";
+}
+
+function isCrossSiteReadServerFn(request: Request, opts: HandlerOptions): boolean {
+  if ((request.headers.get("sec-fetch-site") ?? "").trim().toLowerCase() === "cross-site") {
+    return true;
+  }
+  const hasOriginHeader = request.headers.has("origin") || request.headers.has("referer");
+  return hasOriginHeader && !verifyOrigin(request, opts.origin);
+}
+
 /**
- * denext's rules for a mutating request: a server function must be called from the app's own
- * origin — a cross-site page can make the browser POST to one with the user's cookies — and the
- * body is read under the cap. The request to forward, or the refusal.
+ * Guard a `GET`/`HEAD` `/_serverFn/*` request against top-level navigation XSS
+ * (GHSA-qx66-fv34-fjm8) and cross-site browser CSRF.
+ */
+function guardReadServerFn(request: Request, opts: HandlerOptions): Response | null {
+  if (isForbiddenServerFnNav(request)) {
+    return new Response("Forbidden: direct navigation to server function is not allowed", {
+      status: 403,
+    });
+  }
+  if (isCrossSiteReadServerFn(request, opts)) {
+    return new Response("Forbidden: cross-origin server function call", { status: 403 });
+  }
+  return null;
+}
+
+/**
+ * denext's rules for server-function and mutating requests: mutating server functions must pass
+ * `verifyOrigin`, read server functions block top-level browser navigations and cross-site calls,
+ * and every mutating body is read under the cap.
  */
 async function guarded(
   request: Request,
   serverFn: boolean,
   opts: HandlerOptions,
 ): Promise<Request | Response> {
-  if (isRead(request.method)) return request;
+  if (isRead(request.method)) {
+    if (serverFn) {
+      const blocked = guardReadServerFn(request, opts);
+      if (blocked) return blocked;
+    }
+    return request;
+  }
   if (serverFn && !verifyOrigin(request, opts.origin)) {
     return new Response("Forbidden: cross-origin server function call", { status: 403 });
   }

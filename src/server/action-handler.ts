@@ -195,12 +195,16 @@ export function resolveAction(
   scope?: string,
 ): ReturnType<typeof getServerAction> {
   const pathname = new URL(request.url).pathname;
+  const raw = pathname.slice(ACTION_PREFIX.length);
   let id: string;
   try {
-    id = decodeURIComponent(pathname.slice(ACTION_PREFIX.length));
+    id = decodeURIComponent(raw);
   } catch {
     return undefined;
   }
+  // Reject alternate percent-encoding spellings (e.g. lowercase `%3a` vs `%3A` or double
+  // encoding) so custom action IDs cannot bypass middleware matchers (Astro GHSA-3285-4h5r-3q5x).
+  if (raw !== id && raw !== encodeURIComponent(id)) return undefined;
   // A bound action (`<id>.<token>`): its values open only for the action they were sealed for.
   return getServerAction(id, scope) ??
     resolveBoundAction(id, (actionId) => getServerAction(actionId, scope)) ?? undefined;

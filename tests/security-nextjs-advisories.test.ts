@@ -44,6 +44,7 @@ import { decodeWire, WireCodecError } from "../src/runtime/wire-codec.ts";
 import { actionEndpoint } from "../src/runtime/server-action.ts";
 import { serverAction } from "../src/runtime/action-stub.ts";
 import { handleAction } from "../src/server/action-handler.ts";
+import { readCappedBody, STALLED, TOO_LARGE } from "../src/server/body.ts";
 import { devOriginAllowed } from "../src/build/dev-server.ts";
 import { uiOriginAllowed } from "../src/ui/security.ts";
 import { createPagesHandler } from "../packages/pages-router/src/handler.ts";
@@ -1351,6 +1352,76 @@ Deno.test("GHSA-wx67-qw84-cm4g / GHSA-rv78-f8rc-xrxh / GHSA-8h8q-6873-q5fj / GHS
   const res = await runWithContext(createRequestContext(req), () => handleAction(req));
   await res.body?.cancel();
   assertEquals(res.status, 400, "excessive argument counts are rejected with 400");
+});
+
+Deno.test("GHSA-7m27-7ghc-44w9 / CVE-2024-56332: readCappedBody aborts stalled and slow-trickle Server Action bodies with total deadline and chunk compaction", async () => {
+  // 1. Stalled stream exceeds idleMs and returns STALLED cleanly.
+  const stalledReq = new Request("http://localhost/_denext/action/stalled", {
+    method: "POST",
+    body: new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(new Uint8Array([1, 2, 3]));
+        // never closes
+      },
+    }),
+  });
+  assertEquals(await readCappedBody(stalledReq, 1024, 30, 120), STALLED);
+
+  // 2. Slow-trickle stream (bytes arrive below idleMs but exceed totalMs) returns STALLED.
+  let trickleTimer: ReturnType<typeof setInterval> | undefined;
+  const trickleReq = new Request("http://localhost/_denext/action/trickle", {
+    method: "POST",
+    body: new ReadableStream<Uint8Array>({
+      start(c) {
+        trickleTimer = setInterval(() => {
+          try {
+            c.enqueue(new Uint8Array([65]));
+          } catch {
+            if (trickleTimer) clearInterval(trickleTimer);
+          }
+        }, 10);
+      },
+      cancel() {
+        if (trickleTimer) clearInterval(trickleTimer);
+      },
+    }),
+  });
+  assertEquals(await readCappedBody(trickleReq, 1024, 200, 45), STALLED);
+  if (trickleTimer) clearInterval(trickleTimer);
+
+  // 3. Many tiny chunks compact into one buffer and enforce maxBytes (TOO_LARGE).
+  const manyTinyReq = new Request("http://localhost/_denext/action/tiny", {
+    method: "POST",
+    body: new ReadableStream<Uint8Array>({
+      start(c) {
+        for (let i = 0; i < 6000; i++) c.enqueue(new Uint8Array([i & 0xff]));
+        c.close();
+      },
+    }),
+  });
+  const ok = await readCappedBody(manyTinyReq, 8192);
+  assert(ok instanceof Uint8Array);
+  assertEquals(ok.byteLength, 6000);
+
+  // Single large chunk (> 2x initial 4096 buffer) grows cleanly to exact cap.
+  const largeSingleReq = new Request("http://localhost/_denext/action/large", {
+    method: "POST",
+    body: new Uint8Array(10_000).fill(7),
+  });
+  const okLarge = await readCappedBody(largeSingleReq, 10_000);
+  assert(okLarge instanceof Uint8Array);
+  assertEquals(okLarge.byteLength, 10_000);
+
+  const overCapReq = new Request("http://localhost/_denext/action/over", {
+    method: "POST",
+    body: new ReadableStream<Uint8Array>({
+      start(c) {
+        for (let i = 0; i < 200; i++) c.enqueue(new Uint8Array([1]));
+        c.close();
+      },
+    }),
+  });
+  assertEquals(await readCappedBody(overCapReq, 100), TOO_LARGE);
 });
 
 // ===========================================================================

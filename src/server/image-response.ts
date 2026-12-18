@@ -28,6 +28,96 @@
 import { FRAGMENT, type VNode, type VNodeChild } from "../jsx/types.ts";
 import { invokeComponent, isComponentType, resolveComponentType } from "../runtime/react-brands.ts";
 import { detachedFromRequest } from "../runtime/root-context-bridge.ts";
+import { isForbiddenAddress } from "./safe-fetch.ts";
+
+/** Hard ceiling on OG image dimensions and total pixel count to prevent resvg pixel-flood OOM. */
+const MAX_OG_DIMENSION = 4096;
+const MAX_OG_PIXELS = 4096 * 4096;
+
+function isValidOgSide(n: unknown): n is number {
+  return typeof n === "number" && Number.isFinite(n) && n > 0 && n <= MAX_OG_DIMENSION;
+}
+
+function assertSafeOgDimensions(width: unknown, height: unknown): void {
+  if (!isValidOgSide(width) || !isValidOgSide(height) || width * height > MAX_OG_PIXELS) {
+    throw new RangeError(
+      `denext ImageResponse: dimensions ${String(width)}x${
+        String(height)
+      } exceed safe limits (max ${MAX_OG_DIMENSION}px per side, ${MAX_OG_PIXELS} pixels)`,
+    );
+  }
+}
+
+function isPrivateOgHost(hostname: string): boolean {
+  const host = hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (host === "localhost" || host.endsWith(".localhost")) return true;
+  if (host.endsWith(".local") || host.endsWith(".internal")) return true;
+  return isForbiddenAddress(host);
+}
+
+/** Validate an image URL referenced inside a Satori element tree against SSRF and offline mode. */
+function assertSafeSatoriAssetUrl(raw: string, offline: boolean): void {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.startsWith("data:")) return;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`denext ImageResponse: refused non-absolute image URL ${JSON.stringify(raw)}`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error(`denext ImageResponse: refused image URL scheme "${parsed.protocol}"`);
+  }
+  if (offline) {
+    throw new Error(
+      `denext ImageResponse: offline mode is on, refusing remote image ${JSON.stringify(raw)}`,
+    );
+  }
+  if (isPrivateOgHost(parsed.hostname)) {
+    throw new Error(
+      `denext ImageResponse: refused private/loopback image host "${parsed.hostname}"`,
+    );
+  }
+}
+
+function guardBackgroundUrls(style: unknown, offline: boolean): void {
+  if (!style || typeof style !== "object") return;
+  const s = style as Record<string, unknown>;
+  const bg = typeof s.backgroundImage === "string"
+    ? s.backgroundImage
+    : typeof s.background === "string"
+    ? s.background
+    : "";
+  if (!bg) return;
+  for (const m of bg.matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/gi)) {
+    const target = m[1].trim();
+    if (target) assertSafeSatoriAssetUrl(target, offline);
+  }
+}
+
+function guardSatoriElement(
+  el: { type?: unknown; props?: Record<string, unknown> },
+  offline: boolean,
+  depth: number,
+): void {
+  const props = el.props;
+  if (!props || typeof props !== "object") return;
+  if (el.type === "img" && typeof props.src === "string") {
+    assertSafeSatoriAssetUrl(props.src, offline);
+  }
+  guardBackgroundUrls(props.style, offline);
+  guardSatoriTree(props.children, offline, depth + 1);
+}
+
+/** Walk a Satori element tree and validate `<img src>` and CSS `backgroundImage: url(...)` URLs. */
+function guardSatoriTree(node: unknown, offline: boolean, depth = 0): void {
+  if (depth > 256 || node === null || typeof node !== "object") return;
+  if (Array.isArray(node)) {
+    for (const child of node) guardSatoriTree(child, offline, depth + 1);
+    return;
+  }
+  guardSatoriElement(node as { type?: unknown; props?: Record<string, unknown> }, offline, depth);
+}
 
 // The subset of `@denext/og` denext calls. Typed here so the lazy runtime import
 // doesn't need the package on the static graph for `deno check`.
@@ -114,6 +204,7 @@ export function ImageResponse(
   const { width = 1200, height = 630, headers: extraHeaders, offline, ...rest } = options as
     & ImageResponseOptions
     & { headers?: HeadersInit; offline?: boolean };
+  assertSafeOgDimensions(width, height);
   // Defer the wasm PNG render to when the body is read: import @denext/og inside
   // the stream so the module never loads wasm at import time (see the note above).
   // toSatori is awaited HERE (not eagerly) so async Server Components in the tree resolve.
@@ -121,6 +212,7 @@ export function ImageResponse(
     async start(controller) {
       try {
         const el = isVNode(element) ? await toSatori(element) : element;
+        guardSatoriTree(el, !!offline);
         const renderOpts: Record<string, unknown> = { width, height, ...rest };
         // Offline: block the vendored renderer's network font/emoji fallback (unless the
         // caller already supplied their own asset loader). satori only invokes this for a

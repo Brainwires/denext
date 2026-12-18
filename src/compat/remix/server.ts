@@ -14,6 +14,8 @@
  */
 
 import { h } from "../../../mod.ts";
+import { safeRedirectLocation } from "../../server/config.ts";
+import { verifyOrigin } from "../../server/origin-check.ts";
 import { fromBase64Url, hmacSign, hmacVerify, toBase64Url } from "../../server/session.ts";
 import { signRevalidationToken, verifyRevalidationToken } from "./revalidation-sign.ts";
 import { currentContext, headers as requestHeaders } from "../../server/request-context.ts";
@@ -405,7 +407,7 @@ export function remixRequestMiddleware(chain: readonly RouteMiddleware[]): PageR
       };
       try {
         const result = await entries[i].fn({ request, params, context }, next);
-        if (result instanceof Response) return result;
+        if (result instanceof Response) return sanitizeRedirectResponse(result);
         return await (pending ?? next());
       } catch (thrown) {
         if (pending) return await afterNextThrow(pending, thrown, recover);
@@ -427,7 +429,7 @@ async function afterNextThrow(
   recover: (error: unknown) => Promise<Response>,
 ): Promise<Response> {
   pending.then((res) => res.body?.cancel()).catch(() => {});
-  if (isResponse(thrown)) return thrown;
+  if (isResponse(thrown)) return sanitizeRedirectResponse(thrown);
   return await recover(thrown);
 }
 
@@ -623,6 +625,62 @@ async function runActionInMiddleware(
   return value;
 }
 
+/**
+ * Normalize any 3xx `Location` header through {@link safeRedirectLocation} so protocol-relative
+ * (`//evil`), backslash (`/\evil`), control-char, or `javascript:` targets returned or thrown by
+ * Remix/React Router loaders, actions, or middleware cannot become open redirects or XSS
+ * (React Router GHSA-7m2v-44vx-v55w, GHSA-2j2x-hqr9-3h42, GHSA-wrjc-x8rr-h8h6).
+ */
+function sanitizeRedirectResponse(response: Response): Response {
+  if (response.status < 300 || response.status >= 400) return response;
+  const loc = response.headers.get("location");
+  if (loc === null) return response;
+  const safe = safeRedirectLocation(loc);
+  if (safe === loc) return response;
+  const headers = new Headers(response.headers);
+  headers.set("location", safe);
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+const SAFE_ACTION_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+function originOptionsFromContext() {
+  const ctx = currentContext();
+  return {
+    allowedOrigins: ctx?.originAllowlist?.allowedOrigins,
+    canonicalOrigin: ctx?.originAllowlist?.canonicalOrigin,
+    trustForwardedHeaders: ctx?.trustForwardedHeaders,
+    desktopAppOrigin: ctx?.desktopAppOrigin,
+  };
+}
+
+function requestWithExplicitHost(request: Request): Request {
+  if (request.headers.has("host")) return request;
+  const headers = new Headers(request.headers);
+  headers.set("host", new URL(request.url).host);
+  return new Request(request.url, { method: request.method, headers });
+}
+
+/**
+ * Same-origin CSRF gate for direct Remix/React Router action HTTP calls (`POST`/`PUT`/`PATCH`/
+ * `DELETE` on page action routes and resource routes — React Router GHSA-8wpx-2pj4-ggvx,
+ * GHSA-h5cw-625j-3rxh, GHSA-84g9-w2xq-vcv6). Enforced before middleware or the action runs.
+ */
+function actionOriginAllowed(request: Request): boolean {
+  if (SAFE_ACTION_METHODS.has(request.method.toUpperCase())) return true;
+  if ((request.headers.get("sec-fetch-site") ?? "").trim().toLowerCase() === "cross-site") {
+    return false;
+  }
+  const mustCheck = request.headers.has("origin") ||
+    (request.headers.has("cookie") && request.headers.has("host"));
+  if (!mustCheck) return true;
+  return verifyOrigin(requestWithExplicitHost(request), originOptionsFromContext());
+}
+
 /** Run a resource-route `loader` and return its raw `Response` (Remix resource route). */
 export async function runLoaderResponse(
   loader: LoaderFunction | undefined,
@@ -637,11 +695,12 @@ export async function runLoaderResponse(
   const mw = Array.isArray(paramsOrMiddleware) ? paramsOrMiddleware : middleware;
   try {
     const context = await loadContext(request, params);
-    return await composeMiddleware(
+    const res = await composeMiddleware(
       chainFunctions(mw),
       { request, params, context },
       () => resourceResult(() => loader({ request, params, context }), !!mw?.length),
     );
+    return sanitizeRedirectResponse(res);
   } catch (thrown) {
     return thrownToResourceResponse(thrown); // a thrown redirect/Response IS the response
   }
@@ -662,13 +721,17 @@ export async function runActionResponse(
   middleware?: readonly RouteMiddleware[],
 ): Promise<Response> {
   if (!action) return new Response("Method Not Allowed", { status: 405 });
+  if (!actionOriginAllowed(request)) {
+    return new Response("Forbidden: cross-origin action request", { status: 403 });
+  }
   try {
     const context = await loadContext(request, params);
-    return await composeMiddleware(
+    const res = await composeMiddleware(
       chainFunctions(middleware),
       { request, params, context },
       () => resourceResult(() => action({ request, params, context }), !!middleware?.length),
     );
+    return sanitizeRedirectResponse(res);
   } catch (thrown) {
     return thrownToResourceResponse(thrown); // a thrown redirect/Response IS the response
   }
@@ -704,7 +767,7 @@ async function resourceResult(handler: () => unknown, wrapped: boolean): Promise
 function thrownToResourceResponse(thrown: unknown): Response {
   if (isResponse(thrown)) {
     forwardResponseCookies(thrown);
-    return thrown;
+    return sanitizeRedirectResponse(thrown);
   }
   throw thrown;
 }
@@ -1339,7 +1402,8 @@ export function createSessionStorage(strategy: SessionIdStorageStrategy): Sessio
     o?.expires ?? (o?.maxAge != null ? new Date(Date.now() + o.maxAge * 1000) : undefined);
   return {
     async getSession(cookieHeader, options) {
-      const id = cookieHeader ? (await c.parse(cookieHeader, options)) as string | null : null;
+      const parsed = cookieHeader ? await c.parse(cookieHeader, options) : null;
+      const id = typeof parsed === "string" && parsed.length > 0 ? parsed : null;
       const data = id ? await strategy.readData(id) : null;
       return createSession(data ?? {}, id ?? "");
     },
@@ -1448,14 +1512,30 @@ export async function unstable_parseMultipartFormData(
 /** Alias for {@link unstable_parseMultipartFormData} (React Router v7 stabilized name). */
 export const parseMultipartFormData = unstable_parseMultipartFormData;
 
+/** Options for {@link unstable_createMemoryUploadHandler}. */
+export interface MemoryUploadHandlerOptions {
+  /** Maximum bytes buffered per uploaded part (default: 3_000_000 / 3 MiB). */
+  maxPartSize?: number;
+}
+
 /**
  * Remix `unstable_createMemoryUploadHandler` — buffer each part in memory: a file part
- * becomes a `File`, a plain field becomes its string value.
+ * becomes a `File`, a plain field becomes its string value. Enforces `maxPartSize` per part.
  */
-export function unstable_createMemoryUploadHandler(): UploadHandler {
+export function unstable_createMemoryUploadHandler(
+  options: MemoryUploadHandlerOptions = {},
+): UploadHandler {
+  const maxPartSize = options.maxPartSize ?? 3_000_000;
   return async (part) => {
     const chunks: Uint8Array[] = [];
-    for await (const chunk of part.data) chunks.push(chunk);
+    let size = 0;
+    for await (const chunk of part.data) {
+      size += chunk.byteLength;
+      if (size > maxPartSize) {
+        throw new Error(`Part "${part.name}" exceeded maxPartSize (${maxPartSize} bytes)`);
+      }
+      chunks.push(chunk);
+    }
     const blob = new Blob(chunks as BlobPart[]);
     if (!part.filename) return decoder.decode(await blob.arrayBuffer());
     return new File([blob], part.filename, { type: part.contentType });

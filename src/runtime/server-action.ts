@@ -482,9 +482,23 @@ export function actionRefreshHandler(): (() => void) | null {
 /** Hard cap on decoded Server Action arguments so `handler(...args)` never overflows the stack. */
 const MAX_ACTION_ARGS = 1024;
 
-/** Un-envelope a codec-flagged field (`enc: 1`); a plain field is returned as-is. */
+const UNSAFE_JSON_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+/** Strip prototype-pollution keys from plain JSON action payloads (React Router GHSA-qhgm-jj2j-75wj). */
+function stripUnsafeKeys(value: unknown, depth = 0): unknown {
+  if (depth > 256 || value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map((item) => stripUnsafeKeys(item, depth + 1));
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (UNSAFE_JSON_KEYS.has(k)) continue;
+    out[k] = stripUnsafeKeys(v, depth + 1);
+  }
+  return out;
+}
+
+/** Un-envelope a codec-flagged field (`enc: 1`); plain JSON still strips prototype-pollution keys. */
 function decodeEnvelope(env: { enc?: unknown }, value: unknown): unknown {
-  return env.enc === WIRE_ENC ? decodeWire(value) : value;
+  return env.enc === WIRE_ENC ? decodeWire(value) : stripUnsafeKeys(value);
 }
 
 /** Reject oversized argument lists with `WireCodecError` (mapped to HTTP 400). */

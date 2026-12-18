@@ -10,6 +10,7 @@ import {
   STALLED,
   TOO_LARGE,
 } from "@denext/denext/plugin-kit";
+import { safeRedirectLocation } from "@denext/denext/server";
 import { clearPreviewCookie, previewSecrets, setPreviewCookie, signPreview } from "./preview.ts";
 
 /** The `req` object passed to a Pages API handler (Next `NextApiRequest` subset). */
@@ -103,7 +104,13 @@ function parseCookies(header: string | null): Record<string, string> {
     const eq = pair.indexOf("=");
     if (eq === -1) continue;
     const k = pair.slice(0, eq).trim();
-    if (k) out[k] = decodeURIComponent(pair.slice(eq + 1).trim());
+    if (!k) continue;
+    const raw = pair.slice(eq + 1).trim();
+    try {
+      out[k] = decodeURIComponent(raw);
+    } catch {
+      out[k] = raw;
+    }
   }
   return out;
 }
@@ -341,11 +348,11 @@ class ResponseBuilder implements ApiResponse {
   }
 
   redirect(statusOrUrl: number | string, url?: string): ApiResponse {
-    const [code, location] = typeof statusOrUrl === "number"
+    const [code, rawLocation] = typeof statusOrUrl === "number"
       ? [statusOrUrl, url ?? "/"]
       : [307, statusOrUrl];
     this.statusCode = code;
-    this.#headers.set("location", location);
+    this.#headers.set("location", safeRedirectLocation(rawLocation));
     this.finish();
     return this;
   }

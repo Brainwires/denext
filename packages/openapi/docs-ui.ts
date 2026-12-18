@@ -229,7 +229,8 @@ function renderResponses(responses: Record<string, unknown>): string {
       const headers = Object.entries(res.headers ?? {}).map(([name, h]) =>
         `<li><code>${esc(name)}</code>${h.description ? ` — ${esc(h.description)}` : ""}</li>`
       ).join("");
-      return `<dt><code class="s s${status[0]}">${esc(status)}</code> ${
+      const statusClass = /^[0-9]$/.test(status[0] ?? "") ? status[0] : "0";
+      return `<dt><code class="s s${statusClass}">${esc(status)}</code> ${
         esc(res.description ?? "")
       }</dt>` +
         `<dd>${schema ? renderSchema(schema, 0) : "<em>no body</em>"}${

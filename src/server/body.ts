@@ -16,47 +16,81 @@ export const STALLED = Symbol("stalled");
 const DEFAULT_BODY_IDLE_TIMEOUT = 30_000;
 
 /**
+ * Default hard wall-clock ceiling (ms) for reading an entire request body, even if
+ * bytes keep trickling in below `idleMs` (Hono GHSA-39q9-qp46-w8xg / CVE-2024-56332).
+ */
+const DEFAULT_BODY_TOTAL_TIMEOUT = 120_000;
+
+/** Initial backing buffer capacity for compacted body reads (grows geometrically up to `maxBytes`). */
+const INITIAL_BUFFER_BYTES = 4096;
+
+async function readChunkWithin(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  waitMs: number,
+): Promise<ReadableStreamReadResult<Uint8Array> | typeof STALLED> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const idle = new Promise<typeof STALLED>((resolve) => {
+    timer = setTimeout(() => resolve(STALLED), waitMs);
+  });
+  const step = await Promise.race([reader.read(), idle]);
+  clearTimeout(timer);
+  return step;
+}
+
+function growBuffer(
+  buf: Uint8Array<ArrayBuffer>,
+  total: number,
+  needed: number,
+  cap: number,
+): Uint8Array<ArrayBuffer> {
+  if (needed <= buf.byteLength) return buf;
+  let nextCap = Math.max(buf.byteLength * 2, INITIAL_BUFFER_BYTES);
+  while (nextCap < needed) nextCap *= 2;
+  const grown = new Uint8Array(Math.min(nextCap, cap));
+  grown.set(buf.subarray(0, total), 0);
+  return grown;
+}
+
+/**
  * Read a request body into memory, refusing anything over `maxBytes` (hard-caps
  * even a chunked body with no Content-Length) and aborting a body that stalls for
- * longer than `idleMs`. Returns the bytes, {@linkcode TOO_LARGE}, or
- * {@linkcode STALLED}.
+ * longer than `idleMs` or exceeds `totalMs` overall. Chunks are copied into a
+ * single geometrically growing `Uint8Array` so many tiny chunks cannot cause
+ * per-chunk object heap amplification (Hono GHSA-39q9-qp46-w8xg). Returns the
+ * bytes, {@linkcode TOO_LARGE}, or {@linkcode STALLED}.
  */
 export async function readCappedBody(
   request: Request,
   maxBytes: number,
   idleMs: number = DEFAULT_BODY_IDLE_TIMEOUT,
+  totalMs: number = Math.max(idleMs * 4, DEFAULT_BODY_TOTAL_TIMEOUT),
 ): Promise<Uint8Array | typeof TOO_LARGE | typeof STALLED> {
   if (!request.body) return new Uint8Array(0);
   const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
+  const cap = Math.max(0, maxBytes);
+  let buf = new Uint8Array(Math.min(cap, INITIAL_BUFFER_BYTES));
   let total = 0;
+  const deadline = Date.now() + totalMs;
   while (true) {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const idle = new Promise<typeof STALLED>((resolve) => {
-      timer = setTimeout(() => resolve(STALLED), idleMs);
-    });
-    const step = await Promise.race([reader.read(), idle]);
-    clearTimeout(timer);
+    const remaining = deadline - Date.now();
+    const step = remaining <= 0
+      ? STALLED
+      : await readChunkWithin(reader, Math.min(idleMs, remaining));
     if (step === STALLED) {
       await reader.cancel().catch(() => {});
       return STALLED;
     }
-    const { done, value } = step;
-    if (done) break;
-    total += value.byteLength;
-    if (total > maxBytes) {
-      await reader.cancel();
+    if (step.done) break;
+    const nextTotal = total + step.value.byteLength;
+    if (nextTotal > cap) {
+      await reader.cancel().catch(() => {});
       return TOO_LARGE;
     }
-    chunks.push(value);
+    buf = growBuffer(buf, total, nextTotal, cap);
+    buf.set(step.value, total);
+    total = nextTotal;
   }
-  const out = new Uint8Array(total);
-  let at = 0;
-  for (const c of chunks) {
-    out.set(c, at);
-    at += c.byteLength;
-  }
-  return out;
+  return total === buf.byteLength ? buf : buf.subarray(0, total);
 }
 
 /** Rebuild a request from already-buffered body bytes (headers/method preserved). */

@@ -218,7 +218,7 @@ const SKIPPED_PROPS = new Set(["children", "key", "ref"]);
 
 /** A prop's attribute value: null for children, handlers and values that set none. */
 function attrValue(name: string, value: unknown): string | null {
-  if (SKIPPED_PROPS.has(name) || name.startsWith("on")) return null;
+  if (SKIPPED_PROPS.has(name) || name.toLowerCase().startsWith("on")) return null;
   if (value === true) return "";
   return typeof value === "string" || typeof value === "number" ? `${value}` : null;
 }
@@ -300,17 +300,25 @@ function bodyOf(props: Record<string, unknown>): string {
   return typeof raw === "string" ? raw : textOf(props.children);
 }
 
-/** Script types that run (Fresh never merges those: they would run a second time). */
-const EXECUTABLE_SCRIPT = new Set(["", "module", "text/javascript", "importmap"]);
+/** Non-executable data script MIME types safe to merge into `<head>` during partial navigation. */
+const SAFE_DATA_SCRIPT_TYPES = new Set([
+  "application/json",
+  "application/ld+json",
+  "text/plain",
+]);
 
 /**
  * Merge a data `<script>` (JSON-LD, a JSON blob) as Fresh does: one with the same type and `id`
- * (or, without an `id`, the same type and content) is updated, else it is added. Executable
- * scripts are skipped.
+ * (or, without an `id`, the same type and content) is updated, else it is added. Executable and
+ * unrecognized script MIME types are skipped (allowlist — never a case-sensitive denylist).
  */
 function mergeDataScript(head: HTMLHeadElement, attrs: [string, string][], text: string): void {
-  const type = attrs.find(([k]) => k === "type")?.[1] ?? "";
-  if (EXECUTABLE_SCRIPT.has(type) || attrs.some(([k]) => k === "src")) return;
+  const rawType = attrs.find(([k]) => k.toLowerCase() === "type")?.[1] ?? "";
+  const mediaType = rawType.split(";")[0].trim().toLowerCase();
+  if (!SAFE_DATA_SCRIPT_TYPES.has(mediaType) || attrs.some(([k]) => k.toLowerCase() === "src")) {
+    return;
+  }
+  const type = rawType;
   const id = attrs.find(([k]) => k === "id")?.[1] ?? "";
   const existing = [...head.querySelectorAll("script")].find((el) =>
     el.getAttribute("type") === type &&

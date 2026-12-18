@@ -36,6 +36,31 @@ function stripTrailingSlash(origin: string): string {
   return origin.endsWith("/") ? origin.slice(0, -1) : origin;
 }
 
+/** Strict `http` or `https` scheme from a header or URL; null for anything else. */
+function validScheme(raw: string | null): "http" | "https" | null {
+  if (!raw) return null;
+  const s = raw.trim().toLowerCase().replace(/:$/, "");
+  return s === "http" || s === "https" ? s : null;
+}
+
+/**
+ * Validate a `Host` / `X-Forwarded-Host` authority so a malformed port (`foo:999999`),
+ * whitespace, credentials, or injected path/query (`evil.com/x?`) cannot crash `new URL`
+ * or smuggle a scheme/path into {@linkcode requestOrigin} (Astro GHSA-qh8j-hqjv-7m4x,
+ * GHSA-hr2q-hp5q-x767; React Router GHSA-4q56-crqp-v477).
+ */
+function validAuthority(raw: string | null, scheme: "http" | "https"): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  // deno-lint-ignore no-control-regex -- intentionally rejecting C0/DEL control bytes in Host
+  if (!trimmed || /[\s/\\?#@^<>'"\u0000-\u001f\u007f]/.test(trimmed)) return null;
+  try {
+    return new URL(`${scheme}://${trimmed}`).host;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The public origin (`scheme://host`) for `request`. Resolution order:
  * `canonicalOrigin` (if set) → forwarded headers (only when
@@ -55,12 +80,17 @@ export function requestOrigin(request: Request, opts: OriginOptions = {}): strin
     return v ? v.split(",")[0].trim() : null;
   };
 
-  let proto = url.protocol.replace(/:$/, "");
-  let host = request.headers.get("host") ?? url.host;
-  if (opts.trustForwardedHeaders) {
-    proto = first("x-forwarded-proto") ?? proto;
-    host = first("x-forwarded-host") ?? host;
-  }
+  const urlProto = validScheme(url.protocol) ?? "http";
+  const forwardedProto = opts.trustForwardedHeaders
+    ? validScheme(first("x-forwarded-proto"))
+    : null;
+  const proto = forwardedProto ?? urlProto;
+
+  const forwardedHost = opts.trustForwardedHeaders
+    ? validAuthority(first("x-forwarded-host"), proto)
+    : null;
+  const headerHost = validAuthority(request.headers.get("host"), proto);
+  const host = forwardedHost ?? headerHost ?? url.host;
   return `${proto}://${host}`;
 }
 

@@ -208,6 +208,16 @@ function routeCorsPolicy(app: CorsPolicy | null, mod: unknown): CorsPolicy | nul
  * @param request The request (a preflight or the actual request).
  * @returns The effective policy, or `null` for none.
  */
+const ALLOWED_ENDPOINT_METHODS = new Set([
+  "GET",
+  "HEAD",
+  "POST",
+  "PUT",
+  "PATCH",
+  "DELETE",
+  "OPTIONS",
+]);
+
 export function endpointCorsPolicy(
   app: CorsPolicy | null,
   mod: unknown,
@@ -218,7 +228,10 @@ export function endpointCorsPolicy(
       ? request.headers.get("access-control-request-method") ?? ""
       : request.method).toUpperCase();
   const handlers = (mod ?? {}) as Record<string, unknown>;
-  const handler = handlers[method] ?? (method === "HEAD" ? handlers.GET : undefined);
+  const raw = ALLOWED_ENDPOINT_METHODS.has(method)
+    ? handlers[method] ?? (method === "HEAD" ? handlers.GET : undefined)
+    : undefined;
+  const handler = typeof raw === "function" ? raw : undefined;
   const chain = apiDefinitionOf(handler)?.middleware ?? [];
   for (let i = chain.length - 1; i >= 0; i--) {
     const own = (chain[i] as unknown as Record<symbol, CorsPolicy | undefined>)[CORS_POLICY];

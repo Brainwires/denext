@@ -341,9 +341,11 @@ export function graphql(options: GraphqlOptions): DenextPlugin {
         once(async () =>
           createYoga({
             cors: false, // never reflect an arbitrary Origin with credentials; opt in via `yoga.cors`
+            multipart: false, // refuse multipart uploads by default (graphql-yoga GHSA-8w8v-m6m8-f4mv)
             ...options.yoga,
             plugins: [
               endSubscriptionsOn(end),
+              limitDocumentTokensAndOps(),
               ...(maxDepth === false ? [] : [limitDepth(maxDepth)]),
               ...(maxCost === false ? [] : [
                 limitCost(maxCost, options.costOptions),
@@ -414,7 +416,18 @@ export function graphql(options: GraphqlOptions): DenextPlugin {
           throw err;
         }
         if (release) return releaseWhenDone(raw as Response, release);
-        return nativeResponse(raw);
+        const res = nativeResponse(raw);
+        // Subscriptions sent with `Accept: */*` still stream SSE/multipart — enforce the same cap.
+        const ct = res.headers.get("content-type") ?? "";
+        if (/text\/event-stream|multipart\/mixed/i.test(ct)) {
+          const late = connections.acquire();
+          if (late instanceof Response) {
+            await res.body?.cancel().catch(() => {});
+            return late;
+          }
+          return releaseWhenDone(res, late);
+        }
+        return res;
       };
 
       ctx.addRequestHandler((request) => {
@@ -1036,6 +1049,36 @@ interface BatchParams {
   variables?: Record<string, unknown> | null;
 }
 
+/** Hard default token cap per GraphQL document (graphql-yoga GHSA-c3v6-8rgv-m77h). */
+const MAX_GRAPHQL_TOKENS = 10_000;
+/** Hard default cap on definitions (operations + fragments) in one GraphQL document. */
+const MAX_GRAPHQL_DEFINITIONS = 64;
+
+/**
+ * Bound parser token count and definition count on every incoming GraphQL document so a
+ * single request packed with thousands of tiny operations/aliases cannot exhaust the heap
+ * (graphql-yoga GHSA-c3v6-8rgv-m77h).
+ */
+function limitDocumentTokensAndOps(): NonNullable<YogaPassthrough["plugins"]>[number] {
+  return {
+    onParse({ setParseFn }: { setParseFn: (fn: typeof parse) => void }) {
+      setParseFn((source, opts) => {
+        const doc = parse(source, { maxTokens: MAX_GRAPHQL_TOKENS, ...opts });
+        if (doc.definitions.length > MAX_GRAPHQL_DEFINITIONS) {
+          throw createGraphQLError(
+            `Query has too many definitions (${doc.definitions.length}, max ${MAX_GRAPHQL_DEFINITIONS})`,
+            { extensions: { http: { status: 400 }, code: "TOO_MANY_DEFINITIONS" } },
+          );
+        }
+        return doc;
+      });
+    },
+  } as NonNullable<YogaPassthrough["plugins"]>[number];
+}
+
+/** Hard default cap on operations in a single batched GraphQL request. */
+const MAX_GRAPHQL_BATCH_OPS = 64;
+
 /**
  * The summed estimate of a batch's operations. An operation whose `query` does not parse (or is
  * absent — a persisted-document id) adds nothing here: Yoga reports the parse error, and the
@@ -1048,7 +1091,7 @@ function batchCost(batch: readonly BatchParams[], opts: CostOptions): number {
     if (typeof params?.query !== "string") continue;
     let document: DocumentNode;
     try {
-      document = parse(params.query);
+      document = parse(params.query, { maxTokens: MAX_GRAPHQL_TOKENS });
     } catch {
       continue;
     }
@@ -1072,6 +1115,12 @@ function limitBatchCost(
       return {
         onRequestParseDone({ requestParserResult }: { requestParserResult: unknown }) {
           if (!Array.isArray(requestParserResult) || requestParserResult.length < 2) return;
+          if (requestParserResult.length > MAX_GRAPHQL_BATCH_OPS) {
+            throw createGraphQLError(
+              `Batch has too many operations (${requestParserResult.length}, max ${MAX_GRAPHQL_BATCH_OPS})`,
+              { extensions: { http: { status: 400 }, code: "BATCH_TOO_EXPENSIVE" } },
+            );
+          }
           const total = batchCost(requestParserResult as BatchParams[], opts);
           if (total > max) {
             throw createGraphQLError(`Batch is too expensive (cost ${total}, max ${max})`, {

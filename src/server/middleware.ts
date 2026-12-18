@@ -449,13 +449,26 @@ const ENCODED_SEPARATOR = /%(?:2f|5c)/gi;
  */
 export function matcherSpellings(pathname: string): string[] {
   if (!pathname.includes("%")) return [pathname];
+  const out = [pathname];
+  // Action URLs decode their id segment in resolveAction; let middleware matchers inspect the
+  // decoded spelling too so encoded custom action ids match both forms (Astro GHSA-3285-4h5r-3q5x).
+  if (pathname.startsWith("/_denext/action/")) {
+    try {
+      const decodedAction = "/_denext/action/" +
+        decodeURIComponent(pathname.slice("/_denext/action/".length));
+      if (decodedAction !== pathname) out.push(decodedAction);
+    } catch { /* malformed percent-escape: resolveAction rejects it */ }
+  }
   const spelled = pathname.replace(ENCODED_SEPARATOR, "/");
-  if (spelled === pathname) return [pathname];
-  let decoded = spelled;
-  try {
-    decoded = new URL("http://localhost" + spelled).pathname;
-  } catch { /* not a URL path: tested as spelled */ }
-  return [pathname, decoded.replace(/\/{2,}/g, "/")];
+  if (spelled !== pathname) {
+    let decoded = spelled;
+    try {
+      decoded = new URL("http://localhost" + spelled).pathname;
+    } catch { /* not a URL path: tested as spelled */ }
+    const collapsed = decoded.replace(/\/{2,}/g, "/");
+    if (!out.includes(collapsed)) out.push(collapsed);
+  }
+  return out;
 }
 
 /**

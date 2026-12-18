@@ -113,20 +113,28 @@ async function renderAppHtml(
   return await renderToString(tree, { head });
 }
 
+/** Escape an HTML attribute value (`&`, `"`, `<`, `>`). */
+function escapeAttr(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(
+    />/g,
+    "&gt;",
+  );
+}
+
 /** The `<script>` tags injected at the end of `<body>` (data payload + bundle). */
 function scriptTags(input: RenderInput): string {
   const data = `<script id="__NEXT_DATA__" type="application/json">${
     safeJson(input.nextData)
   }</script>`;
   const bundle = input.clientBundle
-    ? `<script type="module" src="${input.clientBundle}"></script>`
+    ? `<script type="module" src="${escapeAttr(input.clientBundle)}"></script>`
     : "";
   return data + bundle;
 }
 
 /** `<link>` tags for the route's stylesheets. */
 function styleTags(styles: string[] | undefined): string {
-  return (styles ?? []).map((href) => `<link rel="stylesheet" href="${href}">`)
+  return (styles ?? []).map((href) => `<link rel="stylesheet" href="${escapeAttr(href)}">`)
     .join("");
 }
 
@@ -152,7 +160,7 @@ export async function renderPage(input: RenderInput): Promise<string> {
     );
   }
 
-  return `<!DOCTYPE html><html lang="${lang}"><head>` +
+  return `<!DOCTYPE html><html lang="${escapeAttr(lang)}"><head>` +
     headHtml +
     `</head><body><div id="__next">${appHtml}</div>` +
     scriptsHtml +

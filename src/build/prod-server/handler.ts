@@ -81,9 +81,11 @@ async function serveFrameworkEndpoint(
     });
     return applyDefaultSecurityHeaders(res, secure, hstsCfg);
   }
-  // Client assets may be requested under basePath; strip it before matching.
+  // Client assets may be requested under basePath; strip it on a segment boundary before matching.
   let assetPath = url.pathname;
-  if (basePath && assetPath.startsWith(basePath)) assetPath = assetPath.slice(basePath.length);
+  if (basePath && (assetPath === basePath || assetPath.startsWith(basePath + "/"))) {
+    assetPath = assetPath.slice(basePath.length);
+  }
   // `<Script strategy="worker">`'s Partytown files (`experimental.nextScriptWorkers`).
   const partytown = servePartytown(
     join(clientDir, PARTYTOWN_BUILD_DIR),

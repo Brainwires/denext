@@ -39,6 +39,7 @@
 import { h } from "@denext/denext";
 import type { VNode } from "@denext/denext";
 import type { DenextPlugin, PluginContext, VNodeChild } from "@denext/denext/server";
+import { safeRedirectLocation } from "@denext/denext/server";
 import { renderToString } from "@denext/denext";
 import { join } from "@std/path";
 import type { HtmxAttributes } from "./types.ts";
@@ -311,6 +312,20 @@ const HX_HEADER: Record<string, string> = {
   triggerAfterSwap: "HX-Trigger-After-Swap",
 };
 
+/** Keys whose URL values must be sanitized against script schemes and open redirects. */
+const HX_URL_KEYS = new Set(["redirect", "location", "pushUrl", "replaceUrl"]);
+
+/** Keys where boolean `false` is a meaningful htmx header directive (`"false"`). */
+const HX_FALSE_DIRECTIVES = new Set(["pushUrl", "replaceUrl"]);
+
+function formatHxValue(key: string, value: unknown): string | null {
+  if (value === undefined) return null;
+  if (value === false) return HX_FALSE_DIRECTIVES.has(key) ? "false" : null;
+  if (value === true) return "true";
+  if (HX_URL_KEYS.has(key) && typeof value === "string") return safeRedirectLocation(value);
+  return typeof value === "object" ? JSON.stringify(value) : String(value);
+}
+
 /**
  * Render a denext `VNode` (or ready HTML string) to an HTML fragment `Response`,
  * applying any htmx response directives as `HX-*` headers. The workhorse for a
@@ -330,13 +345,8 @@ export async function htmlResponse(
   const headers = new Headers(init.headers);
   headers.set("content-type", "text/html; charset=utf-8");
   for (const [key, header] of Object.entries(HX_HEADER)) {
-    const value = (init as Record<string, unknown>)[key];
-    if (value === undefined) continue;
-    if (value === false) continue;
-    if (value === true) headers.set(header, "true");
-    else if (typeof value === "object") {
-      headers.set(header, JSON.stringify(value));
-    } else headers.set(header, String(value));
+    const formatted = formatHxValue(key, (init as Record<string, unknown>)[key]);
+    if (formatted !== null) headers.set(header, formatted);
   }
   return new Response(html, {
     status: init.status ?? 200,
