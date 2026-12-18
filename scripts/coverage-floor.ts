@@ -37,9 +37,10 @@ export const FLOORED: readonly { dir: string; match: RegExp }[] = [
  */
 export const FLOORED_FULL: readonly { dir: string; match: RegExp }[] = [
   { dir: "src/cli", match: /^cli-cache\.ts$/ }, // the remote CLI's offline module cache
-  // the runtime channel's signature, replay and selection checks, and the client-side guards
-  // (navigation schemes, the element brand): security code that must not quietly lose coverage
-  { dir: "src/build", match: /^(runtime-channel|runtime-select|signed-envelope)\.ts$/ },
+  { dir: "src/cli/commands", match: /^(dashboard|deploy)\.ts$/ },
+  // the runtime channel's signature, replay and selection checks, deploy flow, and client guards
+  // (navigation schemes, the element brand): security & deploy code that must not lose coverage
+  { dir: "src/build", match: /^(runtime-channel|runtime-select|signed-envelope|deploy-flow)\.ts$/ },
   { dir: "src/client", match: /^nav-scheme\.ts$/ },
   { dir: "src/jsx", match: /^host-tag\.ts$/ },
   { dir: "packages/tanstack-start/src", match: /^use-server\.ts$/ }, // a "use server" module's browser half
