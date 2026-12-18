@@ -1252,14 +1252,14 @@ Deno.test("dev-server/reload: enrichFrame, broadcastError, explainForTerminal/Ov
     assertStringIncludes(DECODER.decode(refreshChunk.value), "data: refresh");
 
     // enrichFrame: existing in-project file (lines 82-89), vanished file (lines 90-92), no app frame
-    const found = enrichFrame(st, `Error: boom\n    at Page (${pageFile}:2:10)`);
+    const found = enrichFrame(st, `Error: boom\n    at Page (${toFileUrl(pageFile).href}:2:10)`);
     assertExists(found.frame);
     assertEquals(found.frame.line, 2);
     assertExists(found.codeframe);
 
     const vanished = enrichFrame(
       st,
-      `Error: boom\n    at Ghost (${join(dir, "app", "vanished.tsx")}:1:1)`,
+      `Error: boom\n    at Ghost (${toFileUrl(join(dir, "app", "vanished.tsx")).href}:1:1)`,
     );
     assertExists(vanished.frame);
     assertEquals(vanished.codeframe, undefined);
@@ -1268,7 +1268,7 @@ Deno.test("dev-server/reload: enrichFrame, broadcastError, explainForTerminal/Ov
 
     // broadcastError with Error and with non-Error value (lines 116-121)
     const err = new Error("TS18048 [ERROR]: 'user' is possibly 'undefined'.");
-    err.stack = `Error: x\n    at Page (${pageFile}:2:10)`;
+    err.stack = `Error: x\n    at Page (${toFileUrl(pageFile).href}:2:10)`;
     broadcastError(st, "SSR error", err);
     broadcastError(st, "Plain error", "string-failure");
     pushError(st, { title: "Manual", message: "msg", stack: "", explained: "hint" });
