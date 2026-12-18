@@ -995,61 +995,74 @@ Deno.test("serve: buildCommand guards, locks, --compile with signing & skipped e
   });
   const origWarn = console.warn;
   console.warn = () => {};
+  const buildPhaseSym = Symbol.for("denext.buildPhase");
+  const prevBuildPhase = (globalThis as Record<symbol, unknown>)[buildPhaseSym];
   try {
-    await withEnv({ DENEXT_DENO: "stock", DENEXT_TOOLCHAIN_ACTIVE: undefined }, async () => {
-      const out = await expectExit(
-        () =>
-          buildCommand.run(makeCtx({
-            positionals: [appDir],
-            flags: {
-              compile: true,
-              target: "x86_64-unknown-linux-gnu",
-              output: join(appDir, "dist", "app-bin"),
-            },
-          })),
-        0,
-      );
-      const text = out.logs.join("\n");
-      assertStringIncludes(text, "denext build --compile");
-      assertStringIncludes(text, "Compiled ");
-      assertStringIncludes(text, "Permissions:");
-      assertStringIncludes(text, "Signing:");
-      assertStringIncludes(text, "Not embedded");
-      assertStringIncludes(text, ".denext/custom-extra.txt");
+    await withEnv(
+      { DENEXT_DENO: "stock", DENEXT_TOOLCHAIN_ACTIVE: undefined, DENEXT_PHASE: undefined },
+      async () => {
+        const out = await expectExit(
+          () =>
+            buildCommand.run(makeCtx({
+              positionals: [appDir],
+              flags: {
+                compile: true,
+                target: "x86_64-unknown-linux-gnu",
+                output: join(appDir, "dist", "app-bin"),
+              },
+            })),
+          0,
+        );
+        const text = out.logs.join("\n");
+        assertStringIncludes(text, "denext build --compile");
+        assertStringIncludes(text, "Compiled ");
+        assertStringIncludes(text, "Permissions:");
+        assertStringIncludes(text, "Signing:");
+        assertStringIncludes(text, "Not embedded");
+        assertStringIncludes(text, ".denext/custom-extra.txt");
 
-      // Plain `denext build` (without --compile) covers non-compile branches
-      const plainOut = await expectExit(
-        () => buildCommand.run(makeCtx({ positionals: [appDir], flags: {} })),
-        0,
-      );
-      assertStringIncludes(plainOut.logs.join("\n"), "denext build  ▸");
-    });
+        // Plain `denext build` (without --compile) covers non-compile branches
+        const plainOut = await expectExit(
+          () => buildCommand.run(makeCtx({ positionals: [appDir], flags: {} })),
+          0,
+        );
+        assertStringIncludes(plainOut.logs.join("\n"), "denext build  ▸");
+      },
+    );
 
     // startCommand on the built app with stubbed Deno.serve + signals (drain=0 so no linger timer)
     const serveStub = stubServe();
     const sigStub = stubSignals();
     const capStart = capture();
     try {
-      await withEnv({ NODE_ENV: undefined, DENEXT_SHUTDOWN_DRAIN_MS: "0" }, async () => {
-        await startCommand.run(makeCtx({
-          positionals: [appDir],
-          flags: { port: 43211, host: "127.0.0.1" },
-        }));
-        await startCommand.run(makeCtx({
-          positionals: [appDir],
-          flags: {},
-        }));
-        assertEquals(serveStub.listened.length, 2);
-        sigStub.trigger("SIGINT");
-        await Promise.all(serveStub.finishedPromises);
-        await new Promise((r) => setTimeout(r, 10));
-      });
+      await withEnv(
+        { NODE_ENV: undefined, DENEXT_ENV: undefined, DENEXT_SHUTDOWN_DRAIN_MS: "0" },
+        async () => {
+          await startCommand.run(makeCtx({
+            positionals: [appDir],
+            flags: { port: 43211, host: "127.0.0.1" },
+          }));
+          await startCommand.run(makeCtx({
+            positionals: [appDir],
+            flags: {},
+          }));
+          assertEquals(serveStub.listened.length, 2);
+          sigStub.trigger("SIGINT");
+          await Promise.all(serveStub.finishedPromises);
+          await new Promise((r) => setTimeout(r, 10));
+        },
+      );
     } finally {
       capStart.restore();
       sigStub.restore();
       serveStub.restore();
     }
   } finally {
+    if (prevBuildPhase === undefined) {
+      delete (globalThis as Record<symbol, unknown>)[buildPhaseSym];
+    } else {
+      (globalThis as Record<symbol, unknown>)[buildPhaseSym] = prevBuildPhase;
+    }
     console.warn = origWarn;
     cmdStub.restore();
     await Deno.remove(appDir, { recursive: true });
@@ -1075,64 +1088,82 @@ Deno.test("serve: exportCommand locks, sourcemaps, platform errors/env, outDir e
   );
   assertStringIncludes(badOutLock.errs.join("\n"), "--out takes a directory");
 
-  // Invalid --sourcemaps (lines 250-253)
-  const badSm = await expectExit(
-    () => exportCommand.run(makeCtx({ flags: { sourcemaps: "inline" } })),
-    1,
-  );
-  assertStringIncludes(badSm.errs.join("\n"), '--sourcemaps takes "hidden"');
-
-  // Invalid --platform flag (lines 208-210)
-  const badPlat = await expectExit(
-    () => exportCommand.run(makeCtx({ flags: { platform: "playstation" } })),
-    1,
-  );
-  assertStringIncludes(badPlat.errs.join("\n"), "denext export:");
-
-  // Invalid PLATFORM_ENV when --platform is unset (lines 206, 208-210)
-  await withEnv({ [PLATFORM_ENV]: "bogus-platform" }, async () => {
-    const badEnvPlat = await expectExit(
-      () => exportCommand.run(makeCtx({})),
+  const buildPhaseSym = Symbol.for("denext.buildPhase");
+  const prevBuildPhase = (globalThis as Record<symbol, unknown>)[buildPhaseSym];
+  try {
+    // Invalid --sourcemaps (lines 250-253)
+    const badSm = await expectExit(
+      () => exportCommand.run(makeCtx({ flags: { sourcemaps: "inline" } })),
       1,
     );
-    assertStringIncludes(badEnvPlat.errs.join("\n"), "denext export:");
-  });
+    assertStringIncludes(badSm.errs.join("\n"), '--sourcemaps takes "hidden"');
 
-  // Full export with --sourcemaps hidden, --platform ios, --out custom-out, and a skipped dynamic route
-  const appDir = await scaffoldDenextApp({
-    "app/items/[id]/page.tsx":
-      "export default function Item({ params }: { params: { id: string } }) { return <p>{params.id}</p>; }\n",
-  });
-  try {
-    await withEnv({ [SOURCEMAPS_ENV]: undefined, [PLATFORM_ENV]: undefined }, async () => {
-      const res = await expectExit(
-        () =>
-          exportCommand.run(makeCtx({
-            positionals: [appDir],
-            flags: { sourcemaps: "hidden", platform: "ios", out: "out-ios" },
-          })),
-        0,
+    // Invalid --platform flag (lines 208-210)
+    await withEnv({ DENEXT_PHASE: undefined }, async () => {
+      const badPlat = await expectExit(
+        () => exportCommand.run(makeCtx({ flags: { platform: "playstation" } })),
+        1,
       );
-      assertEquals(Deno.env.get(SOURCEMAPS_ENV), "hidden");
-      const out = res.logs.join("\n");
-      assertStringIncludes(out, "denext export (static) [ios]");
-      assertStringIncludes(out, "Exported ");
-      assertStringIncludes(out, "Skipped 1 dynamic route(s)");
+      assertStringIncludes(badPlat.errs.join("\n"), "denext export:");
     });
 
-    // Clean web export with no dynamic routes covers default platform & empty skipped branch
-    await Deno.remove(join(appDir, "app/items"), { recursive: true });
-    await withEnv({ [SOURCEMAPS_ENV]: undefined, [PLATFORM_ENV]: undefined }, async () => {
-      const res = await expectExit(
-        () => exportCommand.run(makeCtx({ positionals: [appDir], flags: {} })),
-        0,
+    // Invalid PLATFORM_ENV when --platform is unset (lines 206, 208-210)
+    await withEnv({ [PLATFORM_ENV]: "bogus-platform", DENEXT_PHASE: undefined }, async () => {
+      const badEnvPlat = await expectExit(
+        () => exportCommand.run(makeCtx({})),
+        1,
       );
-      const out = res.logs.join("\n");
-      assertStringIncludes(out, "denext export (static)  ▸");
-      assertFalse(out.includes("Skipped "));
+      assertStringIncludes(badEnvPlat.errs.join("\n"), "denext export:");
     });
+
+    // Full export with --sourcemaps hidden, --platform ios, --out custom-out, and a skipped dynamic route
+    const appDir = await scaffoldDenextApp({
+      "app/items/[id]/page.tsx":
+        "export default function Item({ params }: { params: { id: string } }) { return <p>{params.id}</p>; }\n",
+    });
+    try {
+      await withEnv(
+        { [SOURCEMAPS_ENV]: undefined, [PLATFORM_ENV]: undefined, DENEXT_PHASE: undefined },
+        async () => {
+          const res = await expectExit(
+            () =>
+              exportCommand.run(makeCtx({
+                positionals: [appDir],
+                flags: { sourcemaps: "hidden", platform: "ios", out: "out-ios" },
+              })),
+            0,
+          );
+          assertEquals(Deno.env.get(SOURCEMAPS_ENV), "hidden");
+          const out = res.logs.join("\n");
+          assertStringIncludes(out, "denext export (static) [ios]");
+          assertStringIncludes(out, "Exported ");
+          assertStringIncludes(out, "Skipped 1 dynamic route(s)");
+        },
+      );
+
+      // Clean web export with no dynamic routes covers default platform & empty skipped branch
+      await Deno.remove(join(appDir, "app/items"), { recursive: true });
+      await withEnv(
+        { [SOURCEMAPS_ENV]: undefined, [PLATFORM_ENV]: undefined, DENEXT_PHASE: undefined },
+        async () => {
+          const res = await expectExit(
+            () => exportCommand.run(makeCtx({ positionals: [appDir], flags: {} })),
+            0,
+          );
+          const out = res.logs.join("\n");
+          assertStringIncludes(out, "denext export (static)  ▸");
+          assertFalse(out.includes("Skipped "));
+        },
+      );
+    } finally {
+      await Deno.remove(appDir, { recursive: true });
+    }
   } finally {
-    await Deno.remove(appDir, { recursive: true });
+    if (prevBuildPhase === undefined) {
+      delete (globalThis as Record<symbol, unknown>)[buildPhaseSym];
+    } else {
+      (globalThis as Record<symbol, unknown>)[buildPhaseSym] = prevBuildPhase;
+    }
   }
 });
 
