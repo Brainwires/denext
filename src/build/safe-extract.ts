@@ -80,7 +80,7 @@ export function safeEntryPath(raw: string): string {
  * Whether symlink `linkPath` (normalized, relative to the root) pointing at `target` stays inside
  * the root. An absolute or backslash target is refused outright.
  */
-function symlinkStaysInside(linkPath: string, target: string): boolean {
+export function symlinkStaysInside(linkPath: string, target: string): boolean {
   if (target === "" || target.startsWith("/") || target.includes("\\") || target.includes("\0")) {
     return false;
   }

@@ -81,10 +81,10 @@ jobs:
         with:
           jobs: >-
             ${{ github.event_name == 'push' && github.ref != 'refs/heads/main'
-            && 'check=linux-x64 bundle_budget=linux-x64 cargo_audit=linux-x64 windows_resolve=windows-x64'
+            && 'check=linux-x64 bundle_budget=linux-x64 cargo_audit=linux-x64 lean_proofs=linux-x64 windows_resolve=windows-x64'
             || startsWith(github.event_name, 'pull_request')
-            && 'check=linux-x64 integration=linux-x64 next_compat=linux-x64 bundle_budget=linux-x64 cargo_audit=linux-x64 windows_tests=windows-x64-fast windows_resolve=windows-x64 macos_tests=macos-arm64'
-            || 'coverage_1=linux-x64-docker coverage_2=linux-x64 coverage_3=linux-x64 coverage_4=linux-x64 coverage_5=linux-x64 coverage_6=linux-x64 backend_integration=linux-x64 check=linux-x64 integration=linux-x64 next_compat=linux-x64 bundle_budget=linux-x64 cargo_audit=linux-x64 coverage_merge=~coverage_2 windows_tests=windows-x64-fast windows_resolve=windows-x64 macos_tests=macos-arm64' }}
+            && 'check=linux-x64 integration=linux-x64 next_compat=linux-x64 bundle_budget=linux-x64 cargo_audit=linux-x64 lean_proofs=linux-x64 windows_tests=windows-x64-fast windows_resolve=windows-x64 macos_tests=macos-arm64'
+            || 'coverage_1=linux-x64-docker coverage_2=linux-x64 coverage_3=linux-x64 coverage_4=linux-x64 coverage_5=linux-x64 coverage_6=linux-x64 backend_integration=linux-x64 check=linux-x64 integration=linux-x64 next_compat=linux-x64 bundle_budget=linux-x64 cargo_audit=linux-x64 lean_proofs=linux-x64 coverage_merge=~coverage_2 windows_tests=windows-x64-fast windows_resolve=windows-x64 macos_tests=macos-arm64' }}
           vars: ${{ toJSON(vars) }}
           runner-token: ${{ secrets.RUNNER_STATUS_TOKEN }}
         # windows_tests asks for windows-x64-fast: the label only the fast Windows host (win-x64,
@@ -1060,3 +1060,61 @@ jobs:
         with:
           path: ~\AppData\Local\deno
           key: ${{ runner.os }}-deno-${{ hashFiles('deno.lock') }}
+
+  # Formal Lean 4 proof verification & compiled-binary differential + stateful oracle testing.
+  # Kernel-checks every theorem in specs/lean/ via real `lake build` + `#print axioms` (zero
+  # `sorry`, zero untrusted axioms) and executes the compiled Lean oracle binary directly against
+  # Denext's live TypeScript security implementations under `DENEXT_REQUIRE_LEAN=1`.
+  lean-proofs:
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.plan || '{}').lean_proofs || 'ubuntu-latest' }}
+    if: ${{ !cancelled() }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Set up Deno
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: "2.9.6" # bootstraps the toolchain step below (see the header: what runs on what)
+
+      - name: Cache Deno dependencies
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.cache/deno
+          key: ${{ runner.os }}-deno-${{ hashFiles('deno.lock') }}
+          restore-keys: ${{ runner.os }}-deno-
+
+      - name: Cache Lean 4 toolchain (elan)
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.elan
+          key: ${{ runner.os }}-${{ runner.arch }}-elan-${{ hashFiles('specs/lean/lean-toolchain') }}
+
+      - name: Cache Lean Lake build artifacts
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: specs/lean/.lake
+          key: ${{ runner.os }}-${{ runner.arch }}-lake-${{ hashFiles('specs/lean/lean-toolchain', 'specs/lean/**/*.lean', 'specs/lean/lakefile.toml') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-lake-${{ hashFiles('specs/lean/lean-toolchain') }}-
+
+      - name: Install elan & pinned Lean 4 toolchain
+        shell: bash
+        run: |
+          if [ ! -x "$HOME/.elan/bin/lake" ]; then
+            curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+              | sh -s -- -y --default-toolchain none
+          fi
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.elan/bin:$PATH"
+          cd specs/lean
+          lake --version
+          lake build
+
+      - name: Put denext's Deno toolchain on PATH
+        run: deno run -A scripts/ci/toolchain-on-path.ts
+
+      - name: Run Lean 4 kernel verification & compiled security oracle suites
+        env:
+          DENEXT_REQUIRE_LEAN: "1"
+        run: deno test -A tests/lean-security-oracle.test.ts tests/lean-plugin.test.ts

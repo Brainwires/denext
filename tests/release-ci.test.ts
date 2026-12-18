@@ -86,6 +86,7 @@ Deno.test("release CI gate: the jobs a release needs, and what is unmet", () => 
     "macos-tests",
     "cargo-audit",
     "bundle-budget",
+    "lean-proofs",
   ]);
   assertEquals(unmetCiJobs(jobs("success")), []);
   assertEquals(

@@ -211,17 +211,48 @@ async function hasLakefile(dir: string): Promise<boolean> {
     (await exists(join(dir, "lakefile.lean")));
 }
 
-/** Default {@linkcode LeanHost} using `Deno.Command`. */
+function elanBinDir(): string | null {
+  const elanHome = Deno.env.get("ELAN_HOME");
+  if (elanHome) return join(elanHome, "bin");
+  const home = Deno.env.get("HOME") ?? Deno.env.get("USERPROFILE");
+  return home ? join(home, ".elan", "bin") : null;
+}
+
+async function resolveElanBin(cmd: string): Promise<{ cmd: string; binDir: string } | null> {
+  if (cmd.includes("/") || cmd.includes("\\")) return null;
+  const binDir = elanBinDir();
+  if (!binDir) return null;
+  const exe = Deno.build.os === "windows" ? `${cmd}.exe` : cmd;
+  const candidate = join(binDir, exe);
+  return (await exists(candidate)) ? { cmd: candidate, binDir } : null;
+}
+
+async function buildElanCommand(
+  cmd: string,
+  args: readonly string[],
+  cwd: string,
+  stdin?: string,
+): Promise<Deno.Command> {
+  const elan = await resolveElanBin(cmd);
+  const sep = Deno.build.os === "windows" ? ";" : ":";
+  const env = elan
+    ? { PATH: [elan.binDir, Deno.env.get("PATH")].filter(Boolean).join(sep) }
+    : undefined;
+  return new Deno.Command(elan?.cmd ?? cmd, {
+    args: [...args],
+    cwd,
+    ...(env ? { env } : {}),
+    stdin: stdin !== undefined ? "piped" : "null",
+    stdout: "piped",
+    stderr: "piped",
+  });
+}
+
+/** Default {@linkcode LeanHost} using `Deno.Command` (with `~/.elan/bin` fallback). */
 export const DEFAULT_LEAN_HOST: LeanHost = {
   async run(cmd, args, cwd, stdin) {
     try {
-      const command = new Deno.Command(cmd, {
-        args: [...args],
-        cwd,
-        stdin: stdin !== undefined ? "piped" : "null",
-        stdout: "piped",
-        stderr: "piped",
-      });
+      const command = await buildElanCommand(cmd, args, cwd, stdin);
       const child = command.spawn();
       if (stdin !== undefined && child.stdin) {
         const writer = child.stdin.getWriter();

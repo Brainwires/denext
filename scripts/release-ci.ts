@@ -34,6 +34,7 @@ export const RELEASE_CI_JOBS: readonly string[] = [
   "macos-tests",
   "cargo-audit",
   "bundle-budget",
+  "lean-proofs",
 ];
 
 /**
