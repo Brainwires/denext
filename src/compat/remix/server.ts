@@ -1512,18 +1512,13 @@ export async function unstable_parseMultipartFormData(
 /** Alias for {@link unstable_parseMultipartFormData} (React Router v7 stabilized name). */
 export const parseMultipartFormData = unstable_parseMultipartFormData;
 
-/** Options for {@link unstable_createMemoryUploadHandler}. */
-export interface MemoryUploadHandlerOptions {
-  /** Maximum bytes buffered per uploaded part (default: 3_000_000 / 3 MiB). */
-  maxPartSize?: number;
-}
-
 /**
  * Remix `unstable_createMemoryUploadHandler` — buffer each part in memory: a file part
- * becomes a `File`, a plain field becomes its string value. Enforces `maxPartSize` per part.
+ * becomes a `File`, a plain field becomes its string value. Enforces `maxPartSize` per part
+ * (default: 3_000_000 / 3 MiB).
  */
 export function unstable_createMemoryUploadHandler(
-  options: MemoryUploadHandlerOptions = {},
+  options: { maxPartSize?: number } = {},
 ): UploadHandler {
   const maxPartSize = options.maxPartSize ?? 3_000_000;
   return async (part) => {
