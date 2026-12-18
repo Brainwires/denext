@@ -71,9 +71,9 @@ import { packedRecords } from "./packed-text.ts";
  * imports the package, as published.
  */
 const local = checkoutFile("../../packages/docs-corpus/native-templates.ts", import.meta.url);
-const pack: { NATIVE_TEMPLATES_BROTLI_BASE64: string } = local
-  ? await import(local)
-  : await import("@denext/docs-corpus/native-templates");
+const pack: { NATIVE_TEMPLATES_BROTLI_BASE64: string } = await (local
+  ? import(local)
+  : import("@denext/docs-corpus/native-templates"));
 
 /** Every native template record, by source module and export name. */
 export const NATIVE_TEMPLATES = packedRecords(
