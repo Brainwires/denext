@@ -54,7 +54,7 @@ import {
 } from "../src/build/runtime-channel.ts";
 import { MIN_RUNTIME } from "../src/build/deno-version.ts";
 import { rollbackToolchainPin } from "../src/build/deno-toolchain.ts";
-import { sha256Hex } from "../src/build/signed-envelope.ts";
+import { sha256TextHex as sha256Hex } from "../src/build/signed-envelope.ts";
 import { toBase64 } from "../src/build/ota-signing.ts";
 import {
   freshRevocationList,

@@ -65,6 +65,13 @@ import {
 } from "../src/build/runtime-revocations.ts";
 import { fromBase64, toBase64 } from "../src/build/ota-signing.ts";
 import { spkiSha256 } from "../src/build/signed-envelope.ts";
+import {
+  DEFAULT_SIGNING_ALGORITHM,
+  generateSigningKeyPair,
+  importSigningKeyDer,
+  parseSigningAlgorithm,
+  type SigningAlgorithm,
+} from "../src/build/signing-algorithms.ts";
 import { compareDenoVersions } from "../src/build/deno-version.ts";
 import toolchainPinJson from "../src/build/deno-toolchain-pin.json" with { type: "json" };
 import runtimePinJson from "../src/build/desktop-runtime-pin.json" with { type: "json" };
@@ -168,10 +175,14 @@ export function realDeps(): RevocationsDeps {
 // ---------------------------------------------------------------------------------------------
 // Keys.
 
-/** A keychain slot: `active` signs; `backup` is kept offline for a rotation. */
+/** A keychain slot: `active`/`backup` (classical) or `pqc-active`/`pqc-backup` (post-quantum). */
 function slotOf(raw: unknown): string {
   const slot = typeof raw === "string" ? raw : "active";
-  if (slot !== "active" && slot !== "backup") fail(`--slot must be active or backup (got ${slot})`);
+  if (
+    slot !== "active" && slot !== "backup" && slot !== "pqc-active" && slot !== "pqc-backup"
+  ) {
+    fail(`--slot must be active, backup, pqc-active or pqc-backup (got ${slot})`);
+  }
   return slot;
 }
 
@@ -180,9 +191,10 @@ function slotOf(raw: unknown): string {
  * stdin — never on a command line, never printed — and the public key returned.
  *
  * @param deps Seams.
- * @param slot `active` or `backup`.
+ * @param slot `active`, `backup`, `pqc-active` or `pqc-backup`.
  * @param force Replace an existing item.
  * @param service The keychain item's service (default the revocation list's).
+ * @param algorithm Signing algorithm (default `ecdsa-p256`; e.g. `ml-dsa-65`, `slh-dsa-sha2-128s`).
  * @returns The public key (base64 SPKI).
  */
 export async function keygen(
@@ -190,6 +202,7 @@ export async function keygen(
   slot: string,
   force: boolean,
   service: string = KEYCHAIN_SERVICE,
+  algorithm: SigningAlgorithm = DEFAULT_SIGNING_ALGORITHM,
 ): Promise<string> {
   const exists = await deps.run("security", [
     "find-generic-password",
@@ -201,11 +214,7 @@ export async function keygen(
   if (exists.code === 0 && !force) {
     fail(`the keychain already holds ${service} / ${slot}; --force replaces it`);
   }
-  const pair = await crypto.subtle.generateKey(
-    { name: "ECDSA", namedCurve: "P-256" },
-    true,
-    ["sign", "verify"],
-  );
+  const pair = await generateSigningKeyPair(algorithm);
   const pkcs8 = toBase64(new Uint8Array(await crypto.subtle.exportKey("pkcs8", pair.privateKey)));
   const spki = toBase64(new Uint8Array(await crypto.subtle.exportKey("spki", pair.publicKey)));
   const add = await deps.run(
@@ -219,9 +228,10 @@ export async function keygen(
 
 /**
  * A signing key from the keychain (`security find-generic-password -w`; never printed).
+ * Auto-detects ECDSA P-256, ML-DSA-*, or SLH-DSA-* from its PKCS#8 OID.
  *
  * @param deps Seams.
- * @param slot `active` (default) or `backup`.
+ * @param slot `active` (default), `backup`, `pqc-active` or `pqc-backup`.
  * @param service The keychain item's service (default the revocation list's).
  * @param keygenTask The task that makes one, for the message.
  * @returns The private key.
@@ -244,15 +254,11 @@ export async function signingKey(
     fail(`no ${service} / ${slot} key in the keychain (\`${keygenTask}\`)`);
   }
   try {
-    return await crypto.subtle.importKey(
-      "pkcs8",
-      fromBase64(got.stdout.trim()) as BufferSource,
-      { name: "ECDSA", namedCurve: "P-256" },
-      false,
-      ["sign"],
-    );
+    return await importSigningKeyDer(fromBase64(got.stdout.trim()), false);
   } catch {
-    return fail(`the keychain item ${service} / ${slot} is not a P-256 private key`);
+    return fail(
+      `the keychain item ${service} / ${slot} is not a P-256, ML-DSA, or SLH-DSA private key`,
+    );
   }
 }
 
@@ -933,8 +939,15 @@ export async function main(args: string[], deps: RevocationsDeps = realDeps()): 
   switch (command) {
     case "keygen": {
       const slot = slotOf(flags.slot);
-      const pub = await keygen(deps, slot, flags.force === true);
-      deps.log(`stored the ${slot} private key in the keychain (${KEYCHAIN_SERVICE} / ${slot}).`);
+      const alg = typeof flags.algorithm === "string"
+        ? parseSigningAlgorithm(flags.algorithm)
+        : slot.startsWith("pqc-")
+        ? "ml-dsa-65"
+        : DEFAULT_SIGNING_ALGORITHM;
+      const pub = await keygen(deps, slot, flags.force === true, KEYCHAIN_SERVICE, alg);
+      deps.log(
+        `stored the ${slot} (${alg}) private key in the keychain (${KEYCHAIN_SERVICE} / ${slot}).`,
+      );
       deps.log(
         `public key — paste it into the ${slot} slot of src/build/runtime-revocation-keys.ts:`,
       );

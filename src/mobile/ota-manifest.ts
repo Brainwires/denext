@@ -171,6 +171,18 @@ export interface OtaManifest {
    * `signature`).
    */
   readonly appSignature?: string;
+  /**
+   * Optional post-quantum co-signature (standard padded base64 of ML-DSA or SLH-DSA signature over
+   * {@linkcode otaSignaturePayload}) for hybrid classical + PQC verification. Ignored by older
+   * native shells that only verify `signature`; required by verifiers configured with a PQC public
+   * key.
+   */
+  readonly pqcSignature?: string;
+  /**
+   * Optional post-quantum co-signature over {@linkcode otaAppSignaturePayload} (v5 payload with
+   * `appId`), written beside `pqcSignature` whenever a hybrid-signed manifest has an `appId`.
+   */
+  readonly pqcAppSignature?: string;
   /** Every file of the UI, sorted by path. */
   readonly files: ReadonlyArray<OtaManifestFile>;
 }
@@ -637,6 +649,8 @@ const OPTIONAL_FIELDS: Readonly<Record<string, (value: unknown) => boolean>> = {
   appId: isOtaAppId,
   signature: (v) => typeof v === "string",
   appSignature: (v) => typeof v === "string",
+  pqcSignature: (v) => typeof v === "string",
+  pqcAppSignature: (v) => typeof v === "string",
 };
 
 /**

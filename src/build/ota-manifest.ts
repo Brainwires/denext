@@ -151,6 +151,7 @@ export async function writeOtaManifest(
   dir: string,
   meta: OtaManifestMeta = {},
   signingKey?: CryptoKey,
+  pqcSigningKey?: CryptoKey,
 ): Promise<OtaManifest> {
   try {
     if (!(await Deno.stat(join(dir, "index.html"))).isFile) throw new Error("not a file");
@@ -170,7 +171,9 @@ export async function writeOtaManifest(
   // version covers the target.
   if (meta.platform !== undefined) await writePlatformStamp(dir, meta.platform);
   const collected = await collectOtaManifest(dir, stamped);
-  const manifest = signingKey ? await signOtaManifest(collected, signingKey) : collected;
+  const manifest = signingKey
+    ? await signOtaManifest(collected, signingKey, pqcSigningKey)
+    : collected;
   const target = join(dir, ...OTA_MANIFEST_PATH.split("/"));
   await Deno.mkdir(dirname(target), { recursive: true });
   const temp = await Deno.makeTempFile({ dir: dirname(target), prefix: ".ota-", suffix: ".tmp" });

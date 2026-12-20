@@ -43,7 +43,7 @@ import {
 import {
   keySetId,
   parseEnvelope,
-  sha256Hex,
+  sha256TextHex as sha256Hex,
   signWithKeys,
   spkiSha256,
 } from "../src/build/signed-envelope.ts";

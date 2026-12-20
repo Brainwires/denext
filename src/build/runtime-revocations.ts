@@ -52,11 +52,12 @@ import {
   type SignedEnvelope,
   signWithKeys,
   toolchainCacheRoot,
-  verifyingKey,
+  verifyEnvelopePolicy,
   writeQuietly,
 } from "./signed-envelope.ts";
 import {
   RUNTIME_REVOCATION_MIN_SEQUENCE,
+  RUNTIME_REVOCATION_PQC_PUBLIC_KEYS,
   RUNTIME_REVOCATION_PUBLIC_KEYS,
 } from "./runtime-revocation-keys.ts";
 
@@ -147,12 +148,10 @@ export interface RuntimeRevocationList {
   readonly revokedChannelKeys?: readonly string[];
 }
 
-/** The served document. */
-export interface RevocationEnvelope {
-  readonly signed: string;
-  /** Base64 raw r‖s. */
-  readonly signature: string;
-}
+/** The served document: `{ signed, signature }` (one key) or `{ signed, signatures }` (rotation or hybrid). */
+export type RevocationEnvelope =
+  | { readonly signed: string; readonly signature: string }
+  | { readonly signed: string; readonly signatures: readonly string[] };
 
 /** Why a list was refused. */
 export type RevocationProblem =
@@ -295,7 +294,7 @@ export async function verifyRevocationDocument(
   options: VerifyRevocationOptions = {},
 ): Promise<RuntimeRevocationList | null> {
   const e = envelopeOf(text);
-  if (await verifyingKey(e, REVOCATION_SIGNATURE_DOMAIN, keys) === null) {
+  if (await verifyEnvelopePolicy(e, REVOCATION_SIGNATURE_DOMAIN, keys) === null) {
     throw new RevocationListError("signature", "the signature does not verify");
   }
   let payload: { schema?: unknown };
@@ -330,20 +329,23 @@ export async function verifyRevocationDocument(
 }
 
 /**
- * Sign `list` into the served envelope (`scripts/runtime-revocations.ts`).
+ * Sign `list` into the served envelope (`scripts/runtime-revocations.ts`). Accepts one key
+ * (producing `{ signed, signature }`) or several keys (e.g. hybrid classical + PQC or a key
+ * rotation, producing `{ signed, signatures }`).
  *
  * @param list The payload (checked first).
- * @param key The ECDSA P-256 private key.
+ * @param key One signing private key, or a list of signing private keys.
  * @returns The envelope, ready to `JSON.stringify` and publish.
  */
 export async function signRevocationList(
   list: RuntimeRevocationList,
-  key: CryptoKey,
+  key: CryptoKey | readonly CryptoKey[],
 ): Promise<RevocationEnvelope> {
   checkRevocationList(list);
   const signed = JSON.stringify(list);
-  const [signature] = await signWithKeys(signed, REVOCATION_SIGNATURE_DOMAIN, [key]);
-  return { signed, signature };
+  const keys = Array.isArray(key) ? key : [key];
+  const signatures = await signWithKeys(signed, REVOCATION_SIGNATURE_DOMAIN, keys);
+  return signatures.length === 1 ? { signed, signature: signatures[0] } : { signed, signatures };
 }
 
 /**
@@ -414,7 +416,11 @@ export function honourRevocationKeysFileForTests(on = true): void {
  */
 export function revocationKeys(env: EnvGet = processEnv): string[] {
   const file = keysFileHonoured ? env(REVOCATION_KEYS_FILE_ENV) : undefined;
-  if (!file) return RUNTIME_REVOCATION_PUBLIC_KEYS.filter((k) => k !== "");
+  if (!file) {
+    return [...RUNTIME_REVOCATION_PUBLIC_KEYS, ...RUNTIME_REVOCATION_PQC_PUBLIC_KEYS].filter((k) =>
+      k !== ""
+    );
+  }
   return readKeysFile(file);
 }
 

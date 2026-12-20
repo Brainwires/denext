@@ -52,10 +52,14 @@ import {
 
 export { derToRawEcdsa, hex, WebAuthnError, type WebAuthnErrorCode } from "./webauthn-der.ts";
 
-/** A COSE algorithm this relying party verifies: ES256, RS256 or EdDSA (Ed25519). */
-export type PasskeyAlgorithm = -7 | -257 | -8;
+/**
+ * A COSE algorithm this relying party verifies: ES256 (`-7`), RS256 (`-257`), EdDSA (`-8`,
+ * Ed25519), or NIST post-quantum ML-DSA (`-48` ML-DSA-44, `-49` ML-DSA-65, `-50` ML-DSA-87;
+ * RFC 9864 / IANA COSE Algorithms).
+ */
+export type PasskeyAlgorithm = -7 | -257 | -8 | -48 | -49 | -50;
 
-/** The supported algorithms, in the preference order offered to the client. */
+/** The default algorithms offered to clients today (classical + Ed25519 for browser compatibility). */
 export const PASSKEY_ALGORITHMS: readonly PasskeyAlgorithm[] = [-8, -7, -257];
 
 const encoder = new TextEncoder();
@@ -286,10 +290,35 @@ function coseBytes(map: Map<number | string, unknown>, label: number, size?: num
   return value;
 }
 
+const ML_DSA_COSE: Readonly<Record<number, { name: string; pubBytes: number }>> = {
+  [-48]: { name: "ML-DSA-44", pubBytes: 1312 },
+  [-49]: { name: "ML-DSA-65", pubBytes: 1952 },
+  [-50]: { name: "ML-DSA-87", pubBytes: 2592 },
+};
+
+async function importMlDsaCoseKey(
+  map: Map<string | number, unknown>,
+  alg: -48 | -49 | -50,
+): Promise<CredentialKey> {
+  const spec = ML_DSA_COSE[alg];
+  const pub = coseBytes(map, -1, spec.pubBytes);
+  const key = await crypto.subtle.importKey(
+    "jwk",
+    { kty: "AKP", alg: spec.name, pub: base64UrlEncode(pub), ext: true } as JsonWebKey,
+    { name: spec.name },
+    false,
+    ["verify"],
+  ).catch(() => {
+    throw new WebAuthnError("algorithm", `the ${spec.name} key is invalid`);
+  });
+  return { alg, key };
+}
+
 /**
  * Import a COSE_Key (WebAuthn §5.8.5): EC2 / P-256 for ES256 (kty 2, crv 1, 32-byte x and y),
- * RSA for RS256 (kty 3, n, e), OKP / Ed25519 for EdDSA (kty 1, crv 6, 32-byte x). The `alg`
- * label must be present and agree with the key type; anything else is refused.
+ * RSA for RS256 (kty 3, n, e), OKP / Ed25519 for EdDSA (kty 1, crv 6, 32-byte x), or AKP for
+ * ML-DSA-44/65/87 (kty 7, alg -48/-49/-50, -1 pub). The `alg` label must be present and agree
+ * with the key type; anything else is refused.
  *
  * @param bytes The COSE_Key, as stored at registration.
  * @returns The algorithm and the imported key.
@@ -342,6 +371,9 @@ async function importCredentialKey(bytes: Uint8Array): Promise<CredentialKey> {
     });
     return { alg: -8, key };
   }
+  if (kty === 7 && typeof alg === "number" && Object.hasOwn(ML_DSA_COSE, alg)) {
+    return await importMlDsaCoseKey(map, alg as -48 | -49 | -50);
+  }
   throw new WebAuthnError("algorithm", "unsupported credential algorithm");
 }
 
@@ -368,7 +400,15 @@ async function verifySignature(
       data as BufferSource,
     );
   }
-  const name = key.alg === -257 ? "RSASSA-PKCS1-v1_5" : "Ed25519";
+  const name = key.alg === -257
+    ? "RSASSA-PKCS1-v1_5"
+    : key.alg === -8
+    ? "Ed25519"
+    : key.alg === -48
+    ? "ML-DSA-44"
+    : key.alg === -49
+    ? "ML-DSA-65"
+    : "ML-DSA-87";
   return await crypto.subtle.verify(name, key.key, signature as BufferSource, data as BufferSource);
 }
 
@@ -743,6 +783,9 @@ async function importCertificateKey(cert: Certificate, alg: number): Promise<Cre
     [-7]: [-7, { name: "ECDSA", namedCurve: "P-256" }],
     [-257]: [-257, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }],
     [-8]: [-8, { name: "Ed25519" }],
+    [-48]: [-48, { name: "ML-DSA-44" }],
+    [-49]: [-49, { name: "ML-DSA-65" }],
+    [-50]: [-50, { name: "ML-DSA-87" }],
   };
   const entry = algorithms[alg];
   check(entry, "attestation", "unsupported attestation algorithm");

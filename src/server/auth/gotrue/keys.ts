@@ -57,14 +57,15 @@ export interface SupabaseKeysConfig {
    */
   jwtSecret?: string;
   /**
-   * ES256 signing keys as private JWKs (EC P-256 with `d`), current first: the first signs new
-   * access tokens; all of them verify, and their public halves are published as the JWKS.
+   * Asymmetric signing keys as private JWKs (EC P-256 / `ES256`, OKP Ed25519 / `EdDSA`, or NIST
+   * post-quantum AKP `ML-DSA-44/65/87` / `SLH-DSA-*`), current first: the first signs new access
+   * tokens; all of them verify, and their public halves are published as the JWKS.
    * Default: `DENEXT_JWT_SIGNING_KEYS` (a JSON JWK, or a JSON array of them).
    */
   signingKeys?: JsonWebKey | JsonWebKey[];
 }
 
-/** One ES256 key: its id, the private key (signing) and the public JWK (JWKS + verifying). */
+/** One asymmetric signing key: its id, algorithm, private key (signing) and public JWK (JWKS + verifying). */
 export interface SupabaseSigningKey {
   /** The key id (`kid`). */
   kid: string;
@@ -73,7 +74,7 @@ export interface SupabaseSigningKey {
   /** The public key. */
   publicKey: CryptoKey;
   /** The public JWK, as the JWKS publishes it. */
-  publicJwk: JsonWebKey & { kid: string; alg: "ES256"; use: "sig" };
+  publicJwk: JsonWebKey & { kid: string; alg: string; use: "sig" };
 }
 
 /** Resolved key material. Build it with {@linkcode resolveSupabaseKeys}. */
@@ -141,36 +142,98 @@ function anyEqual(candidate: Uint8Array, accepted: Uint8Array[]): boolean {
   return found;
 }
 
-/** The RFC 7638 thumbprint of an EC public key — the `kid` when the JWK names none. */
-async function thumbprint(jwk: JsonWebKey): Promise<string> {
-  const canonical = `{"crv":"${jwk.crv}","kty":"EC","x":"${jwk.x}","y":"${jwk.y}"}`;
+/** Supported NIST post-quantum AKP JWS algorithms (RFC 9864) and their signature sizes. */
+const AKP_SIGNATURE_BYTES: Readonly<Record<string, number>> = {
+  "ML-DSA-44": 2420,
+  "ML-DSA-65": 3309,
+  "ML-DSA-87": 4627,
+  "SLH-DSA-SHA2-128s": 7856,
+  "SLH-DSA-SHA2-192s": 16224,
+  "SLH-DSA-SHA2-256s": 29792,
+  "SLH-DSA-SHAKE-128s": 7856,
+  "SLH-DSA-SHAKE-256s": 29792,
+};
+
+/** The RFC 7638 / RFC 9864 thumbprint of a public key — the `kid` when the JWK names none. */
+async function thumbprint(canonical: string): Promise<string> {
   return base64UrlEncode(await digest(canonical));
 }
 
-async function importSupabaseSigningKey(jwk: JsonWebKey): Promise<SupabaseSigningKey> {
-  if (jwk.kty !== "EC" || jwk.crv !== "P-256" || !jwk.x || !jwk.y) {
-    throw new TypeError("supabase keys: a signing key must be an EC P-256 JWK");
-  }
-  const named = jwk as JsonWebKey & { kid?: string };
-  const kid = typeof named.kid === "string" && named.kid !== "" ? named.kid : await thumbprint(jwk);
-  const params = { name: "ECDSA", namedCurve: "P-256" } as const;
-  const publicJwk = { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y };
+type ExtendedJwk = JsonWebKey & { kid?: string; pub?: string; priv?: string };
+
+async function resolveKid(named: ExtendedJwk, canonical: string): Promise<string> {
+  return typeof named.kid === "string" && named.kid !== ""
+    ? named.kid
+    : await thumbprint(canonical);
+}
+
+async function importAsymmetricPair(
+  publicJwk: JsonWebKey,
+  privateJwk: JsonWebKey | null,
+  params: AlgorithmIdentifier | EcKeyImportParams,
+  kid: string,
+  alg: string,
+): Promise<SupabaseSigningKey> {
   const publicKey = await crypto.subtle.importKey("jwk", publicJwk, params, false, ["verify"]);
-  const privateKey = jwk.d
-    ? await crypto.subtle.importKey(
-      "jwk",
-      { ...publicJwk, d: jwk.d },
-      params,
-      false,
-      ["sign"],
-    )
+  const privateKey = privateJwk
+    ? await crypto.subtle.importKey("jwk", privateJwk, params, false, ["sign"])
     : null;
-  return {
+  return { kid, privateKey, publicKey, publicJwk: { ...publicJwk, kid, alg, use: "sig" } };
+}
+
+async function importEcKey(jwk: ExtendedJwk): Promise<SupabaseSigningKey | null> {
+  if (jwk.kty !== "EC" || jwk.crv !== "P-256" || !jwk.x || !jwk.y) return null;
+  const kid = await resolveKid(
+    jwk,
+    `{"crv":"${jwk.crv}","kty":"EC","x":"${jwk.x}","y":"${jwk.y}"}`,
+  );
+  const pub = { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y };
+  return await importAsymmetricPair(
+    pub,
+    jwk.d ? { ...pub, d: jwk.d } : null,
+    { name: "ECDSA", namedCurve: "P-256" },
     kid,
-    privateKey,
-    publicKey,
-    publicJwk: { ...publicJwk, kid, alg: "ES256", use: "sig" },
-  };
+    "ES256",
+  );
+}
+
+async function importEd25519Key(jwk: ExtendedJwk): Promise<SupabaseSigningKey | null> {
+  if (jwk.kty !== "OKP" || jwk.crv !== "Ed25519" || !jwk.x) return null;
+  const kid = await resolveKid(jwk, `{"crv":"Ed25519","kty":"OKP","x":"${jwk.x}"}`);
+  const pub = { kty: "OKP", crv: "Ed25519", x: jwk.x };
+  return await importAsymmetricPair(
+    pub,
+    jwk.d ? { ...pub, d: jwk.d } : null,
+    { name: "Ed25519" },
+    kid,
+    "EdDSA",
+  );
+}
+
+async function importAkpKey(jwk: ExtendedJwk): Promise<SupabaseSigningKey | null> {
+  const alg = jwk.alg;
+  if (
+    jwk.kty !== "AKP" || typeof alg !== "string" || !Object.hasOwn(AKP_SIGNATURE_BYTES, alg) ||
+    typeof jwk.pub !== "string" || jwk.pub === ""
+  ) {
+    return null;
+  }
+  const kid = await resolveKid(jwk, `{"alg":"${alg}","kty":"AKP","pub":"${jwk.pub}"}`);
+  const pub = { kty: "AKP", alg, pub: jwk.pub } as JsonWebKey;
+  const priv = typeof jwk.priv === "string" && jwk.priv !== ""
+    ? { ...pub, priv: jwk.priv } as JsonWebKey
+    : null;
+  return await importAsymmetricPair(pub, priv, { name: alg }, kid, alg);
+}
+
+async function importSupabaseSigningKey(jwk: JsonWebKey): Promise<SupabaseSigningKey> {
+  const named = jwk as ExtendedJwk;
+  const imported = await importEcKey(named) ?? await importEd25519Key(named) ??
+    await importAkpKey(named);
+  if (imported) return imported;
+  throw new TypeError(
+    "supabase keys: a signing key must be an EC P-256, OKP Ed25519, or ML-DSA/SLH-DSA AKP JWK",
+  );
 }
 
 function parseSigningKeys(value: string): JsonWebKey[] {
@@ -306,9 +369,22 @@ export function supabaseJwks(keys: SupabaseKeys): { keys: JsonWebKey[] } {
   return { keys: keys.ec.map((key) => ({ ...key.publicJwk })) };
 }
 
+/** WebCrypto sign/verify algorithm for an asymmetric Supabase signing key's JWS `alg`. */
+function asymmetricSignParams(alg: string): AlgorithmIdentifier | EcdsaParams {
+  if (alg === "ES256") return { name: "ECDSA", hash: "SHA-256" };
+  if (alg === "EdDSA") return { name: "Ed25519" };
+  return { name: alg };
+}
+
+/** Expected raw signature byte length for an asymmetric Supabase signing key's JWS `alg`. */
+function asymmetricSignatureLength(alg: string): number | null {
+  if (alg === "ES256" || alg === "EdDSA") return 64;
+  return AKP_SIGNATURE_BYTES[alg] ?? null;
+}
+
 /**
- * Sign claims as a compact JWT: ES256 under the current signing key, else HS256 under the
- * legacy secret.
+ * Sign claims as a compact JWT: using the current asymmetric signing key (`ES256`, `EdDSA`,
+ * `ML-DSA-*`, or `SLH-DSA-*`), else `HS256` under the legacy secret.
  *
  * @param keys The resolved keys.
  * @param claims The claims (`exp` must be set by the caller).
@@ -319,9 +395,9 @@ export async function signSupabaseJwt(
   keys: SupabaseKeys,
   claims: Record<string, unknown>,
 ): Promise<string> {
-  const ec = keys.ec[0];
-  const header = ec?.privateKey
-    ? { alg: "ES256", kid: ec.kid, typ: "JWT" }
+  const active = keys.ec[0];
+  const header = active?.privateKey
+    ? { alg: active.publicJwk.alg, kid: active.kid, typ: "JWT" }
     : keys.hmac
     ? { alg: "HS256", typ: "JWT" }
     : null;
@@ -334,10 +410,10 @@ export async function signSupabaseJwt(
   const input = `${base64UrlEncode(encoder.encode(JSON.stringify(header)))}.${
     base64UrlEncode(encoder.encode(JSON.stringify(claims)))
   }`;
-  const signature = header.alg === "ES256"
+  const signature = header.alg !== "HS256"
     ? await crypto.subtle.sign(
-      { name: "ECDSA", hash: "SHA-256" },
-      ec.privateKey!,
+      asymmetricSignParams(header.alg),
+      active.privateKey!,
       encoder.encode(input),
     )
     : await crypto.subtle.sign("HMAC", keys.hmac!, encoder.encode(input));
@@ -361,7 +437,7 @@ interface Parsed {
 }
 
 function parse(token: string): Parsed {
-  if (token.length > 16384 || !looksLikeJwt(token)) throw bad("invalid JWT: malformed");
+  if (token.length > 49152 || !looksLikeJwt(token)) throw bad("invalid JWT: malformed");
   const [h, p, s] = token.split(".");
   try {
     const header = JSON.parse(decoder.decode(base64UrlDecode(h)));
@@ -392,15 +468,17 @@ async function verifySignature(keys: SupabaseKeys, parsed: Parsed): Promise<bool
       input as BufferSource,
     );
   }
-  if (header.alg !== "ES256") return false;
-  // A raw P-256 ECDSA signature is exactly 64 bytes (r || s).
-  if (signature.byteLength !== 64) return false;
-  const candidates = typeof header.kid === "string"
-    ? keys.ec.filter((key) => key.kid === header.kid)
-    : keys.ec;
+  if (typeof header.alg !== "string") return false;
+  const expectedLen = asymmetricSignatureLength(header.alg);
+  if (expectedLen === null || signature.byteLength !== expectedLen) return false;
+  const candidates = keys.ec.filter((key) =>
+    key.publicJwk.alg === header.alg &&
+    (typeof header.kid !== "string" || key.kid === header.kid)
+  );
+  const verifyParams = asymmetricSignParams(header.alg);
   for (const key of candidates) {
     const ok = await crypto.subtle.verify(
-      { name: "ECDSA", hash: "SHA-256" },
+      verifyParams,
       key.publicKey,
       signature as BufferSource,
       input as BufferSource,
@@ -549,24 +627,50 @@ function randomKey(prefix: string): string {
 }
 
 /**
- * Generate a new key set: a publishable key, a secret key and an ES256 signing key — plus,
- * with `legacy`, a JWT secret and the `anon` / `service_role` JWTs signed with it (valid ten
- * years, like Supabase's).
+ * Generate a new key set: a publishable key, a secret key and an asymmetric signing key (default
+ * `ES256`; optionally `EdDSA`, `ML-DSA-44/65/87`, or `SLH-DSA-SHA2-128s`) — plus, with `legacy`,
+ * a JWT secret and the `anon` / `service_role` JWTs signed with it (valid ten years, like
+ * Supabase's).
  *
- * @param options `legacy`: also mint the HS256 keys.
+ * @param options `legacy`: also mint the HS256 keys; `algorithm`: signing algorithm (default `"ES256"`).
  * @returns The keys. Store them as environment secrets; never commit them.
  */
 export async function generateSupabaseKeys(
-  options: { legacy?: boolean } = {},
+  options: { legacy?: boolean; algorithm?: string } = {},
 ): Promise<GeneratedSupabaseKeys> {
-  const pair = await crypto.subtle.generateKey(
-    { name: "ECDSA", namedCurve: "P-256" },
-    true,
-    ["sign", "verify"],
-  );
-  const jwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
-  const kid = await thumbprint(jwk);
-  const signingKey = { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y, d: jwk.d, kid };
+  const alg = options.algorithm ?? "ES256";
+  let signingKey: JsonWebKey & { kid: string; pub?: string; priv?: string };
+  if (alg === "ES256") {
+    const pair = await crypto.subtle.generateKey(
+      { name: "ECDSA", namedCurve: "P-256" },
+      true,
+      ["sign", "verify"],
+    );
+    const jwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+    const kid = await thumbprint(`{"crv":"${jwk.crv}","kty":"EC","x":"${jwk.x}","y":"${jwk.y}"}`);
+    signingKey = { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y, d: jwk.d, kid };
+  } else if (alg === "EdDSA") {
+    const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, [
+      "sign",
+      "verify",
+    ]) as CryptoKeyPair;
+    const jwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+    const kid = await thumbprint(`{"crv":"Ed25519","kty":"OKP","x":"${jwk.x}"}`);
+    signingKey = { kty: "OKP", crv: "Ed25519", x: jwk.x, d: jwk.d, kid };
+  } else if (Object.hasOwn(AKP_SIGNATURE_BYTES, alg)) {
+    const pair = await crypto.subtle.generateKey({ name: alg }, true, [
+      "sign",
+      "verify",
+    ]) as CryptoKeyPair;
+    const jwk = await crypto.subtle.exportKey("jwk", pair.privateKey) as JsonWebKey & {
+      pub: string;
+      priv: string;
+    };
+    const kid = await thumbprint(`{"alg":"${alg}","kty":"AKP","pub":"${jwk.pub}"}`);
+    signingKey = { kty: "AKP", alg, pub: jwk.pub, priv: jwk.priv, kid };
+  } else {
+    throw new TypeError(`supabase keys: unsupported signing algorithm ${JSON.stringify(alg)}`);
+  }
   const out: GeneratedSupabaseKeys = {
     publishableKey: randomKey("sb_publishable_"),
     secretKey: randomKey("sb_secret_"),

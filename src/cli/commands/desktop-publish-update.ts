@@ -9,7 +9,11 @@
 
 import { join, resolve } from "@std/path";
 import type { CommandContext } from "../command.ts";
-import { loadOtaSigningKey, OTA_SIGNING_KEY_ENV } from "../../build/ota-signing.ts";
+import {
+  loadOtaPqcSigningKey,
+  loadOtaSigningKey,
+  OTA_SIGNING_KEY_ENV,
+} from "../../build/ota-signing.ts";
 import {
   APP_UPDATE_MANIFEST_FILE,
   appUpdateExpiryWarning,
@@ -67,7 +71,7 @@ async function publishFromFlags(flags: Record<string, unknown>, dir: string): Pr
   const fresh = freshnessFromFlags(opt);
   const outDir = resolve(dir, opt("out") ?? join("dist", "updates"));
   if (flags.resign === true) {
-    return await resign(join(outDir, APP_UPDATE_MANIFEST_FILE), fresh, opt("key"));
+    return await resign(join(outDir, APP_UPDATE_MANIFEST_FILE), fresh, opt("key"), opt("pqc-key"));
   }
   const artifact = required(opt("artifact"), "pass the packaged app with --artifact <path>");
   const urlBase = required(
@@ -84,6 +88,7 @@ async function publishFromFlags(flags: Record<string, unknown>, dir: string): Pr
     'no version: set deno.json (or package.json) "version" or pass --app-version',
   );
   const key = await requireKey(opt("key"));
+  const pqcKey = await loadOtaPqcSigningKey(opt("pqc-key"));
   const r = await publishAppUpdate({
     artifact: resolve(dir, artifact),
     app,
@@ -91,6 +96,7 @@ async function publishFromFlags(flags: Record<string, unknown>, dir: string): Pr
     urlBase,
     outDir,
     key,
+    ...(pqcKey ? { pqcKey } : {}),
     platform: opt("platform"),
     minVersion: opt("min-version"),
     releaseNotes: opt("notes"),
@@ -129,9 +135,11 @@ async function resign(
   manifest: string,
   fresh: AppUpdateFreshnessOptions,
   keyPath: string | undefined,
+  pqcKeyPath: string | undefined,
 ): Promise<void> {
   const key = await requireKey(keyPath);
-  const r = await resignAppUpdate({ manifest, key, ...fresh });
+  const pqcKey = await loadOtaPqcSigningKey(pqcKeyPath);
+  const r = await resignAppUpdate({ manifest, key, ...(pqcKey ? { pqcKey } : {}), ...fresh });
   console.log(
     `\n  denext desktop — re-signed ${r.app} ${r.version}\n` +
       `    manifest  ${manifest} (sequence ${r.sequence}; expires ${r.expiresAt})\n\n` +

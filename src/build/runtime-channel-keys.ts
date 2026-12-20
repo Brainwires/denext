@@ -22,6 +22,17 @@ export const RUNTIME_CHANNEL_PUBLIC_KEYS: readonly [active: string, backup: stri
 ];
 
 /**
+ * Post-quantum runtime channel public keys (base64 SPKI, e.g. ML-DSA-65 or SLH-DSA-SHA2-128s):
+ * `[active, backup]`. Empty until populated via `deno task runtime:keygen --slot pqc-active
+ * --algorithm ml-dsa-65`; once non-empty, `verifyRuntimeChannel` requires hybrid classical + PQC
+ * verification (both a classical and a PQC signature must verify).
+ */
+export const RUNTIME_CHANNEL_PQC_PUBLIC_KEYS: readonly [active: string, backup: string] = [
+  "",
+  "",
+];
+
+/**
  * The sequence of the channel index published when this denext was released: an index below it is
  * never taken, so a fresh machine can't be handed an older, still-valid index that hides a newer
  * yank. `deno task release` raises it to the published index's sequence before the release commit

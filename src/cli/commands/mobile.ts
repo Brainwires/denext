@@ -44,9 +44,14 @@ import { parseRfc3339 } from "../../build/app-update.ts";
 import { isOtaAppId, type OtaManifest } from "../../mobile/ota-manifest.ts";
 import {
   generateOtaKeyPair,
+  loadOtaPqcSigningKey,
   loadOtaSigningKey,
   parseOtaPublicKey,
 } from "../../build/ota-signing.ts";
+import {
+  DEFAULT_SIGNING_ALGORITHM,
+  parseSigningAlgorithm,
+} from "../../build/signing-algorithms.ts";
 import {
   type AddOtaReport,
   addOtaToProject,
@@ -298,16 +303,21 @@ async function otaManifest(ctx: CommandContext): Promise<void> {
   };
   const nativeFingerprint = await nativeFingerprintFlag(ctx);
   const sign = ctx.flags.sign;
+  const pqcKeyFlag = ctx.flags["pqc-key"];
   try {
     // --sign wins; without it DENEXT_OTA_SIGNING_KEY (the PEM contents, for CI) signs.
     const signingKey = await loadOtaSigningKey(
       typeof sign === "string" ? resolve(cwd, sign) : undefined,
+    );
+    const pqcSigningKey = await loadOtaPqcSigningKey(
+      typeof pqcKeyFlag === "string" ? resolve(cwd, pqcKeyFlag) : undefined,
     );
     const appId = await appIdFlag(ctx, dir, meta.platform, signingKey !== undefined);
     const manifest = await writeOtaManifest(
       dir,
       { ...meta, ...appId, ...(nativeFingerprint === undefined ? {} : { nativeFingerprint }) },
       signingKey,
+      pqcSigningKey,
     );
     printManifest(ctx, dir, dirArg, manifest);
     await warnAboutManifest(ctx, manifest);
@@ -360,7 +370,10 @@ async function otaKeygen(ctx: CommandContext): Promise<void> {
     replacing = true;
   }
   try {
-    const { privateKeyPem, publicKey } = await generateOtaKeyPair();
+    const algorithm = typeof ctx.flags.algorithm === "string"
+      ? parseSigningAlgorithm(ctx.flags.algorithm)
+      : DEFAULT_SIGNING_ALGORITHM;
+    const { privateKeyPem, publicKey } = await generateOtaKeyPair(algorithm);
     // Each file is written complete (the key with 0600) before it replaces the old one.
     await replaceFile(out, privateKeyPem, 0o600);
     await replaceFile(pub, publicKey + "\n", 0o644);

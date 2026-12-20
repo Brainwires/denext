@@ -87,6 +87,10 @@ import {
 import { compareDenoVersions, MIN_RUNTIME } from "../src/build/deno-version.ts";
 import { toBase64 } from "../src/build/ota-signing.ts";
 import {
+  DEFAULT_SIGNING_ALGORITHM,
+  parseSigningAlgorithm,
+} from "../src/build/signing-algorithms.ts";
+import {
   ghApi,
   keygen,
   parseArgs,
@@ -1282,12 +1286,19 @@ export async function main(args: string[], deps: ChannelDeps = realDeps()): Prom
   switch (command) {
     case "keygen": {
       const slot = typeof flags.slot === "string" ? flags.slot : "active";
-      if (slot !== "active" && slot !== "backup") {
-        fail(`--slot must be active or backup (got ${slot})`);
+      if (
+        slot !== "active" && slot !== "backup" && slot !== "pqc-active" && slot !== "pqc-backup"
+      ) {
+        fail(`--slot must be active, backup, pqc-active or pqc-backup (got ${slot})`);
       }
-      const pub = await keygen(deps, slot, flags.force === true, CHANNEL_KEYCHAIN_SERVICE);
+      const alg = typeof flags.algorithm === "string"
+        ? parseSigningAlgorithm(flags.algorithm)
+        : slot.startsWith("pqc-")
+        ? "ml-dsa-65"
+        : DEFAULT_SIGNING_ALGORITHM;
+      const pub = await keygen(deps, slot, flags.force === true, CHANNEL_KEYCHAIN_SERVICE, alg);
       deps.log(
-        `stored the ${slot} private key in the keychain (${CHANNEL_KEYCHAIN_SERVICE} / ${slot}).`,
+        `stored the ${slot} (${alg}) private key in the keychain (${CHANNEL_KEYCHAIN_SERVICE} / ${slot}).`,
       );
       deps.log(`public key — paste it into the ${slot} slot of ${CHANNEL_KEYS_MODULE}:`);
       return deps.log(pub);

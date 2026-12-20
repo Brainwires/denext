@@ -37,6 +37,15 @@ export interface ServeTlsDeps {
   runtime?: string | undefined;
   /** Whether the unstable net APIs are on (default: `Deno.listenDatagram` exists). */
   unstableNet?: boolean;
+  /**
+   * Optional reload interval (ms) for short-lived certificates (such as automated ACME / Merkle
+   * Tree / PQC certificates). When set and positive (with SNI `resolveCertificate`), certificate
+   * files are re-read at most once per interval; a transient read failure keeps the last-known-good
+   * pair so handshakes never drop mid-rotation. Default `undefined` (read once at startup).
+   */
+  reloadIntervalMs?: number;
+  /** Clock in ms (tests; default `Date.now`). */
+  now?: () => number;
 }
 
 /** The certificates loaded, by the host-name pattern each serves. */
@@ -134,8 +143,12 @@ export function serveTlsOptions(
   if (!tls || tls.certificates.length === 0) return undefined;
   const env = deps.env ?? ((name: string) => Deno.env.get(name));
   const readFile = deps.readFile ?? Deno.readTextFileSync;
-  const certificates = loadCertificates(tls, env, readFile);
-  if (tls.certificates.length === 1) return certificates.values().next().value!;
+  const reloadMs = deps.reloadIntervalMs;
+  const now = deps.now ?? Date.now;
+  let certificates = loadCertificates(tls, env, readFile);
+  if (tls.certificates.length === 1 && !(reloadMs !== undefined && reloadMs > 0)) {
+    return certificates.values().next().value!;
+  }
   const runtime = "runtime" in deps ? deps.runtime : currentDenoIdentity().denext;
   if (runtime === undefined || !supportsResolveCertificate(runtime)) {
     throw new Error(
@@ -151,8 +164,17 @@ export function serveTlsOptions(
         `unstable net APIs: add "unstable": ["net"] to deno.json.`,
     );
   }
+  let loadedAt = now();
   return {
     resolveCertificate(serverName: string): CertifiedKeyPem {
+      if (reloadMs !== undefined && reloadMs > 0 && now() - loadedAt >= reloadMs) {
+        loadedAt = now();
+        try {
+          certificates = loadCertificates(tls, env, readFile);
+        } catch {
+          // Keep the last-known-good certificates if a file is mid-rotation.
+        }
+      }
       const pair = certificateFor(certificates, serverName);
       if (!pair) {
         throw new Error(`no certificate in start.tls for ${JSON.stringify(serverName)}`);

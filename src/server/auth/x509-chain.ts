@@ -174,14 +174,28 @@ function mayCertSign(cert: ParsedCertificate): boolean {
   return bits.tag === 0x03 && bits.value.length >= 2 && (bits.value[1] & 0x04) !== 0;
 }
 
-/** Hash, key family and EC curve per signature algorithm OID. */
-const SIGNATURE_ALGORITHMS: Record<string, { hash: string; kind: "RSA" | "EC" }> = {
+type SignatureSpec =
+  | { readonly kind: "RSA"; readonly hash: string }
+  | { readonly kind: "EC"; readonly hash: string }
+  | { readonly kind: "DIRECT"; readonly name: string };
+
+/** Signature algorithm OIDs (hex): RSA, ECDSA, Ed25519, ML-DSA (RFC 9881), SLH-DSA (RFC 9909). */
+const SIGNATURE_ALGORITHMS: Record<string, SignatureSpec> = {
   "2a864886f70d01010b": { hash: "SHA-256", kind: "RSA" },
   "2a864886f70d01010c": { hash: "SHA-384", kind: "RSA" },
   "2a864886f70d01010d": { hash: "SHA-512", kind: "RSA" },
   "2a8648ce3d040302": { hash: "SHA-256", kind: "EC" },
   "2a8648ce3d040303": { hash: "SHA-384", kind: "EC" },
   "2a8648ce3d040304": { hash: "SHA-512", kind: "EC" },
+  "2b6570": { kind: "DIRECT", name: "Ed25519" },
+  "608648016503040311": { kind: "DIRECT", name: "ML-DSA-44" },
+  "608648016503040312": { kind: "DIRECT", name: "ML-DSA-65" },
+  "608648016503040313": { kind: "DIRECT", name: "ML-DSA-87" },
+  "608648016503040314": { kind: "DIRECT", name: "SLH-DSA-SHA2-128s" },
+  "608648016503040316": { kind: "DIRECT", name: "SLH-DSA-SHA2-192s" },
+  "608648016503040318": { kind: "DIRECT", name: "SLH-DSA-SHA2-256s" },
+  "60864801650304031a": { kind: "DIRECT", name: "SLH-DSA-SHAKE-128s" },
+  "60864801650304031e": { kind: "DIRECT", name: "SLH-DSA-SHAKE-256s" },
 };
 
 /** EC curve OIDs (hex) → Web Crypto names and scalar sizes. */
@@ -217,6 +231,21 @@ export async function verifyWithSpki(
   const spec = SIGNATURE_ALGORITHMS[algorithm] ?? JWS_ALGORITHMS[algorithm];
   if (!spec) return false;
   try {
+    if (spec.kind === "DIRECT") {
+      const key = await crypto.subtle.importKey(
+        "spki",
+        spki as BufferSource,
+        { name: spec.name },
+        false,
+        ["verify"],
+      );
+      return await crypto.subtle.verify(
+        { name: spec.name },
+        key,
+        signature as BufferSource,
+        data as BufferSource,
+      );
+    }
     if (spec.kind === "RSA") {
       const key = await crypto.subtle.importKey(
         "spki",
@@ -253,13 +282,17 @@ export async function verifyWithSpki(
   }
 }
 
-/** JWS `alg` values (RFC 7518 §3.1) a signed metadata BLOB may use. */
-const JWS_ALGORITHMS: Record<string, { hash: string; kind: "RSA" | "EC" }> = {
+/** JWS `alg` values (RFC 7518, RFC 8037, RFC 9864) a signed metadata BLOB may use. */
+const JWS_ALGORITHMS: Record<string, SignatureSpec> = {
   RS256: { hash: "SHA-256", kind: "RSA" },
   RS384: { hash: "SHA-384", kind: "RSA" },
   RS512: { hash: "SHA-512", kind: "RSA" },
   ES256: { hash: "SHA-256", kind: "EC" },
   ES384: { hash: "SHA-384", kind: "EC" },
+  EdDSA: { kind: "DIRECT", name: "Ed25519" },
+  "ML-DSA-44": { kind: "DIRECT", name: "ML-DSA-44" },
+  "ML-DSA-65": { kind: "DIRECT", name: "ML-DSA-65" },
+  "ML-DSA-87": { kind: "DIRECT", name: "ML-DSA-87" },
 };
 
 /** Byte equality (public data). */

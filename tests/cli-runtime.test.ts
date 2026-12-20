@@ -48,7 +48,7 @@ import {
 } from "../src/build/runtime-revocations.ts";
 import type { DenoToolchainPin } from "../src/build/deno-toolchain.ts";
 import { toBase64 } from "../src/build/ota-signing.ts";
-import { sha256Hex, spkiSha256 } from "../src/build/signed-envelope.ts";
+import { sha256TextHex as sha256Hex, spkiSha256 } from "../src/build/signed-envelope.ts";
 
 const BUNDLED = BUNDLED_RUNTIME.toolchain.version!;
 /** The runtime release `n` releases after the bundled one (before it, for a negative `n`). */

@@ -17,6 +17,17 @@ export const RUNTIME_REVOCATION_PUBLIC_KEYS: readonly [active: string, backup: s
 ];
 
 /**
+ * Post-quantum revocation-list public keys (base64 SPKI, e.g. ML-DSA-65 or SLH-DSA-SHA2-128s):
+ * `[active, backup]`. Empty until populated via `deno task revocations keygen --slot pqc-active
+ * --algorithm ml-dsa-65`; once non-empty, `verifyRevocationDocument` requires hybrid classical +
+ * PQC verification.
+ */
+export const RUNTIME_REVOCATION_PQC_PUBLIC_KEYS: readonly [active: string, backup: string] = [
+  "",
+  "",
+];
+
+/**
  * The sequence of the revoked-runtimes list published when this denext was released: a list
  * below it is never taken, so a fresh machine (no cached list) can't be handed an older,
  * still-valid list that omits a newer revocation. `deno task release` raises it to the published
