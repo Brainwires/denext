@@ -227,6 +227,33 @@ export async function keygen(
 }
 
 /**
+ * Like {@linkcode signingKey}, but returns `null` when the keychain holds no item for `slot`
+ * (used to auto-co-sign with `pqc-active` / `pqc-backup` once generated).
+ */
+export async function optionalSigningKey(
+  deps: Pick<RevocationsDeps, "run">,
+  slot: string,
+  service: string = KEYCHAIN_SERVICE,
+): Promise<CryptoKey | null> {
+  const got = await deps.run("security", [
+    "find-generic-password",
+    "-s",
+    service,
+    "-a",
+    slot,
+    "-w",
+  ]);
+  if (got.code !== 0) return null;
+  try {
+    return await importSigningKeyDer(fromBase64(got.stdout.trim()), false);
+  } catch {
+    return fail(
+      `the keychain item ${service} / ${slot} is not a P-256, ML-DSA, or SLH-DSA private key`,
+    );
+  }
+}
+
+/**
  * A signing key from the keychain (`security find-generic-password -w`; never printed).
  * Auto-detects ECDSA P-256, ML-DSA-*, or SLH-DSA-* from its PKCS#8 OID.
  *
@@ -242,24 +269,9 @@ export async function signingKey(
   service: string = KEYCHAIN_SERVICE,
   keygenTask = "deno task revocations keygen",
 ): Promise<CryptoKey> {
-  const got = await deps.run("security", [
-    "find-generic-password",
-    "-s",
-    service,
-    "-a",
-    slot,
-    "-w",
-  ]);
-  if (got.code !== 0) {
-    fail(`no ${service} / ${slot} key in the keychain (\`${keygenTask}\`)`);
-  }
-  try {
-    return await importSigningKeyDer(fromBase64(got.stdout.trim()), false);
-  } catch {
-    return fail(
-      `the keychain item ${service} / ${slot} is not a P-256, ML-DSA, or SLH-DSA private key`,
-    );
-  }
+  const key = await optionalSigningKey(deps, slot, service);
+  if (!key) return fail(`no ${service} / ${slot} key in the keychain (\`${keygenTask}\`)`);
+  return key;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -349,7 +361,10 @@ export async function signFresh(
     fail("no revocation public key is compiled in (src/build/runtime-revocation-keys.ts)");
   }
   const list = freshRevocationList(revoked, deps.now(), previous ?? undefined, revokedChannelKeys);
-  const envelope: RevocationEnvelope = await signRevocationList(list, await signingKey(deps));
+  const keys = [await signingKey(deps)];
+  const pqc = await optionalSigningKey(deps, "pqc-active");
+  if (pqc) keys.push(pqc);
+  const envelope: RevocationEnvelope = await signRevocationList(list, keys);
   const text = JSON.stringify(envelope) + "\n";
   try {
     await verifyRevocationDocument(text, deps.keys, { now: deps.now().getTime() });

@@ -93,6 +93,7 @@ import {
 import {
   ghApi,
   keygen,
+  optionalSigningKey,
   parseArgs,
   raiseFloor,
   realRun,
@@ -648,6 +649,12 @@ export async function signFreshChannel(
   const task = "deno task runtime:keygen";
   const keys = [await signingKey(deps, "active", CHANNEL_KEYCHAIN_SERVICE, task)];
   if (withBackup) keys.push(await signingKey(deps, "backup", CHANNEL_KEYCHAIN_SERVICE, task));
+  const pqcActive = await optionalSigningKey(deps, "pqc-active", CHANNEL_KEYCHAIN_SERVICE);
+  if (pqcActive) keys.push(pqcActive);
+  if (withBackup) {
+    const pqcBackup = await optionalSigningKey(deps, "pqc-backup", CHANNEL_KEYCHAIN_SERVICE);
+    if (pqcBackup) keys.push(pqcBackup);
+  }
   const channel = freshRuntimeChannel(releases, deps.now(), previous ?? undefined);
   const text = JSON.stringify(await signRuntimeChannel(channel, keys)) + "\n";
   try {

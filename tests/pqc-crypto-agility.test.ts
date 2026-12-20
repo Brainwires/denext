@@ -75,6 +75,13 @@ import { serveTlsOptions } from "../src/server/tls-certificates.ts";
 import { FIRST_RESOLVE_CERTIFICATE_RUNTIME } from "../src/build/deno-version.ts";
 import { checkForDesktopUpdate, DesktopUpdateError } from "../src/desktop/updater.ts";
 import { verifyAuthentication, verifyRegistration } from "../src/server/auth/webauthn.ts";
+import {
+  KEYCHAIN_SERVICE,
+  keygen as revocationKeygen,
+  type RunResult,
+  signFresh,
+} from "../scripts/runtime-revocations.ts";
+import { CHANNEL_KEYCHAIN_SERVICE, signFreshChannel } from "../scripts/runtime-channel.ts";
 
 const enc = new TextEncoder();
 
@@ -621,4 +628,81 @@ Deno.test("tls-certificates: reloadIntervalMs reloads rotated certs and falls ba
   failReads = true;
   clock += 6_000;
   assertEquals(tls.resolveCertificate("example.com"), { cert: "CERT-V2", key: "KEY-V2" });
+});
+
+Deno.test("maintainer scripts: pqc-active in keychain auto-co-signs channel and revocations", async () => {
+  const keychain = new Map<string, string>();
+  const run = (_cmd: string, args: string[], stdin?: string): Promise<RunResult> => {
+    if (args[0] === "-i") {
+      const m = /add-generic-password -U -s (\S+) -a (\S+) -w (\S+)\n/.exec(stdin ?? "")!;
+      keychain.set(`${m[1]}/${m[2]}`, m[3]);
+      return Promise.resolve({ code: 0, stdout: "" });
+    }
+    const s = args[args.indexOf("-s") + 1];
+    const a = args[args.indexOf("-a") + 1];
+    const val = keychain.get(`${s}/${a}`);
+    if (val === undefined) return Promise.resolve({ code: 44, stdout: "" });
+    return Promise.resolve({ code: 0, stdout: args.includes("-w") ? `${val}\n` : "" });
+  };
+
+  // Generate classical + PQC keys in the fake keychain for both services.
+  const revEc = await revocationKeygen({ run }, "active", false, KEYCHAIN_SERVICE, "ecdsa-p256");
+  const revPqc = await revocationKeygen(
+    { run },
+    "pqc-active",
+    false,
+    KEYCHAIN_SERVICE,
+    "ml-dsa-65",
+  );
+  const chEc = await revocationKeygen(
+    { run },
+    "active",
+    false,
+    CHANNEL_KEYCHAIN_SERVICE,
+    "ecdsa-p256",
+  );
+  const chPqc = await revocationKeygen(
+    { run },
+    "pqc-active",
+    false,
+    CHANNEL_KEYCHAIN_SERVICE,
+    "ml-dsa-65",
+  );
+
+  const now = () => new Date("2026-12-20T00:00:00Z");
+  const baseDeps = {
+    run,
+    published: () => Promise.resolve(null),
+    now,
+    env: () => undefined,
+    log: () => {},
+  };
+
+  // Phase 1 (classical trust only) + Phase 2 (hybrid classical + PQC trust) both verify!
+  const revSigned = await signFresh({ ...baseDeps, keys: [revEc] }, [], null);
+  const revParsed = JSON.parse(revSigned.text) as { signatures?: string[] };
+  assertEquals(revParsed.signatures?.length, 2);
+  await verifyRevocationDocument(revSigned.text, [revEc, revPqc], { now: now().getTime() });
+
+  const chSigned = await signFreshChannel(
+    {
+      run,
+      keys: [chEc, chPqc],
+      now,
+      env: () => undefined,
+      log: () => {},
+      fetchText: () => Promise.resolve(null),
+      releaseDocument: () => Promise.reject(new Error("unused")),
+      releasedAt: () => Promise.resolve(""),
+      compat: () => Promise.resolve([]),
+      revoked: () => Promise.resolve(false),
+    },
+    [],
+    null,
+    false,
+  );
+  const chParsed = JSON.parse(chSigned.text) as { signatures?: string[] };
+  assertEquals(chParsed.signatures?.length, 2);
+  await verifyRuntimeChannel(chSigned.text, [chEc], { now: now().getTime() });
+  await verifyRuntimeChannel(chSigned.text, [chEc, chPqc], { now: now().getTime() });
 });
