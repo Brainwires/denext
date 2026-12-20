@@ -2,11 +2,13 @@
 // denext runtime release so machines can move to it with `denext runtime upgrade`, without a
 // denext release.
 //
-//   deno task runtime:keygen [--slot active|backup] [--force]
-//       a new ECDSA P-256 key pair for the channel (its own pair, never the revocation list's): the
-//       private key goes straight into the login keychain (service `denext-runtime-channel`,
-//       account = the slot), never printed or written to disk; the public key is printed, to paste
-//       into its slot in src/build/runtime-channel-keys.ts
+//   deno task runtime:keygen [--slot active|backup|pqc-active|pqc-backup]
+//       [--algorithm ecdsa-p256|ml-dsa-65|slh-dsa-sha2-128s|...] [--force]
+//       a new key pair for the channel (its own pair, never the revocation list's): the private
+//       key goes straight into the login keychain (service `denext-runtime-channel`, account = the
+//       slot), never printed or written to disk; the public key is printed, to paste into its slot
+//       in src/build/runtime-channel-keys.ts (ECDSA P-256 for active/backup; ML-DSA-65 / SLH-DSA
+//       for pqc-active/pqc-backup)
 //   deno task runtime:publish <tag> [--compat-run <id>] [--security] [--released-at <rfc3339>]
 //       [--with-backup] [--no-publish] [--manifest <f> --sums <f>] [--archives <dir>]
 //   deno task runtime:publish <tag> --bundled --min-denext <version> [...]
@@ -25,7 +27,8 @@
 //          rotation), verified against the public keys COMPILED INTO this checkout, written to
 //          `.denext/runtime-channel/` and published unless `--no-publish`: the release document
 //          first, then the index, to `$DENEXT_REVOCATIONS_RSYNC_ROOT/runtime/` (the denext.dev web
-//          root, served as https://denext.dev/runtime/) and in one commit to the orphan branch
+//          root — set in the environment or in the machine-local `~/.config/denext/maintainer.env`,
+//          served as https://denext.dev/runtime/) and in one commit to the orphan branch
 //          `denext-runtime-channel` of Brainwires/deno (the mirror; never a force push).
 //       Commit security/runtime-channel.json to `development` afterwards.
 //   Every signing command (publish, yank, resign) reads the index from EVERY base (denext.dev and
@@ -93,6 +96,7 @@ import {
 import {
   ghApi,
   keygen,
+  maintainerEnv,
   optionalSigningKey,
   parseArgs,
   raiseFloor,
@@ -360,7 +364,7 @@ export function realDeps(): ChannelDeps {
     fetchText: realFetchText,
     keys: channelKeys(),
     now: () => new Date(),
-    env: (name) => Deno.env.get(name),
+    env: maintainerEnv(),
     log: (line) => console.log(line),
     releaseDocument: (tag, flags) =>
       releaseDocument(tag, {
@@ -727,7 +731,9 @@ async function publishMirror(deps: ChannelDeps, files: readonly ChannelFile[], m
 /** rsync `files` into `<root>/runtime/` (world-readable), in the order given, one call each. */
 async function publishWeb(deps: ChannelDeps, files: readonly ChannelFile[]) {
   const root = deps.env(RSYNC_ROOT_ENV) ??
-    fail(`set ${RSYNC_ROOT_ENV}=<host>:<web root> (where denext.dev is served from)`);
+    fail(
+      `set ${RSYNC_ROOT_ENV}=<host>:<web root> (in the environment or ~/.config/denext/maintainer.env)`,
+    );
   for (const f of files) {
     const tmp = await Deno.makeTempDir({ prefix: "denext-runtime-channel-" });
     try {

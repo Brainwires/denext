@@ -581,23 +581,41 @@ the Deno Desktop runtime from one fork build) reaches machines through the **run
 in), trusted only through the SHA-256 the index names. Both are mirrored on the orphan branch
 `denext-runtime-channel` of `Brainwires/deno`.
 
-The index is signed with its **own** ECDSA P-256 key pair, never the revocation list's: the
-revocation key can withdraw a channel key (`deno task revocations revoke-channel-key`), so a stolen
-channel key is never the last word. denext verifies the index with the two public keys compiled
-into `src/build/runtime-channel-keys.ts` (active, backup); with both slots empty the channel is
-absent. Signing happens on the maintainer machine that holds the key (its login keychain), never in
-CI: a compromised fork workflow or a replaced release asset has no signature.
+The index is hybrid-signed with its **own** key pairs, never the revocation list's: an ECDSA P-256
+key (`active`, `backup`) plus a post-quantum key (`pqc-active` ML-DSA-65, `pqc-backup`
+SLH-DSA-SHA2-128s). The revocation key can withdraw a channel key
+(`deno task revocations revoke-channel-key`), so a stolen channel key is never the last word. denext
+verifies the index with the public keys compiled into `src/build/runtime-channel-keys.ts` (hybrid
+AND enforcement whenever PQC keys are compiled in); with the classical slots empty the channel is
+absent. Signing happens on the maintainer machine that holds the keys (its login keychain), never in
+CI: a compromised fork workflow or a replaced release asset has no signature. Every signing verb
+automatically co-signs with `pqc-active` when present in the keychain (and `pqc-backup` when
+`--with-backup` is passed).
 
 **One-time setup** (a maintainer, by hand; an agent never creates or handles the key):
 
-1. `deno task runtime:keygen` stores a new private key in the login keychain (service
+1. `deno task runtime:keygen` stores a new ECDSA P-256 private key in the login keychain (service
    `denext-runtime-channel`, account `active`) and prints its public key. Paste it into the first
    slot of `src/build/runtime-channel-keys.ts`.
 2. `deno task runtime:keygen --slot backup`, paste the public key into the second slot, export the
    item into the password manager and delete it from the keychain (the backup lives offline).
-3. Commit the keys module and release denext.
-4. Publish the releases already bundled, newest first, with the same
-   `DENEXT_REVOCATIONS_RSYNC_ROOT=<host>:<denext.dev web root>` the revocation list uses:
+3. Repeat for the post-quantum slots: `deno task runtime:keygen --slot pqc-active --algorithm
+   ml-dsa-65` and `deno task runtime:keygen --slot pqc-backup --algorithm slh-dsa-sha2-128s`, pasting
+   the public keys into `RUNTIME_CHANNEL_PQC_PUBLIC_KEYS`. Back up both in the password manager and
+   delete `pqc-backup` from the login keychain so the hash-based recovery key lives offline.
+4. Commit the keys module and release denext.
+5. Configure the web-root rsync destination once per signing machine in the uncommitted,
+   machine-local file `~/.config/denext/maintainer.env` (`chmod 600`; never commit hostnames or
+   server paths to git):
+
+   ```sh
+   DENEXT_REVOCATIONS_RSYNC_ROOT=<host>:<denext.dev web root>
+   ```
+
+   Both `scripts/runtime-channel.ts` and `scripts/runtime-revocations.ts` (including `deno task
+   release` step 7) read `DENEXT_REVOCATIONS_RSYNC_ROOT` from the process environment first, falling
+   back to `~/.config/denext/maintainer.env`.
+6. Publish the releases already bundled, newest first:
    `deno task runtime:publish <the pin's tag> --bundled --min-denext <oldest denext that pins it>`,
    then the pin's `rollback` the same way. `--bundled` skips the compatibility run only for a
    release this checkout compiles in. Then `deno task runtime:verify` must pass on both URLs.
@@ -619,11 +637,11 @@ CI: a compromised fork workflow or a replaced release asset has no signature.
    on a machine until then, and no denext tag is cut.
 
 **Publishing a runtime release** (after the fork's release workflow built, signed, attested and
-published it):
+published it; picks up `DENEXT_REVOCATIONS_RSYNC_ROOT` from the environment or
+`~/.config/denext/maintainer.env`):
 
 ```sh
-DENEXT_REVOCATIONS_RSYNC_ROOT=<host>:<denext.dev web root> \
-  deno task runtime:publish denext-runtime-v<version> [--security]
+deno task runtime:publish denext-runtime-v<version> [--security]
 deno task runtime:verify
 git add security/runtime-channel.json && git commit   # on development
 ```
@@ -696,29 +714,35 @@ one (offline first use and channel-less machines run it).
 A released Deno toolchain or Deno Desktop runtime (`denext-runtime-v<version>` on
 `Brainwires/deno`) that turns out to be dangerous is revoked through the signed revoked-runtimes list
 (`src/build/runtime-revocations.ts`; users' side: [the toolchain docs](https://denext.dev/docs/toolchain#revoked-runtimes)).
-The list is ECDSA P-256 signed with a maintainer key; denext verifies it with the two public keys
-compiled into `src/build/runtime-revocation-keys.ts` (the active one and an offline backup). With
-both slots empty the check is a no-op: no list is read, nothing is fetched. Signing is a manual
-step on the maintainer's Mac, never a CI secret: `deno task revocations` (`scripts/runtime-revocations.ts`)
-reads the private key from the login keychain with `security find-generic-password -w`, never
-prints it and never writes it to disk.
+The list is hybrid-signed with maintainer keys — ECDSA P-256 (`active`, `backup`) plus post-quantum
+(`pqc-active` ML-DSA-65, `pqc-backup` SLH-DSA-SHA2-128s); denext verifies it with the public keys
+compiled into `src/build/runtime-revocation-keys.ts` (hybrid AND enforcement when PQC keys are
+compiled in). With both classical slots empty the check is a no-op: no list is read, nothing is
+fetched. Signing is a manual step on the maintainer's Mac, never a CI secret: `deno task
+revocations` (`scripts/runtime-revocations.ts`) reads the private keys from the login keychain with
+`security find-generic-password -w`, automatically co-signing with `pqc-active` when present, never
+prints them and never writes them to disk.
 
 **One-time setup** (a maintainer, by hand; an agent never creates or handles the key):
 
-1. `deno task revocations keygen` stores a new private key in the login keychain (service
-   `denext-runtime-revocations`, account `active`) and prints its public key. Paste it into the
-   first (active) slot of `src/build/runtime-revocation-keys.ts`.
+1. `deno task revocations keygen` stores a new ECDSA P-256 private key in the login keychain
+   (service `denext-runtime-revocations`, account `active`) and prints its public key. Paste it into
+   the first (active) slot of `src/build/runtime-revocation-keys.ts`.
 2. `deno task revocations keygen --slot backup` makes the backup pair. Paste its public key into
    the second slot, export the item (Keychain Access) into the password manager, then delete it
    from the keychain: the backup key lives offline and is used only to rotate. Also keep a copy of
    the active key in the password manager.
-3. Commit the keys module and release it.
-4. Set `DENEXT_REVOCATIONS_RSYNC_ROOT=<host>:<denext.dev web root>` in the shell that signs, then
-   publish the first list (nothing revoked): `deno task revocations init`. It rsyncs
-   `runtime/revocations.json` into the web root and commits `runtime-revocations.json` to the
-   orphan branch `denext-revocations` of `Brainwires/deno` (`gh`, logged in with push access).
-   The docs-site deploy (`rsync --delete site/out/ …`) must leave the file alone: add
-   `--exclude /runtime/` to that rsync.
+3. Repeat for the post-quantum slots: `deno task revocations keygen --slot pqc-active --algorithm
+   ml-dsa-65` and `deno task revocations keygen --slot pqc-backup --algorithm slh-dsa-sha2-128s`,
+   pasting the public keys into `RUNTIME_REVOCATION_PQC_PUBLIC_KEYS`. Export both into the password
+   manager and delete `pqc-backup` from the login keychain so it stays offline.
+4. Commit the keys module and release it.
+5. Set `DENEXT_REVOCATIONS_RSYNC_ROOT=<host>:<denext.dev web root>` in the shell or once in
+   `~/.config/denext/maintainer.env` (`chmod 600`, never committed), then publish the first list
+   (nothing revoked): `deno task revocations init`. It rsyncs `runtime/revocations.json` into the
+   web root and commits `runtime-revocations.json` to the orphan branch `denext-revocations` of
+   `Brainwires/deno` (`gh`, logged in with push access). The docs-site deploy (`rsync --delete
+   site/out/ …`) must leave the file alone: add `--exclude /runtime/` to that rsync.
 
 **Runbook (bad runtime release N):**
 
@@ -753,8 +777,7 @@ the key:
 ```sh
 deno task revocations sign security/runtime-revocations.json --no-publish
 deno task revocations verify .denext/runtime-revocations.json
-DENEXT_REVOCATIONS_RSYNC_ROOT=<host>:<denext.dev web root> \
-  deno task revocations publish .denext/runtime-revocations.json
+deno task revocations publish .denext/runtime-revocations.json   # uses ~/.config/denext/maintainer.env
 deno task revocations verify
 ```
 
@@ -784,9 +807,56 @@ install never takes an older, still-valid list from a stale or tampered mirror. 
 release` raises it at step 1c (`deno task revocations floor`, the published list verified against
 the compiled-in keys; it never lowers it). A failure there is a warning and the release keeps the
 previous floor. After revoking a release in an emergency, cut the patch release from step 5 of the
-runbook so the new revocation becomes its floor. `deno task
-revocations verify` checks the published copy against the compiled-in keys. To rotate, sign with
-the backup key (store it in the keychain as the `active` item), compile a new backup into the next release, and retire the old active key.
+runbook so the new revocation becomes its floor. `deno task revocations verify` checks the published copy against the compiled-in keys. To rotate,
+sign with the backup key (store it in the keychain as the `active` item — and `pqc-backup` as
+`pqc-active` for a PQC rotation), compile a new backup into the next release, and retire the old
+active key.
+
+### Post-quantum cryptography (status & follow-up triggers)
+
+This section tracks denext's post-quantum cryptography posture and the remaining upstream-gated
+items so maintainers and agents do not have to remember them across releases.
+
+**Live today:**
+
+- **TLS key exchange & WebCrypto (`Brainwires/deno`):** our Deno toolchain negotiates hybrid
+  `X25519MLKEM768` TLS 1.3 key exchange by default (`rustls` + `aws-lc-rs`) and exposes native
+  WebCrypto `ML-DSA-44/65/87`, `SLH-DSA-*`, and `ML-KEM-512/768/1024`.
+- **Runtime channel & revocations:** both `channel.json` and `revocations.json` are hybrid-signed
+  with ECDSA P-256 (`active`) + ML-DSA-65 (`pqc-active`), with offline SLH-DSA-SHA2-128s
+  (`pqc-backup`) recovery keys compiled into `src/build/runtime-channel-keys.ts` and
+  `src/build/runtime-revocation-keys.ts` (`src/build/signed-envelope.ts` enforces hybrid AND
+  verification).
+- **App & protocol crypto agility:** `src/build/signing-algorithms.ts` provides zero-dep SPKI/PKCS#8
+  OID dispatch across ECDSA P-256, ML-DSA-44/65/87, and SLH-DSA. Hybrid PQC signing/verification is
+  wired into mobile OTA bundles (`src/build/ota-signing.ts`, `src/mobile/ota-manifest.ts`), desktop
+  update manifests (`src/desktop/updater.ts`, `src/build/app-update.ts`), OIDC JWTs
+  (`src/auth/jwt.ts`), GoTrue keys (`packages/gotrue/src/keys.ts`), X.509 certificate chains
+  (`src/server/x509-chain.ts`), WebAuthn COSE algorithms (`-48`/`-49`/`-50` in
+  `src/auth/webauthn.ts`), and periodic TLS certificate reload (`tls.reloadIntervalMs` in
+  `src/server/tls-certificates.ts`).
+
+**Maintainer key & config hygiene:**
+
+- Back up all four keychain items (`active`, `backup`, `pqc-active`, `pqc-backup`) for both
+  `denext-runtime-channel` and `denext-runtime-revocations` in the password manager.
+- Delete `backup` and `pqc-backup` from the macOS login keychain after exporting so the recovery
+  keys stay offline.
+- Keep `DENEXT_REVOCATIONS_RSYNC_ROOT` in `~/.config/denext/maintainer.env` (`chmod 600`), never in
+  the repository.
+
+**Follow-up triggers (revisit when each upstream dependency lands):**
+
+1. **Desktop full-app updater (`Brainwires/deno`):** merge branch `feat/pqc-desktop-updater` into
+   `development-denext` and cut the next `denext-runtime-v<version>` release so compiled desktop
+   apps natively verify `pqcSignature` / `update.pqcPublicKey` with ML-DSA via `aws-lc-rs`.
+2. **TLS certificates (ML-DSA & Merkle Tree Certificates):** once `rustls` / `rustls-webpki`
+   releases ML-DSA and Merkle Tree Certificate support, upgrade `rustls` in `Brainwires/deno`
+   (`ext/tls/lib.rs` already parses generic PKCS#8 private keys).
+3. **Native mobile OTA verification (iOS / Android):** once iOS CryptoKit and Android Conscrypt ship
+   native ML-DSA verification, upgrade the Swift/Kotlin OTA verifier templates from classical P-256
+   to hybrid ECDSA + ML-DSA (`mobile:ota` and `spa/build.ts` already emit `pqcSignature` and
+   `pqcPublicKey`).
 
 ### Gotchas
 
