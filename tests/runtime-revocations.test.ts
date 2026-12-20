@@ -45,6 +45,7 @@ import {
 } from "../src/build/runtime-revocations.ts";
 import {
   RUNTIME_REVOCATION_MIN_SEQUENCE,
+  RUNTIME_REVOCATION_PQC_PUBLIC_KEYS,
   RUNTIME_REVOCATION_PUBLIC_KEYS,
 } from "../src/build/runtime-revocation-keys.ts";
 import { toBase64 } from "../src/build/ota-signing.ts";
@@ -113,9 +114,13 @@ async function refused(p: Promise<unknown>): Promise<string> {
 Deno.test("the compiled-in keys are the filled slots, and the active slot is filled", () => {
   assertEquals(RUNTIME_REVOCATION_PUBLIC_KEYS.length, 2);
   assertEquals(RUNTIME_REVOCATION_PUBLIC_KEYS[0] !== "", true);
+  assertEquals(RUNTIME_REVOCATION_PQC_PUBLIC_KEYS.length, 2);
+  assertEquals(RUNTIME_REVOCATION_PQC_PUBLIC_KEYS[0] !== "", true);
   assertEquals(
     revocationKeys(() => undefined),
-    RUNTIME_REVOCATION_PUBLIC_KEYS.filter((k) => k !== ""),
+    [...RUNTIME_REVOCATION_PUBLIC_KEYS, ...RUNTIME_REVOCATION_PQC_PUBLIC_KEYS].filter((k) =>
+      k !== ""
+    ),
   );
 });
 
