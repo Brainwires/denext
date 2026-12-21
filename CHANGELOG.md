@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [4.33.1] - 2026-12-21
+
 ### Fixed
 
 - **JSR publish payload trimming for internal modules.** Updated `scripts/publish-strip.ts` to trace `deno.json`'s `"exports"` graph (re-exports and signature-referenced imports) and blank JSDoc in unreachable internal implementation files while preserving 100% of public API docs, line numbers, and code — cutting `@denext/denext`'s published size from `18.63 MiB` to `16.96 MiB` so JSR publishes complete reliably without hanging near the 20 MiB upload ceiling.
@@ -23896,7 +23898,8 @@ reconciler, the router, the middleware runner, **and** the linter together.
   `notFound()`, middleware, client navigation, and the lint plugin — 75 passing.
   Ships a tiny in-memory DOM shim so reconciler tests need no third-party DOM.
 
-[Unreleased]: https://github.com/Brainwires/denext/compare/v4.33.0...development
+[Unreleased]: https://github.com/Brainwires/denext/compare/v4.33.1...development
+[4.33.1]: https://jsr.io/@denext/denext@4.33.1
 [4.33.0]: https://jsr.io/@denext/denext@4.33.0
 [4.32.1]: https://jsr.io/@denext/denext@4.32.1
 [4.32.0]: https://jsr.io/@denext/denext@4.32.0
