@@ -1,10 +1,12 @@
 // The maintainers' side of the signed revoked-runtimes list (src/build/runtime-revocations.ts):
 //
-//   deno task revocations keygen [--slot active|backup] [--force]
-//       a new ECDSA P-256 key pair: the private key goes straight into the login keychain (a
-//       generic password, service `denext-runtime-revocations`, account = the slot) and is never
-//       printed or written to disk; the public key is printed, to paste into its slot in
-//       src/build/runtime-revocation-keys.ts
+//   deno task revocations keygen [--slot active|backup|pqc-active|pqc-backup]
+//       [--algorithm ecdsa-p256|ml-dsa-65|slh-dsa-sha2-128s|...] [--force]
+//       a new key pair: the private key goes straight into the login keychain (a generic password,
+//       service `denext-runtime-revocations`, account = the slot) and is never printed or written
+//       to disk; the public key is printed, to paste into its slot in
+//       src/build/runtime-revocation-keys.ts (ECDSA P-256 for active/backup; ML-DSA-65 / SLH-DSA
+//       for pqc-active/pqc-backup)
 //   deno task revocations init [--no-publish]           the first list (nothing revoked)
 //   deno task revocations add --component cli|desktop --version <v> --reason <text>
 //       [--targets <triple,…>] [--advisory <https url>] [--fixed-in <text>] [--no-publish]
@@ -41,7 +43,8 @@
 // `.denext/runtime-revocations.json` (`--out` changes it) and publishes it unless `--no-publish`:
 //
 //   1. rsync to `$DENEXT_REVOCATIONS_RSYNC_ROOT/runtime/revocations.json` (the denext.dev web
-//      root, `host:/path`), served as https://denext.dev/runtime/revocations.json;
+//      root, `host:/path` — set in the environment or in the machine-local, uncommitted
+//      `~/.config/denext/maintainer.env`), served as https://denext.dev/runtime/revocations.json;
 //   2. a commit of `runtime-revocations.json` on the orphan branch `denext-revocations` of
 //      Brainwires/deno (the GitHub CLI's git data API; never a force push), the mirror.
 //
@@ -65,6 +68,13 @@ import {
 } from "../src/build/runtime-revocations.ts";
 import { fromBase64, toBase64 } from "../src/build/ota-signing.ts";
 import { spkiSha256 } from "../src/build/signed-envelope.ts";
+import {
+  DEFAULT_SIGNING_ALGORITHM,
+  generateSigningKeyPair,
+  importSigningKeyDer,
+  parseSigningAlgorithm,
+  type SigningAlgorithm,
+} from "../src/build/signing-algorithms.ts";
 import { compareDenoVersions } from "../src/build/deno-version.ts";
 import toolchainPinJson from "../src/build/deno-toolchain-pin.json" with { type: "json" };
 import runtimePinJson from "../src/build/desktop-runtime-pin.json" with { type: "json" };
@@ -153,6 +163,59 @@ async function realPublished(): Promise<string | null> {
   return null;
 }
 
+/** Default machine-local maintainer env file (never committed to git). */
+function defaultMaintainerEnvPath(getEnv: (name: string) => string | undefined): string | null {
+  const xdg = getEnv("XDG_CONFIG_HOME");
+  if (xdg) return join(xdg, "denext", "maintainer.env");
+  const home = getEnv("HOME") ?? getEnv("USERPROFILE");
+  return home ? join(home, ".config", "denext", "maintainer.env") : null;
+}
+
+/** Parse simple `KEY=VALUE` lines from a local env file (comments and blanks ignored). */
+function readEnvFile(path: string): Record<string, string> {
+  let text: string;
+  try {
+    text = Deno.readTextFileSync(path);
+  } catch {
+    return {};
+  }
+  const out: Record<string, string> = {};
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim().replace(/^export\s+/, "");
+    if (!line || line.startsWith("#")) continue;
+    const eq = line.indexOf("=");
+    if (eq <= 0) continue;
+    const key = line.slice(0, eq).trim();
+    const val = line.slice(eq + 1).trim().replace(/^(['"])(.*)\1$/, "$2");
+    if (key && val) out[key] = val;
+  }
+  return out;
+}
+
+/**
+ * Look up a maintainer setting: the process environment wins, falling back to the machine-local
+ * `~/.config/denext/maintainer.env` (never committed to git) so private hosts and paths stay off
+ * the repository.
+ *
+ * @param filePath Override the env file path (tests); `null` disables file lookup.
+ * @param getEnv Override process env lookup (tests).
+ */
+export function maintainerEnv(
+  filePath?: string | null,
+  getEnv: (name: string) => string | undefined = (name) => Deno.env.get(name),
+): (name: string) => string | undefined {
+  let cached: Record<string, string> | null = null;
+  return (name) => {
+    const fromProcess = getEnv(name);
+    if (fromProcess) return fromProcess;
+    if (cached === null) {
+      const path = filePath === undefined ? defaultMaintainerEnvPath(getEnv) : filePath;
+      cached = path ? readEnvFile(path) : {};
+    }
+    return cached[name];
+  };
+}
+
 /** The real process. */
 export function realDeps(): RevocationsDeps {
   return {
@@ -160,7 +223,7 @@ export function realDeps(): RevocationsDeps {
     published: realPublished,
     keys: revocationKeys(),
     now: () => new Date(),
-    env: (name) => Deno.env.get(name),
+    env: maintainerEnv(),
     log: (line) => console.log(line),
   };
 }
@@ -168,10 +231,14 @@ export function realDeps(): RevocationsDeps {
 // ---------------------------------------------------------------------------------------------
 // Keys.
 
-/** A keychain slot: `active` signs; `backup` is kept offline for a rotation. */
+/** A keychain slot: `active`/`backup` (classical) or `pqc-active`/`pqc-backup` (post-quantum). */
 function slotOf(raw: unknown): string {
   const slot = typeof raw === "string" ? raw : "active";
-  if (slot !== "active" && slot !== "backup") fail(`--slot must be active or backup (got ${slot})`);
+  if (
+    slot !== "active" && slot !== "backup" && slot !== "pqc-active" && slot !== "pqc-backup"
+  ) {
+    fail(`--slot must be active, backup, pqc-active or pqc-backup (got ${slot})`);
+  }
   return slot;
 }
 
@@ -180,9 +247,10 @@ function slotOf(raw: unknown): string {
  * stdin — never on a command line, never printed — and the public key returned.
  *
  * @param deps Seams.
- * @param slot `active` or `backup`.
+ * @param slot `active`, `backup`, `pqc-active` or `pqc-backup`.
  * @param force Replace an existing item.
  * @param service The keychain item's service (default the revocation list's).
+ * @param algorithm Signing algorithm (default `ecdsa-p256`; e.g. `ml-dsa-65`, `slh-dsa-sha2-128s`).
  * @returns The public key (base64 SPKI).
  */
 export async function keygen(
@@ -190,6 +258,7 @@ export async function keygen(
   slot: string,
   force: boolean,
   service: string = KEYCHAIN_SERVICE,
+  algorithm: SigningAlgorithm = DEFAULT_SIGNING_ALGORITHM,
 ): Promise<string> {
   const exists = await deps.run("security", [
     "find-generic-password",
@@ -201,11 +270,7 @@ export async function keygen(
   if (exists.code === 0 && !force) {
     fail(`the keychain already holds ${service} / ${slot}; --force replaces it`);
   }
-  const pair = await crypto.subtle.generateKey(
-    { name: "ECDSA", namedCurve: "P-256" },
-    true,
-    ["sign", "verify"],
-  );
+  const pair = await generateSigningKeyPair(algorithm);
   const pkcs8 = toBase64(new Uint8Array(await crypto.subtle.exportKey("pkcs8", pair.privateKey)));
   const spki = toBase64(new Uint8Array(await crypto.subtle.exportKey("spki", pair.publicKey)));
   const add = await deps.run(
@@ -218,10 +283,38 @@ export async function keygen(
 }
 
 /**
+ * Like {@linkcode signingKey}, but returns `null` when the keychain holds no item for `slot`
+ * (used to auto-co-sign with `pqc-active` / `pqc-backup` once generated).
+ */
+export async function optionalSigningKey(
+  deps: Pick<RevocationsDeps, "run">,
+  slot: string,
+  service: string = KEYCHAIN_SERVICE,
+): Promise<CryptoKey | null> {
+  const got = await deps.run("security", [
+    "find-generic-password",
+    "-s",
+    service,
+    "-a",
+    slot,
+    "-w",
+  ]);
+  if (got.code !== 0) return null;
+  try {
+    return await importSigningKeyDer(fromBase64(got.stdout.trim()), false);
+  } catch {
+    return fail(
+      `the keychain item ${service} / ${slot} is not a P-256, ML-DSA, or SLH-DSA private key`,
+    );
+  }
+}
+
+/**
  * A signing key from the keychain (`security find-generic-password -w`; never printed).
+ * Auto-detects ECDSA P-256, ML-DSA-*, or SLH-DSA-* from its PKCS#8 OID.
  *
  * @param deps Seams.
- * @param slot `active` (default) or `backup`.
+ * @param slot `active` (default), `backup`, `pqc-active` or `pqc-backup`.
  * @param service The keychain item's service (default the revocation list's).
  * @param keygenTask The task that makes one, for the message.
  * @returns The private key.
@@ -232,28 +325,9 @@ export async function signingKey(
   service: string = KEYCHAIN_SERVICE,
   keygenTask = "deno task revocations keygen",
 ): Promise<CryptoKey> {
-  const got = await deps.run("security", [
-    "find-generic-password",
-    "-s",
-    service,
-    "-a",
-    slot,
-    "-w",
-  ]);
-  if (got.code !== 0) {
-    fail(`no ${service} / ${slot} key in the keychain (\`${keygenTask}\`)`);
-  }
-  try {
-    return await crypto.subtle.importKey(
-      "pkcs8",
-      fromBase64(got.stdout.trim()) as BufferSource,
-      { name: "ECDSA", namedCurve: "P-256" },
-      false,
-      ["sign"],
-    );
-  } catch {
-    return fail(`the keychain item ${service} / ${slot} is not a P-256 private key`);
-  }
+  const key = await optionalSigningKey(deps, slot, service);
+  if (!key) return fail(`no ${service} / ${slot} key in the keychain (\`${keygenTask}\`)`);
+  return key;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -343,7 +417,10 @@ export async function signFresh(
     fail("no revocation public key is compiled in (src/build/runtime-revocation-keys.ts)");
   }
   const list = freshRevocationList(revoked, deps.now(), previous ?? undefined, revokedChannelKeys);
-  const envelope: RevocationEnvelope = await signRevocationList(list, await signingKey(deps));
+  const keys = [await signingKey(deps)];
+  const pqc = await optionalSigningKey(deps, "pqc-active");
+  if (pqc) keys.push(pqc);
+  const envelope: RevocationEnvelope = await signRevocationList(list, keys);
   const text = JSON.stringify(envelope) + "\n";
   try {
     await verifyRevocationDocument(text, deps.keys, { now: deps.now().getTime() });
@@ -596,7 +673,9 @@ async function publishMirror(deps: RevocationsDeps, text: string, sequence: numb
 /** rsync `text` to `<root>/runtime/revocations.json` (world-readable). */
 async function publishWeb(deps: RevocationsDeps, text: string): Promise<void> {
   const root = deps.env(RSYNC_ROOT_ENV) ??
-    fail(`set ${RSYNC_ROOT_ENV}=<host>:<web root> (where denext.dev is served from)`);
+    fail(
+      `set ${RSYNC_ROOT_ENV}=<host>:<web root> (in the environment or ~/.config/denext/maintainer.env)`,
+    );
   const tmp = await Deno.makeTempDir({ prefix: "denext-revocations-" });
   try {
     await Deno.mkdir(join(tmp, "runtime"));
@@ -933,8 +1012,15 @@ export async function main(args: string[], deps: RevocationsDeps = realDeps()): 
   switch (command) {
     case "keygen": {
       const slot = slotOf(flags.slot);
-      const pub = await keygen(deps, slot, flags.force === true);
-      deps.log(`stored the ${slot} private key in the keychain (${KEYCHAIN_SERVICE} / ${slot}).`);
+      const alg = typeof flags.algorithm === "string"
+        ? parseSigningAlgorithm(flags.algorithm)
+        : slot.startsWith("pqc-")
+        ? "ml-dsa-65"
+        : DEFAULT_SIGNING_ALGORITHM;
+      const pub = await keygen(deps, slot, flags.force === true, KEYCHAIN_SERVICE, alg);
+      deps.log(
+        `stored the ${slot} (${alg}) private key in the keychain (${KEYCHAIN_SERVICE} / ${slot}).`,
+      );
       deps.log(
         `public key — paste it into the ${slot} slot of src/build/runtime-revocation-keys.ts:`,
       );

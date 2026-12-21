@@ -26,6 +26,7 @@
 import { createHash } from "node:crypto";
 import { basename, join } from "@std/path";
 import { fromBase64, otaPublicKeyOf, parseOtaPublicKey, toBase64 } from "./ota-signing.ts";
+import { importVerifyingKeyDer, signWithKey, verifyWithKey } from "./signing-algorithms.ts";
 import { checkArtifactVersion } from "./app-update-version.ts";
 import { runToExitText } from "./exited-output.ts";
 import { windowsTreeManifestWarning } from "./desktop-tree-manifest.ts";
@@ -82,10 +83,12 @@ export interface AppUpdatePayload {
   readonly sequence: number;
 }
 
-/** The served manifest: the signed payload string and its signature. */
+/** The served manifest: the signed payload string, its signature, and optional hybrid PQC co-signature. */
 export interface AppUpdateEnvelope {
   readonly signed: string;
   readonly signature: string;
+  /** Optional post-quantum co-signature (standard base64 ML-DSA / SLH-DSA) over the same bytes. */
+  readonly pqcSignature?: string;
 }
 
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/;
@@ -406,62 +409,78 @@ function signedBytes(signed: string): Uint8Array {
 }
 
 /**
- * Sign `payload` into the served envelope.
+ * Sign `payload` into the served envelope. Supports ECDSA P-256, ML-DSA-*, and SLH-DSA-* keys,
+ * plus optional hybrid classical + PQC co-signing via `pqcKey` (sets `pqcSignature` alongside
+ * `signature`, omitted when `pqcKey` is unset so `{ signed, signature }` stays unchanged for
+ * legacy runtimes).
  *
  * @param payload The manifest payload (validated first).
- * @param key The ECDSA P-256 signing key (`loadOtaSigningKey`).
+ * @param key The signing key (`loadOtaSigningKey`).
+ * @param pqcKey Optional post-quantum co-signing key (`loadOtaPqcSigningKey`).
  * @returns The envelope, ready to `JSON.stringify` and serve.
  */
 export async function signAppUpdatePayload(
   payload: AppUpdatePayload,
   key: CryptoKey,
+  pqcKey?: CryptoKey,
 ): Promise<AppUpdateEnvelope> {
   validateAppUpdatePayload(payload);
   const signed = JSON.stringify(payload);
-  const sig = await crypto.subtle.sign(
-    { name: "ECDSA", hash: "SHA-256" },
-    key,
-    signedBytes(signed) as BufferSource,
-  );
-  return { signed, signature: toBase64(new Uint8Array(sig)) };
+  const bytes = signedBytes(signed);
+  const signature = toBase64(await signWithKey(key, bytes));
+  if (!pqcKey) return { signed, signature };
+  const pqcSignature = toBase64(await signWithKey(pqcKey, bytes));
+  return { signed, signature, pqcSignature };
 }
 
 /**
- * Verify an envelope against `publicKey` (base64 SPKI or PEM) the way the runtime does, and return
- * its payload. For `publish-update`'s self-check and tests; the runtime does its own.
+ * Verify an envelope against `publicKey` (base64 SPKI or PEM — ECDSA P-256, ML-DSA-*, or
+ * SLH-DSA-*) the way the runtime does, and return its payload. When `pqcPublicKey` is also passed,
+ * `pqcSignature` MUST also be present and verify (hybrid AND semantics).
  *
- * @throws Error when the envelope is malformed or the signature does not verify.
+ * @throws Error when the envelope is malformed or a required signature does not verify.
  */
 export async function verifyAppUpdateEnvelope(
   envelope: unknown,
   publicKey: string,
+  pqcPublicKey?: string,
 ): Promise<AppUpdatePayload> {
   const e = envelope as Partial<AppUpdateEnvelope> | null;
+  const keys = typeof e === "object" && e !== null ? Object.keys(e) : [];
+  const allowedKeys = keys.every((k) =>
+    k === "signed" || k === "signature" || k === "pqcSignature"
+  );
   if (
     typeof e !== "object" || e === null || typeof e.signed !== "string" ||
-    typeof e.signature !== "string" || Object.keys(e).length !== 2
+    typeof e.signature !== "string" || !allowedKeys ||
+    (e.pqcSignature !== undefined && typeof e.pqcSignature !== "string")
   ) {
     throw new Error("not a { signed, signature } envelope");
   }
-  const key = await crypto.subtle.importKey(
-    "spki",
-    fromBase64(await parseOtaPublicKey(publicKey)) as BufferSource,
-    { name: "ECDSA", namedCurve: "P-256" },
-    false,
-    ["verify"],
-  );
+  const { key } = await importVerifyingKeyDer(fromBase64(await parseOtaPublicKey(publicKey)));
+  const bytes = signedBytes(e.signed);
   let ok = false;
   try {
-    ok = await crypto.subtle.verify(
-      { name: "ECDSA", hash: "SHA-256" },
-      key,
-      fromBase64(e.signature) as BufferSource,
-      signedBytes(e.signed) as BufferSource,
-    );
+    ok = await verifyWithKey(key, fromBase64(e.signature), bytes);
   } catch {
     ok = false;
   }
   if (!ok) throw new Error("the signature does not verify");
+  if (pqcPublicKey !== undefined) {
+    if (typeof e.pqcSignature !== "string") {
+      throw new Error("the pqcSignature is missing");
+    }
+    const { key: pqcKey } = await importVerifyingKeyDer(
+      fromBase64(await parseOtaPublicKey(pqcPublicKey)),
+    );
+    let pqcOk = false;
+    try {
+      pqcOk = await verifyWithKey(pqcKey, fromBase64(e.pqcSignature), bytes);
+    } catch {
+      pqcOk = false;
+    }
+    if (!pqcOk) throw new Error("the pqcSignature does not verify");
+  }
   return JSON.parse(e.signed) as AppUpdatePayload;
 }
 
@@ -497,6 +516,8 @@ export interface PublishAppUpdateOptions extends AppUpdateFreshnessOptions {
   readonly outDir: string;
   /** The signing key. */
   readonly key: CryptoKey;
+  /** Optional post-quantum co-signing key for hybrid classical + PQC manifests. */
+  readonly pqcKey?: CryptoKey;
   /** The platform key; default derived from the artifact and this host. */
   readonly platform?: string;
   readonly minVersion?: string;
@@ -709,8 +730,13 @@ function resolveSequence(explicit: number | undefined, floor: number | null, now
 }
 
 /** Sign `payload` and write it to `manifest` (atomically: a temp file, then a rename). */
-async function writeManifest(manifest: string, payload: AppUpdatePayload, key: CryptoKey) {
-  const envelope = await signAppUpdatePayload(payload, key);
+async function writeManifest(
+  manifest: string,
+  payload: AppUpdatePayload,
+  key: CryptoKey,
+  pqcKey?: CryptoKey,
+) {
+  const envelope = await signAppUpdatePayload(payload, key, pqcKey);
   const tmp = `${manifest}.tmp`;
   await Deno.writeTextFile(tmp, JSON.stringify(envelope, null, 2) + "\n");
   await Deno.rename(tmp, manifest);
@@ -769,7 +795,7 @@ export async function publishAppUpdate(
     publishedAt: o.publishedAt ?? (o.now ?? new Date()).toISOString(),
     ...fresh,
   };
-  await writeManifest(manifest, payload, o.key);
+  await writeManifest(manifest, payload, o.key, o.pqcKey);
   return {
     archive,
     manifest,
@@ -789,6 +815,8 @@ export interface ResignAppUpdateOptions extends AppUpdateFreshnessOptions {
   readonly manifest: string;
   /** The signing key it was signed with. */
   readonly key: CryptoKey;
+  /** Optional post-quantum co-signing key for hybrid classical + PQC manifests. */
+  readonly pqcKey?: CryptoKey;
 }
 
 /**
@@ -808,7 +836,7 @@ export async function resignAppUpdate(
   if (existing === null) throw new Error(`no manifest at ${o.manifest} to re-sign`);
   const current = await verifyExisting(existing, o.key, o.manifest, "re-sign");
   const fresh = resolveFreshness(o, sequenceOf(current));
-  await writeManifest(o.manifest, { ...current, ...fresh }, o.key);
+  await writeManifest(o.manifest, { ...current, ...fresh }, o.key, o.pqcKey);
   return { app: current.app, version: current.version, ...fresh };
 }
 

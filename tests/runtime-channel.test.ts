@@ -43,7 +43,7 @@ import {
 import {
   keySetId,
   parseEnvelope,
-  sha256Hex,
+  sha256TextHex as sha256Hex,
   signWithKeys,
   spkiSha256,
 } from "../src/build/signed-envelope.ts";
@@ -58,6 +58,7 @@ import {
 import { toBase64 } from "../src/build/ota-signing.ts";
 import {
   RUNTIME_CHANNEL_MIN_SEQUENCE,
+  RUNTIME_CHANNEL_PQC_PUBLIC_KEYS,
   RUNTIME_CHANNEL_PUBLIC_KEYS,
 } from "../src/build/runtime-channel-keys.ts";
 import toolchainPin from "../src/build/deno-toolchain-pin.json" with { type: "json" };
@@ -916,10 +917,10 @@ Deno.test("channelKeys: the compiled-in keys unless a test opts in to the keys f
     const env = (k: string) => (k === CHANNEL_KEYS_FILE_ENV ? file : undefined);
     assertEquals(
       channelKeys(env),
-      RUNTIME_CHANNEL_PUBLIC_KEYS.filter((k) => k !== ""),
+      [...RUNTIME_CHANNEL_PUBLIC_KEYS, ...RUNTIME_CHANNEL_PQC_PUBLIC_KEYS].filter((k) => k !== ""),
       "ignored without the opt-in: the compiled-in keys",
     );
-    assertEquals(channelKeys(env).length, 2, "both slots are filled");
+    assertEquals(channelKeys(env).length, 4, "all classical and PQC slots are filled");
     honourChannelKeysFileForTests();
     try {
       assertEquals(channelKeys(env), ["k1", "k2"]);

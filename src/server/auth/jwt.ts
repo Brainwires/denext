@@ -13,7 +13,7 @@ import { base64UrlDecode } from "./oauth.ts";
 
 const decoder = new TextDecoder();
 
-/** A JSON Web Key (only the RSA fields denext reads). */
+/** A JSON Web Key (RSA, EC, OKP/Ed25519, or AKP/ML-DSA/SLH-DSA). */
 export interface Jwk {
   kty: string;
   kid?: string;
@@ -21,12 +21,14 @@ export interface Jwk {
   n?: string;
   /** RSA public exponent (base64url) — RSA keys. */
   e?: string;
-  /** EC curve name (`P-256`/`P-384`/`P-521`) — EC keys. */
+  /** Curve name (`P-256`/`P-384`/`P-521` for EC, `Ed25519` for OKP). */
   crv?: string;
-  /** EC public x coordinate (base64url) — EC keys. */
+  /** Public x coordinate (base64url) — EC and OKP keys. */
   x?: string;
   /** EC public y coordinate (base64url) — EC keys. */
   y?: string;
+  /** Public key bytes (base64url) — Algorithm Key Pair (`kty: "AKP"`, ML-DSA / SLH-DSA, RFC 9864). */
+  pub?: string;
   alg?: string;
   use?: string;
 }
@@ -79,81 +81,114 @@ function parseJws(token: string): ParsedJws {
 /** The WebCrypto import + verify parameters and expected key type for a JWS `alg`. */
 interface AlgParams {
   /** The JWK `kty` a key must have to be usable with this `alg`. */
-  kty: "RSA" | "EC";
+  kty: "RSA" | "EC" | "OKP" | "AKP";
+  /** For `AKP` keys, the exact `jwk.alg` required (RFC 9864 §3.1). */
+  akpAlg?: string;
   /** Parameters for `crypto.subtle.importKey`. */
-  importAlgo: RsaHashedImportParams | EcKeyImportParams;
+  importAlgo: AlgorithmIdentifier | RsaHashedImportParams | EcKeyImportParams;
   /** Parameters for `crypto.subtle.verify`. */
   verifyAlgo: AlgorithmIdentifier | RsaPssParams | EcdsaParams;
 }
 
-/**
- * Map a JWS `alg` to its WebCrypto parameters. Covers the OIDC-relevant families:
- * RSASSA-PKCS1-v1_5 (`RS256/384/512`), RSA-PSS (`PS256/384/512`), and ECDSA
- * (`ES256/384/512`). Returns `null` for an unsupported/none alg (rejected by the caller).
- */
-function algParams(alg: string): AlgParams | null {
-  switch (alg) {
-    case "RS256":
-      return {
-        kty: "RSA",
-        importAlgo: { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
-        verifyAlgo: { name: "RSASSA-PKCS1-v1_5" },
-      };
-    case "RS384":
-      return {
-        kty: "RSA",
-        importAlgo: { name: "RSASSA-PKCS1-v1_5", hash: "SHA-384" },
-        verifyAlgo: { name: "RSASSA-PKCS1-v1_5" },
-      };
-    case "RS512":
-      return {
-        kty: "RSA",
-        importAlgo: { name: "RSASSA-PKCS1-v1_5", hash: "SHA-512" },
-        verifyAlgo: { name: "RSASSA-PKCS1-v1_5" },
-      };
-    case "PS256":
-      return {
-        kty: "RSA",
-        importAlgo: { name: "RSA-PSS", hash: "SHA-256" },
-        verifyAlgo: { name: "RSA-PSS", saltLength: 32 },
-      };
-    case "PS384":
-      return {
-        kty: "RSA",
-        importAlgo: { name: "RSA-PSS", hash: "SHA-384" },
-        verifyAlgo: { name: "RSA-PSS", saltLength: 48 },
-      };
-    case "PS512":
-      return {
-        kty: "RSA",
-        importAlgo: { name: "RSA-PSS", hash: "SHA-512" },
-        verifyAlgo: { name: "RSA-PSS", saltLength: 64 },
-      };
-    case "ES256":
-      return {
-        kty: "EC",
-        importAlgo: { name: "ECDSA", namedCurve: "P-256" },
-        verifyAlgo: { name: "ECDSA", hash: "SHA-256" },
-      };
-    case "ES384":
-      return {
-        kty: "EC",
-        importAlgo: { name: "ECDSA", namedCurve: "P-384" },
-        verifyAlgo: { name: "ECDSA", hash: "SHA-384" },
-      };
-    case "ES512":
-      return {
-        kty: "EC",
-        importAlgo: { name: "ECDSA", namedCurve: "P-521" },
-        verifyAlgo: { name: "ECDSA", hash: "SHA-512" },
-      };
-    default:
-      return null;
-  }
+function akpParams(alg: string): AlgParams {
+  return { kty: "AKP", akpAlg: alg, importAlgo: { name: alg }, verifyAlgo: { name: alg } };
 }
 
-/** Import a JWK (RSA or EC) as a verification key for the given `alg` parameters. */
+/** Supported JWS `alg` → WebCrypto import/verify parameters (RSA, ECDSA, EdDSA, ML-DSA, SLH-DSA). */
+const ALG_PARAMS: Readonly<Record<string, AlgParams>> = {
+  RS256: {
+    kty: "RSA",
+    importAlgo: { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+    verifyAlgo: { name: "RSASSA-PKCS1-v1_5" },
+  },
+  RS384: {
+    kty: "RSA",
+    importAlgo: { name: "RSASSA-PKCS1-v1_5", hash: "SHA-384" },
+    verifyAlgo: { name: "RSASSA-PKCS1-v1_5" },
+  },
+  RS512: {
+    kty: "RSA",
+    importAlgo: { name: "RSASSA-PKCS1-v1_5", hash: "SHA-512" },
+    verifyAlgo: { name: "RSASSA-PKCS1-v1_5" },
+  },
+  PS256: {
+    kty: "RSA",
+    importAlgo: { name: "RSA-PSS", hash: "SHA-256" },
+    verifyAlgo: { name: "RSA-PSS", saltLength: 32 },
+  },
+  PS384: {
+    kty: "RSA",
+    importAlgo: { name: "RSA-PSS", hash: "SHA-384" },
+    verifyAlgo: { name: "RSA-PSS", saltLength: 48 },
+  },
+  PS512: {
+    kty: "RSA",
+    importAlgo: { name: "RSA-PSS", hash: "SHA-512" },
+    verifyAlgo: { name: "RSA-PSS", saltLength: 64 },
+  },
+  ES256: {
+    kty: "EC",
+    importAlgo: { name: "ECDSA", namedCurve: "P-256" },
+    verifyAlgo: { name: "ECDSA", hash: "SHA-256" },
+  },
+  ES384: {
+    kty: "EC",
+    importAlgo: { name: "ECDSA", namedCurve: "P-384" },
+    verifyAlgo: { name: "ECDSA", hash: "SHA-384" },
+  },
+  ES512: {
+    kty: "EC",
+    importAlgo: { name: "ECDSA", namedCurve: "P-521" },
+    verifyAlgo: { name: "ECDSA", hash: "SHA-512" },
+  },
+  EdDSA: {
+    kty: "OKP",
+    importAlgo: { name: "Ed25519" },
+    verifyAlgo: { name: "Ed25519" },
+  },
+  "ML-DSA-44": akpParams("ML-DSA-44"),
+  "ML-DSA-65": akpParams("ML-DSA-65"),
+  "ML-DSA-87": akpParams("ML-DSA-87"),
+  "SLH-DSA-SHA2-128s": akpParams("SLH-DSA-SHA2-128s"),
+  "SLH-DSA-SHA2-192s": akpParams("SLH-DSA-SHA2-192s"),
+  "SLH-DSA-SHA2-256s": akpParams("SLH-DSA-SHA2-256s"),
+  "SLH-DSA-SHAKE-128s": akpParams("SLH-DSA-SHAKE-128s"),
+  "SLH-DSA-SHAKE-256s": akpParams("SLH-DSA-SHAKE-256s"),
+};
+
+/**
+ * Map a JWS `alg` to its WebCrypto parameters. Returns `null` for an unsupported/none alg.
+ */
+function algParams(alg: string): AlgParams | null {
+  return Object.hasOwn(ALG_PARAMS, alg) ? ALG_PARAMS[alg] : null;
+}
+
+/** Import a JWK (RSA, EC, OKP/Ed25519, or AKP/PQC) as a verification key for `params`. */
 function importJwk(jwk: Jwk, params: AlgParams): Promise<CryptoKey> {
+  if (params.kty === "OKP") {
+    if (jwk.crv !== "Ed25519" || typeof jwk.x !== "string") {
+      return Promise.reject(new Error("EdDSA requires an OKP Ed25519 JWK"));
+    }
+    return crypto.subtle.importKey(
+      "jwk",
+      { kty: "OKP", crv: "Ed25519", x: jwk.x, ext: true },
+      params.importAlgo,
+      false,
+      ["verify"],
+    );
+  }
+  if (params.kty === "AKP") {
+    if (jwk.alg !== params.akpAlg || typeof jwk.pub !== "string") {
+      return Promise.reject(new Error(`AKP key alg/pub mismatch for ${params.akpAlg}`));
+    }
+    return crypto.subtle.importKey(
+      "jwk",
+      { kty: "AKP", alg: params.akpAlg, pub: jwk.pub, ext: true } as JsonWebKey,
+      params.importAlgo,
+      false,
+      ["verify"],
+    );
+  }
   const keyData: JsonWebKey = params.kty === "EC"
     ? { kty: "EC", crv: jwk.crv, x: jwk.x, y: jwk.y, ext: true }
     : { kty: "RSA", n: jwk.n, e: jwk.e, ext: true };

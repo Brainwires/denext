@@ -15,6 +15,7 @@ import {
   KEYCHAIN_SERVICE,
   KEYS_MODULE,
   main,
+  maintainerEnv,
   minSequenceIn,
   parseArgs,
   pinImpact,
@@ -879,5 +880,35 @@ Deno.test("canonicalChannelKeys: lower-cased, de-duplicated and sorted; anything
     } catch (err) {
       assertStringIncludes((err as Error).message, "f.json: revokedChannelKeys");
     }
+  }
+});
+
+Deno.test("maintainerEnv: process env wins; falls back to local maintainer.env file", async () => {
+  const dir = await Deno.makeTempDir({ prefix: "denext-maintainer-env-" });
+  try {
+    const file = join(dir, "maintainer.env");
+    await Deno.writeTextFile(
+      file,
+      [
+        "# comment line",
+        "",
+        `export ${RSYNC_ROOT_ENV}="example:/srv/denext"`,
+        "OTHER_VAR='quoted value'",
+        "MALFORMED_LINE",
+      ].join("\n") + "\n",
+    );
+    const processVars: Record<string, string | undefined> = {};
+    const read = maintainerEnv(file, (k) => processVars[k]);
+    assertEquals(read(RSYNC_ROOT_ENV), "example:/srv/denext");
+    assertEquals(read("OTHER_VAR"), "quoted value");
+    assertEquals(read("MISSING"), undefined);
+    // Process env always takes precedence over the file.
+    processVars[RSYNC_ROOT_ENV] = "override:/srv/other";
+    assertEquals(read(RSYNC_ROOT_ENV), "override:/srv/other");
+    // Missing file returns undefined instead of throwing.
+    const missing = maintainerEnv(join(dir, "does-not-exist.env"), () => undefined);
+    assertEquals(missing(RSYNC_ROOT_ENV), undefined);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
   }
 });

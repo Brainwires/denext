@@ -322,3 +322,43 @@ Deno.test("publish-update: the expiry and sequence flags, and --resign before th
     await Deno.remove(dir, { recursive: true });
   }
 });
+
+Deno.test("publish-update: --pqc-key hybrid co-signs on publish and --resign", async () => {
+  const pair = await generateOtaKeyPair();
+  const pqcPair = await generateOtaKeyPair("ml-dsa-65");
+  const dir = await project({ identifier: "com.example.pub", version: "1.2.3" });
+  try {
+    const keyFile = join(dir, "update-key.pem");
+    const pqcKeyFile = join(dir, "update-pqc.pem");
+    await Deno.writeTextFile(keyFile, pair.privateKeyPem);
+    await Deno.writeTextFile(pqcKeyFile, pqcPair.privateKeyPem);
+    const manifestPath = join(dir, "dist", "updates", APP_UPDATE_MANIFEST_FILE);
+    const r = await withoutKeyEnv(() =>
+      publish(dir, {
+        artifact: "dist/My App.app",
+        "url-base": "https://u.example.com/",
+        key: keyFile,
+        "pqc-key": pqcKeyFile,
+        platform: PLATFORM,
+      })
+    );
+    assertEquals(r.code, 0, r.err);
+    const pub = JSON.parse(await Deno.readTextFile(manifestPath));
+    assert(typeof pub.pqcSignature === "string" && pub.pqcSignature.length > 0);
+    await verifyAppUpdateEnvelope(pub, pair.publicKey, pqcPair.publicKey);
+    const re = await withoutKeyEnv(() =>
+      publish(dir, {
+        resign: true,
+        key: keyFile,
+        "pqc-key": pqcKeyFile,
+        "expires-at": "2099-01-01T00:00:00Z",
+      })
+    );
+    assertEquals(re.code, 0, re.err);
+    const resigned = JSON.parse(await Deno.readTextFile(manifestPath));
+    assert(typeof resigned.pqcSignature === "string" && resigned.pqcSignature.length > 0);
+    await verifyAppUpdateEnvelope(resigned, pair.publicKey, pqcPair.publicKey);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});

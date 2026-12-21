@@ -44,13 +44,14 @@ import {
   readCacheState,
   readKeysFile,
   resignDue,
-  sha256Hex,
+  sha256TextHex,
   type SignedCacheState,
   type SignedEnvelope,
   type SignedFetchMode,
   signWithKeys,
   spkiSha256,
   toolchainCacheRoot,
+  verifyEnvelopePolicy,
   verifyingKey,
   writeQuietly,
 } from "./signed-envelope.ts";
@@ -61,6 +62,7 @@ import {
 } from "./runtime-revocations.ts";
 import {
   RUNTIME_CHANNEL_MIN_SEQUENCE,
+  RUNTIME_CHANNEL_PQC_PUBLIC_KEYS,
   RUNTIME_CHANNEL_PUBLIC_KEYS,
 } from "./runtime-channel-keys.ts";
 
@@ -431,7 +433,7 @@ export async function verifyRuntimeChannel(
 ): Promise<RuntimeChannel | null> {
   const e = channelEnvelope(text);
   const { live, withdrawn } = await partitionChannelKeys(keys, options.revokedKeys);
-  if (await verifyingKey(e, CHANNEL_SIGNATURE_DOMAIN, live) === null) {
+  if (await verifyEnvelopePolicy(e, CHANNEL_SIGNATURE_DOMAIN, live) === null) {
     if (await verifyingKey(e, CHANNEL_SIGNATURE_DOMAIN, withdrawn) !== null) {
       throw new RuntimeChannelError(
         "revoked-key",
@@ -665,7 +667,7 @@ export async function verifyReleaseDocument(
 ): Promise<RuntimeReleaseDocument> {
   const size = new TextEncoder().encode(text).byteLength;
   if (size !== entry.doc.size) throw badDocument(`${size} bytes, the index says ${entry.doc.size}`);
-  const sha = await sha256Hex(text);
+  const sha = await sha256TextHex(text);
   if (sha !== entry.doc.sha256) throw badDocument(`sha256 ${sha} != ${entry.doc.sha256}`);
   let raw: unknown;
   try {
@@ -724,7 +726,7 @@ export async function releaseEntryFor(
     laufeyApi: doc.desktop.laufeyApiVersion,
     minGlibc: (doc.toolchain as { minGlibc?: string }).minGlibc ?? null,
     ...(meta.security ? { security: true } : {}),
-    doc: { sha256: await sha256Hex(text), size: new TextEncoder().encode(text).byteLength },
+    doc: { sha256: await sha256TextHex(text), size: new TextEncoder().encode(text).byteLength },
   });
   checkReleaseDocument(JSON.parse(text), entry);
   return { entry, text };
@@ -769,7 +771,11 @@ export function honourChannelKeysFileForTests(on = true): void {
  */
 export function channelKeys(env: EnvGet = processEnv): string[] {
   const file = keysFileHonoured ? env(CHANNEL_KEYS_FILE_ENV) : undefined;
-  if (!file) return RUNTIME_CHANNEL_PUBLIC_KEYS.filter((k) => k !== "");
+  if (!file) {
+    return [...RUNTIME_CHANNEL_PUBLIC_KEYS, ...RUNTIME_CHANNEL_PQC_PUBLIC_KEYS].filter((k) =>
+      k !== ""
+    );
+  }
   return readKeysFile(file);
 }
 

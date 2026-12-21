@@ -441,6 +441,24 @@ Deno.test("publish stripping blanks internal comments and keeps lines, API docs 
   ) assertStringIncludes(out, kept);
 });
 
+Deno.test("publish stripping blanks exported JSDoc on unreachable internal modules", () => {
+  const source = [
+    "/** Internal exported helper. */",
+    "export function internalPub(): string {",
+    "  // deno-lint-ignore no-explicit-any",
+    "  return 'ok';",
+    "}",
+    "/** @module */",
+    "export const version = 1;",
+  ].join("\n");
+  const out = stripForPublish("src/internal.ts", source, false);
+  assertEquals(out.split("\n").length, source.split("\n").length);
+  assert(!out.includes("Internal exported helper"));
+  assertStringIncludes(out, "// deno-lint-ignore no-explicit-any");
+  assertStringIncludes(out, "/** @module */");
+  assertEquals(strippedCodeProblem("src/internal.ts", source, out), null);
+});
+
 Deno.test("publish stripping leaves a licence notice, vendored code and non-modules alone", () => {
   const body = "// note\nconst a = 1;\n";
   assertEquals(stripForPublish("src/a.ts", body), "\nconst a = 1;\n");

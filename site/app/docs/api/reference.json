@@ -7805,7 +7805,7 @@
           "name": "VERSION",
           "slug": "VERSION",
           "kind": "variable",
-          "signature": "VERSION: \"4.32.1\"",
+          "signature": "VERSION: \"4.33.0\"",
           "doc": "The denext framework version.",
           "docFull": "The denext framework version.",
           "params": [],
@@ -20366,13 +20366,13 @@
           "name": "generateSupabaseKeys",
           "slug": "generateSupabaseKeys",
           "kind": "function",
-          "signature": "generateSupabaseKeys(options: { legacy?: boolean }): Promise<GeneratedSupabaseKeys>",
-          "doc": "Generate a new key set: a publishable key, a secret key and an ES256 signing key — plus, with legacy, a JWT secret and the anon / service_role JWTs signed with it (valid ten years, like Supabase's).",
-          "docFull": "Generate a new key set: a publishable key, a secret key and an ES256 signing key — plus,\nwith `legacy`, a JWT secret and the `anon` / `service_role` JWTs signed with it (valid ten\nyears, like Supabase's).",
+          "signature": "generateSupabaseKeys(options: { legacy?: boolean; algorithm?: string }): Promise<GeneratedSupabaseKeys>",
+          "doc": "Generate a new key set: a publishable key, a secret key and an asymmetric signing key (default ES256; optionally EdDSA, ML-DSA-44/65/87, or SLH-DSA-SHA2-128s) — plus, with legacy, a JWT secret and the anon / service_role JWTs signed with it (valid ten years, like Supabase's).",
+          "docFull": "Generate a new key set: a publishable key, a secret key and an asymmetric signing key (default\n`ES256`; optionally `EdDSA`, `ML-DSA-44/65/87`, or `SLH-DSA-SHA2-128s`) — plus, with `legacy`,\na JWT secret and the `anon` / `service_role` JWTs signed with it (valid ten years, like\nSupabase's).",
           "params": [
             {
               "name": "options",
-              "doc": "legacy: also mint the HS256 keys."
+              "doc": "legacy: also mint the HS256 keys; algorithm: signing algorithm (default \"ES256\")."
             }
           ],
           "returns": "The keys. Store them as environment secrets; never commit them.",
@@ -29451,9 +29451,9 @@
           "name": "readCappedBody",
           "slug": "readCappedBody",
           "kind": "function",
-          "signature": "readCappedBody(request: Request, maxBytes: number, idleMs?: number): Promise<Uint8Array | typeof TOO_LARGE | typeof STALLED>",
-          "doc": "Read a request body into memory, refusing anything over maxBytes (hard-caps even a chunked body with no Content-Length) and aborting a body that stalls for longer than idleMs. Returns the bytes, TOO_LARGE, or STALLED.",
-          "docFull": "Read a request body into memory, refusing anything over `maxBytes` (hard-caps\neven a chunked body with no Content-Length) and aborting a body that stalls for\nlonger than `idleMs`. Returns the bytes, {@linkcode TOO_LARGE}, or\n{@linkcode STALLED}.",
+          "signature": "readCappedBody(request: Request, maxBytes: number, idleMs?: number, totalMs?: number): Promise<Uint8Array | typeof TOO_LARGE | typeof STALLED>",
+          "doc": "Read a request body into memory, refusing anything over maxBytes (hard-caps even a chunked body with no Content-Length) and aborting a body that stalls for longer than idleMs or exceeds totalMs overall. Chunks are copied into a single geometrically growing Uint8Array so many tiny chunks cannot cause per-chunk object heap amplification (Hono GHSA-39q9-qp46-w8xg). Returns the bytes, TOO_LARGE, or STALLED.",
+          "docFull": "Read a request body into memory, refusing anything over `maxBytes` (hard-caps\neven a chunked body with no Content-Length) and aborting a body that stalls for\nlonger than `idleMs` or exceeds `totalMs` overall. Chunks are copied into a\nsingle geometrically growing `Uint8Array` so many tiny chunks cannot cause\nper-chunk object heap amplification (Hono GHSA-39q9-qp46-w8xg). Returns the\nbytes, {@linkcode TOO_LARGE}, or {@linkcode STALLED}.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -34183,8 +34183,8 @@
           "slug": "signSupabaseJwt",
           "kind": "function",
           "signature": "signSupabaseJwt(keys: SupabaseKeys, claims: Record<string, unknown>): Promise<string>",
-          "doc": "Sign claims as a compact JWT: ES256 under the current signing key, else HS256 under the legacy secret.",
-          "docFull": "Sign claims as a compact JWT: ES256 under the current signing key, else HS256 under the\nlegacy secret.",
+          "doc": "Sign claims as a compact JWT: using the current asymmetric signing key (ES256, EdDSA, ML-DSA-*, or SLH-DSA-*), else HS256 under the legacy secret.",
+          "docFull": "Sign claims as a compact JWT: using the current asymmetric signing key (`ES256`, `EdDSA`,\n`ML-DSA-*`, or `SLH-DSA-*`), else `HS256` under the legacy secret.",
           "params": [
             {
               "name": "keys",
@@ -36163,7 +36163,7 @@
               "kind": "property",
               "name": "signingKeys",
               "signature": "signingKeys?: JsonWebKey | JsonWebKey[]",
-              "doc": "ES256 signing keys as private JWKs (EC P-256 with `d`), current first: the first signs new\naccess tokens; all of them verify, and their public halves are published as the JWKS.\nDefault: `DENEXT_JWT_SIGNING_KEYS` (a JSON JWK, or a JSON array of them)."
+              "doc": "Asymmetric signing keys as private JWKs (EC P-256 / `ES256`, OKP Ed25519 / `EdDSA`, or NIST\npost-quantum AKP `ML-DSA-44/65/87` / `SLH-DSA-*`), current first: the first signs new access\ntokens; all of them verify, and their public halves are published as the JWKS.\nDefault: `DENEXT_JWT_SIGNING_KEYS` (a JSON JWK, or a JSON array of them)."
             }
           ]
         },
@@ -36184,8 +36184,8 @@
           "slug": "SupabaseSigningKey",
           "kind": "interface",
           "signature": "interface SupabaseSigningKey",
-          "doc": "One ES256 key: its id, the private key (signing) and the public JWK (JWKS + verifying).",
-          "docFull": "One ES256 key: its id, the private key (signing) and the public JWK (JWKS + verifying).",
+          "doc": "One asymmetric signing key: its id, algorithm, private key (signing) and public JWK (JWKS + verifying).",
+          "docFull": "One asymmetric signing key: its id, algorithm, private key (signing) and public JWK (JWKS + verifying).",
           "params": [],
           "returns": "",
           "examples": [],
@@ -36212,7 +36212,7 @@
             {
               "kind": "property",
               "name": "publicJwk",
-              "signature": "publicJwk: JsonWebKey & { kid: string; alg: \"ES256\"; use: \"sig\" }",
+              "signature": "publicJwk: JsonWebKey & { kid: string; alg: string; use: \"sig\" }",
               "doc": "The public JWK, as the JWKS publishes it."
             }
           ]
@@ -41701,13 +41701,13 @@
           "name": "generateSupabaseKeys",
           "slug": "generateSupabaseKeys",
           "kind": "function",
-          "signature": "generateSupabaseKeys(options: { legacy?: boolean }): Promise<GeneratedSupabaseKeys>",
-          "doc": "Generate a new key set: a publishable key, a secret key and an ES256 signing key — plus, with legacy, a JWT secret and the anon / service_role JWTs signed with it (valid ten years, like Supabase's).",
-          "docFull": "Generate a new key set: a publishable key, a secret key and an ES256 signing key — plus,\nwith `legacy`, a JWT secret and the `anon` / `service_role` JWTs signed with it (valid ten\nyears, like Supabase's).",
+          "signature": "generateSupabaseKeys(options: { legacy?: boolean; algorithm?: string }): Promise<GeneratedSupabaseKeys>",
+          "doc": "Generate a new key set: a publishable key, a secret key and an asymmetric signing key (default ES256; optionally EdDSA, ML-DSA-44/65/87, or SLH-DSA-SHA2-128s) — plus, with legacy, a JWT secret and the anon / service_role JWTs signed with it (valid ten years, like Supabase's).",
+          "docFull": "Generate a new key set: a publishable key, a secret key and an asymmetric signing key (default\n`ES256`; optionally `EdDSA`, `ML-DSA-44/65/87`, or `SLH-DSA-SHA2-128s`) — plus, with `legacy`,\na JWT secret and the `anon` / `service_role` JWTs signed with it (valid ten years, like\nSupabase's).",
           "params": [
             {
               "name": "options",
-              "doc": "legacy: also mint the HS256 keys."
+              "doc": "legacy: also mint the HS256 keys; algorithm: signing algorithm (default \"ES256\")."
             }
           ],
           "returns": "The keys. Store them as environment secrets; never commit them.",
@@ -46022,8 +46022,8 @@
           "slug": "signSupabaseJwt",
           "kind": "function",
           "signature": "signSupabaseJwt(keys: SupabaseKeys, claims: Record<string, unknown>): Promise<string>",
-          "doc": "Sign claims as a compact JWT: ES256 under the current signing key, else HS256 under the legacy secret.",
-          "docFull": "Sign claims as a compact JWT: ES256 under the current signing key, else HS256 under the\nlegacy secret.",
+          "doc": "Sign claims as a compact JWT: using the current asymmetric signing key (ES256, EdDSA, ML-DSA-*, or SLH-DSA-*), else HS256 under the legacy secret.",
+          "docFull": "Sign claims as a compact JWT: using the current asymmetric signing key (`ES256`, `EdDSA`,\n`ML-DSA-*`, or `SLH-DSA-*`), else `HS256` under the legacy secret.",
           "params": [
             {
               "name": "keys",
@@ -46910,7 +46910,7 @@
               "kind": "property",
               "name": "signingKeys",
               "signature": "signingKeys?: JsonWebKey | JsonWebKey[]",
-              "doc": "ES256 signing keys as private JWKs (EC P-256 with `d`), current first: the first signs new\naccess tokens; all of them verify, and their public halves are published as the JWKS.\nDefault: `DENEXT_JWT_SIGNING_KEYS` (a JSON JWK, or a JSON array of them)."
+              "doc": "Asymmetric signing keys as private JWKs (EC P-256 / `ES256`, OKP Ed25519 / `EdDSA`, or NIST\npost-quantum AKP `ML-DSA-44/65/87` / `SLH-DSA-*`), current first: the first signs new access\ntokens; all of them verify, and their public halves are published as the JWKS.\nDefault: `DENEXT_JWT_SIGNING_KEYS` (a JSON JWK, or a JSON array of them)."
             }
           ]
         },
@@ -46931,8 +46931,8 @@
           "slug": "SupabaseSigningKey",
           "kind": "interface",
           "signature": "interface SupabaseSigningKey",
-          "doc": "One ES256 key: its id, the private key (signing) and the public JWK (JWKS + verifying).",
-          "docFull": "One ES256 key: its id, the private key (signing) and the public JWK (JWKS + verifying).",
+          "doc": "One asymmetric signing key: its id, algorithm, private key (signing) and public JWK (JWKS + verifying).",
+          "docFull": "One asymmetric signing key: its id, algorithm, private key (signing) and public JWK (JWKS + verifying).",
           "params": [],
           "returns": "",
           "examples": [],
@@ -46959,7 +46959,7 @@
             {
               "kind": "property",
               "name": "publicJwk",
-              "signature": "publicJwk: JsonWebKey & { kid: string; alg: \"ES256\"; use: \"sig\" }",
+              "signature": "publicJwk: JsonWebKey & { kid: string; alg: string; use: \"sig\" }",
               "doc": "The public JWK, as the JWKS publishes it."
             }
           ]
@@ -61716,7 +61716,13 @@
               "kind": "property",
               "name": "publicKey",
               "signature": "readonly publicKey: string",
-              "doc": "The release public key embedded in the app binary: base64 SPKI or a `-----BEGIN PUBLIC\nKEY-----` PEM (an ECDSA P-256 key). Every manifest MUST carry a `signature` that verifies\nagainst it, or it is refused."
+              "doc": "The release public key embedded in the app binary: base64 SPKI or a `-----BEGIN PUBLIC\nKEY-----` PEM (ECDSA P-256, ML-DSA-*, or SLH-DSA-*). Every manifest MUST carry a `signature`\nthat verifies against it, or it is refused."
+            },
+            {
+              "kind": "property",
+              "name": "pqcPublicKey",
+              "signature": "readonly pqcPublicKey?: string",
+              "doc": "Optional post-quantum co-verifying public key (base64 SPKI or PEM, e.g. ML-DSA-65 or\nSLH-DSA-SHA2-128s) for hybrid classical + PQC verification: when set, every manifest MUST\ncarry a valid `pqcSignature` (and `pqcAppSignature` when `appId` is set) in addition to\n`signature`."
             },
             {
               "kind": "property",
@@ -68636,7 +68642,13 @@
               "kind": "property",
               "name": "publicKey",
               "signature": "readonly publicKey: string",
-              "doc": "The release public key embedded in the app binary: base64 SPKI or a `-----BEGIN PUBLIC\nKEY-----` PEM (an ECDSA P-256 key). Every manifest MUST carry a `signature` that verifies\nagainst it, or it is refused."
+              "doc": "The release public key embedded in the app binary: base64 SPKI or a `-----BEGIN PUBLIC\nKEY-----` PEM (ECDSA P-256, ML-DSA-*, or SLH-DSA-*). Every manifest MUST carry a `signature`\nthat verifies against it, or it is refused."
+            },
+            {
+              "kind": "property",
+              "name": "pqcPublicKey",
+              "signature": "readonly pqcPublicKey?: string",
+              "doc": "Optional post-quantum co-verifying public key (base64 SPKI or PEM, e.g. ML-DSA-65 or\nSLH-DSA-SHA2-128s) for hybrid classical + PQC verification: when set, every manifest MUST\ncarry a valid `pqcSignature` (and `pqcAppSignature` when `appId` is set) in addition to\n`signature`."
             },
             {
               "kind": "property",
@@ -68868,6 +68880,18 @@
               "name": "appSignature",
               "signature": "readonly appSignature?: string",
               "doc": "Standard (padded) base64 of the raw 64-byte `r‖s` ECDSA P-256 / SHA-256 signature over\n{@linkcode otaAppSignaturePayload} (the v5 format, which adds `appId` to what `signature`\ncovers), made with the same key. Written beside `signature` whenever a signed manifest has an\n`appId`; a shell that requires the `appId` refuses a manifest without a valid one (code\n`signature`)."
+            },
+            {
+              "kind": "property",
+              "name": "pqcSignature",
+              "signature": "readonly pqcSignature?: string",
+              "doc": "Optional post-quantum co-signature (standard padded base64 of ML-DSA or SLH-DSA signature over\n{@linkcode otaSignaturePayload}) for hybrid classical + PQC verification. Ignored by older\nnative shells that only verify `signature`; required by verifiers configured with a PQC public\nkey."
+            },
+            {
+              "kind": "property",
+              "name": "pqcAppSignature",
+              "signature": "readonly pqcAppSignature?: string",
+              "doc": "Optional post-quantum co-signature over {@linkcode otaAppSignaturePayload} (v5 payload with\n`appId`), written beside `pqcSignature` whenever a hybrid-signed manifest has an `appId`."
             },
             {
               "kind": "property",
@@ -83857,6 +83881,18 @@
               "name": "appSignature",
               "signature": "readonly appSignature?: string",
               "doc": "Standard (padded) base64 of the raw 64-byte `r‖s` ECDSA P-256 / SHA-256 signature over\n{@linkcode otaAppSignaturePayload} (the v5 format, which adds `appId` to what `signature`\ncovers), made with the same key. Written beside `signature` whenever a signed manifest has an\n`appId`; a shell that requires the `appId` refuses a manifest without a valid one (code\n`signature`)."
+            },
+            {
+              "kind": "property",
+              "name": "pqcSignature",
+              "signature": "readonly pqcSignature?: string",
+              "doc": "Optional post-quantum co-signature (standard padded base64 of ML-DSA or SLH-DSA signature over\n{@linkcode otaSignaturePayload}) for hybrid classical + PQC verification. Ignored by older\nnative shells that only verify `signature`; required by verifiers configured with a PQC public\nkey."
+            },
+            {
+              "kind": "property",
+              "name": "pqcAppSignature",
+              "signature": "readonly pqcAppSignature?: string",
+              "doc": "Optional post-quantum co-signature over {@linkcode otaAppSignaturePayload} (v5 payload with\n`appId`), written beside `pqcSignature` whenever a hybrid-signed manifest has an `appId`."
             },
             {
               "kind": "property",
@@ -100363,9 +100399,9 @@
           "name": "readCappedBody",
           "slug": "readCappedBody",
           "kind": "function",
-          "signature": "readCappedBody(request: Request, maxBytes: number, idleMs?: number): Promise<Uint8Array | typeof TOO_LARGE | typeof STALLED>",
-          "doc": "Read a request body into memory, refusing anything over maxBytes (hard-caps even a chunked body with no Content-Length) and aborting a body that stalls for longer than idleMs. Returns the bytes, TOO_LARGE, or STALLED.",
-          "docFull": "Read a request body into memory, refusing anything over `maxBytes` (hard-caps\neven a chunked body with no Content-Length) and aborting a body that stalls for\nlonger than `idleMs`. Returns the bytes, {@linkcode TOO_LARGE}, or\n{@linkcode STALLED}.",
+          "signature": "readCappedBody(request: Request, maxBytes: number, idleMs?: number, totalMs?: number): Promise<Uint8Array | typeof TOO_LARGE | typeof STALLED>",
+          "doc": "Read a request body into memory, refusing anything over maxBytes (hard-caps even a chunked body with no Content-Length) and aborting a body that stalls for longer than idleMs or exceeds totalMs overall. Chunks are copied into a single geometrically growing Uint8Array so many tiny chunks cannot cause per-chunk object heap amplification (Hono GHSA-39q9-qp46-w8xg). Returns the bytes, TOO_LARGE, or STALLED.",
+          "docFull": "Read a request body into memory, refusing anything over `maxBytes` (hard-caps\neven a chunked body with no Content-Length) and aborting a body that stalls for\nlonger than `idleMs` or exceeds `totalMs` overall. Chunks are copied into a\nsingle geometrically growing `Uint8Array` so many tiny chunks cannot cause\nper-chunk object heap amplification (Hono GHSA-39q9-qp46-w8xg). Returns the\nbytes, {@linkcode TOO_LARGE}, or {@linkcode STALLED}.",
           "params": [],
           "returns": "",
           "examples": [],

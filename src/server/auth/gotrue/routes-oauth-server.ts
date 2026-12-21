@@ -640,6 +640,8 @@ export async function oauthToken(ctx: GoTrueContext): Promise<Response> {
 export function oauthMetadata(ctx: GoTrueContext): Response {
   oauthStore(ctx);
   const issuer = ctx.session.issuer;
+  const configuredAlgs = ctx.keys.ec.map((k) => k.publicJwk.alg);
+  const signingAlgs = [...new Set(["ES256", "RS256", "HS256", ...configuredAlgs])];
   return Response.json({
     issuer,
     authorization_endpoint: `${issuer}/oauth/authorize`,
@@ -651,7 +653,7 @@ export function oauthMetadata(ctx: GoTrueContext): Response {
     response_modes_supported: ["query"],
     grant_types_supported: ["authorization_code", "refresh_token"],
     subject_types_supported: ["public"],
-    id_token_signing_alg_values_supported: ["ES256", "RS256", "HS256"],
+    id_token_signing_alg_values_supported: signingAlgs,
     token_endpoint_auth_methods_supported: ["none", "client_secret_basic", "client_secret_post"],
     code_challenge_methods_supported: ["S256"],
     authorization_response_iss_parameter_supported: true,

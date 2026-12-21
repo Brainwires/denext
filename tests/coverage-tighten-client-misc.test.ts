@@ -23,6 +23,7 @@ import { fromFileUrl, join, toFileUrl } from "@std/path";
 import type { Browser } from "@astral/astral";
 import { stop as stopEsbuild } from "../src/build/esbuild/mod.ts";
 import { createRoot, flushSync, setDocument } from "../src/client/reconciler.ts";
+import { postTask } from "../src/client/fiber/post-task.ts";
 import { h } from "../src/jsx/jsx-runtime.ts";
 import type { VNode } from "../src/jsx/types.ts";
 import { raiseAccessSignal, setAccessSignalHandler } from "../src/client/fiber/boundaries.ts";
@@ -106,6 +107,15 @@ async function drainMicrotasks(rounds = 8): Promise<void> {
     await Promise.resolve();
     flushSync();
   }
+}
+
+/** Flush sync reconciler work and drain post-task.ts's FIFO MessageChannel so its ports close. */
+async function drainPostTasks(): Promise<void> {
+  for (let i = 0; i < 2; i++) {
+    flushSync();
+    await new Promise<void>((r) => postTask(r));
+  }
+  await Promise.resolve();
 }
 
 /** Temporarily override properties on `globalThis`, restoring exact descriptors in `finally`. */
@@ -715,6 +725,7 @@ Deno.test("navigation: prefetch TTL expiry, refused status, cross-origin redirec
     setNavRequestProvider(null);
     setSoftNavBlocker(null);
     retainRoot(null);
+    await drainPostTasks();
   }
 });
 
@@ -1345,6 +1356,7 @@ Deno.test("navigation: Link hover prefetch, viewport IntersectionObserver, legac
       hookMount.unmount();
     });
   });
+  await drainPostTasks();
 });
 
 // ================================================================================================
@@ -2315,8 +2327,7 @@ Deno.test("use-opfs: unsupported environment, errors, cancellations, bare handle
     });
   }
   // Drain any reconciler MessageChannel macrotask scheduled during async state updates.
-  await new Promise<void>((r) => setTimeout(r, 0));
-  flushSync();
+  await drainPostTasks();
 });
 
 // ================================================================================================

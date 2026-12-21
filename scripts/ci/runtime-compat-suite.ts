@@ -88,6 +88,15 @@ export const RUNTIME_COMPAT_EXCLUDED: Readonly<Record<string, readonly CompatExc
         "asserts the bundled pin (fixed after 4.23: the child gets the variable blank)",
     },
   ],
+  "4.31": [
+    {
+      file: "tests/docs-runtime-gates.test.ts",
+      reason:
+        "4.31.0 shipped with two 3.0.0-denext.38 strings in site/app/docs/api/reference.json " +
+        "(localIpc / ipcTokenScope JSDoc), failing the JSDoc release-gate check on any runtime " +
+        "(fixed in 4.32.0)",
+    },
+  ],
 };
 
 /**

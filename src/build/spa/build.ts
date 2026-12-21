@@ -26,7 +26,7 @@ import { bundleSpaInto } from "./bundle.ts";
 import { prodMinify } from "../minify.ts";
 import { precompressDir } from "../precompress.ts";
 import { writeOtaManifest, writePlatformStamp } from "../ota-manifest.ts";
-import { loadOtaSigningKey } from "../ota-signing.ts";
+import { loadOtaPqcSigningKey, loadOtaSigningKey } from "../ota-signing.ts";
 import { otaAppIdFor } from "../ota-app-id.ts";
 import { stashSourceMapsIfHidden } from "../hidden-sourcemaps.ts";
 import {
@@ -355,6 +355,7 @@ async function writeSpaOtaManifest(
   target: { readonly paths: ProjectPaths; readonly platform: Platform },
 ): Promise<void> {
   const signingKey = await loadOtaSigningKey();
+  const pqcSigningKey = signingKey ? await loadOtaPqcSigningKey() : undefined;
   const appId = signingKey
     ? await otaAppIdFor(target.paths.projectDir, target.platform, target.paths.config)
     : undefined;
@@ -362,6 +363,7 @@ async function writeSpaOtaManifest(
     staging,
     appId === undefined ? {} : { appId },
     signingKey,
+    pqcSigningKey,
   );
   console.log(
     `  OTA manifest: _denext/ota.json (version ${version.slice(0, 12)}…, ${files.length} files${

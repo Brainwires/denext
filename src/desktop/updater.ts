@@ -65,15 +65,12 @@ import {
   sha256Hex,
 } from "../mobile/ota-manifest.ts";
 import { parseOtaPublicKey } from "../build/ota-signing.ts";
+import { importVerifyingKeyDer, verifyWithKey } from "../build/signing-algorithms.ts";
 import { env, osDataDir } from "./app-dirs.ts";
 import { reserveRuntimeDir } from "./path-scope.ts";
 
 /** The signed manifest format the feed serves, shared with mobile OTA (`denext/mobile`). */
 export type { OtaManifest, OtaManifestFile } from "../mobile/ota-manifest.ts";
-
-/** ECDSA P-256 / SHA-256 — the same primitive the manifest is signed with. */
-const KEY_ALGORITHM = { name: "ECDSA", namedCurve: "P-256" } as const;
-const VERIFY_ALGORITHM = { name: "ECDSA", hash: "SHA-256" } as const;
 
 /** The default timeout for the manifest and each file download, in ms. */
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -144,10 +141,17 @@ export interface DesktopUpdaterConfig {
   readonly feedUrl: string;
   /**
    * The release public key embedded in the app binary: base64 SPKI or a `-----BEGIN PUBLIC
-   * KEY-----` PEM (an ECDSA P-256 key). Every manifest MUST carry a `signature` that verifies
-   * against it, or it is refused.
+   * KEY-----` PEM (ECDSA P-256, ML-DSA-*, or SLH-DSA-*). Every manifest MUST carry a `signature`
+   * that verifies against it, or it is refused.
    */
   readonly publicKey: string;
+  /**
+   * Optional post-quantum co-verifying public key (base64 SPKI or PEM, e.g. ML-DSA-65 or
+   * SLH-DSA-SHA2-128s) for hybrid classical + PQC verification: when set, every manifest MUST
+   * carry a valid `pqcSignature` (and `pqcAppSignature` when `appId` is set) in addition to
+   * `signature`.
+   */
+  readonly pqcPublicKey?: string;
   /**
    * Where the verified overlay is kept. Default: an OS app-support path derived from
    * {@linkcode DesktopUpdaterConfig.appId} — macOS `~/Library/Application Support/<appId>/
@@ -570,6 +574,7 @@ async function storedManifestFiles(
   bytes: Uint8Array,
   version: string,
   publicKey: string,
+  pqcPublicKey?: string,
 ): Promise<Map<string, ExpectedFile> | string> {
   let manifest: unknown;
   try {
@@ -581,7 +586,7 @@ async function storedManifestFiles(
     return "its manifest is not this version's";
   }
   try {
-    await assertVerified(manifest, publicKey);
+    await assertVerified(manifest, publicKey, pqcPublicKey);
   } catch (err) {
     return msg(err);
   }
@@ -610,6 +615,7 @@ async function verifyOverlay(
   dir: string,
   version: string,
   publicKey: string,
+  pqcPublicKey?: string,
 ): Promise<LaunchCheck> {
   const vdir = versionDir(dir, version);
   const tampered = (reason: string): LaunchCheck => ({ ok: false, tampered: true, reason });
@@ -619,7 +625,7 @@ async function verifyOverlay(
   }
   const stored = await readStamped(join(vdir, ...OTA_MANIFEST_PATH.split("/")), OTA_MANIFEST_PATH);
   if (!stored.ok) return stored;
-  const checked = await storedManifestFiles(stored.bytes, version, publicKey);
+  const checked = await storedManifestFiles(stored.bytes, version, publicKey, pqcPublicKey);
   if (typeof checked === "string") return tampered(checked);
   const files = checked;
   const stray = await strayEntry(vdir, new Set([...files.keys(), OTA_MANIFEST_PATH])).catch((
@@ -655,11 +661,12 @@ async function openOverlay(
   dir: string,
   pointer: Pointer | undefined,
   publicKey: string,
+  pqcPublicKey?: string,
 ): Promise<VerifiedOverlay | null> {
   // Each rollback moves the pointer back (to the previous version, then to none): two at most.
   let current = pointer;
   for (let step = 0; current && step < 3; step++, current = await readPointer(dir)) {
-    const checked = await verifyOverlay(dir, current.version, publicKey);
+    const checked = await verifyOverlay(dir, current.version, publicKey, pqcPublicKey);
     if (checked.ok) return checked.overlay;
     if (!checked.tampered) return null;
     reportWithdrawn(current.version, checked.reason);
@@ -710,29 +717,57 @@ function base64ToBytes(text: string): Uint8Array {
 
 /**
  * Import the configured public key for verification. `parseOtaPublicKey` normalises base64 SPKI
- * or a PEM block to one-line base64 SPKI (decoding PEM→DER) and asserts it is a P-256 key; the
- * DER is then imported with `crypto.subtle.importKey("spki", …, ECDSA P-256, ["verify"])`.
+ * or a PEM block to one-line base64 SPKI and validates it is a supported key (ECDSA P-256,
+ * ML-DSA-*, or SLH-DSA-*); the DER is then imported by its OID.
  */
 function importVerifyKey(publicKey: string): Promise<CryptoKey> {
   let cached = verifyKeys.get(publicKey);
   if (!cached) {
     cached = (async () => {
-      const spkiBase64 = await parseOtaPublicKey(publicKey); // PEM→DER + P-256 check
+      const spkiBase64 = await parseOtaPublicKey(publicKey);
       const der = base64ToBytes(spkiBase64);
-      return await crypto.subtle.importKey("spki", der as BufferSource, KEY_ALGORITHM, false, [
-        "verify",
-      ]);
+      return (await importVerifyingKeyDer(der, false)).key;
     })();
     verifyKeys.set(publicKey, cached);
   }
   return cached;
 }
 
+/** Invariant 3c (hybrid classical + PQC): require a valid PQC co-signature when configured. */
+async function assertHybridVerified(manifest: OtaManifest, pqcPublicKey: string): Promise<void> {
+  let pqcKey: CryptoKey;
+  try {
+    pqcKey = await importVerifyKey(pqcPublicKey);
+  } catch (err) {
+    throw new DesktopUpdateError("signature", `the PQC public key is invalid: ${msg(err)}`);
+  }
+  if (!await verifies(pqcKey, manifest.pqcSignature, () => otaSignaturePayload(manifest))) {
+    throw new DesktopUpdateError(
+      "signature",
+      "the manifest's pqcSignature is missing or invalid",
+    );
+  }
+  if (
+    manifest.appId !== undefined &&
+    !await verifies(pqcKey, manifest.pqcAppSignature, () => otaAppSignaturePayload(manifest))
+  ) {
+    throw new DesktopUpdateError(
+      "signature",
+      "the manifest's pqcAppSignature is missing or invalid",
+    );
+  }
+}
+
 /**
- * Recompute the version, then verify the ECDSA signature. Throws a {@linkcode DesktopUpdateError}
- * with the precise code on any failure. This is the trust gate every path runs before it acts.
+ * Recompute the version, then verify the signature (and hybrid PQC co-signature when
+ * `pqcPublicKey` is configured). Throws a {@linkcode DesktopUpdateError} with the precise code on
+ * any failure. This is the trust gate every path runs before it acts.
  */
-async function assertVerified(manifest: OtaManifest, publicKey: string): Promise<void> {
+async function assertVerified(
+  manifest: OtaManifest,
+  publicKey: string,
+  pqcPublicKey?: string,
+): Promise<void> {
   // Invariant 2: never trust `manifest.version` — recompute it from the file list.
   if (await otaManifestVersion(manifest.files) !== manifest.version) {
     throw new DesktopUpdateError("integrity", "the manifest version does not match its files");
@@ -758,12 +793,13 @@ async function assertVerified(manifest: OtaManifest, publicKey: string): Promise
   ) {
     throw new DesktopUpdateError("signature", "the manifest's appSignature is missing or invalid");
   }
+  if (pqcPublicKey !== undefined) await assertHybridVerified(manifest, pqcPublicKey);
 }
 
 /**
- * Whether `signature` (standard base64 of the raw 64-byte r‖s) is `key`'s signature over the
- * payload `payload()` builds; false for a missing or malformed signature, or a payload that does
- * not build (e.g. an absurd sequence).
+ * Whether `signature` (standard base64) is `key`'s signature over the payload `payload()` builds;
+ * false for a missing or malformed signature, or a payload that does not build (e.g. an absurd
+ * sequence).
  */
 async function verifies(
   key: CryptoKey,
@@ -772,12 +808,7 @@ async function verifies(
 ): Promise<boolean> {
   if (typeof signature !== "string") return false;
   try {
-    return await crypto.subtle.verify(
-      VERIFY_ALGORITHM,
-      key,
-      base64ToBytes(signature) as BufferSource,
-      await payload() as BufferSource,
-    );
+    return await verifyWithKey(key, base64ToBytes(signature), await payload());
   } catch {
     return false;
   }
@@ -1023,7 +1054,7 @@ async function fetchTrustedManifest(config: DesktopUpdaterConfig): Promise<{
 }> {
   const dir = dataDirOf(config);
   const manifest = await fetchManifest(config);
-  await assertVerified(manifest, config.publicKey);
+  await assertVerified(manifest, config.publicKey, config.pqcPublicKey);
   await assertPlatform(manifest, config);
   assertApp(manifest, config);
   const bundle = await readBundleRecord(dir);
@@ -1175,7 +1206,7 @@ export async function applyDesktopUpdate(
     throw new DesktopUpdateError("not_staged", `version ${version} is not staged`);
   }
   // Invariant 1: verify-before-swap, again — signature and every file hash, from disk.
-  await assertVerified(manifest, config.publicKey);
+  await assertVerified(manifest, config.publicKey, config.pqcPublicKey);
   // Invariants 4 and 4b, again: a staged version is applied only while it is still newer than
   // everything accepted (and the bundled export) and unexpired, so a call to apply cannot bring
   // back an older UI left in a staging folder.
@@ -1387,7 +1418,7 @@ export async function openDesktopUi(
   // Confirmed pointer: no trial in progress — serve its overlay (re-verified) or the bundle.
   if (!pointer.pending) {
     await removeFile(bootingPath(dir));
-    return ui(await openOverlay(dir, pointer, config.publicKey));
+    return ui(await openOverlay(dir, pointer, config.publicKey, config.pqcPublicKey));
   }
 
   // A marker for this pending version means a previous launch already tried it and never
@@ -1395,12 +1426,14 @@ export async function openDesktopUi(
   const marker = await readBooting(dir);
   if (marker && marker.version === pointer.version) {
     await rollback(dir, pointer);
-    return ui(await openOverlay(dir, await readPointer(dir), config.publicKey));
+    return ui(
+      await openOverlay(dir, await readPointer(dir), config.publicKey, config.pqcPublicKey),
+    );
   }
 
   // First trial launch: serve the pending overlay (re-verified; rolled back if it fails) and arm
   // the watchdog marker for it.
-  const served = await openOverlay(dir, pointer, config.publicKey);
+  const served = await openOverlay(dir, pointer, config.publicKey, config.pqcPublicKey);
   if (served?.version === pointer.version) {
     await writeJsonAtomic(bootingPath(dir), { version: pointer.version } satisfies BootMarker);
   }

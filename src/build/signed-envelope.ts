@@ -1,10 +1,17 @@
 // The signed-document envelope denext's maintainer-signed files share: the revoked-runtimes list
 // (runtime-revocations.ts) and the runtime channel index (runtime-channel.ts). A document is
-// `{ "signed": "<JSON>", "signature": "<base64 r‖s>" }` or, during a key rotation,
-// `{ "signed": "<JSON>", "signatures": ["<base64 r‖s>", …] }`: ECDSA P-256 / SHA-256 over
-// `<domain> + signed`, where each document kind has its own domain line, so a signature over one
-// kind never verifies as another. The signature is checked over the exact bytes before the payload
-// is parsed; any one signature verifying under any one trusted key accepts the document.
+// `{ "signed": "<JSON>", "signature": "<base64>" }` or, during a key rotation or hybrid
+// classical + post-quantum signing, `{ "signed": "<JSON>", "signatures": ["<base64>", …] }`:
+// each key's SPKI OID identifies its algorithm (ECDSA P-256 / SHA-256, ML-DSA-44/65/87, or
+// SLH-DSA-*) over `<domain> + signed`, where each document kind has its own domain line, so a
+// signature over one kind never verifies as another. The signature is checked over the exact bytes
+// before the payload is parsed.
+//
+// When a trusted key set contains only classical keys (or only post-quantum keys), any single
+// matching signature accepts the document. When it contains BOTH classical AND post-quantum keys,
+// {@linkcode verifyEnvelopePolicy} enforces hybrid AND semantics by default (at least one valid
+// classical signature AND at least one valid post-quantum signature), preventing downgrade to a
+// single family.
 //
 // The pieces here are deliberately small and pure: size and shape of the envelope, signing and
 // verifying, the id of a key set and of one key, a capped fetch and a quiet atomic write. What a
@@ -14,6 +21,16 @@ import { join } from "@std/path";
 import { encodeHex } from "@std/encoding/hex";
 import { fromBase64, toBase64 } from "./ota-signing.ts";
 import { denoCacheDir } from "./deno-cache-dir.ts";
+import {
+  algorithmFamily,
+  detectSpkiAlgorithm,
+  importVerifyingKeyDer,
+  isPostQuantumAlgorithm,
+  type SigningAlgorithm,
+  type SigningAlgorithmFamily,
+  signWithKey,
+  verifyWithKey,
+} from "./signing-algorithms.ts";
 
 /** A parsed envelope: the signed string and one or more base64 raw r‖s signatures. */
 export interface SignedEnvelope {
@@ -26,8 +43,6 @@ export interface SignedEnvelope {
 export type EnvelopeProblem = "size" | "format";
 
 const encoder = new TextEncoder();
-const ECDSA = { name: "ECDSA", namedCurve: "P-256" } as const;
-const SIGN = { name: "ECDSA", hash: "SHA-256" } as const;
 
 /**
  * The envelope inside `text`, checked for size and shape only: a `signed` string and either a
@@ -56,16 +71,73 @@ export function parseEnvelope(text: string, maxBytes: number): SignedEnvelope | 
 }
 
 /** The bytes a signature covers. */
-function signedBytes(domain: string, signed: string): BufferSource {
-  return encoder.encode(domain + signed) as BufferSource;
+function signedBytes(domain: string, signed: string): Uint8Array {
+  return encoder.encode(domain + signed);
+}
+
+/** One trusted key that verified a signature in an envelope. */
+export interface VerifiedKeyMatch {
+  /** The base64 SPKI string from the trusted key set. */
+  readonly key: string;
+  /** The detected algorithm of `key`. */
+  readonly algorithm: SigningAlgorithm;
+  /** The mathematical family of `algorithm`. */
+  readonly family: SigningAlgorithmFamily;
 }
 
 /**
- * The trusted key (base64 SPKI) that verifies one of `envelope`'s signatures, or `null`.
+ * Every trusted key (base64 SPKI; ECDSA P-256, ML-DSA-*, or SLH-DSA-*) that verifies at least one
+ * signature of `envelope`.
  *
  * @param envelope The envelope.
  * @param domain The document kind's domain line.
- * @param keys The trusted public keys (base64 SPKI, ECDSA P-256).
+ * @param keys The trusted public keys (base64 SPKI).
+ * @returns Every matching key in `keys` order.
+ */
+export async function verifyingKeys(
+  envelope: SignedEnvelope,
+  domain: string,
+  keys: readonly string[],
+): Promise<VerifiedKeyMatch[]> {
+  const data = signedBytes(domain, envelope.signed);
+  const decodedSigs: Uint8Array[] = [];
+  for (const s of envelope.signatures) {
+    try {
+      decodedSigs.push(fromBase64(s));
+    } catch {
+      // A malformed signature verifies nothing.
+    }
+  }
+  if (decodedSigs.length === 0) return [];
+  const matches: VerifiedKeyMatch[] = [];
+  for (const key of keys) {
+    let imported: { readonly key: CryptoKey; readonly algorithm: SigningAlgorithm };
+    try {
+      imported = await importVerifyingKeyDer(fromBase64(key), false);
+    } catch {
+      continue; // A malformed or unsupported key verifies nothing.
+    }
+    for (const sig of decodedSigs) {
+      if (await verifyWithKey(imported.key, sig, data)) {
+        matches.push({
+          key,
+          algorithm: imported.algorithm,
+          family: algorithmFamily(imported.algorithm),
+        });
+        break;
+      }
+    }
+  }
+  return matches;
+}
+
+/**
+ * The first trusted key (base64 SPKI) that verifies one of `envelope`'s signatures, or `null`.
+ * Supports ECDSA P-256, ML-DSA-*, and SLH-DSA-* keys seamlessly via their SPKI OID.
+ *
+ * @param envelope The envelope.
+ * @param domain The document kind's domain line.
+ * @param keys The trusted public keys (base64 SPKI).
  * @returns The first key that verifies a signature.
  */
 export async function verifyingKey(
@@ -73,40 +145,75 @@ export async function verifyingKey(
   domain: string,
   keys: readonly string[],
 ): Promise<string | null> {
-  for (const key of keys) {
-    let pub: CryptoKey;
+  const matches = await verifyingKeys(envelope, domain, keys);
+  return matches[0]?.key ?? null;
+}
+
+/** Policy options for {@linkcode verifyEnvelopePolicy}. */
+export interface EnvelopeVerifyPolicy {
+  /**
+   * When `keys` includes both classical and post-quantum keys, require at least one valid
+   * classical signature AND at least one valid post-quantum signature (default `true`). Set
+   * `false` during a one-way migration window before publishers emit both.
+   */
+  readonly requireHybridWhenConfigured?: boolean;
+  /**
+   * Require at least one valid post-quantum signature regardless of whether classical keys verify.
+   */
+  readonly requirePostQuantum?: boolean;
+}
+
+function keySetHasBothFamilies(keys: readonly string[]): boolean {
+  let hasClassical = false;
+  let hasPqc = false;
+  for (const k of keys) {
     try {
-      pub = await crypto.subtle.importKey(
-        "spki",
-        fromBase64(key) as BufferSource,
-        ECDSA,
-        false,
-        ["verify"],
-      );
+      const alg = detectSpkiAlgorithm(fromBase64(k));
+      if (!alg) continue;
+      if (isPostQuantumAlgorithm(alg)) hasPqc = true;
+      else hasClassical = true;
     } catch {
-      continue; // A malformed key verifies nothing.
-    }
-    for (const signature of envelope.signatures) {
-      try {
-        const sig = fromBase64(signature) as BufferSource;
-        if (await crypto.subtle.verify(SIGN, pub, sig, signedBytes(domain, envelope.signed))) {
-          return key;
-        }
-      } catch {
-        // A malformed signature verifies nothing.
-      }
+      // Ignore malformed key entries.
     }
   }
-  return null;
+  return hasClassical && hasPqc;
 }
 
 /**
- * Sign `signed` under `domain` with each of `keys`.
+ * Verify `envelope` against `keys` with hybrid classical + post-quantum awareness:
+ *
+ * - If `keys` contains only classical keys (or only PQC keys), any single valid signature accepts
+ *   (unless `requirePostQuantum` is set and no PQC signature verified).
+ * - If `keys` contains BOTH classical AND PQC keys and `requireHybridWhenConfigured !== false`,
+ *   at least one classical key AND at least one PQC key must verify (AND semantics), blocking
+ *   downgrade to a single compromised family.
+ *
+ * @returns The matching keys when the policy is satisfied, or `null`.
+ */
+export async function verifyEnvelopePolicy(
+  envelope: SignedEnvelope,
+  domain: string,
+  keys: readonly string[],
+  policy: EnvelopeVerifyPolicy = {},
+): Promise<readonly VerifiedKeyMatch[] | null> {
+  const matches = await verifyingKeys(envelope, domain, keys);
+  if (matches.length === 0) return null;
+  const hasPqcMatch = matches.some((m) => isPostQuantumAlgorithm(m.algorithm));
+  if (policy.requirePostQuantum && !hasPqcMatch) return null;
+  if (policy.requireHybridWhenConfigured !== false && keySetHasBothFamilies(keys)) {
+    const hasClassicalMatch = matches.some((m) => !isPostQuantumAlgorithm(m.algorithm));
+    if (!hasClassicalMatch || !hasPqcMatch) return null;
+  }
+  return matches;
+}
+
+/**
+ * Sign `signed` under `domain` with each of `keys` (ECDSA P-256, ML-DSA-*, or SLH-DSA-*).
  *
  * @param signed The payload string, exactly as it will be served.
  * @param domain The document kind's domain line.
- * @param keys One or more ECDSA P-256 private keys.
- * @returns The base64 raw r‖s signatures, in key order.
+ * @param keys One or more signing private keys.
+ * @returns The base64 signatures, in key order.
  */
 export async function signWithKeys(
   signed: string,
@@ -114,10 +221,10 @@ export async function signWithKeys(
   keys: readonly CryptoKey[],
 ): Promise<string[]> {
   if (keys.length === 0) throw new Error("no signing key given");
+  const data = signedBytes(domain, signed);
   const out: string[] = [];
   for (const key of keys) {
-    const sig = await crypto.subtle.sign(SIGN, key, signedBytes(domain, signed));
-    out.push(toBase64(new Uint8Array(sig)));
+    out.push(toBase64(await signWithKey(key, data)));
   }
   return out;
 }
@@ -220,7 +327,7 @@ export async function writeQuietly(root: string, name: string, text: string): Pr
  * @param text The text.
  * @returns The digest.
  */
-export async function sha256Hex(text: string): Promise<string> {
+export async function sha256TextHex(text: string): Promise<string> {
   return encodeHex(
     new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(text) as BufferSource)),
   );

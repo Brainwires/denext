@@ -21,6 +21,7 @@ const DYNAMIC_READS: Readonly<Record<string, number>> = {
   "src/build/desktop-package-script.ts": 1,
   "src/build/desktop-runtime.ts": 1,
   "src/build/dev-server/dev-token.ts": 1,
+  "src/build/ota-signing.ts": 1,
   "src/build/signed-envelope.ts": 1,
   "src/build/stock-deprecation.ts": 2,
   "src/build/verified-download.ts": 1,

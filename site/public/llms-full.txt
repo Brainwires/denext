@@ -1833,7 +1833,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `useWindowSize(): WindowSize` — Track the viewport size, re-rendering on resize.
 - `type ValueResult<R> = [Exclude<R, Response | Err<unknown, unknown>>] extends [never] ? unknown : Exclude<R, Response | Err<unknown, unknown>>` — A defineApi handler's returned VALUE type: a returned Response carries no body type, and a returned err(...) is an error envelope, not a body.
 - `class Variable<T>` — A value scoped to an async control flow. Set it for the duration of a callback with run, read the innermost enclosing value with get.
-- `VERSION: "4.32.1"` — The denext framework version.
+- `VERSION: "4.33.0"` — The denext framework version.
 - `interface ViewabilityConfig` — React Native's ViewabilityConfig.
 - `interface ViewabilityConfigCallbackPair<T>` — A viewabilityConfigCallbackPairs entry.
 - `interface ViewableItemsChanged<T>` — What onViewableItemsChanged receives.
@@ -2168,7 +2168,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `fromPostgresJs(pg: PostgresJsLike): SqlClient` — Adapt an npm postgres (postgres.js) client to a SqlClient — the stock-Deno path for every denext Postgres feature. denext does not depend on the package: import it in your app (npm:postgres) and pass the wrapped client as sql.
 - `generateBackupCodes(hasher: Hasher, count?: number): Promise<BackupCodes>` — Generate a set of unique backup codes and hash each through hasher. The hash covers the normalised form (no hyphen, lowercase), so a user may type a code with or without the hyphen, in any case.
 - `interface GeneratedSupabaseKeys` — A freshly generated key set, as generateSupabaseKeys returns it.
-- `generateSupabaseKeys(options: { legacy?: boolean }): Promise<GeneratedSupabaseKeys>` — Generate a new key set: a publishable key, a secret key and an ES256 signing key — plus, with legacy, a JWT secret and the anon / service_role JWTs signed with it (valid ten years, like Supabase's).
+- `generateSupabaseKeys(options: { legacy?: boolean; algorithm?: string }): Promise<GeneratedSupabaseKeys>` — Generate a new key set: a publishable key, a secret key and an asymmetric signing key (default ES256; optionally EdDSA, ML-DSA-44/65/87, or SLH-DSA-SHA2-128s) — plus, with legacy, a JWT secret and the anon / service_role JWTs signed with it (valid ten years, like Supabase's).
 - `generateTotpSecret(bytes?: number): string` — Generate a fresh TOTP secret: bytes of CSPRNG output as unpadded, uppercase RFC 4648 base32 — the form authenticator apps expect.
 - `getCacheStats(): CacheStats` — A snapshot of cache activity: page (ISR) cache hit/miss/set counts and the recent revalidateTag/revalidatePath invalidations (with timing). The observable layer a cache glass-box / devtools reads — and usable for production monitoring.
 - `getCacheStore(): CacheStore` — The CacheStore currently backing the data + page cache.
@@ -2461,7 +2461,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface RateLimitStore` — Where the per-key failure counts live. All methods may be sync or async.
 - `interface RateLimitWindow` — One key's open failure window.
 - `interface ReactNativeConfig` — React Native / Expo web build options (DenextConfig.reactNative).
-- `readCappedBody(request: Request, maxBytes: number, idleMs?: number): Promise<Uint8Array | typeof TOO_LARGE | typeof STALLED>` — Read a request body into memory, refusing anything over maxBytes (hard-caps even a chunked body with no Content-Length) and aborting a body that stalls for longer than idleMs. Returns the bytes, TOO_LARGE, or STALLED.
+- `readCappedBody(request: Request, maxBytes: number, idleMs?: number, totalMs?: number): Promise<Uint8Array | typeof TOO_LARGE | typeof STALLED>` — Read a request body into memory, refusing anything over maxBytes (hard-caps even a chunked body with no Content-Length) and aborting a body that stalls for longer than idleMs or exceeds totalMs overall. Chunks are copied into a single geometrically growing Uint8Array so many tiny chunks cannot cause per-chunk object heap amplification (Hono GHSA-39q9-qp46-w8xg). Returns the bytes, TOO_LARGE, or STALLED.
 - `readonlyHeaders(source: Headers): Headers` — A live, read-only view of source whose mutators throw (Next.js ReadonlyHeaders).
 - `redirect(url: Href | (string & Record<never, never>), typeOrStatus?: RedirectType | number): never` — Throw to redirect to url from a component or action.
 - `redirectResponse(location: string, status?: number): Response` — Return a client redirect response.
@@ -2632,7 +2632,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `sidecarService(sidecar: SupervisableSidecar, options?: ServiceAdapterOptions): Service` — Supervise a Deno Desktop sidecar (app.sidecar(name) from runDesktop). The sidecar keeps its own restart-with-backoff; the supervisor steps in once that gives up (failed): it counts as a crash, so the strategy and intensity apply, and a restart starts it with a fresh attempt count.
 - `interface SignalSink` — The status a caught control signal asks for (0 = none caught).
 - `type SignInFailedReason = "invalid_credentials" | "invalid_mfa_code" | "invalid_passkey" | "rate_limited" | "access_denied" | "account_not_linked" | "adapter_error" | "invalid_state" | "invalid_request" | "config" | "oauth_failed" | "provider_error" | "invalid_nonce" | "invalid_token" | "captcha_failed"` — Why a sign-in attempt was refused, as signInFailed reports it — a closed set, so an app can switch over it exhaustively:
-- `signSupabaseJwt(keys: SupabaseKeys, claims: Record<string, unknown>): Promise<string>` — Sign claims as a compact JWT: ES256 under the current signing key, else HS256 under the legacy secret.
+- `signSupabaseJwt(keys: SupabaseKeys, claims: Record<string, unknown>): Promise<string>` — Sign claims as a compact JWT: using the current asymmetric signing key (ES256, EdDSA, ML-DSA-*, or SLH-DSA-*), else HS256 under the legacy secret.
 - `type Sitemap = SitemapEntry[]` — A sitemap: the array a sitemap.ts default export returns.
 - `interface SitemapEntry` — One entry in a sitemap (Next.js MetadataRoute.Sitemap element).
 - `interface SitemapIndexEntry` — One entry in a sitemap index (a reference to a child sitemap).
@@ -2699,7 +2699,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface SupabaseKeys` — Resolved key material. Build it with resolveSupabaseKeys.
 - `interface SupabaseKeysConfig` — The key material for backend({ supabase }). Every field defaults to its environment variable.
 - `type SupabaseRole = "anon" | "authenticated" | "service_role"` — The roles a Supabase JWT or API key can carry.
-- `interface SupabaseSigningKey` — One ES256 key: its id, the private key (signing) and the public JWK (JWKS + verifying).
+- `interface SupabaseSigningKey` — One asymmetric signing key: its id, algorithm, private key (signing) and public JWK (JWKS + verifying).
 - `interface SupervisableSidecar` — The part of a Deno Desktop sidecar handle (sidecarService) a supervisor uses.
 - `supervise(options: SuperviseOptions): Supervisor` — Create a supervisor: it starts its children in order, restarts a crashed one with exponential backoff (and, per strategy, the siblings that depend on it), gives up after more than intensity restarts within period — failing to its own supervisor, or at the top to the app's error reporting — and stops them in reverse order on shutdown.
 - `interface SuperviseOptions` — The options of supervise.
@@ -2846,7 +2846,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `facebook(options: OAuthClientOptions): OAuthProvider` — Facebook (OAuth 2.0, Graph API v19.0). The Graph /me response carries no verification flag, so the mapped user's emailVerified is always undefined, and Facebook may omit the email entirely (an account registered with a phone number, or a revoked permission).
 - `generateBackupCodes(hasher: Hasher, count?: number): Promise<BackupCodes>` — Generate a set of unique backup codes and hash each through hasher. The hash covers the normalised form (no hyphen, lowercase), so a user may type a code with or without the hyphen, in any case.
 - `interface GeneratedSupabaseKeys` — A freshly generated key set, as generateSupabaseKeys returns it.
-- `generateSupabaseKeys(options: { legacy?: boolean }): Promise<GeneratedSupabaseKeys>` — Generate a new key set: a publishable key, a secret key and an ES256 signing key — plus, with legacy, a JWT secret and the anon / service_role JWTs signed with it (valid ten years, like Supabase's).
+- `generateSupabaseKeys(options: { legacy?: boolean; algorithm?: string }): Promise<GeneratedSupabaseKeys>` — Generate a new key set: a publishable key, a secret key and an asymmetric signing key (default ES256; optionally EdDSA, ML-DSA-44/65/87, or SLH-DSA-SHA2-128s) — plus, with legacy, a JWT secret and the anon / service_role JWTs signed with it (valid ten years, like Supabase's).
 - `generateTotpSecret(bytes?: number): string` — Generate a fresh TOTP secret: bytes of CSPRNG output as unpadded, uppercase RFC 4648 base32 — the form authenticator apps expect.
 - `github(options: OAuthClientOptions): OAuthProvider` — GitHub (OAuth 2.0). Reads the profile from the /user API.
 - `gitlab(options: GitLabOptions): OAuthProvider` — GitLab (OIDC, gitlab.com or self-managed). Claims come from the verified id_token.
@@ -2986,7 +2986,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `sessionFromClaims(claims: SupabaseJwtClaims): AuthSession` — The denext session an authenticated access token stands for. user.emailVerified is left unset: the token's user_metadata is user-writable, so it is no evidence — read the stored user for it (auth() does).
 - `interface SessionStore` — Where store-backed sessions live. Every method may be sync or async; get must return only an **unexpired** session (treat expiresAt in the past as a miss).
 - `type SignInFailedReason = "invalid_credentials" | "invalid_mfa_code" | "invalid_passkey" | "rate_limited" | "access_denied" | "account_not_linked" | "adapter_error" | "invalid_state" | "invalid_request" | "config" | "oauth_failed" | "provider_error" | "invalid_nonce" | "invalid_token" | "captcha_failed"` — Why a sign-in attempt was refused, as signInFailed reports it — a closed set, so an app can switch over it exhaustively:
-- `signSupabaseJwt(keys: SupabaseKeys, claims: Record<string, unknown>): Promise<string>` — Sign claims as a compact JWT: ES256 under the current signing key, else HS256 under the legacy secret.
+- `signSupabaseJwt(keys: SupabaseKeys, claims: Record<string, unknown>): Promise<string>` — Sign claims as a compact JWT: using the current asymmetric signing key (ES256, EdDSA, ML-DSA-*, or SLH-DSA-*), else HS256 under the legacy secret.
 - `slack(options: OAuthClientOptions): OAuthProvider` — Slack ("Sign in with Slack", OIDC). Claims come from the verified id_token; Slack's email_verified claim is honoured by the shared mapper.
 - `interface SmtpContent` — What SmtpMailerOptions.render returns.
 - `class SmtpError extends Error` — Why a send failed: the step, and the server's reply code when it answered.
@@ -3015,7 +3015,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface SupabaseKeys` — Resolved key material. Build it with resolveSupabaseKeys.
 - `interface SupabaseKeysConfig` — The key material for backend({ supabase }). Every field defaults to its environment variable.
 - `type SupabaseRole = "anon" | "authenticated" | "service_role"` — The roles a Supabase JWT or API key can carry.
-- `interface SupabaseSigningKey` — One ES256 key: its id, the private key (signing) and the public JWK (JWKS + verifying).
+- `interface SupabaseSigningKey` — One asymmetric signing key: its id, algorithm, private key (signing) and public JWK (JWKS + verifying).
 - `interface TenantIssuer` — How a multi-tenant provider's id_token issuer is checked (see OAuthProvider.tenantIssuer).
 - `totpAuthUri(options: TotpAuthUriOptions): string` — Build the otpauth://totp/… provisioning URI (Google Authenticator key-URI format) to render as a QR code or a link. The label is Issuer:account with each part percent-encoded (so a : inside either part can't forge the separator), and every query value is percent-encoded too (a space is %20, never +).
 - `interface TotpAuthUriOptions` — Options for totpAuthUri.
@@ -4966,7 +4966,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `type PluginRequestHandler = (request: Request) => Response | null | undefined | Promise<Response | null | undefined>` — Claim and handle a request the core router did not match. Return a Response to serve it, or null/undefined to pass (letting denext fall through to static assets and the 404). Runs AFTER App-Router page/API matching, so core routes always win.
 - `type PluginTeardown = () => void | Promise<void>` — A disposer that releases resources a plugin opened in DenextPlugin.setup (watchers, connections, timers). Registered with PluginContext.addTeardown and run — most-recently-registered first — when the server drains.
 - `interface PrepareStepOptions` — Options for PluginContext.addPrepareStep.
-- `readCappedBody(request: Request, maxBytes: number, idleMs?: number): Promise<Uint8Array | typeof TOO_LARGE | typeof STALLED>` — Read a request body into memory, refusing anything over maxBytes (hard-caps even a chunked body with no Content-Length) and aborting a body that stalls for longer than idleMs. Returns the bytes, TOO_LARGE, or STALLED.
+- `readCappedBody(request: Request, maxBytes: number, idleMs?: number, totalMs?: number): Promise<Uint8Array | typeof TOO_LARGE | typeof STALLED>` — Read a request body into memory, refusing anything over maxBytes (hard-caps even a chunked body with no Content-Length) and aborting a body that stalls for longer than idleMs or exceeds totalMs overall. Chunks are copied into a single geometrically growing Uint8Array so many tiny chunks cannot cause per-chunk object heap amplification (Hono GHSA-39q9-qp46-w8xg). Returns the bytes, TOO_LARGE, or STALLED.
 - `registerFamily(type: unknown, id: string): void` — Register a component type under a stable family id (e.g. moduleUrl#Export). Re-registering the same id with a new function ref binds that ref to the same family and marks it current — the mechanism that lets an edited module's fresh references reconcile onto existing fibers.
 - `remixCodegen` — The Remix route-module codegen denext migrate --from remix uses, as a namespace: the swc-based split of a route module into a "use client" component + a server data module (remixCodegen.analyzeModule analyzeModule) and the generated denext wrappers (remixCodegen.pageWrapperSource pageWrapperSource and siblings). A router plugin (@denext/react-router) uses it to generate the same wrappers into .denext/ for an app whose sources stay untouched.
 - `revalidatePath(path: string, _type?: "layout" | "page"): Promise<void>` — Invalidate the cached render(s) of path. As with revalidateTag, await the returned promise when using an async store. Inside a Server Action the client that called it also re-renders its current route.
