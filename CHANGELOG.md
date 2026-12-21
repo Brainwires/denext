@@ -8,6 +8,10 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- **JSR publish payload trimming for internal modules.** Updated `scripts/publish-strip.ts` to trace `deno.json`'s `"exports"` graph (re-exports and signature-referenced imports) and blank JSDoc in unreachable internal implementation files while preserving 100% of public API docs, line numbers, and code — cutting `@denext/denext`'s published size from `18.63 MiB` to `16.96 MiB` so JSR publishes complete reliably without hanging near the 20 MiB upload ceiling.
+
 ## [4.33.0] - 2026-12-21
 
 ### Added

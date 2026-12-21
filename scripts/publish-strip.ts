@@ -12,6 +12,7 @@
 
 // deno-lint-ignore no-import-prefix -- denext's release tooling only; never published.
 import ts from "npm:typescript@5";
+import { dirname, join, normalize } from "@std/path";
 import { publishedFiles } from "./lib/published-files.ts";
 
 /** Over this many stripped bytes the release stops: JSR refuses 20 MiB, after the tag is pushed. */
@@ -94,6 +95,82 @@ function blankRange(
   return [ownLine && restOfLine.trim() === "" ? lineStart : range.pos, range.end];
 }
 
+function importClauseReferenced(clause: ts.ImportClause, used: ReadonlySet<string>): boolean {
+  if (clause.name && used.has(clause.name.text)) return true;
+  const bindings = clause.namedBindings;
+  if (!bindings) return false;
+  if (ts.isNamespaceImport(bindings)) return used.has(bindings.name.text);
+  return bindings.elements.some((el) => used.has(el.name.text));
+}
+
+function publicSignatureImports(file: ts.SourceFile): string[] {
+  const used = new Set<string>();
+  for (const statement of publicStatements(file)) {
+    for (const name of signatureNames(statement)) used.add(name);
+  }
+  const specs: string[] = [];
+  for (const statement of file.statements) {
+    if (
+      ts.isExportDeclaration(statement) && statement.moduleSpecifier &&
+      ts.isStringLiteral(statement.moduleSpecifier)
+    ) {
+      specs.push(statement.moduleSpecifier.text);
+    } else if (
+      ts.isImportDeclaration(statement) && statement.moduleSpecifier &&
+      ts.isStringLiteral(statement.moduleSpecifier) && statement.importClause &&
+      importClauseReferenced(statement.importClause, used)
+    ) {
+      specs.push(statement.moduleSpecifier.text);
+    }
+  }
+  return specs;
+}
+
+function relativePublishedTargets(
+  fromPath: string,
+  file: ts.SourceFile,
+  files: ReadonlyMap<string, number>,
+): string[] {
+  const dir = dirname(fromPath);
+  const targets: string[] = [];
+  for (const spec of publicSignatureImports(file)) {
+    if (!spec.startsWith(".")) continue;
+    const target = normalize(join(dir, spec));
+    if (files.has(target)) targets.push(target);
+  }
+  return targets;
+}
+
+/**
+ * The published modules whose exports can appear in JSR's generated API docs: every entrypoint in
+ * `deno.json`'s `"exports"`, plus any published relative module it re-exports from or imports
+ * symbols from in its exported signatures (transitively). Modules outside this set are internal
+ * implementation files whose JSDoc JSR never renders.
+ */
+async function publicApiFiles(
+  root: URL,
+  files: ReadonlyMap<string, number>,
+): Promise<Set<string>> {
+  const manifest = JSON.parse(await Deno.readTextFile(new URL("deno.json", root))) as {
+    exports?: Record<string, string> | string;
+  };
+  const seeds = typeof manifest.exports === "string"
+    ? [manifest.exports]
+    : Object.values(manifest.exports ?? {});
+  const visited = new Set<string>();
+  const queue = seeds.map((v) => normalize(v.replace(/^\.\//, "")));
+  while (queue.length) {
+    const path = queue.pop()!;
+    if (visited.has(path) || !files.has(path)) continue;
+    visited.add(path);
+    if (!/\.m?ts$/.test(path)) continue;
+    const text = await Deno.readTextFile(new URL(path, root));
+    const file = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
+    queue.push(...relativePublishedTargets(path, file, files));
+  }
+  return visited;
+}
+
 /**
  * The source `deno publish` should send for a published file: internal comments blanked, with
  * every newline kept. Anything but a plain `.ts` module, and any file with a licence notice or
@@ -101,13 +178,15 @@ function blankRange(
  *
  * @param path The file's repo-relative path.
  * @param text The file's source.
+ * @param keepPublicApiDocs Keep JSDoc attached to exported API signatures (`false` for internal
+ *   modules that are unreachable from `deno.json`'s `"exports"`).
  * @returns The text to publish.
  */
-export function stripForPublish(path: string, text: string): string {
+export function stripForPublish(path: string, text: string, keepPublicApiDocs = true): string {
   if (!/\.m?ts$/.test(path) || path.endsWith(".d.ts") || /(^|\/)vendor\//.test(path)) return text;
   if (NOTICE.test(text)) return text;
   const file = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
-  const publicScope = publicStatements(file);
+  const publicScope = keepPublicApiDocs ? publicStatements(file) : new Set<ts.Statement>();
   const blanks: [number, number][] = [];
   const seen = new Set<number>();
   const visit = (node: ts.Node, inPublicApi: boolean) => {
@@ -192,6 +271,7 @@ export async function measurePublishSet(
   const files = await publishedFiles();
   if (!files) return null;
   const root = new URL("../", import.meta.url);
+  const publicFiles = await publicApiFiles(root, files);
   const encoder = new TextEncoder();
   let before = 0, after = 0;
   const changedCode: string[] = [];
@@ -203,7 +283,7 @@ export async function measurePublishSet(
     }
     const url = new URL(path, root);
     const text = await Deno.readTextFile(url);
-    const stripped = stripForPublish(path, text);
+    const stripped = stripForPublish(path, text, publicFiles.has(path));
     after += encoder.encode(stripped).length;
     const problem = strippedCodeProblem(path, text, stripped);
     if (problem) {
@@ -234,6 +314,7 @@ export async function copyStrippedTree(dest: string): Promise<number | null> {
   }).output();
   if (!listed.success) return null;
   const published = await publishedFiles();
+  const publicFiles = published ? await publicApiFiles(root, published) : new Set<string>();
   let copied = 0;
   for (const path of new TextDecoder().decode(listed.stdout).split("\0")) {
     const from = new URL(path, root);
@@ -245,7 +326,7 @@ export async function copyStrippedTree(dest: string): Promise<number | null> {
       await Deno.symlink(await Deno.readLink(from), to);
     } else if (published?.has(path) && /\.m?ts$/.test(path)) {
       const text = await Deno.readTextFile(from);
-      await Deno.writeTextFile(to, stripForPublish(path, text));
+      await Deno.writeTextFile(to, stripForPublish(path, text, publicFiles.has(path)));
     } else {
       await Deno.copyFile(from, to);
     }
