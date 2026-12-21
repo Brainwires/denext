@@ -836,6 +836,10 @@ items so maintainers and agents do not have to remember them across releases.
   `src/auth/webauthn.ts`), and periodic TLS certificate reload (`tls.reloadIntervalMs` in
   `src/server/tls-certificates.ts`).
 
+- **Desktop full-app updater (`Brainwires/deno`):** compiled desktop apps on runtime
+  `3.0.0-denext.50`+ natively verify `pqcSignature` / `update.pqcPublicKey` with ML-DSA via
+  `aws-lc-rs` (hybrid AND with classical Ed25519/ECDSA).
+
 **Maintainer key & config hygiene:**
 
 - Back up all four keychain items (`active`, `backup`, `pqc-active`, `pqc-backup`) for both
@@ -847,13 +851,10 @@ items so maintainers and agents do not have to remember them across releases.
 
 **Follow-up triggers (revisit when each upstream dependency lands):**
 
-1. **Desktop full-app updater (`Brainwires/deno`):** merge branch `feat/pqc-desktop-updater` into
-   `development-denext` and cut the next `denext-runtime-v<version>` release so compiled desktop
-   apps natively verify `pqcSignature` / `update.pqcPublicKey` with ML-DSA via `aws-lc-rs`.
-2. **TLS certificates (ML-DSA & Merkle Tree Certificates):** once `rustls` / `rustls-webpki`
+1. **TLS certificates (ML-DSA & Merkle Tree Certificates):** once `rustls` / `rustls-webpki`
    releases ML-DSA and Merkle Tree Certificate support, upgrade `rustls` in `Brainwires/deno`
    (`ext/tls/lib.rs` already parses generic PKCS#8 private keys).
-3. **Native mobile OTA verification (iOS / Android):** once iOS CryptoKit and Android Conscrypt ship
+2. **Native mobile OTA verification (iOS / Android):** once iOS CryptoKit and Android Conscrypt ship
    native ML-DSA verification, upgrade the Swift/Kotlin OTA verifier templates from classical P-256
    to hybrid ECDSA + ML-DSA (`mobile:ota` and `spa/build.ts` already emit `pqcSignature` and
    `pqcPublicKey`).

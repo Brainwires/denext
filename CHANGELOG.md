@@ -8,6 +8,17 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **Post-quantum cryptography (PQC) agility & hybrid verification.** Added zero-dependency SPKI/PKCS#8 OID dispatch (`src/build/signing-algorithms.ts`) supporting NIST ML-DSA-44/65/87 and SLH-DSA alongside ECDSA P-256. Hybrid classical + PQC co-signing and AND verification are active across runtime channel & revocation envelopes (ECDSA P-256 + ML-DSA-65 active, SLH-DSA-SHA2-128s offline backup), mobile OTA manifests, desktop update manifests (with native `aws-lc-rs` ML-DSA verification in runtime `3.0.0-denext.50`), OIDC JWTs, GoTrue keys, X.509 certificate chains, WebAuthn COSE algorithms (`-48`/`-49`/`-50`), and periodic TLS certificate reload (`tls.reloadIntervalMs`).
+- **Runtime `3.0.0-denext.50` — Node.js v26.15.1 compatibility parity & native PQC desktop updater.** Upgraded the bundled Deno toolchain and Deno Desktop runtime to `3.0.0-denext.50` (rollback `3.0.0-denext.49`), bringing Node.js v26.15.1 compatibility parity across `fs`, `fs/glob`, `http`, `http2`, `https`, `tls`, `crypto`, `sqlite`, `stream/iter`, `vfs`, `testing`, `worker_threads`, `zlib`, `v8`, and `blocklist`, plus native ML-DSA / hybrid verification in the desktop updater.
+- **Real Lean 4 formal proofs, compiled oracle binary & CI gate.** Verified core security specifications (`BundleBoundary`, `OriginGuard`, `ResponseHeaders`) with machine-checked Lean 4 proofs, compiled oracle cross-checking with property shrinking, and a CI verification gate.
+
+### Fixed
+
+- **Cross-ecosystem security hardening & regression suite.** Closed 16 security edge cases audited across React, Next.js, Astro, Remix, TanStack Start, and support packages, backed by dedicated regression tests.
+- **Coverage ratchet & test portability.** Added 100+ targeted tests raising the per-file coverage ratchet across 963 files (core, CLI, build/dev, React Native compat, Expo, navigation, and plugins), fixed Lean project `cwd` resolution for `locateLake`, and updated `desktop-runtime-env` and `runtime-compat` checks.
+
 ## [4.32.1] - 2026-12-17
 
 ### Added
