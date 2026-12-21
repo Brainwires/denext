@@ -307,3 +307,27 @@ Deno.test("resolve: placeholder, short and predictable secret keys are refused (
   });
   assertEquals(await apiKeyRole(ok, g.secretKey), "service_role");
 });
+
+Deno.test("generateSupabaseKeys: EdDSA, ML-DSA-65 (PQC AKP), and unsupported algorithm refusal", async () => {
+  const ed = await generateSupabaseKeys({ algorithm: "EdDSA" });
+  assertEquals(ed.signingKey.kty, "OKP");
+  const edKeys = await resolveSupabaseKeys({ signingKeys: ed.signingKey });
+  const edTok = await signSupabaseJwt(edKeys, { role: "anon", exp: now() + 60 });
+  assertEquals((await verifySupabaseJwt(edKeys, edTok)).role, "anon");
+
+  const pqc = await generateSupabaseKeys({ algorithm: "ML-DSA-65" });
+  assertEquals(pqc.signingKey.kty, "AKP");
+  const pqcKeys = await resolveSupabaseKeys({ signingKeys: pqc.signingKey });
+  const pqcTok = await signSupabaseJwt(pqcKeys, {
+    sub: "u",
+    role: "authenticated",
+    exp: now() + 60,
+  });
+  assertEquals((await verifySupabaseJwt(pqcKeys, pqcTok)).role, "authenticated");
+
+  await assertRejects(
+    () => generateSupabaseKeys({ algorithm: "RS256" as never }),
+    TypeError,
+    "unsupported signing algorithm",
+  );
+});
