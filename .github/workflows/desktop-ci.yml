@@ -65,6 +65,7 @@ on:
       - "src/build/app-update*.ts"
       - "src/build/ota-signing.ts"
       - "src/build/ota-manifest.ts"
+      - "src/build/signing-algorithms.ts"
       - "src/build/safe-extract.ts"
       - "src/build/verified-download.ts"
       - "src/build/deno-cache-dir.ts"
