@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [4.33.0] - 2026-12-21
+
 ### Added
 
 - **Post-quantum cryptography (PQC) agility & hybrid verification.** Added zero-dependency SPKI/PKCS#8 OID dispatch (`src/build/signing-algorithms.ts`) supporting NIST ML-DSA-44/65/87 and SLH-DSA alongside ECDSA P-256. Hybrid classical + PQC co-signing and AND verification are active across runtime channel & revocation envelopes (ECDSA P-256 + ML-DSA-65 active, SLH-DSA-SHA2-128s offline backup), mobile OTA manifests, desktop update manifests (with native `aws-lc-rs` ML-DSA verification in runtime `3.0.0-denext.50`), OIDC JWTs, GoTrue keys, X.509 certificate chains, WebAuthn COSE algorithms (`-48`/`-49`/`-50`), and periodic TLS certificate reload (`tls.reloadIntervalMs`).
@@ -23890,7 +23892,8 @@ reconciler, the router, the middleware runner, **and** the linter together.
   `notFound()`, middleware, client navigation, and the lint plugin — 75 passing.
   Ships a tiny in-memory DOM shim so reconciler tests need no third-party DOM.
 
-[Unreleased]: https://github.com/Brainwires/denext/compare/v4.32.1...development
+[Unreleased]: https://github.com/Brainwires/denext/compare/v4.33.0...development
+[4.33.0]: https://jsr.io/@denext/denext@4.33.0
 [4.32.1]: https://jsr.io/@denext/denext@4.32.1
 [4.32.0]: https://jsr.io/@denext/denext@4.32.0
 [4.31.0]: https://jsr.io/@denext/denext@4.31.0
