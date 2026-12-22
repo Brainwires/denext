@@ -22,7 +22,6 @@ import {
   sources,
 } from "../scripts/lib/serial-scan.ts";
 import {
-  ALLOW_SKIP_VITEST_ENV,
   configTestExcludes,
   coverageDir,
   emitEntrySource,
@@ -33,12 +32,11 @@ import {
   profiledModules,
   reEmitCovered,
   removeTempRoot,
-  stockPassDeno,
   tempRootEnv,
   tempRootSurvived,
   testPasses,
   TOOL_CACHE_DIRS,
-  vitestSkipAllowed,
+  toolchainDeno,
   wantsCoverage,
   WATCHDOG_PRELOAD,
   withWatchdog,
@@ -434,9 +432,12 @@ Deno.test("test-run: the temp dirs a test leaves behind go with the run's temp r
     const sibling = await Deno.makeTempDir({ dir: machineTmp, prefix: "dnx-tr-" });
     await Deno.writeTextFile(join(sibling, "in-use"), "x");
     const script = fromFileUrl(new URL("../scripts/test-run.ts", import.meta.url));
-    const { success, stderr } = await new Deno.Command(Deno.execPath(), {
+    // denext's Deno toolchain, not the running Deno: test-run refuses any other (5.0), and this
+    // suite may run on PATH's upstream `deno` (a pre-push precheck from such a shell).
+    const toolchain = await toolchainDeno();
+    const { success, stderr } = await new Deno.Command(toolchain, {
       args: ["run", "-A", script, "--no-check", probe],
-      env: { ...tempRootEnv(machineTmp), DENEXT_DENO: "stock" },
+      env: { ...tempRootEnv(machineTmp), DENEXT_DENO: toolchain },
       stdout: "null",
       stderr: "piped",
     }).output();
@@ -451,15 +452,16 @@ Deno.test("test-run: the temp dirs a test leaves behind go with the run's temp r
   }
 });
 
-Deno.test("test-run: the stock test files run on the toolchain whenever it resolved", () => {
-  // Not only under coverage: the suite runs on the Deno users run (ci.yml's check job included).
-  assertEquals(
-    stockPassDeno("/cache/denext-deno/3.0.0-rc.2/deno", "/usr/bin/deno"),
-    "/cache/denext-deno/3.0.0-rc.2/deno",
-  );
-  // `DENEXT_DENO=stock` (null) and a toolchain that could not be had (false): the running Deno.
-  assertEquals(stockPassDeno(null, "/usr/bin/deno"), "/usr/bin/deno");
-  assertEquals(stockPassDeno(false, "/usr/bin/deno"), "/usr/bin/deno");
+Deno.test("test-run: every pass runs on the toolchain; DENEXT_DENO=stock fails the run (5.0)", async () => {
+  // This suite runs on denext's toolchain: the running Deno is the one every pass gets.
+  if (isToolchainBuild()) assertEquals(await toolchainDeno(), Deno.execPath());
+  // No pass falls back to another Deno: the run ends when the toolchain can't be had.
+  const src = await Deno.readTextFile(new URL("../scripts/test-run.ts", import.meta.url));
+  const body = src.slice(src.indexOf("async function runPasses("));
+  assert(body.includes("if (toolchain === null) return false;"), body.slice(0, 400));
+  for (const gone of ["stockPassDeno", "DENEXT_ALLOW_SKIP_VITEST"]) {
+    assert(!src.includes(gone), gone);
+  }
 });
 
 /** A call that builds or serves an app in the calling process. */
@@ -490,19 +492,6 @@ Deno.test("serial tests: a file that builds in process under watchTests() runs s
     assert(passes.serial!.includes(path), path);
     assert(passes.parallel!.some((a) => a.startsWith("--ignore=") && a.includes(path)), path);
   }
-});
-
-Deno.test("test-run: DENEXT_DENO=stock fails the Vitest pass unless the skip is explicitly allowed", async () => {
-  assertEquals(ALLOW_SKIP_VITEST_ENV, "DENEXT_ALLOW_SKIP_VITEST");
-  assertEquals(vitestSkipAllowed(undefined), false);
-  assertEquals(vitestSkipAllowed(""), false);
-  assertEquals(vitestSkipAllowed("0"), false);
-  assertEquals(vitestSkipAllowed("1"), true);
-  // The pass reports the skip as a failure (never `return true` without the variable).
-  const src = await Deno.readTextFile(new URL("../scripts/test-run.ts", import.meta.url));
-  const body = src.slice(src.indexOf("async function runVitestPass("));
-  const stockBranch = body.slice(0, body.indexOf("return await deno(args, bin);"));
-  assert(stockBranch.includes("return false;"), stockBranch);
 });
 
 Deno.test("test-run: coverageDir names the profile directory the flags collect into", () => {

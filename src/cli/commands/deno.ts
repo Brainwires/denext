@@ -6,12 +6,10 @@
 
 import type { CommandSpec } from "../command.ts";
 import { commandCwd, spawnDenoAndExit } from "../shared.ts";
-import { denoExecutable } from "../../build/bundle.ts";
 import { forwardedDeno } from "../deno-path.ts";
 import {
   ensureDenoToolchain,
   resolveDenoToolchain,
-  TOOLCHAIN_ENV,
   toolchainEnvValue,
   toolchainSelection,
 } from "../../build/deno-toolchain.ts";
@@ -21,7 +19,6 @@ import {
   resolveRuntimeRelease,
   type RuntimeRelease,
 } from "../../build/runtime-select.ts";
-import { warnStockDeprecation } from "../../build/stock-deprecation.ts";
 import { packagedToolchainDir } from "../../build/packaged-toolchain.ts";
 import { commandMeta } from "../command-meta.ts";
 
@@ -94,17 +91,17 @@ export async function requireRuntime(mode: RevocationMode = "fetch"): Promise<In
  */
 export async function runtimeBinary(): Promise<{ deno: string; marker: string }> {
   const raw = toolchainEnvValue();
-  if (raw.toLowerCase() === "stock") {
-    console.error(`denext: ${TOOLCHAIN_ENV}=stock — running stock Deno.`);
-    return { deno: denoExecutable(), marker: "" };
-  }
   // A `DENEXT_DENO=<path>` binary, or the toolchain a package manager installed.
   const packaged = packagedToolchainDir((name) => Deno.env.get(name)) !== null;
   if (packaged || (raw !== "" && raw.toLowerCase() !== "pinned")) {
-    const choice = await resolveDenoToolchain();
-    if (choice.warning) console.error(choice.warning);
-    if (choice.kind === "stock") Deno.exit(1); // a process without the grants to run it
-    return { deno: choice.deno, marker: choice.version };
+    try {
+      const choice = await resolveDenoToolchain();
+      if (choice.warning) console.error(choice.warning);
+      return { deno: choice.deno, marker: choice.version };
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      Deno.exit(1);
+    }
   }
   const rt = await requireRuntime();
   return { deno: rt.deno, marker: rt.version };
@@ -112,27 +109,18 @@ export async function runtimeBinary(): Promise<{ deno: string; marker: string }>
 
 /**
  * Run the runtime's `deno` with `args` verbatim in `cwd` and exit with its code — `denext deno
- * …`, and (with `forwarded`) every Deno verb denext forwards (`denext compile …`, `denext
- * main.ts`) and `denext task`. Both take {@linkcode forwardedDeno}'s choice (its PATH rule and the
- * toolchain marker included); when the runtime can't be had that throws a `denext:` error naming
- * the fix and the explicit opt-outs, never running another Deno on its own. `denext deno` also
- * says `DENEXT_DENO=stock` once. Never returns.
+ * …`, every Deno verb denext forwards (`denext compile …`, `denext main.ts`), and `denext task`.
+ * Takes {@linkcode forwardedDeno}'s choice (its PATH rule and the toolchain marker included); when
+ * the runtime can't be had that throws a `denext:` error naming the fix, never running another
+ * Deno on its own. Never returns.
  *
  * @param args The arguments for `deno`.
  * @param cwd The directory to run in.
- * @param forwarded Whether a Deno verb is being forwarded rather than `denext deno`.
  */
 export async function runDenoPassthrough(
   args: string[],
   cwd = Deno.cwd(),
-  forwarded = false,
 ): Promise<never> {
-  const raw = toolchainEnvValue().toLowerCase();
-  if (!forwarded && raw === "stock") {
-    console.error(`denext: ${TOOLCHAIN_ENV}=stock — running stock Deno.`);
-  }
-  // Deprecated (5.0 refuses it); once per process tree, so a gate that said it stays quiet here.
-  if (raw === "stock") warnStockDeprecation("deno-env");
   const chosen = await forwardedDeno();
   if (chosen.warning) console.error(chosen.warning);
   return await spawnDenoAndExit(args, cwd, chosen.env, chosen.deno);

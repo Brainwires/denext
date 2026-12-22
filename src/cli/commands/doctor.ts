@@ -118,6 +118,7 @@ import {
   type JailRequirement,
   jailRuntime,
   jailRuntimeInUse,
+  JailRuntimeRefusedError,
   type JailRuntimeSeams,
   type JailSetting,
   jailSnippet,
@@ -165,7 +166,6 @@ export const infoCommand: CommandSpec = {
       return await runDenoPassthrough(
         ["info", ...denoGlobalArgs(ctx, { json: true }), ...ctx.rest],
         commandCwd(ctx),
-        true,
       );
     }
     if (ctx.global.config !== undefined) {
@@ -631,7 +631,14 @@ export async function jailScriptsCheck(
 ): Promise<Check | null> {
   const name = "lifecycle-script jail";
   const os = options.os ?? Deno.build.os;
-  const facts = await jailCheckFacts(dir, options, os);
+  let facts: JailCheckFacts;
+  try {
+    facts = await jailCheckFacts(dir, options, os);
+  } catch (err) {
+    // Installs would run on a `deno` that is not denext's runtime: denext 5.0 refuses it.
+    if (!(err instanceof JailRuntimeRefusedError)) throw err;
+    return { name, ok: false, detail: err.message, critical: false };
+  }
   const { project, version, explained, required, blocked, on, confinement } = facts;
   const nothing = required.length === 0 && explained.length === 0 && blocked.length === 0;
   if (nothing && !confinement) return null;
@@ -651,7 +658,7 @@ export async function jailScriptsCheck(
   const exposed = confinement?.state === "no-os-sandbox" && approvesScripts(project.settings);
   const detail = nothing
     ? confinement!.detail // the jail's real state on this machine (runtime 3.0.0-denext.1 and later)
-    : passingJailDetail(required, project.setting, on) + note;
+    : passingJailDetail(required, project.setting) + note;
   return { name, ok: !exposed, detail: lead + detail, critical: false };
 }
 
@@ -709,7 +716,7 @@ async function jailCheckFacts(
   ];
   const required = (await requiredJailExceptions(project, undefined, version))
     .filter(grantsSomething);
-  const on = jailEffective(project.setting, version);
+  const on = jailEffective(project.setting);
   const confinement = await confinementOf(dir, project, on, version, options);
   return {
     project,
@@ -772,8 +779,8 @@ function confinementNote(
 
 /**
  * The jail's real state for the project on this machine: off (the project opted out), or what
- * the runtime's own `lifecycleJail` report says. Null on runtimes before 3.0.0-denext.1 and stock
- * Deno, which don't report it, and when the report can't be had.
+ * the runtime's own `lifecycleJail` report says. Null on runtimes before 3.0.0-denext.1, which
+ * don't report it, and when the report can't be had.
  */
 async function confinementOf(
   dir: string,
@@ -835,9 +842,7 @@ function missingJailDetail(
   version: string | null | undefined,
   home: JailHome,
 ): string {
-  const why = setting.state === "on"
-    ? `${setting.source} turns it on`
-    : "on by default on denext's Deno toolchain";
+  const why = setting.state === "on" ? `${setting.source} turns it on` : "on by default";
   const verb = missing.length === 1 ? "needs" : "need";
   return `${missing.map((r) => r.entry.name).join(", ")} ${verb} an exception: dependencies' ` +
     `install scripts run jailed (${why}) and theirs download or write outside node_modules; ` +
@@ -857,20 +862,13 @@ function cacheNote(missing: readonly JailRequirement[], version?: string | null)
     : "";
 }
 
-/** The jail check's detail when nothing is missing: off, configured, or needed once it is on. */
-function passingJailDetail(
-  required: readonly JailRequirement[],
-  setting: JailSetting,
-  on: boolean,
-): string {
+/** The jail check's detail when nothing is missing: off, or configured. */
+function passingJailDetail(required: readonly JailRequirement[], setting: JailSetting): string {
   const list = required.map((r) => r.entry.name).join(", ");
   if (setting.state === "off") {
     return `off (${setting.source}); ${list} run${required.length === 1 ? "s" : ""} unconfined`;
   }
-  return on
-    ? `exceptions configured for ${list}`
-    : `${list} will need an exception once dependencies' install scripts run jailed (on by ` +
-      `default on denext's Deno toolchain; \`denext upgrade\`): ${JAIL_DOCS_URL}`;
+  return `exceptions configured for ${list}`;
 }
 
 /**
@@ -1091,26 +1089,26 @@ export async function compileSigningCheck(
   };
 }
 
-/** A task command that runs `deno test` itself (stock Deno under `deno task`). */
-const STOCK_DENO_TEST = /(?:^|[;&|(]\s*)deno\s+test\b/;
+/** A task command that runs `deno test` itself (the `deno` on PATH under a plain `deno task`). */
+const PLAIN_DENO_TEST = /(?:^|[;&|(]\s*)deno\s+test\b/;
 
 /** The deno.json tasks that call `deno test` directly. */
-async function stockDenoTestTasks(dir: string): Promise<string[]> {
+async function plainDenoTestTasks(dir: string): Promise<string[]> {
   const tasks = (await readDenoJson(dir))?.tasks;
   if (typeof tasks !== "object" || tasks === null) return [];
   return Object.entries(tasks as Record<string, unknown>)
     .filter(([, v]) => {
       const command = typeof v === "string" ? v : (v as { command?: unknown })?.command;
-      return typeof command === "string" && STOCK_DENO_TEST.test(command);
+      return typeof command === "string" && PLAIN_DENO_TEST.test(command);
     })
     .map(([name]) => name);
 }
 
 /**
  * denext's Deno toolchain: the pinned version, whether it is cached and verified, and whether
- * this run is on it (or stock Deno, and why). When the toolchain is in use, it also names the
- * deno.json tasks that call `deno test` themselves — `deno task` runs those on the Deno that
- * started it, stock Deno, so they miss the toolchain's Vitest/Jest compat and `Deno.SQL`.
+ * this run is on it. It also names the deno.json tasks that call `deno test` themselves — a plain
+ * `deno task` runs those on the Deno that started it, which need not be denext's runtime, so they
+ * miss the toolchain's Vitest/Jest compat and `Deno.SQL` (and a build they start refuses).
  * Advisory; never downloads.
  *
  * @param dir The project directory.
@@ -1128,13 +1126,13 @@ export async function denoToolchainCheck(
     const detail = err instanceof Error ? err.message : String(err);
     return { name: "deno toolchain", ok: false, detail, critical: false };
   }
-  const tasks = status.mode === "stock" || status.state === "unpinned" ||
+  const tasks = status.mode === "refused" || status.state === "unpinned" ||
       status.state === "unsupported"
     ? []
-    : await stockDenoTestTasks(dir);
+    : await plainDenoTestTasks(dir);
   const note = tasks.length === 0 ? "" : `; deno.json task${tasks.length > 1 ? "s" : ""} ` +
     `${tasks.map((t) => `"${t}"`).join(", ")} run${tasks.length > 1 ? "" : "s"} \`deno test\` ` +
-    "on stock Deno under a plain `deno task` — run it with `denext task`, " +
+    "on whatever `deno` started a plain `deno task` — run it with `denext task`, " +
     "or use `denext test` there";
   return {
     name: "deno toolchain",

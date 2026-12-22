@@ -723,7 +723,7 @@ Deno.test("launch env: LAUFEY_ACTIVATION_POLICY on macOS under a runtime that re
   });
 });
 
-Deno.test("activationPolicyRuntime: the pinned runtime from 3.0.0-denext.6, never stock or a local build", () => {
+Deno.test("activationPolicyRuntime: the pinned runtime from 3.0.0-denext.6, never a local build", () => {
   const env = (vars: Record<string, string>) => (k: string) => vars[k];
   assertEquals(FIRST_OVERLAY_TRAY_RUNTIME, "3.0.0-denext.6");
   assert(supportsOverlayTray("3.0.0-denext.6"));
@@ -731,7 +731,8 @@ Deno.test("activationPolicyRuntime: the pinned runtime from 3.0.0-denext.6, neve
   assert(!supportsOverlayTray("nope"));
   assert(activationPolicyRuntime(env({}), "3.0.0-denext.6"));
   assert(!activationPolicyRuntime(env({}), "3.0.0-denext.5"));
-  assert(!activationPolicyRuntime(env({ DENEXT_DESKTOP_RUNTIME: " Stock " }), "3.0.0-denext.6"));
+  // DENEXT_DESKTOP_RUNTIME=stock is refused before any build (5.0): it is no input here.
+  assert(activationPolicyRuntime(env({ DENEXT_DESKTOP_RUNTIME: " Stock " }), "3.0.0-denext.6"));
   assert(!activationPolicyRuntime(env({ DENEXT_DESKTOP_RUNTIME_DIR: "/x" }), "3.0.0-denext.6"));
   // The pin this checkout carries reads it.
   assert(activationPolicyRuntime(env({})));

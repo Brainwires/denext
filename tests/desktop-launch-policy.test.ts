@@ -70,16 +70,17 @@ Deno.test("strict launch: the first runtime with strictPolicy, compared through 
   }
 });
 
-Deno.test("strict launch: only denext's pinned runtime, never stock or a local runtime build", () => {
+Deno.test("strict launch: only denext's pinned runtime, never a local runtime build", () => {
   assertEquals(strictLaunchRuntime(env({}), "3.0.0-denext.1"), true);
   assertEquals(
     strictLaunchRuntime(env({ DENEXT_DESKTOP_RUNTIME: "pinned" }), "3.0.0-denext.2"),
     true,
   );
   assertEquals(strictLaunchRuntime(env({}), "2.9.7-denext.22"), false);
+  // DENEXT_DESKTOP_RUNTIME=stock is refused before any build (5.0): it is no input here.
   assertEquals(
     strictLaunchRuntime(env({ DENEXT_DESKTOP_RUNTIME: " Stock " }), "3.0.0-denext.1"),
-    false,
+    true,
   );
   assertEquals(
     strictLaunchRuntime(env({ DENEXT_DESKTOP_RUNTIME_DIR: "/tmp/rt" }), "3.0.0-denext.1"),
@@ -102,13 +103,13 @@ Deno.test("a local runtime build gets the launch policies its BUILD_INFO.json ve
     assertEquals(strictLaunchRuntime(local, "2.9.7-denext.22"), true);
     assertEquals(activationPolicyRuntime(local, "2.9.7-denext.22"), true);
     assertEquals(desktopRuntimeLabel(local), "a local runtime build (3.0.0-denext.34)");
-    // stock still wins
+    // DENEXT_DESKTOP_RUNTIME=stock is refused before any build (5.0): it is no input here.
     assertEquals(
       strictLaunchRuntime(
         env({ DENEXT_DESKTOP_RUNTIME: "stock", DENEXT_DESKTOP_RUNTIME_DIR: dir }),
         "3.0.0-denext.34",
       ),
-      false,
+      true,
     );
   } finally {
     Deno.removeSync(dir, { recursive: true });
@@ -279,7 +280,8 @@ const status: DesktopRuntimeStatus = {
   target: "aarch64-apple-darwin",
   backend: "webview",
   cache: "cached",
-  deno: { found: "2.9.8", required: "2.9.8" },
+  // denext's runtime, built from the runtime's Deno release (5.0 refuses an upstream `deno`).
+  deno: { found: "3.0.0-denext.8", required: "2.9.8", denext: "3.0.0-denext.8" },
   ok: true,
   detail: "runtime 3.0.0-denext.1",
 };
@@ -347,15 +349,12 @@ Deno.test("desktop doctor CLI: projectLaunchPolicy reads the project's config an
   }
 });
 
-Deno.test("desktopCacheTokenRuntime: the pinned runtime from 3.0.0-denext.8, never stock or a local build", () => {
+Deno.test("desktopCacheTokenRuntime: the pinned runtime from 3.0.0-denext.8, never a local build", () => {
   assertEquals(FIRST_DESKTOP_CACHE_TOKEN_RUNTIME, "3.0.0-denext.8");
   assertEquals(supportsDesktopCacheToken("3.0.0-denext.8"), true);
   assertEquals(supportsDesktopCacheToken("3.0.0-denext.7"), false);
   assertEquals(supportsDesktopCacheToken("nope"), false);
-  const denextDeno = { deno: "2.9.8", denext: "3.0.0-denext.8" };
-  assertEquals(desktopCacheTokenRuntime(env({}), "3.0.0-denext.8", denextDeno), true);
-  // A binary stock Deno compiled carries no identifier for the runtime to expand a token from.
-  assertEquals(desktopCacheTokenRuntime(env({}), "3.0.0-denext.8", { deno: "2.9.8" }), false);
+  assertEquals(desktopCacheTokenRuntime(env({}), "3.0.0-denext.8"), true);
   assertEquals(FIRST_SIDECAR_INTEGRITY_RUNTIME, "3.0.0-denext.10");
   assertEquals(supportsSidecarIntegrity("3.0.0-denext.10"), true);
   assertEquals(supportsSidecarIntegrity("3.0.0-denext.9"), false);
@@ -364,7 +363,6 @@ Deno.test("desktopCacheTokenRuntime: the pinned runtime from 3.0.0-denext.8, nev
   const denext10 = { deno: "2.9.8", denext: "3.0.0-denext.10" };
   assertEquals(desktopSidecarIntegrityRuntime(env({}), "3.0.0-denext.10", denext10), true);
   assertEquals(desktopSidecarIntegrityRuntime(env({}), "3.0.0-denext.8", denext10), false);
-  // The recorded grant is a $DENO_DESKTOP_CACHE path: a stock compiler bakes no identifier for it.
   assertEquals(
     desktopSidecarIntegrityRuntime(env({}), "3.0.0-denext.10", { deno: "2.9.8" }),
     false,
@@ -372,7 +370,7 @@ Deno.test("desktopCacheTokenRuntime: the pinned runtime from 3.0.0-denext.8, nev
   assertEquals(desktopCacheTokenRuntime(env({}), "3.0.0-denext.7"), false);
   assertEquals(
     desktopCacheTokenRuntime(env({ DENEXT_DESKTOP_RUNTIME: "stock" }), "3.0.0-denext.8"),
-    false,
+    true, // refused before any build since 5.0, so no input here
   );
   assertEquals(
     desktopCacheTokenRuntime(env({ DENEXT_DESKTOP_RUNTIME_DIR: "/x" }), "3.0.0-denext.8"),
@@ -380,19 +378,16 @@ Deno.test("desktopCacheTokenRuntime: the pinned runtime from 3.0.0-denext.8, nev
   );
 });
 
-Deno.test("desktopDataTokenRuntime: the pinned runtime from 3.0.0-denext.8, never stock or a local build", () => {
+Deno.test("desktopDataTokenRuntime: the pinned runtime from 3.0.0-denext.8, never a local build", () => {
   assertEquals(FIRST_DESKTOP_DATA_TOKEN_RUNTIME, "3.0.0-denext.8");
   assertEquals(supportsDesktopDataToken("3.0.0-denext.8"), true);
   assertEquals(supportsDesktopDataToken("3.0.0-denext.7"), false);
   assertEquals(supportsDesktopDataToken("nope"), false);
-  const denextDeno = { deno: "2.9.8", denext: "3.0.0-denext.8" };
-  assertEquals(desktopDataTokenRuntime(env({}), "3.0.0-denext.8", denextDeno), true);
-  // A binary stock Deno compiled carries no identifier for the runtime to expand a token from.
-  assertEquals(desktopDataTokenRuntime(env({}), "3.0.0-denext.8", { deno: "2.9.8" }), false);
+  assertEquals(desktopDataTokenRuntime(env({}), "3.0.0-denext.8"), true);
   assertEquals(desktopDataTokenRuntime(env({}), "3.0.0-denext.7"), false);
   assertEquals(
     desktopDataTokenRuntime(env({ DENEXT_DESKTOP_RUNTIME: "stock" }), "3.0.0-denext.8"),
-    false,
+    true, // refused before any build since 5.0, so no input here
   );
   assertEquals(
     desktopDataTokenRuntime(env({ DENEXT_DESKTOP_RUNTIME_DIR: "/x" }), "3.0.0-denext.8"),

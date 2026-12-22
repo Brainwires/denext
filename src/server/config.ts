@@ -1432,7 +1432,7 @@ export interface DesktopConfig {
    * of the packaging tools) plus {@link DesktopPermissionsConfig.env} and
    * {@link DesktopExtraPermissions.env}. Strict mode never falls back to the unscoped grants:
    * packaging fails, naming the reason and the fix, when the runtime is older (or
-   * `DENEXT_DESKTOP_RUNTIME=stock` / `DENEXT_DESKTOP_RUNTIME_DIR` is set) or the identifier is
+   * `DENEXT_DESKTOP_RUNTIME_DIR` is set) or the identifier is
    * missing, and when a read has no folder token or absolute path (a capability that reads a path
    * picked at run time, `dialogs`; `$DOCUMENTS`; a relative path; `"*"`) or an env entry is `"*"`.
    * `denext desktop run` / `dev` warn and bake the default instead for the first two. Refused with
@@ -2407,8 +2407,7 @@ export interface StartConfig {
    * never for `dev`, tests or `denext job` (a compiled executable enforces them on whatever it
    * runs, `./app job` included). Each limit ends the whole process with its own exit code, for
    * a supervisor (Docker's restart policy, systemd's `Restart=`) to start it again. Best-effort
-   * guardrails, not a security boundary: subprocesses are not counted. On stock Deno they are not
-   * applied (a warning says so). See
+   * guardrails, not a security boundary: subprocesses are not counted. See
    * {@link https://denext.dev/docs/deployment-targets#resource-limits}.
    */
   limits?: StartLimits;
@@ -2624,15 +2623,13 @@ export interface DesktopExtraPermissions {
    */
   net?: string[];
   /**
-   * Outbound hosts only (`--allow-net-connect` under the pinned runtime; folded into `--allow-net`
-   * under the stock one). The loopback baseline is always there.
+   * Outbound hosts only (`--allow-net-connect`). The loopback baseline is always there.
    *
    * @itemPattern "^(?!.*://)[^\\s,]+$"
    */
   netConnect?: string[];
   /**
-   * Listen addresses only (`--allow-net-listen` under the pinned runtime; folded into
-   * `--allow-net` under the stock one). The baseline listens on loopback (`127.0.0.1`,
+   * Listen addresses only (`--allow-net-listen`). The baseline listens on loopback (`127.0.0.1`,
    * `localhost`, any port).
    *
    * @itemPattern "^(?!.*://)[^\\s,]+$"

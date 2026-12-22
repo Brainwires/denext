@@ -8,6 +8,108 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Breaking
+
+- **denext 5.0 requires denext's own Deno runtime; stock Deno is no longer supported.** Every
+  command runs on the pinned toolchain (`3.0.0-denext.8` or later) and nothing else:
+  - `DENEXT_DENO=stock` and `DENEXT_DESKTOP_RUNTIME=stock` are refused with an error naming the
+    5.0 change and the fix (`denext runtime install`). Unset them.
+  - `DENEXT_DENO=<path>`, and a `DENO_BIN` you set, must name a build of denext's runtime: it is
+    verified by the `denext <version> (Brainwires)` line of its `deno --version` (`3.0.0-denext.8` or
+    later), and any other binary is refused. The child marker is now that build's version.
+  - A compiled `denext` no longer looks for `~/.deno/bin/deno` or a `deno` on PATH when the
+    toolchain is missing; it refuses with the fix.
+  - Bundling refuses a `deno` that is not denext's runtime (a build started from a plain
+    `deno run` / `deno test` on upstream Deno): the `deno bundle --define` probe and the seeded
+    feature-flag fallback are gone. Run builds and tests through `denext` / `denext task`.
+  - esbuild comes from the toolchain or `ESBUILD_BINARY_PATH`; the npm `@esbuild/<platform>`
+    fallback and its `<DENO_DIR>/denext-esbuild/` cache are gone (delete the directory).
+  - `denext desktop run` / `dev` no longer fall back to the stock Deno Desktop runtime, and every
+    desktop build needs denext's Deno built from the runtime's release; `denext desktop package`
+    now puts the toolchain first on the packaging script's PATH. A task that runs a
+    `scripts/package-*.ts` straight on upstream Deno is refused. The `desktop:package` (`:linux`,
+    `:windows`) tasks `denext create --desktop` writes now run `denext desktop package`
+    (`--target-os linux|windows`), so a plain `deno task desktop:package` works; arguments after it
+    still reach the script (`--arch universal`). `denext upgrade` rewrites the
+    `deno run -A scripts/package-*.ts` tasks an older `create` wrote, and reports one edited by
+    hand.
+  - `build()`, `createTestApp()` and `probeApp()` check the runtime once per process before doing
+    anything, and throw a `denext:` error naming 5.0 and `denext runtime install` on any other
+    Deno (they used to start and fail later, or run on it).
+  - `"unstable": ["no-legacy-abort"]` is retired (the runtime's default): `denext create` and
+    `denext migrate` no longer write it, and `denext upgrade` (or a `migrate` re-run over its own
+    `deno.json`) removes it. The `denext ui` Setup page no longer asks for it.
+    `desktopRuntimeDenoFlags` stays exported for older scripts and returns no flags.
+  - A least-privilege process that can't start the toolchain (`start` launched by a plain
+    `deno task` on another Deno) is always refused, never run on that Deno.
+  - Gates that assumed an older or stock runtime are gone: the idle trim, the lifecycle-script jail
+    default and the direction-split network grant (Docker, generic host, `build --compile`, desktop)
+    always apply; `denext test` always runs Vitest files; `--unstable-no-legacy-abort` is never
+    passed. `DENEXT_ALLOW_SKIP_VITEST` is gone from `scripts/test-run.ts`.
+  - The 4.x stock-Deno deprecation notice is gone with the paths it named: each is an error now,
+    and `DENEXT_NO_DEPRECATION_WARNINGS` / `DENEXT_STOCK_DEPRECATION_SHOWN` are no longer read.
+  - `start.limits` no longer skips a Deno without the limit flags, and its `stock Deno` warning is
+    gone; `build --compile` bakes them whenever the compile runs on a runtime that takes them.
+  - The lifecycle-script jail's runtime-in-use planning (`denext add`, `denext doctor`) refuses a
+    `deno` that is not denext's runtime instead of planning for a Deno with no jail.
+  - Crash reports, multi-certificate `start.tls` and the desktop launch-policy gates no longer
+    branch on stock Deno: crash reports follow the runtime's version only (the retired `path`
+    marker no longer counts), and `DENEXT_DESKTOP_RUNTIME=stock` is no input to the launch file.
+  - The workflow `denext generate ci` writes runs every step through the pinned denext CLI
+    (`deno run -A jsr:@denext/denext@^<version>/cli task check`, or `fmt --check`, `lint`, `test`,
+    then `task build`), so its tests run on the toolchain; `setup-deno` only bootstraps the CLI.
+    The old plain `deno test -A` step refused every test that calls `createTestApp()`.
+  - Platforms that run upstream Deno you don't control (Deno Deploy) are unaffected; there
+    `Deno.SQL` is missing, so give Postgres `fromPostgresJs(postgres(url))`.
+
+  **Upgrading to 5.0:** unset `DENEXT_DENO=stock` / `DENEXT_DESKTOP_RUNTIME=stock`; run
+  `denext runtime install` once; run tasks, builds and tests with `denext task …` /
+  `denext test` rather than a plain `deno task` / `deno test`; regenerate packaging scripts with
+  `denext desktop package --regenerate-scripts`; point any `DENEXT_DENO` / `DENO_BIN` at a build of
+  denext's runtime. See https://denext.dev/docs/upgrading-to-5.
+
+- **The auth layer is its own package, `@denext/auth`.** `denextAuth()`, the providers, the
+  adapters and stores, SAML, the GoTrue-compatible `/auth/v1`, passkeys, MFA, the mailers and the
+  `next-auth` compat left `@denext/denext` (which is 2.1 MiB smaller, back under JSR's 20 MiB
+  package cap with room to grow). `@denext/auth` is versioned with denext and pins that
+  `@denext/denext` version exactly; import its names from `"@denext/auth"`.
+  - The `denext/auth` entry point and the `denext/next-auth/*` subpaths are gone: the `next-auth`
+    compat is `@denext/auth/next-auth/*`.
+  - `denext/server` keeps `auth()`, `requireAuth()`, `requireSession()` and `getSession()`, the
+    `AuthSession` / `AuthUser` / `AuthSessionSaml` / `SessionStore` types, `inMemoryRateLimitStore`
+    and `RateLimitStore`, `hashPassword()` / `verifyPassword()` and the Supabase key helpers
+    (`generateSupabaseKeys()`, `signSupabaseJwt()`, …). Every other auth name it re-exported moved.
+  - `auth()`, `requireAuth()` and `requireSession()` read through the `denextAuth()` plugin and,
+    without it, throw `AuthPluginMissingError` (new in `denext/server`) naming `@denext/auth` and
+    how to add it, instead of reading as signed out. A `getLoadContext` that `denext migrate`
+    ported from a Remix custom server reads `req.user` through a `requestAuth()` helper that stays
+    signed out without the plugin.
+  - `denext create` writes `"@denext/auth": "jsr:@denext/auth@^<version>"` beside denext;
+    `denext migrate` writes it too and maps `next-auth` / `next-auth/*` to
+    `jsr:@denext/auth@^<version>/next-auth/*`; `denext plugin add @denext/auth` wires
+    `denextAuth({ … })` (the catalog now names each first-party plugin's factory). Like every
+    `@denext/*` pin, it is held by Deno's minimum dependency age.
+  - `denext upgrade` from 4.x into 5.0 pins `@denext/auth` (the newest version that admits the
+    denext it picks and that the hold lets in), splits each import of the moved names from
+    `denext/server`, `denext/auth`, `@denext/denext/server` or a pinned
+    `jsr:@denext/denext@…/server` between `denext/server` and `@denext/auth`, replaces the
+    `denext/auth` import-map entry and points the `next-auth` aliases at `@denext/auth` (the app's
+    `next-auth` imports stay as written). A namespace import, `export *` or dynamic `import()` is
+    named for a hand edit. `--dry-run`, `--check` and `--json` report the rewrite.
+  - `@denext/backend` imports the auth names it uses from `@denext/auth`, and reads a request as
+    anonymous when no `denextAuth()` plugin is configured.
+  - Plugin authors: `@denext/denext/auth-kit` (server) and `@denext/denext/auth-kit/client` are the
+    internals `@denext/auth` builds on; they move with each release and are not a stable API.
+  - See https://denext.dev/docs/upgrading-to-5.
+
+### Documentation
+
+- **Upgrading to denext 5.0** (`/docs/upgrading-to-5`): what breaks, what to do instead, the auth
+  move to `@denext/auth` and what `denext upgrade` rewrites, the CI changes and the errors the 5.0
+  refusals print. The remaining docs that described stock-Deno
+  behaviour (resource limits, crash reports, multi-certificate TLS, desktop network grants,
+  patches) now describe the required runtime.
+
 ## [4.33.1] - 2026-12-21
 
 ### Fixed

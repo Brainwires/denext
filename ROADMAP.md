@@ -20,8 +20,6 @@
 
 ## Breaking changes for 5.0
 
-- denext's runtime is required; the `DENEXT_DENO=stock` text in
-  KNOWN-LIMITATIONS goes with it.
 - The `@denext/auth` package and its follow-ups.
 
 ## Needs a device, hardware or credentials (the 5.0 gate lets each become a dated
@@ -114,9 +112,8 @@ rewrite imports inside `node_modules` (the "two Reacts" fix) and run about 20 tr
 (`?url` assets, CSS shims, MDX, `use cache`, Node-builtin stubs, `import.meta.env`, pnpm
 `catalog:`, Prisma externals, `jsr:` loading). The native App Router path already builds with
 `deno bundle`, and where `deno bundle --define` exists (denext's Deno toolchain from runtime
-`3.0.0-rc.1`; probed, so an upstream release with the flag is picked up too) it defines the
-class-component gate and the `features` map instead of seeding them; a stock Deno keeps the
-seeded fallback. No Deno has the hook below yet.
+`3.0.0-rc.1`, the only Deno denext 5.0 bundles on) it defines the class-component gate and the
+`features` map. No Deno has the hook below yet.
 
 - **When it gets a resolver / loader plugin API** (no committed issue yet): port
   `appResolverPlugin` / `denextRuntimePlugin` first, then the transforms one hook at a time;

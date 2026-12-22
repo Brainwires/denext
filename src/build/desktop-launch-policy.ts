@@ -87,23 +87,22 @@ export function localRuntimeVersion(
 
 /**
  * The runtime version this process builds on: the pin's, a local `DENEXT_DESKTOP_RUNTIME_DIR`
- * build's recorded version, or `null` for the stock runtime or a local build of unknown version.
+ * build's recorded version, or `null` for a local build of unknown version
+ * (`DENEXT_DESKTOP_RUNTIME=stock` is refused before any build since 5.0).
  *
  * @param env Reads an environment variable.
  * @param version The pinned runtime's version.
  * @returns The version, or `null`.
  */
-export function buildRuntimeVersion(env: EnvGet, version: string): string | null {
-  const mode = (env("DENEXT_DESKTOP_RUNTIME") ?? "").trim().toLowerCase();
-  if (mode === "stock") return null;
+function buildRuntimeVersion(env: EnvGet, version: string): string | null {
   const dir = env("DENEXT_DESKTOP_RUNTIME_DIR");
   return dir ? localRuntimeVersion(dir) : version;
 }
 
 /**
- * Whether this process builds on denext's runtime (not `DENEXT_DESKTOP_RUNTIME=stock`, not a local
- * `DENEXT_DESKTOP_RUNTIME_DIR` build of unknown version) and its version (the pin's, or the one a
- * local build records in `BUILD_INFO.json`) has a feature.
+ * Whether this process builds on denext's runtime (not a local `DENEXT_DESKTOP_RUNTIME_DIR` build
+ * of unknown version; `DENEXT_DESKTOP_RUNTIME=stock` is refused before any build since 5.0) and
+ * its version (the pin's, or the one a local build records in `BUILD_INFO.json`) has a feature.
  */
 function pinnedRuntimeHas(
   env: EnvGet,
@@ -127,7 +126,7 @@ export function supportsStrictLaunch(version: string): boolean {
 
 /**
  * Whether a package script in this process builds on a runtime with the strict launch policy:
- * denext's pinned runtime (not `DENEXT_DESKTOP_RUNTIME=stock`, not a local
+ * denext's pinned runtime (not a local
  * `DENEXT_DESKTOP_RUNTIME_DIR` build of unknown version) at {@linkcode FIRST_STRICT_LAUNCH_RUNTIME}
  * or later.
  *
@@ -145,7 +144,7 @@ export function strictLaunchRuntime(
 /**
  * Whether a package script or `denext desktop run` / `dev` in this process launches a runtime that
  * reads the macOS activation policy (`"activationPolicy"` in `laufey-launch.json`,
- * `LAUFEY_ACTIVATION_POLICY`): denext's pinned runtime (not `DENEXT_DESKTOP_RUNTIME=stock`, not a
+ * `LAUFEY_ACTIVATION_POLICY`): denext's pinned runtime (not a
  * local `DENEXT_DESKTOP_RUNTIME_DIR` build of unknown version) from `FIRST_OVERLAY_TRAY_RUNTIME`
  * (`3.0.0-denext.6`). An older laufey would report the unknown launch-file key.
  *
@@ -163,7 +162,7 @@ export function activationPolicyRuntime(
 /**
  * Whether a package script or `denext desktop run` / `dev` in this process launches a runtime that
  * reads `initialWindow.overlay` and `name` in `.deno-desktop/app.json`: denext's pinned runtime
- * (not `DENEXT_DESKTOP_RUNTIME=stock`, not a local `DENEXT_DESKTOP_RUNTIME_DIR` build of unknown
+ * (not a local `DENEXT_DESKTOP_RUNTIME_DIR` build of unknown
  * version) from `FIRST_INITIAL_OVERLAY_RUNTIME` (`3.0.0-denext.7`). An older runtime refuses an
  * app.json with either key, so the app would not start.
  *
@@ -199,36 +198,24 @@ export function macosHiddenModeRuntime(
 /**
  * Whether a package script or `denext desktop run` / `dev` in this process builds on a runtime that
  * expands `$DENO_DESKTOP_CACHE` in a baked permission to the app's cache folder: denext's pinned
- * runtime (not `DENEXT_DESKTOP_RUNTIME=stock`, not a local `DENEXT_DESKTOP_RUNTIME_DIR` build of
- * unknown version) from `FIRST_DESKTOP_CACHE_TOKEN_RUNTIME` (`3.0.0-denext.8`), compiled by
- * denext's Deno. An older runtime would read the token as a relative path, and a binary stock Deno
- * compiled carries no identifier to expand it from, so a program sidecar keeps its unscoped
- * `--allow-run`.
+ * runtime (not a local `DENEXT_DESKTOP_RUNTIME_DIR` build of
+ * unknown version) from `FIRST_DESKTOP_CACHE_TOKEN_RUNTIME` (`3.0.0-denext.8`). An older runtime
+ * would read the token as a relative path, so a program sidecar keeps its unscoped `--allow-run`.
  *
  * @param env Reads an environment variable (default `Deno.env.get`, a denied read as unset).
  * @param version The pinned runtime's version (default: the pin's).
- * @param compiler The Deno that compiles the app (default: this process's; stock Deno bakes no
- *   identifier, so no token can be expanded).
  * @returns Whether to bake `$DENO_DESKTOP_CACHE` grants.
  */
 export function desktopCacheTokenRuntime(
   env: EnvGet = processEnv,
   version: string = pinJson.version,
-  compiler: DenoIdentity = currentDenoIdentity(),
 ): boolean {
-  return pinnedRuntimeHas(env, version, supportsDesktopCacheToken) &&
-    compilerBakesAppIdentifier(compiler);
+  return pinnedRuntimeHas(env, version, supportsDesktopCacheToken);
 }
 
 /**
- * Whether the Deno that compiles the app (`deno desktop`, which the package scripts run as this
- * process's own binary, `desktopRun`) writes `desktop.app.identifier` into the binary's metadata:
- * denext's Deno does, stock Deno does not. The runtime expands `$DENO_DESKTOP_CACHE` /
- * `$DENO_DESKTOP_DATA` from that baked identifier and drops a token it can't expand, so on a stock
- * compiler a token grant would grant nothing (a program sidecar's copy, the `fs` folders).
- *
- * @param compiler The compiling Deno's identity.
- * @returns Whether a token grant would be expanded.
+ * Whether the Deno that compiles the app (`deno desktop`) writes `desktop.app.identifier` into the
+ * binary's metadata: denext's Deno does.
  */
 function compilerBakesAppIdentifier(compiler: DenoIdentity): boolean {
   return typeof compiler.denext === "string" && compiler.denext !== "";
@@ -260,24 +247,20 @@ export function desktopSidecarIntegrityRuntime(
 /**
  * Whether a package script or `denext desktop run` / `dev` in this process builds on a runtime that
  * expands `$DENO_DESKTOP_DATA` in a baked permission to the app's data folder: denext's pinned
- * runtime (not `DENEXT_DESKTOP_RUNTIME=stock`, not a local `DENEXT_DESKTOP_RUNTIME_DIR` build of
- * unknown version) from `FIRST_DESKTOP_DATA_TOKEN_RUNTIME` (`3.0.0-denext.8`). An older runtime
+ * runtime (not a local `DENEXT_DESKTOP_RUNTIME_DIR` build of unknown version) from
+ * `FIRST_DESKTOP_DATA_TOKEN_RUNTIME` (`3.0.0-denext.8`). An older runtime
  * would read the token as a relative path, so the app-folder grants stay an unscoped
  * `--allow-write`.
  *
  * @param env Reads an environment variable (default `Deno.env.get`, a denied read as unset).
  * @param version The pinned runtime's version (default: the pin's).
- * @param compiler The Deno that compiles the app (default: this process's; stock Deno bakes no
- *   identifier, so no token can be expanded).
  * @returns Whether to bake `$DENO_DESKTOP_DATA` grants.
  */
 export function desktopDataTokenRuntime(
   env: EnvGet = processEnv,
   version: string = pinJson.version,
-  compiler: DenoIdentity = currentDenoIdentity(),
 ): boolean {
-  return pinnedRuntimeHas(env, version, supportsDesktopDataToken) &&
-    compilerBakesAppIdentifier(compiler);
+  return pinnedRuntimeHas(env, version, supportsDesktopDataToken);
 }
 
 /**
@@ -325,26 +308,17 @@ export function desktopIpcTokenRuntime(
 /**
  * Why a package script or `denext desktop run` / `dev` in this process does not build on a runtime
  * that expands `$DENO_DESKTOP_DATA` / `$DENO_DESKTOP_CACHE` ({@linkcode desktopDataTokenRuntime}),
- * with the fix, else `null`: `DENEXT_DESKTOP_RUNTIME=stock`, a local `DENEXT_DESKTOP_RUNTIME_DIR`
- * build of unknown version, or a pinned runtime older than `FIRST_DESKTOP_DATA_TOKEN_RUNTIME`
+ * with the fix, else `null`: a local `DENEXT_DESKTOP_RUNTIME_DIR` build of unknown version, or a pinned runtime older than `FIRST_DESKTOP_DATA_TOKEN_RUNTIME`
  * (`3.0.0-denext.8`).
  *
  * @param env Reads an environment variable (default `Deno.env.get`, a denied read as unset).
  * @param version The pinned runtime's version (default: the pin's).
- * @param compiler The Deno that compiles the app (default: this process's; stock Deno bakes no
- *   identifier, so no token can be expanded).
  * @returns The reason and its fix, or `null` when the runtime expands the tokens.
  */
 export function desktopDataTokenRuntimeProblem(
   env: EnvGet = processEnv,
   version: string = pinJson.version,
-  compiler: DenoIdentity = currentDenoIdentity(),
 ): string | null {
-  const mode = (env("DENEXT_DESKTOP_RUNTIME") ?? "").trim().toLowerCase();
-  if (mode === "stock") {
-    return "DENEXT_DESKTOP_RUNTIME=stock selects the stock Deno Desktop runtime, which does not " +
-      "expand $DENO_DESKTOP_DATA / $DENO_DESKTOP_CACHE. Unset DENEXT_DESKTOP_RUNTIME";
-  }
   const localDir = env("DENEXT_DESKTOP_RUNTIME_DIR");
   if (localDir) {
     const local = localRuntimeVersion(localDir);
@@ -359,11 +333,6 @@ export function desktopDataTokenRuntimeProblem(
     return `the pinned Deno Desktop runtime is ${version}, and expanding $DENO_DESKTOP_DATA / ` +
       "$DENO_DESKTOP_CACHE needs a runtime that expands them, which it is not. Upgrade denext " +
       "(`denext upgrade`): its pinned runtime does";
-  }
-  if (!compilerBakesAppIdentifier(compiler)) {
-    return `the app is compiled by stock Deno ${compiler.deno}, which does not write ` +
-      "desktop.app.identifier into the binary, so the runtime cannot expand $DENO_DESKTOP_DATA / " +
-      "$DENO_DESKTOP_CACHE. Package on denext's Deno toolchain (`denext desktop package`)";
   }
   return null;
 }

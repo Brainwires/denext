@@ -397,8 +397,8 @@ async function collectNpmDiffs(
 
 /**
  * The version of denext's Deno that will install the project's npm packages: the pinned toolchain
- * the project's verbs run on, or `null` when `DENEXT_DENO` picks stock Deno or another binary
- * (whose support is not known).
+ * the project's verbs run on, or `null` when `DENEXT_DENO` names another build of denext's runtime
+ * (whose version is not read here; `DENEXT_DENO=stock` is refused before any install since 5.0).
  *
  * @param env Reads an environment variable.
  * @returns The version, or `null`.

@@ -8,8 +8,7 @@
   },
   "nodeModulesDir": "auto",
   "unstable": [
-    "sloppy-imports",
-    "no-legacy-abort"
+    "sloppy-imports"
   ],
   "compilerOptions": {
     "jsx": "react-jsx",
@@ -27,8 +26,8 @@
     "denext": "jsr:@denext/denext@^4.33.1",
     "denext/jsx-runtime": "jsr:@denext/denext@^4.33.1/jsx-runtime",
     "denext/server": "jsr:@denext/denext@^4.33.1/server",
-    "denext/auth": "jsr:@denext/denext@^4.33.1/auth",
     "denext/client": "jsr:@denext/denext@^4.33.1/client",
+    "@denext/auth": "jsr:@denext/auth@^4.33.1",
     "react": "jsr:@denext/denext@^4.33.1/react",
     "react-dom": "jsr:@denext/denext@^4.33.1/react-dom",
     "react-dom/client": "jsr:@denext/denext@^4.33.1/react-dom/client",

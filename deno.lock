@@ -2324,8 +2324,16 @@
       "npm:ws@8"
     ],
     "members": {
+      "packages/auth": {
+        "dependencies": [
+          "jsr:@denext/denext@4.33.1",
+          "jsr:@std/encoding@1",
+          "jsr:@std/path@1"
+        ]
+      },
       "packages/backend": {
         "dependencies": [
+          "jsr:@denext/auth@^4.33.1",
           "jsr:@denext/denext@^4.33.1",
           "jsr:@std/path@1"
         ]

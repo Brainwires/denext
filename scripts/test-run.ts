@@ -11,37 +11,32 @@
 // path, every test under the root. `deno test --ignore` replaces `deno.json`'s own test excludes
 // (`.deno/`, where the toolchain's type-check writes an `npm-compat` copy of packages, their
 // `_test.ts` files included), so a pass with an `--ignore` carries those excludes in it too.
-// Both sanitizers are on for every stock pass (`test.sanitizeOps` / `test.sanitizeResources` in
-// `deno.json`); the Vitest pass runs without them (the toolchain's Vitest layer turns them off
+// Both sanitizers are on for every `Deno.test` pass (`test.sanitizeOps` /
+// `test.sanitizeResources` in `deno.json`); the Vitest pass runs without them (the toolchain's Vitest layer turns them off
 // for every test, as Vitest has none). A flag's value may be its own argument (`--filter foo`), and
 // what follows `--` goes to the tests. Every pass runs; the exit code is non-zero when any fails.
 // `--vitest-allow-env=A,B` grants the Vitest pass (which runs least-privilege) reads of those
 // environment variables, for a `--preload` that reads them (`deno task test:stress`'s jitter).
 //
-// The Vitest files use Vitest's API (`vi.useFakeTimers()`, `vi.mock()`), which only denext's
-// Deno toolchain (the `2.9.7-denext.N` fork) provides. Deno's default test discovery never picks
-// a `.vitest.ts` file up, so stock `deno test` (and every task that runs it directly) is
-// unaffected; this script finds them under `tests/` and runs them with the toolchain binary —
-// the running Deno when it already is one, else the pinned build `resolveDenoToolchain` downloads
-// and verifies. `DENEXT_DENO=stock` cannot run that pass, so it FAILS it — a run that silently
-// covered none of the Vitest files must not read as green — unless `DENEXT_ALLOW_SKIP_VITEST=1`
-// says the skip is meant (then it is skipped with a note); any other reason the toolchain is
-// unavailable fails it. Outside CI (`CI` unset) that pass runs with `--no-check`: one
-// `DENO_DIR` holds one type-check cache, which each Deno version wipes when the other opened it.
+// The Vitest files use Vitest's API (`vi.useFakeTimers()`, `vi.mock()`), which denext's Deno
+// toolchain provides. Deno's default test discovery never picks a `.vitest.ts` file up, so a
+// plain `deno test` (and every task that runs it directly) is unaffected; this script finds them
+// under `tests/` and runs them with the toolchain binary. Outside CI (`CI` unset) that pass runs
+// with `--no-check`: one `DENO_DIR` holds one type-check cache, which each Deno version wipes
+// when the other opened it.
 //
-// The parallel and serial passes run on the toolchain too whenever it resolves (the running Deno
-// when it is one, else the pinned build, downloaded and verified on first use), so the suite runs
-// on the Deno users run: its type-checker (native TypeScript 7 from runtime 3.0.0-rc.2), its
-// `Deno.SQL` and its fixes. Only `DENEXT_DENO=stock` — or, outside a coverage run, a toolchain
-// that can't be had (offline on first use) — runs them on the running Deno, with a note.
+// Every pass runs on denext's Deno toolchain — the running Deno when it is one, else the pinned
+// build `resolveDenoToolchain` downloads and verifies (or a `DENEXT_DENO=<path>` build of it) — so
+// the suite runs on the Deno users run: its type-checker (native TypeScript 7), its `Deno.SQL` and
+// its fixes. denext 5.0 runs on nothing else: when the toolchain can't be had (`DENEXT_DENO=stock`,
+// offline on first use) the run fails before any pass.
 //
 // With `--coverage=<dir>` (the coverage gates) every pass runs on the toolchain and adds
 // `--coverage-raw-data-only`, so the profiles accumulate in `<dir>` and `deno coverage <dir>` on
 // the toolchain (`scripts/toolchain-deno.ts`) merges them: from 2.9.7-denext.17 its
 // `deno coverage` merges a module's plain-run and Vitest-run profiles per emitted form, as the
-// union of their lines. The stock files then run in one pass without `--parallel`, the serial
-// ones included (a coverage run stays deterministic). `DENEXT_DENO=stock` runs them on the
-// running Deno and skips the Vitest files, as without coverage.
+// union of their lines. The `Deno.test` files then run in one pass without `--parallel`, the
+// serial ones included (a coverage run stays deterministic).
 //
 // After the passes of a coverage run, every `src/` and `packages/` module the profiles name is
 // re-emitted under this checkout's `deno.json` (`deno cache` of one entry importing them all).
@@ -57,7 +52,7 @@
 // in the machine's temp dir. Each test still gets its own directory inside the root.
 //
 // The parallel and serial passes preload `tests/helpers/watchdog-preload.ts`: every test of every
-// stock file gets a stall deadline (10 min by default, `DENEXT_TEST_DEADLINE_MS` to change it, `0`
+// `Deno.test` file gets a stall deadline (10 min by default, `DENEXT_TEST_DEADLINE_MS` to change it, `0`
 // to turn it off; a file's own `watchTests(ms)` sets its own), past which it fails with the
 // subprocesses it left open and the process tree under the test process, and the run goes on,
 // instead of a hung test holding the CI job until its timeout.
@@ -72,7 +67,7 @@ import { walk } from "@std/fs/walk";
 import { parse as parseJsonc } from "@std/jsonc";
 import { fromFileUrl, join, relative } from "@std/path";
 import { SERIAL_TESTS, serialTestsFor } from "../tests/serial-tests.ts";
-import { resolveDenoToolchain, TOOLCHAIN_ENV } from "../src/build/deno-toolchain.ts";
+import { resolveDenoToolchain } from "../src/build/deno-toolchain.ts";
 import {
   currentDenoIdentity,
   type DenoIdentity,
@@ -95,8 +90,8 @@ export const VITEST_SUFFIX = ".vitest.ts";
  * Directories tools write into the checkout that test discovery must never walk: `.deno/` (the
  * toolchain's native type-check generates its project there, an `npm-compat` copy of the `@jsr/*`
  * packages with their own `_test.ts` files included), `.denext/` (build output) and `coverage/`.
- * Every stock pass names them in its `--ignore`: a `--ignore` on the command line replaces
- * `deno.json`'s `exclude` / `test.exclude` instead of adding to it, so the config's own `.deno/`
+ * Every `Deno.test` pass names them in its `--ignore`: a `--ignore` on the command line
+ * replaces `deno.json`'s `exclude` / `test.exclude` instead of adding to it, so the config's own `.deno/`
  * entry no longer applies once this script passes one.
  */
 export const TOOL_CACHE_DIRS: readonly string[] = [".deno/", ".denext/", "coverage/"];
@@ -199,8 +194,8 @@ const VITEST_GRANTS: readonly string[] = ["--allow-read", "--allow-write"];
  *
  * Type-checking is skipped (`--no-check`) unless `typeCheck` — CI — or the flags already decide.
  * Deno keeps one type-check cache per `DENO_DIR` and wipes it whenever another Deno version opens
- * it, so a toolchain build type-checking here would cost the next stock pass its whole cache
- * (~25 s for the suite) on every local run.
+ * it, so type-checking here with another Deno than the one a developer's plain `deno test` runs
+ * would cost that run its whole cache (~25 s for the suite) on every local run.
  */
 function vitestFlags(flags: readonly string[], typeCheck: boolean): string[] {
   const decided = flags.some((f) => /^--(?:no-)?check(?:=|$)/.test(f));
@@ -215,8 +210,8 @@ export function wantsCoverage(flags: readonly string[]): boolean {
 /** What {@linkcode testPasses} hands back: a pass's `deno test` arguments, or null to skip it. */
 export interface TestPasses {
   /**
-   * Every stock test file in scope except the serial ones, in parallel — or, with coverage, every
-   * stock file in scope (the serial ones included) in one pass without `--parallel`.
+   * Every `Deno.test` file in scope except the serial ones, in parallel — or, with coverage, every
+   * such file in scope (the serial ones included) in one pass without `--parallel`.
    */
   parallel: string[] | null;
   /** The serial files in scope, one at a time (null with coverage: the first pass ran them). */
@@ -253,8 +248,8 @@ export function testPasses(
     : split.flags;
   const serialFiles = coverage ? [] : inScope(serial, paths, ignores);
   const vitestFiles = inScope(vitest, paths, ignores);
-  // A `.vitest.ts` path named on its own is the Vitest pass's alone: stock Deno runs an explicitly
-  // named file whatever its name, and cannot resolve `vitest`.
+  // A `.vitest.ts` path named on its own is the Vitest pass's alone: the `Deno.test` passes run an
+  // explicitly named file whatever its name.
   // Likewise a serial file named on its own: `--ignore` only prunes discovery, so an explicit
   // path would also run in the parallel pass, its env changes leaking into the other files.
   const stockPaths = paths.filter((p) =>
@@ -316,13 +311,13 @@ export async function configTestExcludes(root: string = ROOT): Promise<string[]>
   return [...new Set([...strings(config.exclude), ...strings(config.test?.exclude)])];
 }
 
-/** The module every stock pass preloads: the per-test stall watchdog. */
+/** The module every `Deno.test` pass preloads: the per-test stall watchdog. */
 export const WATCHDOG_PRELOAD = fromFileUrl(
   new URL("../tests/helpers/watchdog-preload.ts", import.meta.url),
 );
 
 /**
- * A stock pass's `deno test` arguments with the watchdog preloaded (null stays null).
+ * A `Deno.test` pass's `deno test` arguments with the watchdog preloaded (null stays null).
  *
  * @param args The pass's arguments (`["test", ...]`), or null when it has nothing to run.
  * @param preload The watchdog module.
@@ -362,21 +357,14 @@ export function isToolchainBuild(identity: DenoIdentity = currentDenoIdentity())
 }
 
 /**
- * denext's Deno toolchain binary (the running Deno when it already is one), or null when
- * `DENEXT_DENO=stock` opted out. Throws when the toolchain is otherwise unavailable.
+ * denext's Deno toolchain binary: the running Deno when it already is one, else what
+ * `resolveDenoToolchain` resolves. Throws (the resolver's `denext:` error) when it can't be had.
  */
-export async function toolchainDeno(): Promise<string | null> {
+export async function toolchainDeno(): Promise<string> {
   if (isToolchainBuild()) return Deno.execPath();
   const choice = await resolveDenoToolchain();
-  if (choice.kind === "toolchain") {
-    if (choice.warning) console.error(choice.warning);
-    return choice.deno;
-  }
-  if (choice.reason === `${TOOLCHAIN_ENV}=stock`) return null;
-  throw new Error(
-    `the Vitest test files need denext's Deno toolchain, which is unavailable: ${choice.reason}` +
-      (choice.warning ? `\n${choice.warning}` : ""),
-  );
+  if (choice.warning) console.error(choice.warning);
+  return choice.deno;
 }
 
 /**
@@ -599,59 +587,13 @@ async function deno(args: string[], bin: string = Deno.execPath()): Promise<bool
   return success;
 }
 
-/** The variable that lets `DENEXT_DENO=stock` skip the Vitest pass instead of failing it. */
-export const ALLOW_SKIP_VITEST_ENV = "DENEXT_ALLOW_SKIP_VITEST";
-
-/**
- * Whether a Vitest pass that can't run (`DENEXT_DENO=stock`: no Vitest API) counts as passed:
- * only when {@linkcode ALLOW_SKIP_VITEST_ENV} is `1`. Otherwise it fails, so a run that covered
- * none of the Vitest files never reports success.
- *
- * @param allow The variable's value.
- * @returns Whether the skip is allowed.
- */
-export function vitestSkipAllowed(allow: string | undefined): boolean {
-  return allow === "1";
-}
-
-/** The Vitest pass: true when it passed, or was skipped with the skip explicitly allowed. */
-async function runVitestPass(args: string[], bin: string | null): Promise<boolean> {
-  if (bin === null) {
-    if (vitestSkipAllowed(Deno.env.get(ALLOW_SKIP_VITEST_ENV))) {
-      console.error(
-        `test-run: ${TOOLCHAIN_ENV}=stock — skipping the Vitest test files ` +
-          `(${ALLOW_SKIP_VITEST_ENV}=1).`,
-      );
-      return true;
-    }
-    console.error(
-      `test-run: ${TOOLCHAIN_ENV}=stock can't run the Vitest test files (they need denext's Deno ` +
-        `toolchain): the Vitest pass FAILS. Run on the toolchain, or set ` +
-        `${ALLOW_SKIP_VITEST_ENV}=1 to skip it on purpose.`,
-    );
-    return false;
-  }
-  return await deno(args, bin);
-}
-
-/**
- * The Deno the parallel and serial passes run on: the toolchain whenever one resolved, else the
- * running Deno (`DENEXT_DENO=stock`, or a toolchain that could not be had).
- *
- * @param toolchain What {@linkcode toolchainFor} resolved: a path, null (stock) or false (failed).
- * @param running The running Deno (`Deno.execPath()`).
- */
-export function stockPassDeno(toolchain: string | null | false, running: string): string {
-  return typeof toolchain === "string" ? toolchain : running;
-}
-
-/** The toolchain: a path, null (`DENEXT_DENO=stock`), or false (it could not be had). */
-async function toolchainFor(): Promise<string | null | false> {
+/** The toolchain every pass runs on, or null when it could not be had (said on stderr). */
+async function toolchainFor(): Promise<string | null> {
   try {
     return await toolchainDeno();
   } catch (err) {
     console.error(`test-run: ${err instanceof Error ? err.message : String(err)}`);
-    return false;
+    return null;
   }
 }
 
@@ -679,24 +621,17 @@ async function runPasses(): Promise<boolean> {
     ci,
     excludes,
   );
-  // Every pass runs on the toolchain when it resolves; with coverage it must (its `deno coverage`
-  // merges the passes' profiles).
+  // Every pass runs on the toolchain (with coverage, its `deno coverage` merges their profiles).
   const split = splitArgs(args);
-  const coverage = wantsCoverage(split.flags);
   const toolchain = await toolchainFor();
-  if (toolchain === false && coverage) return false;
-  // Without coverage an unavailable toolchain fails the Vitest pass alone.
-  if (toolchain === false) {
-    console.error(`test-run: the stock test files run on ${Deno.execPath()}.`);
-  }
-  const stock = stockPassDeno(toolchain, Deno.execPath());
-  const parallel = await runPass(withWatchdog(passes.parallel), stock);
-  const serial = await runPass(withWatchdog(passes.serial), stock);
-  const vitest = await vitestPass(passes.vitest, toolchain); // every pass runs, whatever failed
+  if (toolchain === null) return false;
+  const parallel = await runPass(withWatchdog(passes.parallel), toolchain);
+  const serial = await runPass(withWatchdog(passes.serial), toolchain);
+  const vitest = await runPass(passes.vitest, toolchain); // every pass runs, whatever failed
   const dir = coverageDir(split.flags);
-  if (dir !== null && split.reEmit) await reEmitCovered(dir, { bin: stock });
+  if (dir !== null && split.reEmit) await reEmitCovered(dir, { bin: toolchain });
   if (dir !== null && shard) {
-    await saveTransformedEmits(dir, stock);
+    await saveTransformedEmits(dir, toolchain);
     await writeShardRecord(dir, shard, args);
   }
   return parallel && serial && vitest;
@@ -818,15 +753,9 @@ async function writeShardRecord(dir: string, shard: ShardSpec, args: readonly st
   await Deno.writeTextFile(shardRecordPath(dir), JSON.stringify(record, null, 2) + "\n");
 }
 
-/** One stock pass (none: passed). */
+/** One pass (none: passed). */
 async function runPass(args: string[] | null, bin: string): Promise<boolean> {
   return args ? await deno(args, bin) : true;
-}
-
-/** The Vitest pass (none: passed; no toolchain: failed). */
-async function vitestPass(args: string[] | null, toolchain: string | null | false) {
-  if (!args) return true;
-  return toolchain !== false && await runVitestPass(args, toolchain);
 }
 
 /**
@@ -852,7 +781,6 @@ export async function tempRootSurvived(root: string): Promise<boolean> {
     return false;
   }
 }
-
 if (import.meta.main) {
   runTempRoot = await Deno.makeTempDir({ prefix: "dnx-tr-" });
   let ok = false;

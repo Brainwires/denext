@@ -23,7 +23,7 @@ emit correct denext instead of Next.js.
    `denext task start` (the `denext` command brings its own Deno — no Deno install needed; with
    Deno installed, `deno task dev` runs the same task; the least-privilege `start` must be launched
    on denext's toolchain — `denext task start`, or the image / unit `denext deploy prepare` writes —
-   and stops with the fix on stock Deno). `denext create <dir>` scaffolds one (`--monorepo`: a Deno
+   and stops with the fix on any other Deno; denext 5.0 runs only on its own runtime). `denext create <dir>` scaffolds one (`--monorepo`: a Deno
    workspace, the app in `apps/web` importing shared `packages/ui` / `packages/shared` by name;
    `denext generate app <name>` adds another app; glob members such as `apps/*`, `packages/**` and `!` exclusions work, and `denext ui`
    / `desktop` / `mobile` at the root run on its app). Migrating a Next app? `denext migrate` does it in one pass
@@ -240,7 +240,7 @@ A plain handler still works and is still typed: return `TypedResponse<T>` / take
 (`export const maxBodyBytes = N | false`); `redirect()`/`notFound()` inside one are HTTP
 responses; a thrown `ApiError(status, code, { data })` is a typed JSON error envelope.
 `createApi().use(…)` stacks middlewares from `denext/server`: `requireSession({ role })`,
-`requireBearer({ scope })`, `rateLimit(…)`, `cors(policy)` (the app `cors` shape, scoped to the
+`requireBearer({ scope })` (from `@denext/auth`), `rateLimit(…)`, `cors(policy)` (the app `cors` shape, scoped to the
 method it guards: its preflight is answered before `middleware.ts`, and it replaces the route's
 and the app's policy there) and `csrf()` (a cookie-carrying cross-origin mutation is a 403
 `csrf_failed`, the Server Actions rule; `{ doubleSubmit: true }` also wants an `x-csrf-token`
@@ -368,7 +368,8 @@ const session = await getSession<{ userId: string }>({
 if (!session.data) redirect("/login");
 await session.set({ userId: user.id }); // sign in
 
-// With the `denextAuth({ … })` plugin the same three calls cover server, middleware and API:
+// With the `denextAuth({ … })` plugin (from `@denext/auth`) the same three calls cover server,
+// middleware and API; without it they throw an AuthPluginMissingError naming @denext/auth:
 const s = await auth(); // anywhere on the server; null while a second factor is pending
 // middleware.ts — a Response to redirect (302 + ?error=forbidden), or null to continue:
 export const middleware = (request: Request) => requireAuth(request, { role: "admin" });
@@ -386,13 +387,23 @@ window the same provider signs in via `installClerkDesktopBridge({ nativeClerk: 
 `capacitor://localhost` + `https://localhost` to `allowed_origins`). See
 [`examples/clerk`](https://github.com/Brainwires/denext/tree/main/examples/clerk).
 
+**The auth plugin is its own package, `@denext/auth`** (since 5.0): `denextAuth()`, the providers,
+adapters, stores, SAML, `/auth/v1`, passkeys, MFA, the mailers and the `next-auth` compat import
+from `"@denext/auth"`, pinned at denext's own version (`"@denext/auth": "jsr:@denext/auth@^5.0.0"`
+beside `"denext": "jsr:@denext/denext@^5.0.0"`; `create` writes it, `denext plugin add
+@denext/auth` wires it). `auth()`, `requireAuth`, `requireSession`, `getSession`, the session types,
+the rate-limit stores, `hashPassword` and the Supabase key helpers stay in `denext/server`. A 4.x
+project: `denext upgrade` splits the imports and moves the aliases:
+https://denext.dev/docs/upgrading-to-5
+
 **next-auth (Auth.js v5 / NextAuth.js v4):** `NextAuth()`, `next-auth/react`, `next-auth/jwt`
 and every `next-auth/providers/*` module but 3 run unchanged on `denextAuth` (the OAuth / OIDC
 ones generated from `@auth/core` by `deno task gen:auth-providers`); `next-auth/providers/passkey`
 turns on denext's passkeys and `signIn("passkey")` / `signIn("passkey", { action: "register" })`
 from `next-auth/webauthn` drive them (through an Auth.js adapter the ceremony's challenge lives in
 `cache.store`, so a shared store needs no sticky sessions). A provider's `checks` decide PKCE and
-the OIDC `nonce`, as in Auth.js (`Reddit({ checks: ["state"] })`). Set `AUTH_URL`. See
+the OIDC `nonce`, as in Auth.js (`Reddit({ checks: ["state"] })`). Set `AUTH_URL`. `denext migrate`
+maps `next-auth` / `next-auth/*` to `jsr:@denext/auth@<range>/next-auth/*`. See
 https://denext.dev/docs/auth.
 
 Persist users with an adapter (`sqliteAuthAdapter({ path })` on `node:sqlite`, or
@@ -403,7 +414,7 @@ for `@denext/openapi` (declare the matching `securitySchemes: { bearerAuth: … 
 `openapi()` options). `credentials()` with no `authorize` verifies against the adapter
 (`getUserByEmail` + `getCredential` + the hasher). Passwordless: `providers: [magicLink(),
 emailOtp()]` plus `sendVerificationRequest` (`smtpMailer({ host, user, pass, from })` from
-`denext/server`, TLS required, or your own); a magic link opens a click-to-confirm page by
+`@denext/auth`, TLS required, or your own); a magic link opens a click-to-confirm page by
 default, so a mail scanner's pre-fetch can't spend it (`magicLink({ confirm: false })` opts out). Passkeys: `passkeys: true` (or `{ rpId, rpName, userVerification }`) mounts
 `/auth/passkey/*`, and `registerPasskey()` / `signInWithPasskey()` from `denext/client` (check
 `passkeysSupported()`) sign in usernameless or complete a pending second factor; a native app
@@ -821,13 +832,12 @@ as a new history entry (WebView2 as a GET, so a form POST loses its body; CEF ke
 WebKitGTK decides a page with no child frames at the navigation action, before the load, and a page with
 child frames, a redirect, a reload or back / forward at the response (the request already sent); there every
 `kind` is `"other"` with no `initiator`, and back / forward and reloads are included. `desktop.app.origin` takes effect under denext's pinned Deno Desktop runtime, which
-`denext desktop` and the package scripts download and SHA-256-verify (Deno 2.9.8 exactly: stock, or denext's Deno toolchain built from it; denext pins one runtime release (`denext runtime version` names it), and the runtime takes its own version: `3.0.0-rc.N`, then `3.0.0-denext.N`, which denext orders above every rc; there is no upstream 3.0 (upstream stays on 2.9.x LTS, and denext's runtime is the forward line), and denext tells its Deno by `Deno.build.denext` and the `denext <version> (Brainwires)` line of `deno --version`, never the version alone; what it changes and why: https://denext.dev/docs/desktop-runtime;
-`DENEXT_DESKTOP_RUNTIME=stock` opts out on a stock Deno CLI only (`DENEXT_DENO=stock`; denext's Deno refuses it, because a stock runtime can't run what it compiles), and the stock runtime keeps the loopback origin); the gates
-detect which one they run under. Packaging is per target, not per host: Linux and Windows apps
+`denext desktop` and the package scripts download and SHA-256-verify (built by denext's Deno toolchain, made from Deno 2.9.8; denext pins one runtime release (`denext runtime version` names it), needs at least 3.0.0-denext.8, and the runtime takes its own version: `3.0.0-rc.N`, then `3.0.0-denext.N`, which denext orders above every rc; there is no upstream 3.0 (upstream stays on 2.9.x LTS, and denext's runtime is the forward line), and denext tells its Deno by `Deno.build.denext` and the `denext <version> (Brainwires)` line of `deno --version`, never the version alone; what it changes and why: https://denext.dev/docs/desktop-runtime;
+`DENEXT_DESKTOP_RUNTIME=stock` is refused since 5.0; an app built outside denext on an upstream
+runtime keeps the loopback origin); the gates detect which one they run under. Packaging is per target, not per host: Linux and Windows apps
 package from any host under the pinned runtime; macOS apps package on a Mac. `denext desktop run` /
-`dev` build on denext's Deno toolchain, which always matches; only under an explicit
-`DENEXT_DENO=stock | <path>` or `DENO_BIN` at a stock Deno of another version do they warn and use the stock runtime;
-`package` refuses. A default installer that can't be built (missing tool, WiX other than 5,
+`dev` / `package` build on denext's Deno toolchain (`package` puts it first on the script's PATH),
+which always matches; another `deno` (a plain `deno task` on upstream Deno) is refused with the fix. A default installer that can't be built (missing tool, WiX other than 5,
 a version MSI/Debian can't express) is skipped with a warning; an asked-for one fails.
 `DENEXT_LOCK_TIMEOUT=<seconds>` bounds a build-lock wait. `runDesktop` resolves to `{ window, trust, emit, sidecar }`: `emit(cap, event, data)` pushes an OS event the page receives with `onDesktopEvent(cap, event, fn)` from `denext/desktop/client` (kept until the page subscribes).
 Sidecars (an Electron app's spawned backend): `desktop.sidecars` (or `runDesktop({ sidecars })`,
@@ -1039,11 +1049,12 @@ PrismaDenoSql(Deno.env.get("DATABASE_URL")!) })` with `PrismaDenoSql` from `dene
 (Prisma's `prisma-client` generator, `runtime = "deno"`; needs `Deno.SQL`);
 `denext migrate` wires it (`--prisma-adapter deno-sql | npm | auto`).
 Postgres (every replica sharing one database): `postgresClient(url)` from `denext/server` is a
-tagged-template client on `Deno.SQL`, built into denext's managed Deno toolchain (on stock Deno:
-`fromPostgresJs(postgres(url))` with `npm:postgres`); `postgresAuthAdapter`, `postgresSessionStore`,
-`postgresRateLimitStore` and `postgresCacheStore` take `{ sql | url, schema? }` and create their
+tagged-template client on `Deno.SQL`, built into denext's managed Deno toolchain (where `Deno.SQL`
+is missing, e.g. Deno Deploy's upstream Deno: `fromPostgresJs(postgres(url))` with `npm:postgres`); `postgresAuthAdapter`, `postgresSessionStore`,
+`postgresRateLimitStore` (those three from `@denext/auth`) and `postgresCacheStore` take `{ sql | url, schema? }` and create their
 tables by migration on first use (under the migration lock). The same cache / session / rate-limit
-stores ship on Redis 7+ (`redisCacheStore` / `redisSessionStore` / `redisRateLimitStore`, `{ client |
+stores ship on Redis 7+ (`redisCacheStore` / `redisSessionStore` / `redisRateLimitStore`, the
+session and rate-limit ones from `@denext/auth`, `{ client |
 url, prefix? }`, on denext's zero-npm RESP client `redisClient(url)`) and Deno KV (`denoKvCacheStore`
 / `denoKvSessionStore` / `denoKvRateLimitStore`, `{ kv | path, prefix? }`); `cacheStoreContract` /
 `sessionStoreContract` / `rateLimitStoreContract` from `denext/testing` test your own. Live across
@@ -1160,10 +1171,9 @@ or jobs. Opt out with `start: { idleTrim: false }` or `DENEXT_IDLE_TRIM=0`.
 the supervisor to restart; only on the process that serves, never a CLI re-run before it; baked
 into a compiled binary (`compile: { limits }` gives it its own, same shape; `compile: { limits: false }`
 bakes none), which takes no flag to change them: `./app` and `./app start` serve under
-them, and where the runtime can disarm them its `job` / `db` lift them (the generated main module's
-`Deno.disarmResourceLimits(import.meta)`, which nothing else can call), while on an older runtime
-those verbs run under them and print a notice; never `dev` or tests; not applied on stock Deno, with
-a warning): https://denext.dev/docs/deployment-targets#resource-limits
+them, and its `job` / `db` lift them (the generated main module's
+`Deno.disarmResourceLimits(import.meta)`, which nothing else can call); never `dev` or tests):
+https://denext.dev/docs/deployment-targets#resource-limits
 
 **Long-lived server work (supervised services):** `services/<name>.ts` default-exports
 `defineService({ start(ctx) })` from `denext/server` — `start`'s promise is the service's life (a
@@ -1288,7 +1298,7 @@ await screen.fireEvent.click(screen.getByRole("button"));
 
 A test that needs a fake clock or a module mock imports `vitest` (`vi.useFakeTimers()`,
 `vi.mock()`, `vi.stubEnv`) and runs under `denext test` — the toolchain's `deno test` has
-Vitest's API; stock Deno can't resolve `vitest`, so name such files `*.vitest.ts` if a plain
+Vitest's API; upstream Deno can't resolve `vitest`, so name such files `*.vitest.ts` if a plain
 `deno test` also runs. `denext test` runs the `*.vitest.ts` files as a second pass, and
 `denext test --coverage` reports both passes as one.
 
@@ -1376,13 +1386,13 @@ the [plugin guide](https://denext.dev/docs/plugins) and
   `<DENO_DIR>/denext-deno/` on first need (`migration`, `db` and `gen` run project code too, as they
   import `denext.config.*`, but under `deno run` stay on the Deno that started them and hand the
   toolchain to their children); the `deno` on PATH is never replaced (every API, flag,
-  env var and behavior fix it adds over Deno 2.9.8: https://denext.dev/docs/runtime-reference). `DENEXT_DENO=stock`
-  opts out (deprecated: denext 5.0 drops stock Deno; every stock path — `DENEXT_DENO=stock`,
-  `DENEXT_DESKTOP_RUNTIME=stock`, the npm esbuild, `createTestApp()` under a stock `deno test` —
-  prints one notice per process tree with the fix, `DENEXT_NO_DEPRECATION_WARNINGS=1` hides it),
-  `DENEXT_DENO=<path>` uses a given binary; when the toolchain can't be had (offline on
-  first use, no build for the host, a failed download) the command stops with the fix
-  (`denext runtime install`) — denext never runs another Deno on its own. Downloads of the
+  env var and behavior fix it adds over Deno 2.9.8: https://denext.dev/docs/runtime-reference). From
+  denext 5.0 it is the only Deno denext runs on: `DENEXT_DENO=stock` is refused, and
+  `DENEXT_DENO=<path>` (or a `DENO_BIN` of yours) must be a build of denext's runtime, 3.0.0-denext.8 or
+  later, told by its `denext <version> (Brainwires)` `--version` line; when the toolchain can't be
+  had (offline on first use, no build for the host, a failed download) the command stops with the
+  fix (`denext runtime install`) — denext never runs another Deno
+  (https://denext.dev/docs/upgrading-to-5). Downloads of the
   toolchain and the Deno Desktop runtime give up on a stalled connection after 10 s with no response
   (`DENEXT_DOWNLOAD_CONNECT_TIMEOUT_MS`) or 20 s with no data (`DENEXT_DOWNLOAD_IDLE_TIMEOUT_MS`;
   `0` removes either) and retry on a new connection (`DENEXT_DOWNLOAD_ATTEMPTS`, 4 in all; none
@@ -1391,7 +1401,8 @@ the [plugin guide](https://denext.dev/docs/plugins) and
   starts `deno` (`fmt`, `lint`, `add`, `ui`, `mcp`, `create`, …) hands it the toolchain too.
   `denext task <name>` is Deno's `deno task` on the toolchain, and every
   `deno` inside it (its own steps, and any a script it starts finds on PATH) is the toolchain too; a
-  plain `deno task` still runs stock Deno. `denext runtime version` says which release runs and
+  plain `deno task` runs the `deno` on your PATH (a build it starts refuses unless that is denext's).
+  `denext runtime version` says which release runs and
   why (`DENEXT_RUNTIME`, the project pin `"denext": { "runtime": { version, integrity } }` in
   deno.json, your default, or the bundled one); `denext runtime upgrade [--project]` takes the
   newest compatible release from the signed runtime channel once your dependency-age hold lets it
@@ -1400,8 +1411,8 @@ the [plugin guide](https://denext.dev/docs/plugins) and
   <version>|--all` and `prune` remove cached releases (one in use only with `--force`;
   `--dry-run`, `--json`). The bundled runtime is only the fallback.
   The compiled `denext` binary needs no Deno on the machine at all: every verb that spawns Deno
-  runs it on the toolchain (with no toolchain it refuses, naming `denext runtime install`;
-  `DENEXT_DENO=stock` opts in to a `deno` on PATH), and the installer runs `runtime upgrade` (falling
+  runs it on the toolchain (with no toolchain it refuses, naming `denext runtime install`; it
+  never looks for a `deno` of yours), and the installer runs `runtime upgrade` (falling
   back to `runtime install`; + `runtime link` when no `deno` is on PATH; `DENEXT_NO_DENO_LINK=1`
   skips it). The toolchain type-checks with
   native TypeScript 7 (`DENEXT_NATIVE_CHECK=0` keeps TypeScript 6) and its `deno lsp` runs
@@ -1412,7 +1423,7 @@ the [plugin guide](https://denext.dev/docs/plugins) and
   `tsconfig` `paths` imports, git / tarball dependencies, the project's own lifecycle scripts);
   everywhere it runs a CommonJS `.js` file as CommonJS and serves `better-sqlite3` over the built-in
   SQLite: https://denext.dev/docs/toolchain. A dependency's approved lifecycle script runs jailed
-  (no network, writes only under `node_modules`; on by default on denext's Deno):
+  (no network, writes only under `node_modules`; on by default):
   `migrate` / `create` / `add` write the `supplyChain.jailScripts.packages` exceptions known
   packages (puppeteer, sharp, Prisma's engines, electron, …) need (into the workspace root's
   deno.json, the only one Deno reads; download hosts instead of `net: true` where the
@@ -1434,9 +1445,8 @@ the [plugin guide](https://denext.dev/docs/plugins) and
   keeps (`test`, `fmt`, `upgrade`, `desktop`, `deploy`, `create`, `init`, `completions`): `denext deno <verb>`.
 - **Zero runtime npm**: nothing the framework ships to the runtime pulls npm
   (CI-enforced). esbuild is not an npm import either: denext vendors esbuild's JS API and runs the
-  esbuild 0.25.5 binary its Deno toolchain ships (verified by SHA-256), else
-  (`DENEXT_DENO=stock`, stock Deno) the official `@esbuild/<platform>` binary, integrity-checked;
-  `ESBUILD_BINARY_PATH` overrides both. The build-time toolchain still uses a few opt-in npm tools —
+  esbuild 0.25.5 binary its Deno toolchain ships (verified by SHA-256; no npm fallback since 5.0);
+  `ESBUILD_BINARY_PATH` overrides it. The build-time toolchain still uses a few opt-in npm tools —
   `sass` / `@mdx-js/mdx` / `ws` / `@tanstack/router-plugin`; the CSS + swc-AST tooling is
   the first-party `@denext/lightningcss` / `@denext/swc` wasm. Your app may still
   use `npm:`/`jsr:` libraries.

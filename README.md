@@ -57,7 +57,7 @@ denext create my-app
 
 Everything else is pinned to your denext release and fetched the first time a command needs it:
 
-- **denext's Deno build**: stock Deno plus `Deno.SQL` and Vitest/Jest compatibility in `deno test`,
+- **denext's Deno build** (the only Deno denext runs on, from 5.0): upstream Deno plus `Deno.SQL` and Vitest/Jest compatibility in `deno test`,
   SHA-256-verified into `<DENO_DIR>/denext-deno/`, with **native TypeScript 7** type checking. A
   `deno` you already have is never replaced.
 - **esbuild 0.25.5**, shipped in the toolchain and hash-checked; its JS API is vendored, so there
@@ -236,7 +236,7 @@ WebSocket when a cache tag is invalidated from anywhere — a Server Action, a w
 push; `useLive`, `usePresence` and `useLiveOptimistic` ride the same socket, across instances.
 → [Live](https://denext.dev/docs/live)
 
-**Auth.** `denextAuth()` mounts `/auth/*` with twelve OAuth/OIDC presets, SAML 2.0 identity
+**Auth.** `denextAuth()` (the `@denext/auth` package) mounts `/auth/*` with twelve OAuth/OIDC presets, SAML 2.0 identity
 providers, email and password, magic links and one-time codes (sent with `smtpMailer()` or your
 own mailer), passkeys, TOTP second factor with backup codes, email verification and password
 reset, revocable sessions, roles, bearer API tokens, native sign-in for the shells, rate limits

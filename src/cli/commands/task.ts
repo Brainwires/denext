@@ -17,6 +17,5 @@ import { commandMeta } from "../command-meta.ts";
 
 export const taskCommand: CommandSpec = {
   ...commandMeta("task"),
-  run: (ctx) =>
-    runDenoPassthrough(["task", ...denoGlobalArgs(ctx), ...ctx.rest], commandCwd(ctx), true),
+  run: (ctx) => runDenoPassthrough(["task", ...denoGlobalArgs(ctx), ...ctx.rest], commandCwd(ctx)),
 };

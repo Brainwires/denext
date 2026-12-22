@@ -33,10 +33,19 @@
 // starts it on first use, so a failure shows its reason. The sandbox probe runs `unshare` (a user
 // namespace with a nested one, as Chromium checks) and reads one sysctl.
 
-import type { DesktopRuntimePin, DesktopRuntimeStatus } from "./desktop-runtime.ts";
+import {
+  desktopBuildDeno,
+  type DesktopRuntimePin,
+  type DesktopRuntimeStatus,
+} from "./desktop-runtime.ts";
 import { activeDesktopRuntimePinOrBundled } from "./runtime-select.ts";
 import { formatDoctorFindings } from "./doctor-format.ts";
-import { compareDenoVersions, denoReleaseVersion } from "./deno-version.ts";
+import {
+  compareDenoVersions,
+  isDenextDenoVersion,
+  isSupportedDenextRuntime,
+  MIN_DENEXT_RUNTIME,
+} from "./deno-version.ts";
 import type { LaunchPolicyProblem } from "./desktop-launch-policy.ts";
 import {
   CEF_SIGNING_FIX,
@@ -944,23 +953,36 @@ export async function probeLinuxSession(
   };
 }
 
-/** The finding for `DENEXT_DESKTOP_RUNTIME=stock`: `usable` is false on denext's Deno. */
-function stockRuntimeFinding(usable: boolean): DesktopDoctorFinding {
-  return usable
-    ? {
-      check: "runtime",
-      level: "warning",
-      message: "DENEXT_DESKTOP_RUNTIME=stock: the stock runtime has no session probe, so tray " +
-        "and keyring problems show only as failures",
-      fix: "unset DENEXT_DESKTOP_RUNTIME to use denext's pinned runtime",
-    }
-    : {
-      check: "runtime",
-      level: "error",
-      message: "DENEXT_DESKTOP_RUNTIME=stock needs a stock Deno CLI; denext's Deno builds only " +
-        "on denext's runtime",
-      fix: "unset DENEXT_DESKTOP_RUNTIME, or set DENEXT_DENO=stock with a stock `deno` on PATH",
-    };
+/**
+ * What a refused `deno` is, appended to the finding: another build of denext's own Deno
+ * (3.0.0-denext.1 to .7, the 3.0.0-rc.N line, a pre-marker 2.9.x-denext.N) is denext's, just older
+ * than 5.0's minimum; anything else that is not a supported runtime is not denext's.
+ */
+function whoseDeno(found: { deno: string; denext?: string } | null): string {
+  if (found === null || isSupportedDenextRuntime(found)) return "";
+  if (!isDenextDenoVersion(found)) return " (not denext's)";
+  return `; denext's runtime ${found.denext || found.deno} is older than the minimum ` +
+    MIN_DENEXT_RUNTIME;
+}
+
+/**
+ * The finding about the `deno` that runs `deno desktop`, or `null` when it is denext's Deno
+ * runtime built from the runtime's Deno release ({@linkcode desktopBuildDeno}).
+ */
+function denoFinding(s: DesktopRuntimeStatus): DesktopDoctorFinding | null {
+  const found = s.deno.found === null
+    ? null
+    : { deno: s.deno.found, ...(s.deno.denext ? { denext: s.deno.denext } : {}) };
+  if (found !== null && desktopBuildDeno(found, { deno: s.deno.required })) return null;
+  const whose = whoseDeno(found);
+  return {
+    check: "runtime",
+    level: "error",
+    message: `the runtime ${s.version} builds only with denext's Deno built from Deno ` +
+      `${s.deno.required}; \`deno\` is ${s.deno.found ?? "not found"}${whose}`,
+    fix: "run it through denext (`denext desktop …`, `denext task …`), whose `deno` is the " +
+      "toolchain; `denext toolchain install` if it is missing",
+  };
 }
 
 /** The findings about the pinned runtime. */
@@ -969,26 +991,17 @@ function runtimeFindings(runtime: DoctorRuntime, linuxChecks: boolean): DesktopD
   const out: DesktopDoctorFinding[] = [];
   const add = (level: DesktopDoctorFinding["level"], message: string, fix: string) =>
     out.push({ check: "runtime", level, message, fix });
-  if (s.mode === "stock") out.push(stockRuntimeFinding(s.ok));
-  if (s.mode !== "pinned") return out;
-  const found = s.deno.found === null
-    ? null
-    : { deno: s.deno.found, ...(s.deno.denext ? { denext: s.deno.denext } : {}) };
-  if (found === null || denoReleaseVersion(found) !== s.deno.required) {
-    add(
-      "error",
-      `the runtime ${s.version} needs Deno ${s.deno.required} exactly (stock, or denext's ` +
-        `Deno toolchain built from it); \`deno\` is ${s.deno.found ?? "not found"}`,
-      `deno upgrade --version ${s.deno.required} (or point DENO_BIN at a Deno ` +
-        `${s.deno.required} binary, or at denext's Deno toolchain: \`denext runtime path\`)`,
-    );
+  if (s.mode === "refused") {
+    add("error", s.detail, "unset DENEXT_DESKTOP_RUNTIME to use denext's pinned runtime");
   }
+  if (s.mode !== "pinned") return out;
+  const deno = denoFinding(s);
+  if (deno) out.push(deno);
   if (s.cache === "unpinned") {
     add(
       "error",
       `no pinned runtime build for ${s.target}`,
-      "on a stock Deno CLI (DENEXT_DENO=stock), set DENEXT_DESKTOP_RUNTIME=stock to use the stock " +
-        "runtime",
+      "set DENEXT_DESKTOP_RUNTIME_DIR=<an unpacked runtime build> for this target",
     );
   } else if (s.cache === "invalid") {
     add(

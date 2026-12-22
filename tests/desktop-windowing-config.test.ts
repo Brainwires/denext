@@ -155,7 +155,7 @@ Deno.test("initialOverlayRuntime: the pinned runtime from 3.0.0-denext.7, never 
   assertEquals(initialOverlayRuntime(env({}), "3.0.0-denext.6"), false);
   assertEquals(
     initialOverlayRuntime(env({ DENEXT_DESKTOP_RUNTIME: "stock" }), "3.0.0-denext.7"),
-    false,
+    true, // refused before any build since 5.0, so no input here
   );
   assertEquals(
     initialOverlayRuntime(env({ DENEXT_DESKTOP_RUNTIME_DIR: "/x" }), "3.0.0-denext.7"),

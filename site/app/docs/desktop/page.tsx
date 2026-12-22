@@ -81,10 +81,14 @@ export default function Desktop() {
       <p>
         The scaffolded <code>denext task desktop</code> / <code>denext task desktop:package</code>
         {" "}
-        (and{" "}
-        <code>desktop:package:linux</code>) tasks still work and wrap the same scripts (with Deno
-        installed, <code>deno task desktop</code>{" "}
-        runs them too); the verbs above are the first-class equivalents.
+        (and <code>desktop:package:linux</code> /{" "}
+        <code>desktop:package:windows</code>) tasks run the verbs above (<code>
+          denext desktop run
+        </code>, <code>denext desktop package</code> with <code>--target-os</code>), so a plain{" "}
+        <code>deno task</code>{" "}
+        runs them on denext's runtime too; arguments after a packaging task reach its script (<code>
+          denext task desktop:package --arch universal
+        </code>).
       </p>
       <p>
         The generated <code>desktop.ts</code>{" "}
@@ -2482,14 +2486,14 @@ const shortcut = desktopOs() === "darwin" ? "Cmd+K" : "Ctrl+K";`}
         <code>scripts/package-*.ts</code> from the current template, keeping a <code>.bak</code>
         {" "}
         of any file it changes. <code>denext desktop package</code>{" "}
-        warns when a script is stale: one from an older denext builds on the stock runtime.{" "}
-        <code>desktopRuntimeDenoFlags</code> gives a build on an older runtime its{" "}
-        <code>--unstable-no-legacy-abort</code>; on the runtime denext pins that behavior is the
-        default and it returns none.
+        warns when a script is stale: one from before denext 3.1 builds without the pinned runtime.
+        {" "}
+        <code>desktopRuntimeDenoFlags</code>{" "}
+        stays exported for scripts written before 5.0 and returns no flags.
       </Callout>
       <Callout kind="note">
         <strong>The network grant by direction.</strong>{" "}
-        On the pinned runtime (denext&apos;s, built by its toolchain) the packaging scripts and{" "}
+        On the pinned runtime (built by denext&apos;s toolchain) the packaging scripts and{" "}
         <code>desktop run</code> / <code>dev</code> bake <code>--allow-net-connect</code> and{" "}
         <code>--allow-net-listen</code> in place of one{" "}
         <code>--allow-net</code>: the app listens only on loopback (
@@ -2499,16 +2503,16 @@ const shortcut = desktopOs() === "darwin" ? "Cmd+K" : "Ctrl+K";`}
         <code>dev --lan</code>&apos;s dev server). A dependency can no longer open a listener of its
         own. <code>desktop.extraPermissions.net</code> (and a sidecar&apos;s{" "}
         <code>permissions.net</code>) still grants both directions; <code>netConnect</code> /{" "}
-        <code>netListen</code> grant one. <code>DENEXT_DESKTOP_RUNTIME=stock</code>, a local{" "}
-        <code>DENEXT_DESKTOP_RUNTIME_DIR</code> build or a stock <code>deno</code> keep the single
+        <code>netListen</code>{" "}
+        grant one. Every runtime denext 5.0 builds on has the split, so the packaging scripts and
         {" "}
-        <code>--allow-net</code>, with the directional hosts folded into it. A hand-written
-        packaging script derives the same flags with{" "}
+        <code>desktop run</code> / <code>dev</code>{" "}
+        always bake it. A hand-written packaging script derives the same flags with{" "}
         <code>desktopBuildFlags(config, os, {"{ netSplit: true }"})</code> from{" "}
-        <code>denext/desktop</code>: with <code>netSplit</code>{" "}
-        (denext&apos;s pinned runtime) it bakes <code>--allow-net-connect</code> /{" "}
-        <code>--allow-net-listen</code>; without it (the default) it bakes the stock runtime&apos;s
-        single <code>--allow-net</code>.
+        <code>denext/desktop</code>: with <code>netSplit</code> it bakes{" "}
+        <code>--allow-net-connect</code> /{" "}
+        <code>--allow-net-listen</code>; without it (the function&apos;s default) a single{" "}
+        <code>--allow-net</code>.
       </Callout>
       <Callout kind="note">
         <strong>What is verified.</strong>{" "}
@@ -7455,20 +7459,16 @@ for await (const chunk of conn.readable) console.log(chunk);`}
       </p>
       <ul>
         <li>
-          <strong>Deno 2.9.8 exactly.</strong> The runtime is built from Deno 2.9.8, and{" "}
-          <code>deno desktop</code>{" "}
-          embeds it. The toolchain is built from that release (under the fork&apos;s own version),
-          so this holds by itself; on stock Deno (<code>
-            DENEXT_DENO=stock
-          </code>, or no toolchain for the host) of any other version{" "}
-          <code>denext desktop package</code> fails before the build with the fix:{" "}
-          <code>deno upgrade --version 2.9.8</code> (or <code>DENO_BIN</code>{" "}
-          pointing at a 2.9.8 binary for <code>run</code> / <code>dev</code>).{" "}
-          <code>denext desktop run</code> and <code>dev</code>{" "}
-          warn and open the window on the stock runtime instead. Every download error ends with the
-          two ways out: <code>DENEXT_DESKTOP_RUNTIME_DIR</code> or, on a stock Deno CLI (<code>
-            DENEXT_DENO=stock
-          </code>), <code>DENEXT_DESKTOP_RUNTIME=stock</code>.
+          <strong>denext&apos;s Deno, built from 2.9.8.</strong>{" "}
+          The runtime is built from Deno 2.9.8, and <code>deno desktop</code>{" "}
+          embeds it, so the build runs on denext&apos;s Deno toolchain built from that release.{" "}
+          <code>denext desktop run</code>, <code>dev</code> and <code>package</code> (and{" "}
+          <code>denext task desktop:package</code>) build on it; an upstream <code>deno</code>{" "}
+          (a plain <code>deno task</code>) fails before the build with the fix. denext 5.0 refuses
+          {" "}
+          <code>DENEXT_DESKTOP_RUNTIME=stock</code>; a download error ends with the one way out,
+          {" "}
+          <code>DENEXT_DESKTOP_RUNTIME_DIR</code> (a runtime build of your own).
         </li>
         <li>
           <strong>Downloaded once, verified before use.</strong>{" "}
@@ -7526,15 +7526,11 @@ for await (const chunk of conn.readable) console.log(chunk);`}
         <li>
           <code>denext doctor</code>{" "}
           reports the pinned runtime version, whether it is cached and verified for this machine,
-          and whether <code>deno</code> is the version it needs.
+          and whether <code>deno</code> is denext&apos;s runtime built from the release it needs.
         </li>
       </ul>
       <Code lang="sh">
-        {`DENEXT_DENO=stock DENEXT_DESKTOP_RUNTIME=stock denext desktop package
-                                                      # the stock runtime, on a stock Deno CLI
-                                                      # (no app origin, deep links or single
-                                                      # instance); denext's Deno refuses it
-DENEXT_DESKTOP_RUNTIME_DIR=~/src/deno-runtime denext desktop run   # a local runtime build,
+        {`DENEXT_DESKTOP_RUNTIME_DIR=~/src/deno-runtime denext desktop run   # a local runtime build,
                                                       # unverified (runtime development)`}
       </Code>
       <p>
@@ -7745,11 +7741,10 @@ const socket = new WebSocket(desktopWebSocketUrl("/api/events"));`}
         </a>, which <code>denext desktop</code>{" "}
         and the package scripts use by default. A packaged app with an origin and an identifier
         keeps its <code>localStorage</code>{" "}
-        across launches (checked on macOS, Linux and Windows with the webview backend). Under{" "}
-        <code>DENEXT_DESKTOP_RUNTIME=stock</code> (on a stock Deno CLI){" "}
-        the stock runtime ignores the origin and serves the window on a loopback port (the desktop
-        entry logs that the origin is not in effect). Nothing breaks either way: the security gates
-        detect which runtime they are under.
+        across launches (checked on macOS, Linux and Windows with the webview backend). An app built
+        outside denext on an upstream Deno Desktop runtime ignores the origin and serves the window
+        on a loopback port (the desktop entry logs that the origin is not in effect); the security
+        gates detect which runtime they are under.
       </Callout>
       <h3 id="desktop-app-origin-iframes">A local server in an iframe</h3>
       <p>
@@ -7997,10 +7992,7 @@ await runDesktop({
         <code>fs</code>, a relative path) keeps the unscoped <code>--allow-write</code>
         . Code of the app that writes anywhere else needs that path in{" "}
         <code>desktop.extraPermissions.write</code>. The runtime reads the identifier from the
-        binary, where only denext&apos;s Deno writes it, so the tokens are baked only when
-        denext&apos;s Deno compiles the app (<code>denext desktop package</code>{" "}
-        does; the package scripts run <code>deno desktop</code>{" "}
-        on the Deno that runs them). A build by stock Deno keeps the unscoped grants.
+        binary, which denext&apos;s Deno writes when it compiles the app.
       </p>
 
       <h3 id="desktop-strict-permissions">Strict permissions</h3>
@@ -8012,9 +8004,9 @@ await runDesktop({
         <code>desktop.app.identifier</code>. It never falls back to the unscoped grants:{" "}
         <code>denext desktop package</code>{" "}
         fails, naming the reason and the fix, when the identifier is missing or the runtime cannot
-        scope them (an older runtime, <code>DENEXT_DESKTOP_RUNTIME=stock</code>, a local{" "}
-        <code>DENEXT_DESKTOP_RUNTIME_DIR</code> build, or stock Deno compiling the app).{" "}
-        <code>denext desktop run</code> and{" "}
+        scope them (older than 3.0.0-denext.8, or a local <code>DENEXT_DESKTOP_RUNTIME_DIR</code>
+        {" "}
+        build). <code>denext desktop run</code> and{" "}
         <code>dev</code>, which build a local test copy, print a warning and bake the default
         instead.
       </p>

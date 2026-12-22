@@ -11,7 +11,7 @@ import { commandMeta } from "../command-meta.ts";
 
 /** What {@linkcode crashReportAction} reads and writes (seams for tests). */
 export interface CrashReportActionDeps {
-  /** The toolchain's `deno` and its marker (empty for stock Deno). */
+  /** The toolchain's `deno` and its marker (its version; empty when it is not known). */
   readonly binary: () => Promise<{ deno: string; marker: string }>;
   /** Reads the environment. */
   readonly env: (name: string) => string | undefined;

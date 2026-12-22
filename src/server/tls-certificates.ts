@@ -31,8 +31,8 @@ export interface ServeTlsDeps {
   /** Reads a file as text (default: `Deno.readTextFileSync`). */
   readFile?: (path: string) => string;
   /**
-   * The running runtime's denext version (default: `Deno.build.denext`; `undefined` on stock
-   * Deno).
+   * The running runtime's denext version (default: `Deno.build.denext`; `undefined` on a Deno that
+   * is not denext's runtime).
    */
   runtime?: string | undefined;
   /** Whether the unstable net APIs are on (default: `Deno.listenDatagram` exists). */
@@ -153,8 +153,8 @@ export function serveTlsOptions(
   if (runtime === undefined || !supportsResolveCertificate(runtime)) {
     throw new Error(
       `denext start: start.tls lists ${tls.certificates.length} certificates; a certificate per ` +
-        `host name needs a Deno whose TLS server resolves certificates by host name (denext's pinned toolchain does), and this is ` +
-        `${runtime === undefined ? "a stock Deno" : `runtime ${runtime}`}. Run it with ` +
+        `host name needs denext's Deno from runtime 3.0.0-denext.3, and this is ` +
+        `${runtime === undefined ? "not denext's runtime" : `runtime ${runtime}`}. Run it with ` +
         "`denext start` on the pinned toolchain, or list one certificate.",
     );
   }

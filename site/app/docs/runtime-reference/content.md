@@ -6,7 +6,7 @@ lead: Everything denext's Deno runtime adds to Deno 2.9.8, in one place. Each AP
 
 denext runs your project on its own build of Deno: the CLI, `denort` (what `deno compile` and
 `denext build --compile` build onto) and the Deno Desktop runtime, all from the public
-[Brainwires/deno](https://github.com/Brainwires/deno) fork. It is stock Deno 2.9.8 plus the
+[Brainwires/deno](https://github.com/Brainwires/deno) fork. It is upstream Deno 2.9.8 plus the
 additions below. You don't install it: denext downloads the build it pins, checks its SHA-256 and
 runs every command that needs Deno on it ([denext's Deno toolchain](/docs/toolchain)).
 
@@ -28,7 +28,7 @@ number (there is no upstream Deno 3.0; denext checks the marker too):
 if (Deno.build.denext) {
   console.log(`denext's Deno ${Deno.build.denext}`); // "3.0.0-denext.21"
 } else {
-  console.log("stock Deno: Deno.SQL and the other additions are not here");
+  console.log("upstream Deno: Deno.SQL and the other additions are not here");
 }
 ```
 
@@ -60,11 +60,12 @@ before every `3.0.0` release, so `2.9.7-denext.16` is not `3.0.0-denext.16`. `3.
 Every row below applies to the runtime denext pins (`denext runtime version` names it); a later
 release's rows are added once denext pins it. Before the marker (`3.0.0-rc.2` and earlier) denext recognises its runtime by the version alone ([Versions](/docs/toolchain#versions)).
 
-**Required from denext 5.0 (planned).** Today every denext command still has the stock-Deno
-escape hatch, `DENEXT_DENO=stock`, and what needs the fork falls back or says why it can't. From
-denext 5.0 the plan is to require denext's runtime: the stock-Deno fallbacks go away, and features
-such as `Deno.SQL`, the jail and native TypeScript 7 stop being optional. Until 5.0 ships, nothing
-changes for a project on stock Deno.
+**Required from denext 5.0.** denext runs only on this runtime, `3.0.0-denext.8` or later: the
+stock-Deno escape hatch (`DENEXT_DENO=stock`) and every stock-Deno fallback are gone, so everything
+on this page from `3.0.0-rc.5` and earlier — `Deno.SQL`, the lifecycle-script jail, the idle trim,
+the direction-split network flags, native TypeScript 7 — is always there. A `DENEXT_DENO=<path>`
+must be a build of it (told by the identity line above); anything else is refused with the fix
+([Upgrading to denext 5.0](/docs/upgrading-to-5)).
 
 ## JavaScript and TypeScript APIs
 

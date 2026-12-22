@@ -20,7 +20,7 @@
 // `knownPackages` for the hosts a package declares itself, `deno info --json`'s `lifecycleJail`
 // (item 124), and, in a package.json project with no deno.json, package.json's
 // `"deno": { "allowScripts", "supplyChain" }` object as the settings' home (item 125). Each is
-// written or read only on a runtime that has it, so stock Deno and older pins behave as before.
+// written or read only on a runtime that has it, so older pins behave as before.
 
 import { parse as parseJsonc } from "@std/jsonc";
 import { dirname, isAbsolute, join, relative, resolve, SEPARATOR } from "@std/path";
@@ -30,9 +30,11 @@ import {
   currentDenoIdentity,
   type DenoIdentity,
   denoVersionOutput,
+  describeDeno,
   isDenextDenoVersion,
   isDenextReleaseVersion,
   parseDenoVersionOutput,
+  RUNTIME_REQUIRED_FIX,
 } from "./deno-version.ts";
 import { stripAnsi } from "./explain/parse.ts";
 import { npmWorkspaceOf, workspaceOf } from "./workspace-imports.ts";
@@ -46,10 +48,6 @@ import {
 } from "./jail-exceptions.ts";
 
 export { npmrcValue };
-
-/** The first release of denext's Deno that jails dependencies' lifecycle scripts by default. */
-export const JAIL_DEFAULT_RELEASE = "3.0.0-rc.5";
-
 /**
  * The first release of denext's Deno that takes a per-package host list (`"net": ["host"]`) and
  * `~`-relative `write` paths in `jailScripts.packages` (DENEXT.md item 108). On older runtimes a
@@ -88,8 +86,6 @@ export const JAIL_DECLARED_REDIRECTS_RELEASE = "3.0.0-denext.19";
 
 /** What a release of denext's Deno takes and reports for the lifecycle-script jail. */
 export interface JailRuntime {
-  /** The jail is on unless the project opts out ({@linkcode JAIL_DEFAULT_RELEASE}). */
-  readonly onByDefault: boolean;
   /** `net` host lists and `~` write paths in `jailScripts.packages` (rc.6, item 108). */
   readonly hostLists: boolean;
   /**
@@ -115,7 +111,7 @@ function atLeast(version: string | null | undefined, release: string): boolean {
 
 /**
  * What a release of denext's own Deno (a pin, a release manifest, the toolchain marker) takes and
- * reports for the lifecycle-script jail. Stock Deno and an unknown version take none of it.
+ * reports for the lifecycle-script jail. An unknown version takes none of it.
  *
  * @param version The runtime version (default: the checked-in toolchain pin's).
  * @returns The jail features of that runtime.
@@ -126,7 +122,6 @@ export function jailRuntime(
   const rc6 = atLeast(version, JAIL_HOSTS_RELEASE);
   const hardened = atLeast(version, JAIL_HARDENED_RELEASE);
   return {
-    onByDefault: atLeast(version, JAIL_DEFAULT_RELEASE),
     hostLists: rc6,
     writeRoots: rc6,
     knownPackages: hardened,
@@ -138,20 +133,6 @@ export function jailRuntime(
 
 /** The docs section on the jail. */
 export const JAIL_DOCS_URL = "https://denext.dev/docs/toolchain#supply-chain-lifecycle-script-jail";
-
-/**
- * Whether a release of denext's own Deno (a pin, a release manifest, the toolchain marker) jails
- * dependencies' lifecycle scripts by default: {@linkcode JAIL_DEFAULT_RELEASE} or later. Stock
- * Deno and an unknown version have no jail at all.
- *
- * @param version The runtime version (default: the checked-in toolchain pin's).
- * @returns Whether the jail is on unless the project opts out.
- */
-export function jailOnByDefault(
-  version: string | null | undefined = toolchainPin.version,
-): boolean {
-  return atLeast(version, JAIL_DEFAULT_RELEASE);
-}
 
 /** What the project's settings say: on, off, or nothing (the runtime's default). */
 export type JailState = "on" | "off" | "default";
@@ -288,27 +269,28 @@ function jailVotes(
 }
 
 /**
- * Whether dependencies' lifecycle scripts run jailed for the project.
+ * Whether dependencies' lifecycle scripts run jailed for the project: unless it turns the jail off
+ * (every runtime denext 5.0 runs on jails them by default, from 3.0.0-rc.5).
  *
  * @param setting The project's settings.
- * @param version The runtime version (default: the toolchain pin's).
  * @returns Whether the jail is on.
  */
-export function jailEffective(setting: JailSetting, version?: string | null): boolean {
-  if (version === null) return false; // a Deno with no jail (stock) runs every script unconfined
-  return setting.state === "on" || (setting.state === "default" && jailOnByDefault(version));
+export function jailEffective(setting: JailSetting): boolean {
+  return setting.state !== "off";
+}
+
+/** {@linkcode jailRuntimeInUse}'s refusal of a `deno` that is not denext's runtime (denext 5.0). */
+export class JailRuntimeRefusedError extends Error {
+  override name = "JailRuntimeRefusedError";
 }
 
 /** The runtime a project's installs run on, as the jail planning reads it. */
 export interface JailRuntimeInUse {
-  /**
-   * Its version for the planning: the pin's, another release of denext's Deno, or `null` for a
-   * Deno with no lifecycle-script jail at all (stock Deno).
-   */
+  /** Its version for the planning: the pin's, or another release of denext's Deno. */
   readonly version: string | null;
   /** Which runtime it is, for messages. */
   readonly label: string;
-  /** Whether it is not the pinned toolchain (`DENEXT_DENO=stock` / `<path>`, a `DENO_BIN`). */
+  /** Whether it is not the pinned toolchain (`DENEXT_DENO=<path>`, a `DENO_BIN`). */
   readonly overridden: boolean;
 }
 
@@ -326,13 +308,14 @@ export interface JailRuntimeSeams {
 
 /**
  * The runtime the project's installs run on (the `deno` denext spawns for them: denext's
- * toolchain, or what `DENEXT_DENO=stock` / `<path>` or `DENO_BIN` chose), so the jail is
- * planned for it rather than for the pin: a stock Deno has no jail, and another release of
- * denext's Deno may jail by default, or take host lists, where the pin does not. A binary whose
- * version can't be read is planned for as the pin.
+ * toolchain, or what `DENEXT_DENO=<path>` or `DENO_BIN` chose), so the jail is planned for it
+ * rather than for the pin: another release of denext's Deno may take host lists where the pin does
+ * not. A binary whose version can't be read is planned for as the pin; one that is not denext's
+ * runtime is refused (denext 5.0 runs on no other Deno).
  *
  * @param seams The executable, this process and the version probe (tests).
  * @returns The runtime.
+ * @throws {JailRuntimeRefusedError} When the `deno` is not denext's runtime.
  */
 export async function jailRuntimeInUse(
   seams: JailRuntimeSeams = {},
@@ -352,11 +335,10 @@ export async function jailRuntimeInUse(
     };
   }
   if (!isDenextDenoVersion(identity, pinned)) {
-    return {
-      version: null,
-      label: `stock Deno ${identity.deno} at ${bin}, which has no lifecycle-script jail`,
-      overridden: true,
-    };
+    throw new JailRuntimeRefusedError(
+      `denext: the Deno at ${bin} is ${describeDeno(identity)}, not denext's runtime.\n` +
+        RUNTIME_REQUIRED_FIX,
+    );
   }
   const version = identity.denext ?? identity.deno;
   return version === pinned
@@ -985,8 +967,6 @@ export type JailAction =
   | "none"
   /** The project turned the jail off; nothing written. */
   | "off"
-  /** The jail is not on for this runtime yet; nothing written. */
-  | "pending"
   /** Every needed exception is already configured. */
   | "configured"
   /** The exceptions were written into deno.json (or package.json's `"deno"` object). */
@@ -1185,17 +1165,6 @@ function unwrittenReport(
       ],
     };
   }
-  if (!effective) {
-    return {
-      ...base,
-      action: "pending",
-      lines: [
-        `${names(required)} will need a lifecycle-script jail exception once dependencies' ` +
-        "install scripts run jailed (on by default on denext's Deno toolchain, " +
-        "or with jail-scripts=true); `denext doctor` flags it then",
-      ],
-    };
-  }
   if (missing.length > 0) return null;
   return {
     ...base,
@@ -1245,7 +1214,7 @@ export async function applyJailExceptions(
   const all = await requiredJailExceptions(project, fs, options.version);
   const refused = refusedLines(all);
   const required = all.filter(grantsSomething);
-  const effective = jailEffective(project.setting, options.version);
+  const effective = jailEffective(project.setting);
   const patches = required.flatMap((r) => jailPatch(r, project.setting, options.version) ?? []);
   const missing = patches.map((p) => p.req);
   const { home } = project;
@@ -1712,8 +1681,8 @@ export interface LifecycleJail {
 }
 
 /**
- * `lifecycleJail` from `deno info --json` output, or null (an older runtime, stock Deno, or
- * output that isn't the expected shape).
+ * `lifecycleJail` from `deno info --json` output, or null (an older runtime, or output that isn't
+ * the expected shape).
  *
  * @param text What `deno info --json` printed.
  * @returns The confinement report, or null.

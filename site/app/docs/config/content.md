@@ -336,7 +336,7 @@ itself (it reads neither the config keys nor the env vars for them).
   `job` and `db` lift them where the runtime can disarm them; on an older runtime
   they run under them) and written
   into the generated Docker image / systemd unit; never for `dev`, tests or
-  `denext job`; not applied on stock Deno (a warning says so). See
+  `denext job`. See
   [Deployment targets › Resource limits](/docs/deployment-targets#resource-limits).
   `start.tls` — `{ certificates: { hostnames, certFileEnv, keyFileEnv }[] }`:
   serve HTTPS without a proxy. Each certificate lists the host names it serves

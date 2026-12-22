@@ -1,7 +1,7 @@
 // The production server's resource limits (src/build/resource-limits.ts, `start.limits`): the
 // config's validation, the flags each path produces — every `denext start` re-run (only the one
 // that serves gets them), the last gate and its stale-marker re-run, the `build --compile` argv and
-// the compiled `job` / `db` notice, the Docker image — the stock-Deno gate, and one real chain on
+// the compiled `job` / `db` notice, the Docker image — the older-runtime gate, and one real chain on
 // denext's Deno whose serving process ends at its memory limit with the documented exit code.
 // The systemd unit and fly.toml are in tests/deploy-presets.test.ts.
 
@@ -118,18 +118,21 @@ Deno.test("resource limits: `start.limits` is validated when the config loads", 
 Deno.test("resource limits: never passed to a runtime that would refuse them", () => {
   assertEquals(limitFlagsFor("3.0.0-denext.2", FLAGS), FLAGS);
   assertEquals(limitFlagsFor("3.0.0-rc.2", FLAGS), FLAGS);
-  // Stock Deno, a DENEXT_DENO=<path> binary of unknown version, an older toolchain.
-  for (const runtime of [undefined, "path", "3.0.0-rc.1", "2.9.7-denext.22"]) {
+  // An older toolchain, or a marker that names no version (the retired `path`).
+  for (const runtime of ["path", "3.0.0-rc.1", "2.9.7-denext.22"]) {
     assertEquals(limitFlagsFor(runtime, FLAGS), [], String(runtime));
   }
+  // A runtime that is not known: denext 5.0 runs only on runtimes that take them.
+  assertEquals(limitFlagsFor(undefined, FLAGS), FLAGS);
   assertEquals(pinnedLimitFlags(FLAGS), FLAGS);
   assertEquals(pinnedLimitFlags(FLAGS, "3.0.0-rc.1"), []);
-  // The serving child gets them with the marker naming them; on stock Deno none, an empty marker.
+  // The serving child gets them with the marker naming them; on an older runtime none, an empty
+  // marker.
   assertEquals(hopLimits(true, "3.0.0-denext.2", FLAGS), {
     flags: FLAGS,
     env: { [LIMITS_APPLIED_ENV]: FLAGS.join(" "), [START_LIMITS_ENV]: FLAGS.join(" ") },
   });
-  assertEquals(hopLimits(true, undefined, FLAGS), {
+  assertEquals(hopLimits(true, "3.0.0-rc.1", FLAGS), {
     flags: [],
     env: { [LIMITS_APPLIED_ENV]: "", [START_LIMITS_ENV]: FLAGS.join(" ") },
   });
@@ -194,13 +197,13 @@ Deno.test("resource limits: a compiled executable gets them baked in, off the to
     "--max-cpu-time=60",
   ]);
   assertEquals(warned, []);
-  assertEquals(compileLimitFlags(limits, undefined, warn), []);
+  assertEquals(compileLimitFlags(limits, undefined, warn).length, 2, "not known: baked (5.0)");
   assertEquals(compileLimitFlags(limits, "3.0.0-rc.1", warn), []);
-  assertEquals(warned.length, 2);
+  assertEquals(warned.length, 1);
   assertStringIncludes(warned[0], "start.limits (--max-memory=256m --max-cpu-time=60) are not");
   // Nothing configured: nothing to say.
   assertEquals(compileLimitFlags(undefined, undefined, warn), []);
-  assertEquals(warned.length, 2);
+  assertEquals(warned.length, 1);
 });
 
 Deno.test("resource limits: read from the text before a build, from the manifest after", async () => {
@@ -298,7 +301,7 @@ Deno.test("resource limits: only the hop that serves gets them as flags; the oth
     assertEquals(env[LIMITS_APPLIED_ENV], FLAGS.join(" "), hop);
   }
   // A serving child on a runtime that can't take them: no flags, and it is told so.
-  assertEquals(hopLimits(true, undefined, configured).flags, []);
+  assertEquals(hopLimits(true, "3.0.0-rc.1", configured).flags, []);
   assertEquals(hopLimits(true, "3.0.0-rc.1", configured).env[LIMITS_APPLIED_ENV], "");
   // Nothing configured (every verb but `start`): nothing at all.
   for (const serves of [true, false]) {
@@ -323,7 +326,6 @@ function gate(over: Partial<LimitsGateDeps> = {}) {
     runtime: "3.0.0-denext.2",
     applied: undefined,
     mayRespawn: true,
-    pid: 200,
     spawn: (flags, env) => (seen.spawned.push({ flags, env }), Promise.resolve(137)),
     exit: (code) => void seen.exits.push(code),
     warn: (m) => void seen.warned.push(m),
@@ -342,7 +344,6 @@ Deno.test("resource limits: the process that serves re-runs once with them when 
       env: {
         [LIMITS_APPLIED_ENV]: FLAGS.join(" "),
         [START_LIMITS_ENV]: FLAGS.join(" "),
-        DENEXT_RUNTIME_FLAGS_FOR: "200", // its toolchain gate does not re-run it again
       },
     }]);
     assertEquals(seen.exits, [137], "the limit's exit code is the CLI's");
@@ -375,16 +376,12 @@ Deno.test("resource limits: a stale marker is compared with the serving process'
   assertStringIncludes(old.seen.warned.join("\n"), "(3.0.0-rc.1) has no resource-limit flags");
 });
 
-Deno.test("resource limits: on stock Deno, an unknown Deno or without --allow-run, a warning", async () => {
-  const stock = gate({ runtime: undefined });
-  assertEquals(await maybeReexecForLimits(stock.d), false);
-  assertEquals(stock.seen.spawned, []);
-  assertEquals(stock.seen.warned.length, 1);
-  assertStringIncludes(stock.seen.warned[0], "start.limits (--max-memory=512m");
-  assertStringIncludes(stock.seen.warned[0], "stock Deno");
-  const path = gate({ runtime: "path" });
-  assertEquals(await maybeReexecForLimits(path.d), false);
-  assertStringIncludes(path.seen.warned.join("\n"), "DENEXT_DENO=<path>");
+Deno.test("resource limits: a runtime that is not known gets them (5.0); without --allow-run, a warning", async () => {
+  // denext 5.0 runs only on denext's runtime (3.0.0-rc.5 and later), so no stock-Deno branch.
+  const unknown = gate({ runtime: undefined });
+  assert(await maybeReexecForLimits(unknown.d));
+  assertEquals(unknown.seen.spawned[0].flags, FLAGS);
+  assertEquals(unknown.seen.warned, []);
   const leastPrivilege = gate({ mayRespawn: false });
   assertEquals(await maybeReexecForLimits(leastPrivilege.d), false);
   assertEquals(leastPrivilege.seen.spawned, []);
@@ -412,13 +409,11 @@ Deno.test("resource limits: the toolchain re-exec itself carries none", async ()
     denext: "3.0.0-denext.2",
     pinnedVersion: "3.0.0-denext.2",
     standalone: () => false,
-    resolve: () => Promise.resolve({ kind: "stock" } as DenoToolchainChoice),
+    resolve: () =>
+      Promise.resolve({ deno: "/cache/deno", version: "3.0.0-denext.2" } as DenoToolchainChoice),
     spawn: (deno, marker) => (spawned.push([deno, marker]), Promise.resolve(0)),
     exit: () => {},
     warn: () => {},
-    legacyAbort: () => Promise.resolve(false),
-    execPath: "/linked/deno",
-    pids: { pid: 200, ppid: 100 },
   };
   assertEquals(await maybeReexecToolchain(true, d), false);
   assertEquals(spawned, []);
@@ -437,6 +432,9 @@ Deno.test("resource limits: a compiled binary bakes them in and says so on `job`
     entrySource("file:///p/.denext/compile/main.ts", "file:///p/", true, ["--max-time=60"]),
     'Deno.args, { idleTrimBaked: true, limitsBaked: ["--max-time=60"], limitsLifted });',
   );
+  // Every supported runtime (denext.8+) has the call: no feature-detection of an older one.
+  assert(entry.includes("disarmResourceLimits(import.meta)"), entry);
+  assert(!entry.includes("disarmResourceLimits?."), entry);
   const plain = entrySource("file:///p/.denext/compile/main.ts", "file:///p/");
   assert(!plain.includes("limitsBaked"), plain);
   assert(!plain.includes("disarmResourceLimits"), plain);
@@ -503,8 +501,7 @@ Deno.test("resource limits: the compiled entry lifts them for `job` and `db` whe
     assertEquals(kept.disarmed, false, args.join(" "));
     assertEquals(kept.options.limitsLifted, false);
   }
-  // An older runtime (no function), or one that refuses: the limits stay and the verb says so.
-  assertEquals((await run(["job", "x"])).options.limitsLifted, false);
+  // A runtime that refuses: the limits stay and the verb says so.
   for (const disarm of ["false", "throw"]) {
     const refused = await run(["job", "x"], disarm);
     assertEquals([refused.disarmed, refused.options.limitsLifted], [true, false]);
@@ -766,7 +763,8 @@ Deno.test({
       assertEquals(hop.ran, null, "the verb ran in the child, not here");
       assertEquals(hop.entryRun?.applied, wanted);
       assertEquals(hop.entryRun?.handed, "--max-memory=512m");
-      assert(hop.entryRun?.reranFor, "its toolchain gate does not re-run it again");
+      // No legacy-abort hand-off any more (5.0): the child's own gate has nothing to re-run for.
+      assertEquals(hop.entryRun?.reranFor, undefined);
     }
     // Run with less than every permission (no --allow-ffi): the re-run gets the grants this
     // process holds, not -A.

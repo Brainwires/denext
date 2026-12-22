@@ -8,7 +8,7 @@ import { assert, assertEquals, assertRejects, assertStringIncludes } from "@std/
 import { copy } from "@std/fs";
 import { fromFileUrl, join, toFileUrl } from "@std/path";
 import { build } from "../../src/build/build.ts";
-import { bundleSupportsDefine, frameworkRoot } from "../../src/build/bundle.ts";
+import { frameworkRoot } from "../../src/build/bundle.ts";
 import { nativeAnalyzeMeta } from "../../src/build/sourcemap-attribution.ts";
 import { boundedOutput } from "../helpers/bounded-command.ts";
 import { copyExample } from "../helpers/example-copy.ts";
@@ -384,9 +384,8 @@ async function assertGatedRuntimeAbsent(clientDir: string): Promise<void> {
     // The feature runtimes below ship only when the app uses the feature; each one's positive
     // half is FEATURE_MARKERS, asserted against the bundle-features fixture.
     ...FEATURE_MARKERS.map(({ marker, what }): [string, string] => [marker, what]),
-    // The build-scan defines fold their runtime out only where `deno bundle` takes `--define`
-    // (denext's Deno toolchain); a stock Deno keeps it on.
-    ...(await bundleSupportsDefine() ? SCAN_GATE_MARKERS : []).map((
+    // The build-scan defines fold their runtime out (`deno bundle --define`).
+    ...SCAN_GATE_MARKERS.map((
       { marker, what },
     ): [string, string] => [marker, what]),
   ];
@@ -796,7 +795,7 @@ async function assertFlightStartupLean(clientDir: string): Promise<void> {
       { marker, what },
     ): [string, string] => [marker, what]),
     // examples/islands renders no blur placeholder and no form action (build-scan defines).
-    ...(await bundleSupportsDefine() ? SCAN_GATE_MARKERS : []).map((
+    ...SCAN_GATE_MARKERS.map((
       { marker, what },
     ): [string, string] => [marker, what]),
   ];
@@ -860,10 +859,10 @@ Deno.test("build smoke: an app that uses each gated feature ships its runtime", 
 });
 
 // The probe is memoized per process, so run it in a subprocess with DENO_BIN
-// pointed at a fake `deno` that reports an unsupported version. (POSIX only:
+// pointed at a fake `deno` that is not denext's runtime (no identity line). (POSIX only:
 // the fake is a shell script.)
 Deno.test({
-  name: "bundle support probe rejects an old Deno with a clear, actionable error",
+  name: "bundle support probe refuses a Deno that is not denext's runtime (5.0), naming the fix",
   ignore: Deno.build.os === "windows",
 }, async () => {
   const dir = await Deno.makeTempDir({ prefix: "denext_fakedeno_" });
@@ -882,8 +881,9 @@ Deno.test({
     });
     const text = new TextDecoder().decode(out.stdout);
 
-    assertStringIncludes(text, "requires Deno 2");
-    assertStringIncludes(text, "DENO_BIN");
+    assertStringIncludes(text, "bundling needs denext's Deno runtime");
+    assertStringIncludes(text, "upstream Deno 1.40.0");
+    assertStringIncludes(text, "denext toolchain install");
   } finally {
     await Deno.remove(dir, { recursive: true }).catch(() => {});
   }
