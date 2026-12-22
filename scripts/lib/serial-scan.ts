@@ -11,7 +11,7 @@ import { SERIAL_HELPERS, SERIAL_SOURCES } from "../../tests/serial-tests.ts";
 const ROOT = fromFileUrl(new URL("../../", import.meta.url));
 
 /** A change to process-wide state, as source text. */
-export const MUTATES = /\bDeno\.(?:env\.(?:set|delete)|chdir)\s*\(/;
+export const MUTATES = /\bDeno\.(?:env\.(?:set|delete)|chdir)\s*\(|\bwatchFs\s*=/;
 
 /** The `.ts` files under `dir` (repo-relative, `/`-separated) and their text. */
 export async function sources(
