@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 2.0.0 - 2026-12-22
+
+### Breaking Changes
+
+- **Requires `@denext/denext@^5.0.0` and `@denext/auth@^5.0.0`** (and Denext's own runtime, `3.0.0-denext.52` or newer). Auth helpers previously imported from `@denext/denext` now come from `@denext/auth` directly.
+
+### Security
+
+- Hardened cross-ecosystem CVE regression guards across backend routes and auth/session integration.
+
 ## 1.0.0 - 2026-12-16
 
 First stable release of `@denext/backend`: embedded Storage, Postgres + RLS, Auto-REST, Realtime,

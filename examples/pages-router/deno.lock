@@ -45,7 +45,7 @@
         ]
       },
       "jsr:@denext/avif@0.2.0": {},
-      "jsr:@denext/backend@1.0.0": {
+      "jsr:@denext/backend@2.0.0": {
         "dependencies": [
           "jsr:@denext/auth@5",
           "jsr:@denext/denext@5",
