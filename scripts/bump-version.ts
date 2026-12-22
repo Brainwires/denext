@@ -176,6 +176,8 @@ export async function bumpVersion(
     if (r) results.push(r);
   }
   results.push(...await syncCorpusVersion(oldVersion, newVersion, opts.dry === true));
+  const deployBump = await syncDeployMajorPin(oldVersion, newVersion, opts.dry === true);
+  if (deployBump) results.push(deployBump);
   const docSpec = docSpecifierPattern(newVersion);
   if (docSpec) {
     const done = new Set(results.map((r) => r.file));
@@ -228,6 +230,25 @@ async function syncCorpusVersion(
     out.push({ file, hits: 1 });
   }
   return out;
+}
+
+/** Update the deploy guide's Dockerfile major pin when a bump crosses a major version. */
+async function syncDeployMajorPin(
+  oldVersion: string,
+  newVersion: string,
+  dry: boolean,
+): Promise<{ file: string; hits: number } | null> {
+  const oldMajor = oldVersion.split(".")[0];
+  const newMajor = newVersion.split(".")[0];
+  if (oldMajor === newMajor) return null;
+  const deployGuide = join(ROOT, "site", "app", "docs", "deploy", "content.md");
+  const r = await bumpFile(
+    deployGuide,
+    new RegExp(`(?<=jsr:@denext/denext@\\^)${escapeRe(oldMajor)}\\.0\\.0(?=/cli)`, "g"),
+    `${newMajor}.0.0`,
+    dry,
+  );
+  return r && r.hits > 0 ? r : null;
 }
 
 /** Rewrite one file; null when it does not exist in this checkout. */

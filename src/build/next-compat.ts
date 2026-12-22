@@ -1091,6 +1091,7 @@ export const DENEXT_SERVER_SUBPATHS: ReadonlySet<string> = new Set([
   "denext/build/next-compat",
   "denext/build/next-mdx",
   "denext/desktop",
+  "denext/desktop/sidecar-worker",
   "denext/desktop/updater",
   // `denext build --compile`'s entry: the compiled binary's server, jobs and migrations.
   "denext/standalone",

@@ -77,6 +77,7 @@ export class Statement {
   #pluck = false;
   #raw = false;
   #expand = false;
+  #safeIntegers = false;
   // Parameters bound via `.bind()` — reused by run/get/all when they get no args
   // (better-sqlite3 lets you pre-bind once, then call run/get/all with none).
   #bound: unknown[] | null = null;
@@ -101,8 +102,19 @@ export class Statement {
 
   /** Execute with `params`, returning `{ changes, lastInsertRowid }`. */
   run(...params: Params): RunResult {
-    const r = this.#stmt.run(...(this.#params(params) as never[]));
-    return { changes: Number(r.changes), lastInsertRowid: coerceRowid(r.lastInsertRowid) };
+    // node:sqlite throws RangeError when lastInsertRowid exceeds Number.MAX_SAFE_INTEGER unless
+    // readBigInts is on; better-sqlite3 returns the rowid without throwing (coerceRowid keeps
+    // safe values as number and unsafe ones as bigint).
+    const set = !this.#safeIntegers
+      ? (this.#stmt as { setReadBigInts?: (t: boolean) => void }).setReadBigInts
+      : undefined;
+    if (typeof set === "function") set.call(this.#stmt, true);
+    try {
+      const r = this.#stmt.run(...(this.#params(params) as never[]));
+      return { changes: Number(r.changes), lastInsertRowid: coerceRowid(r.lastInsertRowid) };
+    } finally {
+      if (typeof set === "function") set.call(this.#stmt, false);
+    }
   }
 
   /** Return the first matching row (shaped by pluck/raw), or `undefined`. */
@@ -163,6 +175,7 @@ export class Statement {
    * `node:sqlite`'s `setReadBigInts`. No-op if unsupported by this runtime.
    */
   safeIntegers(toggle = true): this {
+    this.#safeIntegers = toggle;
     const set = (this.#stmt as { setReadBigInts?: (t: boolean) => void }).setReadBigInts;
     if (typeof set === "function") set.call(this.#stmt, toggle);
     return this;

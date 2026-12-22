@@ -38,7 +38,7 @@ Deno.test("a source checkout's CLI loads a config that imports through an app-on
         "hello",
       ],
       cwd: dir,
-      env: { NO_COLOR: "1", DENEXT_DENO: "stock", DENEXT_NO_DEPRECATION_WARNINGS: "1" },
+      env: { NO_COLOR: "1", DENEXT_NO_DEPRECATION_WARNINGS: "1" },
     });
     const stdout = new TextDecoder().decode(out.stdout);
     const stderr = new TextDecoder().decode(out.stderr);

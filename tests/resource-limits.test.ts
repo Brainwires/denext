@@ -373,7 +373,10 @@ Deno.test("resource limits: a stale marker is compared with the serving process'
   const old = gate({ runtime: "3.0.0-rc.1", applied: FLAGS.join(" ") });
   assertEquals(await maybeReexecForLimits(old.d), false);
   assertEquals(old.seen.spawned, []);
-  assertStringIncludes(old.seen.warned.join("\n"), "(3.0.0-rc.1) has no resource-limit flags");
+  assertStringIncludes(
+    old.seen.warned.join("\n"),
+    "(3.0.0-rc.1) does not support resource limit flags",
+  );
 });
 
 Deno.test("resource limits: a runtime that is not known gets them (5.0); without --allow-run, a warning", async () => {
@@ -405,12 +408,12 @@ Deno.test("resource limits: the toolchain re-exec itself carries none", async ()
   const d: ReexecToolchainDeps = {
     env: (k) => vars[k],
     setEnv: (k, v) => void (vars[k] = v),
-    denoVersion: "3.0.0-denext.2",
-    denext: "3.0.0-denext.2",
-    pinnedVersion: "3.0.0-denext.2",
+    denoVersion: "3.0.0-denext.52",
+    denext: "3.0.0-denext.52",
+    pinnedVersion: "3.0.0-denext.52",
     standalone: () => false,
     resolve: () =>
-      Promise.resolve({ deno: "/cache/deno", version: "3.0.0-denext.2" } as DenoToolchainChoice),
+      Promise.resolve({ deno: "/cache/deno", version: "3.0.0-denext.52" } as DenoToolchainChoice),
     spawn: (deno, marker) => (spawned.push([deno, marker]), Promise.resolve(0)),
     exit: () => {},
     warn: () => {},
