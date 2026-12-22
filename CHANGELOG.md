@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [5.0.0] - 2026-12-22
+
 ### Breaking
 
 - **denext 5.0 requires denext's own Deno runtime; stock Deno is no longer supported.** Every
@@ -61,13 +63,11 @@ and this project adheres to
     The old plain `deno test -A` step refused every test that calls `createTestApp()`.
   - Platforms that run upstream Deno you don't control (Deno Deploy) are unaffected; there
     `Deno.SQL` is missing, so give Postgres `fromPostgresJs(postgres(url))`.
-
-  **Upgrading to 5.0:** unset `DENEXT_DENO=stock` / `DENEXT_DESKTOP_RUNTIME=stock`; run
-  `denext runtime install` once; run tasks, builds and tests with `denext task …` /
-  `denext test` rather than a plain `deno task` / `deno test`; regenerate packaging scripts with
-  `denext desktop package --regenerate-scripts`; point any `DENEXT_DENO` / `DENO_BIN` at a build of
-  denext's runtime. See https://denext.dev/docs/upgrading-to-5.
-
+    **Upgrading to 5.0:** unset `DENEXT_DENO=stock` / `DENEXT_DESKTOP_RUNTIME=stock`; run
+    `denext runtime install` once; run tasks, builds and tests with `denext task …` /
+    `denext test` rather than a plain `deno task` / `deno test`; regenerate packaging scripts with
+    `denext desktop package --regenerate-scripts`; point any `DENEXT_DENO` / `DENO_BIN` at a build of
+    denext's runtime. See https://denext.dev/docs/upgrading-to-5.
 - **The auth layer is its own package, `@denext/auth`.** `denextAuth()`, the providers, the
   adapters and stores, SAML, the GoTrue-compatible `/auth/v1`, passkeys, MFA, the mailers and the
   `next-auth` compat left `@denext/denext` (which is 2.1 MiB smaller, back under JSR's 20 MiB
@@ -24036,7 +24036,8 @@ reconciler, the router, the middleware runner, **and** the linter together.
   `notFound()`, middleware, client navigation, and the lint plugin — 75 passing.
   Ships a tiny in-memory DOM shim so reconciler tests need no third-party DOM.
 
-[Unreleased]: https://github.com/Brainwires/denext/compare/v4.33.1...development
+[Unreleased]: https://github.com/Brainwires/denext/compare/v5.0.0...development
+[5.0.0]: https://jsr.io/@denext/denext@5.0.0
 [4.33.1]: https://jsr.io/@denext/denext@4.33.1
 [4.33.0]: https://jsr.io/@denext/denext@4.33.0
 [4.32.1]: https://jsr.io/@denext/denext@4.32.1
