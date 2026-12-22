@@ -126,5 +126,10 @@ jobs:
           key: ${{ runner.os }}-deno-${{ hashFiles('deno.lock') }}
           restore-keys: ${{ runner.os }}-deno-
 
+      - name: Put denext's Deno toolchain on PATH
+        # The pinned build users run (scripts/ci/toolchain-on-path.ts; verified, cached in DENO_DIR):
+        # installs the toolchain and the pinned esbuild binary it ships.
+        run: deno run -A scripts/ci/toolchain-on-path.ts
+
       - name: Native parity gate (react-native + expo)
         run: deno task parity:native
