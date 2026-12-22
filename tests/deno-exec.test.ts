@@ -66,7 +66,9 @@ Deno.test("resolveDenoExecutable: a compiled binary never looks for another Deno
 Deno.test("resolveDenoExecutable: a relative DENO_BIN is resolved when read; HOME is never read", () => {
   // A child spawned in the project would resolve `./tc/deno` against the project instead.
   assertEquals(
-    resolveDenoExecutable(seams({ vars: { DENO_BIN: "./tc/deno" }, cwd: () => "/work" })),
+    resolveDenoExecutable(
+      seams({ os: "linux", vars: { DENO_BIN: "./tc/deno" }, cwd: () => "/work" }),
+    ),
     "/work/tc/deno",
   );
   assertEquals(
