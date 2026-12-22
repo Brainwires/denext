@@ -14,6 +14,7 @@ import {
   inProcessWorkerSidecarLauncher,
   launchWorkerSidecar,
   onWorkerSidecarBootstrap,
+  onWorkerSidecarStop,
   readWorkerSidecarBootstrap,
   SIDECAR_BOOTSTRAP_MESSAGE_TYPE,
   SIDECAR_ERROR_MESSAGE_TYPE,
@@ -597,4 +598,134 @@ Deno.test("createSidecarHost: runs run: { module, mode: 'worker' } end-to-end wi
 Deno.test("inProcessWorkerSidecarLauncher: returns a callable SidecarLauncher", () => {
   const launcher = inProcessWorkerSidecarLauncher({ entry: "file:///tmp/noop.ts" });
   assertEquals(typeof launcher, "function");
+});
+
+Deno.test("sidecar-worker: error paths, messageerror, postMessage/stop edge cases, and worker helpers", async () => {
+  // 1. FakeWorker covering onmessageerror, non-object messages, stderr logs, postMessage/terminate throws, and double stop.
+  class EdgeWorker {
+    onmessage: ((e: MessageEvent) => void) | null = null;
+    onerror: ((e: ErrorEvent) => void) | null = null;
+    onmessageerror: (() => void) | null = null;
+    readonly sent: unknown[] = [];
+    throwOnPost = false;
+    throwOnTerminate = false;
+    constructor(_url: string | URL, _options?: WorkerOptions) {}
+    postMessage(msg: unknown) {
+      if (this.throwOnPost) throw "post failed";
+      this.sent.push(msg);
+    }
+    terminate() {
+      if (this.throwOnTerminate) throw new Error("already dead");
+    }
+  }
+
+  let current!: EdgeWorker;
+  class CapturingWorker extends EdgeWorker {
+    constructor(url: string | URL, options?: WorkerOptions) {
+      super(url, options);
+      current = this;
+    }
+  }
+
+  const lines: string[] = [];
+  const def: SidecarDefinition = {
+    name: "edge",
+    run: { module: "./w.ts", mode: "worker" },
+  };
+  const inst = await launchWorkerSidecar({
+    definition: def,
+    entry: "file:///app/w.ts",
+    onLine: (stream, line) => lines.push(`${stream}:${line}`),
+    Worker: CapturingWorker as unknown as typeof Worker,
+  });
+  current.onmessage?.({ data: null } as MessageEvent);
+  current.onmessage?.({ data: "ignored" } as MessageEvent);
+  current.onmessage?.({
+    data: { type: SIDECAR_LOG_MESSAGE_TYPE, stream: "stderr", line: "warn!" },
+  } as MessageEvent);
+  inst.postMessage({ ping: true });
+  assertEquals(current.sent.at(-1), { ping: true });
+  current.throwOnTerminate = true;
+  current.onmessageerror?.();
+  assertEquals(await inst.exited, {
+    error: "a message from the worker sidecar could not be read",
+  });
+  assertEquals(lines, ["stderr:warn!"]);
+  // Already ended: stop() resolves cleanly and postMessage() is a no-op.
+  await inst.stop(50);
+  inst.postMessage({ ignored: true });
+  assertEquals(current.sent.at(-1), { ping: true });
+
+  // 2. Bootstrap postMessage throwing ends the instance with the formatted non-Error message.
+  class ThrowOnBootWorker extends EdgeWorker {
+    override postMessage(_msg: unknown) {
+      throw "boot-post-boom";
+    }
+  }
+  const bootFail = await launchWorkerSidecar({
+    definition: def,
+    entry: "file:///app/w.ts",
+    Worker: ThrowOnBootWorker as unknown as typeof Worker,
+  });
+  assertEquals(await bootFail.exited, { error: "boot-post-boom" });
+
+  // 3. Stop postMessage throwing ends cleanly with code 0.
+  let stopWorker!: EdgeWorker;
+  class ThrowOnStopWorker extends EdgeWorker {
+    constructor(url: string | URL, options?: WorkerOptions) {
+      super(url, options);
+      stopWorker = this;
+    }
+  }
+  const stopFail = await launchWorkerSidecar({
+    definition: def,
+    entry: "file:///app/w.ts",
+    Worker: ThrowOnStopWorker as unknown as typeof Worker,
+  });
+  stopWorker.throwOnPost = true;
+  await stopFail.stop(500);
+  assertEquals(await stopFail.exited, { code: 0 });
+
+  // 4. Worker-side helpers: onWorkerSidecarStop error/ignore/unsub, readWorkerSidecarBootstrap no-timeout,
+  // and onWorkerSidecarBootstrap control.error/stopped/onStop-unsub/failing-stop.
+  const stopTarget = makeFakeWorkerTarget();
+  const unsubStop = onWorkerSidecarStop(() => Promise.reject("stop-boom"), stopTarget.target);
+  stopTarget.deliver({ type: "other" });
+  stopTarget.deliver({ type: SIDECAR_STOP_MESSAGE_TYPE });
+  await new Promise((r) => setTimeout(r, 10));
+  assertEquals(stopTarget.posted, [{ type: SIDECAR_ERROR_MESSAGE_TYPE, message: "stop-boom" }]);
+  unsubStop();
+  assertEquals(stopTarget.listenerCount(), 0);
+
+  const noTimerTarget = makeFakeWorkerTarget();
+  const bsPromise = readWorkerSidecarBootstrap({ target: noTimerTarget.target, timeoutMs: 0 });
+  noTimerTarget.deliver({
+    type: SIDECAR_BOOTSTRAP_MESSAGE_TYPE,
+    bootstrap: { name: "nt", bootstrap: null, secrets: {}, env: {}, args: [] },
+  });
+  assertEquals((await bsPromise).name, "nt");
+
+  const ctrlTarget = makeFakeWorkerTarget();
+  const offCtrl = onWorkerSidecarBootstrap((_bs, control) => {
+    const rm = control.onStop(() => {});
+    rm();
+    control.onStop(() => Promise.reject("cleanup-fail"));
+    control.error("manual-err");
+    control.stopped(2);
+  }, { target: ctrlTarget.target });
+  ctrlTarget.deliver({ type: "unrelated" });
+  ctrlTarget.deliver({
+    type: SIDECAR_BOOTSTRAP_MESSAGE_TYPE,
+    bootstrap: { name: "c", bootstrap: null, secrets: {}, env: {}, args: [] },
+  });
+  await new Promise((r) => setTimeout(r, 10));
+  ctrlTarget.deliver({ type: SIDECAR_STOP_MESSAGE_TYPE });
+  await new Promise((r) => setTimeout(r, 10));
+  assertEquals(ctrlTarget.posted, [
+    { type: SIDECAR_ERROR_MESSAGE_TYPE, message: "manual-err" },
+    { type: SIDECAR_STOPPED_MESSAGE_TYPE, code: 2 },
+    { type: SIDECAR_ERROR_MESSAGE_TYPE, message: "cleanup-fail" },
+    { type: SIDECAR_STOPPED_MESSAGE_TYPE, code: 1 },
+  ]);
+  offCtrl();
 });
