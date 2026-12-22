@@ -62040,6 +62040,18 @@
           "denextOnly": true
         },
         {
+          "name": "Component",
+          "slug": "Component",
+          "kind": "typeAlias",
+          "signature": "type Component<P> = (props: P & { children?: VNodeChildren }) => VNode | Promise<VNode>",
+          "doc": "A component is a function that receives props and returns a renderable node.",
+          "docFull": "A component is a function that receives props and returns a renderable node.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": false
+        },
+        {
           "name": "contentBlockedCount",
           "slug": "contentBlockedCount",
           "kind": "function",
@@ -62914,6 +62926,18 @@
           "denextOnly": true
         },
         {
+          "name": "FRAGMENT",
+          "slug": "FRAGMENT",
+          "kind": "variable",
+          "signature": "FRAGMENT: unique symbol",
+          "doc": "Marker used as a VNode type to group children without a wrapping element. It is React's own fragment brand (Symbol.for(\"react.fragment\")), so a <>…</> written in denext JSX is a fragment to a react-reconciler renderer too (React Native Skia's <Canvas>, react-three-fiber).",
+          "docFull": "Marker used as a VNode `type` to group children without a wrapping element. It is React's own\nfragment brand (`Symbol.for(\"react.fragment\")`), so a `<>…</>` written in denext JSX is a\nfragment to a `react-reconciler` renderer too (React Native Skia's `<Canvas>`, react-three-fiber).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
           "name": "getPointer",
           "slug": "getPointer",
           "kind": "function",
@@ -63015,6 +63039,18 @@
             }
           ],
           "returns": "true for a failed desktop bridge call.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "Key",
+          "slug": "Key",
+          "kind": "typeAlias",
+          "signature": "type Key = string | number | bigint | null | undefined",
+          "doc": "A stable identity for a VNode among its siblings, used to keep lists reconciled.",
+          "docFull": "A stable identity for a VNode among its siblings, used to keep lists reconciled.",
+          "params": [],
+          "returns": "",
           "examples": [],
           "denextOnly": true
         },
@@ -63514,6 +63550,18 @@
           "docFull": "Quit the app, like Electron's `app.quit()`: the {@linkcode onBeforeQuit} handlers and then the\n{@linkcode onCloseRequested} ones (with `reason: \"quit\"`) of every guarded window are asked\nfirst, so a handler that answers `false` keeps it running.",
           "params": [],
           "returns": "true when the app is quitting at once, false when a guarded window holds the quit (its handlers decide; the app quits once they let it go).",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "ReactNode",
+          "slug": "ReactNode",
+          "kind": "typeAlias",
+          "signature": "type ReactNode = VNode | string | number | bigint | boolean | null | undefined | Iterable<ReactNode> | Promise<ReactNode>",
+          "doc": "Anything renderable as a child (React's ReactNode). Accepts denext VNode.",
+          "docFull": "Anything renderable as a child (React's `ReactNode`). Accepts denext `VNode`.",
+          "params": [],
+          "returns": "",
           "examples": [],
           "denextOnly": true
         },
@@ -64414,6 +64462,130 @@
           "returns": "",
           "examples": [],
           "denextOnly": true
+        },
+        {
+          "name": "VNode",
+          "slug": "VNode",
+          "kind": "interface",
+          "signature": "interface VNode",
+          "doc": "A single virtual DOM node.",
+          "docFull": "A single virtual DOM node.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "$$typeof",
+              "signature": "$$typeof?: symbol",
+              "doc": "React element brand (`Symbol.for(\"react.transitional.element\")`). Present on\nevery element `createElement`/`jsx`/`h` produces, matching React's element\nshape so `isValidElement` (and libraries that read `element.$$typeof`) can\nrecognize a real element rather than any `{ type, props }`-shaped object."
+            },
+            {
+              "kind": "property",
+              "name": "type",
+              "signature": "type: VNodeType",
+              "doc": "What to render: an intrinsic tag, a component function, or the fragment marker."
+            },
+            {
+              "kind": "property",
+              "name": "props",
+              "signature": "props: VProps",
+              "doc": "Props for this node, including its normalized `children`."
+            },
+            {
+              "kind": "property",
+              "name": "key",
+              "signature": "key: Key",
+              "doc": "Resolved reconciliation key, or `null` when none was supplied."
+            },
+            {
+              "kind": "property",
+              "name": "_dom",
+              "signature": "_dom?: Node | null",
+              "doc": "Populated by the reconciler on the client; never present during SSR."
+            },
+            {
+              "kind": "property",
+              "name": "_rendered",
+              "signature": "_rendered?: VNode[] | null",
+              "doc": "Rendered child VNodes, filled in during reconciliation."
+            },
+            {
+              "kind": "property",
+              "name": "_hooks",
+              "signature": "_hooks?: unknown[]",
+              "doc": "Hook state cell list for function components (client only)."
+            }
+          ]
+        },
+        {
+          "name": "VNodeChild",
+          "slug": "VNodeChild",
+          "kind": "typeAlias",
+          "signature": "type VNodeChild = VNode | string | number | bigint | boolean | null | undefined",
+          "doc": "Anything that can appear as a child in JSX.",
+          "docFull": "Anything that can appear as a child in JSX.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "VNodeChildren",
+          "slug": "VNodeChildren",
+          "kind": "typeAlias",
+          "signature": "type VNodeChildren = VNodeChild | VNodeChild[] | Iterable<ReactNode> | Promise<ReactNode>",
+          "doc": "One child or an array of children, as accepted by JSX. Any React ReactNode is assignable, its Iterable<ReactNode> and Promise<ReactNode> members included, so a value typed ReactNode (a library's prop, a PropsWithChildren child) is a child of a component typed with this, as it is of an intrinsic element. Objects, functions and symbols are still refused.",
+          "docFull": "One child or an array of children, as accepted by JSX. Any React `ReactNode` is assignable, its\n`Iterable<ReactNode>` and `Promise<ReactNode>` members included, so a value typed `ReactNode`\n(a library's prop, a `PropsWithChildren` child) is a child of a component typed with this, as\nit is of an intrinsic element. Objects, functions and symbols are still refused.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "VNodeType",
+          "slug": "VNodeType",
+          "kind": "typeAlias",
+          "signature": "type VNodeType = string | Component<any> | typeof FRAGMENT",
+          "doc": "The type field of a VNode: an intrinsic tag name, a component fn, or a fragment marker.",
+          "docFull": "The type field of a VNode: an intrinsic tag name, a component fn, or a fragment marker.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "VProps",
+          "slug": "VProps",
+          "kind": "interface",
+          "signature": "interface VProps",
+          "doc": "Props passed to a virtual node. children is normalized separately.",
+          "docFull": "Props passed to a virtual node. `children` is normalized separately.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "index",
+              "name": "",
+              "signature": "[key: string]: unknown",
+              "doc": "Arbitrary attributes and props passed through to the node."
+            },
+            {
+              "kind": "property",
+              "name": "children",
+              "signature": "children?: VNodeChildren",
+              "doc": "Child nodes to render inside this node."
+            },
+            {
+              "kind": "property",
+              "name": "key",
+              "signature": "key?: Key",
+              "doc": "Optional reconciliation key for this node."
+            }
+          ]
         },
         {
           "name": "WebViewAnchor",

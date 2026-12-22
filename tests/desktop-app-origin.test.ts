@@ -294,7 +294,8 @@ Deno.test("trust: a runtime older than denext.7 (no relay marking) is refused", 
   const old = resolveDesktopTrust("t3code://app", "t3code://app", false);
   assertEquals(old.trust.kind, "refuse");
   const reason = (old.trust as { reason: string }).reason;
-  assertStringIncludes(reason, DESKTOP_RELAY_MARKING_RUNTIME);
+  assertStringIncludes(reason, "does not mark requests from its WebSocket relay");
+  assert(!reason.includes(DESKTOP_RELAY_MARKING_RUNTIME), "names the capability, not a release");
   assert(!reason.includes("DENEXT_DESKTOP_RUNTIME=stock"), "no stock opt-out since 5.0");
   assertStringIncludes(reason, "DENORT_DESKTOP_BIN");
   // The stock runtime (no published origin, no relay) is unaffected.

@@ -58,6 +58,7 @@ const FORWARDED: ReadonlySet<string> = new Set([
   "src/desktop/caps/shell.ts shellPathEnv",
   "src/desktop/sidecar-launch.ts sidecarEnv",
   "src/desktop/sidecar-login-env.ts probeEnv",
+  "src/desktop/sidecar-worker.ts buildSidecarEnv",
   "src/desktop/updater.ts env",
   "src/runtime/public-env.ts envGet",
   "src/server/config-validate.ts validateCacheAndEnv",

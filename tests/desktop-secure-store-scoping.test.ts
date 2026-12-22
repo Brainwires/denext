@@ -580,7 +580,13 @@ Deno.test("desktopPermissionContext: the config's legacy flag and the runtime's 
       macSecureStore: false,
       windowsSecureStore: true,
     }),
-    { legacy: false, bakedCapabilities: true, macRuntimeStore: false, windowsRuntimeStore: true },
+    {
+      legacy: false,
+      bakedCapabilities: true,
+      macRuntimeStore: false,
+      windowsRuntimeStore: true,
+      midiSysex: false,
+    },
   );
   // The pinned runtime reads the baked list.
   assertEquals(desktopPermissionContext(undefined).bakedCapabilities, true);

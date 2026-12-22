@@ -3641,6 +3641,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `type CloseRequestHandler = (event: CloseRequestEvent) => boolean | void | Promise<boolean | void>` — A close-request handler: return (or resolve) false to keep the window open. A handler written as () => boolean still works; the event says why the window is closing.
 - `closeWindow(): Promise<void>` — Close the window now, without asking the onCloseRequested handlers. The app quits once its last window is gone, unless it is kept alive (desktop.app.keepAlive, a tray).
 - `compileContentRules(identifier: string, json: string): Promise<ContentRulesCompileResult>` — Compile a rule list (Safari's content-blocker JSON) and install it as identifier, replacing the list of that name: the views and partitions using it switch to the new one. Every engine checks a list the same way first: load-context, if-frame-url, request-method, notify, redirect and unknown fields are refused, never ignored. A page sends the list over the bridge (at most 4 MiB, else too_large): compile a larger list from desktop.ts (win.compileContentRules).
+- `type Component<P> = (props: P & { children?: VNodeChildren }) => VNode | Promise<VNode>` — A component is a function that receives props and returns a renderable node.
 - `contentBlockedCount(webView: WebViewTarget): Promise<number | null>` — The requests a web view's lists blocked since its last top-level navigation started (a shield badge's number).
 - `type ContentRuleAction = "block" | "block-cookies" | "css-display-none" | "ignore-previous-rules" | "make-https"` — A content rule action ("action": { "type": … } in a rule list): "block" (the request is not made), "block-cookies" (it is made without cookies, and sets none), "css-display-none" (the rule's selector is hidden), "ignore-previous-rules" (the list's earlier matching rules don't act) and "make-https" (an http: URL is loaded over https:).
 - `contentRuleActions(): Promise<ContentRuleAction[]>` — The rule actions this engine enforces (empty where content blocking is unsupported).
@@ -3666,6 +3667,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface DroppedFile` — One file dropped on the window.
 - `interface FileDrop` — Files dropped on the window (onFileDrop).
 - `focusWindow(): Promise<void>` — Bring the window to the front and focus it. On macOS this activates the app ignoring other apps and never changes its activation policy, so an accessory (tray) app's window comes to the front with no Dock icon; a tray app uses it instead of setActivationPolicy("regular"), which would put an app installed under /Applications in the Dock's recent apps once it went back to accessory or quit. Where the runtime only activates the app, the window comes up when macOS grants the activation.
+- `FRAGMENT: unique symbol` — Marker used as a VNode type to group children without a wrapping element. It is React's own fragment brand (Symbol.for("react.fragment")), so a <>…</> written in denext JSX is a fragment to a react-reconciler renderer too (React Native Skia's <Canvas>, react-three-fiber).
 - `getPointer(): Promise<DesktopPointer | null>` — Where the pointer is on the screen, the buttons held and the app window under it, asked of the OS: it answers outside the app's windows too, which a page's own pointer events do not.
 - `getScreens(): Promise<WindowScreen[]>` — The connected displays, primary first.
 - `getTitleBarPreferences(): Promise<TitleBarPreferences>` — How the user set up title bars: the window buttons' side and order, the double-click action, the colour scheme and accent colour. For a page that hides the title bar (desktop.titleBar: "hidden") and draws its own; windows with the OS's frame already follow these settings. On Linux it is the desktop's own setting (Plasma's button order, GNOME's button-layout), read by the runtime from xdg-desktop-portal; makeWindowDraggable uses the double-click action.
@@ -3674,6 +3676,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `getWindowState(): Promise<WindowState>` — The window's state: maximized / minimized / fullscreen / visible, its bounds, and its display.
 - `hideWindow(): Promise<void>` — Hide the window (the app keeps running). @returns Once hidden.
 - `isDesktopBridgeError(value: unknown): value is DesktopBridgeError` — Whether value is a DesktopBridgeError.
+- `type Key = string | number | bigint | null | undefined` — A stable identity for a VNode among its siblings, used to keep lists reconciled.
 - `listWebViewCookies(partition?: string, domain?: string): Promise<WebViewCookie[]>` — Inspect cookies stored in a web view partition (including HttpOnly cookies not visible to page JavaScript), optionally filtered to domain.
 - `listWebViewExtensions(partition?: string): Promise<WebViewExtensionInfo[]>` — List loaded browser extensions for a web view storage partition.
 - `loadWebViewExtension(partition: string, path: string): Promise<WebViewExtensionInfo>` — Load an unpacked browser extension into a web view storage partition (macOS 15.4+ WKWebExtension, Windows WebView2).
@@ -3694,6 +3697,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `openWindow(options: OpenWindowOptions): Promise<DesktopWindowHandle>` — Open another window of the app on one of its pages (Electron's new BrowserWindow() + loadURL, Tauri's WebviewWindow): a settings window, a document, a frameless overlay. Its page is a page of the same app, with the same desktop capabilities (or the capabilities subset), and its denext/desktop/window calls act on itself. The app stays up while any window is open. At most 8 windows at once besides the main one and the tray panel.
 - `interface OpenWindowOptions` — The options of a window to open (openWindow).
 - `quitApp(): Promise<boolean>` — Quit the app, like Electron's app.quit(): the onBeforeQuit handlers and then the onCloseRequested ones (with reason: "quit") of every guarded window are asked first, so a handler that answers false keeps it running.
+- `type ReactNode = VNode | string | number | bigint | boolean | null | undefined | Iterable<ReactNode> | Promise<ReactNode>` — Anything renderable as a child (React's ReactNode). Accepts denext VNode.
 - `removeContentRules(identifier: string): Promise<void>` — Remove the list installed as identifier from every view and partition.
 - `removeWebViewExtension(partition: string, id: string): Promise<void>` — Remove a loaded browser extension from partition.
 - `type ResolvedTitleBarPlatform = "macos" | "windows" | "linux"` — Resolved desktop platform layout used by WindowTitleBar.
@@ -3743,6 +3747,11 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `unmaximizeWindow(): Promise<void>` — Leave the maximized state. @returns Once requested.
 - `type VibrancyMaterial = "titlebar" | "selection" | "menu" | "popover" | "sidebar" | "header" | "sheet" | "window" | "hud" | "fullscreen-ui" | "tooltip" | "content" | "under-window" | "under-page"` — A macOS vibrancy material (NSVisualEffectMaterial, Electron's names).
 - `type VibrancyState = "active" | "inactive" | "followsWindow"` — When macOS vibrancy blurs (NSVisualEffectState): "followsWindow" (the OS default) only while the window is key, so a window that never becomes key (focusable: false) shows the flat inactive material; "active" always (an overlay); "inactive" never.
+- `interface VNode` — A single virtual DOM node.
+- `type VNodeChild = VNode | string | number | bigint | boolean | null | undefined` — Anything that can appear as a child in JSX.
+- `type VNodeChildren = VNodeChild | VNodeChild[] | Iterable<ReactNode> | Promise<ReactNode>` — One child or an array of children, as accepted by JSX. Any React ReactNode is assignable, its Iterable<ReactNode> and Promise<ReactNode> members included, so a value typed ReactNode (a library's prop, a PropsWithChildren child) is a child of a component typed with this, as it is of an intrinsic element. Objects, functions and symbols are still refused.
+- `type VNodeType = string | Component<any> | typeof FRAGMENT` — The type field of a VNode: an intrinsic tag name, a component fn, or a fragment marker.
+- `interface VProps` — Props passed to a virtual node. children is normalized separately.
 - `interface WebViewAnchor` — The slice of a DOM element attachWebView measures.
 - `interface WebViewAttachment` — What attachWebView returns: call it (or its detach) to stop following; relayout() measures the element again at the next animation frame, for a move no event reports.
 - `interface WebViewBounds` — A web view's rectangle: CSS pixels, relative to the top-left of the window's page viewport.
