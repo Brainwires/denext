@@ -85,7 +85,7 @@ const ARRIVES: Card[] = [
   {
     title: "Deno, denext's build",
     body:
-      "Upstream Deno plus Deno.SQL and Vitest/Jest compatibility in deno test, for macOS, Linux and Windows on x64 and arm64. A deno you already have is never replaced.",
+      "Denext 5.0 runs on its own Deno build with full Node.js v26.15.1 compatibility, Deno.SQL, rtci v1.3.0 WebRTC, opt-in kernel sandboxing, and Vitest/Jest compatibility in denext test, for macOS, Linux and Windows on x64 and arm64. A deno you already have is never replaced.",
   },
   {
     title: "TypeScript 7 type checking",
@@ -203,14 +203,14 @@ const PILLARS: Pillar[] = [
           "Live Server Components push a re-rendered boundary over a WebSocket when a cache tag changes; defineSubscription and createChannel give typed, authorized server push.",
       },
       {
-        title: "Auth, data and jobs",
+        title: "Auth, data, graphics and verification",
         body:
-          "denextAuth with OAuth presets, passwords, magic links, TOTP and roles; Deno's built-in SQLite, KV, Postgres, Drizzle and Prisma; storage, row-level security and realtime from your tables with @denext/backend; use cache; cron jobs; typed content collections.",
+          "@denext/auth with OAuth presets, passwords, magic links, TOTP and roles; Deno's built-in SQLite, KV, Postgres, Drizzle, Prisma, @denext/supabase and @denext/backend; @denext/skia charts and server PNG/WebP rendering; @denext/lean formal verification; use cache; cron jobs; typed content collections.",
       },
       {
         title: "Secure by default",
         body:
-          "A strict hash-based Content-Security-Policy, CSRF-defended Server Actions, signed httpOnly cookies, SSRF-safe image optimization and fetch, and Deno's permissions as least-privilege guardrails.",
+          "A strict hash-based Content-Security-Policy, CSRF-defended Server Actions, signed httpOnly cookies, SSRF-safe image optimization and fetch, hybrid post-quantum runtime & updater signing, and Deno's permissions plus opt-in OS kernel sandboxing.",
       },
     ],
     link: { href: "/docs/features", label: "Every feature →" },

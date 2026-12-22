@@ -131,14 +131,13 @@ await runDesktop({
         {" "}
         <a href="#desktop-sidecars">sidecar</a>): <code>window</code> is the adopted{" "}
         <code>Deno.BrowserWindow</code> (<code>undefined</code> outside the desktop runtime),{" "}
-        <code>trust</code> is the world the gates enforce (<code>loopback</code>{" "}
-        under the stock runtime, <code>memory</code>{" "}
-        at the app origin under denext&apos;s pinned one; see{" "}
-        <a href="#desktop-security">Security model</a>), and <code>emit(cap, event, data)</code>
+        <code>trust</code> is the world the gates enforce (<code>memory</code>{" "}
+        at the app origin in packaged apps on denext&apos;s runtime, or <code>loopback</code>{" "}
+        during dev; see <a href="#desktop-security">Security model</a>), and{" "}
+        <code>emit(cap, event, data)</code> pushes an event to the page, where{" "}
+        <code>onDesktopEvent(cap, event, handler)</code> from <code>denext/desktop/client</code>
         {" "}
-        pushes an event to the page, where <code>onDesktopEvent(cap, event, handler)</code> from
-        {" "}
-        <code>denext/desktop/client</code> receives it (a fourth argument,{" "}
+        receives it (a fourth argument,{" "}
         <code>{"{ window: id }"}</code>, sends it to one window). An extension module emits through
         its own <code>setup</code>{" "}
         host instead (<a href="#desktop-extension-events">below</a>). An event emitted before the
@@ -2683,7 +2682,7 @@ const shortcut = desktopOs() === "darwin" ? "Cmd+K" : "Ctrl+K";`}
             <td>
               <code>readClipboard</code>, <code>writeClipboard</code>, <code>clipboardFormats</code>
               {" "}
-              (text, HTML and PNG images; the WebView clipboard under the stock runtime)
+              (text, HTML and PNG images)
             </td>
             <td>
               unscoped <code>--allow-sys</code> (the pinned runtime requires it)
@@ -2814,7 +2813,8 @@ const shortcut = desktopOs() === "darwin" ? "Cmd+K" : "Ctrl+K";`}
             <td>
               <code>navigator.requestMIDIAccess()</code>{" "}
               in the app&apos;s Deno backend (CoreMIDI on macOS · WinMM on Windows · ALSA sequencer
-              on Linux)
+              on Linux); enable with <code>denext desktop add midi</code> (or{" "}
+              <code>denext desktop add midi --sysex</code>)
             </td>
             <td>
               <code>--allow-midi</code> (or <code>--allow-midi=devices,sysex</code> with{" "}
@@ -2916,11 +2916,10 @@ const shortcut = desktopOs() === "darwin" ? "Cmd+K" : "Ctrl+K";`}
         <strong>Native vs the WebView on Deno Desktop.</strong>{" "}
         Most capabilities run in the Deno process: <code>fs</code>, <code>sqlite</code> and{" "}
         <code>secure-store</code> keep data that survives a relaunch (<code>secure-store</code>{" "}
-        uses the pinned runtime&apos;s own Keychain store on macOS (the <code>security</code>{" "}
-        tool under an older or the stock runtime), the runtime&apos;s libsecret on Linux and, on
-        Windows, the runtime&apos;s own Credential Manager store where the runtime has one
-        (DPAPI-encrypted, written by the app&apos;s own process, values up to 64 KiB, no PowerShell
-        and no <code>--allow-run</code>), else WinRT <code>PasswordVault</code> via{" "}
+        uses the runtime&apos;s own Keychain store on macOS, the runtime&apos;s libsecret on Linux
+        and, on Windows, the runtime&apos;s own Credential Manager store (DPAPI-encrypted, written
+        by the app&apos;s own process, values up to 64 KiB, no PowerShell and no{" "}
+        <code>--allow-run</code>), else WinRT <code>PasswordVault</code> via{" "}
         <code>powershell.exe</code>{" "}
         — that backend is verified by the Windows CI round-trip). An item an older denext wrote to
         the <code>PasswordVault</code>{" "}
@@ -2941,20 +2940,11 @@ const shortcut = desktopOs() === "darwin" ? "Cmd+K" : "Ctrl+K";`}
           {`readClipboard({ format: "html" })`}
         </code>, <code>{`writeClipboard({ html, text })`}</code>) and PNG images (base64,{" "}
         <code>{`{ format: "image" }`}</code> / <code>{`{ image }`}</code>), with{" "}
-        <code>clipboardFormats()</code> listing what it holds. Under the stock runtime{" "}
-        <code>dialogs</code>{" "}
-        drives the OS dialog programs instead on macOS and Windows (osascript · PowerShell) and{" "}
-        <code>clipboard</code> answers <code>unavailable</code> so the page keeps the WebView&apos;s
-        {" "}
-        <code>navigator.clipboard</code>. A handle from either dialog path has the same scope. Under
-        the pinned runtime <code>notifications</code> are the OS&apos;s own and{" "}
-        <code>context-menu</code> is the OS&apos;s native menu (see{" "}
-        <a href="#desktop-notifications">Notifications and menus</a>); under the stock runtime they
-        answer <code>unavailable</code>{" "}
-        and the page keeps the WebView Notification API (immediate only) and its in-page menu.{" "}
-        <code>dialogs</code> answers <code>unavailable</code>{" "}
-        under the stock runtime on Linux, so the page&apos;s{" "}
-        <code>&lt;input type=&quot;file&quot;&gt;</code> runs.
+        <code>clipboardFormats()</code> listing what it holds. <code>notifications</code>{" "}
+        use the OS&apos;s own notification center and <code>context-menu</code>{" "}
+        uses the OS&apos;s native menu (see{" "}
+        <a href="#desktop-notifications">Notifications and menus</a>); when a capability is not
+        enabled, the page falls back to the WebView Notification API and in-page menu.
       </Callout>
       <Callout kind="note">
         <strong>The secure store on Linux.</strong> <code>secure-store</code>{" "}
@@ -2969,10 +2959,9 @@ const shortcut = desktopOs() === "darwin" ? "Cmd+K" : "Ctrl+K";`}
         app&apos;s item). An app without an identifier has no namespace: it neither moves nor sees
         the shared items. (The <code>.deb</code> / <code>.rpm</code> depend on{" "}
         <code>libsecret-1-0</code> /{" "}
-        <code>libsecret</code>; the stock runtime has no Linux secure store). It needs a Secret
-        Service provider: GNOME Keyring, or KWallet with its Secret Service enabled. When there is
-        none, or its keyring is locked, every call rejects with <code>backend_unavailable</code>
-        {" "}
+        <code>libsecret</code>). It needs a Secret Service provider: GNOME Keyring, or KWallet with
+        its Secret Service enabled. When there is none, or its keyring is locked, every call rejects
+        with <code>backend_unavailable</code>{" "}
         and a reason naming the fix: &quot;install gnome-keyring&quot;, &quot;enable KWallet&apos;s
         Secret Service&quot; (KWallet runs but doesn&apos;t serve it), no D-Bus session bus, or a
         locked keyring — refused at once where no one can answer the unlock prompt, else after the
@@ -3063,11 +3052,11 @@ const shortcut = desktopOs() === "darwin" ? "Cmd+K" : "Ctrl+K";`}
         <code>openPath</code>, <code>revealInFileManager</code> and <code>moveToTrash</code>;{" "}
         <code>saveFile</code> downloads in a browser and <code>pickFolder</code> uses{" "}
         <code>showDirectoryPicker</code>{" "}
-        where the browser has it. Storage matters most: under the stock runtime a Deno Desktop
-        window gets a new origin each launch, so browser storage starts empty every time
-        (denext&apos;s pinned runtime keeps <a href="#desktop-app-origin">one origin</a>). Enable
+        where the browser has it. Denext&apos;s Deno Desktop runtime keeps{" "}
+        <a href="#desktop-app-origin">one stable origin</a>{" "}
+        across launches so browser storage persists automatically. Enable <code>secure-store</code>,
         {" "}
-        <code>secure-store</code>, <code>fs</code> and <code>sqlite</code>{" "}
+        <code>fs</code> and <code>sqlite</code>{" "}
         for anything that must survive a relaunch; without them the functions fall back to browser
         storage and warn once.
       </p>
@@ -3081,10 +3070,10 @@ const shortcut = desktopOs() === "darwin" ? "Cmd+K" : "Ctrl+K";`}
         </code>) on every backend: WebKit (WKWebView on macOS, WebKitGTK on Linux) downloads its
         {" "}
         <code>Content-Disposition: attachment</code> responses, and CEF and WebView2 its{" "}
-        <code>{"<a download>"}</code> links. Under the stock runtime they stay inert; use{" "}
-        <code>saveFile</code> (or <code>downloadToFile</code>{" "}
-        into the app&apos;s folders) for a save that must work everywhere (see{" "}
-        <a href="/docs/desktop-runtime#page-downloads">the runtime</a>).
+        <code>{"<a download>"}</code> links; use <code>saveFile</code> (or{" "}
+        <code>downloadToFile</code>{" "}
+        into the app&apos;s folders) for a save flow that works identically across desktop and web
+        (see <a href="/docs/desktop-runtime#page-downloads">the runtime</a>).
       </p>
 
       <h3 id="desktop-pty">Terminals (pty)</h3>
@@ -3764,6 +3753,37 @@ DENEXT_DESKTOP_HEADLESS=1 LAUFEY_HEADLESS=1 LAUFEY_ACTIVATION_POLICY=accessory \
         title options; on one without them the config values are skipped with a warning and the
         setters reject <code>unsupported</code>.
       </p>
+      <h3 id="desktop-window-title-bar">
+        Custom title bars with <code>&lt;WindowTitleBar&gt;</code>
+      </h3>
+      <p>
+        When you hide the native chrome with <code>desktop.titleBar: &quot;hidden&quot;</code>,{" "}
+        <code>&quot;hiddenInset&quot;</code> or <code>desktop.frameless: true</code>, render{" "}
+        <code>&lt;WindowTitleBar&gt;</code> from <code>denext/desktop/window</code>{" "}
+        at the top of your layout. It reads <code>titleBarPreferences()</code>{" "}
+        from the desktop runtime to lay out a platform-matched drag region, reserves safe-area
+        padding for the macOS traffic lights (or Windows/Linux window controls), falls back to
+        imperative <code>startWindowDrag()</code> on pointer down when WebKit / WebView2 skips CSS
+        {" "}
+        <code>-webkit-app-region: drag</code>, and renders as a harmless SSR / browser no-op when
+        opened outside a desktop window.
+      </p>
+      <Code lang="tsx">
+        {`import { WindowTitleBar } from "denext/desktop/window";
+
+export function AppChrome({ children }: { children: unknown }) {
+  return (
+    <div class="app-shell">
+      <WindowTitleBar title="My App">
+        <button type="button" data-no-drag onClick={openQuickSwitcher}>
+          Jump to…
+        </button>
+      </WindowTitleBar>
+      {children}
+    </div>
+  );
+}`}
+      </Code>
       <p>
         A <code>capabilities</code>{" "}
         subset limits what the page&apos;s own calls are routed to. It is not a security boundary:
@@ -5377,7 +5397,7 @@ await app.notify({
           default sound and no buttons; <code>maxActions</code> is{" "}
           <code>0</code>); a dismissal in the OS fires nothing; there is no service-worker{" "}
           <code>showNotification</code>. For buttons, schedules and launch clicks use{" "}
-          <code>scheduleNotification</code>. Under the stock runtime nothing is injected.
+          <code>scheduleNotification</code>.
         </li>
       </ul>
       <p>
@@ -5391,8 +5411,8 @@ await app.notify({
         own menus draw it as a normal item), and an item&apos;s <code>iconPng</code>{" "}
         (a base64 PNG; on macOS a black-and-transparent image is a template image) is drawn next to
         its label where the backend draws menu icons (<code>icons</code>{" "}
-        in the capability&apos;s answer: not the CEF backend&apos;s Linux context menus). Under the
-        stock runtime (or without the capability) the accessible in-page menu runs instead.
+        in the capability&apos;s answer: not the CEF backend&apos;s Linux context menus). Without
+        the capability, the accessible in-page menu runs instead.
       </p>
 
       <h2 id="desktop-app-menu">App menu, tray and Dock</h2>
@@ -5400,9 +5420,8 @@ await app.notify({
         <code>denext/desktop/app</code> drives the app&apos;s own chrome. It needs no capability:
         {" "}
         <code>runDesktop</code>{" "}
-        registers it for every app, and it works under the stock runtime too (denext&apos;s pinned
-        runtime adds keyboard accelerators on every OS, and menu icons and tooltips; ask{" "}
-        <code>appCapabilities()</code>).
+        registers it for every app, with keyboard accelerators on every OS plus menu icons and
+        tooltips (ask <code>appCapabilities()</code>).
       </p>
       <Code lang="ts">
         {`import { bounce, createTray, onAppMenuItem, setAppMenu, setBadge } from "denext/desktop/app";
@@ -6119,9 +6138,7 @@ const stream = await navigator.mediaDevices.getUserMedia({ audio: true });`}
         <code>desktop.inspectable: true</code> ships an inspectable build; <code>false</code>{" "}
         also turns it off in <code>run</code>. The package scripts write it to the app&apos;s{" "}
         <code>laufey-launch.json</code> (<code>"inspectable"</code>), and <code>run</code> /{" "}
-        <code>dev</code> pass{" "}
-        <code>LAUFEY_INSPECTABLE</code>. It needs denext&apos;s pinned runtime: the stock runtime
-        ignores it.
+        <code>dev</code> pass <code>LAUFEY_INSPECTABLE</code> on denext&apos;s runtime.
       </p>
 
       <h2 id="desktop-extensions">Your own native extensions</h2>
@@ -6471,11 +6488,7 @@ connect: {
         {" "}
         <code>Deno.UnsafeCallback</code>{" "}
         runs on the JavaScript thread while the UI thread waits for it, so it must not wait for the
-        UI thread itself. It needs denext's pinned runtime: on the stock runtime it rejects with a
-        {" "}
-        <code>DesktopCapError</code> whose code is{" "}
-        <code>unsupported</code>, and once the app is quitting it rejects without calling{" "}
-        <code>fn</code>.
+        UI thread itself. Once the app is quitting it rejects without calling <code>fn</code>.
       </p>
       <Code lang="ts">
         {`// desktop/extensions/dock.ts: runs in the Deno process only (macOS)
@@ -6745,7 +6758,37 @@ const audio = path ? Deno.dlopen(path, { level: { parameters: [], result: "f32" 
           grant. On Windows the pipe is passed the way Node passes extra stdio, which a Node or
           libuv program reads as that descriptor; any other program there should read stdin.
         </li>
+        <li>
+          <code>run: {'{ module, mode: "worker" }'}</code>{" "}
+          runs a TypeScript or JavaScript module in-process as a Deno module <code>Worker</code>
+          {" "}
+          instead of spawning a child OS process (ideal for lightweight local background workers or
+          embedded services without subprocess overhead). The host delivers the bootstrap payload
+          over structured <code>postMessage</code> (never env or argv), and enforces fail-closed
+          {" "}
+          <code>Worker.deno.permissions</code> scoping (<code>strictPermissions</code> defaults to
+          {" "}
+          <code>true</code>, omitted <code>permissions.read</code> defaults to{" "}
+          <code>false</code>, and wildcard <code>netListen: [&quot;*&quot;]</code>{" "}
+          without outbound wildcard net is refused). Inside the worker, import{" "}
+          <code>onWorkerSidecarBootstrap</code> or <code>readWorkerSidecarBootstrap</code> from{" "}
+          <code>denext/desktop/sidecar-worker</code>{" "}
+          to receive the port, secrets and lifecycle hooks (<code>control.ready()</code> and{" "}
+          <code>control.onStop()</code>). Note that <code>mode: &quot;worker&quot;</code>{" "}
+          cannot be combined with <code>nodeModules</code>{" "}
+          (use the default subprocess mode for native Node-API addons).
+        </li>
       </ul>
+      <Code lang="ts">
+        {`// sidecar/indexer.ts (run: { module: "./sidecar/indexer.ts", mode: "worker" })
+import { onWorkerSidecarBootstrap } from "denext/desktop/sidecar-worker";
+
+onWorkerSidecarBootstrap(async (boot, control) => {
+  const server = Deno.serve({ hostname: "127.0.0.1", port: boot.port }, handleRequest);
+  control.ready();
+  control.onStop(() => server.shutdown());
+});`}
+      </Code>
       <Code lang="ts">
         {`// denext.config.ts
 spa: { proxy: { target: "http://127.0.0.1:3773", prefixes: ["/api", "/ws"] } },
@@ -6923,8 +6966,9 @@ spawn(command, args, { env: { ...process.env, ...env }, stdio });`}
           <code>permissions.run</code>: denext&apos;s pinned runtime authorizes a fork of its own
           executable that has an IPC channel (<code>spawnSelf</code>, or a spawn of your own from
           {" "}
-          <code>childCommand</code>) itself. Under the stock runtime and <code>deno run</code>{" "}
-          the sidecar needs <code>permissions.run</code>{" "}
+          <code>childCommand</code>) itself. Under plain <code>deno run</code> the sidecar needs
+          {" "}
+          <code>permissions.run</code>{" "}
           to cover the executable (<code>["*"]</code>, since its installed path is only known on the
           user&apos;s machine), and <code>spawnSelf</code> throws the reason when it doesn&apos;t.
         </li>
@@ -7158,8 +7202,7 @@ sc.ready();`}
         </li>
         <li>
           The sidecar starts no window and no web engine. denext&apos;s pinned runtime admits it
-          only as a fork of the running app (the self-fork rule above); under the stock runtime or
-          {" "}
+          only as a fork of the running app (the self-fork rule above); under plain{" "}
           <code>deno run</code> the sidecar needs <code>permissions.run</code>{" "}
           over the executable, as <code>spawnSelf</code>{" "}
           does, with the same error. A detached sidecar bakes a write of{" "}
@@ -7809,8 +7852,9 @@ export default { desktop: { preload: "./desktop/preload.ts" } };`}
         <li>
           It goes only where the per-launch token goes: not into a frame whose request says so (
           <code>Sec-Fetch-Dest</code>; where the engine omits that header, only a same-origin frame
-          could get it), and not under the stock runtime (loopback). It needs{" "}
-          <a href="#desktop-runtime">denext's pinned runtime</a>.
+          could get it), and only on the memory transport (<a href="#desktop-runtime">
+            denext&apos;s pinned runtime
+          </a>, not dev loopback).
         </li>
         <li>
           <strong>It is trusted app code with the page's privileges.</strong>{" "}
@@ -7909,7 +7953,7 @@ await runDesktop({
 
       <h2 id="desktop-security">Security model</h2>
       <p>
-        Under the stock runtime any local process can reach the app's loopback port, so the page's
+        On loopback (during dev) any local process can reach the app's loopback port, so the page's
         only power is one gated bridge, and every request must pass all of: the per-launch token in
         {" "}
         <code>x-denext-desktop-token</code>, an <code>Origin</code> exactly equal to the window's,
@@ -8068,7 +8112,37 @@ await runDesktop({
           {" "}
           of its own.
         </li>
+        <li>
+          <code>run: {'{ module, mode: "worker" }'}</code>{" "}
+          runs a TypeScript or JavaScript module in-process as a Deno module <code>Worker</code>
+          {" "}
+          instead of spawning a child OS process (ideal for lightweight local background workers or
+          embedded services without subprocess overhead). The host delivers the bootstrap payload
+          over structured <code>postMessage</code> (never env or argv), and enforces fail-closed
+          {" "}
+          <code>Worker.deno.permissions</code> scoping (<code>strictPermissions</code> defaults to
+          {" "}
+          <code>true</code>, omitted <code>permissions.read</code> defaults to{" "}
+          <code>false</code>, and wildcard <code>netListen: [&quot;*&quot;]</code>{" "}
+          without outbound wildcard net is refused). Inside the worker, import{" "}
+          <code>onWorkerSidecarBootstrap</code> or <code>readWorkerSidecarBootstrap</code> from{" "}
+          <code>denext/desktop/sidecar-worker</code>{" "}
+          to receive the port, secrets and lifecycle hooks (<code>control.ready()</code> and{" "}
+          <code>control.onStop()</code>). Note that <code>mode: &quot;worker&quot;</code>{" "}
+          cannot be combined with <code>nodeModules</code>{" "}
+          (use the default subprocess mode for native Node-API addons).
+        </li>
       </ul>
+      <Code lang="ts">
+        {`// sidecar/indexer.ts (run: { module: "./sidecar/indexer.ts", mode: "worker" })
+import { onWorkerSidecarBootstrap } from "denext/desktop/sidecar-worker";
+
+onWorkerSidecarBootstrap(async (boot, control) => {
+  const server = Deno.serve({ hostname: "127.0.0.1", port: boot.port }, handleRequest);
+  control.ready();
+  control.onStop(() => server.shutdown());
+});`}
+      </Code>
       <Code lang="ts">
         {`// denext.config.ts
 desktop: {

@@ -1353,8 +1353,9 @@ the [plugin guide](https://denext.dev/docs/plugins) and
   hooks is code execution; `--allow-net` to localhost reaches local services and cloud metadata;
   `--allow-env` exposes secrets; `--allow-read` of the home directory exposes credentials; an allow
   scope follows symlinks that lead out of it. A grant to a proxy host is a grant to all it reaches.
-  Kernel enforcement is an opt-in preview in denext 4.x (the default `auto` applies nothing in
-  4.x; the full sandbox lands in 5.0): `--kernel-sandbox=enforce` on `deno run` / `serve` / `test`
+  Kernel enforcement ships in denext 5.0 as an explicit opt-in (`--kernel-sandbox=auto` remains in
+  preview and applies nothing by default while remaining runtime preconditions settle in 5.x):
+  `--kernel-sandbox=enforce` on `deno run` / `serve` / `test`
   / `bench` makes Linux (Landlock + seccomp) and macOS (Seatbelt) hold the grant for FFI, addons
   and children too, and `deno compile --kernel-sandbox=enforce` builds a program that confines
   itself (Linux, macOS; Windows: a job object + Low integrity for writes). A host name in
@@ -3128,7 +3129,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface BuildDesktopTarballOptions` — What buildDesktopTarball archives.
 - `interface BuildLinuxPackageOptions` — What buildDesktopDeb / buildDesktopRpm build.
 - `interface BuildMsiOptions` — What buildDesktopMsi builds.
-- `buildWorkerPermissions(permissions?: SidecarPermissions, options: { readonly port?: number }): DenoWorkerPermissions` — Build Deno WorkerOptions.deno.permissions from a sidecar's SidecarPermissions.
+- `buildWorkerPermissions(permissions?: SidecarPermissions, options: { readonly port?: number }): DenoWorkerPermissions` — Translate a sidecar's declared permissions into fail-closed Worker.deno.permissions options.
 - `interface BundledDesktopLibraries` — What bundleDesktopLibraries copied, and what it skipped.
 - `bundleDesktopLibraries(entryUrl: string, os: DesktopOs, bundle: string, target?: string, log?: (line: string) => void): Promise<BundledDesktopLibraries>` — Copy the app's native libraries (desktop.bundle.libraries) built for target into bundle: Contents/Frameworks in a macOS .app, lib/ in a Linux bundle directory, beside the .exe on Windows. A library whose file is missing fails the run, naming the path it looked for, unless its entry is optional (then it is skipped with a note); a file the bundle already has (one of the runtime's own) is never overwritten. On macOS call it before code-signing: the script's signing pass signs each library with the app's identity, inside out, before the bundle. Prints desktopLibrariesFfiNote when it copied any.
 - `bundleDesktopVcRuntime(dir: string, arch: DesktopWindowsArch, deps?: DesktopVcRuntimeDeps): Promise<boolean>` — Ship the VC++ 2015-2022 runtime DLLs arch's deno desktop binaries import (DESKTOP_VC_RUNTIME_DLLS) next to the bundle's .exe, so the packaged app runs with NO redistributable installed on the target (otherwise it dies at launch with a silent 0xC0000135 DLL-not-found). Microsoft permits this app-local deployment. They come from System32 (the installed redist) when packaging on Windows for the host's architecture, and each one must be a PE image of arch — a Windows on Arm System32 holds x64 VC++ DLLs beside the Arm64 ones. All or nothing: when any is missing or another machine's (or packaging off Windows, or for the other architecture), none is copied and a warning names the redistributable the target needs.
@@ -3883,7 +3884,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 
 ### `denext/desktop/sidecar-worker`
 
-- `buildWorkerPermissions(permissions?: SidecarPermissions, options: { readonly port?: number }): DenoWorkerPermissions` — Build Deno WorkerOptions.deno.permissions from a sidecar's SidecarPermissions.
+- `buildWorkerPermissions(permissions?: SidecarPermissions, options: { readonly port?: number }): DenoWorkerPermissions` — Translate a sidecar's declared permissions into fail-closed Worker.deno.permissions options.
 - `interface DenoWorkerPermissionObject` — Scoped permission descriptor accepted by Deno's WorkerOptions.deno.permissions.
 - `type DenoWorkerPermissions = "inherit" | "none" | DenoWorkerPermissionObject` — Deno WorkerOptions.deno.permissions value.
 - `type DenoWorkerPermissionValue = boolean | string[] | "inherit"` — A single Deno worker permission field value.

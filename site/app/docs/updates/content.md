@@ -45,7 +45,9 @@ that needs it, so a page that never calls it ships none of it.
 | `desktop`           | `app`, else `ui` | the `updates` capability verifies each manifest  | download, install and relaunch; else stage + apply the overlay |
 | `web`               | `web`            | the deployed build's version against this page's | `location.reload()`                                            |
 
-Every safety check stays where it was: signatures, the sequence that refuses a downgrade or a
+Every safety check stays where it was: signatures (ECDSA P-256 plus optional hybrid post-quantum
+ML-DSA-65 co-signing via `pqcPublicKey` / `pqcSignature`, verified natively by the desktop
+runtime), the sequence that refuses a downgrade or a
 replayed manifest, a full-app manifest's expiry and the same code signer, the native fingerprint.
 A target that is refused is listed in `failures` with the updater's own code (`signature`,
 `downgrade`, `expired`, `replayed`, `integrity`, `network`, …); nothing throws.

@@ -5,14 +5,12 @@ lead: What the kernel sandbox promises, cell by cell. For each permission, platf
 ---
 
 > [!IMPORTANT]
-> **An opt-in preview ships in denext 4.x; automatic enforcement lands in denext 5.0.** **Draft,
-> being validated.** The matrix below comes from the
-> design and the first runs of the escape-test corpus; cells can still change while the corpus is
-> validated on every kernel. The final matrix is published with the release, generated from the
-> same policy data `--kernel-sandbox-report` prints. Today the kernel holds these cells only in a
-> run that asks for `--kernel-sandbox=enforce` (or `broker`) on Linux or macOS, and in a program
-> compiled with it (the Windows column applies to compiled programs only); any other run is
-> Deno-only throughout ([What `enforce` does today](/docs/kernel-sandbox#what-enforce-does-today)).
+> **Opt-in in denext 5.0 (`--kernel-sandbox=enforce`); `auto` remains in preview.** The matrix below
+> reflects the active enforcement contract verified by the escape-test corpus and the policy data
+> `--kernel-sandbox-report` prints. In 5.0 the kernel holds these cells in any run that opts in with
+> `--kernel-sandbox=enforce` (or `broker`) on Linux or macOS, and in a program compiled with it (the
+> Windows column applies to compiled programs only); runs left on `auto` remain Deno-only by default
+> until `auto` exits preview in 5.x ([What `enforce` does today](/docs/kernel-sandbox#what-enforce-does-today)).
 
 ## How to read the matrix
 

@@ -853,8 +853,23 @@ unit-tested); the iOS halves were run on an iPhone — per-item status in
   `confirmAppUpdate`, published by `denext desktop publish-update`): the whole
   signed app swapped atomically, no downgrades, the same code-signing identity
   required (on macOS the same Team ID and a notarized build Gatekeeper accepts),
-  rolled back if the new version never confirms. —
+  rolled back if the new version never confirms, with optional hybrid
+  post-quantum ML-DSA-65 co-signing (`pqcPublicKey` / `pqcSignature`) verified
+  natively by the desktop runtime. —
   `src/desktop/updater.ts`, `src/desktop/app-updater.ts`.
+- **Custom title bars (`<WindowTitleBar>`), Worker sidecars & WebView controls** —
+  `<WindowTitleBar>` (`denext/desktop/window`) pairs with hidden/frameless
+  chrome to render platform-aware drag regions and safe-area traffic-light
+  padding; in-process module Worker sidecars (`run: { module, mode: "worker" }`,
+  `denext/desktop/sidecar-worker`) run lightweight background services inside a
+  fail-closed Deno `Worker` without spawning an OS subprocess;
+  `denext desktop add midi [--sysex]` bakes Web MIDI permissions; and embedded
+  WebViews support native tab suspension (`setSuspended` / `isSuspended`),
+  per-tab CPU%, full-page and clipped screenshots, per-cookie inspection and
+  deletion (including `HttpOnly`), OS hardware media keys / system Now Playing,
+  and strict per-tab process isolation (`isolatedProcess`). —
+  `src/desktop/window-title-bar.ts`, `src/desktop/sidecar-worker.ts`,
+  `src/desktop/sidecar.ts`.
 - **React Native / Expo apps on the web** ⚑ — `reactNative: true` (SPA mode)
   builds an Expo / React Native app's own source through react-native-web:
   `react-native` (and deep `Libraries/…` paths) resolves to react-native-web for
@@ -1009,12 +1024,27 @@ Details and caveats: [the Next migration guide](https://denext.dev/docs/migratin
 
 ## Ecosystem packages (first-party JSR)
 
-`@denext/photon`, `@denext/avif`, `@denext/og`, `@denext/pages-router`,
+`@denext/auth`, `@denext/photon`, `@denext/avif`, `@denext/og`, `@denext/pages-router`,
 `@denext/htmx`, `@denext/effect`, `@denext/openapi`, `@denext/graphql`, `@denext/react-router`,
-`@denext/content-collections`, `@denext/backend` — published independently. All zero-npm
-except the two deliberate npm bridges (`@denext/effect` → `npm:effect`, `@denext/graphql` →
-`npm:graphql-yoga`), which a consumer opts into. (The
-cache uses Deno's built-in `node:sqlite`.)
+`@denext/content-collections`, `@denext/backend`, `@denext/skia`, `@denext/supabase`,
+`@denext/lean` — published independently.
+
+- **`@denext/auth`** (`packages/auth`): split out of core in 5.0 — sessions, OAuth/OIDC presets,
+  passwords, magic links, passkeys, TOTP, API keys, and native bearer tokens.
+- **`@denext/skia`** (`packages/skia`): CanvasKit WASM 2D graphics, charts, gauges, sparklines,
+  and server-side PNG/WebP rendering.
+- **`@denext/supabase`** (`packages/supabase`): unified Supabase client & `@supabase/ssr` cookie
+  authentication backed by Brainwires `rust-supabase-client` v0.8.0 WASM, targeting Supabase Cloud,
+  self-hosted Supabase, or `@denext/backend` with zero client code changes.
+- **`@denext/lean`** (`packages/lean`): opt-in Lean 4 formal verification plugin for critical
+  security invariants and state machines (complementing denext's own `specs/lean/` proofs).
+- **Runtime 5.0 foundation**: exclusive denext runtime with Node.js v26.15.1
+  compatibility (including post-quantum `ML-KEM`, `ML-DSA`, and `SLH-DSA`), `rtci` v1.3.0 WebRTC,
+  TypeScript 7.1.2 stable program API (`src/ts/program-api.ts`), hybrid PQC runtime & updater
+  signing, and new 5.0 examples (`examples/webgpu`, `examples/rn-skia`, `examples/r3f`).
+  All zero-npm except deliberate npm bridges (`@denext/effect` → `npm:effect`,
+  `@denext/graphql` → `npm:graphql-yoga`), which a consumer opts into. (The
+  cache uses Deno's built-in `node:sqlite`.)
 
 ## End-to-end typed API surface
 

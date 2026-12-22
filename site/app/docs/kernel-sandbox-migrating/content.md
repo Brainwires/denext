@@ -101,9 +101,9 @@ If an unexpected refusal hits a non-compiled CLI run in CI or production, lower 
 editing commands or widening permissions to `-A`:
 
 ```sh
-DENO_KERNEL_SANDBOX=warn deno task start
+DENO_KERNEL_SANDBOX=warn denext task start
 # or, as a temporary fallback to Deno-only checks:
-DENO_KERNEL_SANDBOX=off deno task start
+DENO_KERNEL_SANDBOX=off denext task start
 ```
 
 `DENO_KERNEL_SANDBOX` only lowers the mode (never raises it), is read before any `--env-file`, and

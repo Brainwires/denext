@@ -5,7 +5,7 @@ lead: Something that worked before fails under the kernel sandbox. How to tell w
 ---
 
 > [!IMPORTANT]
-> **An opt-in preview ships in denext 4.x; automatic enforcement lands in denext 5.0.** Today the
+> **Opt-in in denext 5.0 (`--kernel-sandbox=enforce`); `auto` remains in preview.** Today the
 > kernel refuses things only in a `deno run`, `deno serve`, `deno test` or `deno bench` started
 > with `--kernel-sandbox=enforce` or `broker` (or a `deno.json` that sets it) on Linux or macOS, and
 > in a program compiled with it. This page

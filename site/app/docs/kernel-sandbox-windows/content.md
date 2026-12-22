@@ -5,7 +5,7 @@ lead: What the kernel sandbox holds on Windows, and what it doesn't. A job objec
 ---
 
 > [!IMPORTANT]
-> **An opt-in preview ships in denext 4.x; automatic enforcement lands in denext 5.0.**
+> **Opt-in in denext 5.0 (`--kernel-sandbox=enforce`); `auto` remains in preview.**
 > **Status:** a program compiled with `deno compile --kernel-sandbox=enforce` for Windows gets the
 > small tier below. `deno run` on Windows has no enforcer (`enforcerBuilt: false`), so
 > `--kernel-sandbox=enforce` and `broker` refuse to start there: by the time `deno run` could lower

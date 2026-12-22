@@ -25,10 +25,10 @@ dependencies can do through Deno, and they make an attacker work harder. They ar
 that holds against code that is determined to get out, and they are not a replacement for running
 the process as a low-privilege user, in a container, or behind a firewall.
 
-Kernel enforcement of the same grants is **in development** for denext's Deno: Landlock and
-seccomp on Linux, Seatbelt on macOS, a job object on Windows, and a supervisor for rules too fine
-for the kernel. The full system, with automatic enforcement, lands in denext 5.0. denext 4.x
-ships an opt-in preview, off unless you ask for it: `--kernel-sandbox=warn` and
+Kernel enforcement of the same grants ships in denext 5.0 as an explicit opt-in on denext's Deno:
+Landlock and seccomp on Linux, Seatbelt on macOS, a job object on Windows, and a supervisor for
+rules too fine for the kernel. `--kernel-sandbox=auto` remains in preview in 5.0 (off by default
+while remaining runtime preconditions settle in 5.x): `--kernel-sandbox=warn` and
 `--kernel-sandbox-report` report, and `--kernel-sandbox=enforce` makes the operating system hold
 the grant for `deno run`, `deno serve`, `deno test` and `deno bench` on Linux and macOS (and for a
 program compiled with it), so FFI, addons and subprocesses are held to it too. Rules no kernel can

@@ -46240,19 +46240,10 @@
           "slug": "buildWorkerPermissions",
           "kind": "function",
           "signature": "buildWorkerPermissions(permissions?: SidecarPermissions, options: { readonly port?: number }): DenoWorkerPermissions",
-          "doc": "Build Deno WorkerOptions.deno.permissions from a sidecar's SidecarPermissions.",
-          "docFull": "Build Deno `WorkerOptions.deno.permissions` from a sidecar's {@linkcode SidecarPermissions}.\n\nReturns `\"inherit\"` when `permissions` is `undefined` (the worker safely inherits the host app's\nown permission set without escalating). When `permissions` is specified, returns a scoped\n{@linkcode DenoWorkerPermissionObject} combining the declared grants (and loopback access to\n`port` when present).",
-          "params": [
-            {
-              "name": "permissions",
-              "doc": "Optional sidecar permission declaration."
-            },
-            {
-              "name": "options",
-              "doc": "Optional port bound by the sidecar."
-            }
-          ],
-          "returns": "Deno worker permission specification.",
+          "doc": "Translate a sidecar's declared permissions into fail-closed Worker.deno.permissions options.",
+          "docFull": "Translate a sidecar's declared permissions into fail-closed `Worker.deno.permissions` options.",
+          "params": [],
+          "returns": "",
           "examples": [],
           "denextOnly": true
         },
@@ -69377,19 +69368,10 @@
           "slug": "buildWorkerPermissions",
           "kind": "function",
           "signature": "buildWorkerPermissions(permissions?: SidecarPermissions, options: { readonly port?: number }): DenoWorkerPermissions",
-          "doc": "Build Deno WorkerOptions.deno.permissions from a sidecar's SidecarPermissions.",
-          "docFull": "Build Deno `WorkerOptions.deno.permissions` from a sidecar's {@linkcode SidecarPermissions}.\n\nReturns `\"inherit\"` when `permissions` is `undefined` (the worker safely inherits the host app's\nown permission set without escalating). When `permissions` is specified, returns a scoped\n{@linkcode DenoWorkerPermissionObject} combining the declared grants (and loopback access to\n`port` when present).",
-          "params": [
-            {
-              "name": "permissions",
-              "doc": "Optional sidecar permission declaration."
-            },
-            {
-              "name": "options",
-              "doc": "Optional port bound by the sidecar."
-            }
-          ],
-          "returns": "Deno worker permission specification.",
+          "doc": "Translate a sidecar's declared permissions into fail-closed Worker.deno.permissions options.",
+          "docFull": "Translate a sidecar's declared permissions into fail-closed `Worker.deno.permissions` options.",
+          "params": [],
+          "returns": "",
           "examples": [],
           "denextOnly": true
         },

@@ -41,7 +41,7 @@ Each line: what to set → where it is documented. Config keys go in
   the first signs). →
   [Cookies are secure by default](/docs/deploy#7-cookies-are-secure-by-default)
 - `AUTH_SECRET` (or `NEXTAUTH_SECRET` for migrated apps) — at least **32 random
-  characters**; signs `denext/auth` and migrated `next-auth` / Auth.js sessions,
+  characters**; signs `@denext/auth` and migrated `next-auth` / Auth.js sessions,
   OAuth state cookies and PKCE verifiers across restarts and replicas. →
   [Authentication](/docs/auth)
 - `DENEXT_ACTION_ID_SECRET` — at least **16 random characters**; salts build-time

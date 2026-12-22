@@ -5,7 +5,7 @@ lead: Kernel-enforced permissions. When a run's --allow-* grant can't change, th
 ---
 
 > [!IMPORTANT]
-> **An opt-in preview ships in denext 4.x; automatic enforcement lands in denext 5.0.** The pages
+> **Opt-in in denext 5.0 (`--kernel-sandbox=enforce`); `auto` remains in preview.** The pages
 > in this section describe the full design and say where a part isn't built yet. The preview
 > enforces when you ask it to: `--kernel-sandbox=enforce` confines `deno run`, `deno serve`,
 > `deno test` and `deno bench` on Linux and macOS, and `deno compile --kernel-sandbox=enforce`
@@ -61,7 +61,7 @@ for it with `--kernel-sandbox=enforce`:
   nor a `test` or `bench` whose workspace members bring permission sets of their own (the kernel
   holds the top-level grant only). `deno lint` and the language server's lint plugins
   are neither covered nor refused: they run with no kernel sandbox (`deno lint` warns when
-  `deno.json` sets the key), until confining them lands before 5.0.
+  `deno.json` sets the key), until confining them lands in a 5.x release.
 
 > [!WARNING]
 > **Don't put `"kernelSandbox": "enforce"` in `deno.json`.** The key applies to every command that
@@ -245,10 +245,9 @@ with an external permission broker can't use `enforce`: its grant isn't fixed.
 
 ## When it switches on
 
-**Status:** in denext 4.x nothing switches on by itself. The preview's settings take effect only
-when you opt in with the flag, the `deno.json` key or a mode baked by `deno compile`
-([Modes](#modes)). The table below is the design: automatic enforcement for the fixed contexts
-below, bare CI runs included, comes with the full sandbox in denext 5.0.
+**Status:** in denext 5.0 nothing switches on by itself while `auto` remains in preview. Settings
+take effect when you opt in with the flag, the `deno.json` key or a mode baked by `deno compile`
+([Modes](#modes)). The table below describes automatic enforcement once `auto` exits preview in 5.x.
 
 The kernel layer can only narrow. If a prompt could widen the grant halfway through a run, a
 kernel policy fixed at startup would be wrong. So the sandbox switches on by itself **only when
@@ -286,8 +285,8 @@ Two consequences are worth knowing up front:
 **Status:** the preview accepts all five modes, from the command-line flag, the `deno.json` key or
 `deno compile`, and changes nothing unless you ask for it. `warn` reports; `enforce` applies the
 policy to `deno run`, `deno serve`, `deno test` and `deno bench` on Linux and macOS, taking Mode B
-where a rule needs it; `broker` runs Mode B on Linux and macOS; `auto` applies nothing in denext
-4.x. Automatic enforcement arrives with the full sandbox in denext 5.0.
+where a rule needs it; `broker` runs Mode B on Linux and macOS; `auto` remains in preview and
+applies nothing by default in denext 5.0 until remaining runtime preconditions settle in 5.x.
 
 One setting picks the behaviour:
 

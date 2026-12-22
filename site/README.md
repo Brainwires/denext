@@ -7,13 +7,13 @@ the demo of the claim. The one exception is `/search`, whose results list is a
 `"use client"` island, so only that route picks up a hydration bundle.
 
 ```sh
-deno task dev           # http://localhost:3000
-deno task export        # → out/  (pure HTML; client JS only under /search)
-deno task search-index  # out/search-index.json from the exported HTML (+ public/ for dev)
-deno task start         # serve the production build
+denext task dev           # http://localhost:3000
+denext task export        # → out/  (pure HTML; client JS only under /search)
+denext task search-index  # out/search-index.json from the exported HTML (+ public/ for dev)
+denext task start         # serve the production build
 ```
 
-When you run `deno task export`, the console reports each route it wrote and
+When you run `denext task export`, the console reports each route it wrote and
 finishes with the total (most of them are the generated `/docs/api/**` reference
 pages):
 
@@ -23,10 +23,10 @@ pages):
   /search -> search/index.html
   / -> index.html
 
-  Exported 1005 page(s) to out
+  Exported 1000+ page(s) to out
 ```
 
-1004 of those 1005 pages ship no client JS — view source on any docs page: no
+Every exported docs page except `/search` ships no client JS — view source on any docs page: no
 `<script>` at all (the landing page's one `<script>` is JSON-LD structured data,
 not code). `/search` is the single route with a bundle — its island fetches
 `search-index.json` and ranks it in the browser.

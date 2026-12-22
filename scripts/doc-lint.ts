@@ -47,6 +47,7 @@ export const DOC_LINT_MODULES: readonly string[] = [
   "src/desktop/clerk.ts",
   "src/mobile/clerk.ts",
   "src/desktop/window.ts",
+  "src/desktop/sidecar-worker.ts",
   "src/desktop/app.ts",
   "src/updates/mod.ts",
   "src/expo/apple-authentication.ts",

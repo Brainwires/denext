@@ -8,7 +8,7 @@ First-class Supabase client & `@supabase/ssr`-compatible cookie authentication p
 cd examples/supabase
 SUPABASE_URL=https://your-project.supabase.co \
 SUPABASE_PUBLISHABLE_KEY=sb_publishable_... \
-deno task dev
+denext task dev
 ```
 
 Or point `SUPABASE_URL` at a local `@denext/backend({ supabase })` server with zero client code changes.

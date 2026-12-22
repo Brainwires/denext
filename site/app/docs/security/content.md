@@ -84,10 +84,10 @@ Before the tables — the architectural facts that make many rows `🔵 N/A`:
    under explicit `--allow-*` grants, so an RCE or path traversal that did land
    is limited to what those grants allow through Deno's own APIs. They are
    checks inside Deno, not a sandbox: a subprocess, FFI or a native addon goes
-   around them. Kernel enforcement is in development: denext 4.x ships an opt-in preview, off
-   unless you ask for it, in which `--kernel-sandbox=enforce` makes the operating system hold the
-   grant for `deno run`, `serve`, `test` and `bench` on Linux and macOS (and for a program compiled
-   with it), with the documented gaps its report lists. The full system, with automatic enforcement, lands in denext 5.0
+   around them. Kernel enforcement ships in denext 5.0 as an explicit opt-in (`--kernel-sandbox=enforce`
+   for `deno run`, `serve`, `test` and `bench` on Linux and macOS, plus compiled binaries and
+   `desktop.permissions: "strict"`), while `--kernel-sandbox=auto` remains in preview (changes
+   nothing by default) until the remaining runtime preconditions settle in 5.x
    ([Kernel sandbox](/docs/kernel-sandbox)). See
    [Permissions](/docs/permissions) for the grants that amount to full trust, and
    [Permission flags are guardrails](#permission-flags-are-guardrails).

@@ -292,6 +292,7 @@ function resolveWorkerNetPermission(
   return merged.size > 0 ? [...merged] : false;
 }
 
+/** Translate a sidecar's declared permissions into fail-closed `Worker.deno.permissions` options. */
 export function buildWorkerPermissions(
   permissions?: SidecarPermissions,
   options: { readonly port?: number } = {},

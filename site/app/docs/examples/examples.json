@@ -753,7 +753,7 @@
       ],
       "hasReadme": true,
       "category": "apis",
-      "run": "cd examples/supabase\nSUPABASE_URL=https://your-project.supabase.co \\\nSUPABASE_PUBLISHABLE_KEY=sb_publishable_... \\\ndeno task dev",
+      "run": "cd examples/supabase\nSUPABASE_URL=https://your-project.supabase.co \\\nSUPABASE_PUBLISHABLE_KEY=sb_publishable_... \\\ndenext task dev",
       "runFrom": "root"
     },
     {

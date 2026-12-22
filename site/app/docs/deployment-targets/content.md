@@ -66,7 +66,7 @@ database, an object store and a migrations step:
 
 ## Deno Deploy
 
-Point the entrypoint at `jsr:@denext/denext@^4.0.0/cli` with `start .` (or run
+Point the entrypoint at `jsr:@denext/denext@^5.0.0/cli` with `start .` (or run
 `deno task build` in a build step), or let the `denoDeploy()` preset write the entrypoint:
 `deploy: { adapter: denoDeploy({ org, app }) }` in `denext.config.ts` makes every build write
 `denext.deploy.ts`, which registers the build's schedules with `Deno.cron` at its top level (where
@@ -99,14 +99,14 @@ Recipe: [Deployment › Deno Deploy](/docs/deploy#deno-deploy).
 
 A unit that runs
 `deno run --allow-net --allow-read --allow-env --allow-write=.denext
-jsr:@denext/denext@^4.0.0/cli start .`
+jsr:@denext/denext@^5.0.0/cli start .`
 (`genericHost()` writes the network grant as `--allow-net-connect` plus an `--allow-net-listen`
 for its loopback port on denext's toolchain) with `Restart=always`, `Environment=PORT=3000` and the secrets;
-`denext task build` (or `deno task build`) in the deploy step, then `systemctl restart my-app`. Front it
+`denext task build` in the deploy step, then `systemctl restart my-app`. Front it
 with nginx or Caddy for TLS and the connection ceiling. For a zero-downtime
 restart run two units on two ports and switch the upstream, or accept the drain
-window (below). A `Deno.SQL` Postgres client needs the unit's `deno` to be denext's
-toolchain (`denext runtime path`). Long-lived work in `services/` runs inside this one
+window (below). In denext 5.0, every `start` unit must run on denext's
+toolchain (`denext runtime path`) — upstream Deno is refused. Long-lived work in `services/` runs inside this one
 process under [a supervisor](/docs/services), so the unit's restart policy only has to cover
 the server. Recipe:
 [Deployment › Self-host](/docs/deploy#self-host-systemd).

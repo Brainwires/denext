@@ -48,7 +48,7 @@ what its route files say. Version 1 only ever gains fields; a breaking change bu
 
 A **deploy adapter** turns the manifest into a target's files. Name one in `denext.config.ts`
 (`denext create` maps `denext/deploy`; an older project adds
-`"denext/deploy": "jsr:@denext/denext@^4/deploy"` to `deno.json`'s imports):
+`"denext/deploy": "jsr:@denext/denext@^5/deploy"` to `deno.json`'s imports):
 
 ```ts
 // denext.config.ts
@@ -184,7 +184,7 @@ RUN deno task build
 # Prisma adapter). The build above already downloaded it into DENO_DIR and verified its SHA-256;
 # `runtime path` re-verifies it and the link puts it first on PATH for everything below.
 RUN mkdir -p /deno-dir/toolchain-bin && \
-  ln -sf "$(deno run -A --config deno.json jsr:@denext/denext@^4.0.0/cli runtime path)" /deno-dir/toolchain-bin/deno
+  ln -sf "$(deno run -A --config deno.json jsr:@denext/denext@^5.0.0/cli runtime path)" /deno-dir/toolchain-bin/deno
 ENV PATH=/deno-dir/toolchain-bin:$PATH
 
 # Hand the memory a load burst leaves behind back to the OS once the server goes idle (a full
@@ -215,7 +215,7 @@ STOPSIGNAL SIGTERM
 # Its --allow-net is split by direction (the toolchain's Deno has it): the server may listen
 # only on port 3000 (0.0.0.0, [::], 127.0.0.1, localhost) and connect anywhere, so no
 # dependency can open a listener of its own. A new port needs --allow-net-listen changed too.
-CMD ["deno", "run", "--allow-net-connect", "--allow-net-listen=:3000,[::]:3000", "--allow-read", "--allow-env", "--allow-write=.denext", "jsr:@denext/denext@^4.0.0/cli", "start", "."]
+CMD ["deno", "run", "--allow-net-connect", "--allow-net-listen=:3000,[::]:3000", "--allow-read", "--allow-env", "--allow-write=.denext", "jsr:@denext/denext@^5.0.0/cli", "start", "."]
 ```
 
 `denext build` / `denext export` set `DENEXT_PHASE=build` while they run: a `RUN deno task build`
@@ -464,7 +464,7 @@ anything. Without it the Logs page says so; `denext stack logs` works either way
 
 ### Deno Deploy
 
-Push the repo and point the entrypoint at `jsr:@denext/denext@^4.0.0/cli` with args
+Push the repo and point the entrypoint at `jsr:@denext/denext@^5.0.0/cli` with args
 `start .`, or add a build step running `deno task build`. Deno Deploy provides
 TLS and autoscaling; still set a per-instance `maxConcurrency` (§1) and your
 secrets (`SESSION_SECRET`, etc.) as environment variables.
@@ -493,7 +493,7 @@ Environment=SESSION_SECRET=…
 Environment=DENEXT_CANONICAL_ORIGIN=https://example.com
 # The toolchain binary `denext runtime path` prints (here linked into the app's DENO_DIR).
 Environment=DENO_DIR=/srv/my-app/.deno
-ExecStart=/srv/my-app/.deno/bin/deno run --allow-net --allow-read --allow-env --allow-write=.denext jsr:@denext/denext@^4.0.0/cli start .
+ExecStart=/srv/my-app/.deno/bin/deno run --allow-net --allow-read --allow-env --allow-write=.denext jsr:@denext/denext@^5.0.0/cli start .
 Restart=always
 [Install]
 WantedBy=multi-user.target

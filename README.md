@@ -436,12 +436,12 @@ A project is a `deno.json` with the JSX settings, the import map and the lint pl
     "lib": ["deno.window", "dom", "dom.iterable", "dom.asynciterable"]
   },
   "imports": {
-    "denext": "jsr:@denext/denext@^4.0.0",
-    "denext/jsx-runtime": "jsr:@denext/denext@^4.0.0/jsx-runtime",
-    "denext/server": "jsr:@denext/denext@^4.0.0/server",
-    "denext/client": "jsr:@denext/denext@^4.0.0/client"
+    "denext": "jsr:@denext/denext@^5.0.0",
+    "denext/jsx-runtime": "jsr:@denext/denext@^5.0.0/jsx-runtime",
+    "denext/server": "jsr:@denext/denext@^5.0.0/server",
+    "denext/client": "jsr:@denext/denext@^5.0.0/client"
   },
-  "lint": { "plugins": ["jsr:@denext/denext@^4.0.0/lint-plugin"] }
+  "lint": { "plugins": ["jsr:@denext/denext@^5.0.0/lint-plugin"] }
 }
 ```
 
@@ -459,9 +459,11 @@ in the [API reference](https://denext.dev/docs/api); every config key in
 
 **Build** — [Typed API](https://denext.dev/docs/typed-api) ·
 [Server Actions](https://denext.dev/docs/server-actions) · [Live](https://denext.dev/docs/live) ·
-[Auth](https://denext.dev/docs/auth) · [Databases](https://denext.dev/docs/database) ·
-[Backend](https://denext.dev/docs/backend) · [Jobs](https://denext.dev/docs/jobs) · [Content collections](https://denext.dev/docs/content-collections)
-· [Testing](https://denext.dev/docs/testing)
+[Auth (`@denext/auth`)](https://denext.dev/docs/auth) · [Databases](https://denext.dev/docs/database) ·
+[Backend](https://denext.dev/docs/backend) · [Supabase](https://denext.dev/docs/supabase) ·
+[Skia](https://denext.dev/docs/skia) · [Lean 4](https://denext.dev/docs/lean) ·
+[Jobs](https://denext.dev/docs/jobs) · [Content collections](https://denext.dev/docs/content-collections)
+· [Testing](https://denext.dev/docs/testing) · [Upgrading to 5.0](https://denext.dev/docs/upgrading-to-5)
 
 **Ship** — [Deployment](https://denext.dev/docs/deploy) · [Desktop apps](https://denext.dev/docs/desktop)
 · [Mobile](https://denext.dev/docs/mobile) · [App backend](https://denext.dev/docs/app-backend) ·

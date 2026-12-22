@@ -100,6 +100,7 @@ export const NAV: {
       { slug: "testing", label: "Testing" },
       { slug: "toolchain", label: "Deno toolchain" },
       { slug: "runtime-channel", label: "Runtime channel" },
+      { slug: "runtime-repin", label: "Runtime re-pin runbook" },
       { slug: "doctor-audit", label: "Doctor & audit" },
       { slug: "ui", label: "Project UI" },
       { slug: "deploy", label: "Deployment" },

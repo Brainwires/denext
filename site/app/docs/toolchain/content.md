@@ -428,7 +428,7 @@ instead, or write the step itself as a denext verb:
 {
   "tasks": {
     // denext's own test verb (`deno test -A` on the toolchain); what `denext create` scaffolds
-    "test": "deno run -A jsr:@denext/denext@^4.0.0/cli test",
+    "test": "deno run -A jsr:@denext/denext@^5.0.0/cli test",
     // or run any deno subcommand on it, arguments verbatim
     "test:raw": "denext deno test -A"
   }
@@ -587,7 +587,8 @@ native check also:
 
 denext's own tooling reaches TypeScript in one place, `src/ts/`: the engine choice
 (`engine.ts`), the type check the dev overlay runs (`check.ts`) and TypeScript's program API for
-the parity extractors (`program-api.ts`, TypeScript 7.0's IPC client until 7.1's stable API).
+the parity extractors (`program-api.ts`, using TypeScript 7.1.2's stable `typescript/async` and
+`typescript/ast` APIs).
 
 ## TypeScript 7 language server
 
@@ -1166,7 +1167,9 @@ OS's text to speech ([Our Deno Desktop runtime](/docs/desktop-runtime#overlay-wi
 `3.0.0-denext.36` (there is no `3.0.0-denext.35` release; its build failed to sign) hardens the external permission broker's protocol v2 ([GHSA-hwpf-vw93-r9fx](https://github.com/Brainwires/deno/security/advisories/GHSA-hwpf-vw93-r9fx), [GHSA-4qvf-mqh2-vr9r](https://github.com/Brainwires/deno/security/advisories/GHSA-4qvf-mqh2-vr9r), [GHSA-24pj-m45j-9pjf](https://github.com/Brainwires/deno/security/advisories/GHSA-24pj-m45j-9pjf)) and `Deno.openRoot`, takes rtci 0.5's WebRTC security fixes, fixes the op contexts' lifetime, makes `fs.rm` retry like Node and remove read-only files on Windows, and moves Deno Desktop to laufey 0.9.3.
 `3.0.0-denext.37` adds the Origin Private File System (`navigator.storage`) and `Deno.dock.setProgress`, moves V8 to 15.6.75.97, takes rtci 0.6's WebRTC security fixes, and fixes a freed stream sink ([GHSA-rjpj-wv2g-9368](https://github.com/Brainwires/deno/security/advisories/GHSA-rjpj-wv2g-9368)), internal ops reachable from user code ([GHSA-qjq8-7hqp-ccpr](https://github.com/Brainwires/deno/security/advisories/GHSA-qjq8-7hqp-ccpr)), an unchecked native response pointer ([GHSA-fq38-8phh-2cfp](https://github.com/Brainwires/deno/security/advisories/GHSA-fq38-8phh-2cfp)) and a forked child's inherited IPC channel ([GHSA-h663-vw3h-5vrh](https://github.com/Brainwires/deno/security/advisories/GHSA-h663-vw3h-5vrh)), plus `node:sqlite` TEXT with a NUL, exit code 134 for `--abort-on-uncaught-exception` on Windows and `deno install -g`'s skipped-script advice. It is published on GitHub but the runtime channel doesn't offer it: its compatibility check found a type-declaration conflict with denext, and `3.0.0-denext.38` carries its fixes.
 `3.0.0-denext.38` carries `3.0.0-denext.37`'s work with the OPFS directory types fixed, moves V8 to 15.8.62.91 (Chrome Stable 158) and holds V8 to Chrome Stable, lets `worker.terminate()` interrupt a worker running synchronous code (with a V8 patch for optimized loops that create arrays), gives `Deno.serve` default header and keep-alive timeouts and size-limit options, keeps sub-millisecond file times in `Deno.stat` and `node:fs`, bounds a chunked request body's reads by its payload, runs the type checker on its own thread, adds `unix:$DENO_DESKTOP_IPC` and laufey 0.11.0's vibrancy `state` and `cornerRadius` to Deno Desktop, and fixes Node compatibility (dual-stack listening on Windows, `node:http` retries, zstd frames, `process.abort()`'s exit code on Windows, `node:test` and `Buffer`).
-The [runtime reference](/docs/runtime-reference) lists every addition by the version it arrived in.
+`3.0.0-denext.39` through `3.0.0-denext.49` advance Deno Desktop through laufey 0.19 (API 72): OS-attached child windows, native OS speech recognition, Browser Waves 2–4, native WebView tab suspension (`setSuspended` / `isSuspended`), per-tab CPU%, full-page and clipped WebView screenshots, per-cookie inspection and deletion (including `HttpOnly`), OS hardware media keys and system Now Playing integration, and strict per-tab process isolation (`isolatedProcess`).
+`3.0.0-denext.50` through `3.0.0-denext.52` bring the Node.js compatibility layer up to Node.js v26.15.1 parity (including post-quantum crypto `ML-KEM`, `ML-DSA`, and `SLH-DSA`), add native `aws-lc-rs` hybrid PQC verification for the runtime channel and desktop updater, and upgrade the WebRTC engine to `rtci` v1.3.0 (`rtci-host` 0.8.0).
+The [runtime reference](/docs/runtime-reference) lists every addition by the version it arrived in, and the [runtime re-pin runbook](/docs/runtime-repin) documents how denext pins a new runtime release.
 
 ### Support across denext releases
 

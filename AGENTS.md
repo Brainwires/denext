@@ -1349,8 +1349,9 @@ the [plugin guide](https://denext.dev/docs/plugins) and
   hooks is code execution; `--allow-net` to localhost reaches local services and cloud metadata;
   `--allow-env` exposes secrets; `--allow-read` of the home directory exposes credentials; an allow
   scope follows symlinks that lead out of it. A grant to a proxy host is a grant to all it reaches.
-  Kernel enforcement is an opt-in preview in denext 4.x (the default `auto` applies nothing in
-  4.x; the full sandbox lands in 5.0): `--kernel-sandbox=enforce` on `deno run` / `serve` / `test`
+  Kernel enforcement ships in denext 5.0 as an explicit opt-in (`--kernel-sandbox=auto` remains in
+  preview and applies nothing by default while remaining runtime preconditions settle in 5.x):
+  `--kernel-sandbox=enforce` on `deno run` / `serve` / `test`
   / `bench` makes Linux (Landlock + seccomp) and macOS (Seatbelt) hold the grant for FFI, addons
   and children too, and `deno compile --kernel-sandbox=enforce` builds a program that confines
   itself (Linux, macOS; Windows: a job object + Low integrity for writes). A host name in

@@ -8,7 +8,7 @@ import { kernelSandboxNav } from "../../../lib/kernel-sandbox.ts";
 export const metadata = {
   title: "Migrating to the kernel sandbox",
   description:
-    "Step-by-step guide to preparing a denext 4.x app, CI workflow, compiled binary or desktop app for automatic kernel sandbox enforcement in denext 5.0.",
+    "Step-by-step guide to preparing an app, CI workflow, compiled binary or desktop app for opt-in kernel sandbox enforcement in denext 5.0 and automatic enforcement once auto exits preview in 5.x.",
 };
 
 export default async function KernelSandboxMigrating() {

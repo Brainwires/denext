@@ -521,7 +521,7 @@ jobs:
         </code>).
       </p>
       <Code lang="ts">
-        {`// tests/e2e/counter.test.ts — run with: deno test -A tests/e2e/
+        {`// tests/e2e/counter.test.ts — run with: denext test tests/e2e/
 import { assertEquals } from "@std/assert";
 import { launch } from "@astral/astral";
 
@@ -530,7 +530,7 @@ const ORIGIN = \`http://127.0.0.1:\${PORT}\`;
 
 async function startDev(): Promise<() => Promise<void>> {
   const child = new Deno.Command("deno", {
-    args: ["run", "-A", "jsr:@denext/denext@^4.0.0/cli", "dev", ".", "--port", String(PORT)],
+    args: ["run", "-A", "jsr:@denext/denext@^5.0.0/cli", "dev", ".", "--port", String(PORT)],
     stdout: "null",
     stderr: "inherit",
   }).spawn();

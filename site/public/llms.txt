@@ -38,6 +38,8 @@
 
 ## Docs
 
+- [Upgrading to 5.0](https://denext.dev/docs/upgrading-to-5): breaking changes in 5.0 — denext runtime
+  required, `@denext/auth` split, `denext runtime` CLI, and kernel sandbox opt-in status.
 - [Full guide for AI tools](https://denext.dev/llms-full.txt): the complete rules, import map, common
   tasks, and an API-surface summary — load this to write denext.
 - [API reference](https://denext.dev/docs/api): every public symbol with signatures.
@@ -53,6 +55,16 @@
   scoped by row-level security (`db()`), realtime from tables, auto-REST with a typed client,
   and Supabase's APIs (`/auth/v1`, `/rest/v1`, `/storage/v1`, realtime, `/functions/v1`)
   so the stock `@supabase/supabase-js` client works unchanged; Vault, queues, pgvector, webhooks.
+- [Supabase](https://denext.dev/docs/supabase): the opt-in `@denext/supabase` plugin powered by
+  `rust-supabase-client` v0.8.0 WASM + `@supabase/ssr` cookie auth, targeting Supabase Cloud,
+  self-hosted Supabase, or `@denext/backend`.
+- [Skia graphics & charts](https://denext.dev/docs/skia): the opt-in `@denext/skia` plugin — CanvasKit
+  WASM charts, gauges, sparklines, and server-side PNG/WebP rendering.
+- [Formal verification with Lean 4](https://denext.dev/docs/lean): opt-in `@denext/lean` plugin for
+  formally verifying security invariants and state machines with Lean 4.
+- [Kernel sandbox](https://denext.dev/docs/kernel-sandbox): opt-in OS-level permission enforcement
+  (Landlock/seccomp on Linux, Seatbelt on macOS, job objects on Windows) with
+  `--kernel-sandbox=enforce`.
 - [Scheduled jobs](https://denext.dev/docs/jobs): `defineJob` in `jobs/<name>.ts`, cron schedules,
   `runJob()` / `denext job <name>`, run history.
 - [denext's Deno toolchain](https://denext.dev/docs/toolchain): the pinned Deno build project verbs run on
@@ -60,6 +72,8 @@
 - [The runtime channel](https://denext.dev/docs/runtime-channel): which runtime release runs and why
   (`DENEXT_RUNTIME`, a project pin, your default, the bundled one), `denext runtime upgrade | use
   | list | version`, the dependency-age hold, and yanked and revoked releases.
+- [Runtime re-pin runbook](https://denext.dev/docs/runtime-repin): atomic single-commit procedure for
+  updating denext's pinned Deno toolchain and Deno Desktop runtime releases.
 - [Runtime reference](https://denext.dev/docs/runtime-reference): everything denext's Deno does differently
   from stock Deno 2.9.8 (APIs, flags, environment variables, Node.js and npm behavior, the
   supply-chain gates, permissions, the Deno Desktop APIs, and the fixes it carries), by area.
