@@ -120,14 +120,10 @@ Where a vendored Rust crate offers an `OR` choice including LGPL (for example `r
 
 Pre-publish hygiene items verified during the 5.0 notices audit:
 
-1. **`@denext/swc` `THIRD-PARTY-LICENSES.md` refresh:** `packages/swc/Cargo.toml` pins
-   `swc_core = "=76.0.0"` (`@denext/swc@76.0.2`), while `packages/swc/THIRD-PARTY-LICENSES.md` was
-   last generated against `swc 74.0.0`. Re-run `deno task licenses:swc` before publishing
-   `@denext/swc` for 5.0.
-2. **Explicit `"license"` field in workspace `deno.json` manifests:** Every package under
-   `packages/` ships a `LICENSE` file, and 10 of 19 declare `"license"` in `deno.json`. The
-   remaining 9 (`avif`, `docs-corpus`, `effect`, `htmx`, `lightningcss`, `og`, `pages-router`,
-   `photon`, `swc`) should add matching `"license"` fields to their `deno.json` manifests for
-   automated JSR / SBOM tooling.
+1. **`@denext/swc` `THIRD-PARTY-LICENSES.md` refreshed:** Regenerated against `swc_core = "=76.0.0"`
+   (`@denext/swc@76.0.2`, 253 crates) via `deno task licenses:swc`.
+2. **Explicit `"license"` field in all 19 workspace `deno.json` manifests:** Every package under
+   `packages/` declares an SPDX `"license"` field matching its `LICENSE` file (`Apache-2.0` for
+   `avif`/`photon`/`swc`, `MPL-2.0` for `lightningcss`, `MIT` for the remaining 15 packages).
 3. **`libz-sys` upstream tracking:** `Brainwires/deno` pins `libz-sys 1.1.20` while waiting on
    `libz-sys >= 1.1.31` (`RUSTSEC-2026-0418`); track and bump once upstream publishes.

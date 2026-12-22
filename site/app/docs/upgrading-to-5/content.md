@@ -14,7 +14,7 @@ inspect the pinned release and the minimum floors (`MIN_DENEXT_RUNTIME` for cust
 `DENEXT_DENO=<path>` / `DENO_BIN` builds, and `MIN_RUNTIME` for the
 [runtime channel](/docs/runtime-channel)).
 
-Most projects need one step: run `denext toolchain install` once (the installer already does), and
+Most projects need one step: run `denext runtime install` once (the installer already does), and
 run tasks, builds and tests through `denext`.
 
 ## Upgrade in four steps
@@ -26,7 +26,7 @@ run tasks, builds and tests through `denext`.
    formatting and every other import are kept.
 2. Unset `DENEXT_DENO=stock` and `DENEXT_DESKTOP_RUNTIME=stock` wherever you set them: your shell
    profile, `.env` files, CI workflows, Dockerfiles, systemd units.
-3. Install the toolchain once: `denext toolchain install`. It downloads the pinned build and
+3. Install the toolchain once: `denext runtime install`. It downloads the pinned build and
    checks its SHA-256. Commands download it on first need as well, so this step matters most on a
    machine that will be offline.
 4. Run your project's commands through denext: `denext task <name>`, `denext test`,
@@ -35,19 +35,19 @@ run tasks, builds and tests through `denext`.
 
 ## What breaks
 
-| 4.x                                                                                                  | 5.0                                                                                                              |
-| ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `DENEXT_DENO=stock` runs every command on the Deno that started the CLI (with a deprecation notice). | Refused.                                                                                                         |
-| `DENEXT_DESKTOP_RUNTIME=stock` builds desktop windows on the stock Deno Desktop runtime.             | Refused.                                                                                                         |
-| `DENEXT_DENO=<path>` and a `DENO_BIN` of yours may name any `deno`.                                  | They must name a supported build of denext's runtime, told by its `--version` identity line.                     |
-| A compiled `denext` with no toolchain falls back to `~/.deno/bin/deno` or a `deno` on PATH.          | It refuses with `denext toolchain install`.                                                                      |
-| A build or `createTestApp()` under a plain `deno test` on upstream Deno runs, or fails later.        | `build()`, `createTestApp()` and `probeApp()` refuse up front; so does any bundle.                               |
-| `denext desktop run` / `dev` fall back to the stock runtime when the `deno` doesn't match.           | They always build on the toolchain; another `deno` is refused.                                                   |
-| esbuild falls back to the npm `@esbuild/<platform>` binary.                                          | esbuild comes from the toolchain, or `ESBUILD_BINARY_PATH`.                                                      |
-| `DENEXT_NO_DEPRECATION_WARNINGS` hides the stock-Deno notice.                                        | Not read: there is no notice, each path is an error.                                                             |
-| `"unstable": ["no-legacy-abort"]` in `deno.json` enables modern `Deno.serve` abort handling.         | Retired (now the runtime default). `denext upgrade` removes `"no-legacy-abort"` from `deno.json`.                |
-| `denext/auth` and auth re-exports from `denext/server` live in `@denext/denext`.                     | Moved to `@denext/auth` (see [The auth layer is `@denext/auth`](#the-auth-layer-is-denextauth)).                 |
-| `--kernel-sandbox=auto` is an opt-in preview that changes nothing by default.                        | Automatic enforcement for fixed-permission runs (see [Kernel sandbox enforcement](#kernel-sandbox-enforcement)). |
+| 4.x                                                                                                  | 5.0                                                                                                                                     |
+| ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `DENEXT_DENO=stock` runs every command on the Deno that started the CLI (with a deprecation notice). | Refused.                                                                                                                                |
+| `DENEXT_DESKTOP_RUNTIME=stock` builds desktop windows on the stock Deno Desktop runtime.             | Refused.                                                                                                                                |
+| `DENEXT_DENO=<path>` and a `DENO_BIN` of yours may name any `deno`.                                  | They must name a supported build of denext's runtime, told by its `--version` identity line.                                            |
+| A compiled `denext` with no toolchain falls back to `~/.deno/bin/deno` or a `deno` on PATH.          | It refuses with `denext runtime install`.                                                                                               |
+| A build or `createTestApp()` under a plain `deno test` on upstream Deno runs, or fails later.        | `build()`, `createTestApp()` and `probeApp()` refuse up front; so does any bundle.                                                      |
+| `denext desktop run` / `dev` fall back to the stock runtime when the `deno` doesn't match.           | They always build on the toolchain; another `deno` is refused.                                                                          |
+| esbuild falls back to the npm `@esbuild/<platform>` binary.                                          | esbuild comes from the toolchain, or `ESBUILD_BINARY_PATH`.                                                                             |
+| `DENEXT_NO_DEPRECATION_WARNINGS` hides the stock-Deno notice.                                        | Not read: there is no notice, each path is an error.                                                                                    |
+| `"unstable": ["no-legacy-abort"]` in `deno.json` enables modern `Deno.serve` abort handling.         | Retired (now the runtime default). `denext upgrade` removes `"no-legacy-abort"` from `deno.json`.                                       |
+| `denext/auth` and auth re-exports from `denext/server` live in `@denext/denext`.                     | Moved to `@denext/auth` (see [The auth layer is `@denext/auth`](#the-auth-layer-is-denextauth)).                                        |
+| `--kernel-sandbox=auto` is an opt-in preview that changes nothing by default.                        | Remains preview by default; opt into `--kernel-sandbox=enforce` per production command ([Kernel sandbox](#kernel-sandbox-enforcement)). |
 
 The checks for an older or stock runtime are gone with them: the idle trim, the lifecycle-script
 jail, the direction-split network grants and `start.limits` no longer depend on the runtime, and
@@ -57,9 +57,9 @@ Delete `<DENO_DIR>/denext-esbuild/` if you have one: nothing reads it any more.
 
 ## What to do instead
 
-**Use the pinned toolchain.** `denext toolchain install` fetches it, `denext toolchain status`
-says whether a command runs on it, and `denext toolchain path` prints the binary. To make `deno` in
-your shell and editor the toolchain too, run `denext toolchain link`.
+**Use the pinned toolchain.** `denext runtime install` fetches it, `denext runtime version`
+says whether a command runs on it, and `denext runtime path` prints the binary. To make `deno` in
+your shell and editor the toolchain too, run `denext runtime link`.
 
 **A runtime build of your own.** Point `DENEXT_DENO=<path>` at it. denext runs that binary after
 checking its `deno --version` for the `denext <version> (Brainwires)` line (at or above the minimum
@@ -177,16 +177,16 @@ not a stable API.
 
 ## Kernel sandbox enforcement
 
-In denext 4.x, `--kernel-sandbox=auto` was an opt-in preview. In 5.0, fixed-permission runs
-(`denext start`, compiled binaries, `desktop.permissions: "strict"` apps, and non-interactive /
-`--no-prompt` CI runs) enforce the [kernel sandbox](/docs/kernel-sandbox) automatically wherever
-the host kernel supports it, holding native code (FFI, Node-API addons, native npm packages) and
-subprocesses to the same `--allow-*` grant as your JavaScript.
+denext 5.0's runtime ships the [kernel sandbox](/docs/kernel-sandbox) (`--kernel-sandbox=warn |
+enforce | broker`), holding native code (FFI, Node-API addons, native npm packages) and
+subprocesses to the same `--allow-*` grant as your JavaScript. `--kernel-sandbox=auto` stays in
+preview mode (applies nothing on its own) until the remaining runtime preconditions settle in 5.x,
+so opt into enforcement explicitly per production command or compiled binary.
 
-Before upgrading production services or CI pipelines:
+Before turning on enforcement in production services or CI pipelines:
 
-1. Run `denext kernel-sandbox check` and `denext doctor` to inspect your machine's capabilities and
-   any policy gaps ([Migrating to the kernel sandbox](/docs/kernel-sandbox-migrating),
+1. Run `deno run --kernel-sandbox-report …` and `denext doctor` to inspect your machine's
+   capabilities and any policy gaps ([Migrating to the kernel sandbox](/docs/kernel-sandbox-migrating),
    [Doctor & diagnostics](/docs/kernel-sandbox-doctor)).
 2. Dry-run with `--kernel-sandbox=warn` to see any environment variables, config files, or child
    network calls that need explicit grants.
@@ -240,7 +240,7 @@ Every refusal starts with `denext:`, says what it found, and ends with the same 
 
 ```
 denext 5.0 runs only on denext's own Deno runtime (stock Deno is no longer supported).
-Fix: run `denext toolchain install`, then retry.
+Fix: run `denext runtime install`, then retry.
 ```
 
 | Error starts with                                                                      | Cause                                                                                         |
@@ -256,7 +256,7 @@ Fix: run `denext toolchain install`, then retry.
 | `denext: no usable esbuild 0.25.5: …`                                                  | No toolchain to take esbuild from, and no `ESBUILD_BINARY_PATH`.                              |
 
 Offline on first use, on a host with no pinned build, or after a failed download, the command
-stops with the reason and the same fix, `denext toolchain install` once you are online.
+stops with the reason and the same fix, `denext runtime install` once you are online.
 `denext doctor` reports the same as a failed toolchain check.
 
 If you can't move yet, stay on denext 4.x: there the opt-outs still work, with a deprecation notice.

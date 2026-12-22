@@ -17,17 +17,18 @@ denext doctor --json
 
 `denext doctor` inspects both the host environment and your project configuration, covering:
 
-- **Pinned runtime and enforcer availability.** Confirms the project runs on denext's Deno runtime
-  and checks what OS confinement primitives the host exposes (`Landlock ABI` and `seccomp` on
-  Linux, `Seatbelt` on macOS, job objects / low integrity for compiled Windows binaries).
+- **Pinned runtime verification.** Confirms the project runs on denext's Deno runtime (use
+  `deno info --json` below to inspect the exact OS confinement primitives the host exposes:
+  `Landlock ABI` and `seccomp` on Linux, `Seatbelt` on macOS, job objects / low integrity for
+  compiled Windows binaries).
 - **Lifecycle-script jail confinement.** Checks whether the host has an active OS sandbox for
   approved npm/lifecycle install scripts and warns when `confinement` reports `no-os-sandbox` on a
   project that approves scripts (see
   [Lifecycle-script jail](/docs/toolchain#supply-chain-lifecycle-script-jail)).
 - **Project `deno.json` and task hygiene.** Flags tasks that call plain `deno test` directly
-  instead of `denext test`, unpinned production runtime mismatches (e.g. a machine default
-  diverging from a Dockerfile), and configuration footguns such as putting
-  `"permissions": { "kernelSandbox": "enforce" }` in a root `deno.json` where it breaks
+  instead of `denext test`, stale `denext toolchain` references, and unpinned production runtime
+  mismatches (e.g. a machine default diverging from a Dockerfile). Avoid setting
+  `"permissions": { "kernelSandbox": "enforce" }` in a root `deno.json`, where it breaks
   `denext dev`, `deno repl`, and `--watch`.
 
 ## Machine probe: `deno info --json`

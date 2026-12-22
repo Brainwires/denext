@@ -54,7 +54,18 @@ Deno.test("publish.yml checks the tag before it verifies or publishes", async ()
   assertMatch(yml.slice(strip - 100, strip), /if: steps\.pkg\.outputs\.config == 'deno\.json'/);
   assert(check < yml.indexOf("run: deno run -A scripts/publish-verify.ts"), "before the gate");
   // Every package tag publish.yml maps resolves to that package's own directory.
+  const mapped = new Set<string>();
   for (const [, prefix, dir] of yml.matchAll(/^\s+([a-z-]+)-v\*\)\s+cfg=packages\/([a-z-]+)\//gm)) {
     assertEquals(prefix, dir, `${prefix}-v* publishes packages/${dir}`);
+    mapped.add(dir);
+  }
+  // Every workspace member in deno.json (including @denext/auth) is wired in tags and case.
+  const rootCfg = JSON.parse(await Deno.readTextFile(join(ROOT, "deno.json"))) as {
+    workspace?: string[];
+  };
+  for (const member of rootCfg.workspace ?? []) {
+    const dir = member.replace(/^\.\/packages\//, "");
+    assert(yml.includes(`"${dir}-v*"`), `publish.yml on.push.tags lists ${dir}-v*`);
+    assert(mapped.has(dir), `publish.yml case block maps ${dir}-v* → packages/${dir}/deno.json`);
   }
 });

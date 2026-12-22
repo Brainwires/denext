@@ -239,7 +239,7 @@ const CACHE_DESCR = "Deno toolchain cache";
 /** The size cap for a download whose pin records no size. */
 const MAX_DOWNLOAD = 1024 ** 3;
 /** What every refusal to run without the toolchain names: the fix (denext 5.0 has no opt-out). */
-const TOOLCHAIN_FIX = "  Fix: run `denext toolchain install` (online), then retry.\n" +
+const TOOLCHAIN_FIX = "  Fix: run `denext runtime install` (online), then retry.\n" +
   "  denext 5.0 runs only on denext's own Deno runtime; stock Deno is no longer supported " +
   `(${TOOLCHAIN_ENV}=<path> runs another build of denext's runtime).`;
 /** The one line {@linkcode linkDenoToolchain}'s Windows shim carries (what unlink checks). */

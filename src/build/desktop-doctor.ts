@@ -981,7 +981,7 @@ function denoFinding(s: DesktopRuntimeStatus): DesktopDoctorFinding | null {
     message: `the runtime ${s.version} builds only with denext's Deno built from Deno ` +
       `${s.deno.required}; \`deno\` is ${s.deno.found ?? "not found"}${whose}`,
     fix: "run it through denext (`denext desktop …`, `denext task …`), whose `deno` is the " +
-      "toolchain; `denext toolchain install` if it is missing",
+      "toolchain; `denext runtime install` if it is missing",
   };
 }
 

@@ -303,7 +303,7 @@ function attachWebViewPointerDrag(el: HTMLElement, isActive: () => boolean): () 
   let pending: [number, number] | undefined;
 
   const flushPosition = () => {
-    if (inFlight || !pending) return;
+    if (!isActive() || inFlight || !pending) return;
     const [x, y] = pending;
     pending = undefined;
     inFlight = true;
@@ -342,6 +342,7 @@ function attachWebViewPointerDrag(el: HTMLElement, isActive: () => boolean): () 
     const ev = e as PointerEvent;
     if (!drag || ev.pointerId !== drag.id) return;
     drag = undefined;
+    pending = undefined;
     el.releasePointerCapture?.(ev.pointerId);
   };
 
@@ -355,6 +356,7 @@ function attachWebViewPointerDrag(el: HTMLElement, isActive: () => boolean): () 
     el.removeEventListener("pointerup", handleRelease);
     el.removeEventListener("pointercancel", handleRelease);
     drag = undefined;
+    pending = undefined;
   };
 }
 

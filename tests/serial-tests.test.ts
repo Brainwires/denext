@@ -350,10 +350,14 @@ Deno.test("test-run: every Vitest file under tests/ is found, and only toolchain
       `${f}: a Vitest file runs in its own pass, never the serial one`,
     );
   }
-  assert(isToolchainBuild({ deno: "2.9.7-denext.17" }));
-  assert(isToolchainBuild({ deno: "3.0.0-rc.3", denext: "3.0.0-rc.3" }), "the identity marker");
-  assert(isToolchainBuild({ deno: "3.0.0-rc.3+ci.42", denext: "3.0.0-rc.3+ci.42" }));
-  assert(!isToolchainBuild({ deno: "3.0.0-rc.3" }), "upstream Deno of the same number");
+  assert(isToolchainBuild({ deno: "3.0.0-denext.8", denext: "3.0.0-denext.8" }), "minimum runtime");
+  assert(isToolchainBuild({ deno: "3.0.0-denext.8+ci.42", denext: "3.0.0-denext.8+ci.42" }));
+  assert(!isToolchainBuild({ deno: "2.9.7-denext.17" }), "older than MIN_DENEXT_RUNTIME");
+  assert(
+    !isToolchainBuild({ deno: "3.0.0-rc.3", denext: "3.0.0-rc.3" }),
+    "older than MIN_DENEXT_RUNTIME",
+  );
+  assert(!isToolchainBuild({ deno: "3.0.0-denext.8" }), "upstream Deno of the same number");
   assert(!isToolchainBuild({ deno: "2.9.6" }));
   assert(!isToolchainBuild({ deno: "2.9.7" }));
 });

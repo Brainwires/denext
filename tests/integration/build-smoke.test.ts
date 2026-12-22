@@ -883,7 +883,7 @@ Deno.test({
 
     assertStringIncludes(text, "bundling needs denext's Deno runtime");
     assertStringIncludes(text, "upstream Deno 1.40.0");
-    assertStringIncludes(text, "denext toolchain install");
+    assertStringIncludes(text, "denext runtime install");
   } finally {
     await Deno.remove(dir, { recursive: true }).catch(() => {});
   }

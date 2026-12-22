@@ -261,7 +261,7 @@ function selftestRefusal(value: string | undefined, runtime: string | undefined)
   if (!readsCrashReportEnv(runtime)) {
     return runtime === undefined
       ? "this Deno is not denext's runtime and sends no crash reports: run this on denext's " +
-        "Deno toolchain (`denext toolchain install`)"
+        "Deno toolchain (`denext runtime install`)"
       : `denext's Deno ${runtime} does not support crash reports: upgrade denext`;
   }
   return null;

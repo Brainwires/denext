@@ -21,7 +21,7 @@ Deno.test("requireDenextRuntime: upstream Deno is refused, naming the entry, 5.0
   assertStringIncludes(err.message, "denext: createTestApp() needs denext's Deno runtime");
   assertStringIncludes(err.message, "upstream Deno 2.9.8");
   assertStringIncludes(err.message, "denext 5.0");
-  assertStringIncludes(err.message, "denext toolchain install");
+  assertStringIncludes(err.message, "denext runtime install");
   // Upstream's own 3.0.0 is not denext's either: the marker decides, not the number.
   assertThrows(() => requireDenextRuntime("build()", { deno: "3.0.0" }), Error, "upstream Deno");
 });
@@ -30,7 +30,7 @@ Deno.test("requireDenextRuntime: denext's Deno older than the minimum is refused
   assertThrows(
     () => requireDenextRuntime("probeApp()", { deno: "3.0.0-rc.3", denext: "3.0.0-rc.3" }),
     Error,
-    `older than ${MIN_DENEXT_RUNTIME}`,
+    "older than the minimum runtime",
   );
 });
 

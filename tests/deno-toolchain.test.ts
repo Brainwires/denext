@@ -497,7 +497,7 @@ Deno.test("resolveDenoToolchain: DENEXT_DENO=stock, a missing pin and every fail
       const text of [
         "DENEXT_DENO=stock is no longer supported",
         "denext 5.0",
-        "denext toolchain install",
+        "denext runtime install",
         "DENEXT_DENO=<path>",
       ]
     ) assertStringIncludes(stock, text);
@@ -507,7 +507,7 @@ Deno.test("resolveDenoToolchain: DENEXT_DENO=stock, a missing pin and every fail
       pin: { schema: 1, version: null, targets: {} },
     }));
     assertStringIncludes(unpinned, "pins no Deno toolchain");
-    assertStringIncludes(unpinned, "denext toolchain install");
+    assertStringIncludes(unpinned, "denext runtime install");
 
     const other = await refusal(resolveDenoToolchain({
       ...base,
@@ -532,13 +532,13 @@ Deno.test("resolveDenoToolchain: DENEXT_DENO=stock, a missing pin and every fail
 
     const off = await refusal(resolveDenoToolchain({ ...base, env: envOf({}), fetch: offline }));
     assertStringIncludes(off, "Are you offline?");
-    assertStringIncludes(off, "Fix: run `denext toolchain install`");
+    assertStringIncludes(off, "Fix: run `denext runtime install`");
     assertStringIncludes(off, "stock Deno is no longer supported");
     assertStringIncludes(off, "DENEXT_DENO=<path>");
 
     const tampered = await refusal(resolveDenoToolchain({ ...base, env: envOf({}) }));
     assertStringIncludes(tampered, "REFUSING");
-    assertStringIncludes(tampered, "denext toolchain install");
+    assertStringIncludes(tampered, "denext runtime install");
     assertEquals(await names(binDir(f)), [], "the mismatched file was deleted");
 
     const badPin = await refusal(resolveDenoToolchain({
@@ -574,7 +574,7 @@ Deno.test("resolveDenoToolchain: DENEXT_DENO=<path> runs a verified build of den
       identify: as({ deno: "2.9.8" }),
     }));
     assertStringIncludes(upstream, "is upstream Deno 2.9.8");
-    assertStringIncludes(upstream, "denext toolchain install");
+    assertStringIncludes(upstream, "denext runtime install");
     const old = await refusal(resolveDenoToolchain({
       env: envOf({ DENEXT_DENO: bin }),
       identify: as(denextIdentity("3.0.0-denext.7")),

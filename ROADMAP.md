@@ -14,13 +14,11 @@
 
 # Before 5.0
 
-## Breaking changes for 5.0
+All 5.0 code, breaking changes (`@denext/auth` extraction, require-runtime, `no-legacy-abort`
+retirement), docs, and notices have landed on `train/5.0.0`. Remaining pre-tag items are hardware /
+device / credentials checks (which become dated `KNOWN-LIMITATIONS.md` entries if deferred).
 
-- The `@denext/auth` package and its follow-ups.
-
-## Needs a device, hardware or credentials (the 5.0 gate lets each become a dated
-
-KNOWN-LIMITATIONS entry)
+## Needs a device, hardware or credentials (the 5.0 gate lets each become a dated KNOWN-LIMITATIONS entry)
 
 - **A Windows Hello passkey ceremony in the release checks:** the Windows test machine is a
   Windows Server VM with no TPM, so the live create + sign-in with Windows Hello was skipped for
@@ -68,10 +66,6 @@ Not blocking 5.0; each item says why.
 
 ## Deno Desktop
 
-- **Desktop hardening leftovers from the 4.8 packaging audit (all Low):**
-  - A sidecar whose `run.exec` is one of the project's files bakes an unscoped `--allow-run` (its
-    copy's path in the cache folder is only known at launch). Scope it once the runtime can take
-    a launch-time path. _Why 5.x: needs a runtime launch-time path grant._
 - **`requireBiometric` on Deno Desktop:** the desktop keychain items have no biometric access
   control, so the gate is in the page there; it needs a runtime capability (macOS
   `SecAccessControl`, Windows Hello) in the Brainwires/deno fork. _Why 5.x: a runtime capability
@@ -118,17 +112,18 @@ rewrite imports inside `node_modules` (the "two Reacts" fix) and run about 20 tr
 
 ## Server and CLI features
 
-- **TypeScript 7.1 stable swap** and the `ts7-lsp-default` setting. _Why 5.x: date-driven (about
-  11-24); 5.0 only if it ships after that._
+- **Runtime `tsgo` check/LSP 7.1 stable pin:** `src/ts/program-api.ts` already runs on TypeScript
+  7.1.2; moving `Brainwires/deno`'s bundled `tsgo` (`7.0.2`) and `tsgo-lsp` (`7.1.0-beta`) to 7.1
+  stable remains for 5.x. _Why 5.x: runtime fork pin bump._
 - **expo-app's zod / decode-uri-component highs** (example only; fixed by Expo SDK 58). _Why 5.x:
   upstream._
 
 ## Runtime fork
 
-- **Kernel enforcement of permissions:** the `--allow-*` grants enforced by the OS too (Landlock on
-  Linux, Seatbelt on macOS), so a subprocess, FFI or a native addon is held to them; until then
-  they are least-privilege guardrails (https://denext.dev/docs/permissions). Allow scopes that
-  resolve symlinks are part of the same track. _Why 5.x: in design._
+- **Kernel enforcement of permissions (`--kernel-sandbox=auto` default flip):** `--kernel-sandbox=warn |
+  enforce | broker` ships in the runtime; flipping the `auto` default to enforce automatically awaits
+  settling the remaining `stage-r3`/`stage-r4` CLI/compiled preconditions in 5.x. _Why 5.x: runtime
+  default-flip rollout._
 - **V8 cadence:** the next major (16.0, about 12-15) and patch bumps, once the Extended Stable line
   exists. _Why 5.x: recurring._
 - **CEF bump cadence** after the one 5.0 bump. _Why 5.x: no owner yet._

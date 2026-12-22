@@ -35,7 +35,10 @@ Deno.test("the release script's commit on a checked parent runs the release delt
   assertStringIncludes(reason, "green on base");
   const commands = verifyCommands(mode).join(" && ");
   for (const file of RELEASE_DELTA_TESTS) assertStringIncludes(commands, file);
-  assertStringIncludes(commands, "deno check cli.ts mod.ts");
+  assertStringIncludes(
+    commands,
+    "deno run -A scripts/toolchain-deno.ts check cli.ts mod.ts packages/auth/mod.ts",
+  );
   // An rc's release commit qualifies the same way.
   const rc = { rel: { subject: "release: denext 4.1.0-rc.1", parent: "base" } };
   assertEquals((await verifyMode("rel", facts(["base"], rc))).mode, "delta");

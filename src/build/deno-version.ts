@@ -42,7 +42,7 @@ export const MIN_DENEXT_RUNTIME = "3.0.0-denext.8";
  */
 export const RUNTIME_REQUIRED_FIX =
   "  denext 5.0 runs only on denext's own Deno runtime (stock Deno is no longer supported).\n" +
-  "  Fix: run `denext toolchain install`, then retry.";
+  "  Fix: run `denext runtime install`, then retry.";
 
 /** The first release of denext's Deno under its own version (see {@linkcode isDenextDenoVersion}). */
 export const FIRST_OWN_VERSION_RUNTIME = "3.0.0-rc.1";
@@ -824,7 +824,7 @@ let runtimeChecked = false;
 /**
  * Refuse, up front, a library entry point (`build()`, `createTestApp`, `probeApp`) running on a
  * Deno that is not denext's runtime ({@linkcode isSupportedDenextRuntime}): a clear `denext:` error
- * naming the 5.0 change and `denext toolchain install`, rather than a failure deep inside a build.
+ * naming the 5.0 change and `denext runtime install`, rather than a failure deep inside a build.
  * The process's own identity is checked once and remembered.
  *
  * @param entry What is starting, for the message (`build()`, `createTestApp()`).
@@ -863,7 +863,7 @@ export async function denoBinaryIdentity(deno: string): Promise<DenoIdentity | n
 
 /**
  * How a refusal names a Deno that is not a supported runtime: `upstream Deno 2.9.8`, `denext's
- * Deno 3.0.0-rc.3 (older than 3.0.0-rc.5)`, or `not a deno binary`.
+ * Deno 3.0.0-rc.3 (older than the minimum runtime this denext supports)`, or `not a deno binary`.
  *
  * @param identity What it says about itself (`null`: nothing readable).
  * @returns The phrase.

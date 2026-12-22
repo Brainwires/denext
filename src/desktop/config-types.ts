@@ -38,4 +38,5 @@ export const DESKTOP_ADD_CAPABILITY_KEYS = [
   "camera",
   "localIpc",
   "speechRecognition",
+  "midi",
 ] as const;

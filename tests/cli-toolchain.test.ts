@@ -91,7 +91,7 @@ function deps(
     env: (k) => vars[k],
     setEnv: (k, v) => void (vars[k] = v),
     denoVersion: "2.9.6",
-    pinnedVersion: "2.9.7-denext.15",
+    pinnedVersion: "3.0.0-denext.15",
     standalone: () => false,
     resolve: () => (seen.resolved++, Promise.resolve(choice)),
     spawn: (deno, marker, env?: Record<string, string>) => (
@@ -105,7 +105,7 @@ function deps(
   return { d, seen, vars };
 }
 
-const TOOLCHAIN: DenoToolchainChoice = { deno: "/cache/deno", version: "2.9.7-denext.15" };
+const TOOLCHAIN: DenoToolchainChoice = { deno: "/cache/deno", version: "3.0.0-denext.15" };
 
 /** A resolver that refuses as the real one does for `DENEXT_DENO=stock` (denext 5.0). */
 const refuseStock = () =>
@@ -116,7 +116,7 @@ const refuseStock = () =>
 Deno.test("maybeReexecToolchain: re-runs the invocation under the toolchain and exits with its code", async () => {
   const { d, seen } = deps(TOOLCHAIN);
   assert(await maybeReexecToolchain(true, d));
-  assertEquals(seen.spawned, [["/cache/deno", "2.9.7-denext.15"]]);
+  assertEquals(seen.spawned, [["/cache/deno", "3.0.0-denext.15"]]);
   assertEquals(seen.exits, [42]);
   assertEquals(seen.warned, []);
 });
@@ -124,18 +124,22 @@ Deno.test("maybeReexecToolchain: re-runs the invocation under the toolchain and 
 Deno.test("maybeReexecToolchain never loops: the marker on its own version, or the pinned Deno", async () => {
   for (
     const over of [
-      { vars: { DENEXT_TOOLCHAIN_ACTIVE: "2.9.7-denext.15" }, denoVersion: "2.9.7-denext.15" },
+      {
+        vars: { DENEXT_TOOLCHAIN_ACTIVE: "3.0.0-denext.15" },
+        denoVersion: "3.0.0-denext.15",
+        denext: "3.0.0-denext.15",
+      },
       // A DENEXT_DENO=<path> build's child: the marker is that build's own version (and the
       // variable it inherited names the build, so the revoked-runtimes recheck is skipped).
       {
-        vars: { DENEXT_TOOLCHAIN_ACTIVE: "3.0.0-rc.6", DENEXT_DENO: "/opt/my/deno" } as Record<
+        vars: { DENEXT_TOOLCHAIN_ACTIVE: "3.0.0-denext.9", DENEXT_DENO: "/opt/my/deno" } as Record<
           string,
           string
         >,
-        denoVersion: "3.0.0-rc.6",
-        denext: "3.0.0-rc.6",
+        denoVersion: "3.0.0-denext.9",
+        denext: "3.0.0-denext.9",
       },
-      { denoVersion: "2.9.7-denext.15" },
+      { denoVersion: "3.0.0-denext.15", denext: "3.0.0-denext.15" },
     ]
   ) {
     const { d, seen } = deps(TOOLCHAIN, over);
@@ -151,18 +155,18 @@ Deno.test("maybeReexecToolchain on the pin's rollback: stays only while the reso
   // A process on 2.9.7-denext.14 whose marker names it (the command that started it ran the pin's
   // rollback because the pinned release is revoked): the resolver is asked again.
   const rolled = {
-    vars: { DENEXT_TOOLCHAIN_ACTIVE: "2.9.7-denext.14" },
-    denoVersion: "2.9.7-denext.14",
-    denext: "2.9.7-denext.14",
+    vars: { DENEXT_TOOLCHAIN_ACTIVE: "3.0.0-denext.14" },
+    denoVersion: "3.0.0-denext.14",
+    denext: "3.0.0-denext.14",
   };
-  const back: DenoToolchainChoice = { deno: "/cache/rb", version: "2.9.7-denext.14" };
+  const back: DenoToolchainChoice = { deno: "/cache/rb", version: "3.0.0-denext.14" };
   const still = deps(back, rolled);
   assertEquals(await maybeReexecToolchain(true, still.d), false, "still the rollback: stays");
   assertEquals([still.seen.resolved, still.seen.spawned.length], [1, 0]);
   // The list no longer revokes the pin (or the marker leaked): onto the pinned toolchain.
   const leaked = deps(TOOLCHAIN, rolled);
   assert(await maybeReexecToolchain(true, leaked.d));
-  assertEquals(leaked.seen.spawned, [["/cache/deno", "2.9.7-denext.15"]]);
+  assertEquals(leaked.seen.spawned, [["/cache/deno", "3.0.0-denext.15"]]);
   // DENEXT_DENO=stock appeared: refused (denext 5.0), nothing re-runs.
   const stock = deps(back, {
     ...rolled,
@@ -177,16 +181,25 @@ Deno.test("maybeReexecToolchain: a leaked marker or a stale -denext.N build re-e
   for (
     const over of [
       // an absolute-path upstream deno inside `denext task` inherits the marker
-      { vars: { DENEXT_TOOLCHAIN_ACTIVE: "2.9.7-denext.15" }, denoVersion: "2.9.6" },
+      { vars: { DENEXT_TOOLCHAIN_ACTIVE: "3.0.0-denext.15" }, denoVersion: "2.9.6" },
       // a `runtime link` left on an older toolchain
-      { denoVersion: "2.9.7-denext.14" },
+      { denoVersion: "3.0.0-denext.14", denext: "3.0.0-denext.14" },
+      // a pre-MIN_DENEXT_RUNTIME build carrying a marker must still re-exec onto the pin
+      {
+        vars: { DENEXT_TOOLCHAIN_ACTIVE: "3.0.0-rc.6", DENEXT_DENO: "/opt/my/deno" } as Record<
+          string,
+          string
+        >,
+        denoVersion: "3.0.0-rc.6",
+        denext: "3.0.0-rc.6",
+      },
       // the retired "path" marker names no version: not the toolchain
       { vars: { DENEXT_TOOLCHAIN_ACTIVE: "path" } },
     ]
   ) {
     const { d, seen } = deps(TOOLCHAIN, over);
     assert(await maybeReexecToolchain(true, d));
-    assertEquals(seen.spawned, [["/cache/deno", "2.9.7-denext.15"]]);
+    assertEquals(seen.spawned, [["/cache/deno", "3.0.0-denext.15"]]);
   }
 });
 
@@ -194,29 +207,29 @@ Deno.test("maybeReexecToolchain: upstream Deno of the pinned version is not the 
   // There is no upstream Deno 3.0, so denext tells its runtime apart by the identity marker: from
   // 3.0.0-rc.3 the toolchain says it is denext's with Deno.build.denext, and a Deno without it
   // re-execs onto the pin.
-  const pinned: DenoToolchainChoice = { deno: "/cache/deno", version: "3.0.0-rc.3" };
+  const pinned: DenoToolchainChoice = { deno: "/cache/deno", version: "3.0.0-denext.10" };
   for (
     const over of [
-      { denoVersion: "3.0.0-rc.3" },
-      { vars: { DENEXT_TOOLCHAIN_ACTIVE: "3.0.0-rc.3" }, denoVersion: "3.0.0-rc.3" },
+      { denoVersion: "3.0.0-denext.10" },
+      { vars: { DENEXT_TOOLCHAIN_ACTIVE: "3.0.0-denext.10" }, denoVersion: "3.0.0-denext.10" },
     ]
   ) {
-    const { d, seen } = deps(pinned, { pinnedVersion: "3.0.0-rc.3", ...over });
+    const { d, seen } = deps(pinned, { pinnedVersion: "3.0.0-denext.10", ...over });
     assert(await maybeReexecToolchain(true, d), JSON.stringify(over));
-    assertEquals(seen.spawned, [["/cache/deno", "3.0.0-rc.3"]]);
+    assertEquals(seen.spawned, [["/cache/deno", "3.0.0-denext.10"]]);
   }
   // The toolchain itself, by its marker: no re-exec.
   for (
     const over of [
-      { denoVersion: "3.0.0-rc.3", denext: "3.0.0-rc.3" },
+      { denoVersion: "3.0.0-denext.10", denext: "3.0.0-denext.10" },
       {
-        vars: { DENEXT_TOOLCHAIN_ACTIVE: "3.0.0-rc.3" },
-        denoVersion: "3.0.0-rc.3",
-        denext: "3.0.0-rc.3",
+        vars: { DENEXT_TOOLCHAIN_ACTIVE: "3.0.0-denext.10" },
+        denoVersion: "3.0.0-denext.10",
+        denext: "3.0.0-denext.10",
       },
     ]
   ) {
-    const { d, seen } = deps(pinned, { pinnedVersion: "3.0.0-rc.3", ...over });
+    const { d, seen } = deps(pinned, { pinnedVersion: "3.0.0-denext.10", ...over });
     assertEquals(await maybeReexecToolchain(true, d), false);
     assertEquals([seen.resolved, seen.spawned.length], [0, 0]);
   }
@@ -233,7 +246,8 @@ Deno.test("maybeReexecToolchain: DENEXT_DENO=stock and a toolchain that can't be
   assertEquals(stock.seen.spawned, []);
   // Already on the toolchain, DENEXT_DENO=stock is still refused rather than ignored.
   const onIt = deps(TOOLCHAIN, {
-    denoVersion: "2.9.7-denext.15",
+    denoVersion: "3.0.0-denext.15",
+    denext: "3.0.0-denext.15",
     vars: { DENEXT_DENO: "stock" },
     resolve: refuseStock,
   });
@@ -263,22 +277,25 @@ Deno.test("maybeReexecToolchain: a DENO_BIN of the user's own is resolved (verif
   // On the toolchain already: the user's DENO_BIN goes through the resolver, which verifies it is
   // denext's runtime (and refuses it otherwise).
   const refused = deps(TOOLCHAIN, {
-    denoVersion: "2.9.7-denext.15",
+    denoVersion: "3.0.0-denext.15",
+    denext: "3.0.0-denext.15",
     vars: { DENO_BIN: "/usr/bin/deno" },
     resolve: () =>
       Promise.reject(new DenoToolchainRequiredError("denext: DENO_BIN=/usr/bin/deno is upstream")),
   });
   await assertRejects(() => maybeReexecToolchain(true, refused.d), DenoToolchainRequiredError);
-  const verified = deps({ deno: "/my/deno", version: "3.0.0-rc.6", warning: "using it" }, {
-    denoVersion: "2.9.7-denext.15",
+  const verified = deps({ deno: "/my/deno", version: "3.0.0-denext.9", warning: "using it" }, {
+    denoVersion: "3.0.0-denext.15",
+    denext: "3.0.0-denext.15",
     vars: { DENO_BIN: "/my/deno" },
   });
   assertEquals(await maybeReexecToolchain(true, verified.d), false);
   assertEquals([verified.seen.resolved, verified.seen.warned], [1, ["using it"]]);
   // One denext handed down itself (the marker beside it) is the toolchain: not resolved again.
   const handed = deps(TOOLCHAIN, {
-    denoVersion: "2.9.7-denext.15",
-    vars: { DENO_BIN: "/cache/deno", DENEXT_TOOLCHAIN_ACTIVE: "2.9.7-denext.15" },
+    denoVersion: "3.0.0-denext.15",
+    denext: "3.0.0-denext.15",
+    vars: { DENO_BIN: "/cache/deno", DENEXT_TOOLCHAIN_ACTIVE: "3.0.0-denext.15" },
   });
   assertEquals(await maybeReexecToolchain(true, handed.d), false);
   assertEquals(handed.seen.resolved, 0);
@@ -293,19 +310,23 @@ Deno.test("maybeReexecToolchain: under deno run, a verb that runs no project cod
   assertEquals(seen.spawned, []);
   assertEquals(
     [vars.DENO_BIN, vars.DENEXT_TOOLCHAIN_ACTIVE, vars.PATH],
-    ["/cache/deno", "2.9.7-denext.15", "/cache:/usr/bin"],
+    ["/cache/deno", "3.0.0-denext.15", "/cache:/usr/bin"],
   );
   // Already on the toolchain (its own Deno is the pinned build): nothing to resolve.
-  const on = deps(TOOLCHAIN, { handOff: true, denoVersion: "2.9.7-denext.15" });
+  const on = deps(TOOLCHAIN, {
+    handOff: true,
+    denoVersion: "3.0.0-denext.15",
+    denext: "3.0.0-denext.15",
+  });
   assertEquals(await maybeReexecToolchain(false, on.d), false);
   assertEquals(on.seen.resolved, 0);
   // A DENO_BIN of the user's own is resolved (verified) and handed down.
-  const own = deps({ deno: "/my/deno", version: "3.0.0-rc.6" }, {
+  const own = deps({ deno: "/my/deno", version: "3.0.0-denext.9" }, {
     handOff: true,
     vars: { DENO_BIN: "/my/deno" },
   });
   assertEquals(await maybeReexecToolchain(false, own.d), false);
-  assertEquals([own.seen.resolved, own.vars.DENEXT_TOOLCHAIN_ACTIVE], [1, "3.0.0-rc.6"]);
+  assertEquals([own.seen.resolved, own.vars.DENEXT_TOOLCHAIN_ACTIVE], [1, "3.0.0-denext.9"]);
   // DENEXT_DENO=stock: refused, the children get nothing.
   const stock = deps(TOOLCHAIN, { handOff: true, resolve: refuseStock });
   await assertRejects(() => maybeReexecToolchain(false, stock.d), DenoToolchainRequiredError);
@@ -334,7 +355,7 @@ Deno.test("maybeReexecToolchain in a compiled binary: children get the toolchain
   });
   assertEquals(await maybeReexecToolchain(true, d), false);
   assertEquals(vars.DENO_BIN, "/cache/deno");
-  assertEquals(vars.DENEXT_TOOLCHAIN_ACTIVE, "2.9.7-denext.15");
+  assertEquals(vars.DENEXT_TOOLCHAIN_ACTIVE, "3.0.0-denext.15");
   assertEquals(vars.PATH, "/shim-for/cache/deno:/usr/bin", "every `deno` a child looks up");
   assertEquals(seen.spawned, [], "a binary cannot swap its own runtime");
   assertEquals(seen.warned, ["unverified"]);
@@ -349,7 +370,7 @@ Deno.test("maybeReexecToolchain in a compiled binary: children get the toolchain
   // What a parent binary already handed down (DENO_BIN + the marker) stands.
   const handed = deps(TOOLCHAIN, {
     standalone: () => true,
-    vars: { DENO_BIN: "/cache/deno", DENEXT_TOOLCHAIN_ACTIVE: "2.9.7-denext.15" },
+    vars: { DENO_BIN: "/cache/deno", DENEXT_TOOLCHAIN_ACTIVE: "3.0.0-denext.15" },
   });
   assertEquals(await maybeReexecToolchain(true, handed.d), false);
   assertEquals(handed.seen.resolved, 0);
@@ -359,8 +380,8 @@ Deno.test("maybeReexecToolchain in a compiled binary: the marker or the pinned v
   // A binary's Deno.version is the runtime it was compiled with, never a `deno` it can spawn.
   for (
     const over of [
-      { denoVersion: "2.9.7-denext.15" },
-      { vars: { DENEXT_TOOLCHAIN_ACTIVE: "2.9.7-denext.15" } },
+      { denoVersion: "3.0.0-denext.15" },
+      { vars: { DENEXT_TOOLCHAIN_ACTIVE: "3.0.0-denext.15" } },
     ]
   ) {
     const { d, vars } = deps(TOOLCHAIN, { standalone: () => true, ...over });
@@ -625,7 +646,7 @@ Deno.test({
       const deno = await cli(["deno", "--version"], dir, env);
       assertEquals(deno.code, 1, deno.stdout);
       assertStringIncludes(deno.stderr, "pins no Deno toolchain");
-      assertStringIncludes(deno.stderr, "denext toolchain install");
+      assertStringIncludes(deno.stderr, "denext runtime install");
       // A DENEXT_DENO=<path> that isn't a file is an error for `denext deno`.
       const missing = await cli(["deno", "--version"], dir, {
         ...env,
@@ -637,7 +658,7 @@ Deno.test({
       const stock = await cli(["deno", "--version"], dir, { ...env, DENEXT_DENO: "stock" });
       assertEquals(stock.code, 1, stock.stdout);
       assertStringIncludes(stock.stderr, "DENEXT_DENO=stock is no longer supported");
-      assertStringIncludes(stock.stderr, "denext toolchain install");
+      assertStringIncludes(stock.stderr, "denext runtime install");
       // A path to upstream Deno (no identity line): refused by its `--version`.
       if (posix) {
         const upstream = join(dir, "upstream-deno");
@@ -666,8 +687,9 @@ Deno.test("maybeReexecToolchain: the runtime notice is asked with the resolution
   // A child already on the toolchain is never asked; a failing notice is no notice.
   const child = deps(TOOLCHAIN, {
     runtimeNotice: notice,
-    vars: { DENEXT_TOOLCHAIN_ACTIVE: "2.9.7-denext.15" },
-    denoVersion: "2.9.7-denext.15",
+    vars: { DENEXT_TOOLCHAIN_ACTIVE: "3.0.0-denext.15" },
+    denoVersion: "3.0.0-denext.15",
+    denext: "3.0.0-denext.15",
   });
   await maybeReexecToolchain(true, child.d);
   assertEquals(asked, 1);
@@ -686,7 +708,7 @@ Deno.test("maybeReexecToolchain: a selected release's document hash goes to the 
   assert(await maybeReexecToolchain(true, d));
   assertEquals(seen.spawned, [[
     "/cache/deno",
-    "2.9.7-denext.15",
+    "3.0.0-denext.15",
     JSON.stringify({ DENEXT_RUNTIME_INTEGRITY: `sha256-${"a".repeat(64)}` }),
   ]]);
   // An inherited hash is cleared for a child on the bundled pins; none set, nothing added.
@@ -701,5 +723,5 @@ Deno.test("maybeReexecToolchain: a selected release's document hash goes to the 
   const binary = deps(selected, { standalone: () => true });
   await maybeReexecToolchain(true, binary.d);
   assertEquals(binary.vars.DENEXT_RUNTIME_INTEGRITY, `sha256-${"a".repeat(64)}`);
-  assertEquals(binary.vars.DENEXT_TOOLCHAIN_ACTIVE, "2.9.7-denext.15");
+  assertEquals(binary.vars.DENEXT_TOOLCHAIN_ACTIVE, "3.0.0-denext.15");
 });

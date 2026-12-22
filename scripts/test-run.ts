@@ -71,7 +71,7 @@ import { resolveDenoToolchain } from "../src/build/deno-toolchain.ts";
 import {
   currentDenoIdentity,
   type DenoIdentity,
-  isDenextDenoVersion,
+  isSupportedDenextRuntime,
 } from "../src/build/deno-version.ts";
 import { TEST_VALUE_FLAGS } from "../src/cli/commands/test-passes.ts";
 import {
@@ -353,7 +353,7 @@ export async function findVitestFiles(root: string = ROOT): Promise<string[]> {
  * @returns Whether it is the toolchain.
  */
 export function isToolchainBuild(identity: DenoIdentity = currentDenoIdentity()): boolean {
-  return isDenextDenoVersion(identity);
+  return isSupportedDenextRuntime(identity);
 }
 
 /**

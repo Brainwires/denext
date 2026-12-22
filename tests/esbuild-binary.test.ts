@@ -100,7 +100,7 @@ const seams = (w: World, env: Record<string, string> = {}) => ({
 async function refusal(w: World, env: Record<string, string> = {}): Promise<string> {
   const err = await assertRejects(() => resolveEsbuildBinary(seams(w, env)));
   const message = (err as Error).message;
-  assertStringIncludes(message, "denext toolchain install");
+  assertStringIncludes(message, "denext runtime install");
   assertStringIncludes(message, "ESBUILD_BINARY_PATH");
   return message;
 }

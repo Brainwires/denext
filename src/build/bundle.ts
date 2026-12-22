@@ -1755,7 +1755,7 @@ export function bundleFailureMessage(code: number, stderr: string): string {
     : "";
   return `deno bundle failed (${code}):\n${stderr}${hint}\n` +
     `(\`deno bundle\` is an evolving subcommand; if this looks like a CLI/flag ` +
-    `error rather than a code error, check \`denext toolchain status\`.)`;
+    `error rather than a code error, check \`denext runtime version\`.)`;
 }
 
 /** What one `deno bundle` run emitted. */

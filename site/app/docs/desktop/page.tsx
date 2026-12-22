@@ -2809,6 +2809,21 @@ const shortcut = desktopOs() === "darwin" ? "Cmd+K" : "Ctrl+K";`}
           </tr>
           <tr>
             <td>
+              <code>midi</code>
+            </td>
+            <td>
+              <code>navigator.requestMIDIAccess()</code>{" "}
+              in the app&apos;s Deno backend (CoreMIDI on macOS · WinMM on Windows · ALSA sequencer
+              on Linux)
+            </td>
+            <td>
+              <code>--allow-midi</code> (or <code>--allow-midi=devices,sysex</code> with{" "}
+              <code>{"{ sysex: true }"}</code> / <code>--sysex</code>)
+            </td>
+            <td>scoped</td>
+          </tr>
+          <tr>
+            <td>
               <code>microphone</code>
             </td>
             <td>

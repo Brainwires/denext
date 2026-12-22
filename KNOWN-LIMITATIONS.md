@@ -68,9 +68,10 @@ What denext **can't** do (the OS, platform, browser or an upstream forbids it), 
   `--allow-sys=networkInterfaces`. ICE over TCP is used only on a network with a `tcpPort`; other
   connections skip a peer's TCP candidates. TURN over UDP is not available on a shared-port
   network (TCP and TLS TURN are). TURN over TCP or TLS gives relay candidates only.
-- **WebRTC engine:** the protocol stack (ICE, DTLS 1.2, SCTP) is webrtc-rs's `rtc`, pre-1.0 and not
-  externally audited. Its parsers are exposed to any peer that completes ICE. A panic inside the
-  engine aborts a release build. Firefox has not been tested as a peer.
+- **WebRTC engine:** the protocol stack (ICE, DTLS 1.2, SCTP) runs on `rtci` v1.3.0 (`rtci-host`
+  0.8.0) and has not had a third-party security audit. Its parsers are exposed to any peer that
+  completes ICE. A panic inside the engine aborts a release build. Firefox has not been tested as a
+  peer.
 - **Won't: esbuild compiled to wasm** (`@denext/esbuild`). It would remove the npm download but runs
   several times slower on every compat build and dev session; the build runs the toolchain's esbuild
   binary instead.
@@ -901,13 +902,8 @@ Under denext's pinned runtime; what the stock runtime lacks is in
   last change goes unseen; that program must already be able to write the file, which the app's
   own code cannot. An unscoped write grant could change a binary that is not signed, and with
   unscoped read and write the app could symlink a folder above the program's before the runtime
-  first writes it and race a spawn the same way. Under
-  `deno run desktop.ts` on an older or stock Deno, a sidecar's `spawnSelf()` child gets the
-  permissions the app holds unscoped, `desktop.denoFlags` and the unstable features with an API of
-  their own (`kv`, `cron`, `net`, `broadcast-channel`, `webgpu`), but no scoped grants, `--config`
-  or other `--unstable-*` flags given on the command line.
-- **`secureStore` per OS:** on macOS (under denext's pinned runtime; an older or the stock runtime
-  writes through `/usr/bin/security`, which any program of the same user can read back) an app
+  first writes it and race a spawn the same way.
+- **`secureStore` per OS:** on macOS (under denext's pinned runtime) an app
   without a provisioning profile that grants a keychain access group keeps its items in the login
   keychain, where another program gets macOS's prompt (which the user can allow) rather than
   nothing. That keychain guards reads, not writes: another program of the user can replace an
@@ -922,8 +918,8 @@ Under denext's pinned runtime; what the stock runtime lacks is in
   that first launch an item another program of the user plants for a key the app has not read
   yet is still adopted on that key's first read; on Linux it needs a Secret Service
   provider (GNOME Keyring, or KWallet with its Secret Service enabled) whose keyring can be
-  unlocked, reached through libsecret inside denext's pinned runtime (the stock runtime has no
-  Linux secure store, and there is no `secret-tool` path) — else every call rejects
+  unlocked, reached through libsecret inside denext's pinned runtime (there is no `secret-tool`
+  path) — else every call rejects
   `backend_unavailable` with the reason (never a plaintext fallback). Under denext's runtime
   Linux items are namespaced per app id; an item an older build stored under the
   shared attributes moves over only when the app looks it up during its first run of the updated
@@ -935,10 +931,7 @@ Under denext's pinned runtime; what the stock runtime lacks is in
   when the app looks it up during its first run of the updated build, with
   `desktop.app.identifier` set and the app having run here before (a key first read later stays in
   the PasswordVault, which the app no longer reads: nothing there is reachable without PowerShell).
-  Under an older or the stock runtime Windows keeps the PasswordVault through Windows PowerShell,
-  whose `--allow-run` is full trust.
-- **Linux file dialogs need denext's pinned runtime:** without it they answer `unavailable` (the
-  page keeps `<input type="file">`). With it, a desktop whose portal has no FileChooser (wlroots
+- **Linux file dialogs:** on a desktop whose portal has no FileChooser (wlroots
   with `xdg-desktop-portal-wlr` alone) gets GTK's chooser rather than the desktop's own; a CEF
   window on Wayland can't be named to the portal, so its portal dialog isn't modal to the window.
 - **Some desktop paths can only be verified by hand** (Touch ID / Windows Hello passkeys, signed

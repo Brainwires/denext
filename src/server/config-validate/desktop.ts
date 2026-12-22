@@ -657,11 +657,12 @@ function validateDesktopCapabilities(caps: unknown, fail: Fail): void {
   validateCapabilityOptions(c, fail);
 }
 
-/** The capabilities that take an options object: `fs`, `shell`, `passkeys`, `pty`, `microphone`, `camera`, `speechRecognition`. */
+/** The capabilities that take an options object: `fs`, `shell`, `passkeys`, `pty`, `microphone`, `camera`, `speechRecognition`, `midi`. */
 function validateCapabilityOptions(c: Record<string, unknown>, fail: Fail): void {
   validatePasskeys(c.passkeys, fail);
   for (const key of ["microphone", "camera"]) validateMediaCapture(key, c[key], fail);
   validateSpeechRecognition(c.speechRecognition, fail);
+  validateMidi(c.midi, fail);
   if (c.localIpc !== undefined && typeof c.localIpc !== "boolean") {
     fail("desktop.capabilities.localIpc", "must be a boolean");
   }
@@ -769,6 +770,24 @@ function validateSpeechRecognition(value: unknown, fail: Fail): void {
         "must not contain control characters other than tab and newline (Info.plist is XML)",
       );
     }
+  }
+}
+
+/** `desktop.capabilities.midi`: a boolean, or `{ sysex?: boolean }`. */
+function validateMidi(value: unknown, fail: Fail): void {
+  if (value === undefined || typeof value === "boolean") return;
+  if (!isPlainObject(value)) {
+    fail("desktop.capabilities.midi", "must be a boolean or { sysex?: boolean }");
+    return;
+  }
+  const obj = value as Record<string, unknown>;
+  for (const other of Object.keys(obj)) {
+    if (other !== "sysex") {
+      fail(`desktop.capabilities.midi.${other}`, "is not an option (only sysex)");
+    }
+  }
+  if (obj.sysex !== undefined && typeof obj.sysex !== "boolean") {
+    fail("desktop.capabilities.midi.sysex", "must be a boolean");
   }
 }
 

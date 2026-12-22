@@ -103,11 +103,11 @@ Deno.test({
   const upstream = await probeWithFakeDeno(`echo 'deno 2.9.8 (stable)'`);
   assertStringIncludes(upstream, "bundling needs denext's Deno runtime");
   assertStringIncludes(upstream, "upstream Deno 2.9.8");
-  assertStringIncludes(upstream, "denext toolchain install");
+  assertStringIncludes(upstream, "denext runtime install");
   const old = await probeWithFakeDeno(
     `echo 'deno 3.0.0-denext.7 (stable)'; echo 'denext 3.0.0-denext.7 (Brainwires)'`,
   );
-  assertStringIncludes(old, "older than 3.0.0-denext.8");
+  assertStringIncludes(old, "older than the minimum runtime");
   assertStringIncludes(await probeWithFakeDeno("exit 2"), "not a deno binary");
 });
 

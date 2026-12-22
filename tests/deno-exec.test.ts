@@ -58,7 +58,7 @@ Deno.test("resolveDenoExecutable: a compiled binary never looks for another Deno
     resolveDenoExecutable(seams({ vars: { HOME: "/home/u", PATH: "/usr/bin" } }))
   );
   assertEquals((err as Error).message, NO_DENO_MESSAGE);
-  assertStringIncludes(NO_DENO_MESSAGE, "denext toolchain install");
+  assertStringIncludes(NO_DENO_MESSAGE, "denext runtime install");
   assertStringIncludes(NO_DENO_MESSAGE, "stock Deno is no longer supported");
   assert(NO_DENO_MESSAGE.startsWith("denext:"), "printed by the CLI without a stack");
 });

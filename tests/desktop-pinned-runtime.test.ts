@@ -929,7 +929,7 @@ Deno.test("resolveDesktopRuntimeEnv: upstream Deno, or denext's Deno of another 
     assertEquals(err.message, denoVersionMismatchMessage({ deno: "2.9.6" }, f.pin));
     assertStringIncludes(err.message, "is upstream Deno 2.9.6");
     assertStringIncludes(err.message, "denext desktop run | dev | package");
-    assertStringIncludes(err.message, "denext toolchain install");
+    assertStringIncludes(err.message, "denext runtime install");
     assert(!err.message.includes("DENEXT_DESKTOP_RUNTIME=stock"), err.message);
     // Upstream Deno of exactly the runtime's release: still not denext's runtime.
     const upstream = await assertRejects(

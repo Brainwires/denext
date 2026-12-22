@@ -230,7 +230,7 @@ export function withLimitFlags(
  * @returns The reason.
  */
 export function supportsLimitsWhy(runtime: string | undefined): string {
-  return `this Deno (${runtime}) does not support resource limit flags — \`denext toolchain install\``;
+  return `this Deno (${runtime}) does not support resource limit flags — \`denext runtime install\``;
 }
 
 /** The warning when configured limits can't be applied to the server process. */
@@ -259,7 +259,7 @@ export function compileLimitFlags(
     warn(limitsNotAppliedWarning(
       flags,
       "only a newer denext Deno toolchain bakes them into an executable " +
-        "(`denext toolchain install`)",
+        "(`denext runtime install`)",
     ));
   }
   return baked;

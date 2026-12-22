@@ -63,7 +63,7 @@ Deno.test("jailRuntimeInUse: the Deno installs run on, not the pin", async () =>
   // A `deno` that is not denext's runtime (upstream Deno): refused, as denext 5.0 runs on no other.
   const stock = await assertRejects(() => jailRuntimeInUse(STOCK), JailRuntimeRefusedError);
   assertStringIncludes(stock.message, "/bin/other-deno is upstream Deno 2.9.8");
-  assertStringIncludes(stock.message, "denext toolchain install");
+  assertStringIncludes(stock.message, "denext runtime install");
   // DENEXT_DENO=<path> to another release of denext's Deno: planned for that release.
   const rc6 = await jailRuntimeInUse(DENEXT_RC6);
   assertEquals([rc6.version, rc6.overridden], [RC6, true]);

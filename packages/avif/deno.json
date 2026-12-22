@@ -1,7 +1,7 @@
 {
   "name": "@denext/avif",
   "version": "0.2.0",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "exports": "./mod.ts",
   "denext": { "catalog": { "kind": "library" } },
   "publish": {

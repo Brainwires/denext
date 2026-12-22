@@ -567,6 +567,11 @@ function moduleRunError(run: Record<string, unknown>): string | null {
         ? null
         : 'run.mode must be "process" or "worker"',
     () =>
+      run.mode === "worker" && bundled
+        ? 'run.mode: "worker" cannot be combined with run.nodeModules (use mode: "process" for ' +
+          "bundled Node backends)"
+        : null,
+    () =>
       !bundled || (typeof run.nodeModules === "string" && run.nodeModules !== "")
         ? null
         : "run.nodeModules must be a folder path",

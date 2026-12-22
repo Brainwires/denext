@@ -269,28 +269,38 @@ function mapPermissionList(
  * @param options Optional `port` bound by the sidecar.
  * @returns Deno worker permission specification.
  */
-export function buildWorkerPermissions(
-  permissions?: SidecarPermissions,
-  options: { readonly port?: number } = {},
-): DenoWorkerPermissions {
-  if (permissions === undefined) return "inherit";
+function resolveWorkerNetPermission(
+  permissions: SidecarPermissions,
+  port?: number,
+): DenoWorkerPermissionValue {
+  const allowAllOutbound = (permissions.net ?? []).includes("*") ||
+    (permissions.netConnect ?? []).includes("*");
+  if ((permissions.netListen ?? []).includes("*") && !allowAllOutbound) {
+    throw new Error(
+      'denext: worker sidecar permissions.netListen: ["*"] cannot be scoped without ' +
+        'widening outbound net access; pass explicit host:port entries or use mode: "process"',
+    );
+  }
   const netEntries = [
     ...(permissions.net ?? []),
     ...(permissions.netConnect ?? []),
     ...(permissions.netListen ?? []),
   ];
-  let net: DenoWorkerPermissionValue;
-  if (netEntries.includes("*")) {
-    net = true;
-  } else {
-    const merged = new Set(netEntries);
-    if (options.port !== undefined) merged.add(`127.0.0.1:${options.port}`);
-    net = merged.size > 0 ? [...merged] : false;
-  }
+  if (netEntries.includes("*")) return true;
+  const merged = new Set(netEntries);
+  if (port !== undefined) merged.add(`127.0.0.1:${port}`);
+  return merged.size > 0 ? [...merged] : false;
+}
+
+export function buildWorkerPermissions(
+  permissions?: SidecarPermissions,
+  options: { readonly port?: number } = {},
+): DenoWorkerPermissions {
+  if (permissions === undefined) return "inherit";
   return {
-    read: mapPermissionList(permissions.read, "inherit"),
+    read: mapPermissionList(permissions.read, false),
     write: mapPermissionList(permissions.write, false),
-    net,
+    net: resolveWorkerNetPermission(permissions, options.port),
     env: mapPermissionList(permissions.env, false),
     run: mapPermissionList(permissions.run, false),
     ffi: mapPermissionList(permissions.ffi, false),
@@ -416,7 +426,7 @@ export function inProcessWorkerSidecarLauncher(
       options.entry,
       `sidecar:${def.name}`,
       permissions,
-      options.strictPermissions === true,
+      options.strictPermissions ?? true,
       (line) => ctx.onLine("stderr", line),
     );
 
@@ -710,10 +720,14 @@ export function onWorkerSidecarBootstrap(
       ? event.data.graceMs
       : SIDECAR_DEFAULTS.graceMs;
     Promise.allSettled([...stopHandlers].map((fn) => Promise.resolve().then(() => fn(graceMs))))
-      .then(() => {
+      .then((results) => {
+        const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
+        if (failed) {
+          signalWorkerSidecarError(failed.reason, scope);
+        }
         const done: WorkerSidecarStoppedMessage = {
           type: SIDECAR_STOPPED_MESSAGE_TYPE,
-          code: 0,
+          code: failed ? 1 : 0,
         };
         scope.postMessage(done);
       });

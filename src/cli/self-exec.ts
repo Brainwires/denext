@@ -9,7 +9,11 @@ import {
   TOOLCHAIN_ACTIVE_ENV,
   toolchainEnvValue,
 } from "../build/deno-toolchain.ts";
-import { type DenoIdentity, isDenextDenoVersion } from "../build/deno-version.ts";
+import {
+  type DenoIdentity,
+  isDenextDenoVersion,
+  isSupportedDenextRuntime,
+} from "../build/deno-version.ts";
 import {
   hopLimits,
   limitFlagsFor,
@@ -971,7 +975,8 @@ function ownIdentity(deps: ReexecToolchainDeps): DenoIdentity {
  */
 function onToolchainNow(deps: ReexecToolchainDeps): boolean {
   const marker = deps.env(TOOLCHAIN_ACTIVE_ENV);
-  if (!isDenextDenoVersion(ownIdentity(deps), deps.pinnedVersion)) return false;
+  const id = ownIdentity(deps);
+  if (!isDenextDenoVersion(id, deps.pinnedVersion) || !isSupportedDenextRuntime(id)) return false;
   return marker === deps.denoVersion || deps.denoVersion === deps.pinnedVersion;
 }
 

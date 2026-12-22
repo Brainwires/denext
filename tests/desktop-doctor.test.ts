@@ -324,7 +324,7 @@ Deno.test("desktop doctor: the runtime — deno mismatch, a pre-probe pin, refus
   );
   assertStringIncludes(old.findings[0].message, "(not denext's)");
   assertStringIncludes(old.findings[1].message, "predates Deno.desktop.platformFeatures()");
-  assertStringIncludes(old.findings[0].fix, "denext toolchain install");
+  assertStringIncludes(old.findings[0].fix, "denext runtime install");
   // A pre-marker toolchain build (`2.9.8-denext.N`) is older than 5.0's minimum: a mismatch.
   const preMarker = await runDesktopDoctor({
     ...linux,

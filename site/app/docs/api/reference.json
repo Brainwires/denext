@@ -14430,6 +14430,12 @@
             },
             {
               "kind": "property",
+              "name": "midi",
+              "signature": "midi?: boolean | DesktopMidiConfig",
+              "doc": "Web MIDI (`navigator.requestMIDIAccess()`) in the packaged app's Deno backend: CoreMIDI on\nmacOS, WinMM on Windows, the ALSA sequencer on Linux. `true` bakes `--allow-midi` (device\naccess without SysEx); `{ sysex: true }` bakes `--allow-midi=devices,sysex` so the backend may\nalso send and receive System Exclusive messages."
+            },
+            {
+              "kind": "property",
               "name": "echo",
               "signature": "echo?: boolean",
               "doc": "The `echo` diagnostic capability (bridge connectivity check)."
@@ -15071,6 +15077,26 @@
               "name": "speechRecognitionUsageDescription",
               "signature": "speechRecognitionUsageDescription?: string",
               "doc": "What macOS shows when a page's speech recognition (WebKit's `webkitSpeechRecognition`) asks\nthe user (`NSSpeechRecognitionUsageDescription` in `Info.plist`). Written only when set: macOS\nends an app that starts speech recognition without it. It needs no entitlement of its own."
+            }
+          ]
+        },
+        {
+          "name": "DesktopMidiConfig",
+          "slug": "DesktopMidiConfig",
+          "kind": "interface",
+          "signature": "interface DesktopMidiConfig",
+          "doc": "desktop.capabilities.midi options.",
+          "docFull": "`desktop.capabilities.midi` options.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "sysex",
+              "signature": "sysex?: boolean",
+              "doc": "Also allow System Exclusive (SysEx) messages (`--allow-midi=devices,sysex` instead of\n`--allow-midi`). SysEx can reprogram connected MIDI hardware, so it is opt-in."
             }
           ]
         },

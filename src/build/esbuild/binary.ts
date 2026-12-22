@@ -8,7 +8,7 @@
 //
 // Nothing else runs: denext 5.0 runs only on its own Deno runtime, which always carries it. A
 // toolchain that is not installed, or whose esbuild was refused (a SHA-256 or version mismatch),
-// makes a build refuse with the fix (`denext toolchain install`, which re-verifies it).
+// makes a build refuse with the fix (`denext runtime install`, which re-verifies it).
 
 import { toolchainEsbuild } from "../deno-toolchain.ts";
 import type { DenoToolchainPin } from "../deno-toolchain.ts";
@@ -78,7 +78,7 @@ export async function resolveEsbuildBinary(
   if (tc.state === "ok" && tc.path) return { path: tc.path, source: "toolchain" };
   throw new Error(
     `denext: no usable esbuild ${ESBUILD_VERSION}: ${tc.detail}.\n` +
-      "  Fix: run `denext toolchain install` (it installs and verifies denext's Deno toolchain " +
+      "  Fix: run `denext runtime install` (it installs and verifies denext's Deno toolchain " +
       `and the esbuild it ships), or point ${ESBUILD_BINARY_PATH_ENV} at an esbuild ` +
       `${ESBUILD_VERSION} binary.`,
   );

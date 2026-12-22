@@ -84,10 +84,10 @@ export async function requireRuntime(mode: RevocationMode = "fetch"): Promise<In
 
 /**
  * The binary `runtime path` / `link` / `crash-report test` name: the selected release (installed),
- * a `DENEXT_DENO=<path>` binary, a `DENEXT_PACKAGED_TOOLCHAIN` one, or stock Deno under
- * `DENEXT_DENO=stock`; else a refusal.
+ * a `DENEXT_DENO=<path>` binary, or a `DENEXT_PACKAGED_TOOLCHAIN` one; else a refusal
+ * (`DENEXT_DENO=stock` is refused in denext 5.0).
  *
- * @returns The `deno` and its marker (a version, `path`, or empty for stock Deno).
+ * @returns The `deno` and its marker (the runtime version).
  */
 export async function runtimeBinary(): Promise<{ deno: string; marker: string }> {
   const raw = toolchainEnvValue();

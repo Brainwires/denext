@@ -1073,6 +1073,13 @@ export interface DesktopCapabilitiesConfig {
    * `Info.plist` and adds `com.apple.security.device.audio-input` to signed builds.
    */
   speechRecognition?: boolean | DesktopSpeechRecognitionConfig;
+  /**
+   * Web MIDI (`navigator.requestMIDIAccess()`) in the packaged app's Deno backend: CoreMIDI on
+   * macOS, WinMM on Windows, the ALSA sequencer on Linux. `true` bakes `--allow-midi` (device
+   * access without SysEx); `{ sysex: true }` bakes `--allow-midi=devices,sysex` so the backend may
+   * also send and receive System Exclusive messages.
+   */
+  midi?: boolean | DesktopMidiConfig;
   /** The `echo` diagnostic capability (bridge connectivity check). */
   echo?: boolean;
   /** User extension module paths (`defineDesktopExtension`); each module's `name` is its cap name. */
@@ -1142,6 +1149,15 @@ export interface DesktopSpeechRecognitionConfig {
    * microphone."`.
    */
   microphoneUsageDescription?: string;
+}
+
+/** `desktop.capabilities.midi` options. */
+export interface DesktopMidiConfig {
+  /**
+   * Also allow System Exclusive (SysEx) messages (`--allow-midi=devices,sysex` instead of
+   * `--allow-midi`). SysEx can reprogram connected MIDI hardware, so it is opt-in.
+   */
+  sysex?: boolean;
 }
 
 /** `desktop.capabilities.passkeys` options. */

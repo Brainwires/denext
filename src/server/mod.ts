@@ -329,6 +329,7 @@ export {
   type DesktopMediaCaptureConfig,
   type DesktopMenuConfig,
   type DesktopMicrophoneConfig,
+  type DesktopMidiConfig,
   type DesktopPasskeysConfig,
   type DesktopPermissionsConfig,
   type DesktopPtyConfig,

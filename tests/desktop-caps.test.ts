@@ -1917,10 +1917,12 @@ Deno.test("resolver: a bad extension path fails fast", async () => {
 
 /** Catalog caps with NO bridge-cap object, so there are no runtime method permissions to compare
  * against: `auth-session` (a runtime loopback ENDPOINT, not a bridge cap — its opener `--allow-run` is exercised by
- * `handleDesktopAuthSession`, gated by the capability, and covered by the auth-session tests), and
+ * `handleDesktopAuthSession`, gated by the capability, and covered by the auth-session tests),
  * `microphone` / `camera` (the webview's own getUserMedia, granted by the launch file; no Deno
- * permission, covered by desktop-media-capture.test.ts). */
-const WEBVIEW_ONLY = new Set(["auth-session", "microphone", "camera", "local-ipc"]);
+ * permission, covered by desktop-media-capture.test.ts), `local-ipc` (`listenLocalIpc` /
+ * `connectLocalIpc` in the Deno backend), and `midi` (`navigator.requestMIDIAccess()` in the Deno
+ * backend, covered by desktop-midi.test.ts). */
+const WEBVIEW_ONLY = new Set(["auth-session", "microphone", "camera", "local-ipc", "midi"]);
 
 /** A dummy DesktopAppDirs — only the permission DECLARATIONS matter here, no I/O runs. */
 const DRIFT_DIRS: DesktopAppDirs = { data: "/a", cache: "/b", documents: "/c" };

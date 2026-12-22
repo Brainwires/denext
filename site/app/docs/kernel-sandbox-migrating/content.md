@@ -1,25 +1,24 @@
 ---
 title: Migrating to the kernel sandbox
 slug: kernel-sandbox-migrating
-lead: How to prepare an existing denext 4.x app, CI workflow, compiled binary or desktop app for automatic kernel sandbox enforcement in denext 5.0 — audit first, observe in warn mode, tighten grants, then enforce.
+lead: How to prepare an existing denext app, CI workflow, compiled binary or desktop app for kernel sandbox enforcement — audit first, observe in warn mode, tighten grants, then enforce.
 ---
 
-In denext 4.x, `--kernel-sandbox=auto` was an opt-in preview that changed nothing on its own. In
-denext 5.0, fixed-permission runs (`denext start`, compiled binaries, `desktop.permissions:
-"strict"` apps, and non-interactive / `--no-prompt` CI runs) enforce the kernel sandbox
-automatically wherever the host kernel supports it.
+denext's Deno runtime ships the [kernel sandbox](/docs/kernel-sandbox) (`--kernel-sandbox=warn |
+enforce | broker`). The default `--kernel-sandbox=auto` remains in preview (changes nothing on its
+own) while the remaining runtime preconditions settle in 5.x, so production servers, CI jobs,
+compiled binaries, and `desktop.permissions: "strict"` apps opt into `--kernel-sandbox=enforce`
+explicitly.
 
-This guide walks through verifying an existing project before you flip it to `enforce` or upgrade
-to 5.0.
+This guide walks through verifying an existing project before you flip it to `enforce`.
 
 ## 1. Check your project and machine
 
-Run `denext kernel-sandbox check` (or `deno run --kernel-sandbox-report …` on your production
-command) to see what the sandbox compiles for your grants on this machine:
+Run `deno run --kernel-sandbox-report …` on your production command (using `denext runtime path` to
+invoke denext's Deno toolchain) to see what the sandbox compiles for your grants on this machine:
 
 ```sh
-denext kernel-sandbox check
-deno run --kernel-sandbox-report --allow-read=. --allow-net=api.example.com:443 main.ts
+$(denext runtime path) run --kernel-sandbox-report --allow-read=. --allow-net=api.example.com:443 main.ts
 ```
 
 Inspect three sections of the report (see [Modes and configuration](/docs/kernel-sandbox-modes) for
@@ -34,8 +33,8 @@ a line-by-line walkthrough):
   `fail-closed` narrowing (such as path-form `chmod` / `utime` on Linux), and any `documented`
   coarser cell (such as Mode A IP/localhost port lists or scoped `--allow-ffi`).
 
-You can also run [`denext doctor`](/docs/kernel-sandbox-doctor) to catch project-level config
-footguns — including `"kernelSandbox": "enforce"` in a workspace root `deno.json`.
+You can also run [`denext doctor`](/docs/kernel-sandbox-doctor) to verify the pinned runtime and
+lifecycle-script jail confinement, and `deno info --json` to inspect the host's kernel primitives.
 
 ## 2. Dry-run under `warn` mode
 
@@ -88,8 +87,7 @@ exact error messages.
 Put `--kernel-sandbox=enforce` on the production entry point instead:
 
 - **Servers (`denext start` / `deno run` / `deno serve`):** add `--kernel-sandbox=enforce` to your
-  `start` task, container `CMD`, or systemd unit (or rely on 5.0's `auto` default once your grants
-  are clean).
+  `start` task, container `CMD`, or systemd unit once your grants are clean.
 - **Compiled binaries:** bake the mode at build time with
   `deno compile --kernel-sandbox=enforce …` (or `denext build --compile`). Remember that compiled
   binaries ignore runtime flags and `DENO_KERNEL_SANDBOX` and do not prompt on a terminal.

@@ -731,6 +731,11 @@
           "description": "add passkeys: a relying party's domain for desktop.capabilities.passkeys.rpIds (repeatable)"
         },
         {
+          "name": "sysex",
+          "type": "boolean",
+          "description": "add midi: also allow System Exclusive (SysEx) messages (desktop.capabilities.midi = { sysex: true })"
+        },
+        {
           "name": "artifact",
           "type": "string",
           "valueName": "<path>",

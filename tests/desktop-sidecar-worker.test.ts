@@ -5,7 +5,7 @@
 // propagation, graceful stop + timeout fallback termination, and full `createSidecarHost`
 // integration — all with Deno's op/resource sanitizers enabled.
 
-import { assert, assertEquals, assertMatch, assertRejects } from "@std/assert";
+import { assert, assertEquals, assertMatch, assertRejects, assertThrows } from "@std/assert";
 import { join, toFileUrl } from "@std/path";
 import { type SidecarDefinition, sidecarDefinitionError } from "../src/desktop/sidecar.ts";
 import { createSidecarHost } from "../src/desktop/sidecar-host.ts";
@@ -100,6 +100,15 @@ Deno.test("sidecarDefinitionError: accepts run.mode 'worker' and 'process', reje
     ),
     /detached cannot be used with run\.mode: "worker"/,
   );
+  assertMatch(
+    String(
+      sidecarDefinitionError({
+        name: "api",
+        run: { module: "./server.ts", mode: "worker", nodeModules: "./node_modules" },
+      }),
+    ),
+    /run\.mode: "worker" cannot be combined with run\.nodeModules/,
+  );
 });
 
 // ── permission mapping & WorkerOptions ───────────────────────────────────────────────────────
@@ -130,7 +139,7 @@ Deno.test("buildWorkerPermissions: maps undefined to 'inherit' and SidecarPermis
   assertEquals(
     buildWorkerPermissions({ net: ["*"] }, { port: 4321 }),
     {
-      read: "inherit",
+      read: false,
       write: false,
       net: true,
       env: false,
@@ -138,6 +147,11 @@ Deno.test("buildWorkerPermissions: maps undefined to 'inherit' and SidecarPermis
       ffi: false,
       sys: false,
     },
+  );
+  assertThrows(
+    () => buildWorkerPermissions({ netListen: ["*"] }),
+    Error,
+    'permissions.netListen: ["*"]',
   );
 });
 
@@ -209,8 +223,7 @@ Deno.test("inProcessWorkerSidecarLauncher: passes deno.permissions to Worker whe
   assertEquals(await inst.exited, { code: 0 });
   assertEquals(terminated, 1);
 
-  // Fallback when Worker throws unstable-worker-options without strictPermissions.
-  const warnings: string[] = [];
+  // Fail-closed by default: when Worker throws unstable-worker-options, the error is surfaced.
   let attempts = 0;
   class UnstableFlagFakeWorker extends FakeWorker {
     constructor(url: string | URL, options?: WorkerOptions) {
@@ -223,28 +236,31 @@ Deno.test("inProcessWorkerSidecarLauncher: passes deno.permissions to Worker whe
       super(url, options);
     }
   }
+  await assertRejects(
+    () =>
+      launchWorkerSidecar({
+        definition: def,
+        entry: "file:///app/worker.ts",
+        Worker: UnstableFlagFakeWorker as unknown as typeof Worker,
+      }),
+    Error,
+    "unstable-worker-options",
+  );
+  assertEquals(attempts, 1);
+
+  // Explicit strictPermissions: false opts into fallback with a stderr warning.
+  const warnings: string[] = [];
+  attempts = 0;
   const fallbackInst = await launchWorkerSidecar({
     definition: def,
     entry: "file:///app/worker.ts",
+    strictPermissions: false,
     onLine: (_stream, line) => warnings.push(line),
     Worker: UnstableFlagFakeWorker as unknown as typeof Worker,
   });
   assertEquals(attempts, 2);
   assertMatch(warnings[0] ?? "", /unstable-worker-options/);
   await fallbackInst.close(1000);
-
-  // With strictPermissions: true, the error is surfaced instead of falling back.
-  await assertRejects(
-    () =>
-      launchWorkerSidecar({
-        definition: def,
-        entry: "file:///app/worker.ts",
-        strictPermissions: true,
-        Worker: UnstableFlagFakeWorker as unknown as typeof Worker,
-      }),
-    Error,
-    "unstable-worker-options",
-  );
 });
 
 // ── worker-side helpers (unit) ───────────────────────────────────────────────────────────────

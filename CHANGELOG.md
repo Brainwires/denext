@@ -102,6 +102,38 @@ and this project adheres to
     internals `@denext/auth` builds on; they move with each release and are not a stable API.
   - See https://denext.dev/docs/upgrading-to-5.
 
+### Added
+
+- **Desktop: opt-in custom-drawn `<WindowTitleBar>`** (`denext/desktop/window`): cross-platform
+  custom title bar component pairing with `desktop.titleBar: "hidden" | "hiddenInset"` or
+  `frameless: true`. Marks the bar as a desktop drag region, keeps children and control buttons
+  non-draggable, adapts to macOS / Windows / Linux (including Linux `titleBarPreferences` side),
+  includes a WebKit/WebView2 pointer-drag fallback, and degrades safely during SSR and in browsers.
+- **Desktop: in-process module Worker sidecars** (`run: { module, mode: "worker" }`,
+  `denext/desktop/sidecar-worker`): runs module sidecars inside a dedicated Deno `Worker` with
+  structured `postMessage` bootstrap delivery, readiness/log/error signaling, graceful stop with
+  termination fallback, and fail-closed scoped `Worker.deno.permissions` enforcement.
+- **Desktop: `midi` capability (`denext desktop add midi [--sysex]`)**: writes
+  `desktop.capabilities.midi: true | { sysex: true }` and bakes `--allow-midi` (or
+  `--allow-midi=devices,sysex`) into packaged desktop apps and `denext desktop run` / `dev`.
+- **Examples: WebGPU, React Native Skia, and React Three Fiber**: added `examples/webgpu` (shared
+  WGSL compute + render pipeline across browser, native Deno Desktop surface, and headless server
+  compute), `examples/rn-skia` (`@shopify/react-native-skia` CanvasKit WASM in RN SPA mode), and
+  `examples/r3f` (`@react-three/fiber` + `@react-three/drei` + `its-fine` context bridging).
+
+### Changed
+
+- **Runtime upgrade (`rtci` v1.3.0 & Node.js v26.15.1 parity expansion):** pins the Deno runtime
+  with `rtci` v1.3.0 WebRTC (`rtci-host 0.8.0`, unified `aws-lc-rs 1.20.0`), plus expanded Node.js
+  v26.15.1 compatibility (including upstream `known_issues/` tests).
+- **TypeScript 7.1.2 program API (`src/ts/program-api.ts`):** moved denext's parity tooling off
+  TypeScript 7.0's unstable IPC subpaths onto TypeScript 7.1.2's stable `typescript/async` and
+  `typescript/ast` APIs.
+- **Third-party notices & SPDX manifests:** added root `THIRD-PARTY-NOTICES.md` covering all 19
+  workspace packages and runtime crates (with LGPL compliance audit), refreshed
+  `packages/swc/THIRD-PARTY-LICENSES.md` for `swc_core 76.0.0`, and added explicit SPDX `"license"`
+  fields to every workspace `packages/*/deno.json`.
+
 ### Documentation
 
 - **Upgrading to denext 5.0** (`/docs/upgrading-to-5`): what breaks, what to do instead, the auth
@@ -109,6 +141,10 @@ and this project adheres to
   refusals print. The remaining docs that described stock-Deno
   behaviour (resource limits, crash reports, multi-certificate TLS, desktop network grants,
   patches) now describe the required runtime.
+- **Kernel sandbox & operator runbooks:** added `/docs/kernel-sandbox-migrating`,
+  `/docs/kernel-sandbox-doctor`, `/docs/runtime-repin` (one-commit runtime re-pin and revert
+  runbook), and documented the kernel sandbox vulnerability boundary in `SECURITY.md` and
+  `POLICIES.md`.
 
 ## [4.33.1] - 2026-12-21
 

@@ -178,9 +178,9 @@ Deno.test("crash-report test: refusals and a child that did not panic", async ()
   assertStringIncludes(http.lines[0], "http://");
   const other = await run({ [CRASH_REPORT_URL_ENV]: TOKEN_URL }, undefined);
   assertStringIncludes(other.lines[0], "not denext's runtime and sends no crash reports");
-  assertStringIncludes(other.lines[0], "denext toolchain install");
+  assertStringIncludes(other.lines[0], "denext runtime install");
   const old = await run({ [CRASH_REPORT_URL_ENV]: TOKEN_URL }, "3.0.0-denext.3");
-  assertStringIncludes(old.lines[0], "3.0.0-denext.3 sends no crash reports");
+  assertStringIncludes(old.lines[0], "3.0.0-denext.3 does not support crash reports");
   const calm = await run({ [CRASH_REPORT_URL_ENV]: TOKEN_URL }, "3.0.0-denext.5", 0);
   assertEquals(calm.ok, false);
   assertStringIncludes(calm.lines[0], "did not panic");

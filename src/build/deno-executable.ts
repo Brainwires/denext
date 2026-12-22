@@ -25,7 +25,7 @@ export interface DenoExecutableSeams {
 /** The refusal a compiled binary gives when no Deno was handed to it. */
 export const NO_DENO_MESSAGE =
   "denext: there is no Deno to run — denext's Deno toolchain is not installed here.\n" +
-  "  Run `denext toolchain install` (it downloads denext's Deno, SHA-256-verified), then retry.\n" +
+  "  Run `denext runtime install` (it downloads denext's Deno, SHA-256-verified), then retry.\n" +
   "  denext 5.0 runs only on denext's own Deno runtime; stock Deno is no longer supported " +
   "(DENEXT_DENO=<path> runs another build of denext's runtime).";
 

@@ -687,6 +687,7 @@
     "DesktopMediaCaptureConfig:interface",
     "DesktopMenuConfig:interface",
     "DesktopMicrophoneConfig:interface",
+    "DesktopMidiConfig:interface",
     "DesktopPasskeysConfig:interface",
     "DesktopPermissionsConfig:interface",
     "DesktopPtyConfig:interface",
