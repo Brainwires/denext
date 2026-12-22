@@ -124,6 +124,7 @@ on:
       - "src/build/native-templates/desktop-package-scripts.ts"
       - "packages/docs-corpus/native-templates.ts"
       - "src/cli/commands/desktop*.ts"
+      - "src/cli/commands/meta/desktop.ts"
       - "src/cli/commands/doctor.ts"
       - "src/client/live-client.ts"
       - "src/mobile/**"
