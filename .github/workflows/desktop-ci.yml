@@ -529,6 +529,8 @@ jobs:
       - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           deno-version: "2.9.8"
+      - name: Put denext's Deno toolchain on PATH
+        run: deno run -A scripts/ci/toolchain-on-path.ts
       - name: tests/integration/scaffold.test.ts
         run: deno test -A --unstable-kv tests/integration/scaffold.test.ts
 
@@ -671,6 +673,9 @@ jobs:
       - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           deno-version: "2.9.8"
+      - name: Put denext's Deno toolchain on PATH
+        working-directory: .
+        run: deno run -A scripts/ci/toolchain-on-path.ts
       # WiX 5.0.2: the last release under MS-RL alone (WiX 6+ adds the OSMF EULA).
       - name: WiX 5
         run: dotnet tool install --global wix --version 5.0.2 && wix --version
@@ -707,6 +712,9 @@ jobs:
       - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           deno-version: "2.9.8"
+      - name: Put denext's Deno toolchain on PATH
+        working-directory: .
+        run: deno run -A scripts/ci/toolchain-on-path.ts
       - name: rpmbuild
         run: sudo apt-get -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -o Acquire::Retries=3 update && sudo apt-get install -y rpm desktop-file-utils
       # A deep link, and secure-store (the packages then depend on libsecret, which the runtime
@@ -831,6 +839,9 @@ jobs:
       - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           deno-version: "2.9.8"
+      - name: Put denext's Deno toolchain on PATH
+        working-directory: .
+        run: deno run -A scripts/ci/toolchain-on-path.ts
       - run: deno install
       # No signing secrets here: an ad-hoc .app, an unsigned .pkg.
       - name: Package (.app + .dmg + .pkg)
@@ -959,9 +970,6 @@ jobs:
           deno --version
           $v = (deno --version | Select-Object -First 1)
           if ($v -notmatch '^deno 2\.9\.8 .*aarch64-pc-windows-msvc') { throw "unexpected: $v" }
-      - name: Desktop test suites
-        shell: pwsh
-        run: deno task test:desktop
       - name: The installer's own tests (Windows PowerShell 5.1 and pwsh)
         shell: pwsh
         run: deno test -A tests/install-ps1.test.ts
@@ -1020,6 +1028,12 @@ jobs:
           if ($v -notmatch '^denext \d+\.\d+\.\d+.* \(binary\)$') { throw "unexpected: $v" }
           & ./scripts/install.ps1 -Uninstall
           if (Test-Path $env:DENEXT_INSTALL) { throw 'uninstall left files behind' }
+      - name: Put denext's Deno toolchain on PATH
+        shell: pwsh
+        run: deno run -A scripts/ci/toolchain-on-path.ts
+      - name: Desktop test suites
+        shell: pwsh
+        run: deno task test:desktop
       # WiX 5.0.2: the last release under MS-RL alone (WiX 6+ adds the OSMF EULA).
       - name: WiX 5
         shell: pwsh
