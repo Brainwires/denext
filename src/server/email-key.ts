@@ -75,6 +75,8 @@ export function hasControlCharacter(value: string): boolean {
  */
 export class InvalidIdentityError extends Error {
   /**
+   * Create an error for a refused identity value.
+   *
    * @param what What was refused (`"email address"`, `"provider account id"`), for the message.
    */
   constructor(what: string) {

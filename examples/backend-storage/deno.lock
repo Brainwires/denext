@@ -1077,9 +1077,17 @@
       "npm:@supabase/supabase-js@2.117.2"
     ],
     "links": {
+      "jsr:@denext/auth@4.33.1": {
+        "dependencies": [
+          "jsr:@denext/denext@4.33.1",
+          "jsr:@std/encoding@1",
+          "jsr:@std/path@1"
+        ]
+      },
       "jsr:@denext/avif@0.2.0": {},
       "jsr:@denext/backend@1.0.0": {
         "dependencies": [
+          "jsr:@denext/auth@^4.33.1",
           "jsr:@denext/denext@^4.33.1",
           "jsr:@std/path@1"
         ]

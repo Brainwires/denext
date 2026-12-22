@@ -3,13 +3,13 @@
 // fakes. No app is built or launched and no window opens: the fake `Deno.Command` answers the
 // `deno desktop` build (writing only the bundle's Info.plist the launch reads on macOS) and the
 // executable's spawn (a fake child); every other command runs for real (the SPA export). The
-// shutdown signal (Ctrl-C) is a captured listener the test fires itself. Also: the pure helpers
-// (`denoChosenExplicitly`, `inspectsOnly`) and argument refusals the other suites leave out
-// (tests/cli-desktop-coverage.test.ts has the rest).
+// shutdown signal (Ctrl-C) is a captured listener the test fires itself. Also: `inspectsOnly`
+// and argument refusals the other suites leave out (tests/cli-desktop-coverage.test.ts has the
+// rest).
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { join } from "@std/path";
-import { denoChosenExplicitly, desktopCommand } from "../src/cli/commands/desktop.ts";
+import { desktopCommand } from "../src/cli/commands/desktop.ts";
 import { denoExecutable } from "../src/build/bundle.ts";
 import { capture, makeCtx, stubExit } from "./_cli-coverage-helpers.ts";
 
@@ -321,22 +321,6 @@ Deno.test("desktop dev --inspect-renderer: the window gets the dev URL and CEF's
     await server.finished;
     await Deno.remove(dir, { recursive: true });
   }
-});
-
-Deno.test("denoChosenExplicitly: DENEXT_DENO other than pinned, or a DENO_BIN outside the toolchain", () => {
-  const env = (vars: Record<string, string>) => (k: string) => vars[k];
-  assertEquals(denoChosenExplicitly(env({})), false);
-  assertEquals(denoChosenExplicitly(env({ DENEXT_DENO: " Pinned " })), false);
-  assertEquals(denoChosenExplicitly(env({ DENEXT_DENO: "" })), false);
-  assertEquals(denoChosenExplicitly(env({ DENEXT_DENO: "stock" })), true);
-  assertEquals(denoChosenExplicitly(env({ DENEXT_DENO: "/opt/deno" })), true);
-  assertEquals(denoChosenExplicitly(env({ DENO_BIN: "/opt/deno" })), true);
-  assertEquals(
-    denoChosenExplicitly(env({ DENO_BIN: "/opt/deno", DENEXT_TOOLCHAIN_ACTIVE: "1" })),
-    false,
-  );
-  // The default reads this process's environment.
-  assertEquals(typeof denoChosenExplicitly(), "boolean");
 });
 
 Deno.test("desktop: doctor and add only inspect; the other actions do not", () => {

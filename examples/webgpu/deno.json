@@ -1,0 +1,50 @@
+{
+  "workspace": [],
+  "tasks": {
+    "dev": "deno run --unstable-webgpu -A ../../cli.ts dev .",
+    "build": "deno run --unstable-webgpu -A ../../cli.ts build .",
+    "start": "deno run --unstable-webgpu -A ../../cli.ts start .",
+    "export": "deno run --unstable-webgpu -A ../../cli.ts export .",
+    "desktop": "deno run --unstable-webgpu -A ../../cli.ts desktop run .",
+    "desktop:dev": "deno run --unstable-webgpu -A ../../cli.ts desktop dev .",
+    "desktop:native": "deno run --unstable-webgpu -A desktop/native-surface.ts",
+    "compute": "deno run --unstable-webgpu -A scripts/headless-compute.ts"
+  },
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "jsxImportSource": "denext",
+    "lib": [
+      "deno.window",
+      "deno.unstable",
+      "dom",
+      "dom.iterable",
+      "dom.asynciterable"
+    ]
+  },
+  "imports": {
+    "denext": "../../mod.ts",
+    "denext/jsx-runtime": "../../src/jsx/jsx-runtime.ts",
+    "denext/jsx-dev-runtime": "../../src/jsx/jsx-runtime.ts",
+    "denext/server": "../../src/server/mod.ts",
+    "denext/client": "../../src/client/mod.ts",
+    "denext/desktop": "../../src/build/desktop.ts",
+    "denext/desktop/client": "../../src/desktop/client.ts",
+    "denext/desktop/window": "../../src/desktop/window.ts"
+  },
+  "lint": {
+    "plugins": ["../../src/lint/denext-plugin.ts"]
+  },
+  "fmt": {
+    "lineWidth": 100,
+    "indentWidth": 2,
+    "semiColons": true,
+    "singleQuote": false,
+    "proseWrap": "preserve"
+  },
+  "desktop": {
+    "app": {
+      "name": "denext WebGPU",
+      "identifier": "dev.denext.webgpu"
+    }
+  }
+}

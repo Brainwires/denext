@@ -76,6 +76,7 @@ import "../deploy/mod.ts";
 import "../desktop/app.ts";
 import "../desktop/clerk.ts";
 import "../desktop/client.ts";
+import "../desktop/sidecar-worker.ts";
 import "../desktop/updater.ts";
 import "../desktop/window.ts";
 import "../devtools.ts";

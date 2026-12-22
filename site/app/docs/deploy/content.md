@@ -643,8 +643,8 @@ environment, as `fetch` does, and the runtime checks the destination behind it (
 proxy itself is not checked). A refusal is the same `SafeFetchError` with `code:
 "blocked-address"`. The client is built with the runtime's `loopback`, `private`, `link-local`
 and `metadata` presets as well; the userland list also refuses Azure's WireServer
-(168.63.129.16), so both paths refuse the same cloud metadata endpoints. On a runtime without `denyAddresses`
-(`DENEXT_DENO=stock`) `safeFetch` resolves, checks and pins in userland as above, with the
+(168.63.129.16), so both paths refuse the same cloud metadata endpoints. Where `denyAddresses`
+is unavailable, `safeFetch` still resolves, checks and pins in userland as above, with the
 same options and errors.
 
 ```ts

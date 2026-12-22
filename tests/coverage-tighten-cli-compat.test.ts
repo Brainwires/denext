@@ -59,9 +59,9 @@ import {
   formatRefs,
   queryCodebase,
 } from "../src/mcp/rag/code-search.ts";
-import Nodemailer, { smtpSettings } from "../src/compat/next-auth/providers/nodemailer.ts";
-import MicrosoftEntraID from "../src/compat/next-auth/providers/microsoft-entra-id.ts";
-import { translateConfig } from "../src/compat/next-auth/config.ts";
+import Nodemailer, { smtpSettings } from "../packages/auth/next-auth/providers/nodemailer.ts";
+import MicrosoftEntraID from "../packages/auth/next-auth/providers/microsoft-entra-id.ts";
+import { translateConfig } from "../packages/auth/next-auth/config.ts";
 import Form from "../src/compat/next/form.ts";
 import {
   type ClientActionFunction,

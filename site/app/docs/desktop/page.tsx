@@ -8004,9 +8004,8 @@ await runDesktop({
         <code>desktop.app.identifier</code>. It never falls back to the unscoped grants:{" "}
         <code>denext desktop package</code>{" "}
         fails, naming the reason and the fix, when the identifier is missing or the runtime cannot
-        scope them (older than 3.0.0-denext.8, or a local <code>DENEXT_DESKTOP_RUNTIME_DIR</code>
-        {" "}
-        build). <code>denext desktop run</code> and{" "}
+        scope them (a runtime without strict-permission support, or a local{" "}
+        <code>DENEXT_DESKTOP_RUNTIME_DIR</code> build). <code>denext desktop run</code> and{" "}
         <code>dev</code>, which build a local test copy, print a warning and bake the default
         instead.
       </p>

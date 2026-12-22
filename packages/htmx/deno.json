@@ -1,6 +1,7 @@
 {
   "name": "@denext/htmx",
   "version": "2.1.0",
+  "license": "0BSD",
   "exports": {
     ".": "./mod.ts",
     "./types": "./types.ts",

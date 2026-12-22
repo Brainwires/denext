@@ -495,7 +495,7 @@ Deno.test("initialWindow: macosHiddenMode orderOut only for a runtime that reads
   );
 });
 
-Deno.test("macosHiddenModeRuntime: the pinned runtime from the gate, never stock or a local build", () => {
+Deno.test("macosHiddenModeRuntime: the pinned runtime from the gate, never a local build of unknown version", () => {
   const env = (vars: Record<string, string>) => (k: string) => vars[k];
   assertEquals(FIRST_MACOS_HIDDEN_MODE_RUNTIME, "3.0.0-denext.25");
   assertEquals(supportsMacosHiddenMode("3.0.0-denext.25"), true);
@@ -503,10 +503,6 @@ Deno.test("macosHiddenModeRuntime: the pinned runtime from the gate, never stock
   assertEquals(supportsMacosHiddenMode("nope"), false);
   assertEquals(macosHiddenModeRuntime(env({}), "3.0.0-denext.25"), true);
   assertEquals(macosHiddenModeRuntime(env({}), "3.0.0-denext.24"), false);
-  assertEquals(
-    macosHiddenModeRuntime(env({ DENEXT_DESKTOP_RUNTIME: "stock" }), "3.0.0-denext.25"),
-    false,
-  );
   assertEquals(
     macosHiddenModeRuntime(env({ DENEXT_DESKTOP_RUNTIME_DIR: "/x" }), "3.0.0-denext.25"),
     false,

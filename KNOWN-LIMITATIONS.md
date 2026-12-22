@@ -408,9 +408,9 @@ What denext **can't** do (the OS, platform, browser or an upstream forbids it), 
   a `mongodb` datasource keeps its `new PrismaClient()` unwired (Prisma 6 has no MongoDB driver
   adapter). SQL Server's `@prisma/adapter-mssql` (over npm `mssql`) is wired and unit-tested but
   not yet run against a live SQL Server. SQLite and Postgres
-  run over `Deno.SQL` (`denext/prisma-adapter`, no npm driver) only on denext's Deno runtime
-  3.0.0-rc.1 or later; for an app that runs on an earlier runtime migrate wires Prisma's npm
-  adapters
+  run over `Deno.SQL` (`denext/prisma-adapter`, no npm driver) on denext's Deno runtime
+  (every runtime denext 5.0 runs on); for an app targeting an older adapter setup migrate can wire
+  Prisma's npm adapters
   (`@prisma/adapter-better-sqlite3` with its `links` shim, `@prisma/adapter-pg`), and CockroachDB
   and MySQL always take theirs. Planned for 5.x (ROADMAP, "5.x / Backend").
 - **`denext/prisma-adapter` reads no `interval`, range, composite or geometric Postgres column**

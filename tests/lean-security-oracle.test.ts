@@ -14,7 +14,7 @@ import { uiOriginAllowed } from "../src/ui/security.ts";
 import { safeEntryPath, symlinkStaysInside } from "../src/build/safe-extract.ts";
 import { sameOriginUpgrade, verifyOrigin } from "../src/server/origin-check.ts";
 import { compareSpecificity, type Segment, type SegmentKind } from "../src/router/segments.ts";
-import { inMemoryRateLimitStore } from "../src/server/auth/rate-limit.ts";
+import { inMemoryRateLimitStore } from "../src/server/rate-limit-store.ts";
 
 const FETCH_DECODES_DEFLATE = typeof Deno !== "undefined" &&
   /-denext\.(?:[2-9]\d|1[7-9]|[1-9]\d{2,})\b/.test(Deno.version?.deno ?? "");

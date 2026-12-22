@@ -36,9 +36,9 @@
 
 _Secure by default_ is part of denext's second mission pillar — a strict hash-based CSP, an
 SSRF-safe image optimizer, same-origin CSRF-defended Server Actions, signed `httpOnly`
-cookies, and Deno's permissions as least-privilege guardrails (checks inside Deno's APIs, not an
-OS sandbox; kernel enforcement is planned: [Permissions](https://denext.dev/docs/permissions))
-([MISSION.md](./MISSION.md),
+cookies, and Deno's permissions backed by the [kernel sandbox](https://denext.dev/docs/kernel-sandbox)
+for fixed-permission runs ([Permissions](https://denext.dev/docs/permissions),
+[MISSION.md](./MISSION.md),
 [the CVE-defense guide](https://denext.dev/docs/security)). If you find a way through any of that,
 we want to hear about it privately first.
 
@@ -46,8 +46,9 @@ we want to hear about it privately first.
 
 | Version                       | Supported                              |
 | ----------------------------- | -------------------------------------- |
+| 5.x (`@denext/denext@^5`)     | ✅ security fixes land in the next 5.x |
 | 4.x (`@denext/denext@^4`)     | ✅ security fixes land in the next 4.x |
-| 3.x and older                 | ❌ upgrade to 4.x                      |
+| 3.x and older                 | ❌ upgrade to 5.x (or 4.x)             |
 | `@denext/*` workspace plugins | ✅ latest minor of each package        |
 
 ### Reporting a vulnerability
@@ -76,13 +77,37 @@ with you. Credit is given in the advisory and the CHANGELOG unless you ask other
 - the dev server **only** for issues reachable from a foreign origin or another local
   user (the dev server binds loopback unless `--lan` / `--host` opts in, and its assets answer
   only opted-in hosts — see the Tooling section of [KNOWN-LIMITATIONS.md](./KNOWN-LIMITATIONS.md));
-- the first-party `@denext/*` packages in `packages/`.
+- the first-party `@denext/*` packages in `packages/`;
+- the kernel sandbox enforcement layer shipped by denext's pinned Deno runtime, within the
+  boundary defined below.
 
 **Out of scope**: vulnerabilities in a user's own application code or third-party
 `npm:`/`jsr:` dependencies an app adds; findings that require a compromised host or a
 developer running untrusted code; issues already listed as accepted trade-offs in
-[KNOWN-LIMITATIONS.md](./KNOWN-LIMITATIONS.md); reports from automated scanners with no
-reproduction.
+[KNOWN-LIMITATIONS.md](./KNOWN-LIMITATIONS.md); documented kernel sandbox gaps listed in the
+[guarantee matrix](https://denext.dev/docs/kernel-sandbox-guarantees) or
+[threat model](https://denext.dev/docs/kernel-sandbox-threat-model); reports from automated
+scanners with no reproduction.
+
+### Kernel sandbox vulnerability boundary
+
+The [kernel sandbox guarantee matrix](https://denext.dev/docs/kernel-sandbox-guarantees) defines
+which kernel sandbox escapes count as security vulnerabilities:
+
+- **Vulnerability (in scope):** escaping a **Kernel** cell on the platform, kernel version, and
+  mode that cell names, or bypassing what a **Kernel (coarser)** cell still holds (for example,
+  native code reading a file outside the read grant on Linux 5.13+ or macOS under `enforce`, or
+  reaching a port outside a Mode A port list).
+- **Not a vulnerability (out of scope):** a documented gap — any cell marked **Deno-only** or
+  **By design**, or a noted limit in the guarantee matrix or
+  [threat model](https://denext.dev/docs/kernel-sandbox-threat-model#what-is-out-of-scope). If the
+  documentation understates a gap, open an ordinary issue.
+- **Process:** report suspected escapes privately through GitHub Security Advisories (include
+  platform, `uname -r` / `sw_vers`, Landlock ABI if on Linux, mode, grant, and a minimal
+  reproducing probe — see
+  [Reporting a sandbox escape](https://denext.dev/docs/kernel-sandbox-threat-model#reporting-a-sandbox-escape)).
+  Fixes ship through private GitHub Security Advisories, and each confirmed escape adds a
+  regression probe to the runtime's escape-test corpus (`tests/specs/kernel_sandbox/escape_corpus`).
 
 ### Hardening references
 

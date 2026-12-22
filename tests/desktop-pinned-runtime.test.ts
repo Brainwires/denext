@@ -962,7 +962,7 @@ Deno.test("resolveDesktopRuntimeEnv: upstream Deno, or denext's Deno of another 
         }),
       Error,
     );
-    assertStringIncludes(old.message, "older than 3.0.0-denext.8");
+    assertStringIncludes(old.message, "older than the minimum runtime");
     assertEquals(f.hits(), 0);
   } finally {
     await f.close();

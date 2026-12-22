@@ -14,20 +14,28 @@ export const SERIAL_LIST = fromFileUrl(new URL("../tests/serial-tests.ts", impor
 
 const OPEN = "export const SERIAL_TESTS: readonly string[] = [\n";
 
+function sliceBlock(
+  text: string,
+  open: string,
+  close: string,
+  label: string,
+): { bodyStart: number; bodyEnd: number; lines: string[] } {
+  const start = text.indexOf(open);
+  if (start < 0) throw new Error(`tests/serial-tests.ts: ${label} not found`);
+  const bodyStart = start + open.length;
+  const bodyEnd = text.indexOf(close, bodyStart);
+  const raw = text.slice(bodyStart, bodyEnd).split("\n");
+  const lines = raw.length > 0 && raw[raw.length - 1] === "" ? raw.slice(0, -1) : raw;
+  return { bodyStart, bodyEnd, lines };
+}
+
 /**
  * `text` (tests/serial-tests.ts) with its `SERIAL_TESTS` entries made exactly `wanted`: entries
  * not wanted are removed with the comment lines directly above them, missing ones are inserted
  * before the first entry that sorts after them. Everything outside the array is untouched.
  */
 export function rewriteSerialList(text: string, wanted: readonly string[]): string {
-  const start = text.indexOf(OPEN);
-  if (start < 0) throw new Error("tests/serial-tests.ts: SERIAL_TESTS not found");
-  const bodyStart = start + OPEN.length;
-  const bodyEnd = text.indexOf("];\n", bodyStart);
-  const lines = text.slice(bodyStart, bodyEnd).split("\n").filter((l, i, a) =>
-    i < a.length - 1 || l !== ""
-  );
-  // Group each entry with the comment lines above it.
+  const { bodyStart, bodyEnd, lines } = sliceBlock(text, OPEN, "];\n", "SERIAL_TESTS");
   const groups: { path: string; lines: string[] }[] = [];
   let pending: string[] = [];
   for (const line of lines) {
@@ -58,14 +66,12 @@ const EXEMPT_OPEN = "export const SERIAL_SOURCE_EXEMPT: Readonly<Record<string, 
  * Everything else is untouched.
  */
 export function dropStaleExemptions(text: string, exists: (path: string) => boolean): string {
-  const start = text.indexOf(EXEMPT_OPEN);
-  if (start < 0) throw new Error("tests/serial-tests.ts: SERIAL_SOURCE_EXEMPT not found");
-  const bodyStart = start + EXEMPT_OPEN.length;
-  const bodyEnd = text.indexOf("};\n", bodyStart);
-  const lines = text.slice(bodyStart, bodyEnd).split("\n").filter((l, i, a) =>
-    i < a.length - 1 || l !== ""
+  const { bodyStart, bodyEnd, lines } = sliceBlock(
+    text,
+    EXEMPT_OPEN,
+    "};\n",
+    "SERIAL_SOURCE_EXEMPT",
   );
-  // Group each entry (its key line and the continuation lines) with the comments above it.
   const groups: { path: string; lines: string[] }[] = [];
   let pending: string[] = [];
   for (const line of lines) {

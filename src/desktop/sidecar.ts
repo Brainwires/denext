@@ -63,6 +63,15 @@ export interface SidecarPermissions {
  * from the folder of the entry that calls `runDesktop` (its `importMetaUrl`): the project root for
  * `desktop.ts`, `app/` for `denext desktop run --entry app/desktop.ts`.
  */
+/**
+ * How a `run: { module }` sidecar is executed:
+ * - `"process"` (default): the existing runtime wrapper / detached-process path.
+ * - `"worker"`: an in-process module `Worker` launched directly on the module URL, receiving its
+ *   bootstrap payload as the first `{ type: "denext:sidecar-bootstrap", bootstrap }` message.
+ */
+export type SidecarRunMode = "process" | "worker";
+
+/** How the sidecar is started: a module in the app's runtime (`module`) or an external binary (`exec`). */
 export type SidecarRun =
   | {
     /**
@@ -71,6 +80,12 @@ export type SidecarRun =
      * `.deno-desktop/sidecars/<name>/` beside that entry, where the app loads it.
      */
     readonly module: string;
+    /**
+     * Execution mode for a module sidecar: `"process"` (default) or `"worker"` (in-process module
+     * `Worker` with `postMessage({ type: "denext:sidecar-bootstrap", bootstrap })` bootstrap
+     * delivery).
+     */
+    readonly mode?: SidecarRunMode;
     /** The `node_modules` folder the module's bare imports resolve from (bundled at packaging). */
     readonly nodeModules?: string;
     /** Packages copied whole rather than bundled (they read their own files at run time). */
@@ -540,12 +555,17 @@ function moduleRunError(run: Record<string, unknown>): string | null {
     () =>
       unknownOption(run, "run", [
         "module",
+        "mode",
         "nodeModules",
         "external",
         "exclude",
         "entries",
         "archDirs",
       ]),
+    () =>
+      run.mode === undefined || run.mode === "process" || run.mode === "worker"
+        ? null
+        : 'run.mode must be "process" or "worker"',
     () =>
       !bundled || (typeof run.nodeModules === "string" && run.nodeModules !== "")
         ? null
@@ -765,6 +785,10 @@ function detachedConflictError(d: Record<string, unknown>): string | null {
   if (isObject(d.run) && "exec" in d.run) {
     return "detached applies to a module sidecar only: a program (run.exec) has no control " +
       "channel denext can authenticate, so it could not be found and stopped again safely";
+  }
+  if (isObject(d.run) && d.run.mode === "worker") {
+    return 'detached cannot be used with run.mode: "worker" (a worker sidecar runs in-process ' +
+      "and ends with the app)";
   }
   if (isObject(d.ready) && d.ready.stdout !== undefined) {
     return "ready.stdout cannot be used with detached (a detached sidecar's output does not " +

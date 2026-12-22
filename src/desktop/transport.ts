@@ -155,7 +155,7 @@ export function resolveDesktopTrust(
     return {
       trust: {
         kind: "refuse",
-        reason: `this Deno Desktop runtime is older than ${DESKTOP_RELAY_MARKING_RUNTIME} (it ` +
+        reason: "this Deno Desktop runtime is too old (it " +
           "does not mark requests from its WebSocket relay, so they can't be told from the " +
           "page's). Rebuild with the runtime denext pins (unset DENORT_DESKTOP_BIN, " +
           "LAUFEY_DEV_DIR and DENEXT_DESKTOP_RUNTIME_DIR)",

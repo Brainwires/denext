@@ -76,7 +76,6 @@ import {
   isDenextDenoVersion,
   isPinnedDenextDeno,
   isSupportedDenextRuntime,
-  MIN_DENEXT_RUNTIME,
   RUNTIME_REQUIRED_FIX,
 } from "./deno-version.ts";
 import pinJson from "./deno-toolchain-pin.json" with { type: "json" };
@@ -1483,8 +1482,7 @@ async function pathChoice(
   identify: (deno: string) => Promise<DenoIdentity | null>,
 ): Promise<DenoToolchainChoice> {
   const path = resolve(raw);
-  const unset =
-    `  Point it at a build of denext's Deno runtime (${MIN_DENEXT_RUNTIME} or later), or unset ` +
+  const unset = "  Point it at a supported build of denext's Deno runtime, or unset " +
     "it to run the pinned toolchain.\n";
   if (!(await Deno.stat(path).catch(() => null))?.isFile) {
     throw new DenoToolchainRequiredError(

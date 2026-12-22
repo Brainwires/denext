@@ -1695,7 +1695,7 @@ export async function resolveDesktopRuntimeEnv(
 
 /**
  * The `deno desktop` flags the pinned runtime used to need from the build
- * (`--unstable-no-legacy-abort`, before runtime 3.0.0-rc.5). Every runtime denext 5.0 builds on has
+ * (`--unstable-no-legacy-abort`, on older runtimes). Every runtime denext 5.0 builds on has
  * that behavior by default, so there are none.
  *
  * @deprecated Kept for packaging scripts generated before denext 5.0, which spread it into their

@@ -691,10 +691,10 @@ and Arm64 (`desktop-ci`). What works:
 Not on Windows: `denext fastlane` and iOS builds (both need macOS).
 
 A `deno.json` `file:` target on another drive (an app on `C:` importing a checkout on `D:`, as
-`migrate --denext-local-path` writes) resolves on the toolchain from runtime `3.0.0-rc.3`, and a
-workspace member's mapping to a module on another drive from `3.0.0-rc.5` (every runtime denext
-5.0 runs on). Upstream Deno 2.9 resolves it as `file:///C:/D:/…`, so an editor or tool that runs it
-needs the project and its `file:` targets on one drive.
+`migrate --denext-local-path` writes, and a workspace member's mapping to a module on another
+drive) resolves on denext's Deno toolchain (every runtime denext 5.0 runs on). Upstream Deno 2.9
+resolves it as `file:///C:/D:/…`, so an editor or tool that runs it needs the project and its
+`file:` targets on one drive.
 
 ## A local denext checkout
 

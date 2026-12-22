@@ -44,6 +44,7 @@
     "./mobile/clerk": "./src/mobile/clerk.ts",
     "./desktop/window": "./src/desktop/window.ts",
     "./desktop/app": "./src/desktop/app.ts",
+    "./desktop/sidecar-worker": "./src/desktop/sidecar-worker.ts",
     "./updates": "./src/updates/mod.ts",
     "./live": "./src/live.ts",
     "./mvu": "./src/mvu.ts",

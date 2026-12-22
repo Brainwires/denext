@@ -20,7 +20,7 @@ import {
   installSupabaseKeys,
   resolveSupabaseKeys,
   signSupabaseJwt,
-} from "../src/server/auth/gotrue/keys.ts";
+} from "../src/server/supabase-keys.ts";
 
 interface StorageBucketLike {
   upload(

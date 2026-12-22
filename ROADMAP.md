@@ -14,10 +14,6 @@
 
 # Before 5.0
 
-## Runtime fork (Brainwires/deno, `3.0.0-denext.N`)
-
-- **A one-commit re-pin runbook** (the pin, the symbols, the revert) before 5.0.
-
 ## Breaking changes for 5.0
 
 - The `@denext/auth` package and its follow-ups.

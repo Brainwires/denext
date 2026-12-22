@@ -828,7 +828,7 @@ as a new history entry (WebView2 as a GET, so a form POST loses its body; CEF ke
 WebKitGTK decides a page with no child frames at the navigation action, before the load, and a page with
 child frames, a redirect, a reload or back / forward at the response (the request already sent); there every
 `kind` is `"other"` with no `initiator`, and back / forward and reloads are included. `desktop.app.origin` takes effect under denext's pinned Deno Desktop runtime, which
-`denext desktop` and the package scripts download and SHA-256-verify (built by denext's Deno toolchain, made from Deno 2.9.8; denext pins one runtime release (`denext runtime version` names it), needs at least 3.0.0-denext.8, and the runtime takes its own version: `3.0.0-rc.N`, then `3.0.0-denext.N`, which denext orders above every rc; there is no upstream 3.0 (upstream stays on 2.9.x LTS, and denext's runtime is the forward line), and denext tells its Deno by `Deno.build.denext` and the `denext <version> (Brainwires)` line of `deno --version`, never the version alone; what it changes and why: https://denext.dev/docs/desktop-runtime;
+`denext desktop` and the package scripts download and SHA-256-verify (built by denext's Deno toolchain, made from Deno 2.9.8; denext pins one runtime release (`denext runtime version` names it and the minimum supported floor), and the runtime takes its own version: `3.0.0-rc.N`, then `3.0.0-denext.N`, which denext orders above every rc; there is no upstream 3.0 (upstream stays on 2.9.x LTS, and denext's runtime is the forward line), and denext tells its Deno by `Deno.build.denext` and the `denext <version> (Brainwires)` line of `deno --version`, never the version alone; what it changes and why: https://denext.dev/docs/desktop-runtime;
 `DENEXT_DESKTOP_RUNTIME=stock` is refused since 5.0; an app built outside denext on an upstream
 runtime keeps the loopback origin); the gates detect which one they run under. Packaging is per target, not per host: Linux and Windows apps
 package from any host under the pinned runtime; macOS apps package on a Mac. `denext desktop run` /
@@ -1384,8 +1384,8 @@ the [plugin guide](https://denext.dev/docs/plugins) and
   toolchain to their children); the `deno` on PATH is never replaced (every API, flag,
   env var and behavior fix it adds over Deno 2.9.8: https://denext.dev/docs/runtime-reference). From
   denext 5.0 it is the only Deno denext runs on: `DENEXT_DENO=stock` is refused, and
-  `DENEXT_DENO=<path>` (or a `DENO_BIN` of yours) must be a build of denext's runtime, 3.0.0-denext.8 or
-  later, told by its `denext <version> (Brainwires)` `--version` line; when the toolchain can't be
+  `DENEXT_DENO=<path>` (or a `DENO_BIN` of yours) must be a supported build of denext's runtime,
+  told by its `denext <version> (Brainwires)` `--version` line; when the toolchain can't be
   had (offline on first use, no build for the host, a failed download) the command stops with the
   fix (`denext runtime install`) — denext never runs another Deno
   (https://denext.dev/docs/upgrading-to-5). Downloads of the

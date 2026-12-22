@@ -422,7 +422,7 @@ and resource-limit re-runs), unless the variable is already set: set it yourself
 `A-Z a-z 0-9 @ . _ + / -`, for example `shop@2.3.1`) to name your app instead.
 
 `denext doctor` checks a set URL: it warns on `http:` and on any URL the runtime would ignore, and
-on a runtime older than `3.0.0-denext.5`, which sends no reports. `denext crash-report test` checks the
+on a runtime that sends no reports. `denext crash-report test` checks the
 pipeline end to end: it runs the toolchain's `deno --version` with `DENEXT_CRASH_REPORT_SELFTEST=1`,
 which panics on purpose just after start-up and sends one report with `kind: "selftest"`. For a
 `file:` URL it prints the line that was written; for an endpoint, look for the report there.
@@ -473,7 +473,7 @@ Several certificates use the runtime's `resolveCertificate`, which picks one per
 name the client asks for (SNI) and caches it per name. It is behind the unstable net APIs, so the
 project's `deno.json` turns them on (`"unstable": ["net"]`), which every `deno` that runs the
 server reads: `denext start` and a Docker image's or systemd unit's `deno run`; `denext build
---compile` bakes `--unstable-net` into the binary itself. On a runtime older than `3.0.0-denext.3`, or without the flag, the server
+--compile` bakes `--unstable-net` into the binary itself. On a runtime without `resolveCertificate`, or without the flag, the server
 does not start and says which is missing, rather than serve one certificate for every name.
 
 The files are read once, when the server starts: a variable that is unset or a file that can't be
@@ -766,8 +766,8 @@ That is the skew rule in `src/cli/self-exec.ts`:
 That child runs on denext's own Deno toolchain, downloaded and SHA-256-verified
 on first need, so no Deno install is required. Offline on first use, with no
 toolchain cached, the command stops and prints the fix (`denext runtime
-install` once online, or an explicit `DENEXT_DENO=stock | <path>` opt-out); it
-never runs another Deno on its own ([Known limitations](/docs/limitations)).
+install` once online, or `DENEXT_DENO=<path>` to a local build of denext's
+runtime); it never runs another Deno on its own ([Known limitations](/docs/limitations)).
 
 See also: [Production checklist](/docs/production-checklist),
 [Deployment](/docs/deploy), [Multi-instance](/docs/multi-instance),

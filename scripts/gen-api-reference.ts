@@ -46,7 +46,7 @@ const PARITY_BASELINE = `${ROOT}tests/fixtures/react-surface.baseline.json`;
 const ENTRIES: { module: string; file: string }[] = [
   { module: "denext", file: `${ROOT}mod.ts` },
   { module: "denext/server", file: `${ROOT}src/server/mod.ts` },
-  { module: "denext/auth", file: `${ROOT}src/server/auth/public.ts` },
+  { module: "@denext/auth", file: `${ROOT}packages/auth/mod.ts` },
   { module: "denext/client", file: `${ROOT}src/client/mod.ts` },
   { module: "denext/devtools", file: `${ROOT}src/devtools.ts` },
   { module: "denext/testing", file: `${ROOT}src/testing/mod.ts` },
@@ -57,6 +57,7 @@ const ENTRIES: { module: string; file: string }[] = [
   { module: "denext/desktop/client", file: `${ROOT}src/desktop/client.ts` },
   { module: "denext/desktop/window", file: `${ROOT}src/desktop/window.ts` },
   { module: "denext/desktop/app", file: `${ROOT}src/desktop/app.ts` },
+  { module: "denext/desktop/sidecar-worker", file: `${ROOT}src/desktop/sidecar-worker.ts` },
   { module: "denext/desktop/clerk", file: `${ROOT}src/desktop/clerk.ts` },
   { module: "denext/mobile", file: `${ROOT}src/mobile/mod.ts` },
   { module: "denext/mobile/clerk", file: `${ROOT}src/mobile/clerk.ts` },

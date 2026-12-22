@@ -9,6 +9,8 @@ import {
   FIRST_OWN_VERSION_RUNTIME,
   MIN_DENEXT_RUNTIME,
 } from "../src/build/deno-version.ts";
+import { DENO_TOOLCHAIN } from "../src/build/deno-toolchain.ts";
+import { DESKTOP_RUNTIME_PIN } from "../src/build/desktop-runtime.ts";
 import {
   JAIL_HARDENED_RELEASE,
   jailHostListsSupported,
@@ -52,6 +54,19 @@ Deno.test("denext 5.0's minimum is the runtime 4.12.0 pins: 3.0.0-denext.8, past
   for (const v of ["3.0.0-denext.8", "3.0.0-denext.10", "3.0.0"]) {
     assert(compareDenoVersions(v, MIN_DENEXT_RUNTIME) >= 0, v);
   }
+});
+
+Deno.test("the checked-in toolchain and desktop rollback pins are at or above MIN_DENEXT_RUNTIME", () => {
+  assert(DENO_TOOLCHAIN.rollback?.version, "toolchain pin names a rollback");
+  assert(DESKTOP_RUNTIME_PIN.rollback?.version, "desktop runtime pin names a rollback");
+  assert(
+    compareDenoVersions(DENO_TOOLCHAIN.rollback.version, MIN_DENEXT_RUNTIME) >= 0,
+    `toolchain rollback ${DENO_TOOLCHAIN.rollback.version} is older than ${MIN_DENEXT_RUNTIME}`,
+  );
+  assert(
+    compareDenoVersions(DESKTOP_RUNTIME_PIN.rollback.version, MIN_DENEXT_RUNTIME) >= 0,
+    `desktop rollback ${DESKTOP_RUNTIME_PIN.rollback.version} is older than ${MIN_DENEXT_RUNTIME}`,
+  );
 });
 
 Deno.test("the hardened jail's gate is 3.0.0-denext.1: rc.6 below, denext.1 and denext.2 at or above", () => {

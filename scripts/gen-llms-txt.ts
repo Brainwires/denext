@@ -64,8 +64,8 @@ export function llmsIndex(): string {
 - Imports come from \`denext\`, not \`react\` — \`import { useState } from "denext"\`. There is
   **no \`react\`/\`react-dom\` package** (a drop-in aliases them; new code imports \`denext\`).
 - **No \`package.json\`/npm** — a \`deno.json\` with URL/\`jsr:\`/\`npm:\` imports; run with
-  \`denext task dev|build|start\` (the \`denext\` command brings its own Deno; \`deno task\`
-  works too).
+  \`denext task dev|build|start\` (denext 5.0 runs on its own Deno runtime, installed automatically
+  with the CLI).
 - Server-only helpers (\`cookies\`, \`headers\`, \`revalidatePath\`) come from
   \`denext/server\`; client-only from \`denext/client\`.
 - File conventions are **the same as the Next.js App Router** (\`app/page.tsx\`,
@@ -84,6 +84,9 @@ export function llmsIndex(): string {
 - [Fixed in denext](${SITE}/docs/fixed): problems on Next.js, React, Vite and React Native
   stacks that denext handles, each with the test that proves it (source:
   \`catalog/fixed-in-denext.json\`).
+- [Auth](${SITE}/docs/auth): the opt-in \`@denext/auth\` package — sessions, OAuth/OIDC,
+  magic links, passkeys, MFA, API keys, and native bearer tokens (\`denextAuth\`, \`auth()\`,
+  \`requireSession\`, \`requireBearer\`).
 - [Backend](${SITE}/docs/backend): the opt-in \`@denext/backend\` plugin — storage, Postgres
   scoped by row-level security (\`db()\`), realtime from tables, auto-REST with a typed client,
   and Supabase's APIs (\`/auth/v1\`, \`/rest/v1\`, \`/storage/v1\`, realtime, \`/functions/v1\`)

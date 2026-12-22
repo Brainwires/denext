@@ -120,6 +120,7 @@ export const SERIAL_TESTS: readonly string[] = [
   // Points DENEXT_TOOLCHAIN_PIN_FILE / DENEXT_RUNTIME_DEFAULT_FILE at missing files and stubs fetch.
   "tests/runtime-prune.test.ts",
   "tests/runtime-select.test.ts",
+  "tests/scaffold-desktop-package-tasks.test.ts",
   "tests/scaffold-monorepo.test.ts",
   "tests/security-remediation.test.ts",
   "tests/server-misc-coverage.test.ts",
@@ -127,7 +128,6 @@ export const SERIAL_TESTS: readonly string[] = [
   "tests/spa-export.test.ts",
   "tests/spa-script-workers.test.ts",
   "tests/start-tls.test.ts",
-  "tests/stock-deprecation.test.ts",
   "tests/tailwind.test.ts",
   "tests/tanstack-code-split.test.ts",
   "tests/toolchain-audit.test.ts",
@@ -187,10 +187,6 @@ export const SERIAL_SOURCES: Readonly<
 /** src modules that change process-wide state without making a test that reaches them serial. */
 export const SERIAL_SOURCE_EXEMPT: Readonly<Record<string, string>> = {
   "src/build/fumadocs-mdx-worker.ts": "the entry point of its own `deno run` child process",
-  "src/build/stock-deprecation.ts":
-    "warnStockDeprecation sets DENEXT_STOCK_DEPRECATION_SHOWN=1 (set-once, one constant) only on " +
-    "a stock-Deno path run with the process's own env; tests pass env / setEnv seams, and the " +
-    "real process tree runs in `deno eval` children",
   "src/build/idle-trim.ts":
     "holdOffBakedIdleTrim sets DENO_UNSTABLE_IDLE_TRIM=0 only inside a compiled binary compiled " +
     "with the trim baked in, run with DENEXT_IDLE_TRIM=0 on a runtime that rereads the variable " +

@@ -1579,6 +1579,11 @@ export interface DesktopSidecarDetachedConfig {
 export interface DesktopSidecarRunConfig {
   /** The module, relative to the project. */
   module?: string;
+  /**
+   * How `module` runs: `"process"` (default — child Deno process) or `"worker"` (in-process
+   * module `Worker` sharing the app's runtime). Ignored for `exec`.
+   */
+  mode?: "process" | "worker";
   /** Its `node_modules` folder: a Node backend, bundled at packaging. */
   nodeModules?: string;
   /** Packages copied whole rather than bundled (loaded with `require()` at run time). */

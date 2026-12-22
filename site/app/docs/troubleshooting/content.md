@@ -76,7 +76,7 @@ a build of denext's runtime.
 ```sh
 denext runtime install
 denext runtime version      # which Deno a command runs on, and why
-# or a build of denext's runtime (3.0.0-denext.8 or later)
+# or a supported build of denext's runtime
 DENEXT_DENO=/path/to/denext-runtime/deno denext task build
 ```
 

@@ -86,7 +86,7 @@ Deno.test("compileBuildFlags: read and env scope the binary's grants, with the w
   assertEquals(compileBuildFlags(compile).slice(1, 3), ["--allow-env", "--allow-read"]);
   // What `build --compile` bakes is the binary's set.
   assertEquals(
-    compilePermissionFlags(compile, true, () => {}, "3.0.0-denext.30").slice(1, 3),
+    compilePermissionFlags(compile, true, () => {}).slice(1, 3),
     [
       "--allow-env=AWS_*,DATABASE_URL,DENEXT_*,NEXT_RUNTIME,NODE_ENV,PORT",
       "--allow-read=.,/etc/app,data",

@@ -592,6 +592,20 @@
       "runFrom": "example"
     },
     {
+      "name": "r3f",
+      "title": "denext + react-three-fiber (its-fine Context Bridge)",
+      "blurb": "Declarative 3D scene built with @react-three/fiber, @react-three/drei, and its-fine on denext's App Router — featuring procedural animated geometry, instanced meshes, dynamic lighting, OrbitControls,…",
+      "url": "https://github.com/Brainwires/denext/tree/main/examples/r3f",
+      "tags": [
+        "compat",
+        "app-router"
+      ],
+      "hasReadme": true,
+      "category": "compat",
+      "run": "# from this directory (examples/r3f)\nnpm install --legacy-peer-deps   # installs @react-three/fiber, @react-three/drei, its-fine, three\ndenext task dev                  # http://localhost:3000\ndenext task build                # production build\ndenext task start                # serve the production build",
+      "runFrom": "example"
+    },
+    {
       "name": "react-router",
       "title": "examples/react-router",
       "blurb": "A React Router v7 framework-mode app running on denext through @denext/react-router, with the route components left unmodified — they still import { Outlet, Form, useLoaderData } from \"react-router\".",
@@ -631,6 +645,21 @@
       "hasReadme": true,
       "category": "native",
       "run": "npm install                # react-native-web (the app's own dependency; denext ships none)\ndenext task dev            # in the browser\ndenext task desktop        # export + open in a native window (denext desktop run)\ndenext task desktop:dev    # live reload inside the window\ndenext task desktop:package  # installers for this OS in ./dist/ (scripts/package-*.ts)",
+      "runFrom": "example"
+    },
+    {
+      "name": "rn-skia",
+      "title": "denext + React Native Skia (Web, Capacitor & Desktop)",
+      "blurb": "Interactive @shopify/react-native-skia <Canvas> in denext's React Native mode with animated Skia shaders/paths and pointer/touch gesture drawing, targeting the browser, Capacitor (iOS & Android), and…",
+      "url": "https://github.com/Brainwires/denext/tree/main/examples/rn-skia",
+      "tags": [
+        "spa",
+        "compat",
+        "mobile"
+      ],
+      "hasReadme": true,
+      "category": "native",
+      "run": "# from this directory (examples/rn-skia)\nnpm install --legacy-peer-deps   # installs @shopify/react-native-skia + react-native-web\ndenext task dev                  # browser (http://localhost:3000)\ndenext task desktop              # Deno Desktop window\ndenext task desktop:dev          # Deno Desktop window with live reload\ndenext task export               # static bundle in ./out (ready for Capacitor `cap sync`)",
       "runFrom": "example"
     },
     {
@@ -794,6 +823,19 @@
       "hasReadme": true,
       "category": "apis",
       "run": "denext task dev     # or: denext task build && denext task start",
+      "runFrom": "example"
+    },
+    {
+      "name": "webgpu",
+      "title": "denext + WebGPU (Browser, Deno Desktop & Headless Server)",
+      "blurb": "One shared WGSL compute + render pipeline (lib/webgpu-sim.ts) running across all three targets without duplicating shaders: in the browser via navigator.gpu, in a Deno Desktop window (or directly on…",
+      "url": "https://github.com/Brainwires/denext/tree/main/examples/webgpu",
+      "tags": [
+        "app-router"
+      ],
+      "hasReadme": true,
+      "category": "rendering",
+      "run": "# from this directory (examples/webgpu)\ndenext task dev              # Browser WebGPU + server GET /api/compute (http://localhost:3000)\ndenext task compute          # Headless GPU compute CLI verification (GPU vs CPU Float32 parity)\ndenext task desktop          # Deno Desktop window\ndenext task desktop:native   # Native Deno Desktop raw surface (falls back to headless check)",
       "runFrom": "example"
     }
   ]

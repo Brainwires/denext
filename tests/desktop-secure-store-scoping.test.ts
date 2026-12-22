@@ -363,9 +363,9 @@ Deno.test("supportsWindowsSecureStore: from the runtime with its own Windows sto
   assertEquals(supportsWindowsSecureStore("3.0.0-denext.26"), true);
   assertEquals(supportsWindowsSecureStore("2.9.8"), false);
   assertEquals(supportsWindowsSecureStore("not a version"), false);
-  // The stock runtime and a local build of unknown version have none, whatever the pin.
-  const stock = (name: string) => name === "DENEXT_DESKTOP_RUNTIME" ? "stock" : undefined;
-  assertEquals(windowsSecureStoreRuntime(stock, FIRST_WINDOWS_SECURE_STORE_RUNTIME), false);
+  // A local build of unknown version has none, whatever the pin.
+  const local = (name: string) => name === "DENEXT_DESKTOP_RUNTIME_DIR" ? "/x" : undefined;
+  assertEquals(windowsSecureStoreRuntime(local, FIRST_WINDOWS_SECURE_STORE_RUNTIME), false);
   assertEquals(
     windowsSecureStoreRuntime(() => undefined, FIRST_WINDOWS_SECURE_STORE_RUNTIME),
     true,

@@ -62,19 +62,19 @@ import {
   signAppUpdatePayload,
   verifyAppUpdateEnvelope,
 } from "../src/build/app-update.ts";
-import { verifyIdToken } from "../src/server/auth/jwt.ts";
+import { verifyIdToken } from "../packages/auth/src/jwt.ts";
 import {
   resolveSupabaseKeys,
   signSupabaseJwt,
   supabaseJwks,
   verifySupabaseJwt,
-} from "../src/server/auth/gotrue/keys.ts";
-import { verifyWithSpki } from "../src/server/auth/x509-chain.ts";
-import { base64UrlEncode } from "../src/server/auth/oauth.ts";
+} from "../src/server/supabase-keys.ts";
+import { verifyWithSpki } from "../packages/auth/src/x509-chain.ts";
+import { base64UrlEncode } from "../packages/auth/src/oauth.ts";
 import { serveTlsOptions } from "../src/server/tls-certificates.ts";
 import { FIRST_RESOLVE_CERTIFICATE_RUNTIME } from "../src/build/deno-version.ts";
 import { checkForDesktopUpdate, DesktopUpdateError } from "../src/desktop/updater.ts";
-import { verifyAuthentication, verifyRegistration } from "../src/server/auth/webauthn.ts";
+import { verifyAuthentication, verifyRegistration } from "../packages/auth/src/webauthn.ts";
 import {
   KEYCHAIN_SERVICE,
   keygen as revocationKeygen,

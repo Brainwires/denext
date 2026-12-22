@@ -1,0 +1,13 @@
+{
+  "name": "denext-example-r3f",
+  "private": true,
+  "dependencies": {
+    "@react-three/drei": "^10.0.7",
+    "@react-three/fiber": "^9.1.2",
+    "its-fine": "^2.0.0",
+    "three": "^0.174.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.174.0"
+  }
+}

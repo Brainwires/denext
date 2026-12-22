@@ -73,22 +73,22 @@ Deno.test("grantsPermissions: an explicit grant, never a value or the tests' own
 });
 
 Deno.test("planTestRun: explicit permission flags replace the implicit -A, in every pass", () => {
-  assertEquals(planTestRun(["--allow-read=fx", "a.test.ts"], ["v.vitest.ts"], true), {
+  assertEquals(planTestRun(["--allow-read=fx", "a.test.ts"], ["v.vitest.ts"]), {
     passes: [["test", "--allow-read=fx", "a.test.ts"]],
     report: [],
   });
-  assertEquals(planTestRun(["-A", "--parallel"], [], true), {
+  assertEquals(planTestRun(["-A", "--parallel"], []), {
     passes: [["test", "-A", "--parallel"]],
     report: [],
   });
-  const two = planTestRun(["--allow-env", "--coverage=cov"], ["v.vitest.ts"], true);
+  const two = planTestRun(["--allow-env", "--coverage=cov"], ["v.vitest.ts"]);
   assertEquals(two.passes, [
     ["test", "--allow-env", "--coverage=cov", "--coverage-raw-data-only"],
     ["test", "--allow-env", "--coverage=cov", "--coverage-raw-data-only", "v.vitest.ts"],
   ]);
   // A deny-only invocation keeps -A (Deno takes `-A --deny-net`), as do the tests' own arguments.
-  assertEquals(planTestRun(["--deny-net"], [], true).passes, [["test", "-A", "--deny-net"]]);
-  assertEquals(planTestRun(["--", "--allow-read"], [], true).passes, [
+  assertEquals(planTestRun(["--deny-net"], []).passes, [["test", "-A", "--deny-net"]]);
+  assertEquals(planTestRun(["--", "--allow-read"], []).passes, [
     ["test", "-A", "--", "--allow-read"],
   ]);
 });

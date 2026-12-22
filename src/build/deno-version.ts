@@ -873,7 +873,7 @@ export function describeDeno(identity: DenoIdentity | null): string {
   if (identity.denext === undefined || identity.denext === "") {
     return `upstream Deno ${identity.deno} (no \`denext <version> (Brainwires)\` line)`;
   }
-  return `denext's Deno ${identity.denext} (older than ${MIN_DENEXT_RUNTIME})`;
+  return `denext's Deno ${identity.denext} (older than the minimum runtime this denext supports)`;
 }
 
 /**

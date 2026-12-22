@@ -579,7 +579,7 @@ Deno.test("resolveDenoToolchain: DENEXT_DENO=<path> runs a verified build of den
       env: envOf({ DENEXT_DENO: bin }),
       identify: as(denextIdentity("3.0.0-denext.7")),
     }));
-    assertStringIncludes(old, "older than 3.0.0-denext.8");
+    assertStringIncludes(old, "older than the minimum runtime");
     const garbage = await refusal(resolveDenoToolchain({
       env: envOf({ DENEXT_DENO: bin }),
       identify: as(null),

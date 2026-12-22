@@ -1,6 +1,7 @@
 {
   "name": "@denext/docs-corpus",
   "version": "4.33.1",
+  "license": "MIT",
   "exports": {
     ".": "./mod.ts",
     "./native-templates": "./native-templates.ts"
