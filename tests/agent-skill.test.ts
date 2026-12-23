@@ -1,13 +1,23 @@
 // Tests for Track 3 Deliverable 4: Installable `skills/denext/SKILL.md` + `denext skill` command.
 
-import { assert, assertEquals, assertStringIncludes, assertThrows } from "@std/assert";
-import { join } from "@std/path";
+import {
+  assert,
+  assertEquals,
+  assertRejects,
+  assertStringIncludes,
+  assertThrows,
+} from "@std/assert";
+import { join, resolve } from "@std/path";
 import { RECONCILER_ERROR_CATALOG } from "../src/client/fiber/error-texts.ts";
+import type { CommandContext } from "../src/cli/command.ts";
 import {
   AGENT_SKILL_PATHS,
   installSkill,
   readSkillMarkdown,
   resolveSkillDestinations,
+  runSkillCommand,
+  skillCommand,
+  type SkillCommandDeps,
 } from "../src/cli/commands/skill.ts";
 import { buildRegistry } from "../src/cli/register.ts";
 
@@ -84,6 +94,31 @@ Deno.test("denext skill install writes SKILL.md into agent directories and respe
   }
 });
 
+Deno.test("resolveSkillDestinations handles explicit SKILL.md, skills dirs, --agent all, and defaults", () => {
+  const dir = resolve("/tmp/denext-skill-dest");
+  assertEquals(
+    resolveSkillDestinations({ baseDir: dir, dir: "nested/SKILL.md" }),
+    [join(dir, "nested", "SKILL.md")],
+  );
+  assertEquals(
+    resolveSkillDestinations({ baseDir: dir, dir: "my/skills" }),
+    [join(dir, "my", "skills", "denext", "SKILL.md")],
+  );
+  assertEquals(
+    resolveSkillDestinations({ baseDir: dir, dir: "win\\skills" }),
+    [join(resolve(dir, "win\\skills"), "denext", "SKILL.md")],
+  );
+  assertEquals(
+    resolveSkillDestinations({ baseDir: dir, agent: "all" }).sort(),
+    Object.values(AGENT_SKILL_PATHS).map((p) => join(dir, p)).sort(),
+  );
+  assertEquals(
+    resolveSkillDestinations({ baseDir: dir, agent: " , " }),
+    [join(dir, AGENT_SKILL_PATHS.agents)],
+  );
+  assertEquals(resolveSkillDestinations(), [join(resolve("."), AGENT_SKILL_PATHS.agents)]);
+});
+
 Deno.test("skill command is registered cleanly in buildRegistry()", () => {
   const reg = buildRegistry();
   const parsed = reg.parse(["skill", "install", "--agent", "claude", "--force"]);
@@ -93,5 +128,80 @@ Deno.test("skill command is registered cleanly in buildRegistry()", () => {
     assertEquals(parsed.ctx.positionals, ["install"]);
     assertEquals(parsed.ctx.flags.agent, "claude");
     assertEquals(parsed.ctx.flags.force, true);
+  }
+});
+
+function makeSkillCtx(
+  positionals: string[],
+  flags: Record<string, string | number | boolean> = {},
+  global: Partial<CommandContext["global"]> = {},
+): CommandContext {
+  return {
+    positionals,
+    flags,
+    global: { json: false, verbose: false, quiet: false, ...global },
+    rest: [],
+  };
+}
+
+class SkillExitSignal extends Error {
+  constructor(readonly code: number) {
+    super(`exit:${code}`);
+  }
+}
+
+Deno.test("skillCommand.run prints canonical SKILL.md with default deps", async () => {
+  const printed: string[] = [];
+  const origLog = console.log;
+  console.log = (...args: unknown[]) => printed.push(args.map(String).join(" "));
+  try {
+    await skillCommand.run(makeSkillCtx(["print"]));
+  } finally {
+    console.log = origLog;
+  }
+  assertStringIncludes(printed.join("\n"), "name: denext");
+});
+
+Deno.test("runSkillCommand handles install (text + JSON) and rejects unknown actions", async () => {
+  const logs: string[] = [];
+  const errors: string[] = [];
+  const deps: SkillCommandDeps = {
+    log: (line) => logs.push(line),
+    error: (line) => errors.push(line),
+    exit: (code) => {
+      throw new SkillExitSignal(code);
+    },
+  };
+
+  const dir = await Deno.makeTempDir({ prefix: "denext-skill-cmd-" });
+  try {
+    await runSkillCommand(makeSkillCtx(["install"], {}, { cwd: dir }), deps);
+    assert(logs.some((line) => line.includes("+ installed") && line.includes("SKILL.md")));
+
+    logs.length = 0;
+    await runSkillCommand(makeSkillCtx(["install"], {}, { cwd: dir }), deps);
+    assert(logs.some((line) => line.includes("exists (use --force to overwrite)")));
+
+    logs.length = 0;
+    const outDir = join(dir, "explicit-out");
+    await runSkillCommand(
+      makeSkillCtx(["install"], { dir: outDir, agent: "claude", force: true }, { json: true }),
+      deps,
+    );
+    const jsonResult = JSON.parse(logs[0]);
+    assertEquals(jsonResult.written, [join(outDir, "SKILL.md")]);
+    assertEquals(jsonResult.skipped, []);
+
+    for (const [pos, token] of [[["bogus"], '"bogus"'], [[], '""']] as const) {
+      errors.length = 0;
+      const err = await assertRejects(
+        () => runSkillCommand(makeSkillCtx([...pos]), deps),
+        SkillExitSignal,
+      );
+      assertEquals(err.code, 1);
+      assertStringIncludes(errors[0], `unknown action ${token}`);
+    }
+  } finally {
+    await Deno.remove(dir, { recursive: true });
   }
 });

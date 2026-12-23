@@ -3,7 +3,7 @@
 // `.claude/skills/denext/SKILL.md`, `.codex/skills/denext/SKILL.md`, `.cursor/skills/denext/SKILL.md`).
 
 import { dirname, join, resolve } from "@std/path";
-import type { CommandSpec } from "../command.ts";
+import type { CommandContext, CommandSpec } from "../command.ts";
 import { commandMeta } from "../command-meta.ts";
 
 /** Supported agent skill directory targets. */
@@ -116,35 +116,54 @@ export async function installSkill(
   return { written, skipped };
 }
 
+/** Injectable dependencies for {@linkcode runSkillCommand} (used by unit tests). */
+export interface SkillCommandDeps {
+  readonly log?: (line: string) => void;
+  readonly error?: (line: string) => void;
+  readonly exit?: (code: number) => never;
+}
+
+async function runSkillInstall(ctx: CommandContext, log: (line: string) => void): Promise<void> {
+  const result = await installSkill({
+    baseDir: ctx.global.cwd ?? ".",
+    dir: typeof ctx.flags.dir === "string" ? ctx.flags.dir : undefined,
+    agent: typeof ctx.flags.agent === "string" ? ctx.flags.agent : "agents",
+    force: ctx.flags.force === true,
+  });
+  if (ctx.global.json) {
+    log(JSON.stringify(result, null, 2));
+    return;
+  }
+  for (const p of result.written) log(`  + installed ${p}`);
+  for (const p of result.skipped) log(`  • exists (use --force to overwrite): ${p}`);
+}
+
+/** Execute `denext skill` with optional injectable logging and exit hooks. */
+export async function runSkillCommand(
+  ctx: CommandContext,
+  deps: SkillCommandDeps = {},
+): Promise<void> {
+  const log = deps.log ?? console.log;
+  const error = deps.error ?? console.error;
+  const exit = deps.exit ?? Deno.exit;
+  const action = ctx.positionals[0];
+  if (action === "print") {
+    log(await readSkillMarkdown());
+    return;
+  }
+  if (action === "install") {
+    await runSkillInstall(ctx, log);
+    return;
+  }
+  error(
+    `denext skill: unknown action "${
+      action ?? ""
+    }". Try: denext skill print | denext skill install`,
+  );
+  exit(1);
+}
+
 export const skillCommand: CommandSpec = {
   ...commandMeta("skill"),
-  run: async (ctx) => {
-    const action = ctx.positionals[0];
-    if (action === "print") {
-      const content = await readSkillMarkdown();
-      console.log(content);
-      return;
-    }
-    if (action === "install") {
-      const result = await installSkill({
-        baseDir: ctx.global.cwd ?? ".",
-        dir: typeof ctx.flags.dir === "string" ? ctx.flags.dir : undefined,
-        agent: typeof ctx.flags.agent === "string" ? ctx.flags.agent : "agents",
-        force: ctx.flags.force === true,
-      });
-      if (ctx.global.json) {
-        console.log(JSON.stringify(result, null, 2));
-        return;
-      }
-      for (const p of result.written) console.log(`  + installed ${p}`);
-      for (const p of result.skipped) console.log(`  • exists (use --force to overwrite): ${p}`);
-      return;
-    }
-    console.error(
-      `denext skill: unknown action "${
-        action ?? ""
-      }". Try: denext skill print | denext skill install`,
-    );
-    Deno.exit(1);
-  },
+  run: (ctx) => runSkillCommand(ctx),
 };

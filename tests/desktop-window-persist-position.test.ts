@@ -15,6 +15,7 @@ import {
   resolveDesktopWindowSettings,
   resolveInitialWindowBounds,
   windowPositionPresetProblem,
+  withDefaultWindowSize,
 } from "../src/desktop/window-config.ts";
 import {
   attachWindowStatePersistence,
@@ -26,6 +27,8 @@ import {
   WINDOW_STORE_FILE,
 } from "../src/desktop/window-store.ts";
 import {
+  getWindowOrder,
+  getWindows,
   openWindow,
   positionWindow,
   resolveWindowPositionPreset,
@@ -767,4 +770,187 @@ Deno.test("attachWindowStatePersistence: disabled, explicit bounds overrides, fa
     maximized: true,
   });
   attNoNorm.dispose();
+});
+
+Deno.test("window-config: resolveInitialWindowBounds default/explicit/empty-screen fallbacks, withDefaultWindowSize single-axis, and applyInitialPosition edge cases", () => {
+  // No options at all -> default source, empty bounds (hits all undefined axes in buildPartialBounds + default screens)
+  assertEquals(resolveInitialWindowBounds({}), {
+    bounds: {},
+    maximized: false,
+    source: "default",
+  });
+
+  // Explicit x/y with no savedState -> skips preset branch and returns source: "explicit"
+  assertEquals(resolveInitialWindowBounds({ x: 15, y: 25, position: "center" }), {
+    bounds: { x: 15, y: 25 },
+    maximized: false,
+    source: "explicit",
+  });
+
+  // Preset with NO width/height/defaultWidth/defaultHeight -> uses 800x600 fallback
+  assertEquals(
+    resolveInitialWindowBounds({ position: "top-left", screens: [MAC_PRIMARY] }),
+    {
+      bounds: { x: 0, y: 25 },
+      maximized: false,
+      source: "preset",
+    },
+  );
+
+  // Preset with empty screens -> resolvePresetWindowBounds returns undefined -> falls back to default
+  assertEquals(
+    resolveInitialWindowBounds({ position: "center", width: 400, height: 300, screens: [] }),
+    {
+      bounds: { width: 400, height: 300 },
+      maximized: false,
+      source: "default",
+    },
+  );
+
+  // Partial explicit x or y with preset -> mixes explicit axis with preset axis
+  assertEquals(
+    resolveInitialWindowBounds({ x: 42, position: "top-left", screens: [MAC_PRIMARY] }),
+    {
+      bounds: { x: 42, y: 25 },
+      maximized: false,
+      source: "preset",
+    },
+  );
+  assertEquals(
+    resolveInitialWindowBounds({ y: 99, position: "top-left", screens: [MAC_PRIMARY] }),
+    {
+      bounds: { x: 0, y: 99 },
+      maximized: false,
+      source: "preset",
+    },
+  );
+
+  // withDefaultWindowSize with only one default axis set (exercises undefined width / undefined height spreads)
+  assertEquals(withDefaultWindowSize({ defaultWidth: 640 }, false), { width: 640 });
+  assertEquals(withDefaultWindowSize({ defaultHeight: 480 }, false), { height: 480 });
+
+  // applyDesktopWindowSettings: position when getScreen() is null (no work area) -> no-op
+  const posCalls1: Array<[number, number]> = [];
+  applyDesktopWindowSettings(
+    {
+      getScreen: () => null,
+      setPosition: (x: number, y: number) => void posCalls1.push([x, y]),
+    },
+    { position: "center" },
+  );
+  assertEquals(posCalls1, []);
+
+  // applyDesktopWindowSettings: position without getSize & without width/height -> defaults to 800x600
+  const posCalls2: Array<[number, number]> = [];
+  applyDesktopWindowSettings(
+    {
+      getScreen: () => ({ workArea: MAC_PRIMARY.workArea }),
+      setPosition: (x: number, y: number) => void posCalls2.push([x, y]),
+    },
+    { position: "center" },
+  );
+  // 1440x875 at y=25, window 800x600 -> x=(1440-800)/2=320, y=25+round((875-600)/2)=25+138=163
+  assertEquals(posCalls2, [[320, 163]]);
+});
+
+Deno.test("window client: positionWindow screen fallbacks, openWindow persistState/defaultSize/empty-screens, getWindows & getWindowOrder edge cases", async () => {
+  let currentScreen: DesktopScreen | null = MAC_PRIMARY;
+  let currentBounds: DesktopRect | null = { x: 100, y: 100, width: 400, height: 300 };
+  let currentScreens: DesktopScreen[] = [MAC_PRIMARY, LEFT_SECONDARY];
+  let openReturn: Record<string, unknown> = { id: "win-1" };
+
+  const rt = createFakeDesktopRuntime({
+    window: {
+      screens: () => currentScreens,
+      state: () => ({
+        maximized: false,
+        minimized: false,
+        fullscreen: false,
+        visible: true,
+        bounds: currentBounds,
+        contentBounds: null,
+        normalBounds: null,
+        screen: currentScreen,
+        minimumSize: null,
+        maximumSize: null,
+      }),
+      setPosition: () => null,
+    },
+    windows: {
+      open: () => openReturn,
+      list: () => [null, { id: "w-bare", kind: "window" }],
+      order: () => ({}),
+    },
+  });
+  const restore = rt.install();
+  try {
+    // 1. positionWindow with explicit options.screen
+    assertEquals(await positionWindow("top-left", { screen: LEFT_SECONDARY }), {
+      x: -1920,
+      y: 0,
+    });
+
+    // 2. positionWindow with state.screen === null -> falls back to primary screen in getScreens()
+    currentScreen = null;
+    currentScreens = [LEFT_SECONDARY, MAC_PRIMARY];
+    assertEquals(await positionWindow("top-left"), { x: 0, y: 25 });
+
+    // 3. positionWindow with no primary screen -> falls back to screens[0]
+    currentScreens = [LEFT_SECONDARY];
+    assertEquals(await positionWindow("top-left"), { x: -1920, y: 0 });
+
+    // 4. positionWindow with empty screens -> returns null; with null bounds -> returns null
+    currentScreens = [];
+    assertEquals(await positionWindow("center"), null);
+    currentScreens = [MAC_PRIMARY];
+    currentBounds = null;
+    assertEquals(await positionWindow("center"), null);
+    currentBounds = { x: 100, y: 100, width: 400, height: 300 };
+
+    // 5. openWindow: persistState: true with root URL "/" -> derives fallback key "window"
+    const openCallsBefore = () =>
+      rt.calls.filter((c) => c.cap === "windows" && c.method === "open");
+    await openWindow({ url: "/", persistState: true });
+    assertEquals((openCallsBefore().at(-1)?.args as Record<string, unknown>).key, "window");
+
+    // 6. openWindow: persistState: false (sets restoreBounds: false) & persistState: false with explicit restoreBounds: true
+    await openWindow({ url: "/a", persistState: false });
+    assertEquals(
+      (openCallsBefore().at(-1)?.args as Record<string, unknown>).restoreBounds,
+      false,
+    );
+    await openWindow({ url: "/a", persistState: false, restoreBounds: true });
+    assertEquals(
+      (openCallsBefore().at(-1)?.args as Record<string, unknown>).restoreBounds,
+      true,
+    );
+
+    // 7. openWindow: preset with defaultWidth/defaultHeight, and preset with neither width/height nor defaults (800x600)
+    await openWindow({
+      url: "/def",
+      defaultWidth: 500,
+      defaultHeight: 350,
+      position: "top-right",
+    });
+    assertEquals((openCallsBefore().at(-1)?.args as Record<string, unknown>).x, 940);
+    assertEquals((openCallsBefore().at(-1)?.args as Record<string, unknown>).y, 25);
+
+    await openWindow({ url: "/nosize", position: "center" });
+    assertEquals((openCallsBefore().at(-1)?.args as Record<string, unknown>).x, 320);
+    assertEquals((openCallsBefore().at(-1)?.args as Record<string, unknown>).y, 163);
+
+    // 8. openWindow: preset when screens is empty -> leaves x/y unset; and open returning {} -> empty handle id
+    currentScreens = [];
+    openReturn = {};
+    const emptyHandle = await openWindow({ url: "/empty", position: "center" });
+    assertEquals(emptyHandle.id, "");
+    assertEquals((openCallsBefore().at(-1)?.args as Record<string, unknown>).x, undefined);
+
+    // 9. getWindows with null entry and bare window (no key/title) & getWindowOrder with empty payload
+    assertEquals(await getWindows(), [{ id: "w-bare", kind: "window", visible: true }]);
+    assertEquals(await getWindowOrder(), { ids: [], source: "focus" });
+  } finally {
+    resetDesktopBridgeForTesting();
+    restore();
+  }
 });

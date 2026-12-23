@@ -1,11 +1,12 @@
 // `denext drive <web|desktop|android|ios> <action> [args...]` — unified CDP-level agent driver
 // across web, desktop, Android, and iOS with stale-build protection.
 
-import type { CommandSpec } from "../command.ts";
+import type { CommandContext, CommandSpec } from "../command.ts";
 import { commandMeta } from "../command-meta.ts";
 import {
   DRIVE_ACTIONS,
   DRIVE_TARGETS,
+  type DriveActionResult,
   type DriveOptions,
   driveTarget,
   type ElementLocator,
@@ -129,38 +130,50 @@ function buildDriveOptions(
   };
 }
 
+/** Injectable dependencies for {@linkcode runDriveCommand} (used by unit tests). */
+export interface DriveCommandDeps {
+  readonly drive?: (options: DriveOptions) => Promise<DriveActionResult>;
+  readonly log?: (line: string) => void;
+  readonly error?: (line: string) => void;
+  readonly exit?: (code: number) => never;
+}
+
+/** Execute `denext drive` with optional injectable driver, logging, and exit hooks. */
+export async function runDriveCommand(
+  ctx: CommandContext,
+  deps: DriveCommandDeps = {},
+): Promise<void> {
+  const drive = deps.drive ?? driveTarget;
+  const log = deps.log ?? console.log;
+  const error = deps.error ?? console.error;
+  const exit: (code: number) => never = deps.exit ?? Deno.exit;
+  const targetRaw = ctx.positionals[0] ?? "";
+  const actionRaw = ctx.positionals[1] ?? "";
+  if (!isDriveTarget(targetRaw)) {
+    error(
+      `denext drive: unknown target "${targetRaw}". Expected one of: ${DRIVE_TARGETS.join(", ")}.`,
+    );
+    exit(1);
+  }
+  if (!isDriveAction(actionRaw)) {
+    error(
+      `denext drive: unknown action "${actionRaw}". Expected one of: ${DRIVE_ACTIONS.join(", ")}.`,
+    );
+    exit(1);
+  }
+
+  const options = buildDriveOptions(
+    targetRaw,
+    actionRaw,
+    ctx.positionals.slice(2),
+    ctx.flags,
+    ctx.global.cwd,
+  );
+  const result = await drive(options);
+  log(ctx.global.json ? JSON.stringify(result, null, 2) : formatDriveResultText(result));
+}
+
 export const driveCommand: CommandSpec = {
   ...commandMeta("drive"),
-  run: async (ctx) => {
-    const targetRaw = ctx.positionals[0] ?? "";
-    const actionRaw = ctx.positionals[1] ?? "";
-    if (!isDriveTarget(targetRaw)) {
-      console.error(
-        `denext drive: unknown target "${targetRaw}". Expected one of: ${
-          DRIVE_TARGETS.join(", ")
-        }.`,
-      );
-      Deno.exit(1);
-    }
-    if (!isDriveAction(actionRaw)) {
-      console.error(
-        `denext drive: unknown action "${actionRaw}". Expected one of: ${
-          DRIVE_ACTIONS.join(", ")
-        }.`,
-      );
-      Deno.exit(1);
-    }
-
-    const options = buildDriveOptions(
-      targetRaw,
-      actionRaw,
-      ctx.positionals.slice(2),
-      ctx.flags,
-      ctx.global.cwd,
-    );
-    const result = await driveTarget(options);
-    console.log(
-      ctx.global.json ? JSON.stringify(result, null, 2) : formatDriveResultText(result),
-    );
-  },
+  run: (ctx) => runDriveCommand(ctx),
 };

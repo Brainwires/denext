@@ -6,6 +6,7 @@ import {
   assert,
   assertAlmostEquals,
   assertEquals,
+  assertRejects,
   assertStringIncludes,
   assertThrows,
 } from "@std/assert";
@@ -24,13 +25,18 @@ import {
   runDomChecks,
   type VerifyCdpClient,
   verifyMatrix,
+  type VerifyOptions,
   verifySnapshot,
 } from "../src/verify/mod.ts";
+import type { CommandContext } from "../src/cli/command.ts";
 import {
   parseCheckIds,
   parseColorSchemes,
   parseNumberList,
   resolveVerifyUrls,
+  runVerifyCommand,
+  verifyCommand,
+  type VerifyCommandDeps,
 } from "../src/cli/commands/verify.ts";
 import { buildRegistry } from "../src/cli/register.ts";
 import { runTool } from "../src/mcp/tools.ts";
@@ -405,13 +411,34 @@ Deno.test("denext_verify MCP tool audits serialized snapshots in text and JSON m
 });
 
 Deno.test("verify CLI helpers & command registration parse flags cleanly", () => {
+  assertEquals(parseNumberList(undefined, "widths"), undefined);
+  assertEquals(parseNumberList(42, "widths"), undefined);
+  assertEquals(parseNumberList("   ", "widths"), undefined);
   assertEquals(parseNumberList("390,768,1280", "widths"), [390, 768, 1280]);
+  assertThrows(() => parseNumberList("390,abc", "widths"), Error, "invalid --widths");
+  assertThrows(() => parseNumberList("390,0", "widths"), Error, "invalid --widths");
+  assertThrows(() => parseNumberList("-5", "widths"), Error, "invalid --widths");
+
+  assertEquals(parseColorSchemes(undefined), undefined);
+  assertEquals(parseColorSchemes("   "), undefined);
+  assertEquals(parseColorSchemes(" , "), undefined);
   assertEquals(parseColorSchemes("light,dark"), ["light", "dark"]);
+  assertEquals(parseColorSchemes("light,LIGHT,dark"), ["light", "dark"]);
+
+  assertEquals(parseCheckIds(undefined), undefined);
+  assertEquals(parseCheckIds(" , "), undefined);
   assertEquals(parseCheckIds("low-contrast,unnamed-control"), ["low-contrast", "unnamed-control"]);
-  assertEquals(resolveVerifyUrls(["/pricing", "https://example.com/a"], "http://localhost:3000"), [
-    "http://localhost:3000/pricing",
-    "https://example.com/a",
-  ]);
+  assertEquals(parseCheckIds("low-contrast,low-contrast"), ["low-contrast", "low-contrast"]);
+
+  assertEquals(resolveVerifyUrls([], "http://localhost:3000/"), ["http://localhost:3000/"]);
+  assertEquals(
+    resolveVerifyUrls(["about", "/pricing", "https://example.com/a"], "http://localhost:3000"),
+    [
+      "http://localhost:3000/about",
+      "http://localhost:3000/pricing",
+      "https://example.com/a",
+    ],
+  );
   assertThrows(() => parseColorSchemes("sepia"));
   assertThrows(() => parseCheckIds("not-a-check"));
 
@@ -432,5 +459,159 @@ Deno.test("verify CLI helpers & command registration parse flags cleanly", () =>
     assertEquals(parsed.ctx.flags.widths, "390,1280");
     assertEquals(parsed.ctx.flags.modes, "dark");
     assertEquals(parsed.ctx.global.json, true);
+  }
+});
+
+function makeVerifyCtx(
+  positionals: string[],
+  flags: Record<string, string | number | boolean> = {},
+  global: Partial<CommandContext["global"]> = {},
+): CommandContext {
+  return {
+    positionals,
+    flags,
+    global: { json: false, verbose: false, quiet: false, ...global },
+    rest: [],
+  };
+}
+
+class VerifyExitSignal extends Error {
+  constructor(readonly code: number) {
+    super(`exit:${code}`);
+  }
+}
+
+Deno.test("runVerifyCommand defaults flags and logs text output on pass", async () => {
+  const seen: VerifyOptions[] = [];
+  const logs: string[] = [];
+  const deps: VerifyCommandDeps = {
+    verify: (opts) => {
+      seen.push(opts);
+      return Promise.resolve(verifySnapshot(makeSnapshot([])));
+    },
+    log: (line) => logs.push(line),
+    exit: (code) => {
+      throw new VerifyExitSignal(code);
+    },
+  };
+
+  await runVerifyCommand(makeVerifyCtx([]), deps);
+  assertEquals(seen[0], {
+    urls: ["http://localhost:3000/"],
+    cdpUrl: undefined,
+    widths: undefined,
+    colorSchemes: undefined,
+    textScales: undefined,
+    minTapTargetPx: undefined,
+    checks: undefined,
+  });
+  assertStringIncludes(logs[0], "denext verify: PASS");
+});
+
+Deno.test("runVerifyCommand forwards explicit flags, formats JSON, and exits(1) on failure", async () => {
+  const seen: VerifyOptions[] = [];
+  const logs: string[] = [];
+  const failReport = verifySnapshot(
+    makeSnapshot([
+      makeNode(0, {
+        tag: "button",
+        selector: "#unnamed",
+        rect: { x: 20, y: 60, width: 48, height: 48 },
+        interactive: true,
+        accessibleName: "",
+      }),
+    ]),
+  );
+  const deps: VerifyCommandDeps = {
+    verify: (opts) => {
+      seen.push(opts);
+      return Promise.resolve(failReport);
+    },
+    log: (line) => logs.push(line),
+    exit: (code) => {
+      throw new VerifyExitSignal(code);
+    },
+  };
+
+  const err = await assertRejects(
+    () =>
+      runVerifyCommand(
+        makeVerifyCtx(
+          ["/pricing"],
+          {
+            "base-url": "http://127.0.0.1:4000/",
+            "cdp-url": "ws://127.0.0.1:9222/devtools/page/1",
+            widths: "390,1280",
+            modes: "dark",
+            "text-scale": "1,1.5",
+            "min-tap-target": 40,
+            checks: "unnamed-control",
+          },
+          { json: true },
+        ),
+        deps,
+      ),
+    VerifyExitSignal,
+  );
+  assertEquals(err.code, 1);
+  assertEquals(seen[0], {
+    urls: ["http://127.0.0.1:4000/pricing"],
+    cdpUrl: "ws://127.0.0.1:9222/devtools/page/1",
+    widths: [390, 1280],
+    colorSchemes: ["dark"],
+    textScales: [1, 1.5],
+    minTapTargetPx: 40,
+    checks: ["unnamed-control"],
+  });
+  assertEquals(JSON.parse(logs[0]).passed, false);
+});
+
+Deno.test("verifyCommand.run executes end-to-end against an in-process WebSocket CDP endpoint", async () => {
+  const ac = new AbortController();
+  const { promise, resolve } = Promise.withResolvers<number>();
+  const srv = Deno.serve(
+    { port: 0, hostname: "127.0.0.1", signal: ac.signal, onListen: ({ port }) => resolve(port) },
+    (req) => {
+      const { socket, response } = Deno.upgradeWebSocket(req);
+      socket.onmessage = (e) => {
+        const msg = JSON.parse(String(e.data)) as {
+          id: number;
+          method: string;
+          params?: { expression?: string };
+        };
+        if (msg.method === "Page.navigate") {
+          socket.send(JSON.stringify({ id: msg.id, result: {} }));
+          socket.send(JSON.stringify({ method: "Page.loadEventFired", params: {} }));
+          return;
+        }
+        if (msg.method === "Runtime.evaluate") {
+          const expr = msg.params?.expression ?? "";
+          const value = expr.includes("safe-area-inset-top") ? makeSnapshot([]) : true;
+          socket.send(JSON.stringify({ id: msg.id, result: { result: { value } } }));
+          return;
+        }
+        socket.send(JSON.stringify({ id: msg.id, result: {} }));
+      };
+      return response;
+    },
+  );
+  const port = await promise;
+  const printed: string[] = [];
+  const origLog = console.log;
+  console.log = (...args: unknown[]) => printed.push(args.map(String).join(" "));
+  try {
+    await verifyCommand.run(
+      makeVerifyCtx(["/"], {
+        "cdp-url": `ws://127.0.0.1:${port}/devtools/page/1`,
+        widths: "390",
+        modes: "light",
+        "text-scale": "1",
+      }),
+    );
+    assertStringIncludes(printed.join("\n"), "denext verify: PASS");
+  } finally {
+    console.log = origLog;
+    ac.abort();
+    await srv.finished;
   }
 });

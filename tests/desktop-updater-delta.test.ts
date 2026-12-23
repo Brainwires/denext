@@ -22,13 +22,15 @@ import {
 } from "../src/desktop/updater-delta.ts";
 import {
   applyDesktopUpdate,
+  checkForDesktopUpdate,
   DesktopUpdateError,
   type DesktopUpdaterConfig,
   downloadAppArchiveWithDelta,
   type FullAppReleaseManifest,
+  openDesktopUi,
   prepareDesktopUpdate,
 } from "../src/desktop/updater.ts";
-import { sha256Hex } from "../src/mobile/ota-manifest.ts";
+import { otaManifestVersion, sha256Hex } from "../src/mobile/ota-manifest.ts";
 import { writeOtaManifest } from "../src/build/ota-manifest.ts";
 import {
   generateOtaKeyPair,
@@ -733,4 +735,521 @@ Deno.test("updater-delta: key formats (raw 32-byte Ed25519, PEM), guard/selector
   const digestSig = await signDeltaPayloadBytes(ed.privateKey, digestBytes);
   assertEquals(await verifyArchiveSignature(archive, digestSig, ed.publicKey), true);
   assertEquals(await verifyArchiveSignature(archive, digestSig, "!!!bad-key!!!"), false);
+});
+
+Deno.test("updater: downloadAppArchiveWithDelta covers relative URLs, basePath reads, size/sig/target mismatches, and full-archive staging", async () => {
+  const ed = await generateEd25519KeyPair();
+  const oldArchive = pseudoRandomBytes(32 * 1024, 0x3333);
+  const newArchive = oldArchive.slice();
+  newArchive[1234] ^= 0xee;
+
+  const deltaBytes = await createBlockDelta(oldArchive, newArchive);
+  const oldSha = await sha256Hex(oldArchive);
+  const newSha = await sha256Hex(newArchive);
+  const archiveSig = await signDeltaPayloadBytes(ed.privateKey, newArchive);
+  const deltaEntry = await signDeltaPatch(
+    {
+      fromVersion: "1.0.0",
+      url: "/patches/1.0.0-1.1.0.dnxd",
+      sha256: await sha256Hex(deltaBytes),
+      size: deltaBytes.length,
+      baseSha256: oldSha,
+      targetSha256: newSha,
+    },
+    ed.privateKey,
+    "1.1.0",
+  );
+
+  // 1. Missing/invalid target archive metadata throws DesktopUpdateError("invalid").
+  const errMeta = await assertRejects(
+    () =>
+      downloadAppArchiveWithDelta({
+        manifest: { version: "1.1.0", url: "", sha256: "short", size: -1 },
+        publicKey: ed.publicKey,
+      }),
+    DesktopUpdateError,
+  );
+  assertEquals(errMeta.code, "invalid");
+
+  // 2. Relative URL without baseUrl throws DesktopUpdateError("invalid").
+  const errRel = await assertRejects(
+    () =>
+      downloadAppArchiveWithDelta({
+        manifest: {
+          version: "1.1.0",
+          url: "rel/full.tar.gz",
+          sha256: newSha,
+          size: newArchive.length,
+        },
+        publicKey: ed.publicKey,
+      }),
+    DesktopUpdateError,
+  );
+  assertEquals(errRel.code, "invalid");
+
+  const tmp = await Deno.makeTempDir({ prefix: "denext_delta_cov_" });
+  try {
+    // 3. Relative URL + currentBasePath from disk + no stagingPath + no target signature -> delta succeeds.
+    const basePath = join(tmp, "base.tar.gz");
+    await Deno.writeFile(basePath, oldArchive);
+    {
+      const fetched: string[] = [];
+      const restore = mockFetch((url) => {
+        fetched.push(url);
+        return new Response(deltaBytes as BodyInit, { status: 200 });
+      });
+      try {
+        const res = await downloadAppArchiveWithDelta({
+          manifest: {
+            version: "1.1.0",
+            url: "/releases/full.tar.gz",
+            sha256: newSha,
+            size: newArchive.length,
+            deltas: [deltaEntry],
+          },
+          publicKey: ed.publicKey,
+          currentVersion: "1.0.0",
+          currentBasePath: basePath,
+          baseUrl: "https://updates.test/base/",
+        });
+        assertEquals(res.usedDelta, true);
+        assertEquals(res.stagedPath, undefined);
+        assertEquals(fetched, ["https://updates.test/base/patches/1.0.0-1.1.0.dnxd"]);
+      } finally {
+        restore();
+      }
+    }
+
+    // 4. Unreadable currentBasePath -> invokes onDeltaFallback, falls back to full archive & stages atomically.
+    const fullStagePath = join(tmp, "full-staged.tar.gz");
+    {
+      const reasons: string[] = [];
+      const restore = mockFetch(() => new Response(newArchive as BodyInit, { status: 200 }));
+      try {
+        const res = await downloadAppArchiveWithDelta({
+          manifest: {
+            version: "1.1.0",
+            url: "/releases/full.tar.gz",
+            sha256: newSha,
+            size: newArchive.length,
+            signature: archiveSig,
+            deltas: [deltaEntry],
+          },
+          publicKey: ed.publicKey,
+          currentVersion: "1.0.0",
+          currentBasePath: join(tmp, "does-not-exist.tar.gz"),
+          baseUrl: "https://updates.test",
+          stagingPath: fullStagePath,
+          onDeltaFallback: (r) => reasons.push(r),
+        });
+        assertEquals(res.usedDelta, false);
+        assertEquals(res.stagedPath, fullStagePath);
+        assert(reasons[0]?.includes("base image unreadable"));
+        assertEquals(await Deno.readFile(fullStagePath), newArchive);
+      } finally {
+        restore();
+      }
+    }
+
+    // 5. currentVersion with neither currentBaseBytes nor currentBasePath, and currentBaseBytes with no matching delta.
+    {
+      const restore = mockFetch(() => new Response(newArchive as BodyInit, { status: 200 }));
+      try {
+        const noBase = await downloadAppArchiveWithDelta({
+          manifest: {
+            version: "1.1.0",
+            url: "https://updates.test/full.tar.gz",
+            sha256: newSha,
+            size: newArchive.length,
+          },
+          publicKey: ed.publicKey,
+          currentVersion: "1.0.0",
+        });
+        assertEquals(noBase.usedDelta, false);
+        assertEquals(noBase.fallbackReason, undefined);
+
+        const noDelta = await downloadAppArchiveWithDelta({
+          manifest: {
+            version: "1.1.0",
+            url: "https://updates.test/full.tar.gz",
+            sha256: newSha,
+            size: newArchive.length,
+          },
+          publicKey: ed.publicKey,
+          currentVersion: "1.0.0",
+          currentBaseBytes: oldArchive,
+        });
+        assertEquals(noDelta.usedDelta, false);
+        assertEquals(noDelta.fallbackReason, undefined);
+      } finally {
+        restore();
+      }
+    }
+
+    // 6. Delta targetSha256 mismatch -> fallback to full archive.
+    {
+      const wrongTargetDelta = await signDeltaPatch(
+        {
+          fromVersion: "1.0.0",
+          url: "https://updates.test/patch.dnxd",
+          sha256: await sha256Hex(deltaBytes),
+          size: deltaBytes.length,
+          baseSha256: oldSha,
+          targetSha256: "f".repeat(64),
+        },
+        ed.privateKey,
+        "1.1.0",
+      );
+      const restore = mockFetch(() => new Response(newArchive as BodyInit, { status: 200 }));
+      try {
+        const res = await downloadAppArchiveWithDelta({
+          manifest: {
+            version: "1.1.0",
+            url: "https://updates.test/full.tar.gz",
+            sha256: newSha,
+            size: newArchive.length,
+            deltas: [wrongTargetDelta],
+          },
+          publicKey: ed.publicKey,
+          currentVersion: "1.0.0",
+          currentBaseBytes: oldArchive,
+        });
+        assertEquals(res.usedDelta, false);
+        assert(res.fallbackReason?.includes("targetSha256"));
+      } finally {
+        restore();
+      }
+    }
+
+    // 7. Delta truncated (shorter than declared size) & oversized (> declared size) -> fallback to full archive.
+    for (
+      const [payload, expectedMsg] of [
+        [deltaBytes.subarray(0, deltaBytes.length - 4), "does not match declared"],
+        [new Uint8Array(deltaBytes.length + 10), "exceeds declared size"],
+      ] as const
+    ) {
+      const restore = mockFetch((url) => {
+        if (url.endsWith(".dnxd")) return new Response(payload as BodyInit, { status: 200 });
+        return new Response(newArchive as BodyInit, { status: 200 });
+      });
+      try {
+        const res = await downloadAppArchiveWithDelta({
+          manifest: {
+            version: "1.1.0",
+            url: "https://updates.test/full.tar.gz",
+            sha256: newSha,
+            size: newArchive.length,
+            deltas: [deltaEntry],
+          },
+          publicKey: ed.publicKey,
+          currentVersion: "1.0.0",
+          currentBaseBytes: oldArchive,
+          baseUrl: "https://updates.test",
+        });
+        assertEquals(res.usedDelta, false);
+        assert(res.fallbackReason?.includes(expectedMsg), res.fallbackReason);
+      } finally {
+        restore();
+      }
+    }
+
+    // 8. Reconstructed archive size mismatch (manifest size > actual) -> delta falls back, full archive fails integrity.
+    {
+      const reasons: string[] = [];
+      const restore = mockFetch((url) => {
+        if (url.endsWith(".dnxd")) return new Response(deltaBytes as BodyInit, { status: 200 });
+        return new Response(newArchive as BodyInit, { status: 200 });
+      });
+      try {
+        const err = await assertRejects(
+          () =>
+            downloadAppArchiveWithDelta({
+              manifest: {
+                version: "1.1.0",
+                url: "https://updates.test/full.tar.gz",
+                sha256: newSha,
+                size: newArchive.length + 16,
+                deltas: [deltaEntry],
+              },
+              publicKey: ed.publicKey,
+              currentVersion: "1.0.0",
+              currentBaseBytes: oldArchive,
+              baseUrl: "https://updates.test",
+              onDeltaFallback: (r) => reasons.push(r),
+            }),
+          DesktopUpdateError,
+        );
+        assertEquals(err.code, "integrity");
+        assert(reasons[0]?.includes("reconstructed archive size"), reasons[0]);
+      } finally {
+        restore();
+      }
+    }
+
+    // 9. Bad target archive signature -> delta verifyReconstructedArchive fails & falls back, full archive throws "signature".
+    {
+      const reasons: string[] = [];
+      const restore = mockFetch((url) => {
+        if (url.endsWith(".dnxd")) return new Response(deltaBytes as BodyInit, { status: 200 });
+        return new Response(newArchive as BodyInit, { status: 200 });
+      });
+      try {
+        const err = await assertRejects(
+          () =>
+            downloadAppArchiveWithDelta({
+              manifest: {
+                version: "1.1.0",
+                url: "https://updates.test/full.tar.gz",
+                sha256: newSha,
+                size: newArchive.length,
+                signature: "AAAA".repeat(16),
+                deltas: [deltaEntry],
+              },
+              publicKey: ed.publicKey,
+              currentVersion: "1.0.0",
+              currentBaseBytes: oldArchive,
+              baseUrl: "https://updates.test",
+              onDeltaFallback: (r) => reasons.push(r),
+            }),
+          DesktopUpdateError,
+        );
+        assertEquals(err.code, "signature");
+        assert(reasons[0]?.includes("reconstructed archive signature"), reasons[0]);
+      } finally {
+        restore();
+      }
+    }
+
+    // 10. Full archive response with null body (hits readBounded empty body) and oversized full archive.
+    {
+      const restore = mockFetch(() => new Response(null, { status: 200 }));
+      try {
+        const err = await assertRejects(
+          () =>
+            downloadAppArchiveWithDelta({
+              manifest: {
+                version: "1.1.0",
+                url: "https://updates.test/full.tar.gz",
+                sha256: newSha,
+                size: newArchive.length,
+              },
+              publicKey: ed.publicKey,
+            }),
+          DesktopUpdateError,
+        );
+        assertEquals(err.code, "integrity");
+      } finally {
+        restore();
+      }
+    }
+    {
+      const tooBig = new Uint8Array(newArchive.length + 10);
+      const restore = mockFetch(() => new Response(tooBig as BodyInit, { status: 200 }));
+      try {
+        const err = await assertRejects(
+          () =>
+            downloadAppArchiveWithDelta({
+              manifest: {
+                version: "1.1.0",
+                url: "https://updates.test/full.tar.gz",
+                sha256: newSha,
+                size: newArchive.length,
+              },
+              publicKey: ed.publicKey,
+            }),
+          DesktopUpdateError,
+        );
+        assertEquals(err.code, "integrity");
+      } finally {
+        restore();
+      }
+    }
+  } finally {
+    await Deno.remove(tmp, { recursive: true }).catch(() => {});
+  }
+});
+
+Deno.test("updater: prepareDesktopUpdate overlay delta falls back on bad sig, truncated/corrupt/404 delta, and target size mismatch", async () => {
+  const pair = await generateOtaKeyPair();
+  const signingKey = await importOtaSigningKey(pair.privateKeyPem);
+
+  const feed1 = await Deno.makeTempDir({ prefix: "denext_ov_fb1_" });
+  const feed2 = await Deno.makeTempDir({ prefix: "denext_ov_fb2_" });
+  const dataDir = await Deno.makeTempDir({ prefix: "denext_ov_fb_data_" });
+
+  const html = new TextEncoder().encode("<html><body>hi</body></html>");
+  const v1Js = new TextEncoder().encode("export const x = '" + "B".repeat(20_000) + "';\n");
+  const v2Js = new TextEncoder().encode("export const x = '" + "B".repeat(20_000) + "?';\n");
+
+  await Deno.writeFile(join(feed1, "index.html"), html);
+  await Deno.mkdir(join(feed1, "_denext/client"), { recursive: true });
+  await Deno.writeFile(join(feed1, "_denext/client/app.js"), v1Js);
+  const m1 = await writeOtaManifest(feed1, { sequence: 10 }, signingKey);
+
+  await Deno.writeFile(join(feed2, "index.html"), html);
+  await Deno.mkdir(join(feed2, "_denext/client"), { recursive: true });
+  await Deno.writeFile(join(feed2, "_denext/client/app.js"), v2Js);
+  const m2Base = await writeOtaManifest(feed2, { sequence: 20 }, signingKey);
+  const m2Signed = await signOtaManifest(m2Base, signingKey);
+
+  const deltaBytes = await createBlockDelta(v1Js, v2Js);
+  const validDelta = await signDeltaPatch(
+    {
+      fromVersion: m1.version,
+      url: "https://feed.test/ui/deltas/app.dnxd",
+      sha256: await sha256Hex(deltaBytes),
+      size: deltaBytes.length,
+      baseSha256: await sha256Hex(v1Js),
+      targetSha256: await sha256Hex(v2Js),
+    },
+    signingKey,
+    m2Signed.version,
+  );
+
+  const config: DesktopUpdaterConfig = {
+    feedUrl: "https://feed.test/ui",
+    publicKey: pair.publicKey,
+    dataDir,
+  };
+
+  try {
+    // Install v1
+    {
+      const restore = mockFetch((url) => {
+        if (url.endsWith("/_denext/ota.json")) return Response.json(m1);
+        if (url.endsWith("/index.html")) return new Response(html as BodyInit);
+        if (url.endsWith("/app.js")) return new Response(v1Js as BodyInit);
+        return new Response("404", { status: 404 });
+      });
+      try {
+        const p1 = await prepareDesktopUpdate(config);
+        await applyDesktopUpdate(p1.version, config);
+      } finally {
+        restore();
+      }
+    }
+
+    const scenarios: Array<{
+      name: string;
+      delta: DeltaPatchEntry;
+      deltaResponse: () => Response;
+    }> = [
+      {
+        name: "bad delta signature",
+        delta: { ...validDelta, signature: "AAAA".repeat(16) },
+        deltaResponse: () => new Response(deltaBytes as BodyInit),
+      },
+      {
+        name: "delta HTTP 500 (caught)",
+        delta: validDelta,
+        deltaResponse: () => new Response("err", { status: 500 }),
+      },
+      {
+        name: "truncated delta",
+        delta: validDelta,
+        deltaResponse: () =>
+          new Response(deltaBytes.subarray(0, deltaBytes.length - 3) as BodyInit),
+      },
+      {
+        name: "corrupt delta (same size, bad sha256)",
+        delta: validDelta,
+        deltaResponse: () => {
+          const bad = deltaBytes.slice();
+          bad[bad.length - 2] ^= 0xff;
+          return new Response(bad as BodyInit);
+        },
+      },
+    ];
+
+    for (const sc of scenarios) {
+      let fetchedFullAppJs = false;
+      const restore = mockFetch((url) => {
+        if (url.endsWith("/_denext/ota.json")) {
+          return Response.json({ ...m2Signed, deltas: [sc.delta] });
+        }
+        if (url.endsWith("/deltas/app.dnxd")) return sc.deltaResponse();
+        if (url.endsWith("/app.js")) {
+          fetchedFullAppJs = true;
+          return new Response(v2Js as BodyInit);
+        }
+        return new Response("404", { status: 404 });
+      });
+      try {
+        const prep = await prepareDesktopUpdate(config);
+        assertEquals(prep.version, m2Signed.version, sc.name);
+        assertEquals(fetchedFullAppJs, true, `${sc.name} should fall back to full file`);
+      } finally {
+        restore();
+      }
+    }
+
+    // Reconstructed length != manifest declared file.size -> returns null, falls back to full file
+    {
+      const inflatedFiles = m2Base.files.map((f) =>
+        f.path === "_denext/client/app.js" ? { ...f, size: f.size + 10 } : f
+      );
+      const inflatedVersion = await otaManifestVersion(inflatedFiles);
+      const inflatedManifest = await signOtaManifest(
+        { ...m2Base, version: inflatedVersion, files: inflatedFiles },
+        signingKey,
+      );
+      const inflatedDelta = await signDeltaPatch(
+        {
+          fromVersion: m1.version,
+          url: "https://feed.test/ui/deltas/app.dnxd",
+          sha256: await sha256Hex(deltaBytes),
+          size: deltaBytes.length,
+          baseSha256: await sha256Hex(v1Js),
+          targetSha256: await sha256Hex(v2Js),
+        },
+        signingKey,
+        inflatedVersion,
+      );
+      let fetchedFullAppJs = false;
+      const restore = mockFetch((url) => {
+        if (url.endsWith("/_denext/ota.json")) {
+          return Response.json({ ...inflatedManifest, deltas: [inflatedDelta] });
+        }
+        if (url.endsWith("/deltas/app.dnxd")) return new Response(deltaBytes as BodyInit);
+        if (url.endsWith("/app.js")) {
+          fetchedFullAppJs = true;
+          return new Response(v2Js as BodyInit);
+        }
+        return new Response("404", { status: 404 });
+      });
+      try {
+        const prep = await prepareDesktopUpdate(config);
+        assertEquals(prep.version, inflatedVersion);
+        assertEquals(fetchedFullAppJs, true);
+      } finally {
+        restore();
+      }
+    }
+
+    // Extra updater trust/storage guards: invalid pqcPublicKey, non-object bundle.json, corrupt stored manifest
+    await Deno.writeTextFile(join(dataDir, "bundle.json"), "null");
+    {
+      const restore = mockFetch(() => Response.json(m2Signed));
+      try {
+        const errPqc = await assertRejects(
+          () => checkForDesktopUpdate({ ...config, pqcPublicKey: "not-a-valid-key" }),
+          DesktopUpdateError,
+        );
+        assertEquals(errPqc.code, "signature");
+      } finally {
+        restore();
+      }
+    }
+    // Corrupt the active v1 overlay's stored manifest to non-JSON -> openDesktopUi withdraws it
+    await Deno.writeTextFile(
+      join(dataDir, "versions", m1.version, "_denext/ota.json"),
+      "{not-json",
+    );
+    const ui = await openDesktopUi(feed1, config);
+    assertEquals(ui.overlay, null);
+  } finally {
+    await Deno.remove(feed1, { recursive: true }).catch(() => {});
+    await Deno.remove(feed2, { recursive: true }).catch(() => {});
+    await Deno.remove(dataDir, { recursive: true }).catch(() => {});
+  }
 });

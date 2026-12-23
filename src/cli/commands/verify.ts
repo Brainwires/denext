@@ -1,7 +1,7 @@
 // `denext verify` — DOM, geometry, layout, contrast, and accessibility audit across
 // light/dark color schemes, responsive widths, and text scales.
 
-import type { CommandSpec } from "../command.ts";
+import type { CommandContext, CommandSpec } from "../command.ts";
 import { commandMeta } from "../command-meta.ts";
 import {
   ALL_CHECKS,
@@ -10,6 +10,7 @@ import {
   formatVerifyText,
   verifyApp,
   type VerifyOptions,
+  type VerifyReport,
 } from "../../verify/mod.ts";
 
 /** Parse a comma-separated list of positive numbers (e.g. `"390,768,1280"`). */
@@ -73,30 +74,42 @@ export function resolveVerifyUrls(positionals: readonly string[], baseUrl: strin
   });
 }
 
+/** Injectable dependencies for {@linkcode runVerifyCommand} (used by unit tests). */
+export interface VerifyCommandDeps {
+  readonly verify?: (options: VerifyOptions) => Promise<VerifyReport>;
+  readonly log?: (line: string) => void;
+  readonly exit?: (code: number) => never;
+}
+
+/** Execute `denext verify` with optional injectable runner, logging, and exit hooks. */
+export async function runVerifyCommand(
+  ctx: CommandContext,
+  deps: VerifyCommandDeps = {},
+): Promise<void> {
+  const verify = deps.verify ?? verifyApp;
+  const log = deps.log ?? console.log;
+  const exit = deps.exit ?? Deno.exit;
+  const baseUrl = typeof ctx.flags["base-url"] === "string"
+    ? ctx.flags["base-url"]
+    : "http://localhost:3000";
+  const urls = resolveVerifyUrls(ctx.positionals, baseUrl);
+  const options: VerifyOptions = {
+    urls,
+    cdpUrl: typeof ctx.flags["cdp-url"] === "string" ? ctx.flags["cdp-url"] : undefined,
+    widths: parseNumberList(ctx.flags.widths, "widths"),
+    colorSchemes: parseColorSchemes(ctx.flags.modes),
+    textScales: parseNumberList(ctx.flags["text-scale"], "text-scale"),
+    minTapTargetPx: typeof ctx.flags["min-tap-target"] === "number"
+      ? ctx.flags["min-tap-target"]
+      : undefined,
+    checks: parseCheckIds(ctx.flags.checks),
+  };
+  const report = await verify(options);
+  log(ctx.global.json ? formatVerifyJson(report) : formatVerifyText(report));
+  if (!report.passed) exit(1);
+}
+
 export const verifyCommand: CommandSpec = {
   ...commandMeta("verify"),
-  run: async (ctx) => {
-    const baseUrl = typeof ctx.flags["base-url"] === "string"
-      ? ctx.flags["base-url"]
-      : "http://localhost:3000";
-    const urls = resolveVerifyUrls(ctx.positionals, baseUrl);
-    const options: VerifyOptions = {
-      urls,
-      cdpUrl: typeof ctx.flags["cdp-url"] === "string" ? ctx.flags["cdp-url"] : undefined,
-      widths: parseNumberList(ctx.flags.widths, "widths"),
-      colorSchemes: parseColorSchemes(ctx.flags.modes),
-      textScales: parseNumberList(ctx.flags["text-scale"], "text-scale"),
-      minTapTargetPx: typeof ctx.flags["min-tap-target"] === "number"
-        ? ctx.flags["min-tap-target"]
-        : undefined,
-      checks: parseCheckIds(ctx.flags.checks),
-    };
-    const report = await verifyApp(options);
-    if (ctx.global.json) {
-      console.log(formatVerifyJson(report));
-    } else {
-      console.log(formatVerifyText(report));
-    }
-    if (!report.passed) Deno.exit(1);
-  },
+  run: (ctx) => runVerifyCommand(ctx),
 };
