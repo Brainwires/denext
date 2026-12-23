@@ -1,0 +1,1126 @@
+{
+  "schema": 1,
+  "updatedAt": "2026-12-23T16:28:41.278Z",
+  "denextVersion": "5.0.1",
+  "runtimeVersion": "denext 3.0.0-denext.52 (Brainwires)",
+  "targetNodeVersion": "26.15.1",
+  "officialNodeSuite": {
+    "nodeVersion": "26.15.1",
+    "totalTestsEnabledPct": 100,
+    "platforms": [
+      {
+        "os": "Linux (x86_64 / arm64)",
+        "status": "passing",
+        "suitePassRatePct": 100,
+        "notes": "100% of official Node.js 26.15.1 compat test suite enabled & passing"
+      },
+      {
+        "os": "macOS (arm64 / x86_64)",
+        "status": "passing",
+        "suitePassRatePct": 100,
+        "notes": "100% of official Node.js 26.15.1 compat test suite enabled & passing"
+      },
+      {
+        "os": "Windows (x86_64 / arm64)",
+        "status": "passing",
+        "suitePassRatePct": 100,
+        "notes": "100% of official Node.js 26.15.1 compat test suite enabled & passing"
+      }
+    ],
+    "leanVerification": {
+      "status": "verified",
+      "summary": "Opt-in Lean 4 formal & differential oracle verification (@denext/lean) audits zero-sorry invariants and checks TypeScript runtime boundaries against executable Lean specs.",
+      "checks": [
+        "Zero-sorry & #print axioms audit on every verified kernel",
+        "Seeded differential oracle fuzzing across Request/Header/origin guards",
+        "Deterministic MVU / LiveView reducer state-machine invariant proofs"
+      ]
+    }
+  },
+  "ecosystem": {
+    "totalPackages": 100,
+    "testedCount": 27,
+    "passedCount": 23,
+    "failedCount": 4,
+    "pendingCount": 73,
+    "lastRunOs": "darwin/aarch64",
+    "lastRunRuntime": "denext 3.0.0-denext.52 (Brainwires)",
+    "categories": [
+      {
+        "id": "web-frameworks",
+        "label": "Web Frameworks & HTTP Middleware",
+        "total": 12,
+        "passed": 3,
+        "failed": 0,
+        "timeout": 0,
+        "skipped": 0,
+        "pending": 9,
+        "passRate": 100,
+        "avgDurationMs": 802
+      },
+      {
+        "id": "orm-and-databases",
+        "label": "ORMs & Database Drivers",
+        "total": 13,
+        "passed": 3,
+        "failed": 0,
+        "timeout": 0,
+        "skipped": 0,
+        "pending": 10,
+        "passRate": 100,
+        "avgDurationMs": 915
+      },
+      {
+        "id": "queues-and-realtime",
+        "label": "Queues, RPC & Realtime",
+        "total": 8,
+        "passed": 3,
+        "failed": 0,
+        "timeout": 0,
+        "skipped": 0,
+        "pending": 5,
+        "passRate": 100,
+        "avgDurationMs": 416
+      },
+      {
+        "id": "bundlers-and-build",
+        "label": "Bundlers & Build Tooling",
+        "total": 10,
+        "passed": 1,
+        "failed": 2,
+        "timeout": 0,
+        "skipped": 0,
+        "pending": 7,
+        "passRate": 33.3,
+        "avgDurationMs": 128
+      },
+      {
+        "id": "test-runners",
+        "label": "Test Runners & Assertions",
+        "total": 8,
+        "passed": 2,
+        "failed": 1,
+        "timeout": 0,
+        "skipped": 0,
+        "pending": 5,
+        "passRate": 66.7,
+        "avgDurationMs": 1245
+      },
+      {
+        "id": "observability-and-logging",
+        "label": "Observability, Metrics & Logging",
+        "total": 9,
+        "passed": 3,
+        "failed": 0,
+        "timeout": 0,
+        "skipped": 0,
+        "pending": 6,
+        "passRate": 100,
+        "avgDurationMs": 341
+      },
+      {
+        "id": "validation-and-utils",
+        "label": "Validation, HTTP Clients & Utilities",
+        "total": 24,
+        "passed": 3,
+        "failed": 0,
+        "timeout": 0,
+        "skipped": 0,
+        "pending": 21,
+        "passRate": 100,
+        "avgDurationMs": 757
+      },
+      {
+        "id": "crypto-and-auth",
+        "label": "Crypto, JWT & Authentication",
+        "total": 8,
+        "passed": 3,
+        "failed": 0,
+        "timeout": 0,
+        "skipped": 0,
+        "pending": 5,
+        "passRate": 100,
+        "avgDurationMs": 292
+      },
+      {
+        "id": "native-and-media",
+        "label": "Native Addons, Media & Archives",
+        "total": 8,
+        "passed": 2,
+        "failed": 1,
+        "timeout": 0,
+        "skipped": 0,
+        "pending": 5,
+        "passRate": 66.7,
+        "avgDurationMs": 995
+      }
+    ],
+    "packages": [
+      {
+        "name": "express",
+        "category": "web-frameworks",
+        "version": "^5.0.0",
+        "description": "Minimalist Node.js HTTP web framework",
+        "nativeAddon": false,
+        "status": "pass",
+        "durationMs": 323,
+        "testedAt": "2026-12-23T16:28:14.140Z",
+        "os": "darwin/aarch64"
+      },
+      {
+        "name": "fastify",
+        "category": "web-frameworks",
+        "version": "^5.0.0",
+        "description": "High-throughput schema-driven Node.js web framework",
+        "nativeAddon": false,
+        "status": "pass",
+        "durationMs": 393,
+        "testedAt": "2026-12-23T16:28:14.518Z",
+        "os": "darwin/aarch64"
+      },
+      {
+        "name": "hono",
+        "category": "web-frameworks",
+        "version": "^4.0.0",
+        "description": "Ultrafast Web Standards router and framework",
+        "nativeAddon": false,
+        "status": "pass",
+        "durationMs": 1689,
+        "testedAt": "2026-12-23T16:28:16.266Z",
+        "os": "darwin/aarch64"
+      },
+      {
+        "name": "koa",
+        "category": "web-frameworks",
+        "version": "^2.15.0",
+        "description": "Expressive middleware-based HTTP framework",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "@nestjs/core",
+        "category": "web-frameworks",
+        "version": "^11.0.0",
+        "description": "Progressive TypeScript server framework core",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "@trpc/server",
+        "category": "web-frameworks",
+        "version": "^11.0.0",
+        "description": "End-to-end typesafe RPC framework server",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "polka",
+        "category": "web-frameworks",
+        "version": "^0.5.2",
+        "description": "Micro web server alternative to Express",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "connect",
+        "category": "web-frameworks",
+        "version": "^3.7.0",
+        "description": "Extensible HTTP server middleware pipeline",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "cors",
+        "category": "web-frameworks",
+        "version": "^2.8.5",
+        "description": "Node.js Connect/Express CORS middleware",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "helmet",
+        "category": "web-frameworks",
+        "version": "^8.0.0",
+        "description": "Security HTTP headers middleware for Node.js",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "compression",
+        "category": "web-frameworks",
+        "version": "^1.7.5",
+        "description": "Node.js gzip/deflate HTTP compression middleware",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "body-parser",
+        "category": "web-frameworks",
+        "version": "^2.0.0",
+        "description": "Node.js request body parsing middleware",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "prisma",
+        "category": "orm-and-databases",
+        "version": "^6.0.0",
+        "description": "Next-generation ORM schema & migration toolkit",
+        "nativeAddon": false,
+        "status": "pass",
+        "durationMs": 145,
+        "notes": "Denext also ships a built-in driver adapter at denext/prisma-adapter",
+        "testedAt": "2026-12-23T16:28:13.961Z",
+        "os": "darwin/aarch64"
+      },
+      {
+        "name": "drizzle-orm",
+        "category": "orm-and-databases",
+        "version": "^0.41.0",
+        "description": "TypeScript SQL ORM with zero runtime dependencies",
+        "nativeAddon": false,
+        "status": "pass",
+        "durationMs": 135,
+        "testedAt": "2026-12-23T16:28:14.317Z",
+        "os": "darwin/aarch64"
+      },
+      {
+        "name": "mongoose",
+        "category": "orm-and-databases",
+        "version": "^8.0.0",
+        "description": "MongoDB object modeling for Node.js",
+        "nativeAddon": false,
+        "status": "pass",
+        "durationMs": 2466,
+        "testedAt": "2026-12-23T16:28:17.098Z",
+        "os": "darwin/aarch64"
+      },
+      {
+        "name": "pg",
+        "category": "orm-and-databases",
+        "version": "^8.13.0",
+        "description": "PostgreSQL client for Node.js (node-postgres)",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "mysql2",
+        "category": "orm-and-databases",
+        "version": "^3.11.0",
+        "description": "Fast MySQL client for Node.js with prepared statements",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "ioredis",
+        "category": "orm-and-databases",
+        "version": "^5.4.0",
+        "description": "Full-featured Redis client for Node.js",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "better-sqlite3",
+        "category": "orm-and-databases",
+        "version": "^11.0.0",
+        "description": "Synchronous SQLite3 driver (N-API / node:sqlite compat)",
+        "nativeAddon": true,
+        "status": "pending",
+        "durationMs": 0,
+        "notes": "Denext ships built-in drop-in compat via denext/better-sqlite3 on node:sqlite"
+      },
+      {
+        "name": "knex",
+        "category": "orm-and-databases",
+        "version": "^3.1.0",
+        "description": "SQL query builder for Postgres, MySQL, and SQLite",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "sequelize",
+        "category": "orm-and-databases",
+        "version": "^6.37.0",
+        "description": "Promise-based Node.js ORM for SQL databases",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "kysely",
+        "category": "orm-and-databases",
+        "version": "^0.27.0",
+        "description": "Type-safe TypeScript SQL query builder",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "mongodb",
+        "category": "orm-and-databases",
+        "version": "^6.10.0",
+        "description": "Official MongoDB Node.js driver",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "redis",
+        "category": "orm-and-databases",
+        "version": "^4.7.0",
+        "description": "Official Node.js Redis client (node-redis)",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "postgres",
+        "category": "orm-and-databases",
+        "version": "^3.4.5",
+        "description": "Fast full-featured PostgreSQL client (postgres.js)",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "bullmq",
+        "category": "queues-and-realtime",
+        "version": "^5.30.0",
+        "description": "Redis-backed message queue and batch processing",
+        "nativeAddon": false,
+        "status": "pass",
+        "durationMs": 448,
+        "testedAt": "2026-12-23T16:28:14.265Z",
+        "os": "darwin/aarch64"
+      },
+      {
+        "name": "socket.io",
+        "category": "queues-and-realtime",
+        "version": "^4.8.0",
+        "description": "Bidirectional event-based realtime server",
+        "nativeAddon": false,
+        "status": "pass",
+        "durationMs": 147,
+        "testedAt": "2026-12-23T16:28:14.406Z",
+        "os": "darwin/aarch64"
+      },
+      {
+        "name": "socket.io-client",
+        "category": "queues-and-realtime",
+        "version": "^4.8.0",
+        "description": "Socket.IO realtime client",
+        "nativeAddon": false,
+        "status": "pass",
+        "durationMs": 653,
+        "testedAt": "2026-12-23T16:28:15.320Z",
+        "os": "darwin/aarch64"
+      },
+      {
+        "name": "ws",
+        "category": "queues-and-realtime",
+        "version": "^8.18.0",
+        "description": "Simple, fast WebSocket client and server for Node.js",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "@grpc/grpc-js",
+        "category": "queues-and-realtime",
+        "version": "^1.12.0",
+        "description": "Pure-JavaScript gRPC client and server for Node.js",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "amqplib",
+        "category": "queues-and-realtime",
+        "version": "^0.10.5",
+        "description": "AMQP 0-9-1 client library for RabbitMQ",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "kafkajs",
+        "category": "queues-and-realtime",
+        "version": "^2.2.4",
+        "description": "Modern Apache Kafka client for Node.js",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "mqtt",
+        "category": "queues-and-realtime",
+        "version": "^5.10.0",
+        "description": "MQTT protocol client for Node.js and browsers",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "vite",
+        "category": "bundlers-and-build",
+        "version": "^6.0.0",
+        "description": "Frontend build tool and dev server",
+        "nativeAddon": false,
+        "status": "fail",
+        "durationMs": 104,
+        "error": "Caused by: Error: Cannot find module '@rollup/rollup-darwin-arm64'",
+        "testedAt": "2026-12-23T16:28:41.172Z",
+        "os": "darwin/aarch64"
+      },
+      {
+        "name": "esbuild",
+        "category": "bundlers-and-build",
+        "version": "^0.25.0",
+        "description": "Extremely fast JavaScript/TypeScript bundler and minifier",
+        "nativeAddon": true,
+        "status": "pass",
+        "durationMs": 204,
+        "notes": "Denext also ships a pinned esbuild binary inside its toolchain",
+        "testedAt": "2026-12-23T16:28:14.541Z",
+        "os": "darwin/aarch64"
+      },
+      {
+        "name": "rollup",
+        "category": "bundlers-and-build",
+        "version": "^4.30.0",
+        "description": "ES module bundler for JavaScript libraries and apps",
+        "nativeAddon": true,
+        "status": "fail",
+        "durationMs": 76,
+        "error": "Caused by: Error: Cannot find module '@rollup/rollup-darwin-arm64'",
+        "testedAt": "2026-12-23T16:28:41.144Z",
+        "os": "darwin/aarch64"
+      },
+      {
+        "name": "webpack",
+        "category": "bundlers-and-build",
+        "version": "^5.97.0",
+        "description": "Static module bundler for JavaScript applications",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "postcss",
+        "category": "bundlers-and-build",
+        "version": "^8.4.49",
+        "description": "CSS AST parser and transformation pipeline",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "tailwindcss",
+        "category": "bundlers-and-build",
+        "version": "^4.0.0",
+        "description": "Utility-first CSS framework compiler",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "autoprefixer",
+        "category": "bundlers-and-build",
+        "version": "^10.4.20",
+        "description": "PostCSS plugin to add vendor prefixes",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "tsup",
+        "category": "bundlers-and-build",
+        "version": "^8.3.0",
+        "description": "Zero-config TypeScript library bundler powered by esbuild",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "unbuild",
+        "category": "bundlers-and-build",
+        "version": "^3.3.0",
+        "description": "Unified JavaScript build system",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "lightningcss",
+        "category": "bundlers-and-build",
+        "version": "^1.29.0",
+        "description": "Rust-based CSS parser, transformer, and minifier",
+        "nativeAddon": true,
+        "status": "pending",
+        "durationMs": 0,
+        "notes": "Denext also ships @denext/lightningcss as a zero-N-API WASM package"
+      },
+      {
+        "name": "vitest",
+        "category": "test-runners",
+        "version": "^3.0.0",
+        "description": "Vite-native unit test framework",
+        "nativeAddon": false,
+        "status": "fail",
+        "durationMs": 164,
+        "error": "Caused by: Error: Cannot find module '@rollup/rollup-darwin-arm64'",
+        "notes": "Denext's Deno runtime also provides built-in Vitest/Jest API compatibility in deno test",
+        "testedAt": "2026-12-23T16:28:41.233Z",
+        "os": "darwin/aarch64"
+      },
+      {
+        "name": "jest",
+        "category": "test-runners",
+        "version": "^29.7.0",
+        "description": "Delightful JavaScript testing framework",
+        "nativeAddon": false,
+        "status": "pass",
+        "durationMs": 323,
+        "testedAt": "2026-12-23T16:28:14.683Z",
+        "os": "darwin/aarch64"
+      },
+      {
+        "name": "mocha",
+        "category": "test-runners",
+        "version": "^11.0.0",
+        "description": "Feature-rich Node.js test runner",
+        "nativeAddon": false,
+        "status": "pass",
+        "durationMs": 3249,
+        "testedAt": "2026-12-23T16:28:17.974Z",
+        "os": "darwin/aarch64"
+      },
+      {
+        "name": "playwright-core",
+        "category": "test-runners",
+        "version": "^1.50.0",
+        "description": "Cross-browser automation and end-to-end testing engine",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "supertest",
+        "category": "test-runners",
+        "version": "^7.0.0",
+        "description": "HTTP assertions library for testing Node.js servers",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "chai",
+        "category": "test-runners",
+        "version": "^5.1.0",
+        "description": "BDD/TDD assertion library for Node.js",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "sinon",
+        "category": "test-runners",
+        "version": "^19.0.0",
+        "description": "Standalone test spies, stubs, and mocks",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "nock",
+        "category": "test-runners",
+        "version": "^14.0.0",
+        "description": "HTTP server mocking and expectations library for Node.js",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "pino",
+        "category": "observability-and-logging",
+        "version": "^9.6.0",
+        "description": "Super-fast, low-overhead JSON logger for Node.js",
+        "nativeAddon": false,
+        "status": "pass",
+        "durationMs": 180,
+        "testedAt": "2026-12-23T16:28:13.996Z",
+        "os": "darwin/aarch64"
+      },
+      {
+        "name": "winston",
+        "category": "observability-and-logging",
+        "version": "^3.17.0",
+        "description": "Multi-transport async logging library",
+        "nativeAddon": false,
+        "status": "pass",
+        "durationMs": 197,
+        "testedAt": "2026-12-23T16:28:14.652Z",
+        "os": "darwin/aarch64"
+      },
+      {
+        "name": "@opentelemetry/api",
+        "category": "observability-and-logging",
+        "version": "^1.9.0",
+        "description": "OpenTelemetry tracing, metrics, and context API",
+        "nativeAddon": false,
+        "status": "pass",
+        "durationMs": 647,
+        "testedAt": "2026-12-23T16:28:15.414Z",
+        "os": "darwin/aarch64"
+      },
+      {
+        "name": "@opentelemetry/sdk-trace-base",
+        "category": "observability-and-logging",
+        "version": "^1.30.0",
+        "description": "OpenTelemetry trace SDK base implementation",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "@sentry/node",
+        "category": "observability-and-logging",
+        "version": "^9.0.0",
+        "description": "Sentry error monitoring and tracing SDK for Node.js",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "debug",
+        "category": "observability-and-logging",
+        "version": "^4.4.0",
+        "description": "Tiny JavaScript debugging utility",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "consola",
+        "category": "observability-and-logging",
+        "version": "^3.4.0",
+        "description": "Elegant console logger for Node.js and browser",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "prom-client",
+        "category": "observability-and-logging",
+        "version": "^15.1.0",
+        "description": "Prometheus metrics client for Node.js",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "morgan",
+        "category": "observability-and-logging",
+        "version": "^1.10.0",
+        "description": "HTTP request logger middleware for Node.js",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "zod",
+        "category": "validation-and-utils",
+        "version": "^3.24.0",
+        "description": "TypeScript-first schema declaration and validation",
+        "nativeAddon": false,
+        "status": "pass",
+        "durationMs": 39,
+        "testedAt": "2026-12-23T16:28:14.087Z",
+        "os": "darwin/aarch64"
+      },
+      {
+        "name": "valibot",
+        "category": "validation-and-utils",
+        "version": "^1.0.0",
+        "description": "Modular, tree-shakeable TypeScript schema library",
+        "nativeAddon": false,
+        "status": "pass",
+        "durationMs": 87,
+        "testedAt": "2026-12-23T16:28:14.575Z",
+        "os": "darwin/aarch64"
+      },
+      {
+        "name": "yup",
+        "category": "validation-and-utils",
+        "version": "^1.6.0",
+        "description": "Dead-simple object schema validation",
+        "nativeAddon": false,
+        "status": "pass",
+        "durationMs": 2145,
+        "testedAt": "2026-12-23T16:28:17.152Z",
+        "os": "darwin/aarch64"
+      },
+      {
+        "name": "ajv",
+        "category": "validation-and-utils",
+        "version": "^8.17.0",
+        "description": "Fast JSON Schema validator",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "lodash",
+        "category": "validation-and-utils",
+        "version": "^4.17.21",
+        "description": "Modular JavaScript utility library",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "ramda",
+        "category": "validation-and-utils",
+        "version": "^0.30.0",
+        "description": "Practical functional library for JavaScript",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "dayjs",
+        "category": "validation-and-utils",
+        "version": "^1.11.13",
+        "description": "Fast 2KB immutable date library",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "date-fns",
+        "category": "validation-and-utils",
+        "version": "^4.1.0",
+        "description": "Modern modular JavaScript date utility library",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "luxon",
+        "category": "validation-and-utils",
+        "version": "^3.5.0",
+        "description": "Immutable date-time and timezone library",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "axios",
+        "category": "validation-and-utils",
+        "version": "^1.7.9",
+        "description": "Promise-based HTTP client for browser and Node.js",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "undici",
+        "category": "validation-and-utils",
+        "version": "^7.0.0",
+        "description": "HTTP/1.1 client written from scratch for Node.js",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "got",
+        "category": "validation-and-utils",
+        "version": "^14.4.0",
+        "description": "Human-friendly HTTP request library for Node.js",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "ky",
+        "category": "validation-and-utils",
+        "version": "^1.7.0",
+        "description": "Tiny Fetch-based HTTP client",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "chalk",
+        "category": "validation-and-utils",
+        "version": "^5.4.0",
+        "description": "Terminal string styling done right",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "picocolors",
+        "category": "validation-and-utils",
+        "version": "^1.1.1",
+        "description": "Tiny terminal color formatter",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "commander",
+        "category": "validation-and-utils",
+        "version": "^13.0.0",
+        "description": "Complete solution for Node.js command-line interfaces",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "yargs",
+        "category": "validation-and-utils",
+        "version": "^17.7.2",
+        "description": "Interactive command-line argument parser",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "dotenv",
+        "category": "validation-and-utils",
+        "version": "^16.4.7",
+        "description": "Loads environment variables from .env files",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "uuid",
+        "category": "validation-and-utils",
+        "version": "^11.0.0",
+        "description": "RFC4122/9562 UUID generator and validator",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "nanoid",
+        "category": "validation-and-utils",
+        "version": "^5.0.9",
+        "description": "Tiny, URL-friendly unique string ID generator",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "yaml",
+        "category": "validation-and-utils",
+        "version": "^2.7.0",
+        "description": "YAML 1.2 parser and stringifier",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "marked",
+        "category": "validation-and-utils",
+        "version": "^15.0.0",
+        "description": "Fast Markdown parser and HTML compiler",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "cheerio",
+        "category": "validation-and-utils",
+        "version": "^1.0.0",
+        "description": "Fast, flexible HTML parser with jQuery-like selectors",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "semver",
+        "category": "validation-and-utils",
+        "version": "^7.6.3",
+        "description": "Semantic versioner for npm",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "jsonwebtoken",
+        "category": "crypto-and-auth",
+        "version": "^9.0.2",
+        "description": "JSON Web Token signing and verification for Node.js",
+        "nativeAddon": false,
+        "status": "pass",
+        "durationMs": 101,
+        "testedAt": "2026-12-23T16:28:14.150Z",
+        "os": "darwin/aarch64"
+      },
+      {
+        "name": "jose",
+        "category": "crypto-and-auth",
+        "version": "^5.9.6",
+        "description": "Universal WebCrypto JWS/JWE/JWT/JWK implementation",
+        "nativeAddon": false,
+        "status": "pass",
+        "durationMs": 115,
+        "testedAt": "2026-12-23T16:28:14.606Z",
+        "os": "darwin/aarch64"
+      },
+      {
+        "name": "bcryptjs",
+        "category": "crypto-and-auth",
+        "version": "^2.4.3",
+        "description": "Pure-JS bcrypt password hashing library",
+        "nativeAddon": false,
+        "status": "pass",
+        "durationMs": 661,
+        "testedAt": "2026-12-23T16:28:15.996Z",
+        "os": "darwin/aarch64"
+      },
+      {
+        "name": "argon2",
+        "category": "crypto-and-auth",
+        "version": "^0.41.1",
+        "description": "Argon2 password hashing bindings (N-API)",
+        "nativeAddon": true,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "passport",
+        "category": "crypto-and-auth",
+        "version": "^0.7.0",
+        "description": "Express-compatible authentication middleware",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "oauth4webapi",
+        "category": "crypto-and-auth",
+        "version": "^3.1.0",
+        "description": "OpenID Connect and OAuth 2.0 client built on Web Crypto",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "otplib",
+        "category": "crypto-and-auth",
+        "version": "^12.0.1",
+        "description": "One-Time Password (TOTP/HOTP) library",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "tweetnacl",
+        "category": "crypto-and-auth",
+        "version": "^1.0.3",
+        "description": "Port of TweetNaCl cryptographic library to JavaScript",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "sharp",
+        "category": "native-and-media",
+        "version": "^0.33.5",
+        "description": "High-performance libvips image processing (N-API)",
+        "nativeAddon": true,
+        "status": "pass",
+        "durationMs": 356,
+        "notes": "Denext also ships @denext/photon and @denext/avif as zero-N-API WASM image packages",
+        "testedAt": "2026-12-23T16:28:14.470Z",
+        "os": "darwin/aarch64"
+      },
+      {
+        "name": "canvas",
+        "category": "native-and-media",
+        "version": "^3.0.0",
+        "description": "Cairo-backed HTML5 Canvas implementation for Node.js (N-API)",
+        "nativeAddon": true,
+        "status": "fail",
+        "durationMs": 68,
+        "error": "\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Uncaught (in promise) Error: Cannot find module '../build/Release/canvas.node'",
+        "notes": "Denext also ships @denext/skia for cross-platform GPU/CPU 2D canvas & charts",
+        "testedAt": "2026-12-23T16:28:41.137Z",
+        "os": "darwin/aarch64"
+      },
+      {
+        "name": "pdf-lib",
+        "category": "native-and-media",
+        "version": "^1.17.1",
+        "description": "Create and modify PDF documents in pure TypeScript",
+        "nativeAddon": false,
+        "status": "pass",
+        "durationMs": 2562,
+        "testedAt": "2026-12-23T16:28:17.994Z",
+        "os": "darwin/aarch64"
+      },
+      {
+        "name": "exceljs",
+        "category": "native-and-media",
+        "version": "^4.4.0",
+        "description": "Excel workbook reader and writer",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "archiver",
+        "category": "native-and-media",
+        "version": "^7.0.1",
+        "description": "Streaming interface for ZIP and TAR archive generation",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "tar",
+        "category": "native-and-media",
+        "version": "^7.4.3",
+        "description": "Full-featured tar archive pack and unpack for Node.js",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "fflate",
+        "category": "native-and-media",
+        "version": "^0.8.2",
+        "description": "High-performance pure-JS compression & ZIP library",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      },
+      {
+        "name": "mime-types",
+        "category": "native-and-media",
+        "version": "^2.1.35",
+        "description": "MIME content-type lookup and extension resolver",
+        "nativeAddon": false,
+        "status": "pending",
+        "durationMs": 0
+      }
+    ]
+  }
+}

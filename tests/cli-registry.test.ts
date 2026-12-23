@@ -27,6 +27,7 @@ Deno.test("registry exposes every first-party verb", () => {
     "desktop",
     "dev",
     "doctor",
+    "drive",
     "export",
     "fallow",
     "fastlane",
@@ -48,6 +49,7 @@ Deno.test("registry exposes every first-party verb", () => {
     "remove",
     "routes",
     "runtime",
+    "skill",
     "stack",
     "start",
     "task",
@@ -55,6 +57,7 @@ Deno.test("registry exposes every first-party verb", () => {
     "ui",
     "update",
     "upgrade",
+    "verify",
   ]);
 });
 

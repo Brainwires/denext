@@ -20,7 +20,7 @@ export const migrateMeta: CommandMeta = {
       type: "string",
       valueName: "<framework>",
       help: "Force source: next | remix | react-router | vite | cra | generic | expo | " +
-        "tanstack-start | fresh | preact | lustre",
+        "tanstack-start | fresh | preact | lustre | tauri | electron",
     },
     {
       name: "check",

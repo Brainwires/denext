@@ -1,0 +1,576 @@
+// Declarative `persistState` and Multi-Monitor Position Presets:
+// - All 8 `WindowPositionPreset` values across single-monitor, multi-monitor, and high-DPI work areas
+// - Tray-anchored presets (top menubar, bottom taskbar, screen-edge clamping, missing tray fallback)
+// - `persistState: true` and `persistState: "custom-key"` save / restore / clamp / maximized lifecycle
+// - DPI-aware `clampToScreens`
+// - Precedence: explicit x/y/size > restored `persistState` > `position` preset > defaults
+// - Config validation in `resolveDesktopWindowSettings` and client `openWindow` / `positionWindow`
+
+import { assert, assertEquals, assertThrows } from "@std/assert";
+import { join } from "@std/path";
+import type { DesktopRect, DesktopScreen } from "../src/desktop/launch-events.ts";
+import {
+  applyDesktopWindowSettings,
+  desktopWindowKeyProblem,
+  resolveDesktopWindowSettings,
+  resolveInitialWindowBounds,
+  windowPositionPresetProblem,
+} from "../src/desktop/window-config.ts";
+import {
+  attachWindowStatePersistence,
+  clampToScreens,
+  openWindowStore,
+  type PersistableWindow,
+  persistStateProblem,
+  resolvePersistStateKey,
+  WINDOW_STORE_FILE,
+} from "../src/desktop/window-store.ts";
+import {
+  openWindow,
+  positionWindow,
+  resolveWindowPositionPreset,
+  WINDOW_POSITION_PRESETS,
+} from "../src/desktop/window.ts";
+import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
+import { createFakeDesktopRuntime } from "./helpers/desktop-fake-runtime.ts";
+
+const MAC_PRIMARY: DesktopScreen = {
+  id: 1,
+  bounds: { x: 0, y: 0, width: 1440, height: 900 },
+  workArea: { x: 0, y: 25, width: 1440, height: 875 }, // 25px top menu bar
+  scaleFactor: 2,
+  isPrimary: true,
+};
+
+const LEFT_SECONDARY: DesktopScreen = {
+  id: 2,
+  bounds: { x: -1920, y: 0, width: 1920, height: 1080 },
+  workArea: { x: -1920, y: 0, width: 1920, height: 1040 }, // 40px bottom taskbar
+  scaleFactor: 1,
+  isPrimary: false,
+};
+
+const WIN_4K_HIDPI: DesktopScreen = {
+  id: 3,
+  bounds: { x: 0, y: 0, width: 2560, height: 1440 },
+  workArea: { x: 0, y: 0, width: 2560, height: 1392 }, // 48px bottom taskbar
+  scaleFactor: 1.5,
+  isPrimary: true,
+};
+
+/** Controllable fake window implementing `PersistableWindow`. */
+class FakePersistWindow extends EventTarget implements PersistableWindow {
+  bounds: DesktopRect;
+  normalBounds: DesktopRect;
+  maximized = false;
+  screen: DesktopScreen | null;
+  readonly setBoundsCalls: Partial<DesktopRect>[] = [];
+  maximizeCalls = 0;
+
+  constructor(initial: DesktopRect, screen: DesktopScreen | null = MAC_PRIMARY) {
+    super();
+    this.bounds = { ...initial };
+    this.normalBounds = { ...initial };
+    this.screen = screen;
+  }
+
+  getBounds(): DesktopRect {
+    return { ...this.bounds };
+  }
+
+  getNormalBounds(): DesktopRect {
+    return { ...this.normalBounds };
+  }
+
+  setBounds(next: Partial<DesktopRect>): void {
+    this.setBoundsCalls.push({ ...next });
+    this.bounds = {
+      x: next.x ?? this.bounds.x,
+      y: next.y ?? this.bounds.y,
+      width: next.width ?? this.bounds.width,
+      height: next.height ?? this.bounds.height,
+    };
+    if (!this.maximized) this.normalBounds = { ...this.bounds };
+  }
+
+  isMaximized(): boolean {
+    return this.maximized;
+  }
+
+  maximize(): void {
+    this.maximized = true;
+    this.maximizeCalls++;
+    if (this.screen) this.bounds = { ...this.screen.workArea };
+  }
+
+  getScreen(): DesktopScreen | null {
+    return this.screen;
+  }
+
+  moveTo(x: number, y: number): void {
+    this.bounds = { ...this.bounds, x, y };
+    if (!this.maximized) this.normalBounds = { ...this.bounds };
+    this.dispatchEvent(new Event("move"));
+  }
+
+  resizeTo(width: number, height: number): void {
+    this.bounds = { ...this.bounds, width, height };
+    if (!this.maximized) this.normalBounds = { ...this.bounds };
+    this.dispatchEvent(new Event("resize"));
+  }
+
+  triggerMaximize(): void {
+    this.maximized = true;
+    if (this.screen) this.bounds = { ...this.screen.workArea };
+    this.dispatchEvent(new Event("maximize"));
+  }
+
+  triggerUnmaximize(): void {
+    this.maximized = false;
+    this.bounds = { ...this.normalBounds };
+    this.dispatchEvent(new Event("unmaximize"));
+  }
+
+  triggerClose(): void {
+    this.dispatchEvent(new Event("close"));
+  }
+}
+
+Deno.test("resolveWindowPositionPreset: all 5 screen-relative presets on single & negative-origin multi-monitor work areas", () => {
+  const size = { width: 400, height: 300 };
+  // macOS primary work area (top menu bar y=25)
+  assertEquals(resolveWindowPositionPreset("center", size, MAC_PRIMARY.workArea), {
+    x: 520,
+    y: 313,
+  });
+  assertEquals(resolveWindowPositionPreset("top-left", size, MAC_PRIMARY.workArea), {
+    x: 0,
+    y: 25,
+  });
+  assertEquals(resolveWindowPositionPreset("top-right", size, MAC_PRIMARY.workArea), {
+    x: 1040,
+    y: 25,
+  });
+  assertEquals(resolveWindowPositionPreset("bottom-left", size, MAC_PRIMARY.workArea), {
+    x: 0,
+    y: 600,
+  });
+  assertEquals(resolveWindowPositionPreset("bottom-right", size, MAC_PRIMARY.workArea), {
+    x: 1040,
+    y: 600,
+  });
+
+  // With margin=16
+  assertEquals(resolveWindowPositionPreset("top-left", size, MAC_PRIMARY.workArea, null, 16), {
+    x: 16,
+    y: 41,
+  });
+  assertEquals(resolveWindowPositionPreset("bottom-right", size, MAC_PRIMARY.workArea, null, 16), {
+    x: 1024,
+    y: 584,
+  });
+
+  // Secondary monitor to the left (negative X coordinates)
+  assertEquals(resolveWindowPositionPreset("center", size, LEFT_SECONDARY.workArea), {
+    x: -1160,
+    y: 370,
+  });
+  assertEquals(resolveWindowPositionPreset("top-left", size, LEFT_SECONDARY.workArea), {
+    x: -1920,
+    y: 0,
+  });
+  assertEquals(resolveWindowPositionPreset("top-right", size, LEFT_SECONDARY.workArea), {
+    x: -400,
+    y: 0,
+  });
+  assertEquals(resolveWindowPositionPreset("bottom-left", size, LEFT_SECONDARY.workArea), {
+    x: -1920,
+    y: 740,
+  });
+  assertEquals(resolveWindowPositionPreset("bottom-right", size, LEFT_SECONDARY.workArea), {
+    x: -400,
+    y: 740,
+  });
+
+  // High-DPI work area
+  assertEquals(
+    resolveWindowPositionPreset(
+      "bottom-right",
+      { width: 500, height: 400 },
+      {
+        ...WIN_4K_HIDPI.workArea,
+        scaleFactor: WIN_4K_HIDPI.scaleFactor,
+      },
+      null,
+      20,
+    ),
+    { x: 2040, y: 972 },
+  );
+});
+
+Deno.test("resolveWindowPositionPreset: tray-center, tray-left, tray-right with top/bottom bars and edge clamping", () => {
+  const popover = { width: 320, height: 400 };
+
+  // macOS top menu bar: tray icon in upper half -> popover opens BELOW tray
+  const midTray = { x: 800, y: 0, width: 24, height: 24 };
+  assertEquals(
+    resolveWindowPositionPreset("tray-center", popover, MAC_PRIMARY.workArea, midTray),
+    { x: 652, y: 30 },
+  );
+  assertEquals(
+    resolveWindowPositionPreset("tray-left", popover, MAC_PRIMARY.workArea, midTray),
+    { x: 800, y: 30 },
+  );
+  assertEquals(
+    resolveWindowPositionPreset("tray-right", popover, MAC_PRIMARY.workArea, midTray),
+    { x: 504, y: 30 },
+  );
+
+  // Near right screen edge -> clamps inside right edge without clipping off-screen!
+  const rightEdgeTray = { x: 1410, y: 0, width: 24, height: 24 };
+  assertEquals(
+    resolveWindowPositionPreset("tray-center", popover, MAC_PRIMARY.workArea, rightEdgeTray),
+    { x: 1120, y: 30 },
+  );
+  assertEquals(
+    resolveWindowPositionPreset("tray-left", popover, MAC_PRIMARY.workArea, rightEdgeTray),
+    { x: 1120, y: 30 },
+  );
+
+  // Near left screen edge -> clamps inside left edge without clipping off-screen!
+  const leftEdgeTray = { x: 12, y: 0, width: 24, height: 24 };
+  assertEquals(
+    resolveWindowPositionPreset("tray-right", popover, MAC_PRIMARY.workArea, leftEdgeTray),
+    { x: 0, y: 30 },
+  );
+  assertEquals(
+    resolveWindowPositionPreset("tray-center", popover, MAC_PRIMARY.workArea, leftEdgeTray, 8),
+    { x: 8, y: 33 },
+  );
+
+  // Windows bottom taskbar: tray icon in lower half -> popover opens ABOVE taskbar
+  const bottomTray = { x: 2300, y: 1392, width: 32, height: 48 };
+  assertEquals(
+    resolveWindowPositionPreset("tray-center", popover, WIN_4K_HIDPI.workArea, bottomTray),
+    { x: 2156, y: 986 },
+  );
+  // Bottom-right corner tray clamps x cleanly
+  const cornerBottomTray = { x: 2520, y: 1392, width: 32, height: 48 };
+  assertEquals(
+    resolveWindowPositionPreset("tray-center", popover, WIN_4K_HIDPI.workArea, cornerBottomTray),
+    { x: 2240, y: 986 },
+  );
+
+  // Missing trayRect falls back cleanly within workArea
+  assertEquals(
+    resolveWindowPositionPreset("tray-center", popover, MAC_PRIMARY.workArea, null),
+    { x: 560, y: 31 },
+  );
+  assertEquals(
+    resolveWindowPositionPreset("tray-left", popover, MAC_PRIMARY.workArea, undefined),
+    { x: 0, y: 31 },
+  );
+  assertEquals(
+    resolveWindowPositionPreset("tray-right", popover, MAC_PRIMARY.workArea, null),
+    { x: 1120, y: 31 },
+  );
+
+  // Window larger than workArea clamps cleanly to workArea origin
+  assertEquals(
+    resolveWindowPositionPreset("center", { width: 3000, height: 2000 }, MAC_PRIMARY.workArea),
+    { x: 0, y: 25 },
+  );
+  assertEquals(WINDOW_POSITION_PRESETS.length, 8);
+});
+
+Deno.test("config validation: persistState and position validate cleanly in resolveDesktopWindowSettings", () => {
+  assertEquals(
+    resolveDesktopWindowSettings({
+      window: { width: 800, height: 600, persistState: true, position: "center" },
+    }),
+    { width: 800, height: 600, persistState: true, position: "center" },
+  );
+  assertEquals(
+    resolveDesktopWindowSettings({
+      window: { persistState: "editor-main", position: "tray-right" },
+    }),
+    { persistState: "editor-main", position: "tray-right" },
+  );
+  assertEquals(
+    resolveDesktopWindowSettings({ window: { persistState: false } }),
+    { persistState: false },
+  );
+
+  // Invalid persistState values fail fast.
+  assertThrows(
+    () => resolveDesktopWindowSettings({ window: { persistState: "../escape" } }),
+    Error,
+    "window.persistState",
+  );
+  assertThrows(
+    () => resolveDesktopWindowSettings({ window: { persistState: 123 } }),
+    Error,
+    "window.persistState",
+  );
+  assertEquals(persistStateProblem("valid_key-1:a.b"), null);
+  assert(persistStateProblem("bad/key") !== null);
+
+  // Invalid position presets fail fast.
+  assertThrows(
+    () => resolveDesktopWindowSettings({ window: { position: "middle-earth" } }),
+    Error,
+    "window.position",
+  );
+  assertEquals(windowPositionPresetProblem("bottom-left"), null);
+  assert(windowPositionPresetProblem("invalid") !== null);
+  assertEquals(desktopWindowKeyProblem({ persistState: true, position: "top-right" }), null);
+
+  // Key resolution helper.
+  assertEquals(resolvePersistStateKey(true, "main"), "main");
+  assertEquals(resolvePersistStateKey(true, "settings", "custom"), "custom");
+  assertEquals(resolvePersistStateKey("explicit-key", "main"), "explicit-key");
+  assertEquals(resolvePersistStateKey(false, "main", "ignored"), undefined);
+  assertEquals(resolvePersistStateKey(undefined, "main", "key-only"), "key-only");
+});
+
+Deno.test("DPI-aware clampToScreens: preserves DIP behavior and rescales physical coordinates across monitors", () => {
+  // Off-screen saved physical bounds on a 2x display restored onto a 1x display:
+  const screens1x: DesktopScreen[] = [
+    {
+      id: 1,
+      bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+      workArea: { x: 0, y: 0, width: 1920, height: 1040 },
+      scaleFactor: 1,
+      isPrimary: true,
+    },
+  ];
+  const savedOn2x = { x: 4000, y: 200, width: 1600, height: 1200 };
+  const rescaled = clampToScreens(savedOn2x, screens1x, {
+    savedScaleFactor: 2,
+    physicalCoordinates: true,
+  });
+  // Width/height halve from 1600x1200 (2x) -> 800x600 (1x) and clamp inside 1920x1040.
+  assertEquals(rescaled, { x: 1120, y: 200, width: 800, height: 600 });
+
+  // Logical DIP clamping keeps original logical dimensions capped at workArea (full height -> y=25).
+  const dipClamped = clampToScreens(savedOn2x, [MAC_PRIMARY]);
+  assertEquals(dipClamped, { x: 0, y: 25, width: 1440, height: 875 });
+});
+
+Deno.test("persistState lifecycle: save/restore/clamp/maximized across launches with true & custom key", async () => {
+  const dir = await Deno.makeTempDir({ prefix: "denext-persist-" });
+  try {
+    // Launch 1: no saved state -> applies `position: "top-right"`, saves on move/resize/maximize/close.
+    const store1 = openWindowStore(dir, { warn: () => {}, debounceMs: 10 });
+    const win1 = new FakePersistWindow({ x: 0, y: 0, width: 500, height: 400 }, MAC_PRIMARY);
+    const att1 = attachWindowStatePersistence(win1, store1, {
+      persistState: true,
+      windowId: "main",
+      position: "top-right",
+      screens: () => [MAC_PRIMARY, LEFT_SECONDARY],
+    });
+    assertEquals(att1.key, "main");
+    assertEquals(att1.restoredState, undefined);
+    assertEquals(att1.appliedBounds, { x: 940, y: 25, width: 500, height: 400 });
+
+    // User moves window onto secondary left monitor, resizes, maximizes, then closes.
+    win1.moveTo(-1500, 120);
+    win1.resizeTo(720, 540);
+    win1.triggerMaximize();
+    win1.triggerClose();
+    att1.dispose();
+
+    // Verify persisted file keeps pure `bounds` and stores `maximized`/`scaleFactor` cleanly.
+    const fileJson = JSON.parse(await Deno.readTextFile(join(dir, WINDOW_STORE_FILE)));
+    assertEquals(fileJson.bounds.main, { x: -1500, y: 120, width: 720, height: 540 });
+    assertEquals(fileJson.states.main, { maximized: true, scaleFactor: 2 });
+
+    // Launch 2 (secondary monitor DISCONNECTED!): saved bounds clamped onto primary + maximized restored!
+    const store2 = openWindowStore(dir, { warn: () => {}, debounceMs: 10 });
+    const win2 = new FakePersistWindow({ x: 0, y: 0, width: 500, height: 400 }, MAC_PRIMARY);
+    const att2 = attachWindowStatePersistence(win2, store2, {
+      persistState: true,
+      windowId: "main",
+      position: "top-right", // ignored because saved state exists!
+      screens: () => [MAC_PRIMARY],
+    });
+    assertEquals(att2.appliedBounds, { x: 0, y: 120, width: 720, height: 540 });
+    assertEquals(att2.restoredMaximized, true);
+    assertEquals(win2.maximizeCalls, 1);
+
+    // User unmaximizes, moves, and closes -> saved state updates maximized: false.
+    win2.triggerUnmaximize();
+    win2.moveTo(200, 150);
+    win2.triggerClose();
+    att2.dispose();
+
+    // Launch 3: opens unmaximized at (200, 150).
+    const store3 = openWindowStore(dir, { warn: () => {}, debounceMs: 10 });
+    assertEquals(store3.state("main"), {
+      x: 200,
+      y: 150,
+      width: 720,
+      height: 540,
+      maximized: false,
+      scaleFactor: 2,
+    });
+
+    // Custom key persistence (`persistState: "inspector-panel"`).
+    const winCustom = new FakePersistWindow({ x: 10, y: 40, width: 320, height: 480 }, MAC_PRIMARY);
+    const attCustom = attachWindowStatePersistence(winCustom, store3, {
+      persistState: "inspector-panel",
+      windowId: "window-7",
+      screens: () => [MAC_PRIMARY],
+    });
+    assertEquals(attCustom.key, "inspector-panel");
+    winCustom.moveTo(600, 200);
+    winCustom.triggerClose();
+    attCustom.dispose();
+
+    const store4 = openWindowStore(dir, { warn: () => {} });
+    assertEquals(store4.bounds("inspector-panel"), { x: 600, y: 200, width: 320, height: 480 });
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("resolveInitialWindowBounds: clear precedence (explicit > persisted > position preset > default)", () => {
+  const saved = { x: 120, y: 140, width: 900, height: 700, maximized: true };
+
+  // 1. Saved state beats position preset and defaultWidth/defaultHeight.
+  assertEquals(
+    resolveInitialWindowBounds({
+      defaultWidth: 640,
+      defaultHeight: 480,
+      position: "bottom-right",
+      savedState: saved,
+      screens: [MAC_PRIMARY],
+    }),
+    {
+      bounds: { x: 120, y: 140, width: 900, height: 700 },
+      maximized: true,
+      source: "persisted",
+    },
+  );
+
+  // 2. Explicit x/y/width/height override saved state.
+  assertEquals(
+    resolveInitialWindowBounds({
+      x: 50,
+      y: 60,
+      width: 400,
+      height: 300,
+      position: "bottom-right",
+      savedState: saved,
+      screens: [MAC_PRIMARY],
+    }),
+    {
+      bounds: { x: 50, y: 60, width: 400, height: 300 },
+      maximized: false,
+      source: "explicit",
+    },
+  );
+
+  // 3. First launch (no saved state): `position` computes placement using defaultWidth/defaultHeight.
+  assertEquals(
+    resolveInitialWindowBounds({
+      defaultWidth: 400,
+      defaultHeight: 300,
+      position: "center",
+      screens: [MAC_PRIMARY],
+    }),
+    {
+      bounds: { x: 520, y: 313, width: 400, height: 300 },
+      maximized: false,
+      source: "preset",
+    },
+  );
+
+  // 4. `restoreBounds: false` ignores saved state and falls back to `position`.
+  assertEquals(
+    resolveInitialWindowBounds({
+      width: 400,
+      height: 300,
+      position: "top-left",
+      savedState: saved,
+      restoreBounds: false,
+      screens: [MAC_PRIMARY],
+    }),
+    {
+      bounds: { x: 0, y: 25, width: 400, height: 300 },
+      maximized: false,
+      source: "preset",
+    },
+  );
+});
+
+Deno.test("applyDesktopWindowSettings: applies position preset on adopted window", () => {
+  const positioned: Array<[number, number]> = [];
+  const win = {
+    getSize: () => [400, 300] as [number, number],
+    getScreen: () => ({ workArea: MAC_PRIMARY.workArea }),
+    setSize: () => {},
+    getBounds: () => ({ x: 0, y: 25, width: 400, height: 300 }),
+    setPosition: (x: number, y: number) => void positioned.push([x, y]),
+  };
+  applyDesktopWindowSettings(win, { width: 400, height: 300, position: "bottom-right" });
+  assertEquals(positioned, [[1040, 600]]);
+});
+
+Deno.test("window client: openWindow forwards persistState key and resolves position preset; positionWindow snaps current window", async () => {
+  const rt = createFakeDesktopRuntime({
+    window: {
+      screens: () => [MAC_PRIMARY, LEFT_SECONDARY],
+      state: () => ({
+        maximized: false,
+        minimized: false,
+        fullscreen: false,
+        visible: true,
+        bounds: { x: 100, y: 100, width: 400, height: 300 },
+        contentBounds: null,
+        normalBounds: null,
+        screen: MAC_PRIMARY,
+        minimumSize: null,
+        maximumSize: null,
+      }),
+      setPosition: () => null,
+    },
+    windows: {
+      open: () => ({ id: "window-1" }),
+    },
+  });
+  const restore = rt.install();
+  try {
+    // openWindow with position preset (no persistState) resolves coordinates on primary screen.
+    await openWindow({ url: "/quick", width: 400, height: 300, position: "bottom-right" });
+    const call1 = rt.calls.find((c) => c.cap === "windows" && c.method === "open");
+    assertEquals((call1?.args as Record<string, unknown>).x, 1040);
+    assertEquals((call1?.args as Record<string, unknown>).y, 600);
+
+    // openWindow with persistState: true derives key from url and does NOT override saved position.
+    await openWindow({
+      url: "/settings",
+      width: 500,
+      height: 400,
+      persistState: true,
+      position: "center",
+    });
+    const call2 = rt.calls.filter((c) => c.cap === "windows" && c.method === "open")[1];
+    assertEquals((call2?.args as Record<string, unknown>).key, "settings");
+    assertEquals((call2?.args as Record<string, unknown>).x, undefined);
+
+    // openWindow with persistState: "custom-key" maps to key: "custom-key".
+    await openWindow({ url: "/inspector", persistState: "custom-key" });
+    const call3 = rt.calls.filter((c) => c.cap === "windows" && c.method === "open")[2];
+    assertEquals((call3?.args as Record<string, unknown>).key, "custom-key");
+
+    // positionWindow snaps current window to preset.
+    const pos = await positionWindow("top-right", { margin: 12 });
+    assertEquals(pos, { x: 1028, y: 37 });
+    const setPosCall = rt.calls.find((c) => c.cap === "window" && c.method === "setPosition");
+    assertEquals(setPosCall?.args, { x: 1028, y: 37 });
+  } finally {
+    resetDesktopBridgeForTesting();
+    restore();
+  }
+});

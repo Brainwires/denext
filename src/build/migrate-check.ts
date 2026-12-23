@@ -29,7 +29,9 @@ export type MigrateSource =
   | "tanstack-start"
   | "fresh"
   | "preact"
-  | "lustre";
+  | "lustre"
+  | "tauri"
+  | "electron";
 
 /** Something the migration leaves to the user, with the reason. */
 export interface MigrateFinding {
@@ -448,6 +450,14 @@ function findings(r: MigrateResult): { wont: MigrateFinding[]; review: MigrateFi
   const expo = expoFindings(r);
   const cap = capacitorFindings(r);
   const fresh = freshFindings(r);
+  const desktopWont: MigrateFinding[] = [
+    ...(r.tauri?.wontMigrate ?? []),
+    ...(r.electron?.wontMigrate ?? []),
+  ];
+  const desktopReview: MigrateFinding[] = [
+    ...(r.tauri?.review ?? []),
+    ...(r.electron?.review ?? []),
+  ];
   return {
     wont: [
       ...dependencyFindings(r),
@@ -456,6 +466,7 @@ function findings(r: MigrateResult): { wont: MigrateFinding[]; review: MigrateFi
       ...expo.wont,
       ...fresh.wont,
       ...cap.wont,
+      ...desktopWont,
     ],
     review: [
       ...next.review,
@@ -471,6 +482,7 @@ function findings(r: MigrateResult): { wont: MigrateFinding[]; review: MigrateFi
       ...jailFindings(r),
       ...patchFindings(r),
       ...importClashFindings(r),
+      ...desktopReview,
     ],
   };
 }

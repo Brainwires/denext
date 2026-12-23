@@ -21,10 +21,28 @@
  * @module
  */
 
+import {
+  type BinaryFrameMeta,
+  type BinaryFrameTransport,
+  type BinaryWebSocketLike,
+  Channel,
+  type ChannelOptions,
+  createWebSocketBinaryTransport,
+  decodeBinaryFrame,
+  encodeBinaryFrame,
+  toUint8Array,
+} from "./binary-channel.ts";
+
 /** The runtime's RPC endpoint. */
 export const RPC_PATH = "/_denext/desktop/rpc";
 /** The runtime's event stream. */
 export const EVENTS_PATH = "/_denext/desktop/events";
+/** The runtime's raw binary RPC endpoint (`application/octet-stream`, no base64). */
+export const BINARY_RPC_PATH = "/_denext/desktop/binary/rpc";
+/** The runtime's binary streaming channel WebSocket endpoint. */
+export const BINARY_CHANNEL_PATH = "/_denext/desktop/binary/channel";
+/** Default maximum payload size for a single binary RPC call (64 MiB). */
+export const MAX_BINARY_RPC_BODY_BYTES = 64 * 1024 * 1024;
 /** The header that carries the per-launch token. */
 export const TOKEN_HEADER = "x-denext-desktop-token";
 /** The header that names the calling window (its per-window token). */
@@ -283,6 +301,37 @@ function fromEnvelope<O>(cap: string, method: string, status: number, body: unkn
   );
 }
 
+interface RpcAbortGuard {
+  readonly abort: AbortController;
+  readonly timedOut: () => unknown;
+  readonly cleanup: () => void;
+}
+
+function createRpcAbortGuard(
+  cap: string,
+  method: string,
+  options: DesktopRpcOptions,
+): RpcAbortGuard {
+  const timeout = options.timeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
+  const { signal } = options;
+  if (signal?.aborted) throw signal.reason;
+  const abort = new AbortController();
+  const timer = timeout === false ? undefined : setTimeout(() => abort.abort(), timeout);
+  const onAbort = () => abort.abort();
+  signal?.addEventListener("abort", onAbort, { once: true });
+  return {
+    abort,
+    timedOut: () =>
+      signal?.aborted
+        ? signal.reason
+        : desktopError(cap, method, "timeout", `no answer in ${timeout} ms`),
+    cleanup: () => {
+      if (timer !== undefined) clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+    },
+  };
+}
+
 /**
  * Call `cap.method(args)` in the desktop runtime.
  *
@@ -304,40 +353,30 @@ export async function desktopRpc<O = unknown>(
     throw desktopError(cap, method, "unavailable", "not running in a Deno Desktop window");
   }
   const body = encodeBody(cap, method, args);
-  const timeout = options.timeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;
-  const { signal } = options;
-  if (signal?.aborted) throw signal.reason;
-  const abort = new AbortController();
-  const timer = timeout === false ? undefined : setTimeout(() => abort.abort(), timeout);
-  const onAbort = () => abort.abort();
-  signal?.addEventListener("abort", onAbort, { once: true });
-  const timedOut = () =>
-    signal?.aborted
-      ? signal.reason
-      : desktopError(cap, method, "timeout", `no answer in ${timeout} ms`);
+  const guard = createRpcAbortGuard(cap, method, options);
   try {
     const identity = await identityHeaders(token);
     // Aborted (or timed out) while the window's token was looked up: no request at all.
-    if (abort.signal.aborted) throw timedOut();
+    if (guard.abort.signal.aborted) throw guard.timedOut();
     let res: Response;
     try {
       res = await fetch(RPC_PATH, {
         method: "POST",
         headers: { "content-type": "application/json", ...identity },
         body,
-        signal: abort.signal,
+        signal: guard.abort.signal,
         credentials: "same-origin",
         cache: "no-store",
       });
     } catch {
-      if (abort.signal.aborted) throw timedOut();
+      if (guard.abort.signal.aborted) throw guard.timedOut();
       throw desktopError(cap, method, "unavailable", "the desktop runtime did not answer");
     }
     let parsed: unknown;
     try {
       parsed = await res.json();
     } catch {
-      if (abort.signal.aborted) throw timedOut();
+      if (guard.abort.signal.aborted) throw guard.timedOut();
       throw desktopError(
         cap,
         method,
@@ -347,8 +386,7 @@ export async function desktopRpc<O = unknown>(
     }
     return fromEnvelope<O>(cap, method, res.status, parsed);
   } finally {
-    if (timer !== undefined) clearTimeout(timer);
-    signal?.removeEventListener("abort", onAbort);
+    guard.cleanup();
   }
 }
 
@@ -709,10 +747,285 @@ export function subscribeDesktopEvent(
   };
 }
 
+// --- binary RPC & streaming channels ----------------------------------------
+
+/**
+ * Custom or in-process transport backing {@linkcode invokeBinary} and
+ * {@linkcode openBinaryChannel} (for zero-copy in-process bridges, `MessagePort`, custom schemes,
+ * or tests).
+ */
+export interface BinaryBridgeTransport {
+  /** Invoke a binary RPC method with a raw `Uint8Array` payload. */
+  invokeBinary(
+    method: string,
+    payload: Uint8Array,
+    options?: BinaryRpcOptions,
+  ): Promise<Uint8Array>;
+  /** Open a bidirectional streaming channel for `topic`. */
+  openBinaryChannel<T = Uint8Array>(
+    topic: string,
+    options?: OpenBinaryChannelOptions<T>,
+  ): Promise<Channel<T>>;
+}
+
+/** Options for {@linkcode invokeBinary}. */
+export interface BinaryRpcOptions extends DesktopRpcOptions {
+  /** Logical capability namespace (default `"binary"`). */
+  readonly cap?: string;
+  /** Optional header metadata serialized in the binary frame header (never base64). */
+  readonly meta?: BinaryFrameMeta;
+  /** Optional override transport (zero-copy in-process, `MessagePort`, or test transport). */
+  readonly transport?: BinaryBridgeTransport;
+  /**
+   * Maximum raw payload size in bytes (default {@linkcode MAX_BINARY_RPC_BODY_BYTES}); `false`
+   * disables the client-side cap.
+   */
+  readonly maxPayloadBytes?: number | false;
+}
+
+/** Options for {@linkcode openBinaryChannel}. */
+export interface OpenBinaryChannelOptions<T = Uint8Array> extends ChannelOptions<T> {
+  /** Optional abort signal cancelling channel open. */
+  readonly signal?: AbortSignal;
+  /**
+   * Optional direct transport: either a low-level {@linkcode BinaryFrameTransport} (wrapped in a
+   * {@linkcode Channel} directly) or a {@linkcode BinaryBridgeTransport}.
+   */
+  readonly transport?: BinaryFrameTransport | BinaryBridgeTransport;
+  /** Explicit WebSocket URL override for binary channel connections. */
+  readonly wsUrl?: string;
+}
+
+let activeBinaryTransport: BinaryBridgeTransport | null = null;
+let binaryRpcSeq = 0;
+
+/**
+ * Install (or clear) the process-wide {@linkcode BinaryBridgeTransport} used by
+ * {@linkcode invokeBinary} and {@linkcode openBinaryChannel}. Returns a restore function.
+ *
+ * @param transport The transport to install, or `null` to clear.
+ * @returns A function that restores the previous transport.
+ */
+export function setDesktopBinaryTransport(
+  transport: BinaryBridgeTransport | null,
+): () => void {
+  const prev = activeBinaryTransport;
+  activeBinaryTransport = transport;
+  return () => {
+    activeBinaryTransport = prev;
+  };
+}
+
+/** Whether `value` is a low-level {@linkcode BinaryFrameTransport}. */
+function isFrameTransport(value: unknown): value is BinaryFrameTransport {
+  return typeof value === "object" && value !== null &&
+    typeof (value as BinaryFrameTransport).send === "function" &&
+    typeof (value as BinaryFrameTransport).onFrame === "function";
+}
+
+async function fetchBinaryRpcReply(
+  cap: string,
+  method: string,
+  token: string,
+  frameBytes: Uint8Array,
+  guard: RpcAbortGuard,
+): Promise<{ readonly status: number; readonly raw: ArrayBuffer }> {
+  const identity = await identityHeaders(token);
+  if (guard.abort.signal.aborted) throw guard.timedOut();
+  let res: Response;
+  try {
+    res = await fetch(BINARY_RPC_PATH, {
+      method: "POST",
+      headers: { "content-type": "application/octet-stream", ...identity },
+      body: frameBytes as unknown as BodyInit,
+      signal: guard.abort.signal,
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+  } catch {
+    if (guard.abort.signal.aborted) throw guard.timedOut();
+    throw desktopError(cap, method, "unavailable", "the desktop runtime did not answer");
+  }
+  try {
+    return { status: res.status, raw: await res.arrayBuffer() };
+  } catch {
+    if (guard.abort.signal.aborted) throw guard.timedOut();
+    throw desktopError(
+      cap,
+      method,
+      "bridge_error",
+      `the runtime answered ${res.status} without a readable binary body`,
+    );
+  }
+}
+
+function unwrapBinaryRpcReply(
+  cap: string,
+  method: string,
+  status: number,
+  raw: ArrayBuffer,
+): Uint8Array {
+  let reply;
+  try {
+    reply = decodeBinaryFrame(raw);
+  } catch {
+    throw desktopError(
+      cap,
+      method,
+      "bridge_error",
+      `the runtime answered ${status}, not a binary frame`,
+    );
+  }
+  if (reply.type === "RPC_RES") return reply.payload;
+  if (reply.type === "ERROR") {
+    const code = typeof reply.meta?.code === "string" ? reply.meta.code : "bridge_error";
+    const message = cleanMessage(reply.meta?.message, "failed");
+    throw desktopError(cap, method, code, message, reply.meta?.data);
+  }
+  throw desktopError(
+    cap,
+    method,
+    "bridge_error",
+    `unexpected binary frame type "${reply.type}"`,
+  );
+}
+
+/**
+ * Invoke a desktop binary RPC `method` with a raw `Uint8Array` or `ArrayBuffer` payload (no base64
+ * encoding) and receive the raw `Uint8Array` response.
+ *
+ * @param method The registered binary method name.
+ * @param payload Raw binary payload (`Uint8Array` or `ArrayBuffer`).
+ * @param options Optional timeout, abort signal, metadata, or custom transport.
+ * @returns The raw `Uint8Array` reply (zero-copy view over the response frame buffer).
+ */
+export async function invokeBinary(
+  method: string,
+  payload: Uint8Array | ArrayBuffer,
+  options: BinaryRpcOptions = {},
+): Promise<Uint8Array> {
+  const cap = options.cap ?? "binary";
+  const bytes = toUint8Array(payload);
+  const maxBytes = options.maxPayloadBytes ?? MAX_BINARY_RPC_BODY_BYTES;
+  if (maxBytes !== false && bytes.byteLength > maxBytes) {
+    throw desktopError(cap, method, "too_large", `the binary payload is over ${maxBytes} bytes`);
+  }
+  const direct = options.transport ?? activeBinaryTransport;
+  if (direct) {
+    if (options.signal?.aborted) throw options.signal.reason;
+    return await direct.invokeBinary(method, bytes, options);
+  }
+
+  const token = desktopToken();
+  if (token === undefined) {
+    throw desktopError(cap, method, "unavailable", "not running in a Deno Desktop window");
+  }
+  const guard = createRpcAbortGuard(cap, method, options);
+  const frameBytes = encodeBinaryFrame({
+    type: "RPC_REQ",
+    channelId: 0,
+    seq: ++binaryRpcSeq,
+    meta: { ...(options.meta ?? {}), cap, method },
+    payload: bytes,
+  });
+
+  try {
+    const { status, raw } = await fetchBinaryRpcReply(cap, method, token, frameBytes, guard);
+    return unwrapBinaryRpcReply(cap, method, status, raw);
+  } finally {
+    guard.cleanup();
+  }
+}
+
+/** Resolve the WebSocket URL for opening a desktop binary channel on `topic`. */
+function resolveBinaryChannelWsUrl(topic: string, override?: string): string {
+  const query = `?topic=${encodeURIComponent(topic)}`;
+  if (override) return override.includes("?") ? override : `${override}${query}`;
+  const g = globalThis as {
+    __denext?: { wsUrl?: unknown };
+    location?: { protocol?: string; host?: string };
+  };
+  if (typeof g.__denext?.wsUrl === "string" && g.__denext.wsUrl !== "") {
+    return `${g.__denext.wsUrl.replace(/\/$/, "")}${BINARY_CHANNEL_PATH}${query}`;
+  }
+  const proto = g.location?.protocol === "https:" ? "wss:" : "ws:";
+  const host = g.location?.host ?? "127.0.0.1";
+  return `${proto}//${host}${BINARY_CHANNEL_PATH}${query}`;
+}
+
+/**
+ * Open a bidirectional zero-copy streaming {@linkcode Channel} on `topic` with credit-based
+ * backpressure.
+ *
+ * @param topic The channel topic registered on the host via `acceptBinaryChannel`.
+ * @param options Backpressure watermarks, optional typed codec, or custom transport.
+ * @returns The connected {@linkcode Channel}.
+ */
+export async function openBinaryChannel<T = Uint8Array>(
+  topic: string,
+  options: OpenBinaryChannelOptions<T> = {},
+): Promise<Channel<T>> {
+  if (typeof topic !== "string" || topic === "") {
+    throw new TypeError("openBinaryChannel: topic must be a non-empty string");
+  }
+  if (options.signal?.aborted) throw options.signal.reason;
+  if (options.transport) {
+    if (isFrameTransport(options.transport)) {
+      return new Channel<T>(options.transport, { ...options, topic });
+    }
+    return await options.transport.openBinaryChannel<T>(topic, options);
+  }
+  if (activeBinaryTransport) {
+    return await activeBinaryTransport.openBinaryChannel<T>(topic, options);
+  }
+  const token = desktopToken();
+  if (token === undefined) {
+    throw desktopError("binary", topic, "unavailable", "not running in a Deno Desktop window");
+  }
+  const WsCtor = (globalThis as { WebSocket?: new (url: string) => BinaryWebSocketLike }).WebSocket;
+  if (typeof WsCtor !== "function") {
+    throw desktopError("binary", topic, "unavailable", "WebSocket is not available");
+  }
+  const url = resolveBinaryChannelWsUrl(topic, options.wsUrl);
+  const ws = new WsCtor(url);
+  ws.binaryType = "arraybuffer";
+  await new Promise<void>((resolve, reject) => {
+    const onOpen = () => {
+      cleanup();
+      resolve();
+    };
+    const onError = () => {
+      cleanup();
+      reject(desktopError("binary", topic, "unavailable", "binary channel connection failed"));
+    };
+    const onAbort = () => {
+      cleanup();
+      try {
+        ws.close(1000, "aborted");
+      } catch {
+        // ignore
+      }
+      reject(options.signal?.reason);
+    };
+    const cleanup = () => {
+      ws.removeEventListener("open", onOpen);
+      ws.removeEventListener("error", onError);
+      options.signal?.removeEventListener("abort", onAbort);
+    };
+    ws.addEventListener("open", onOpen);
+    ws.addEventListener("error", onError);
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+  });
+  const transport = createWebSocketBinaryTransport(ws);
+  return new Channel<T>(transport, { ...options, topic });
+}
+
 /** Close the event stream and drop all state (tests only). */
 export function resetDesktopBridgeForTesting(): void {
   if (stream) disconnect(stream);
   stream = undefined;
   openListeners.clear();
   windowTokenPromise = undefined;
+  activeBinaryTransport = null;
+  binaryRpcSeq = 0;
 }

@@ -68,6 +68,14 @@ import { parseOtaPublicKey } from "../build/ota-signing.ts";
 import { importVerifyingKeyDer, verifyWithKey } from "../build/signing-algorithms.ts";
 import { env, osDataDir } from "./app-dirs.ts";
 import { reserveRuntimeDir } from "./path-scope.ts";
+import {
+  applyBlockDelta,
+  type DeltaManifestLike,
+  type DeltaPatchEntry,
+  selectDeltaPatch,
+  verifyArchiveSignature,
+  verifyDeltaPatchSignature,
+} from "./updater-delta.ts";
 
 /** The signed manifest format the feed serves, shared with mobile OTA (`denext/mobile`). */
 export type { OtaManifest, OtaManifestFile } from "../mobile/ota-manifest.ts";
@@ -1096,6 +1104,358 @@ export async function checkForDesktopUpdate(
   };
 }
 
+/** An OTA manifest optionally advertising signed delta patches for changed files. */
+export interface DesktopOtaManifestWithDeltas extends OtaManifest, DeltaManifestLike {}
+
+/** Per-platform full-app release artifact entry, optionally carrying signed delta patches. */
+export interface FullAppPlatformArtifact {
+  /** Download URL of the full release archive. */
+  readonly url: string;
+  /** Lowercase hex SHA-256 of the full archive. */
+  readonly sha256: string;
+  /** Exact byte size of the full archive. */
+  readonly size: number;
+  /** Optional detached signature (Ed25519 / ECDSA P-256 / PQC) over the full archive. */
+  readonly signature?: string;
+  /** Optional signed delta patches targeting this platform archive. */
+  readonly deltas?: ReadonlyArray<DeltaPatchEntry>;
+}
+
+/** A full-app release manifest supporting optional signed delta patches with full-archive fallback. */
+export interface FullAppReleaseManifest extends DeltaManifestLike {
+  /** Release version string (e.g. `"1.2.0"`). */
+  readonly version: string;
+  /** Fallback / default full archive download URL. */
+  readonly url?: string;
+  /** Fallback / default full archive lowercase hex SHA-256. */
+  readonly sha256?: string;
+  /** Fallback / default full archive exact byte size. */
+  readonly size?: number;
+  /** Optional detached signature (Ed25519 / ECDSA P-256 / PQC) over the full archive. */
+  readonly signature?: string;
+  /** Optional per-platform full-app artifacts (each may advertise its own `deltas`). */
+  readonly platforms?: Readonly<Record<string, FullAppPlatformArtifact>>;
+}
+
+/** Options for {@linkcode downloadAppArchiveWithDelta}. */
+export interface DownloadAppArchiveWithDeltaOptions {
+  /** Release manifest describing the target archive and optional signed `deltas`. */
+  readonly manifest: FullAppReleaseManifest;
+  /** Release verifying public key (Ed25519, ECDSA P-256, or PQC as base64 SPKI or PEM). */
+  readonly publicKey: string;
+  /** Currently installed version string (needed to match `delta.fromVersion`). */
+  readonly currentVersion?: string;
+  /** Bytes of the currently installed base archive/image (takes precedence over `currentBasePath`). */
+  readonly currentBaseBytes?: Uint8Array;
+  /** Disk path to the currently installed base archive/image. */
+  readonly currentBasePath?: string;
+  /** Optional platform key (e.g. `"macos"`, `"darwin-arm64"`) for `manifest.platforms`. */
+  readonly platform?: string;
+  /** Optional destination path where the verified archive is written atomically via `.tmp` + rename. */
+  readonly stagingPath?: string;
+  /** Optional base URL used when a manifest or delta URL is relative. */
+  readonly baseUrl?: string;
+  /** Request timeout in ms (default 30 000). */
+  readonly timeoutMs?: number;
+  /** Maximum reconstructed target size cap passed to {@linkcode applyBlockDelta}. */
+  readonly maxTargetBytes?: number;
+  /** Extra HTTP headers for delta and archive downloads. */
+  readonly headers?: Record<string, string>;
+  /** Invoked whenever an eligible delta patch fails and the updater falls back to the full archive. */
+  readonly onDeltaFallback?: (reason: string) => void;
+}
+
+/** Result of {@linkcode downloadAppArchiveWithDelta}. */
+export interface DownloadAppArchiveResult {
+  /** Verified target archive bytes. */
+  readonly bytes: Uint8Array;
+  /** Verified lowercase hex SHA-256 of `bytes`. */
+  readonly sha256: string;
+  /** Byte length of `bytes`. */
+  readonly size: number;
+  /** `true` when reconstructed via a signed delta patch; `false` when downloaded as a full archive. */
+  readonly usedDelta: boolean;
+  /** Diagnostic reason if an eligible delta failed and fell back to the full archive. */
+  readonly fallbackReason?: string;
+  /** Set to `stagingPath` when the verified archive was atomically written to disk. */
+  readonly stagedPath?: string;
+}
+
+function resolveDownloadUrl(url: string, baseUrl?: string): string {
+  if (/^https?:\/\//i.test(url)) return url;
+  if (!baseUrl) {
+    throw new DesktopUpdateError(
+      "invalid",
+      `relative update URL ${JSON.stringify(url)} requires a baseUrl`,
+    );
+  }
+  return `${baseUrl.replace(/\/+$/, "")}/${url.replace(/^\/+/, "")}`;
+}
+
+async function writeBytesAtomic(path: string, bytes: Uint8Array): Promise<void> {
+  await Deno.mkdir(dirname(path), { recursive: true });
+  const tmp = `${path}.tmp`;
+  await Deno.writeFile(tmp, bytes as Uint8Array<ArrayBuffer>);
+  await Deno.rename(tmp, path);
+}
+
+interface ResolvedTargetArchive {
+  url: string;
+  sha256: string;
+  size: number;
+  signature: string | undefined;
+}
+
+function resolveTargetArchive(
+  manifest: DownloadAppArchiveWithDeltaOptions["manifest"],
+  platform: string | undefined,
+): ResolvedTargetArchive {
+  const platformArtifact =
+    platform && manifest.platforms && Object.hasOwn(manifest.platforms, platform)
+      ? manifest.platforms[platform]
+      : undefined;
+  const url = platformArtifact?.url ?? manifest.url;
+  const sha256 = (platformArtifact?.sha256 ?? manifest.sha256)?.toLowerCase();
+  const size = platformArtifact?.size ?? manifest.size;
+  const signature = platformArtifact?.signature ?? manifest.signature;
+
+  if (
+    typeof url !== "string" || !url ||
+    typeof sha256 !== "string" || !/^[0-9a-f]{64}$/.test(sha256) ||
+    typeof size !== "number" || !Number.isSafeInteger(size) || size < 0
+  ) {
+    throw new DesktopUpdateError("invalid", "release manifest is missing target archive metadata");
+  }
+  return { url, sha256, size, signature };
+}
+
+async function loadInstalledBaseArchive(
+  options: DownloadAppArchiveWithDeltaOptions,
+): Promise<{ bytes: Uint8Array | null; fallbackReason?: string }> {
+  if (!options.currentVersion) return { bytes: null };
+  if (options.currentBaseBytes) return { bytes: options.currentBaseBytes };
+  if (!options.currentBasePath) return { bytes: null };
+  try {
+    return { bytes: await Deno.readFile(options.currentBasePath) };
+  } catch (err) {
+    const fallbackReason = `base image unreadable: ${msg(err)}`;
+    options.onDeltaFallback?.(fallbackReason);
+    return { bytes: null, fallbackReason };
+  }
+}
+
+async function verifyReconstructedArchive(
+  reconstructed: Uint8Array,
+  target: ResolvedTargetArchive,
+  publicKey: string,
+): Promise<void> {
+  if (reconstructed.length !== target.size) {
+    throw new Error(
+      `reconstructed archive size ${reconstructed.length} does not match expected ${target.size}`,
+    );
+  }
+  if (await sha256Hex(reconstructed) !== target.sha256) {
+    throw new Error("reconstructed archive SHA-256 mismatch");
+  }
+  if (target.signature !== undefined) {
+    const archiveSigOk = await verifyArchiveSignature(reconstructed, target.signature, publicKey);
+    if (!archiveSigOk) {
+      throw new Error("reconstructed archive signature verification failed");
+    }
+  }
+}
+
+async function applyVerifiedDeltaArchive(
+  options: DownloadAppArchiveWithDeltaOptions,
+  baseBytes: Uint8Array,
+  baseSha256: string,
+  delta: DeltaPatchEntry,
+  target: ResolvedTargetArchive,
+  headers: Record<string, string>,
+  timeoutMs: number,
+): Promise<DownloadAppArchiveResult> {
+  if (delta.targetSha256.toLowerCase() !== target.sha256) {
+    throw new Error("delta targetSha256 does not match manifest target archive sha256");
+  }
+  if (!await verifyDeltaPatchSignature(delta, options.publicKey, options.manifest.version)) {
+    throw new Error("delta patch signature verification failed");
+  }
+  const deltaUrl = resolveDownloadUrl(delta.url, options.baseUrl);
+  const deltaBytes = await fetchWith(
+    deltaUrl,
+    headers,
+    timeoutMs,
+    (r) =>
+      readBounded(
+        r,
+        delta.size,
+        () => new DesktopUpdateError("integrity", "delta patch exceeds declared size"),
+      ),
+  );
+  if (deltaBytes.length !== delta.size) {
+    throw new Error(`delta size ${deltaBytes.length} does not match declared ${delta.size}`);
+  }
+  if (await sha256Hex(deltaBytes) !== delta.sha256.toLowerCase()) {
+    throw new Error("delta patch SHA-256 mismatch");
+  }
+  const reconstructed = await applyBlockDelta(baseBytes, deltaBytes, {
+    expectedBaseSha256: baseSha256,
+    expectedTargetSha256: target.sha256,
+    maxTargetBytes: options.maxTargetBytes ?? target.size,
+  });
+  await verifyReconstructedArchive(reconstructed, target, options.publicKey);
+  if (options.stagingPath) {
+    await writeBytesAtomic(options.stagingPath, reconstructed);
+  }
+  return {
+    bytes: reconstructed,
+    sha256: target.sha256,
+    size: reconstructed.length,
+    usedDelta: true,
+    ...(options.stagingPath ? { stagedPath: options.stagingPath } : {}),
+  };
+}
+
+async function attemptDeltaArchivePath(
+  options: DownloadAppArchiveWithDeltaOptions,
+  target: ResolvedTargetArchive,
+  headers: Record<string, string>,
+  timeoutMs: number,
+): Promise<{ result?: DownloadAppArchiveResult; fallbackReason?: string }> {
+  const { bytes: baseBytes, fallbackReason } = await loadInstalledBaseArchive(options);
+  if (!baseBytes || !options.currentVersion) return { fallbackReason };
+
+  const baseSha256 = await sha256Hex(baseBytes);
+  const delta = selectDeltaPatch(
+    options.manifest,
+    options.currentVersion,
+    baseSha256,
+    options.platform,
+  );
+  if (!delta) return { fallbackReason };
+
+  try {
+    const result = await applyVerifiedDeltaArchive(
+      options,
+      baseBytes,
+      baseSha256,
+      delta,
+      target,
+      headers,
+      timeoutMs,
+    );
+    return { result };
+  } catch (err) {
+    const reason = msg(err);
+    options.onDeltaFallback?.(reason);
+    return { fallbackReason: reason };
+  }
+}
+
+/**
+ * Download and verify a full-app update archive, preferring an eligible signed `DNXD` delta patch
+ * from `manifest.deltas` (or `manifest.platforms[platform].deltas`) when updating from a matching
+ * `currentVersion` + installed base image, and **falling back seamlessly to the full archive** on
+ * any delta download, signature, hash, or patch-apply mismatch.
+ *
+ * Security invariants:
+ * 1. Delta signature (`publicKey`) and SHA-256 are verified before applying the patch.
+ * 2. Both the base image and reconstructed target bytes are SHA-256 verified against the manifest.
+ * 3. When the target artifact carries a `signature`, the reconstructed (or full) archive is
+ *    verified against `publicKey` before staging or returning.
+ * 4. Staging writes atomically (`<stagingPath>.tmp` → rename) only after all verifications pass.
+ */
+export async function downloadAppArchiveWithDelta(
+  options: DownloadAppArchiveWithDeltaOptions,
+): Promise<DownloadAppArchiveResult> {
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const headers = options.headers ?? {};
+  const target = resolveTargetArchive(options.manifest, options.platform);
+
+  const deltaAttempt = await attemptDeltaArchivePath(options, target, headers, timeoutMs);
+  if (deltaAttempt.result) return deltaAttempt.result;
+
+  // Seamless full-archive fallback (or primary path when no eligible delta exists).
+  const fullUrl = resolveDownloadUrl(target.url, options.baseUrl);
+  const fullBytes = await fetchWith(
+    fullUrl,
+    headers,
+    timeoutMs,
+    (r) =>
+      readBounded(
+        r,
+        target.size,
+        () => new DesktopUpdateError("integrity", "full archive exceeds declared size"),
+      ),
+  );
+  if (fullBytes.length !== target.size || await sha256Hex(fullBytes) !== target.sha256) {
+    throw new DesktopUpdateError("integrity", "full archive SHA-256 or size mismatch");
+  }
+  if (target.signature !== undefined) {
+    const sigOk = await verifyArchiveSignature(fullBytes, target.signature, options.publicKey);
+    if (!sigOk) {
+      throw new DesktopUpdateError("signature", "full archive signature does not verify");
+    }
+  }
+  if (options.stagingPath) {
+    await writeBytesAtomic(options.stagingPath, fullBytes);
+  }
+  return {
+    bytes: fullBytes,
+    sha256: target.sha256,
+    size: fullBytes.length,
+    usedDelta: false,
+    ...(deltaAttempt.fallbackReason !== undefined
+      ? { fallbackReason: deltaAttempt.fallbackReason }
+      : {}),
+    ...(options.stagingPath ? { stagedPath: options.stagingPath } : {}),
+  };
+}
+
+/**
+ * Try reconstructing a changed overlay file via a signed delta patch advertised on the manifest,
+ * returning `null` on any failure so {@linkcode prepareDesktopUpdate} seamlessly falls back to
+ * fetching the full file.
+ */
+async function tryPrepareOverlayFileDelta(
+  config: DesktopUpdaterConfig,
+  manifest: DesktopOtaManifestWithDeltas,
+  activeVersion: string,
+  oldFilePath: string,
+  oldFileSha: string,
+  targetSha: string,
+  targetSize: number,
+): Promise<Uint8Array | null> {
+  const delta = selectDeltaPatch(manifest, activeVersion, oldFileSha, desktopTarget(config));
+  if (!delta || delta.targetSha256.toLowerCase() !== targetSha.toLowerCase()) return null;
+  try {
+    if (!await verifyDeltaPatchSignature(delta, config.publicKey, manifest.version)) return null;
+    const oldBytes = await Deno.readFile(oldFilePath);
+    const deltaUrl = resolveDownloadUrl(delta.url, config.feedUrl);
+    const deltaBytes = await fetchWith(
+      deltaUrl,
+      feedHeaders(config),
+      config.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+      (r) =>
+        readBounded(
+          r,
+          delta.size,
+          () => new DesktopUpdateError("integrity", "overlay delta exceeds declared size"),
+        ),
+    );
+    if (deltaBytes.length !== delta.size) return null;
+    if (await sha256Hex(deltaBytes) !== delta.sha256.toLowerCase()) return null;
+    const reconstructed = await applyBlockDelta(oldBytes, deltaBytes, {
+      expectedBaseSha256: oldFileSha,
+      expectedTargetSha256: targetSha,
+      maxTargetBytes: targetSize,
+    });
+    return reconstructed.length === targetSize ? reconstructed : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The active overlay's path→sha256 map (for reuse), from its own `_denext/ota.json`. */
 async function currentOverlayHashes(dir: string): Promise<Map<string, string>> {
   const pointer = await readPointer(dir);
@@ -1107,6 +1467,65 @@ async function currentOverlayHashes(dir: string): Promise<Map<string, string>> {
   const map = new Map<string, string>();
   for (const f of manifest?.files ?? []) map.set(f.path, f.sha256);
   return map;
+}
+
+async function resolveOverlayFileBytes(
+  config: DesktopUpdaterConfig,
+  deltaManifest: DesktopOtaManifestWithDeltas,
+  dir: string,
+  activeVersion: string | undefined,
+  reuse: ReadonlyMap<string, string>,
+  file: { path: string; sha256: string; size: number },
+): Promise<Uint8Array> {
+  const oldSha = reuse.get(file.path);
+  const oldSrc = activeVersion && oldSha
+    ? safeJoin(versionDir(dir, activeVersion), file.path)
+    : null;
+  if (oldSrc && oldSha === file.sha256) {
+    const reused = await Deno.readFile(oldSrc).catch(() => null);
+    if (reused !== null) return reused;
+  } else if (oldSrc && oldSha && activeVersion) {
+    const patched = await tryPrepareOverlayFileDelta(
+      config,
+      deltaManifest,
+      activeVersion,
+      oldSrc,
+      oldSha,
+      file.sha256,
+      file.size,
+    );
+    if (patched !== null) return patched;
+  }
+  return await fetchFile(config, file.path, file.size);
+}
+
+async function stageOverlayFile(
+  config: DesktopUpdaterConfig,
+  deltaManifest: DesktopOtaManifestWithDeltas,
+  dir: string,
+  staging: string,
+  activeVersion: string | undefined,
+  reuse: ReadonlyMap<string, string>,
+  file: { path: string; sha256: string; size: number },
+): Promise<void> {
+  const dest = safeJoin(staging, file.path);
+  if (!dest) {
+    throw new DesktopUpdateError("invalid", `unsafe manifest path: ${JSON.stringify(file.path)}`);
+  }
+  await Deno.mkdir(dirname(dest), { recursive: true });
+  const bytes = await resolveOverlayFileBytes(
+    config,
+    deltaManifest,
+    dir,
+    activeVersion,
+    reuse,
+    file,
+  );
+  // Invariant 1: verify EVERY staged file against its manifest entry before it counts.
+  if (await sha256Hex(bytes) !== file.sha256) {
+    throw new DesktopUpdateError("integrity", `SHA-256 mismatch for ${file.path}`);
+  }
+  await Deno.writeFile(dest, bytes as Uint8Array<ArrayBuffer>);
 }
 
 /**
@@ -1128,35 +1547,19 @@ export async function prepareDesktopUpdate(
   const staging = stagingDir(dir, manifest.version);
   await removeDir(staging); // start clean; a stale partial staging must not survive
   try {
+    const activePointer = await readPointer(dir);
     const reuse = await currentOverlayHashes(dir);
+    const deltaManifest = manifest as DesktopOtaManifestWithDeltas;
     for (const file of manifest.files) {
-      const dest = safeJoin(staging, file.path);
-      if (!dest) {
-        throw new DesktopUpdateError(
-          "invalid",
-          `unsafe manifest path: ${JSON.stringify(file.path)}`,
-        );
-      }
-      await Deno.mkdir(dirname(dest), { recursive: true });
-      // Reuse an unchanged file from the active overlay, else download it.
-      let bytes: Uint8Array;
-      const reusableSrc = reuse.get(file.path) === file.sha256
-        ? safeJoin(versionDir(dir, (await readPointer(dir))!.version), file.path)
-        : null;
-      if (reusableSrc) {
-        try {
-          bytes = await Deno.readFile(reusableSrc);
-        } catch {
-          bytes = await fetchFile(config, file.path, file.size);
-        }
-      } else {
-        bytes = await fetchFile(config, file.path, file.size);
-      }
-      // Invariant 1: verify EVERY staged file against its manifest entry before it counts.
-      if (await sha256Hex(bytes) !== file.sha256) {
-        throw new DesktopUpdateError("integrity", `SHA-256 mismatch for ${file.path}`);
-      }
-      await Deno.writeFile(dest, bytes as Uint8Array<ArrayBuffer>);
+      await stageOverlayFile(
+        config,
+        deltaManifest,
+        dir,
+        staging,
+        activePointer?.version,
+        reuse,
+        file,
+      );
     }
     // Persist the verified manifest next to the files so apply/serve can read the version.
     const manifestDest = safeJoin(staging, OTA_MANIFEST_PATH)!;
@@ -1551,3 +1954,30 @@ export type {
   AppUpdateStaged,
   AppUpdateStatus,
 } from "./app-updater.ts";
+
+// Signed binary block-diff delta patches (`DNXD` v1).
+export {
+  applyBlockDelta,
+  createBlockDelta,
+  DELTA_FORMAT_VERSION,
+  DELTA_MAGIC,
+  DeltaPatchError,
+  deltaSignaturePayload,
+  generateEd25519KeyPair,
+  importDeltaVerifyKey,
+  inspectBlockDeltaHeader,
+  isDeltaPatchEntry,
+  selectDeltaPatch,
+  signDeltaPatch,
+  signDeltaPayloadBytes,
+  verifyArchiveSignature,
+  verifyDeltaPatchSignature,
+  verifyDeltaPayloadBytes,
+} from "./updater-delta.ts";
+export type {
+  ApplyBlockDeltaOptions,
+  CreateBlockDeltaOptions,
+  DeltaManifestLike,
+  DeltaPatchEntry,
+  DeltaPatchErrorCode,
+} from "./updater-delta.ts";

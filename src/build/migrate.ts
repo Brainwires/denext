@@ -17,7 +17,7 @@ import { carryPackageManagerPatches, type MigratePatchesReport } from "./migrate
 import { dirname, join, relative, resolve, toFileUrl } from "@std/path";
 import { anyExists, exists, firstExisting } from "./migrate-fs.ts";
 import { resolveTsPaths, tsPathAliases } from "./tsconfig-paths.ts";
-import { confineWrites, mfs } from "./migrate-io.ts";
+import { confineWrites, dryRunMigration, mfs, type PlannedChange } from "./migrate-io.ts";
 import { withCapacitorConfigValue } from "./capacitor-config.ts";
 import { applyJailExceptions, type JailReport } from "./jail-scripts.ts";
 import {
@@ -36,7 +36,7 @@ import {
   viteEmitterFacts,
   type ViteEmitterFinding,
 } from "./migrate-vite-plugins.ts";
-import type { SpaTanstackRouterConfig } from "../server/config.ts";
+import type { DesktopConfig, SpaTanstackRouterConfig } from "../server/config.ts";
 import {
   CONFIG_PLUGIN_CALLS,
   EMIT_RESULT,
@@ -153,6 +153,23 @@ import {
 } from "./deno-version.ts";
 import { type NextAuthMigrateInfo, nextAuthMigrateInfo } from "./next-auth-migrate.ts";
 import { NEXT_AUTH_SUBPATHS } from "./auth-package.ts";
+import {
+  detectTauri,
+  planTauriMigration,
+  type TauriDetection,
+  type TauriMigrateInfo,
+} from "./migrate-tauri.ts";
+import {
+  detectElectron,
+  type ElectronDetection,
+  type ElectronMigrateInfo,
+  planElectronMigration,
+} from "./migrate-electron.ts";
+
+export { detectTauri } from "./migrate-tauri.ts";
+export type { TauriMigrateInfo } from "./migrate-tauri.ts";
+export { detectElectron } from "./migrate-electron.ts";
+export type { ElectronMigrateInfo } from "./migrate-electron.ts";
 
 /** react/next specifiers aliased to their denext JSR subpath (matches denext's
  * deno.json exports); the subpath equals the specifier. React-family entries come
@@ -440,11 +457,15 @@ export interface MigrateOptions {
   proxyPrefixes?: string[];
   /**
    * Force the source framework instead of auto-detecting (`next` | `remix` | `react-router` |
-   * `vite` | `cra` | `generic` | `expo` | `tanstack-start` | `fresh` | `preact` | `lustre`). Reserved
-   * for ambiguous
-   * cases; auto-detection is used when omitted.
+   * `vite` | `cra` | `generic` | `expo` | `tanstack-start` | `fresh` | `preact` | `lustre` |
+   * `tauri` | `electron`). Reserved for ambiguous cases; auto-detection is used when omitted.
    */
   from?: string;
+  /**
+   * Rewrite 1:1 source imports to native `denext/*` / `denext/desktop/*` directly during
+   * migration (supported by `--from tauri`).
+   */
+  codemod?: boolean;
   /**
    * Point the generated config at a LOCAL denext checkout (a filesystem path) instead of the
    * published `jsr:@denext/denext`: `denext`/`react`/`next` map to `file://…` under it (resolved
@@ -600,6 +621,10 @@ export interface MigrateResult {
   preact?: PreactMigrateInfo;
   /** Present when {@link kind} is `"lustre"` — the entry, the mount and what did not migrate. */
   lustre?: LustreMigrateInfo;
+  /** Present when migrated from Tauri v1 / v2 — parsed config, ACLs, Rust commands and shims. */
+  tauri?: TauriMigrateInfo;
+  /** Present when migrated from Electron — parsed packaging/main/preload scan and scaffolded bridge. */
+  electron?: ElectronMigrateInfo;
   /** Present when an App Router app has a `next.config.*` — what was carried over and what was not. */
   nextConfig?: NextConfigReport;
   /** Present with `--enable-capacitor`: the Capacitor target written and the steps to run. */
@@ -1451,6 +1476,11 @@ async function migrateNonNextProject(
   if (from === "tanstack-start" || (!from && await isTanstackStartApp(dir, deps))) {
     return await migrateTanstackStartProject(dir, deps, options);
   }
+  // Electron apps frequently carry a vite.config (electron-vite / Vite renderer); detect before SPA.
+  const electron = from === "electron" || !from ? await detectElectron(dir, deps) : null;
+  if (electron || from === "electron") {
+    return await migrateElectronProject(dir, deps, electron, options);
+  }
   return (await migrateRemixFamily(dir, deps, options)) ??
     (await migrateSpaFamily(dir, deps, options));
 }
@@ -1760,6 +1790,12 @@ async function migrateAnyProject(dir: string, options: MigrateOptions): Promise<
   if (options.from === "lustre" || (!options.from && await detectLustre(dir))) {
     refuseCapacitorDir(options);
     return await migrateLustreProject(dir, options);
+  }
+  // Tauri apps (may have a Vite/React frontend or pure HTML + src-tauri/tauri.conf.json).
+  const tauri = options.from === "tauri" || !options.from ? await detectTauri(dir) : null;
+  if (tauri || options.from === "tauri") {
+    refuseCapacitorDir(options);
+    return await migrateTauriProject(dir, tauri, options);
   }
   const deps = await readAppDeps(dir);
   return await migrateNonNextProject(dir, deps, options) ??
@@ -2808,6 +2844,8 @@ type SpaConfigFacts = {
   assetsDir?: string;
   /** `resolveAlias` (a Preact app: npm packages importing Preact get denext's). */
   resolveAlias?: Record<string, string>;
+  /** Full `desktop: { ... }` config (Tauri / Electron migrations). */
+  desktopConfig?: DesktopConfig;
 };
 
 /** Source text for the generated `denext.config.ts`. */
@@ -2838,7 +2876,11 @@ function spaConfigSource(o: SpaConfigFacts): string {
     tailwindBlock +
     resolveAliasLines(o.resolveAlias) +
     mobileIconLines(o.mobileIcon) +
-    (o.desktop ? desktopConfigLines(desktopAppName(o.title)) : "") +
+    (o.desktopConfig
+      ? desktopFullConfigLines(o.desktopConfig)
+      : o.desktop
+      ? desktopConfigLines(desktopAppName(o.title))
+      : "") +
     spaBlockLines(o) +
     `} satisfies DenextConfig;\n`;
 }
@@ -3018,6 +3060,37 @@ function desktopConfigLines(appName: string): string {
     `    // \`export\` copies this into deno.json, where \`deno task desktop\` reads it.\n` +
     `    app: { name: ${JSON.stringify(appName)} },\n` +
     `  },\n`;
+}
+
+/** Format a nested TypeScript object/array literal cleanly at `indent` spaces. */
+function formatTsLiteral(value: unknown, indent: number): string {
+  if (Array.isArray(value)) {
+    if (value.length === 0) return "[]";
+    if (value.every((v) => typeof v !== "object" || v === null)) {
+      return `[${value.map((v) => JSON.stringify(v)).join(", ")}]`;
+    }
+    const pad = " ".repeat(indent + 2);
+    const close = " ".repeat(indent);
+    return `[\n${
+      value.map((v) => `${pad}${formatTsLiteral(v, indent + 2)},`).join("\n")
+    }\n${close}]`;
+  }
+  if (value && typeof value === "object") {
+    const entries = Object.entries(value).filter(([, v]) => v !== undefined);
+    if (entries.length === 0) return "{}";
+    const pad = " ".repeat(indent + 2);
+    const close = " ".repeat(indent);
+    const lines = entries.map(([k, v]) =>
+      `${pad}${propertyKey(k)}: ${formatTsLiteral(v, indent + 2)},`
+    );
+    return `{\n${lines.join("\n")}\n${close}}`;
+  }
+  return JSON.stringify(value);
+}
+
+/** Emit a complete `desktop: { ... }` block carried from a Tauri or Electron project. */
+function desktopFullConfigLines(config: DesktopConfig): string {
+  return `  desktop: ${formatTsLiteral(config, 2)},\n`;
 }
 
 /** The npm-resolution flags a `--desktop` migration's `desktop` task bakes into `deno desktop`. */
@@ -4177,4 +4250,271 @@ async function writeExpoShell(
   ))!;
   const { appId, appName, placeholderId, configWritten } = capacitor;
   return { expo: { appId, appName, placeholderId, configWritten }, capacitor };
+}
+
+// ── Tauri & Electron desktop migrations ──────────────────────────────────────
+
+/** Extra `denext/desktop/*` subpaths needed by Tauri compat shims and Electron bridges. */
+function addDesktopSubpathImports(imports: Record<string, string>, R: DenextResolver): void {
+  const jsr = R.sub;
+  imports["denext/desktop"] = jsr("desktop");
+  imports["denext/desktop/client"] = jsr("desktop/client");
+  imports["denext/desktop/window"] = jsr("desktop/window");
+  imports["denext/desktop/app"] = jsr("desktop/app");
+  imports["denext/desktop/updater"] = jsr("desktop/updater");
+}
+
+/** Write generated support files (compat shims or scaffolded bridge/preload) via `mfs`. */
+async function writeDesktopSupportFiles(
+  dir: string,
+  files: Readonly<Record<string, string>>,
+  written: string[],
+): Promise<void> {
+  for (const [rel, source] of Object.entries(files)) {
+    const abs = join(dir, rel);
+    await mfs.mkdir(dirname(abs), { recursive: true });
+    await writeIfWritable(abs, () => source, written);
+  }
+}
+
+/** Read `package.json` deps if present, returning `{}` when a Tauri app has no `package.json`. */
+async function readOptionalAppDeps(dir: string): Promise<Record<string, string>> {
+  const pkg = await readJson(join(dir, "package.json"));
+  if (!pkg) return {};
+  return {
+    ...(pkg.dependencies as Record<string, string> ?? {}),
+    ...(pkg.devDependencies as Record<string, string> ?? {}),
+  };
+}
+
+interface DesktopPlanOutput {
+  title: string;
+  desktopConfig: DesktopConfig;
+  extraFiles: Record<string, string>;
+  review: Array<{ item: string; reason: string }>;
+  resultExtra: Partial<Pick<MigrateResult, "tauri" | "electron">>;
+}
+
+async function runDesktopSpaMigration(
+  dir: string,
+  deps: Record<string, string>,
+  options: MigrateOptions,
+  planAndPatch: (
+    imports: Record<string, string>,
+    classified: Awaited<ReturnType<typeof classifyAndPin>>,
+  ) => Promise<DesktopPlanOutput>,
+): Promise<MigrateResult> {
+  const { pm, pnp } = await detectPackageManager(dir);
+  if (pnp) throw pnpUnsupported(dir);
+  const manual = pm !== null;
+  const R = await denextResolver(denextVersion(), options.denextLocalPath);
+
+  const imports = await spaImportMap(dir, deps, R, true);
+  addDesktopSubpathImports(imports, R);
+  const classified = await classifyAndPin(dir, deps, imports, { pin: !manual });
+  const planned = await planAndPatch(imports, classified);
+
+  const facts = await spaSourceFacts(dir, deps, { ...options, desktop: true }, "vite");
+  const title = facts.title === "app" && planned.title ? planned.title : facts.title;
+  if (facts.viteEmitters.length > 0) {
+    imports["denext/plugin-kit/vite-emitter"] = R.sub("plugin-kit/vite-emitter");
+  }
+
+  const nodeModulesDir = manual ? "manual" : "auto";
+  const files = await writeSpaProjectFiles(
+    dir,
+    { ...facts, title, desktopConfig: planned.desktopConfig },
+    imports,
+    nodeModulesDir,
+    R,
+    { desktop: true, cap: null },
+  );
+  await writeDesktopSupportFiles(dir, planned.extraFiles, files.written);
+
+  const r = spaMigrateResult("vite", files.written, classified, files.denoJsonExists, {
+    ...facts,
+    title,
+    tailwind: facts.tailwind !== null,
+    tailwindInput: facts.tailwind ?? undefined,
+    configWritten: files.configWritten,
+    desktopWritten: files.desktopWritten,
+    desktopIcon: files.desktopIcon,
+    nodeModulesDir,
+    viteEmitterReview: [...facts.viteEmitterReview, ...planned.review],
+  });
+  return { ...r, ...planned.resultExtra };
+}
+
+/**
+ * Migrate a Tauri v1 / v2 project at `dir` to Deno Desktop: parses `tauri.conf.json` and v2
+ * `src-tauri/capabilities/*.json`, scans `src-tauri/src/**\/*.rs` for `#[tauri::command]`
+ * functions, emits `@tauri-apps/api` + core plugin compat shims, optionally runs `--codemod`,
+ * and writes `denext.config.ts`, `desktop.ts`, and `deno.json`.
+ */
+async function migrateTauriProject(
+  dir: string,
+  detection: TauriDetection | null,
+  options: MigrateOptions,
+): Promise<MigrateResult> {
+  const effective: TauriDetection = detection ?? {
+    version: 2,
+    configPath: null,
+    srcTauriDir: null,
+  };
+  const deps = await readOptionalAppDeps(dir);
+  return await runDesktopSpaMigration(dir, deps, options, async (imports, classified) => {
+    const plan = await planTauriMigration(dir, effective, deps, GEN_MARKER, {
+      codemod: options.codemod === true,
+    });
+    const replacedSet = new Set(plan.replacedPackages);
+    for (const pkgName of replacedSet) delete imports[pkgName];
+    Object.assign(imports, plan.compatImports);
+    const aliasedTauri = plan.replacedPackages.filter((p) => p !== "@tauri-apps/cli");
+    const droppedTauri = plan.replacedPackages.filter((p) => p === "@tauri-apps/cli");
+    classified.aliased = [...new Set([...classified.aliased, ...aliasedTauri])];
+    classified.dropped = [...new Set([...classified.dropped, ...droppedTauri])];
+    classified.passthrough = classified.passthrough.filter((p) => !replacedSet.has(p));
+    return {
+      title: plan.title,
+      desktopConfig: plan.desktopConfig,
+      extraFiles: plan.compatFiles,
+      review: plan.info.review,
+      resultExtra: { tauri: plan.info },
+    };
+  });
+}
+
+/**
+ * Migrate an Electron project at `dir` to Deno Desktop: parses `package.json`,
+ * `electron-builder.*` / `forge.config.*`, scans main/preload files for `BrowserWindow`, `Tray`,
+ * `Menu`, `autoUpdater`, `ipcMain`, `contextBridge`, `powerMonitor`, `nativeTheme`, and native
+ * addons, scaffolds a typed Denext desktop bridge + preload, and writes `denext.config.ts`,
+ * `desktop.ts`, and `deno.json`.
+ */
+async function migrateElectronProject(
+  dir: string,
+  deps: Record<string, string>,
+  detection: ElectronDetection | null,
+  options: MigrateOptions,
+): Promise<MigrateResult> {
+  const effective: ElectronDetection = detection ?? {
+    tooling: "plain",
+    builderConfigPath: null,
+    forgeConfigPath: null,
+    mainEntry: null,
+  };
+  return await runDesktopSpaMigration(dir, deps, options, async (imports, classified) => {
+    const plan = await planElectronMigration(dir, effective, deps, GEN_MARKER);
+    const droppedSet = new Set(plan.droppedPackages);
+    for (const pkgName of droppedSet) delete imports[pkgName];
+    classified.dropped = [...new Set([...classified.dropped, ...plan.droppedPackages])];
+    classified.passthrough = classified.passthrough.filter((p) => !droppedSet.has(p));
+    const flaggedNames = new Set(plan.flaggedPackages.map((s) => s.split("@")[0]));
+    classified.flagged = [...new Set([...classified.flagged, ...plan.flaggedPackages])];
+    classified.passthrough = classified.passthrough.filter((p) => !flaggedNames.has(p));
+    return {
+      title: plan.title,
+      desktopConfig: plan.desktopConfig,
+      extraFiles: plan.scaffoldFiles,
+      review: plan.info.review,
+      resultExtra: { electron: plan.info },
+    };
+  });
+}
+
+/** Dry-run `--check --json` report for Tauri and Electron desktop migrations. */
+export interface DesktopMigrateCheckReport {
+  /** Report format schema (matches `denext.migrate-check/1`). */
+  schema: "denext.migrate-check/1";
+  /** Project directory. */
+  target: string;
+  /** Denext version that produced the report. */
+  denext: string;
+  /** Detected desktop source (`"tauri"` | `"electron"` | `null` when blocked). */
+  source: "tauri" | "electron" | null;
+  /** Verdict (`"ready"` | `"review"` | `"blocked"`). */
+  verdict: "ready" | "review" | "blocked";
+  /** Planned file operations (no files written on disk). */
+  changes: Array<Omit<PlannedChange, "content">>;
+  /** Items that will not migrate automatically. */
+  wontMigrate: Array<{ item: string; reason: string }>;
+  /** Items that migrate but need human review. */
+  review: Array<{ item: string; reason: string }>;
+  /** Dependency classification summary, or null when blocked. */
+  dependencies: Pick<MigrateResult, "aliased" | "passthrough" | "dropped" | "flagged"> | null;
+  /** Structured Tauri migration details, when `source === "tauri"`. */
+  tauri?: TauriMigrateInfo;
+  /** Structured Electron migration details, when `source === "electron"`. */
+  electron?: ElectronMigrateInfo;
+  /** Error message when `verdict === "blocked"`. */
+  error?: string;
+  /** Recommended migration command. */
+  command: string;
+}
+
+function desktopMigrateCommand(options: MigrateOptions): string {
+  const parts = ["denext migrate"];
+  if (options.from) parts.push(`--from ${options.from}`);
+  if (options.codemod) parts.push("--codemod");
+  return parts.join(" ");
+}
+
+function formatDesktopCheckResult(
+  dir: string,
+  command: string,
+  run: Awaited<ReturnType<typeof dryRunMigration<MigrateResult>>>,
+): DesktopMigrateCheckReport {
+  const r = run.result;
+  const info = r.tauri ?? r.electron;
+  const source: "tauri" | "electron" | null = r.tauri ? "tauri" : r.electron ? "electron" : null;
+  const wontMigrate = info?.wontMigrate ?? [];
+  const review = info?.review ?? [];
+  return {
+    schema: "denext.migrate-check/1",
+    target: dir,
+    denext: VERSION,
+    command,
+    source,
+    verdict: wontMigrate.length > 0 || review.length > 0 ? "review" : "ready",
+    changes: run.changes.map(({ content: _content, ...c }) => c),
+    wontMigrate,
+    review,
+    dependencies: {
+      aliased: r.aliased,
+      passthrough: r.passthrough,
+      dropped: r.dropped,
+      flagged: r.flagged,
+    },
+    ...(r.tauri ? { tauri: r.tauri } : {}),
+    ...(r.electron ? { electron: r.electron } : {}),
+  };
+}
+
+/**
+ * Run a zero-write dry-run check (`--check [--json]`) for a Tauri or Electron project using the
+ * same {@linkcode dryRunMigration} virtual filesystem used by `denext migrate --check`.
+ */
+export async function checkDesktopMigration(
+  dir: string,
+  options: MigrateOptions = {},
+): Promise<DesktopMigrateCheckReport> {
+  const command = desktopMigrateCommand(options);
+  try {
+    const run = await dryRunMigration(dir, () => migrateProject(dir, options));
+    return formatDesktopCheckResult(dir, command, run);
+  } catch (err) {
+    return {
+      schema: "denext.migrate-check/1",
+      target: dir,
+      denext: VERSION,
+      command,
+      source: null,
+      verdict: "blocked",
+      changes: [],
+      wontMigrate: [],
+      review: [],
+      dependencies: null,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
 }

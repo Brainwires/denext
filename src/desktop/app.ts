@@ -78,6 +78,30 @@ export {
   type DesktopErrorCode,
   isDesktopBridgeError,
 } from "./bridge-client.ts";
+// Electron-parity power, idle, battery, thermal, and screen-lock monitor.
+export {
+  createPowerMonitor,
+  getBatteryState,
+  getSystemIdleState,
+  getSystemIdleTime,
+  getThermalState,
+  onBatteryStateChange,
+  onLockScreen,
+  onResume,
+  onSuspend,
+  onThermalStateChange,
+  onUnlockScreen,
+  type PowerBatteryState,
+  type PowerMonitor,
+  powerMonitor,
+  type PowerMonitorBackend,
+  type PowerMonitorEmit,
+  type PowerMonitorEventMap,
+  type PowerMonitorEventName,
+  type PowerThermalState,
+  setPowerMonitorBackend,
+  type SystemIdleState,
+} from "./power-monitor.ts";
 export type { TrayEventType, TrayModifiers, TrayMouseDetail } from "./tray-events.ts";
 export type { TrayIconSet, TrayIconVariant } from "./tray-icons.ts";
 export type { AppMenuClickInfo, AppMenuKeyWindow } from "./app-actions.ts";

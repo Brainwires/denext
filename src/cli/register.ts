@@ -28,6 +28,9 @@ import { mobileCommand, otaCommand } from "./commands/mobile.ts";
 import { pluginCommand } from "./commands/plugin.ts";
 import { patchCommand } from "./commands/patch.ts";
 import { mcpCommand } from "./commands/mcp.ts";
+import { verifyCommand } from "./commands/verify.ts";
+import { driveCommand } from "./commands/drive.ts";
+import { skillCommand } from "./commands/skill.ts";
 import { uiCommand } from "./commands/ui.ts";
 import { dbAdminCommand } from "./commands/db-admin.ts";
 import { dashboardCommand, dashboardLogsCommand } from "./commands/dashboard.ts";
@@ -101,8 +104,11 @@ export function buildRegistry(): CommandRegistry {
   // The stack's dashboard (that Database section behind DASHBOARD_PASSWORD) and its log relay.
   reg.register(dashboardCommand);
   reg.register(dashboardLogsCommand);
-  // AI-agent tooling (MCP server over stdio).
+  // AI-agent tooling (MCP server over stdio, visual/a11y verification, CDP driver, agent skill).
   reg.register(mcpCommand);
+  reg.register(verifyCommand);
+  reg.register(driveCommand);
+  reg.register(skillCommand);
   // Both bound to the assembled registry, so they enumerate the real verb set: `commands`
   // merges the PROJECT's verbs into it (the one verb that imports the project's config), and
   // `completions` reads whatever the registry holds when it runs.

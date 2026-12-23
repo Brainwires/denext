@@ -2401,8 +2401,39 @@ export interface DesktopWindowConfig {
    * a warning, elsewhere). Windows opened with `windows.open` / `openWindow` take their own
    * `macosHiddenMode`.
    */
-
   macosHiddenMode?: "invisible" | "orderOut";
+  /**
+   * Automatically save and restore the window's bounds and maximized state across launches in
+   * `windows.json` (clamped onto connected displays via DPI-aware `clampToScreens`).
+   *
+   * - `true`: persists under the window's `key` (or `"main"` for the main window).
+   * - `"custom-key"`: persists under that explicit store key (1 to 64 letters, digits, `.`, `_`,
+   *   `:` or `-`, starting with a letter or digit).
+   * - `false` / omitted: no automatic state persistence unless `key` is set.
+   *
+   * **Precedence:** explicit `x` / `y` / `width` / `height` override the corresponding axis; on
+   * subsequent launches a saved `persistState` frame wins over {@linkcode position} and
+   * {@linkcode defaultWidth} / {@linkcode defaultHeight}; on the first launch (no saved state)
+   * {@linkcode position} computes initial placement.
+   */
+  persistState?: boolean | string;
+  /**
+   * Initial placement preset within the target monitor's work area (respecting taskbar / menu bar
+   * insets and clamped so the window never clips off-screen):
+   * `"center"`, `"top-left"`, `"top-right"`, `"bottom-left"`, `"bottom-right"`, or tray-anchored
+   * `"tray-center"`, `"tray-left"`, `"tray-right"`.
+   *
+   * Used when no explicit `x` / `y` and no restored {@linkcode persistState} bounds exist.
+   */
+  position?:
+    | "center"
+    | "top-left"
+    | "top-right"
+    | "bottom-left"
+    | "bottom-right"
+    | "tray-center"
+    | "tray-left"
+    | "tray-right";
 }
 
 /** The production server's settings (see {@link DenextConfig.start}). */

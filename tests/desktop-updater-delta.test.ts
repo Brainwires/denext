@@ -1,0 +1,550 @@
+// Tests for signed binary block-diff delta patches (`src/desktop/updater-delta.ts`)
+// and delta patch integration + seamless full-archive fallback in `src/desktop/updater.ts`.
+
+import { assert, assertEquals, assertRejects } from "@std/assert";
+import { join } from "@std/path";
+import {
+  applyBlockDelta,
+  createBlockDelta,
+  DELTA_FORMAT_VERSION,
+  type DeltaPatchEntry,
+  DeltaPatchError,
+  generateEd25519KeyPair,
+  inspectBlockDeltaHeader,
+  selectDeltaPatch,
+  signDeltaPatch,
+  signDeltaPayloadBytes,
+  verifyDeltaPatchSignature,
+} from "../src/desktop/updater-delta.ts";
+import {
+  applyDesktopUpdate,
+  DesktopUpdateError,
+  type DesktopUpdaterConfig,
+  downloadAppArchiveWithDelta,
+  type FullAppReleaseManifest,
+  prepareDesktopUpdate,
+} from "../src/desktop/updater.ts";
+import { sha256Hex } from "../src/mobile/ota-manifest.ts";
+import { writeOtaManifest } from "../src/build/ota-manifest.ts";
+import {
+  generateOtaKeyPair,
+  importOtaSigningKey,
+  signOtaManifest,
+} from "../src/build/ota-signing.ts";
+
+/** Deterministic PRNG (xorshift32) for repeatable multi-MB binary fixtures. */
+function pseudoRandomBytes(length: number, seed = 0x12345678): Uint8Array {
+  const out = new Uint8Array(length);
+  let x = seed >>> 0;
+  for (let i = 0; i < length; i++) {
+    x ^= x << 13;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    out[i] = x & 0xff;
+  }
+  return out;
+}
+
+/** Route global `fetch` to `handler` and return a restore function. */
+function mockFetch(
+  handler: (url: string, req: Request) => Response | Promise<Response>,
+): () => void {
+  const orig = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input.toString();
+    const req = new Request(url, init);
+    return await handler(url, req);
+  }) as typeof fetch;
+  return () => {
+    globalThis.fetch = orig;
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// 1. Block-diff round-trip & compression ratio tests.
+
+Deno.test("updater-delta: multi-MB binary with small scattered edits & shifted offsets compresses >20x and round-trips exactly", async () => {
+  const size = 2 * 1024 * 1024; // 2 MiB
+  const oldBytes = pseudoRandomBytes(size, 0xabcdef01);
+
+  // Build newBytes: insert 37 bytes near the start (shifting all subsequent offsets!),
+  // modify 24 bytes in the middle, and append 19 bytes at the end.
+  const insertPrefix = new TextEncoder().encode("INSERTED-HEADER-SHIFT-37-BYTES-12345!");
+  const appendSuffix = new TextEncoder().encode("APPENDED-TAIL-19B!!");
+  const newBytes = new Uint8Array(insertPrefix.length + size + appendSuffix.length);
+  newBytes.set(insertPrefix, 0);
+  newBytes.set(oldBytes, insertPrefix.length);
+  for (let i = 0; i < 24; i++) {
+    newBytes[insertPrefix.length + 900_000 + i] ^= 0xff;
+  }
+  newBytes.set(appendSuffix, insertPrefix.length + size);
+
+  const delta = await createBlockDelta(oldBytes, newBytes);
+  const header = inspectBlockDeltaHeader(delta);
+  assertEquals(header.version, DELTA_FORMAT_VERSION);
+  assertEquals(header.targetSize, newBytes.length);
+
+  // Rolling hash matching should find the shifted unchanged regions and compress massively (>50x!).
+  assert(
+    delta.length < size / 20,
+    `expected delta (${delta.length} B) to be >20x smaller than 2 MiB archive (${size} B)`,
+  );
+
+  const reconstructed = await applyBlockDelta(oldBytes, delta);
+  assertEquals(reconstructed, newBytes);
+});
+
+Deno.test("updater-delta: pure copy (identical buffers), pure insert, and empty target round-trip cleanly", async () => {
+  // Pure copy (large)
+  const buf = pseudoRandomBytes(64 * 1024, 42);
+  const copyDelta = await createBlockDelta(buf, buf);
+  assert(copyDelta.length < 128, `pure copy delta should be ~90 bytes, got ${copyDelta.length}`);
+  assertEquals(await applyBlockDelta(buf, copyDelta), buf);
+
+  // Pure copy (tiny, smaller than blockSize)
+  const tiny = new TextEncoder().encode("hello desktop");
+  const tinyCopy = await createBlockDelta(tiny, tiny);
+  assertEquals(await applyBlockDelta(tiny, tinyCopy), tiny);
+
+  // Pure insert (empty old -> non-empty new)
+  const empty = new Uint8Array(0);
+  const fresh = pseudoRandomBytes(4096, 99);
+  const insertDelta = await createBlockDelta(empty, fresh);
+  assertEquals(await applyBlockDelta(empty, insertDelta), fresh);
+
+  // Empty target (non-empty old -> empty new)
+  const clearDelta = await createBlockDelta(fresh, empty);
+  assertEquals(await applyBlockDelta(fresh, clearDelta), empty);
+});
+
+// ---------------------------------------------------------------------------------------------
+// 2. Corrupt patch, bounds, zip-bomb, and hash mismatch rejection tests.
+
+Deno.test("updater-delta: rejects bad magic, bad version, trailing bytes, zip-bomb cap, OOB copy, wrong base, and corrupt target", async () => {
+  const oldBytes = pseudoRandomBytes(16 * 1024, 7);
+  const newBytes = oldBytes.slice();
+  newBytes[100] ^= 0x55;
+  const validDelta = await createBlockDelta(oldBytes, newBytes);
+
+  // Bad magic
+  const badMagic = validDelta.slice();
+  badMagic[0] = 0x00;
+  const eMagic = await assertRejects(() => applyBlockDelta(oldBytes, badMagic), DeltaPatchError);
+  assertEquals(eMagic.code, "invalid_format");
+
+  // Unsupported version
+  const badVer = validDelta.slice();
+  badVer[5] = 99;
+  const eVer = await assertRejects(() => applyBlockDelta(oldBytes, badVer), DeltaPatchError);
+  assertEquals(eVer.code, "unsupported_version");
+
+  // Trailing garbage after OP_END
+  const trailing = new Uint8Array(validDelta.length + 2);
+  trailing.set(validDelta, 0);
+  trailing[validDelta.length] = 0xaa;
+  const eTrail = await assertRejects(() => applyBlockDelta(oldBytes, trailing), DeltaPatchError);
+  assertEquals(eTrail.code, "invalid_format");
+
+  // Zip-bomb target size cap (checked BEFORE allocation)
+  const zipBomb = validDelta.slice();
+  new DataView(zipBomb.buffer).setBigUint64(12, 10_000_000_000n, false);
+  const eBomb = await assertRejects(
+    () => applyBlockDelta(oldBytes, zipBomb, { maxTargetBytes: 1024 * 1024 }),
+    DeltaPatchError,
+  );
+  assertEquals(eBomb.code, "size_exceeded");
+
+  // Wrong base bytes
+  const wrongBase = oldBytes.slice();
+  wrongBase[0] ^= 0x01;
+  const eBase = await assertRejects(() => applyBlockDelta(wrongBase, validDelta), DeltaPatchError);
+  assertEquals(eBase.code, "base_mismatch");
+
+  // Corrupted target digest in header
+  const badTargetHash = validDelta.slice();
+  badTargetHash[52] ^= 0xff;
+  const eTarget = await assertRejects(
+    () => applyBlockDelta(oldBytes, badTargetHash),
+    DeltaPatchError,
+  );
+  assertEquals(eTarget.code, "target_mismatch");
+
+  // Out-of-bounds COPY operation
+  const oob = validDelta.slice(0, 84);
+  const crafted = new Uint8Array(84 + 1 + 2 + 2 + 1);
+  crafted.set(oob, 0);
+  // Fix targetSize to 10 bytes so allocation succeeds, then issue COPY(offset=99999, len=10)
+  new DataView(crafted.buffer).setBigUint64(12, 10n, false);
+  crafted[84] = 0x01; // OP_COPY
+  crafted[85] = 0x80 | 0x7f; // large varint offset (16383 + ... > 16384)
+  crafted[86] = 0x02; // 127 + 2*128 = 383; wait make it > 16384: use 3-byte varint
+  const craftedOob = new Uint8Array(84 + 1 + 3 + 1 + 1);
+  craftedOob.set(oob, 0);
+  new DataView(craftedOob.buffer).setBigUint64(12, 10n, false);
+  craftedOob[84] = 0x01; // OP_COPY
+  craftedOob[85] = 0x80; // 0
+  craftedOob[86] = 0x80; // 0
+  craftedOob[87] = 0x02; // 2 * 16384 = 32768 > oldBytes.length (16384)
+  craftedOob[88] = 10; // len = 10
+  craftedOob[89] = 0x00; // OP_END
+  const eOob = await assertRejects(() => applyBlockDelta(oldBytes, craftedOob), DeltaPatchError);
+  assertEquals(eOob.code, "bounds_exceeded");
+});
+
+// ---------------------------------------------------------------------------------------------
+// 3. Manifest selection & Ed25519 / ECDSA P-256 signature verification.
+
+Deno.test("updater-delta: Ed25519 & ECDSA P-256 signing, verification, tamper rejection, and selectDeltaPatch", async () => {
+  const ed = await generateEd25519KeyPair();
+  const ec = await generateOtaKeyPair();
+  const ecSigning = await importOtaSigningKey(ec.privateKeyPem);
+
+  const oldBytes = pseudoRandomBytes(32 * 1024, 101);
+  const newBytes = oldBytes.slice();
+  newBytes[500] ^= 0xaa;
+  const deltaBytes = await createBlockDelta(oldBytes, newBytes);
+
+  const baseEntry: Omit<DeltaPatchEntry, "signature"> = {
+    fromVersion: "1.0.0",
+    url: "https://updates.test/v1.0.0-to-v1.1.0.dnxd",
+    sha256: await sha256Hex(deltaBytes),
+    size: deltaBytes.length,
+    baseSha256: await sha256Hex(oldBytes),
+    targetSha256: await sha256Hex(newBytes),
+    platform: "macos",
+  };
+
+  // Ed25519 sign + verify
+  const edSigned = await signDeltaPatch(baseEntry, ed.privateKey, "1.1.0");
+  assertEquals(await verifyDeltaPatchSignature(edSigned, ed.publicKey, "1.1.0"), true);
+  assertEquals(await verifyDeltaPatchSignature(edSigned, ed.publicKey, "1.2.0"), false); // wrong target version
+  assertEquals(
+    await verifyDeltaPatchSignature({ ...edSigned, fromVersion: "0.9.0" }, ed.publicKey, "1.1.0"),
+    false,
+  );
+  assertEquals(await verifyDeltaPatchSignature(edSigned, ec.publicKey, "1.1.0"), false);
+
+  // ECDSA P-256 sign + verify
+  const ecSigned = await signDeltaPatch(baseEntry, ecSigning, "1.1.0");
+  assertEquals(await verifyDeltaPatchSignature(ecSigned, ec.publicKey, "1.1.0"), true);
+
+  // selectDeltaPatch chooses smallest matching patch (respecting platform)
+  const bigger: DeltaPatchEntry = { ...edSigned, size: edSigned.size + 500 };
+  const selected = selectDeltaPatch(
+    {
+      platforms: {
+        macos: { deltas: [bigger, edSigned] },
+        linux: { deltas: [{ ...edSigned, platform: "linux", size: 10 }] },
+      },
+    },
+    "1.0.0",
+    baseEntry.baseSha256,
+    "macos",
+  );
+  assertEquals(selected?.size, edSigned.size);
+  assertEquals(selectDeltaPatch({ deltas: [edSigned] }, "0.9.0", baseEntry.baseSha256), null);
+  assertEquals(selectDeltaPatch({ deltas: [edSigned] }, "1.0.0", "0".repeat(64)), null);
+});
+
+// ---------------------------------------------------------------------------------------------
+// 4. End-to-end downloadAppArchiveWithDelta: signed delta fast path + automatic fallback.
+
+Deno.test("updater: downloadAppArchiveWithDelta uses verified Ed25519 delta without fetching full archive, and stages atomically", async () => {
+  const ed = await generateEd25519KeyPair();
+  const oldArchive = pseudoRandomBytes(512 * 1024, 0x1111);
+  const newArchive = oldArchive.slice();
+  newArchive[100_000] ^= 0xff;
+  newArchive[250_000] ^= 0xaa;
+
+  const deltaBytes = await createBlockDelta(oldArchive, newArchive);
+  const newSha = await sha256Hex(newArchive);
+  const archiveSig = await signDeltaPayloadBytes(ed.privateKey, newArchive);
+  const signedDelta = await signDeltaPatch(
+    {
+      fromVersion: "1.0.0",
+      url: "https://updates.test/app-1.0.0-1.1.0.dnxd",
+      sha256: await sha256Hex(deltaBytes),
+      size: deltaBytes.length,
+      baseSha256: await sha256Hex(oldArchive),
+      targetSha256: newSha,
+      platform: "macos",
+    },
+    ed.privateKey,
+    "1.1.0",
+  );
+
+  const manifest: FullAppReleaseManifest = {
+    version: "1.1.0",
+    platforms: {
+      macos: {
+        url: "https://updates.test/app-1.1.0.tar.gz",
+        sha256: newSha,
+        size: newArchive.length,
+        signature: archiveSig,
+        deltas: [signedDelta],
+      },
+    },
+  };
+
+  const fetchedUrls: string[] = [];
+  const restore = mockFetch((url) => {
+    fetchedUrls.push(url);
+    if (url.endsWith(".dnxd")) return new Response(deltaBytes as BodyInit, { status: 200 });
+    return new Response("full archive should not be fetched", { status: 500 });
+  });
+
+  const tmp = await Deno.makeTempDir({ prefix: "denext_delta_stage_" });
+  const stagingPath = join(tmp, "staged-1.1.0.tar.gz");
+  try {
+    const res = await downloadAppArchiveWithDelta({
+      manifest,
+      publicKey: ed.publicKey,
+      currentVersion: "1.0.0",
+      currentBaseBytes: oldArchive,
+      platform: "macos",
+      stagingPath,
+    });
+    assertEquals(res.usedDelta, true);
+    assertEquals(res.sha256, newSha);
+    assertEquals(res.bytes, newArchive);
+    assertEquals(res.stagedPath, stagingPath);
+    assertEquals(fetchedUrls, ["https://updates.test/app-1.0.0-1.1.0.dnxd"]);
+    assertEquals(await Deno.readFile(stagingPath), newArchive);
+  } finally {
+    restore();
+    await Deno.remove(tmp, { recursive: true }).catch(() => {});
+  }
+});
+
+Deno.test("updater: downloadAppArchiveWithDelta falls back seamlessly to full archive on delta 404, bad signature, or hash mismatch", async () => {
+  const ed = await generateEd25519KeyPair();
+  const oldArchive = pseudoRandomBytes(64 * 1024, 0x2222);
+  const newArchive = oldArchive.slice();
+  newArchive[4096] ^= 0x77;
+
+  const deltaBytes = await createBlockDelta(oldArchive, newArchive);
+  const newSha = await sha256Hex(newArchive);
+  const archiveSig = await signDeltaPayloadBytes(ed.privateKey, newArchive);
+  const validDelta = await signDeltaPatch(
+    {
+      fromVersion: "1.0.0",
+      url: "https://updates.test/patch.dnxd",
+      sha256: await sha256Hex(deltaBytes),
+      size: deltaBytes.length,
+      baseSha256: await sha256Hex(oldArchive),
+      targetSha256: newSha,
+    },
+    ed.privateKey,
+    "1.1.0",
+  );
+
+  // Case A: Delta download returns 404 -> seamless fallback to full archive
+  {
+    const reasons: string[] = [];
+    const restore = mockFetch((url) => {
+      if (url.endsWith(".dnxd")) return new Response("missing", { status: 404 });
+      return new Response(newArchive as BodyInit, { status: 200 });
+    });
+    try {
+      const res = await downloadAppArchiveWithDelta({
+        manifest: {
+          version: "1.1.0",
+          url: "https://updates.test/full.tar.gz",
+          sha256: newSha,
+          size: newArchive.length,
+          signature: archiveSig,
+          deltas: [validDelta],
+        },
+        publicKey: ed.publicKey,
+        currentVersion: "1.0.0",
+        currentBaseBytes: oldArchive,
+        onDeltaFallback: (r) => reasons.push(r),
+      });
+      assertEquals(res.usedDelta, false);
+      assertEquals(res.bytes, newArchive);
+      assertEquals(reasons.length, 1);
+    } finally {
+      restore();
+    }
+  }
+
+  // Case B: Tampered delta signature -> rejected BEFORE download, seamlessly falls back to full archive
+  {
+    const fetchedUrls: string[] = [];
+    const tamperedDelta: DeltaPatchEntry = { ...validDelta, signature: "AAAA".repeat(16) };
+    const restore = mockFetch((url) => {
+      fetchedUrls.push(url);
+      return new Response(newArchive as BodyInit, { status: 200 });
+    });
+    try {
+      const res = await downloadAppArchiveWithDelta({
+        manifest: {
+          version: "1.1.0",
+          url: "https://updates.test/full.tar.gz",
+          sha256: newSha,
+          size: newArchive.length,
+          signature: archiveSig,
+          deltas: [tamperedDelta],
+        },
+        publicKey: ed.publicKey,
+        currentVersion: "1.0.0",
+        currentBaseBytes: oldArchive,
+      });
+      assertEquals(res.usedDelta, false);
+      assertEquals(res.bytes, newArchive);
+      assertEquals(fetchedUrls, ["https://updates.test/full.tar.gz"]);
+      assert(res.fallbackReason?.includes("signature"));
+    } finally {
+      restore();
+    }
+  }
+
+  // Case C: Corrupted delta bytes in transit (SHA-256 mismatch) -> seamlessly falls back to full archive
+  {
+    const corrupted = deltaBytes.slice();
+    corrupted[corrupted.length - 2] ^= 0xff;
+    const restore = mockFetch((url) => {
+      if (url.endsWith(".dnxd")) return new Response(corrupted as BodyInit, { status: 200 });
+      return new Response(newArchive as BodyInit, { status: 200 });
+    });
+    try {
+      const res = await downloadAppArchiveWithDelta({
+        manifest: {
+          version: "1.1.0",
+          url: "https://updates.test/full.tar.gz",
+          sha256: newSha,
+          size: newArchive.length,
+          signature: archiveSig,
+          deltas: [validDelta],
+        },
+        publicKey: ed.publicKey,
+        currentVersion: "1.0.0",
+        currentBaseBytes: oldArchive,
+      });
+      assertEquals(res.usedDelta, false);
+      assertEquals(res.bytes, newArchive);
+      assert(res.fallbackReason?.includes("SHA-256"));
+    } finally {
+      restore();
+    }
+  }
+
+  // Case D: Full archive itself tampered -> MUST still throw DesktopUpdateError("integrity")
+  {
+    const badFull = newArchive.slice();
+    badFull[0] ^= 0xff;
+    const restore = mockFetch(() => new Response(badFull as BodyInit, { status: 200 }));
+    try {
+      const err = await assertRejects(
+        () =>
+          downloadAppArchiveWithDelta({
+            manifest: {
+              version: "1.1.0",
+              url: "https://updates.test/full.tar.gz",
+              sha256: newSha,
+              size: newArchive.length,
+              signature: archiveSig,
+            },
+            publicKey: ed.publicKey,
+          }),
+        DesktopUpdateError,
+      );
+      assertEquals(err.code, "integrity");
+    } finally {
+      restore();
+    }
+  }
+});
+
+// ---------------------------------------------------------------------------------------------
+// 5. UI overlay `prepareDesktopUpdate` delta support + fallback.
+
+Deno.test("updater: prepareDesktopUpdate applies signed delta for modified overlay file without fetching full file", async () => {
+  const pair = await generateOtaKeyPair();
+  const signingKey = await importOtaSigningKey(pair.privateKeyPem);
+
+  const feed1 = await Deno.makeTempDir({ prefix: "denext_ov_f1_" });
+  const feed2 = await Deno.makeTempDir({ prefix: "denext_ov_f2_" });
+  const dataDir = await Deno.makeTempDir({ prefix: "denext_ov_data_" });
+
+  const v1Js = new TextEncoder().encode("export const payload = '" + "A".repeat(40_000) + "';\n");
+  const v2Js = new TextEncoder().encode("export const payload = '" + "A".repeat(40_000) + "!';\n");
+  const html = new TextEncoder().encode("<html><body>hi</body></html>");
+
+  await Deno.writeFile(join(feed1, "index.html"), html);
+  await Deno.mkdir(join(feed1, "_denext/client"), { recursive: true });
+  await Deno.writeFile(join(feed1, "_denext/client/app.js"), v1Js);
+  const m1 = await writeOtaManifest(feed1, { sequence: 10 }, signingKey);
+
+  await Deno.writeFile(join(feed2, "index.html"), html);
+  await Deno.mkdir(join(feed2, "_denext/client"), { recursive: true });
+  await Deno.writeFile(join(feed2, "_denext/client/app.js"), v2Js);
+  const m2Base = await writeOtaManifest(feed2, { sequence: 20 }, signingKey);
+
+  // Build signed delta for _denext/client/app.js from m1 -> m2
+  const deltaBytes = await createBlockDelta(v1Js, v2Js);
+  const deltaEntry = await signDeltaPatch(
+    {
+      fromVersion: m1.version,
+      url: "https://feed.test/ui/deltas/app.dnxd",
+      sha256: await sha256Hex(deltaBytes),
+      size: deltaBytes.length,
+      baseSha256: await sha256Hex(v1Js),
+      targetSha256: await sha256Hex(v2Js),
+    },
+    signingKey,
+    m2Base.version,
+  );
+  // Attach deltas array to m2 (signature covers core OtaManifest fields, delta carries its own sig)
+  const m2WithDelta = { ...(await signOtaManifest(m2Base, signingKey)), deltas: [deltaEntry] };
+
+  const config: DesktopUpdaterConfig = {
+    feedUrl: "https://feed.test/ui",
+    publicKey: pair.publicKey,
+    dataDir,
+  };
+
+  let activeFeed = 1;
+  const v2FetchedUrls: string[] = [];
+  const restore = mockFetch((url) => {
+    if (activeFeed === 1) {
+      if (url.endsWith("/_denext/ota.json")) return Response.json(m1);
+      if (url.endsWith("/index.html")) return new Response(html as BodyInit);
+      if (url.endsWith("/app.js")) return new Response(v1Js as BodyInit);
+      return new Response("404", { status: 404 });
+    }
+    v2FetchedUrls.push(url);
+    if (url.endsWith("/_denext/ota.json")) return Response.json(m2WithDelta);
+    if (url.endsWith("/deltas/app.dnxd")) return new Response(deltaBytes as BodyInit);
+    if (url.endsWith("/app.js")) {
+      return new Response("should not fetch full app.js", { status: 500 });
+    }
+    return new Response("404", { status: 404 });
+  });
+
+  try {
+    // Install v1 first
+    const p1 = await prepareDesktopUpdate(config);
+    await applyDesktopUpdate(p1.version, config);
+
+    // Upgrade to v2: index.html is reused, app.js is reconstructed via delta!
+    activeFeed = 2;
+    const p2 = await prepareDesktopUpdate(config);
+    assertEquals(p2.version, m2Base.version);
+    assertEquals(v2FetchedUrls, [
+      "https://feed.test/ui/_denext/ota.json",
+      "https://feed.test/ui/deltas/app.dnxd",
+    ]);
+
+    await applyDesktopUpdate(p2.version, config);
+    const installedJs = await Deno.readFile(
+      join(dataDir, "versions", p2.version, "_denext/client/app.js"),
+    );
+    assertEquals(installedJs, v2Js);
+  } finally {
+    restore();
+    await Deno.remove(feed1, { recursive: true }).catch(() => {});
+    await Deno.remove(feed2, { recursive: true }).catch(() => {});
+    await Deno.remove(dataDir, { recursive: true }).catch(() => {});
+  }
+});

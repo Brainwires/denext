@@ -911,6 +911,189 @@
       ]
     },
     {
+      "name": "drive",
+      "summary": "Drive a running web, desktop, Android, or iOS app over CDP/inspector",
+      "usage": "denext drive <target> <action> [args...] [options]",
+      "description": "  denext drive <web|desktop|android|ios> <tree|screenshot|tap|type|state|logs|prefer> [args...]\n  denext drive web tree [--interactive]\n  denext drive web tap @e3  |  --selector '#save'  |  --x 120 --y 240\n  denext drive web type @e4 'hello' [--clear] [--submit]\n  denext drive desktop state [--component Counter]\n  denext drive android screenshot --out screen.png [--device <serial>] [--package <appId>]\n  denext drive web prefer --color-scheme dark --reduced-motion reduce --width 390 --height 844",
+      "flags": [
+        {
+          "name": "cdp-url",
+          "type": "string",
+          "valueName": "<url>",
+          "description": "Explicit ws:// or http:// DevTools endpoint"
+        },
+        {
+          "name": "port",
+          "type": "number",
+          "valueName": "<port>",
+          "description": "Debugging port override"
+        },
+        {
+          "name": "device",
+          "type": "string",
+          "valueName": "<serial>",
+          "description": "Android adb device serial"
+        },
+        {
+          "name": "package",
+          "type": "string",
+          "valueName": "<appId>",
+          "description": "Android application package id"
+        },
+        {
+          "name": "build-dir",
+          "type": "string",
+          "valueName": "<dir>",
+          "description": "Build directory for freshness check (default: .denext)"
+        },
+        {
+          "name": "allow-stale",
+          "type": "boolean",
+          "description": "Allow driving even when source files are newer than build output"
+        },
+        {
+          "name": "no-freshness-check",
+          "type": "boolean",
+          "description": "Skip the stale-build freshness guard"
+        },
+        {
+          "name": "ref",
+          "type": "string",
+          "valueName": "<@eN>",
+          "description": "Element ref from `tree` (tap/type)"
+        },
+        {
+          "name": "selector",
+          "type": "string",
+          "valueName": "<css>",
+          "description": "CSS selector (tap/type)"
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "valueName": "<role>",
+          "description": "ARIA role (tap/type)"
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "valueName": "<text>",
+          "description": "Accessible name (tap/type)"
+        },
+        {
+          "name": "x",
+          "type": "number",
+          "valueName": "<px>",
+          "description": "Viewport X coordinate (tap)"
+        },
+        {
+          "name": "y",
+          "type": "number",
+          "valueName": "<px>",
+          "description": "Viewport Y coordinate (tap)"
+        },
+        {
+          "name": "clear",
+          "type": "boolean",
+          "description": "Clear input value before typing (type)"
+        },
+        {
+          "name": "submit",
+          "type": "boolean",
+          "description": "Press Enter after typing (type)"
+        },
+        {
+          "name": "component",
+          "type": "string",
+          "valueName": "<name>",
+          "description": "Filter component name (state)"
+        },
+        {
+          "name": "out",
+          "type": "string",
+          "valueName": "<file>",
+          "description": "Write screenshot binary to path (screenshot)"
+        },
+        {
+          "name": "format",
+          "type": "string",
+          "valueName": "<fmt>",
+          "description": "Screenshot image format: png, jpeg, webp"
+        },
+        {
+          "name": "full-page",
+          "type": "boolean",
+          "description": "Capture full scrollable page (screenshot)"
+        },
+        {
+          "name": "interactive",
+          "type": "boolean",
+          "description": "Include only interactive elements (tree)"
+        },
+        {
+          "name": "wait",
+          "type": "number",
+          "valueName": "<ms>",
+          "description": "Milliseconds to listen for console events (logs)"
+        },
+        {
+          "name": "limit",
+          "type": "number",
+          "valueName": "<n>",
+          "description": "Max log entries or tree nodes"
+        },
+        {
+          "name": "color-scheme",
+          "type": "string",
+          "valueName": "<mode>",
+          "description": "Emulate color scheme: light | dark (prefer)"
+        },
+        {
+          "name": "reduced-motion",
+          "type": "string",
+          "valueName": "<mode>",
+          "description": "Emulate motion: reduce | no-preference (prefer)"
+        },
+        {
+          "name": "width",
+          "type": "number",
+          "valueName": "<px>",
+          "description": "Emulate viewport width (prefer)"
+        },
+        {
+          "name": "height",
+          "type": "number",
+          "valueName": "<px>",
+          "description": "Emulate viewport height (prefer)"
+        },
+        {
+          "name": "mobile",
+          "type": "boolean",
+          "description": "Emulate mobile viewport metrics (prefer)"
+        }
+      ],
+      "positionals": [
+        {
+          "name": "target",
+          "required": true,
+          "variadic": false,
+          "description": "Target platform: web | desktop | android | ios"
+        },
+        {
+          "name": "action",
+          "required": true,
+          "variadic": false,
+          "description": "Action: tree | screenshot | tap | type | state | logs | prefer"
+        },
+        {
+          "name": "args",
+          "required": false,
+          "variadic": true,
+          "description": "Action arguments (e.g. @ref / selector / text)"
+        }
+      ]
+    },
+    {
       "name": "export",
       "summary": "Static export (SSG) to out/",
       "usage": "denext export [dir] [options]",
@@ -1405,13 +1588,13 @@
       "name": "mcp",
       "summary": "Run the denext MCP server (stdio) so agents/IDEs can call denext's tooling",
       "usage": "denext mcp [action] [dir] [options]",
-      "description": "  denext mcp                     # speak MCP over stdio (configure as an MCP server)\n  denext mcp --disable rag,docs # expose fewer tools to trim the client's context\n  denext mcp init [dir] [--clients claude,vscode,cursor] [--disable <groups>] [--dry-run] [--force]\n\n  Tools: denext_check_snippet, denext_import_map, denext_generate, denext_doctor,\n  denext_codemod, denext_list_routes, denext_dev_logs, denext_render, denext_route_map,\n  denext_search_docs, denext_index_codebase, denext_query_codebase, denext_find_definition,\n  denext_find_references, and denext_ui_* (every denext ui panel, through the UI's own\n  loopback server: token handshake, CSRF, preview before apply; --ui-read-only refuses\n  every change). Resources: denext://guide, denext://import-map.\n\n  --disable takes a comma-separated list of groups (authoring, project, inspect, profile, dev, devtools, docs, database, ui, rag) and/or tool\n  names (with or without the denext_ prefix), e.g. --disable rag,docs or --disable render.\n\n  init  adds a `mcp` task to deno.json (the denext version the project pins, so the server\n        matches the framework) and registers it as the `denext` server in each client's\n        project-level config, beside any servers already there. --clients picks (or `all`):\n    claude  .mcp.json  (default)\n    vscode  .vscode/mcp.json  (default)\n    cursor  .cursor/mcp.json  (default)\n    gemini  .gemini/settings.json\n    codex   .codex/config.toml\n        --disable is baked into the task; --force rewrites an existing denext entry/task.",
+      "description": "  denext mcp                     # speak MCP over stdio (configure as an MCP server)\n  denext mcp --disable rag,docs # expose fewer tools to trim the client's context\n  denext mcp init [dir] [--clients claude,vscode,cursor] [--disable <groups>] [--dry-run] [--force]\n\n  Tools: denext_check_snippet, denext_import_map, denext_generate, denext_doctor,\n  denext_codemod, denext_list_routes, denext_dev_logs, denext_render, denext_route_map,\n  denext_search_docs, denext_index_codebase, denext_query_codebase, denext_find_definition,\n  denext_find_references, and denext_ui_* (every denext ui panel, through the UI's own\n  loopback server: token handshake, CSRF, preview before apply; --ui-read-only refuses\n  every change). Resources: denext://guide, denext://import-map.\n\n  --disable takes a comma-separated list of groups (authoring, project, inspect, profile, verify, drive, dev, devtools, docs, database, ui, rag) and/or tool\n  names (with or without the denext_ prefix), e.g. --disable rag,docs or --disable render.\n\n  init  adds a `mcp` task to deno.json (the denext version the project pins, so the server\n        matches the framework) and registers it as the `denext` server in each client's\n        project-level config, beside any servers already there. --clients picks (or `all`):\n    claude  .mcp.json  (default)\n    vscode  .vscode/mcp.json  (default)\n    cursor  .cursor/mcp.json  (default)\n    gemini  .gemini/settings.json\n    codex   .codex/config.toml\n        --disable is baked into the task; --force rewrites an existing denext entry/task.",
       "flags": [
         {
           "name": "disable",
           "type": "string",
           "valueName": "<groups|tools>",
-          "description": "Comma-separated groups (authoring, project, inspect, profile, dev, devtools, docs, database, ui, rag) and/or tool names to hide"
+          "description": "Comma-separated groups (authoring, project, inspect, profile, verify, drive, dev, devtools, docs, database, ui, rag) and/or tool names to hide"
         },
         {
           "name": "clients",
@@ -1464,7 +1647,7 @@
           "name": "from",
           "type": "string",
           "valueName": "<framework>",
-          "description": "Force source: next | remix | react-router | vite | cra | generic | expo | tanstack-start | fresh | preact | lustre"
+          "description": "Force source: next | remix | react-router | vite | cra | generic | expo | tanstack-start | fresh | preact | lustre | tauri | electron"
         },
         {
           "name": "check",
@@ -2354,6 +2537,40 @@
       ]
     },
     {
+      "name": "skill",
+      "summary": "Print or install the Denext Agent Skill (SKILL.md) for coding agents",
+      "usage": "denext skill <action> [options]",
+      "description": "  denext skill print\n  denext skill install [--agent agents|claude|codex|cursor|all] [--dir <path>] [--force]",
+      "flags": [
+        {
+          "name": "agent",
+          "type": "string",
+          "valueName": "<name>",
+          "default": "agents",
+          "description": "Agent target(s): agents, claude, codex, cursor, or all (comma-separated)"
+        },
+        {
+          "name": "dir",
+          "type": "string",
+          "valueName": "<path>",
+          "description": "Install SKILL.md directly into this directory instead of an agent preset"
+        },
+        {
+          "name": "force",
+          "type": "boolean",
+          "description": "Overwrite an existing SKILL.md"
+        }
+      ],
+      "positionals": [
+        {
+          "name": "action",
+          "required": true,
+          "variadic": false,
+          "description": "print | install"
+        }
+      ]
+    },
+    {
       "name": "stack",
       "summary": "Start, stop, inspect and operate the local Docker stack (app, Postgres, MinIO), like supabase start",
       "usage": "denext stack <action> [target] [options]",
@@ -2736,6 +2953,68 @@
           "required": false,
           "variadic": false,
           "description": "Project directory (default: .)"
+        }
+      ]
+    },
+    {
+      "name": "verify",
+      "summary": "Audit rendered pages for layout, overflow, occlusion, tap targets, contrast, and a11y",
+      "usage": "denext verify [targets...] [options]",
+      "description": "  denext verify [url-or-routes...] [--widths 390,768,1280] [--modes light,dark] [--text-scale 1,1.5] [--json]\n  denext verify http://localhost:3000/ /pricing --cdp-url http://127.0.0.1:9222",
+      "flags": [
+        {
+          "name": "base-url",
+          "type": "string",
+          "valueName": "<url>",
+          "default": "http://localhost:3000",
+          "description": "Base origin for relative route paths (default: http://localhost:3000)"
+        },
+        {
+          "name": "cdp-url",
+          "type": "string",
+          "valueName": "<url>",
+          "description": "Attach to an existing CDP endpoint (ws://... or http://127.0.0.1:9222) instead of launching Chromium"
+        },
+        {
+          "name": "widths",
+          "type": "string",
+          "valueName": "<list>",
+          "default": "390,768,1280",
+          "description": "Comma-separated viewport widths in px (default: 390,768,1280)"
+        },
+        {
+          "name": "modes",
+          "type": "string",
+          "valueName": "<list>",
+          "default": "light,dark",
+          "description": "Comma-separated color schemes: light, dark (default: light,dark)"
+        },
+        {
+          "name": "text-scale",
+          "type": "string",
+          "valueName": "<list>",
+          "default": "1,1.5",
+          "description": "Comma-separated text scale multipliers (default: 1,1.5)"
+        },
+        {
+          "name": "min-tap-target",
+          "type": "number",
+          "valueName": "<px>",
+          "description": "Override minimum tap target size in px (default: 44 on mobile, 24 on desktop)"
+        },
+        {
+          "name": "checks",
+          "type": "string",
+          "valueName": "<list>",
+          "description": "Subset of checks to run (clipped-text,overlapping-controls,occluded-control,safe-area-violation,small-tap-target,horizontal-overflow,low-contrast,unnamed-control,hidden-focusable)"
+        }
+      ],
+      "positionals": [
+        {
+          "name": "targets",
+          "required": false,
+          "variadic": true,
+          "description": "URL(s) or route path(s) to audit (default: / against --base-url)"
         }
       ]
     }

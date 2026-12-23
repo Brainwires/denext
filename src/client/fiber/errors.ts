@@ -1,7 +1,8 @@
-// The client reconciler's own errors, by code. A production bundle throws the short form —
-// the code and the component it names — and the full texts (error-texts.ts) are installed
-// with the dev warnings (`installDevtools`), and by `denext/testing`, so they never ship in a
-// production bundle. The codes are listed on the docs site's Troubleshooting page.
+// The client reconciler's own errors, by numeric code. A production bundle throws the short
+// form — `denext: error <code> in <name>` — with zero extra bytes; the full agent-native texts,
+// symbolic `DENEXT_*` codes, component stacks, docs URLs, and skill pointers (error-texts.ts)
+// are installed only in dev (`installDevtools`) and by `denext/testing`.
+// Docs: https://denext.dev/docs/errors
 
 import type { Fiber } from "./fiber.ts";
 

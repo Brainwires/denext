@@ -8,6 +8,19 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **Desktop Migration (`denext migrate --from tauri` & `--from electron`)**: Auto-detect and migrate Tauri v1/v2 (`tauri.conf.json`, capabilities ACLs, Rust `#[tauri::command]` audit, `@tauri-apps/*` compat shims + `--codemod`) and Electron (`package.json`, `electron-builder.*`, `forge.config.*`, `BrowserWindow`/`ipcMain`/`contextBridge`/native addon scanning & bridge scaffolding) with full `--check [--json]` dry-run reports.
+- **Desktop Zero-Copy Binary IPC Channels (`denext/desktop/binary-channel`)**: Added `DXBF` binary framing, bidirectional `Channel<T>` with credit-based backpressure, WebSocket/`MessagePort`/in-process transports, and `invokeBinary`/`openBinaryChannel`/`handleBinary`/`acceptBinaryChannel` on the desktop bridge (**10×–30× faster** than Base64-JSON IPC).
+- **Desktop `powerMonitor` (`denext/desktop/power-monitor`)**: Electron-parity power/idle monitoring (`onSuspend`, `onResume`, `onLockScreen`, `onUnlockScreen`, `onBatteryStateChange`, `onThermalStateChange`, `getSystemIdleTime`, `getSystemIdleState`, `getBatteryState`, `getThermalState`) with native runtime hooks and macOS/Linux/Windows fallbacks.
+- **Declarative Window `persistState` & Multi-Monitor Position Presets**: Added `persistState?: boolean | string` and `position?: "center" | "top-left" | "top-right" | "bottom-left" | "bottom-right" | "tray-center" | "tray-left" | "tray-right"` on `desktop.window` and `openWindow()`, backed by DPI-aware `clampToScreens` and `resolveWindowPositionPreset`.
+- **Signed Delta / Block-Diff Full-App Updater Patches (`denext/desktop/updater-delta`)**: Added `DNXD` rolling-hash block-diff patch creation & application with Ed25519/PQC signature and base/target SHA-256 verification and seamless automatic fallback to full archive downloads in `denext/desktop/updater`.
+- **Agent-Native Runtime Errors**: Dev reconciler errors now emit stable symbolic `DENEXT_*` codes, component stacks, `file:line`, `https://denext.dev/docs/errors#<CODE>` links, and `skills/denext/SKILL.md#errors` guidance — wired through `denext_explain_error` and `denext_dev_logs` — while production bundles keep compact numeric codes with zero size growth.
+- **`denext verify` & `denext_verify` MCP Tool**: Audits rendered pages across light/dark modes, responsive widths, and text scales for clipped text, overlapping/occluded controls, safe-area violations, small tap targets, horizontal overflow, WCAG contrast, unnamed controls, and screen-reader-reachable hidden controls.
+- **`denext drive` & `denext_drive` MCP Tool**: Unified CDP-level agent driver across `web`, `desktop`, `android`, and `ios` (`tree`, `screenshot`, `tap`, `type`, `state`, `logs`, `prefer`) with stale-build freshness protection.
+- **Installable Denext Agent Skill (`skills/denext/SKILL.md` + `denext skill`)**: Ships `SKILL.md` in `@denext/denext` with `denext skill print` and `denext skill install [--agent agents|claude|codex|cursor|all]`.
+- **Reproducible Benchmarks, Performance Budget Gate & Top-100 Node.js Ecosystem Scorecard**: Added `deno task bench:repro`, `deno task bench:check`, `deno task parity:node-ecosystem`, `.github/workflows/node-ecosystem-matrix.yml`, and docs pages `/docs/vs-tauri-electron`, `/docs/node-scorecard`, and `/docs/errors`.
+
 ## [5.0.1] - 2026-12-23
 
 ### Fixed
