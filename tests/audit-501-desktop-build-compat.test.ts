@@ -301,7 +301,11 @@ Deno.test("[31] WebView file:// blocks Windows drive roots, symlink escapes, and
     await Deno.mkdir(publicDir, { recursive: true });
     await Deno.writeTextFile(join(dirs.data, "secret.html"), "<p>secret</p>");
     await Deno.symlink(join(dirs.data, "secret.html"), join(publicDir, "leak.html"));
-    await Deno.symlink(join(dirs.data, "missing.html"), join(publicDir, "dangling.html"));
+    await Deno.symlink(
+      join(dirs.data, "missing.html"),
+      join(publicDir, "dangling.html"),
+      { type: "file" },
+    );
 
     const host = createWebViewHost({
       window: { id: 1, createWebView: () => makeFakeWebView(1) } as Any,
@@ -1620,7 +1624,7 @@ Deno.test("[coverage-501] webview file:// dangling symlink, trailing slash dirs,
     await Deno.mkdir(publicDir, { recursive: true });
 
     const dangling = join(publicDir, "dangling.html");
-    await Deno.symlink(join(dir, "nonexistent-target.html"), dangling);
+    await Deno.symlink(join(dir, "nonexistent-target.html"), dangling, { type: "file" });
 
     const host = createWebViewHost({
       window: { createWebView: () => makeFakeWebView(1) } as Any,
