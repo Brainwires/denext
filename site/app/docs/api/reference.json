@@ -7805,7 +7805,7 @@
           "name": "VERSION",
           "slug": "VERSION",
           "kind": "variable",
-          "signature": "VERSION: \"5.0.0\"",
+          "signature": "VERSION: \"5.0.1\"",
           "doc": "The denext framework version.",
           "docFull": "The denext framework version.",
           "params": [],
@@ -52878,6 +52878,24 @@
               "name": "allowCdp",
               "signature": "readonly allowCdp?: boolean",
               "doc": "Whether embedded web views may expose a local loopback token-gated Chrome DevTools Protocol\nserver (`enableCdp()` / `openDevTools({ mode: \"cdp\" })`). Off by default; never allowed on\nprivate / ephemeral partitions."
+            },
+            {
+              "kind": "property",
+              "name": "allowExtensions",
+              "signature": "readonly allowExtensions?: boolean",
+              "doc": "Whether embedded web views may load, toggle, remove, open popups for, or approve permissions\non browser extensions (`desktop.webViews.allowExtensions`). Off by default."
+            },
+            {
+              "kind": "property",
+              "name": "extensionDirs",
+              "signature": "readonly extensionDirs?: readonly string[]",
+              "doc": "Allowed root directories from which unpacked browser extensions may be loaded when\n`allowExtensions` is true (`desktop.webViews.extensionDirs`)."
+            },
+            {
+              "kind": "property",
+              "name": "downloadDirs",
+              "signature": "readonly downloadDirs?: readonly (\"data\" | \"cache\" | \"documents\")[]",
+              "doc": "App folders (`\"data\"`, `\"cache\"`, `\"documents\"`) that WebView `controlDownload(..., \"save\")`\nmay write into. Derived from `desktop.capabilities.fs.write` when unset (default deny when\nneither is configured); user-chosen `{ picked }` handles and `\"saveAs\"` dialogs remain allowed."
             }
           ]
         },
@@ -88650,6 +88668,11 @@
               "kind": "method",
               "name": "_track",
               "signature": "_track(): void"
+            },
+            {
+              "kind": "method",
+              "name": "_unrender",
+              "signature": "_unrender(fiber: Fiber): void"
             },
             {
               "kind": "method",
