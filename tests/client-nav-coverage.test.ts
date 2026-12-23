@@ -379,7 +379,7 @@ Deno.test("registerLazyIsland: idle/visible/media schedule via the injected sche
   let visibleTornDown = 0;
   let mediaTornDown = 0;
   const scheduler: LazyScheduler = {
-    idle: (cb) => idleCbs.push(cb),
+    idle: (cb) => void idleCbs.push(cb),
     visible: (el, cb) => {
       visibleCalls.push({ el, cb });
       return () => visibleTornDown++;
