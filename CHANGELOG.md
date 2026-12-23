@@ -8,6 +8,23 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [5.0.1] - 2026-12-23
+
+### Fixed
+
+- **SSR, Flight & Client Fiber**: Recurse into `FlightBoundary` nodes in `fillFlightHoles`,
+  preserve sub-context flags in `renderToStr`, isolate `TransitionLane` vs `SyncLane` `useState`
+  pending queues, keep latest `getSnapshot` and preserve `Activity.park()` subscriptions in
+  `useSyncExternalStore`, abort/drop superseded `flightNav` navigations, and clean up detached
+  lazy island roots.
+- **Desktop, Build, Compat & Plugins**: Fix detached sidecar `release()`/`stop()`, secondary window
+  listener leaks, binary WebSocket proxy `Buffer` offset slicing, `better-sqlite3` `.raw()`
+  duplicate JOIN columns / array binds / atomic `backup()`, dev-server stale-generation cache
+  poisoning, Preact signal unmount leaks + computed error propagation, Redis handshake/buffer
+  handling, webhook batch isolation + lease guards, Edge Function worker crash handling, AVIF WASM
+  memory reclamation + init retry, Lean FFI cleanup, and Pages Router/TanStack Start bundler retry
+  & string `getStaticPaths` matching.
+
 ### Security
 
 - **Parallel routes (`x-denext-slot-state`)**: Re-verify every remembered pathname through the
@@ -47,21 +64,6 @@ and this project adheres to
   close multi-line/`attribute` `implemented_by`/`extern` and fail-open `#print axioms` bypasses in
   `@denext/lean`, catch malformed preview cookies and block `javascript:`/`data:` URLs in fallback
   `Router.push`/`replace` in `@denext/pages-router`.
-
-### Fixed
-
-- **SSR, Flight & Client Fiber**: Recurse into `FlightBoundary` nodes in `fillFlightHoles`,
-  preserve sub-context flags in `renderToStr`, isolate `TransitionLane` vs `SyncLane` `useState`
-  pending queues, keep latest `getSnapshot` and preserve `Activity.park()` subscriptions in
-  `useSyncExternalStore`, abort/drop superseded `flightNav` navigations, and clean up detached
-  lazy island roots.
-- **Desktop, Build, Compat & Plugins**: Fix detached sidecar `release()`/`stop()`, secondary window
-  listener leaks, binary WebSocket proxy `Buffer` offset slicing, `better-sqlite3` `.raw()`
-  duplicate JOIN columns / array binds / atomic `backup()`, dev-server stale-generation cache
-  poisoning, Preact signal unmount leaks + computed error propagation, Redis handshake/buffer
-  handling, webhook batch isolation + lease guards, Edge Function worker crash handling, AVIF WASM
-  memory reclamation + init retry, Lean FFI cleanup, and Pages Router/TanStack Start bundler retry
-  & string `getStaticPaths` matching.
 
 ### Performance
 
@@ -24108,7 +24110,8 @@ reconciler, the router, the middleware runner, **and** the linter together.
   `notFound()`, middleware, client navigation, and the lint plugin — 75 passing.
   Ships a tiny in-memory DOM shim so reconciler tests need no third-party DOM.
 
-[Unreleased]: https://github.com/Brainwires/denext/compare/v5.0.0...development
+[Unreleased]: https://github.com/Brainwires/denext/compare/v5.0.1...development
+[5.0.1]: https://jsr.io/@denext/denext@5.0.1
 [5.0.0]: https://jsr.io/@denext/denext@5.0.0
 [4.33.1]: https://jsr.io/@denext/denext@4.33.1
 [4.33.0]: https://jsr.io/@denext/denext@4.33.0

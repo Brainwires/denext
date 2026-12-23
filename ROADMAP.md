@@ -5,7 +5,7 @@
 > [KNOWN-LIMITATIONS.md](./KNOWN-LIMITATIONS.md); the standing guardrails and the security
 > policy are in [POLICIES.md](./POLICIES.md). A shipped item is deleted, not annotated.
 >
-> The current release is denext **5.0.0**; 4.x patch and minor releases are cut from
+> The current release is denext **5.0.1**; 4.x patch and minor releases are cut from
 > `development`, and what each one added is in the changelog.
 >
 > Two parts: **Before 5.0** is the work the 5.0 gate waits on (an item stays here until its branch
@@ -15,7 +15,7 @@
 # Before 5.0
 
 All 5.0 code, breaking changes (`@denext/auth` extraction, require-runtime, `no-legacy-abort`
-retirement), docs, and notices have landed on `train/5.0.0`. Remaining pre-tag items are hardware /
+retirement), docs, and notices have landed on `train/5.0.1`. Remaining pre-tag items are hardware /
 device / credentials checks (which become dated `KNOWN-LIMITATIONS.md` entries if deferred).
 
 ## Needs a device, hardware or credentials (the 5.0 gate lets each become a dated KNOWN-LIMITATIONS entry)

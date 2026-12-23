@@ -8,8 +8,8 @@
     "./client": "./client.ts"
   },
   "imports": {
-    "@denext/denext": "jsr:@denext/denext@^5.0.0",
-    "@denext/auth": "jsr:@denext/auth@^5.0.0",
+    "@denext/denext": "jsr:@denext/denext@^5.0.1",
+    "@denext/auth": "jsr:@denext/auth@^5.0.1",
     "@std/path": "jsr:@std/path@^1.0.0"
   },
   "denext": {
