@@ -247,12 +247,55 @@ function installRuntime(host: ReturnType<typeof createWebViewHost>) {
   return { restore };
 }
 
-Deno.test("config: desktop.webViews validates allowCdp", () => {
+Deno.test("config: desktop.webViews validates allowCdp, allowExtensions, extensionDirs, and downloadDirs", () => {
   assertEquals(webViewsConfigProblem({ allowCdp: true }), null);
   assertEquals(webViewsConfigProblem({ allowCdp: false }), null);
   assertEquals(webViewsConfigProblem({ allowCdp: "yes" })?.[0], "webViews.allowCdp");
   assertEquals(resolveDesktopWebViewSettings({ webViews: { allowCdp: true } }).allowCdp, true);
   assertEquals(resolveDesktopWebViewSettings({}).allowCdp, undefined);
+
+  assertEquals(webViewsConfigProblem({ allowExtensions: true }), null);
+  assertEquals(webViewsConfigProblem({ allowExtensions: "yes" })?.[0], "webViews.allowExtensions");
+  assertEquals(webViewsConfigProblem({ extensionDirs: ["/opt/ext"] }), null);
+  assertEquals(webViewsConfigProblem({ extensionDirs: "/opt/ext" })?.[0], "webViews.extensionDirs");
+  assertEquals(webViewsConfigProblem({ extensionDirs: [""] })?.[0], "webViews.extensionDirs[0]");
+  assertEquals(
+    webViewsConfigProblem({ extensionDirs: ["bad\x00path"] })?.[0],
+    "webViews.extensionDirs[0]",
+  );
+  assertEquals(webViewsConfigProblem({ downloadDirs: ["data", "documents"] }), null);
+  assertEquals(webViewsConfigProblem({ downloadDirs: "data" })?.[0], "webViews.downloadDirs");
+  assertEquals(webViewsConfigProblem({ downloadDirs: ["tmp"] })?.[0], "webViews.downloadDirs[0]");
+
+  const extSettings = resolveDesktopWebViewSettings({
+    webViews: {
+      allowExtensions: true,
+      extensionDirs: ["/opt/ext", "/opt/ext"],
+      downloadDirs: ["documents", "documents"],
+    },
+  });
+  assertEquals(extSettings.allowExtensions, true);
+  assertEquals(extSettings.extensionDirs, ["/opt/ext"]);
+  assertEquals(extSettings.downloadDirs, ["documents"]);
+
+  assertEquals(
+    resolveDesktopWebViewSettings({ capabilities: { fs: true } }).downloadDirs,
+    ["data", "cache"],
+  );
+  assertEquals(
+    resolveDesktopWebViewSettings({
+      capabilities: { fs: { write: ["$APPDATA", "$CACHE", "$DOCUMENTS"] } },
+    }).downloadDirs,
+    ["data", "cache", "documents"],
+  );
+  assertEquals(
+    resolveDesktopWebViewSettings({ capabilities: { fs: {} } }).downloadDirs,
+    ["data", "cache"],
+  );
+  assertEquals(
+    resolveDesktopWebViewSettings({ capabilities: { fs: { write: [] } } }).downloadDirs,
+    undefined,
+  );
 });
 
 Deno.test("Wave 2: mute, PiP, mediaState, and media-state events", async () => {

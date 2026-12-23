@@ -662,6 +662,7 @@ export class NativeViewTracker {
       entry.clippers = null;
       entry.scroller = null;
       entry.innerClippers = [];
+      entry.lastHitAt = -Infinity;
       this.kick();
     });
     this.#entries.set(slot.id, entry);

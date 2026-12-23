@@ -44,6 +44,16 @@ denext runtime version
 
 denext create my-app --yes
 cd my-app
+if [ "${DENEXT_MIN_DEP_AGE:-}" = "0" ]; then
+  # Within 24h of a new major/package release (e.g. @denext/auth 5.0.0), `deno task dev`
+  # spawns `deno run` which reads deno.json's minimumDependencyAge rather than DENEXT_MIN_DEP_AGE.
+  # Exclude only jsr:@denext/* in this ephemeral smoke app so npm's hold stays intact.
+  denext deno eval '
+    const cfg = JSON.parse(await Deno.readTextFile("deno.json"));
+    cfg.minimumDependencyAge = { age: 1440, exclude: ["jsr:@denext/*"] };
+    await Deno.writeTextFile("deno.json", JSON.stringify(cfg, null, 2) + "\n");
+  '
+fi
 mkdir -p tests
 cat > tests/smoke.test.ts <<'TS'
 // denext's Deno (src/build/deno-version.ts isSupportedDenextRuntime): its identity marker,

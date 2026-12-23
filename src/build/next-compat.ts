@@ -2799,7 +2799,7 @@ export function catalogResolverPlugin(
     name: all ? "denext-node-modules-resolver" : "denext-pnpm-catalog-resolver",
     setup(build) {
       const cache = createNodeResolveCache();
-      build.onStart(() => {
+      build.onStart?.(() => {
         cache.pkgJson.clear();
         cache.resolved.clear();
         cache.selfPkg.clear();
