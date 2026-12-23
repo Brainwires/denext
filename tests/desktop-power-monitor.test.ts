@@ -10,6 +10,7 @@ import { assertEquals, assertRejects } from "@std/assert";
 import {
   createMockPowerMonitorBackend,
   createNativePowerMonitorBackend,
+  createOsPowerMonitorBackend,
   createPowerMonitor,
   getBatteryState,
   getSystemIdleState,
@@ -39,6 +40,7 @@ import {
 } from "../src/desktop/power-monitor.ts";
 import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
 import { createFakeDesktopRuntime, until } from "./helpers/desktop-fake-runtime.ts";
+import { withDenoProps } from "./helpers/deno-stub.ts";
 
 Deno.test("powerMonitor: injectable backend dispatches all 6 events and cleans up on unsubscribe", async () => {
   const backend = createMockPowerMonitorBackend({
@@ -375,4 +377,369 @@ Deno.test("Windows parsers: battery, idle time, and thermal zones", () => {
   // 3232 decikelvin = 50.05 C -> nominal; 3582 decikelvin = 85.05 C -> serious
   assertEquals(parseWindowsThermalState([3232]), "nominal");
   assertEquals(parseWindowsThermalState([3582]), "serious");
+});
+
+Deno.test("parsers: edge cases across macOS, Linux, and Windows", () => {
+  // macOS edge cases
+  assertEquals(parseMacOsIdleTime(`"HIDIdleTime" = ${"9".repeat(400)}`), -1);
+  assertEquals(parseMacOsBatteryState("InternalBattery-0 50%; discharging;"), "battery");
+  assertEquals(parseMacOsThermalState(`CPU_Speed_Limit = ${"9".repeat(400)}`), "nominal");
+  assertEquals(parseMacOsThermalState("CPU_Speed_Limit = 100"), "nominal");
+  assertEquals(parseMacOsThermalState("Thermal_Level = 0"), "nominal");
+  assertEquals(parseMacOsThermalState("Thermal_Level = 1"), "fair");
+  assertEquals(parseMacOsThermalState("Thermal_Level = 3"), "critical");
+  assertEquals(parseMacOsThermalState("status: trap"), "critical");
+  assertEquals(parseMacOsThermalState("status: heavy load"), "serious");
+  assertEquals(parseMacOsThermalState("status: moderate warning"), "fair");
+  assertEquals(parseMacOsThermalState("status: ok"), "nominal");
+
+  // Linux edge cases
+  assertEquals(
+    parseLinuxPowerSupply([
+      {},
+      { type: "USB", online: "1" },
+      { type: "USB", online: "0" },
+      { type: "UPS", online: "1" },
+      { type: "Battery" },
+      { type: "Battery", status: "Not charging" },
+    ]),
+    "ac",
+  );
+  assertEquals(
+    parseLinuxPowerSupply([{ type: "Battery", status: "Discharging", capacity: "invalid" }]),
+    "battery",
+  );
+  assertEquals(parseLinuxIdleTime("IdleHint=yes\nIdleSinceHintUSec=0\n"), 0);
+  assertEquals(parseLinuxIdleTime("unparseable"), -1);
+
+  // Windows edge cases
+  assertEquals(
+    parseWindowsBatteryState("PowerLineStatus=Online\nEnergySaverStatus=On\n"),
+    "low-power",
+  );
+  assertEquals(parseWindowsBatteryState("PowerLineStatus=Offline\n"), "battery");
+  assertEquals(
+    parseWindowsBatteryState("PowerLineStatus=Offline\nBatteryLifePercent=0.1\n"),
+    "low-power",
+  );
+  assertEquals(parseWindowsBatteryState("BatteryStatus=1\n"), "battery");
+  assertEquals(parseWindowsBatteryState("EnergySaverStatus=On\n"), "low-power");
+  assertEquals(parseWindowsBatteryState("unknown"), "ac");
+});
+
+Deno.test("powerMonitor: native EventTarget fallback, optional hooks, bridge edge cases, and noop/dispose", async () => {
+  // Null native backend
+  assertEquals(createNativePowerMonitorBackend(null as never), null);
+
+  // Empty native object exercises default return branches
+  const emptyNative = createNativePowerMonitorBackend({});
+  assertEquals(await emptyNative!.getSystemIdleTime(), -1);
+  assertEquals(await emptyNative!.getBatteryState(), "ac");
+  assertEquals(await emptyNative!.getThermalState(), "nominal");
+
+  // Native with getSystemIdleState, isScreenLocked, and EventTarget fallback (addEventListener)
+  const etListeners = new Map<string, Set<(ev: unknown) => void>>();
+  const etNative = createNativePowerMonitorBackend({
+    getSystemIdleState: () => "locked",
+    isScreenLocked: () => true,
+    addEventListener(type, fn) {
+      const s = etListeners.get(type) ?? new Set();
+      s.add(fn);
+      etListeners.set(type, s);
+    },
+    removeEventListener(type, fn) {
+      etListeners.get(type)?.delete(fn);
+    },
+  });
+  const pmEt = createPowerMonitor(etNative!);
+  assertEquals(await pmEt.getSystemIdleState(10), "locked");
+  assertEquals(await etNative!.isScreenLocked!(), true);
+
+  const etEvents: string[] = [];
+  pmEt.onSuspend(() => etEvents.push("suspend"));
+  pmEt.onResume(() => etEvents.push("resume"));
+  pmEt.onLockScreen(() => etEvents.push("lock"));
+  pmEt.onUnlockScreen(() => etEvents.push("unlock"));
+  pmEt.onBatteryStateChange((s) => etEvents.push(`batt:${s}`));
+  pmEt.onThermalStateChange((s) => etEvents.push(`therm:${s}`));
+  for (
+    const [ev, detail] of [
+      ["suspend", undefined],
+      ["resume", undefined],
+      ["lock-screen", undefined],
+      ["unlock-screen", undefined],
+      ["battery-state-change", "low-power"],
+      ["thermal-state-change", "critical"],
+    ] as const
+  ) {
+    for (const fn of etListeners.get(ev) ?? []) fn({ detail });
+  }
+  assertEquals(etEvents, [
+    "suspend",
+    "resume",
+    "lock",
+    "unlock",
+    "batt:low-power",
+    "therm:critical",
+  ]);
+  // dispose() tears down active subscription directly
+  pmEt.dispose();
+  assertEquals(etListeners.get("suspend")?.size, 0);
+
+  // Backend without subscribe + non-finite idle time + mock helpers
+  const noSubPm = createPowerMonitor({
+    getSystemIdleTime: () => Number.NaN,
+    getBatteryState: () => "ac",
+    getThermalState: () => "nominal",
+  });
+  const stopNoSub = noSubPm.onSuspend(() => {});
+  assertEquals(await noSubPm.getSystemIdleTime(), -1);
+  stopNoSub();
+  noSubPm.dispose();
+
+  const mock = createMockPowerMonitorBackend();
+  const mockPm = createPowerMonitor(mock);
+  const thermalSeen: PowerThermalState[] = [];
+  mockPm.onThermalStateChange((s) => thermalSeen.push(s));
+  mock.setScreenLocked(true);
+  assertEquals(await mockPm.getSystemIdleState(60), "locked");
+  mock.setThermalState("nominal"); // duplicate no-op
+  mock.emitThermalStateChange("fair");
+  assertEquals(thermalSeen, ["fair"]);
+  mockPm.dispose();
+
+  // Bridge edge cases: non-numeric seconds, thermal-state-change, bare string payloads, unknown idle state
+  const rt = createFakeDesktopRuntime({
+    powerMonitor: {
+      getSystemIdleTime: () => ({ seconds: "bad" }),
+      getSystemIdleState: () => ({ state: "weird" }),
+      getBatteryState: () => ({ state: "ac" }),
+      getThermalState: () => ({ state: "nominal" }),
+    },
+  });
+  const restoreRt = rt.install();
+  const restorePm = setPowerMonitorBackend(null);
+  try {
+    assertEquals(await getSystemIdleTime(), -1);
+    assertEquals(await getSystemIdleState(10), "unknown");
+    const bridgeEvents: string[] = [];
+    const stops = [
+      onResume(() => bridgeEvents.push("resume")),
+      onLockScreen(() => bridgeEvents.push("lock")),
+      onUnlockScreen(() => bridgeEvents.push("unlock")),
+      onBatteryStateChange((s) => bridgeEvents.push(`b:${s}`)),
+      onThermalStateChange((s) => bridgeEvents.push(`t:${s}`)),
+    ];
+    await until(() => rt.openStreams() === 1);
+    rt.emit("powerMonitor", "resume", null);
+    rt.emit("powerMonitor", "lock-screen", null);
+    rt.emit("powerMonitor", "unlock-screen", null);
+    rt.emit("powerMonitor", "battery-state-change", "battery");
+    rt.emit("powerMonitor", "thermal-state-change", { state: "serious" });
+    rt.emit("powerMonitor", "thermal-state-change", "critical");
+    await until(() => bridgeEvents.length === 6);
+    assertEquals(bridgeEvents, [
+      "resume",
+      "lock",
+      "unlock",
+      "b:battery",
+      "t:serious",
+      "t:critical",
+    ]);
+    for (const s of stops) s();
+    await until(() => rt.openStreams() === 0);
+  } finally {
+    restorePm();
+    resetDesktopBridgeForTesting();
+    restoreRt();
+  }
+});
+
+Deno.test("createOsPowerMonitorBackend: deterministic darwin, linux, windows, unknown probes and polling", async () => {
+  const enc = new TextEncoder();
+  type ProbeResult = { success: boolean; stdout: string } | "throw";
+  let probeHandler: (cmd: string, args: string[]) => ProbeResult = () => ({
+    success: false,
+    stdout: "",
+  });
+
+  class FakeCommand {
+    #cmd: string;
+    #args: string[];
+    constructor(cmd: string, opts?: { args?: string[] }) {
+      this.#cmd = cmd;
+      this.#args = opts?.args ?? [];
+    }
+    output(): Promise<{ success: boolean; stdout: Uint8Array }> {
+      const res = probeHandler(this.#cmd, this.#args);
+      if (res === "throw") return Promise.reject(new Error("spawn-failed"));
+      return Promise.resolve({ success: res.success, stdout: enc.encode(res.stdout) });
+    }
+  }
+
+  let files: Record<string, string> = {};
+  let dirs: Record<string, Array<{ name: string; isDirectory: boolean; isFile: boolean }>> = {};
+  let throwReadDir = false;
+
+  const fakeReadTextFile = (path: string): Promise<string> => {
+    if (path in files) return Promise.resolve(files[path]);
+    return Promise.reject(new Deno.errors.NotFound(path));
+  };
+  const fakeReadDir = async function* (path: string) {
+    if (throwReadDir) throw new Error("no-sysfs");
+    for (const entry of dirs[path] ?? []) yield entry;
+  };
+
+  await withDenoProps(
+    { Command: FakeCommand, readTextFile: fakeReadTextFile, readDir: fakeReadDir },
+    async () => {
+      // 1. macOS (darwin) probes: success + failure + throw
+      probeHandler = (cmd, args) => {
+        if (cmd === "ioreg") return { success: true, stdout: '"HIDIdleTime" = 15000000000' };
+        if (cmd === "pmset" && args[1] === "batt") {
+          return { success: true, stdout: "Now drawing from 'Battery Power'\n 50%; discharging;" };
+        }
+        if (cmd === "pmset" && args[1] === "therm") {
+          return { success: true, stdout: "CPU_Speed_Limit = 75" };
+        }
+        return { success: true, stdout: "lowpowermode 0" };
+      };
+      const mac = createOsPowerMonitorBackend({ os: "darwin", pollIntervalMs: 0 });
+      assertEquals(await mac.getSystemIdleTime(), 15);
+      assertEquals(await mac.isScreenLocked!(), false);
+      assertEquals(await mac.getBatteryState(), "battery");
+      assertEquals(await mac.getThermalState(), "fair");
+      mac.subscribe!(() => {})(); // pollMs <= 0 no-op
+
+      probeHandler = () => "throw";
+      assertEquals(await mac.getSystemIdleTime(), -1);
+      assertEquals(await mac.getBatteryState(), "ac");
+      assertEquals(await mac.getThermalState(), "nominal");
+
+      // 2. Linux probes: xssstate, loginctl fallback, screen lock, sysfs battery & thermal
+      probeHandler = (cmd, args) => {
+        if (cmd === "xssstate") return { success: true, stdout: "24000\n" };
+        if (cmd === "loginctl" && args.includes("LockedHint")) {
+          return { success: true, stdout: "LockedHint=yes\n" };
+        }
+        return { success: true, stdout: "IdleHint=no\n" };
+      };
+      dirs = {
+        "/sys/class/power_supply": [{ name: "BAT0", isDirectory: true, isFile: false }],
+        "/sys/class/thermal": [
+          { name: "cooling_device0", isDirectory: true, isFile: false },
+          { name: "thermal_zone0", isDirectory: true, isFile: false },
+          { name: "thermal_zone1", isDirectory: true, isFile: false },
+        ],
+      };
+      files = {
+        "/sys/class/power_supply/BAT0/type": "Battery\n",
+        "/sys/class/power_supply/BAT0/status": "Discharging\n",
+        "/sys/class/power_supply/BAT0/capacity": "40\n",
+        "/sys/class/thermal/thermal_zone0/temp": "82000\n",
+      };
+      const linux = createOsPowerMonitorBackend({ os: "linux", pollIntervalMs: 0 });
+      assertEquals(await linux.getSystemIdleTime(), 24);
+      assertEquals(await linux.isScreenLocked!(), true);
+      assertEquals(await linux.getBatteryState(), "battery");
+      assertEquals(await linux.getThermalState(), "serious");
+
+      // Fallback from xssstate failure -> loginctl, plus loginctl failure & sysfs readDir errors
+      probeHandler = (cmd) =>
+        cmd === "xssstate"
+          ? { success: false, stdout: "" }
+          : { success: true, stdout: "IdleHint=no\n" };
+      assertEquals(await linux.getSystemIdleTime(), 0);
+      probeHandler = () => ({ success: false, stdout: "" });
+      assertEquals(await linux.getSystemIdleTime(), -1);
+      assertEquals(await linux.isScreenLocked!(), false);
+      throwReadDir = true;
+      assertEquals(await linux.getBatteryState(), "ac");
+      assertEquals(await linux.getThermalState(), "nominal");
+      throwReadDir = false;
+
+      // 3. Windows probes: powershell idle, battery, thermal + failure
+      probeHandler = (_cmd, args) => {
+        const script = args[2] ?? "";
+        if (script.includes("GetLastInputInfo")) return { success: true, stdout: "9500\r\n" };
+        if (script.includes("PowerStatus")) {
+          return { success: true, stdout: "PowerLineStatus=Offline\r\nBatteryLifePercent=55\r\n" };
+        }
+        return { success: true, stdout: "3582\r\n" };
+      };
+      const win = createOsPowerMonitorBackend({ os: "windows", pollIntervalMs: 0 });
+      assertEquals(await win.getSystemIdleTime(), 9);
+      assertEquals(await win.getBatteryState(), "battery");
+      assertEquals(await win.getThermalState(), "serious");
+
+      probeHandler = () => ({ success: false, stdout: "" });
+      assertEquals(await win.getSystemIdleTime(), -1);
+      assertEquals(await win.getBatteryState(), "ac");
+      assertEquals(await win.getThermalState(), "nominal");
+
+      // 4. Unknown OS
+      const unknown = createOsPowerMonitorBackend({ os: "freebsd", pollIntervalMs: 0 });
+      assertEquals(await unknown.getSystemIdleTime(), -1);
+      assertEquals(await unknown.getBatteryState(), "ac");
+      assertEquals(await unknown.getThermalState(), "nominal");
+
+      // 5. Polling subscribe() emits transitions when battery & thermal change
+      let tickStep = 0;
+      probeHandler = (cmd, args) => {
+        if (cmd === "pmset" && args[1] === "batt") {
+          return {
+            success: true,
+            stdout: tickStep === 0
+              ? "Now drawing from 'AC Power'"
+              : "Now drawing from 'Battery Power'\n 50%; discharging;",
+          };
+        }
+        if (cmd === "pmset" && args[1] === "therm") {
+          const out = tickStep === 0 ? "CPU_Speed_Limit = 100" : "CPU_Speed_Limit = 50";
+          tickStep++;
+          return { success: true, stdout: out };
+        }
+        return { success: true, stdout: "" };
+      };
+      const polling = createOsPowerMonitorBackend({ os: "darwin", pollIntervalMs: 10 });
+      const transitions: string[] = [];
+      const stopPoll = polling.subscribe!((ev, ...args) => {
+        transitions.push(`${ev}:${String(args[0])}`);
+      });
+      try {
+        await until(() => transitions.length >= 2, 1000);
+        assertEquals(transitions, ["battery-state-change:battery", "thermal-state-change:serious"]);
+      } finally {
+        stopPoll();
+      }
+    },
+  );
+
+  // Missing Deno.Command / readDir / readTextFile + resolveDefaultBackend native vs NOOP_BACKEND
+  await withDenoProps(
+    { Command: undefined, readDir: undefined, readTextFile: undefined },
+    async () => {
+      const l = createOsPowerMonitorBackend({ os: "linux", pollIntervalMs: 0 });
+      assertEquals(await l.getSystemIdleTime(), -1);
+      assertEquals(await l.getBatteryState(), "ac");
+      assertEquals(await l.getThermalState(), "nominal");
+    },
+  );
+
+  await withDenoProps(
+    { desktop: { powerMonitor: { getSystemIdleTime: () => 77 } } },
+    async () => {
+      const pm = createPowerMonitor();
+      assertEquals(await pm.getSystemIdleTime(), 77);
+      pm.dispose();
+    },
+  );
+
+  await withDenoProps({ build: undefined, desktop: undefined }, async () => {
+    const pm = createPowerMonitor();
+    assertEquals(await pm.getSystemIdleTime(), 0);
+    assertEquals(await pm.getBatteryState(), "ac");
+    assertEquals(await pm.getThermalState(), "nominal");
+    pm.dispose();
+  });
 });

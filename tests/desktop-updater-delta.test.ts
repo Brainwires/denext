@@ -10,11 +10,15 @@ import {
   type DeltaPatchEntry,
   DeltaPatchError,
   generateEd25519KeyPair,
+  importDeltaVerifyKey,
   inspectBlockDeltaHeader,
+  isDeltaPatchEntry,
   selectDeltaPatch,
   signDeltaPatch,
   signDeltaPayloadBytes,
+  verifyArchiveSignature,
   verifyDeltaPatchSignature,
+  verifyDeltaPayloadBytes,
 } from "../src/desktop/updater-delta.ts";
 import {
   applyDesktopUpdate,
@@ -547,4 +551,186 @@ Deno.test("updater: prepareDesktopUpdate applies signed delta for modified overl
     await Deno.remove(feed2, { recursive: true }).catch(() => {});
     await Deno.remove(dataDir, { recursive: true }).catch(() => {});
   }
+});
+
+// ---------------------------------------------------------------------------------------------
+// 6. Edge-case validation, malformed varints/opcodes, hash collisions, and key formats.
+
+Deno.test("updater-delta: rejects invalid blockSize, header fields, varints, opcodes, bounds, and caps", async () => {
+  const oldBytes = pseudoRandomBytes(2048, 0x5555);
+  const newBytes = oldBytes.slice();
+  newBytes[50] ^= 0xff;
+
+  // Invalid blockSize in createBlockDelta
+  const eBsLow = await assertRejects(
+    () => createBlockDelta(oldBytes, newBytes, { blockSize: 8 }),
+    DeltaPatchError,
+  );
+  assertEquals(eBsLow.code, "invalid_format");
+  await assertRejects(
+    () => createBlockDelta(oldBytes, newBytes, { blockSize: 2 * 1024 * 1024 }),
+    DeltaPatchError,
+  );
+
+  // Rolling hash collision (same Adler-16 (a=2, b=30), different bytes) -> exercises findMatchingBlock miss
+  const blkA = new Uint8Array(16);
+  blkA[1] = 2;
+  const blkB = new Uint8Array(16);
+  blkB[0] = 1;
+  blkB[2] = 1;
+  const collDelta = await createBlockDelta(blkA, blkB, { blockSize: 16 });
+  assertEquals(await applyBlockDelta(blkA, collDelta), blkB);
+
+  const valid = await createBlockDelta(oldBytes, newBytes);
+  const hdr = valid.slice(0, 84);
+
+  const makePatched = (ops: number[], targetSize = 10) => {
+    const out = new Uint8Array(84 + ops.length);
+    out.set(hdr, 0);
+    new DataView(out.buffer).setBigUint64(12, BigInt(targetSize), false);
+    out.set(ops, 84);
+    return out;
+  };
+
+  // Truncated header (< 85 bytes)
+  await assertRejects(() => applyBlockDelta(oldBytes, new Uint8Array(40)), DeltaPatchError);
+
+  // targetSize > Number.MAX_SAFE_INTEGER
+  const hugeTarget = valid.slice();
+  new DataView(hugeTarget.buffer).setBigUint64(12, 0xffff_ffff_ffff_ffffn, false);
+  const eHuge = await assertRejects(() => applyBlockDelta(oldBytes, hugeTarget), DeltaPatchError);
+  assertEquals(eHuge.code, "size_exceeded");
+
+  // Non-zero flags & invalid header blockSize
+  const badFlags = valid.slice();
+  new DataView(badFlags.buffer).setUint16(6, 1, false);
+  await assertRejects(() => applyBlockDelta(oldBytes, badFlags), DeltaPatchError);
+
+  const badHdrBs = valid.slice();
+  new DataView(badHdrBs.buffer).setUint32(8, 4, false);
+  await assertRejects(() => applyBlockDelta(oldBytes, badHdrBs), DeltaPatchError);
+
+  // expectedBaseSha256 & expectedTargetSha256 mismatches
+  const eExpBase = await assertRejects(
+    () => applyBlockDelta(oldBytes, valid, { expectedBaseSha256: "0".repeat(64) }),
+    DeltaPatchError,
+  );
+  assertEquals(eExpBase.code, "base_mismatch");
+  const eExpTgt = await assertRejects(
+    () => applyBlockDelta(oldBytes, valid, { expectedTargetSha256: "f".repeat(64) }),
+    DeltaPatchError,
+  );
+  assertEquals(eExpTgt.code, "target_mismatch");
+
+  // Varint errors: truncated, non-canonical (0x80 0x00), > MAX_SAFE_INTEGER, overlong (8 continuation bytes)
+  await assertRejects(() => applyBlockDelta(oldBytes, makePatched([0x01, 0x80])), DeltaPatchError);
+  await assertRejects(
+    () => applyBlockDelta(oldBytes, makePatched([0x01, 0x80, 0x00, 0x01, 0x00])),
+    DeltaPatchError,
+  );
+  await assertRejects(
+    () =>
+      applyBlockDelta(
+        oldBytes,
+        makePatched([0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f, 0x00]),
+      ),
+    DeltaPatchError,
+  );
+  await assertRejects(
+    () =>
+      applyBlockDelta(
+        oldBytes,
+        makePatched([0x01, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01, 0x00]),
+      ),
+    DeltaPatchError,
+  );
+
+  // COPY zero-length & COPY output-bounds exceeded
+  await assertRejects(
+    () => applyBlockDelta(oldBytes, makePatched([0x01, 0x00, 0x00, 0x00])),
+    DeltaPatchError,
+  );
+  const eCopyOut = await assertRejects(
+    () => applyBlockDelta(oldBytes, makePatched([0x01, 0x00, 0x20, 0x00], 10)),
+    DeltaPatchError,
+  );
+  assertEquals(eCopyOut.code, "bounds_exceeded");
+
+  // INSERT zero-length, truncated literal bytes, output-bounds exceeded
+  await assertRejects(
+    () => applyBlockDelta(oldBytes, makePatched([0x02, 0x00, 0x00])),
+    DeltaPatchError,
+  );
+  const eInsTrunc = await assertRejects(
+    () => applyBlockDelta(oldBytes, makePatched([0x02, 0x05, 0xaa, 0x00], 10)),
+    DeltaPatchError,
+  );
+  assertEquals(eInsTrunc.code, "bounds_exceeded");
+  const eInsOut = await assertRejects(
+    () => applyBlockDelta(oldBytes, makePatched([0x02, 0x04, 1, 2, 3, 4, 0x00], 2)),
+    DeltaPatchError,
+  );
+  assertEquals(eInsOut.code, "bounds_exceeded");
+
+  // maxOperations exceeded, unknown opcode, missing OP_END, short output size
+  const eMaxOps = await assertRejects(
+    () => applyBlockDelta(oldBytes, valid, { maxOperations: 1 }),
+    DeltaPatchError,
+  );
+  assertEquals(eMaxOps.code, "size_exceeded");
+  await assertRejects(() => applyBlockDelta(oldBytes, makePatched([0x99, 0x00])), DeltaPatchError);
+  await assertRejects(
+    () => applyBlockDelta(oldBytes, valid.subarray(0, valid.length - 1)),
+    DeltaPatchError,
+  );
+  await assertRejects(
+    () => applyBlockDelta(oldBytes, makePatched([0x02, 0x01, 0xaa, 0x00], 10)),
+    DeltaPatchError,
+  );
+});
+
+Deno.test("updater-delta: key formats (raw 32-byte Ed25519, PEM), guard/selector & archive signature edge cases", async () => {
+  const ed = await generateEd25519KeyPair();
+  const spkiBytes = Uint8Array.from(atob(ed.publicKey), (c) => c.charCodeAt(0));
+  const raw32B64 = btoa(String.fromCharCode(...spkiBytes.subarray(12)));
+  const pem = `-----BEGIN PUBLIC KEY-----\n${ed.publicKey}\n-----END PUBLIC KEY-----`;
+
+  // Import raw 32-byte Ed25519 key & PEM key
+  const rawKey = await importDeltaVerifyKey(raw32B64);
+  const pemKey = await importDeltaVerifyKey(pem);
+  const payload = new TextEncoder().encode("verify-me");
+  const sig = await signDeltaPayloadBytes(ed.privateKey, payload);
+  assertEquals(await verifyDeltaPayloadBytes(rawKey, sig, payload), true);
+  assertEquals(await verifyDeltaPayloadBytes(pemKey, sig, payload), true);
+  assertEquals(await verifyDeltaPayloadBytes(rawKey, "not!valid!base64", payload), false);
+
+  // 44-byte non-Ed25519 SPKI DER hits isEd25519SpkiDer mismatch branch
+  const bogus44 = new Uint8Array(44);
+  bogus44[0] = 0x31;
+  await assertRejects(() => importDeltaVerifyKey(btoa(String.fromCharCode(...bogus44))));
+
+  // isDeltaPatchEntry / selectDeltaPatch invalid inputs
+  assertEquals(isDeltaPatchEntry(null), false);
+  assertEquals(selectDeltaPatch(null, "1.0.0", "a".repeat(64)), null);
+  assertEquals(selectDeltaPatch({ deltas: [null as never] }, "1.0.0", "a".repeat(64)), null);
+  assertEquals(await verifyDeltaPatchSignature({} as DeltaPatchEntry, ed.publicKey), false);
+
+  // verifyDeltaPatchSignature with invalid key string returns false
+  const dummyEntry: DeltaPatchEntry = {
+    fromVersion: "1.0.0",
+    url: "https://example.test/a.dnxd",
+    sha256: "a".repeat(64),
+    signature: sig,
+    size: 100,
+    baseSha256: "b".repeat(64),
+    targetSha256: "c".repeat(64),
+  };
+  assertEquals(await verifyDeltaPatchSignature(dummyEntry, "!!!bad-key!!!"), false);
+
+  // verifyArchiveSignature: digest-signed archive + bad public key
+  const archive = new TextEncoder().encode("archive-contents");
+  const digestBytes = new TextEncoder().encode(await sha256Hex(archive));
+  const digestSig = await signDeltaPayloadBytes(ed.privateKey, digestBytes);
+  assertEquals(await verifyArchiveSignature(archive, digestSig, ed.publicKey), true);
+  assertEquals(await verifyArchiveSignature(archive, digestSig, "!!!bad-key!!!"), false);
 });

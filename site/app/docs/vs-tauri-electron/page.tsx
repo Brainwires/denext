@@ -182,8 +182,7 @@ export default function VsTauriElectron() {
         Every number below was recorded directly by <code>scripts/bench/run.ts</code> into{" "}
         <code>benchmarks/results.json</code> on <strong>macOS arm64</strong>{" "}
         (<code>darwin/aarch64</code>, 18 cores) running{" "}
-        <code>denext 3.0.0-denext.52 (Brainwires)</code>{" "}
-        (Deno 3.0.0-denext.52, V8 15.9.128.65-rusty).
+        <code>denext 5.0 pinned runtime (Brainwires)</code> (V8 15.9.128.65-rusty).
       </p>
 
       <h3>Core runtime, SSR, routing &amp; build</h3>

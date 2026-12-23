@@ -574,3 +574,197 @@ Deno.test("window client: openWindow forwards persistState key and resolves posi
     restore();
   }
 });
+
+Deno.test("window-store: key validation, corrupt/malformed entries, debounce flush, LRU eviction, and DPI fallbacks", async () => {
+  // Invalid persistState keys
+  assertEquals(resolvePersistStateKey("../bad", "main"), undefined);
+  assertEquals(resolvePersistStateKey(true, "../bad"), undefined);
+  assertEquals(resolvePersistStateKey(undefined, "main", "../bad"), undefined);
+  assertEquals(resolvePersistStateKey(undefined, "main"), undefined);
+
+  // Parsing malformed bounds, states (partial fields & non-object), and session (invalid/duplicate)
+  const malformed = JSON.stringify({
+    bounds: {
+      good: { x: 10, y: 20, width: 300, height: 200 },
+      badRect: "not-an-object",
+      scaleOnly: { x: 0, y: 0, width: 100, height: 100 },
+      maxOnly: { x: 0, y: 0, width: 100, height: 100 },
+    },
+    states: {
+      good: null,
+      scaleOnly: { scaleFactor: 2 },
+      maxOnly: { maximized: true },
+    },
+    session: [
+      null,
+      { key: "../bad", url: "/ok" },
+      { key: "good", url: "https://external.example" },
+      { key: "good", url: "/ok" },
+      { key: "good", url: "/duplicate" },
+    ],
+  });
+  const warnings: string[] = [];
+  const writes: string[] = [];
+  const store1 = openWindowStore("/virtual", {
+    warn: (m) => warnings.push(m),
+    debounceMs: 5,
+    read: () => malformed,
+    write: (_p, text) => void writes.push(text),
+  });
+  assertEquals(store1.state("good"), { x: 10, y: 20, width: 300, height: 200 });
+  assertEquals(store1.state("scaleOnly"), { x: 0, y: 0, width: 100, height: 100, scaleFactor: 2 });
+  assertEquals(store1.state("maxOnly"), { x: 0, y: 0, width: 100, height: 100, maximized: true });
+  assertEquals(store1.lastSession().length, 1);
+
+  // Invalid rect ignored; setState clears extra state when maximized/scaleFactor omitted
+  store1.setBounds("bad", { x: Number.NaN, y: 0, width: 0, height: 0 });
+  assertEquals(store1.bounds("bad"), undefined);
+  store1.setState("maxOnly", { x: 1, y: 2, width: 100, height: 100 });
+  assertEquals(store1.state("maxOnly"), { x: 1, y: 2, width: 100, height: 100 });
+
+  // Debounced timer flush fires automatically
+  await new Promise((r) => setTimeout(r, 30));
+  assert(writes.length >= 1, "debounced write must fire");
+
+  // LRU eviction past MAX_KEYS (256)
+  for (let i = 0; i < 260; i++) {
+    store1.setState(`win-${i}`, { x: i, y: 0, width: 100, height: 100, maximized: true });
+  }
+  assertEquals(store1.bounds("win-0"), undefined);
+  assert(store1.bounds("win-259") !== undefined);
+  store1.flush();
+
+  // Bounds as non-object, corrupt non-Error parse throw, and non-Error write throw
+  const store2 = openWindowStore("/virtual", {
+    warn: (m) => warnings.push(m),
+    read: () => JSON.stringify({ bounds: null }),
+    write: () => {
+      throw "disk-full-string";
+    },
+  });
+  store2.setBounds("a", { x: 0, y: 0, width: 100, height: 100 });
+  store2.flush();
+  assert(warnings.some((w) => w.includes("disk-full-string")));
+
+  // clampToScreens: screen missing workArea & invalid scaleFactor
+  const screenNoWorkArea = {
+    id: 9,
+    bounds: { x: 0, y: 0, width: 1000, height: 800 },
+    workArea: undefined as unknown as DesktopRect,
+    scaleFactor: 0,
+    isPrimary: true,
+  };
+  assertEquals(
+    clampToScreens({ x: 5000, y: 5000, width: 400, height: 300 }, [screenNoWorkArea]),
+    { x: 600, y: 500, width: 400, height: 300 },
+  );
+});
+
+Deno.test("attachWindowStatePersistence: disabled, explicit bounds overrides, fallback screens, and minimal windows", () => {
+  const store = openWindowStore(undefined, { warn: () => {} });
+
+  // Disabled persistence returns inert attachment
+  const win0 = new FakePersistWindow({ x: 0, y: 0, width: 400, height: 300 }, MAC_PRIMARY);
+  const disabled = attachWindowStatePersistence(win0, store, { persistState: false });
+  assertEquals(disabled.key, undefined);
+  assertEquals(disabled.appliedBounds, undefined);
+  disabled.dispose();
+
+  // Saved state with partial explicitBounds overrides (x, y, width, height) & throwing screens()
+  store.setState("main", { x: 100, y: 120, width: 600, height: 400, maximized: true });
+  for (const explicitBounds of [{ x: 10 }, { y: 20 }, { width: 350 }, { height: 250 }]) {
+    const w = new FakePersistWindow({ x: 0, y: 0, width: 400, height: 300 }, MAC_PRIMARY);
+    const att = attachWindowStatePersistence(w, store, {
+      persistState: true,
+      explicitBounds,
+      screens: () => {
+        throw new Error("no-screens");
+      },
+    });
+    assertEquals(att.restoredMaximized, false);
+    att.dispose();
+  }
+
+  // restoreBounds: false skips saved state; explicit x/y skips position preset
+  const wSkip = new FakePersistWindow({ x: 0, y: 0, width: 400, height: 300 }, null);
+  const attSkipX = attachWindowStatePersistence(wSkip, store, {
+    persistState: true,
+    restoreBounds: false,
+    position: "center",
+    explicitBounds: { x: 5 },
+    screens: () => [MAC_PRIMARY],
+  });
+  assertEquals(attSkipX.appliedBounds, undefined);
+  attSkipX.dispose();
+
+  const attSkipY = attachWindowStatePersistence(wSkip, store, {
+    persistState: true,
+    restoreBounds: false,
+    position: "center",
+    explicitBounds: { y: 5 },
+    screens: () => [MAC_PRIMARY],
+  });
+  assertEquals(attSkipY.appliedBounds, undefined);
+  attSkipY.dispose();
+
+  // applyPresetAttachment fallbacks: getScreen() null -> non-primary screens[0], empty screens -> undefined, defaultSize/800x600
+  const minimalNoBounds: PersistableWindow = Object.assign(new EventTarget(), {
+    getBounds: () => null,
+    getScreen: () => null,
+    setBounds: () => {},
+  });
+  const attNoScreens = attachWindowStatePersistence(minimalNoBounds, store, {
+    persistState: "empty-scr",
+    position: "center",
+    screens: () => [],
+  });
+  assertEquals(attNoScreens.appliedBounds, undefined);
+  // Move event when getBounds() returns null -> persistCurrent skips cleanly
+  minimalNoBounds.dispatchEvent(new Event("move"));
+  attNoScreens.dispose();
+
+  const attFallbackScreen = attachWindowStatePersistence(minimalNoBounds, store, {
+    persistState: "non-primary",
+    position: "top-left",
+    screens: () => [LEFT_SECONDARY],
+  });
+  assertEquals(attFallbackScreen.appliedBounds, { x: -1920, y: 0, width: 800, height: 600 });
+  attFallbackScreen.dispose();
+
+  // resolvePresetSize with explicitBounds.width/height and defaultSize
+  const attSized = attachWindowStatePersistence(minimalNoBounds, store, {
+    persistState: "sized-1",
+    position: "top-left",
+    explicitBounds: { width: 500 },
+    defaultSize: { height: 350 },
+    screens: () => [MAC_PRIMARY],
+  });
+  assertEquals(attSized.appliedBounds, { x: 0, y: 25, width: 500, height: 350 });
+  attSized.dispose();
+
+  // Window without getNormalBounds, throwing getScreen(), and maximize -> fallback to previous normal bounds
+  let curBounds: DesktopRect | null = { x: 50, y: 60, width: 420, height: 310 };
+  let isMax = false;
+  const noNormalWin: PersistableWindow = Object.assign(new EventTarget(), {
+    getBounds: () => curBounds,
+    isMaximized: () => isMax,
+    getScreen: () => {
+      throw new Error("screen-err");
+    },
+  });
+  const attNoNorm = attachWindowStatePersistence(noNormalWin, store, {
+    persistState: "no-normal",
+  });
+  noNormalWin.dispatchEvent(new Event("move"));
+  isMax = true;
+  curBounds = { x: 0, y: 0, width: 1440, height: 900 };
+  noNormalWin.dispatchEvent(new Event("maximize"));
+  assertEquals(store.state("no-normal"), {
+    x: 50,
+    y: 60,
+    width: 420,
+    height: 310,
+    maximized: true,
+  });
+  attNoNorm.dispose();
+});
