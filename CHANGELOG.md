@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [5.1.0] - 2026-12-23
+
 ### Added
 
 - **Desktop Migration (`denext migrate --from tauri` & `--from electron`)**: Auto-detect and migrate Tauri v1/v2 (`tauri.conf.json`, capabilities ACLs, Rust `#[tauri::command]` audit, `@tauri-apps/*` compat shims + `--codemod`) and Electron (`package.json`, `electron-builder.*`, `forge.config.*`, `BrowserWindow`/`ipcMain`/`contextBridge`/native addon scanning & bridge scaffolding) with full `--check [--json]` dry-run reports.
@@ -24123,7 +24125,8 @@ reconciler, the router, the middleware runner, **and** the linter together.
   `notFound()`, middleware, client navigation, and the lint plugin — 75 passing.
   Ships a tiny in-memory DOM shim so reconciler tests need no third-party DOM.
 
-[Unreleased]: https://github.com/Brainwires/denext/compare/v5.0.1...development
+[Unreleased]: https://github.com/Brainwires/denext/compare/v5.1.0...development
+[5.1.0]: https://jsr.io/@denext/denext@5.1.0
 [5.0.1]: https://jsr.io/@denext/denext@5.0.1
 [5.0.0]: https://jsr.io/@denext/denext@5.0.0
 [4.33.1]: https://jsr.io/@denext/denext@4.33.1

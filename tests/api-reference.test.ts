@@ -153,6 +153,7 @@ Deno.test("API reference: every parent left unlinked is a platform type, not an 
   const platform = new Set([
     "Array",
     "AsyncDisposable",
+    "AsyncIterable",
     "AsyncIterableIterator",
     "Disposable",
     "Error",
