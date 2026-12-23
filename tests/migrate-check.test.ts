@@ -20,9 +20,13 @@ import {
   shellPathArg,
 } from "../src/build/migrate-check.ts";
 import { dryRunMigration, mfs, type PlannedChange } from "../src/build/migrate-io.ts";
-import { migrateCommand } from "../src/cli/commands/migrate.ts";
+import { createMigrateCommand } from "../src/cli/commands/migrate.ts";
 import { capture, makeCtx, stubExit } from "./_cli-coverage-helpers.ts";
 import { boundedOutput } from "./helpers/bounded-command.ts";
+
+const migrateCommand = createMigrateCommand(undefined, {
+  rule: { cutoff: null, exclude: [], source: "env" },
+});
 
 const REPO_ROOT = fromFileUrl(new URL("..", import.meta.url));
 const REMIX_FIXTURE = fromFileUrl(new URL("./fixtures/remix-app", import.meta.url));
@@ -667,6 +671,7 @@ Deno.test({
       await writeTree(dir, NEXT_APP);
       const before = await snapshot(dir);
       const out = await boundedOutput(Deno.execPath(), {
+        env: { DENEXT_MIN_DEP_AGE: "0" },
         args: [
           "run",
           "--no-prompt",
@@ -705,6 +710,7 @@ Deno.test({
       await writeTree(dir, NEXT_APP);
       const before = await snapshot(dir);
       const out = await boundedOutput(Deno.execPath(), {
+        env: { DENEXT_MIN_DEP_AGE: "0" },
         args: [
           "run",
           "--no-prompt",

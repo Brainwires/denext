@@ -11,8 +11,12 @@ import { carryPackageManagerPatches, convertPatch } from "../src/build/migrate-p
 import { migrateProject } from "../src/build/migrate.ts";
 import { checkMigration } from "../src/build/migrate-check.ts";
 import { dryRunMigration } from "../src/build/migrate-io.ts";
-import { migrateCommand } from "../src/cli/commands/migrate.ts";
+import { createMigrateCommand } from "../src/cli/commands/migrate.ts";
 import { capture, makeCtx } from "./_cli-coverage-helpers.ts";
+
+const migrateCommand = createMigrateCommand(undefined, {
+  rule: { cutoff: null, exclude: [], source: "env" },
+});
 
 const FIXTURES = fromFileUrl(new URL("./fixtures/migrate-patches/", import.meta.url));
 const RUNTIME = "3.0.0-denext.3";
