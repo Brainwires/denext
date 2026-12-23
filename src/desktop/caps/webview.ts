@@ -47,7 +47,7 @@
  * @module
  */
 
-import { dirname, fromFileUrl, isAbsolute, join, resolve } from "@std/path";
+import { dirname, fromFileUrl, isAbsolute, join, resolve, SEPARATOR } from "@std/path";
 import { bytesToBase64 } from "../../mobile/base64.ts";
 import type { DesktopAppDirs } from "../app-dirs.ts";
 import { type DesktopCapability, DesktopCapError } from "../extension.ts";
@@ -699,13 +699,9 @@ function assertCleanFilePathname(pathname: string, name: string): void {
 /** Whether the running OS defaults to case-insensitive filesystem matching. */
 const CASE_INSENSITIVE_FS = Deno.build.os === "windows" || Deno.build.os === "darwin";
 
-/** Normalize a resolved path for overlap checks (strip trailing sep except root; fold case on Win/macOS). */
+/** Normalize a resolved path for overlap checks (fold case on Win/macOS). */
 function normalizeForOverlap(path: string): string {
-  const sep = Deno.build.os === "windows" ? "\\" : "/";
-  let n = resolve(path);
-  if (n.length > 1 && n.endsWith(sep) && !/^[A-Za-z]:\\$/.test(n)) {
-    n = n.slice(0, -1);
-  }
+  const n = resolve(path);
   return CASE_INSENSITIVE_FS ? n.toLowerCase() : n;
 }
 
@@ -713,9 +709,8 @@ function normalizeForOverlap(path: string): string {
 function lexicalPathsOverlap(base: string, target: string): boolean {
   const b = normalizeForOverlap(base);
   const t = normalizeForOverlap(target);
-  const sep = Deno.build.os === "windows" ? "\\" : "/";
-  const bPrefix = b.endsWith(sep) ? b : b + sep;
-  const tPrefix = t.endsWith(sep) ? t : t + sep;
+  const bPrefix = b.endsWith(SEPARATOR) ? b : b + SEPARATOR;
+  const tPrefix = t.endsWith(SEPARATOR) ? t : t + SEPARATOR;
   return t === b || t.startsWith(bPrefix) || b.startsWith(tPrefix);
 }
 

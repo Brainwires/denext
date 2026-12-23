@@ -14,6 +14,7 @@ export const SERIAL_TESTS: readonly string[] = [
   // Sets and restores DENEXT_SERVER_ACTIONS_ENCRYPTION_KEY around each case (the bound-action key).
   "tests/action-bound.test.ts",
   "tests/action-ids-exposure.test.ts",
+  "tests/audit-501-runtime-plugins.test.ts",
   "tests/auth-example.test.ts",
   // Sets and restores DENEXT_BOOT_DDL around each case (the revocation-list boot check).
   "tests/auth-revocation-boot.test.ts",

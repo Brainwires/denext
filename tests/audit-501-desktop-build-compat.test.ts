@@ -331,8 +331,8 @@ Deno.test("[31] WebView file:// blocks Windows drive roots, symlink escapes, and
     const linkErr = await assertRejects(
       () =>
         host.create({
-          fileUrl: `file://${join(publicDir, "leak.html")}`,
-          readAccessUrl: `file://${publicDir}`,
+          fileUrl: toFileUrl(join(publicDir, "leak.html")).href,
+          readAccessUrl: toFileUrl(publicDir).href,
           bounds: BOUNDS,
         }),
       DesktopCapError,
@@ -343,8 +343,8 @@ Deno.test("[31] WebView file:// blocks Windows drive roots, symlink escapes, and
     const danglingErr = await assertRejects(
       () =>
         host.create({
-          fileUrl: `file://${join(publicDir, "dangling.html")}`,
-          readAccessUrl: `file://${publicDir}`,
+          fileUrl: toFileUrl(join(publicDir, "dangling.html")).href,
+          readAccessUrl: toFileUrl(publicDir).href,
           bounds: BOUNDS,
         }),
       DesktopCapError,
@@ -357,8 +357,8 @@ Deno.test("[31] WebView file:// blocks Windows drive roots, symlink escapes, and
       const caseErr = await assertRejects(
         () =>
           host.create({
-            fileUrl: `file://${join(lowerData, "secret.html")}`,
-            readAccessUrl: `file://${lowerData}`,
+            fileUrl: toFileUrl(join(lowerData, "secret.html")).href,
+            readAccessUrl: toFileUrl(lowerData).href,
             bounds: BOUNDS,
           }),
         DesktopCapError,
@@ -1606,6 +1606,109 @@ Deno.test("[49] catalogResolverPlugin caches package.json reads per build and re
       // deno-lint-ignore no-explicit-any
       (Deno as any).readTextFile = origRead;
       await esbuild.stop();
+    }
+  });
+});
+
+Deno.test("[coverage-501] webview file:// dangling symlink, trailing slash dirs, and root guard", async () => {
+  await withTempDir(async (dir) => {
+    const appData = join(dir, "appdata") + "/";
+    const appCache = join(dir, "appcache") + "/";
+    const publicDir = join(dir, "public");
+    await Deno.mkdir(appData, { recursive: true });
+    await Deno.mkdir(appCache, { recursive: true });
+    await Deno.mkdir(publicDir, { recursive: true });
+
+    const dangling = join(publicDir, "dangling.html");
+    await Deno.symlink(join(dir, "nonexistent-target.html"), dangling);
+
+    const host = createWebViewHost({
+      window: { createWebView: () => makeFakeWebView(1) } as Any,
+      api: { version: 72, capabilities: 0xffffffff, webViewEngines: ["webkit"] } as Any,
+      dirs: { data: appData, cache: appCache, documents: join(dir, "docs") },
+      settings: () => ({
+        limit: 4,
+        allowedOrigins: null,
+        allowFileUrls: true,
+        downloadDirs: ["data"],
+      }),
+      appOrigins: () => ["https://app.local"],
+      emit: () => {},
+    });
+
+    await assertRejects(
+      () =>
+        host.create({
+          fileUrl: toFileUrl(dangling).href,
+          readAccessUrl: toFileUrl(publicDir).href,
+          bounds: BOUNDS,
+        }),
+      DesktopCapError,
+    );
+
+    await assertRejects(
+      () =>
+        host.create({
+          fileUrl: toFileUrl(join(publicDir, "index.html")).href,
+          readAccessUrl: "file:///",
+          bounds: BOUNDS,
+        }),
+      DesktopCapError,
+    );
+
+    // Exercise ensureDir strict NotCapable error + generic mkdir catch in controlDownload save.
+    const view = makeFakeWebView(1);
+    const dlHost = createWebViewHost({
+      window: { id: 1, createWebView: () => view } as Any,
+      api: { webViewCapabilities: () => ({ supported: true, downloadEvents: true }) } as Any,
+      webViewClass: view.constructor,
+      dirs: {
+        data: join(dir, "appdata"),
+        cache: join(dir, "appcache"),
+        documents: join(dir, "docs"),
+      },
+      settings: () => ({
+        limit: 4,
+        allowedOrigins: null,
+        downloadDirs: ["data"],
+      }),
+      appOrigins: () => ["https://app.local"],
+      emit: () => {},
+    });
+    const created = await dlHost.methods.webViewCreate.handler(
+      { options: { url: "https://example.com", bounds: BOUNDS, downloads: "app" } },
+      CTX,
+    ) as { id: string };
+    const origMkdir = Deno.mkdir;
+    try {
+      // deno-lint-ignore no-explicit-any
+      (Deno as any).mkdir = () => Promise.reject(new Deno.errors.NotCapable("no write"));
+      const notCapErr = await assertRejects(
+        () =>
+          dlHost.methods.webViewCall.handler({
+            id: created.id,
+            method: "controlDownload",
+            args: {
+              download: 1,
+              action: "save",
+              target: { directory: "data", path: "sub/out.bin" },
+            },
+          }, CTX) as Promise<Any>,
+        DesktopCapError,
+      );
+      assertEquals(notCapErr.code, "forbidden");
+
+      // Non-NotCapable mkdir failure falls through best-effort to runtime controlDownload.
+      // deno-lint-ignore no-explicit-any
+      (Deno as any).mkdir = () => Promise.reject(new Error("transient eio"));
+      await dlHost.methods.webViewCall.handler({
+        id: created.id,
+        method: "controlDownload",
+        args: { download: 2, action: "save", target: { directory: "data", path: "sub/out2.bin" } },
+      }, CTX);
+    } finally {
+      // deno-lint-ignore no-explicit-any
+      (Deno as any).mkdir = origMkdir;
     }
   });
 });

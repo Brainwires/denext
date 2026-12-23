@@ -134,16 +134,15 @@ async function unpack(pack: Uint8Array, root: string): Promise<void> {
   const rootPrefix = resolvedRoot.endsWith(SEPARATOR) ? resolvedRoot : resolvedRoot + SEPARATOR;
   let at = start + length;
   for (const f of files) {
+    const path = f && typeof f === "object" && safeRelative(f.p)
+      ? resolve(resolvedRoot, ...f.p.split("/"))
+      : "";
     if (
-      !f || typeof f !== "object" || !safeRelative(f.p) ||
+      !path || !path.startsWith(rootPrefix) ||
       typeof f.s !== "number" || !Number.isInteger(f.s) || f.s < 0 ||
       at + f.s > pack.length
     ) {
       throw new Error(`malformed sidecar modules archive (${String(f?.p)})`);
-    }
-    const path = resolve(resolvedRoot, ...f.p.split("/"));
-    if (!path.startsWith(rootPrefix)) {
-      throw new Error(`malformed sidecar modules archive (${f.p})`);
     }
     await Deno.mkdir(dirname(path), { recursive: true });
     await Deno.writeFile(path, pack.subarray(at, at + f.s), f.m ? { mode: 0o755 } : {});

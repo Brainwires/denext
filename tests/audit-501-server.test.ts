@@ -22,6 +22,9 @@ import { Suspense } from "../src/runtime/suspense.ts";
 import { parsePattern } from "../src/router/segments.ts";
 import { asyncProps } from "../src/runtime/async-props.ts";
 import { redisClient, RedisConnectionError, RespReader } from "../src/server/redis.ts";
+import { negotiateEncoding } from "../src/server/compress.ts";
+import { navDeferredBody, type NavDeferredValues } from "../src/server/nav-deferred.ts";
+import { armAuthTimer } from "../src/server/view-hub-common.ts";
 import { API_BATCH_HEADER, API_BATCH_PATH } from "../src/runtime/api-batch-protocol.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -721,4 +724,261 @@ Deno.test("[9] RespReader: handles large chunked bulk replies in linear time and
   assertEquals(replies.length, 2);
   assertEquals(replies[0], payload);
   assertEquals(replies[1], "OK");
+});
+
+Deno.test("[coverage-501] compress, nav-deferred, page-response slot-state, and view-hub-common branches", async () => {
+  // 1. compress.ts bare-token & parameterized branches.
+  assertEquals(negotiateEncoding("GZIP"), "gzip");
+  assertEquals(negotiateEncoding("gzip \t, br"), "gzip");
+  assertEquals(negotiateEncoding("x-gzip;q=0.8"), "gzip");
+  assertEquals(negotiateEncoding("*;q=0.5", ["br", "gzip"]), "br");
+  assertEquals(negotiateEncoding("identity;q=1", ["br"]), null);
+
+  // 2. nav-deferred.ts cancel() and pull() error branches.
+  let returned = false;
+  const cancelValues = {
+    settled() {
+      return {
+        next: () => new Promise(() => {}),
+        return: () => {
+          returned = true;
+          return Promise.resolve({ done: true as const, value: undefined });
+        },
+        throw: (e: unknown) => Promise.reject(e),
+        [Symbol.asyncIterator]() {
+          return this;
+        },
+      };
+    },
+  } as unknown as NavDeferredValues;
+  const r1 = navDeferredBody('{"ok":1}', cancelValues).getReader();
+  await r1.read();
+  await r1.cancel();
+  assert(returned);
+
+  const errValues = {
+    settled() {
+      return {
+        next: () => Promise.reject(new Error("deferred boom")),
+        return: () => Promise.resolve({ done: true as const, value: undefined }),
+        throw: (e: unknown) => Promise.reject(e),
+        [Symbol.asyncIterator]() {
+          return this;
+        },
+      };
+    },
+  } as unknown as NavDeferredValues;
+  const r2 = navDeferredBody('{"ok":1}', errValues).getReader();
+  await r2.read();
+  let pullErr = false;
+  try {
+    await r2.read();
+  } catch {
+    pullErr = true;
+  }
+  assert(pullErr);
+
+  // 3. view-hub-common.ts armAuthTimer re-arm, false-stop, and stopped-before-fire branches.
+  let checks = 0;
+  const instA = {
+    stopped: false,
+    attached: true,
+    authTimer: undefined as ReturnType<typeof setTimeout> | undefined,
+  };
+  armAuthTimer(instA, () => 5, () => {
+    checks++;
+    return Promise.resolve(checks < 2);
+  });
+  await waitFor(() => checks >= 2, "armAuthTimer re-armed and stopped");
+  clearTimeout(instA.authTimer);
+
+  let ranStopped = false;
+  const instB = {
+    stopped: false,
+    attached: true,
+    authTimer: undefined as ReturnType<typeof setTimeout> | undefined,
+  };
+  armAuthTimer(instB, () => 5, () => {
+    ranStopped = true;
+    return Promise.resolve(true);
+  });
+  instB.stopped = true;
+  await new Promise((r) => setTimeout(r, 20));
+  assertEquals(ranStopped, false);
+
+  const instC = {
+    stopped: false,
+    attached: true,
+    authTimer: undefined as ReturnType<typeof setTimeout> | undefined,
+  };
+  armAuthTimer(instC, () => 5, () => {
+    instC.attached = false;
+    return Promise.resolve(true);
+  });
+  await new Promise((r) => setTimeout(r, 25));
+  assertEquals(instC.authTimer, undefined);
+
+  // 4. page-response.ts slot-state branches: `/`, rule headers, x-middleware-* strip, throwing mw.
+  const dir = await writeTempApp({
+    "layout.tsx": `import { h } from "${jsx()}";\n` +
+      "export default function R(p){ return h('html', null, h('body', null, [p.children, p.panel])); }\n",
+    "page.tsx":
+      `import { h } from "${jsx()}";\nexport default function(){ return h('b', null, 'HOME'); }\n`,
+    "other/page.tsx":
+      `import { h } from "${jsx()}";\nexport default function(){ return h('b', null, 'OTHER'); }\n`,
+    "crash/page.tsx":
+      `import { h } from "${jsx()}";\nexport const middleware = ({ render }) => render();\nexport default function(){ throw new Error('page-mw-boom'); }\n`,
+    "@panel/default.tsx":
+      `import { h } from "${jsx()}";\nexport default function(){ return h('i', null, 'PDEF'); }\n`,
+    "@panel/ok/page.tsx":
+      `import { h } from "${jsx()}";\nexport default function(){ return h('i', null, 'POK'); }\n`,
+    "@panel/boom/page.tsx":
+      `import { h } from "${jsx()}";\nexport default function(){ return h('i', null, 'PBOOM'); }\n`,
+  });
+  try {
+    const manifest = await scanRoutes(dir);
+    let sawForgedMwHeader = false;
+    const mw = createMiddlewareRunner({
+      middleware: (req) => {
+        const p = new URL(req.url).pathname;
+        if (p === "/ok") {
+          if (req.headers.has("x-middleware-subrequest")) sawForgedMwHeader = true;
+        }
+        if (p === "/denied") return new Response("denied body", { status: 403 });
+        if (p === "/boom") throw new Error("mw crash");
+        return undefined;
+      },
+    });
+    const app = createApp({
+      getManifest: () => manifest,
+      load: defaultLoader,
+      getMiddleware: () => mw,
+      basePath: "/app",
+      headerRules: [{ source: "/ok", headers: [{ key: "x-slot-rule", value: "applied" }] }],
+    });
+    const resOk = await app(
+      new Request("http://localhost/app/other", {
+        headers: {
+          "x-denext-nav": "1",
+          "x-middleware-subrequest": "forged",
+          "x-denext-slot-state": JSON.stringify({
+            panel: "/ok",
+            children: "/",
+          }),
+        },
+      }),
+    );
+    assertEquals(resOk.status, 200);
+    assertEquals(resOk.headers.get("x-slot-rule"), "applied");
+    assertEquals(sawForgedMwHeader, false);
+    await resOk.text();
+
+    const resBoom = await app(
+      new Request("http://localhost/app/other", {
+        headers: {
+          "x-denext-nav": "1",
+          "x-denext-slot-state": JSON.stringify({
+            panel: "/boom",
+            denied: "/denied",
+            children: "/does-not-exist",
+          }),
+        },
+      }),
+    );
+    assertEquals(resBoom.status, 200);
+    const boomText = await resBoom.text();
+    assert(!boomText.includes("PBOOM"), "throwing middleware fails closed for remembered slot");
+
+    // Page with `export const middleware` whose render throws exercises recover() in servePage.
+    const resCrash = await app(new Request("http://localhost/app/crash"));
+    assertEquals(resCrash.status, 500);
+    await resCrash.text();
+  } finally {
+    await Deno.remove(dir, { recursive: true }).catch(() => {});
+  }
+
+  // 5. live-views.ts: resync(), replayPending() after authExpires, and storeOp error handling.
+  let allow = true;
+  let storeMode: "type" | "other" = "type";
+  const viewId = `cov501-resync-${crypto.randomUUID()}`;
+  defineLiveView<{ n: number }, { type: "noop" }, { n: number }>({
+    id: viewId,
+    init: (p) => [p],
+    update: (_m, m) => [m],
+    view: (m) => h("p", null, String(m.n)),
+    authorize: () => allow,
+  });
+  interface ResyncConn extends ViewConn {
+    frames: Any[];
+  }
+  const hub = createLiveViewHub<ResyncConn>({
+    limits: () => ({
+      maxViewsPerConnection: 1,
+      maxViewBytesPerConnection: 64 * 1024,
+      viewResumeSeconds: 0.04,
+      maxParkedViews: 10,
+      maxSubscriptionInputBytes: 1024,
+      channelAuthTtlSeconds: 0.02,
+      viewTokenMaxAgeSeconds: 86_400,
+    }),
+    store: () => ({
+      take: () => Promise.resolve(null),
+      set: () =>
+        Promise.reject(
+          storeMode === "type" ? new TypeError("non-serializable") : new Error("store down"),
+        ),
+      delete: () => Promise.resolve(),
+    }),
+    sendFrame: (c, text) => c.frames.push(JSON.parse(text)),
+    sendError: (c, code, reason, extra) => c.frames.push({ type: "error", code, reason, ...extra }),
+    withConnContext: (_c, fn) => Promise.resolve(fn()),
+    connContext: (c) => ({ origin: c.origin, url: `${c.origin}/`, cookie: "", peerId: c.peerId }),
+    isConnected: () => true,
+    render: (_c, fn) => fn(),
+    backPressured: () => false,
+    armRecover: () => {},
+  });
+  const conn: ResyncConn = {
+    peerId: "resync-1",
+    origin: "http://localhost",
+    views: new Map(),
+    frames: [],
+  };
+  try {
+    const props = JSON.stringify({ n: 7 });
+    const token = await signLiveViewToken(viewId, props, Date.now());
+    await hub.mount(conn, { type: "view-mount", vid: "v1", view: viewId, props, token });
+    await waitFor(() => conn.frames.some((f) => f.type === "view-render"), "initial view-render");
+    // Mounting a second view exceeds maxViewsPerConnection=1 -> "limit" error.
+    await hub.mount(conn, { type: "view-mount", vid: "v2", view: viewId, props, token });
+    assert(conn.frames.some((f) => f.type === "error" && f.code === "limit" && f.subId === "v2"));
+    await new Promise((r) => setTimeout(r, 35));
+    const before = conn.frames.length;
+    hub.resync(conn, "v1");
+    await waitFor(() => conn.frames.length > before, "resync after expired auth");
+    await new Promise((r) => setTimeout(r, 35));
+    const beforeAll = conn.frames.length;
+    conn.recoverViews = new Set(["v1"]);
+    hub.replayPending(conn);
+    await waitFor(() => conn.frames.length > beforeAll, "replayPending after expired auth");
+    // Park via drop() (exercises TypeError storeOp), let resume window expire, remount & drop with generic error.
+    hub.drop(conn);
+    await new Promise((r) => setTimeout(r, 60));
+    storeMode = "other";
+    await hub.mount(conn, { type: "view-mount", vid: "v1", view: viewId, props, token });
+    await waitFor(() => conn.views.has("v1"), "remount after park expiry");
+    hub.drop(conn);
+    await new Promise((r) => setTimeout(r, 60));
+    await hub.mount(conn, { type: "view-mount", vid: "v1", view: viewId, props, token });
+    await waitFor(() => conn.views.has("v1"), "remount after second drop");
+    allow = false;
+    await new Promise((r) => setTimeout(r, 35));
+    hub.resync(conn, "v1");
+    await waitFor(
+      () => conn.frames.some((f) => f.type === "error" && f.code === "denied"),
+      "resync denied on revoke",
+    );
+  } finally {
+    hub.dispose();
+  }
 });

@@ -64,8 +64,14 @@ import {
   createSupabaseMiddleware,
   resetServerSupabaseWasmCacheForTesting,
 } from "../packages/supabase/server.ts";
-import { readSupabaseAsset } from "../packages/supabase/assets.ts";
-import { readSkiaAsset } from "../packages/skia/assets.ts";
+import {
+  readSupabaseAsset,
+  resolveSupabaseAssetsDir,
+  syncSupabaseAssets,
+} from "../packages/supabase/assets.ts";
+import { SUPABASE_WASM_DIR_ENV } from "../packages/supabase/constants.ts";
+import { readSkiaAsset, resolveSkiaAssetsDir, syncSkiaAssets } from "../packages/skia/assets.ts";
+import { SKIA_ASSETS_DIR_ENV } from "../packages/skia/constants.ts";
 import {
   createLeanFfiKernel,
   type LeanCommandResult,
@@ -1408,4 +1414,222 @@ Deno.test("[59] Pages Router paramsListed and handler accept string-form getStat
   const miss = await handler(new Request("http://localhost/posts/nope"));
   assert(miss);
   assertEquals(miss.status, 404);
+});
+
+Deno.test("[coverage-501] skia/supabase assets and pages-router prerendered error/miss branches", async () => {
+  const dir = await Deno.makeTempDir({ prefix: "denext_cov501_plugins_" });
+  const prevSkiaEnv = Deno.env.get(SKIA_ASSETS_DIR_ENV);
+  const prevSupaEnv = Deno.env.get(SUPABASE_WASM_DIR_ENV);
+  try {
+    // 1. skia/assets.ts: missing file, directory, env lookup, and syncSkiaAssets throw.
+    assertEquals(await readSkiaAsset(dir, "canvaskit.js"), null);
+    await Deno.mkdir(join(dir, "canvaskit.js"));
+    assertEquals(await readSkiaAsset(dir, "canvaskit.js"), null);
+    const skiaEnvDir = join(dir, "skia-env");
+    await Deno.mkdir(skiaEnvDir, { recursive: true });
+    await Deno.writeTextFile(join(skiaEnvDir, "canvaskit.js"), "// js");
+    await Deno.writeFile(join(skiaEnvDir, "canvaskit.wasm"), new Uint8Array([0, 97, 115, 109]));
+    Deno.env.set(SKIA_ASSETS_DIR_ENV, skiaEnvDir);
+    const resolvedSkia = await resolveSkiaAssetsDir(dir);
+    assertEquals(resolvedSkia?.source, "env");
+    Deno.env.delete(SKIA_ASSETS_DIR_ENV);
+    const nmSkia = join(
+      dir,
+      "node_modules",
+      "@brainwires",
+      "react-skia-pack",
+      "public",
+      "wasm",
+      "canvaskit",
+    );
+    await Deno.mkdir(nmSkia, { recursive: true });
+    await Deno.writeTextFile(join(nmSkia, "canvaskit.js"), "// nm js");
+    await Deno.writeFile(join(nmSkia, "canvaskit.wasm"), new Uint8Array([0, 97, 115, 109]));
+    const resolvedNmSkia = await resolveSkiaAssetsDir(dir);
+    assertEquals(resolvedNmSkia?.source, "node_modules");
+    await assertRejects(
+      () => syncSkiaAssets({ projectRoot: dir, sourceDir: join(dir, "nope") }),
+      Error,
+      "could not locate CanvasKit assets",
+    );
+
+    // 2. supabase/assets.ts: missing file, directory, env lookup, and syncSupabaseAssets throw.
+    assertEquals(await readSupabaseAsset(dir, "supabase_client_wasm.js"), null);
+    await Deno.mkdir(join(dir, "supabase_client_wasm.js"));
+    assertEquals(await readSupabaseAsset(dir, "supabase_client_wasm.js"), null);
+    const supaEnvDir = join(dir, "supa-env");
+    await Deno.mkdir(supaEnvDir, { recursive: true });
+    await Deno.writeTextFile(join(supaEnvDir, "supabase_client_wasm.js"), "// js");
+    await Deno.writeFile(
+      join(supaEnvDir, "supabase_client_wasm_bg.wasm"),
+      new Uint8Array([0, 97, 115, 109]),
+    );
+    Deno.env.set(SUPABASE_WASM_DIR_ENV, supaEnvDir);
+    const resolvedSupa = await resolveSupabaseAssetsDir(dir);
+    assertEquals(resolvedSupa?.source, "env");
+    Deno.env.delete(SUPABASE_WASM_DIR_ENV);
+    await assertRejects(
+      () => syncSupabaseAssets({ projectRoot: dir, sourceDir: join(dir, "nope") }),
+      Error,
+      "could not locate",
+    );
+
+    // 3. pages-router/src/handler/prerendered.ts: missing index.html, cached htmlLoaded,
+    // failing cache.set, non-200 live/pair regen, and throwing background regen.
+    const staticDir = join(dir, "static");
+    const pageDir = join(staticDir, "p");
+    await Deno.mkdir(pageDir, { recursive: true });
+    await Deno.writeTextFile(
+      join(pageDir, "props.json"),
+      JSON.stringify({ props: { n: 1 }, revalidate: 1 }),
+    );
+    const noHtmlState = createHandlerState({
+      getScan: () => ({
+        pages: [],
+        api: [],
+        app: null,
+        document: null,
+        error: null,
+        notFound: null,
+        serverError: null,
+      }),
+      load: () => Promise.resolve({}),
+      staticDir,
+    });
+    // Missing index.html returns null and caches htmlLoaded=true.
+    assertEquals(
+      await servePrerendered(noHtmlState, "/p", false, () => Promise.resolve(new Response("x"))),
+      null,
+    );
+    assertEquals(
+      await servePrerendered(noHtmlState, "/p", false, () => Promise.resolve(new Response("x"))),
+      null,
+    );
+
+    // With index.html + failing cache.set + non-200 live regen + throwing background regen + non-200 pair.
+    const page2Dir = join(staticDir, "p2");
+    await Deno.mkdir(page2Dir, { recursive: true });
+    await Deno.writeTextFile(join(page2Dir, "index.html"), "<h1>v1</h1>");
+    await Deno.writeTextFile(
+      join(page2Dir, "props.json"),
+      JSON.stringify({ props: { n: 1 }, revalidate: 1 }),
+    );
+    const badCache = {
+      get: () => Promise.resolve(null),
+      set: () => Promise.reject(new Error("cache write down")),
+      delete: () => Promise.resolve(),
+      purgeTag: () => Promise.resolve(),
+      clear: () => Promise.resolve(),
+    } as unknown as PageCache;
+    const stBad = createHandlerState({
+      getScan: () => ({
+        pages: [],
+        api: [],
+        app: null,
+        document: null,
+        error: null,
+        notFound: null,
+        serverError: null,
+      }),
+      load: () => Promise.resolve({}),
+      staticDir,
+      pageCache: badCache,
+    });
+    const rSeed = await servePrerendered(
+      stBad,
+      "/p2",
+      false,
+      () => Promise.resolve(new Response("not found", { status: 404 })),
+    );
+    assertEquals(rSeed?.status, 200);
+    await rSeed?.text();
+    // Already seeded, cache miss → live regen returning 404 passes through.
+    const rLive404 = await servePrerendered(
+      stBad,
+      "/p2",
+      false,
+      () => Promise.resolve(new Response("not found", { status: 404 })),
+    );
+    assertEquals(rLive404?.status, 404);
+    await rLive404?.text();
+
+    // Stale entry triggers background regen: throwing regen backs off, then 200 regen with failing pair.
+    const staleCache = new PageCache();
+    await staleCache.set("pages:html:/p2", {
+      body: "<h1>old</h1>",
+      status: 200,
+      path: "/p2",
+      expiresAt: Infinity,
+      staleAt: Date.now() - 1000,
+      tags: [],
+    });
+    const stStale = createHandlerState({
+      getScan: () => ({
+        pages: [],
+        api: [],
+        app: null,
+        document: null,
+        error: null,
+        notFound: null,
+        serverError: null,
+      }),
+      load: () => Promise.resolve({}),
+      staticDir,
+      pageCache: staleCache,
+    });
+    const rThrow = await servePrerendered(
+      stStale,
+      "/p2",
+      false,
+      () => Promise.reject(new Error("regen crash")),
+    );
+    assertEquals(rThrow?.status, 200);
+    await rThrow?.text();
+    await new Promise((r) => setTimeout(r, 20));
+
+    // Re-stale and trigger 200 regen with non-200 pair, then throwing pair.
+    await staleCache.set("pages:html:/p2", {
+      body: "<h1>old</h1>",
+      status: 200,
+      path: "/p2",
+      expiresAt: Infinity,
+      staleAt: Date.now() - 1000,
+      tags: [],
+    });
+    const rPair404 = await servePrerendered(
+      stStale,
+      "/p2",
+      false,
+      () => Promise.resolve(new Response("<h1>new</h1>", { status: 200 })),
+      () => Promise.resolve(new Response("gone", { status: 404 })),
+    );
+    assertEquals(rPair404?.status, 200);
+    await rPair404?.text();
+    await new Promise((r) => setTimeout(r, 20));
+
+    await staleCache.set("pages:html:/p2", {
+      body: "<h1>old2</h1>",
+      status: 200,
+      path: "/p2",
+      expiresAt: Infinity,
+      staleAt: Date.now() - 1000,
+      tags: [],
+    });
+    const rPairErr = await servePrerendered(
+      stStale,
+      "/p2",
+      false,
+      () => Promise.resolve(new Response("<h1>new2</h1>", { status: 200 })),
+      () => Promise.reject(new Error("pair boom")),
+    );
+    assertEquals(rPairErr?.status, 200);
+    await rPairErr?.text();
+    await new Promise((r) => setTimeout(r, 20));
+  } finally {
+    if (prevSkiaEnv === undefined) Deno.env.delete(SKIA_ASSETS_DIR_ENV);
+    else Deno.env.set(SKIA_ASSETS_DIR_ENV, prevSkiaEnv);
+    if (prevSupaEnv === undefined) Deno.env.delete(SUPABASE_WASM_DIR_ENV);
+    else Deno.env.set(SUPABASE_WASM_DIR_ENV, prevSupaEnv);
+    await Deno.remove(dir, { recursive: true }).catch(() => {});
+  }
 });

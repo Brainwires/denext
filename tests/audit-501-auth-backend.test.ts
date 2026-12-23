@@ -65,6 +65,10 @@ import {
   targetFor,
 } from "../packages/backend/src/webhooks.ts";
 import { FunctionHost } from "../packages/backend/src/functions.ts";
+import {
+  deleteCurrent,
+  deleteVersion as deleteObjectVersion,
+} from "../packages/backend/src/storage-versions.ts";
 import { csvFromJson, rowsFromCsv } from "../packages/backend/src/rest-format.ts";
 import { RestError } from "../packages/backend/src/rest-parse.ts";
 import { fakeRealtimeClient } from "./helpers/fake-realtime-client.ts";
@@ -1365,5 +1369,239 @@ Deno.test("[rest-format] csvFromJson preserves exact numbers on slow path and ac
   // Leading/trailing whitespace quoting and empty/scalar arrays:
   assertEquals(csvFromJson('[{"a":" lead","b":"trail "}]'), 'a,b\n" lead","trail "\n');
   assertEquals(csvFromJson("[]"), "");
+  assertEquals(csvFromJson("[{}]"), "\n\n");
+  assertEquals(
+    csvFromJson('[{"b":false,"o":{"k":"v","n":1},"big":9007199254740993}]'),
+    'b,o,big\nfalse,"{""k"":""v"",""n"":1}",9007199254740993\n',
+  );
+  assertEquals(csvFromJson('[{"o":{"k":"v","n":1}}]'), 'o\n"{""k"":""v"",""n"":1}"\n');
   assertEquals(csvFromJson("[9007199254740993,2]"), "9007199254740993\n2\n");
+  let unterminatedAfterEscape = false;
+  try {
+    rowsFromCsv('a\n"x""unterminated');
+  } catch (e) {
+    unterminatedAfterEscape = e instanceof RestError;
+  }
+  assert(unterminatedAfterEscape);
+});
+
+Deno.test("[coverage-501] storage-meta-pg, storage-meta-sqlite, and storage-versions delete/lifecycle branches", async () => {
+  // 1. postgresMetaStore.deleteCurrentVersion with keep=false (scoped + service) and empty updates.
+  const baseRow = {
+    id: "obj-1",
+    bucket_id: "b",
+    name: "k.txt",
+    owner_id: USER_A,
+    version: "v1",
+    metadata: { size: 4 },
+    user_metadata: null,
+    is_delete_marker: false,
+    is_versioned: true,
+    archived_at: null,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+    last_accessed_at: "2026-01-01T00:00:00Z",
+  };
+  {
+    const sql = scriptedSql((q) => {
+      if (q.includes("for update")) return [{ j: JSON.stringify(baseRow) }];
+      if (q.includes("delete from storage.objects")) {
+        return [{ j: JSON.stringify({ id: "obj-1" }) }];
+      }
+      return [];
+    });
+    installPostgres({ sql, rls: { migrate: false } });
+    try {
+      const store = postgresMetaStore();
+      const scoped: Actor = { kind: "scoped", scope: scopeOf(USER_A) };
+      const delScoped = await store.deleteCurrentVersion(
+        { bucket: "b", name: "k.txt", markerVersion: "m1", isVersioned: false, keep: () => false },
+        scoped,
+        () => Promise.resolve(),
+      );
+      assertEquals(delScoped?.id, "obj-1");
+      const delService = await store.deleteCurrentVersion(
+        { bucket: "b", name: "k.txt", markerVersion: "m2", isVersioned: false, keep: () => false },
+        SERVICE,
+        () => Promise.resolve(),
+      );
+      assertEquals(delService?.id, "obj-1");
+    } finally {
+      installPostgres(undefined);
+    }
+  }
+  {
+    const sql = scriptedSql((q) => {
+      if (q.includes("for update")) return [{ j: JSON.stringify(baseRow) }];
+      if (q.includes("update storage.objects set archived_at")) return [];
+      if (q.includes("delete from storage.objects")) return [];
+      return [];
+    });
+    installPostgres({ sql, rls: { migrate: false } });
+    try {
+      const store = postgresMetaStore();
+      assertEquals(
+        await store.deleteCurrentVersion(
+          { bucket: "b", name: "k.txt", markerVersion: "m3", isVersioned: true, keep: () => true },
+          SERVICE,
+          () => Promise.resolve(),
+        ),
+        null,
+      );
+      assertEquals(
+        await store.deleteCurrentVersion(
+          {
+            bucket: "b",
+            name: "k.txt",
+            markerVersion: "m4",
+            isVersioned: false,
+            keep: () => false,
+          },
+          SERVICE,
+          () => Promise.resolve(),
+        ),
+        null,
+      );
+    } finally {
+      installPostgres(undefined);
+    }
+  }
+
+  // 2. sqliteMetaStore: checkDelete, noncurrentVersions, and expireNoncurrent.
+  const sq = sqliteMetaStore(":memory:");
+  try {
+    await sq.ready();
+    await sq.createBucket({
+      id: "b",
+      public: false,
+      file_size_limit: null,
+      allowed_mime_types: null,
+      versioning_status: "ENABLED",
+    }, SERVICE);
+    await sq.writeObject(
+      {
+        bucket_id: "b",
+        name: "doc.txt",
+        owner_id: USER_A,
+        version: "v1",
+        metadata: null,
+        user_metadata: null,
+        is_delete_marker: false,
+        is_versioned: true,
+      },
+      true,
+      SERVICE,
+    );
+    assertEquals((await sq.checkDelete("b", "doc.txt", undefined, SERVICE))?.version, "v1");
+    assertEquals((await sq.checkDelete("b", "doc.txt", "v1", SERVICE))?.version, "v1");
+    await sq.deleteCurrentVersion(
+      { bucket: "b", name: "doc.txt", markerVersion: "m1", isVersioned: true, keep: () => true },
+      SERVICE,
+      () => Promise.resolve(),
+    );
+    const noncur = await sq.noncurrentVersions("b", "", 10);
+    assert(noncur.length >= 1);
+    const expired = await sq.expireNoncurrent("b", 0, 0, 10);
+    assert(Array.isArray(expired));
+  } finally {
+    sq.close?.();
+  }
+
+  // 3. storage-versions: null returns and rollback cleanup on copy failure.
+  const removedKeys: string[] = [];
+  const fakeDriver = {
+    name: "mem",
+    put: (_b: string, k: string) =>
+      Promise.resolve({ key: k, size: 2, contentType: "text/plain", etag: "e" }),
+    get: () =>
+      Promise.resolve({
+        body: new ReadableStream({
+          start(c) {
+            c.enqueue(new Uint8Array([1, 2]));
+            c.close();
+          },
+        }),
+        size: 2,
+        contentType: "text/plain",
+        etag: "e",
+      }),
+    head: () => Promise.resolve({ key: "k.txt", size: 2, contentType: "text/plain", etag: "e" }),
+    remove: (_b: string, k: string) => {
+      removedKeys.push(k);
+      return Promise.resolve();
+    },
+    list: () => Promise.resolve({ objects: [], prefixes: [] }),
+  } as unknown as StorageDriver;
+  const nullMeta = {
+    deleteCurrentVersion: () => Promise.resolve(null),
+    deleteVersion: () => Promise.resolve(null),
+    expireNoncurrent: () => Promise.resolve([]),
+  } as unknown as MetaStore;
+  const bucket: ResolvedBucket = {
+    name: "b",
+    public: false,
+    maxSize: 1024,
+    allowedTypes: null,
+    versioning: "ENABLED",
+    lifecycle: {
+      rules: [{
+        id: "r1",
+        status: "Enabled",
+        filter: {},
+        noncurrentVersionExpiration: { noncurrentDays: 1 },
+      }],
+    },
+    authorize: () => true,
+  } as unknown as ResolvedBucket;
+  const rt = { driver: fakeDriver, meta: nullMeta } as unknown as StorageRuntime;
+  assertEquals(await deleteCurrent(rt, bucket, "missing.txt", SERVICE), null);
+  assertEquals(await deleteObjectVersion(rt, bucket, "missing.txt", "v1", SERVICE), null);
+
+  // Trigger sweepLifecycle on a successful deleteCurrent for a bucket with an enabled lifecycle rule.
+  let expiredCalled = false;
+  const okMeta = {
+    deleteCurrentVersion: () => Promise.resolve(baseRow as unknown as ObjectRow),
+    expireNoncurrent: () => {
+      expiredCalled = true;
+      return Promise.resolve([]);
+    },
+  } as unknown as MetaStore;
+  const sweepBucket: ResolvedBucket = {
+    ...bucket,
+    name: `b-sweep-${crypto.randomUUID()}`,
+  };
+  const delOk = await deleteCurrent(
+    { driver: fakeDriver, meta: okMeta } as unknown as StorageRuntime,
+    sweepBucket,
+    "k.txt",
+    SERVICE,
+  );
+  assertEquals(delOk?.id, "obj-1");
+  await settle();
+  assert(expiredCalled, "lifecycle sweep ran after deleteCurrent");
+
+  // Trigger `finally` cleanup when `deleteCurrentVersion` throws after `during` copied bytes.
+  const failMeta = {
+    deleteCurrentVersion: async (
+      _t: unknown,
+      _a: Actor,
+      during?: (cur: ObjectRow, keep: boolean) => Promise<void>,
+    ) => {
+      await during?.(baseRow as unknown as ObjectRow, true);
+      throw new Error("tx aborted");
+    },
+  } as unknown as MetaStore;
+  let caught = false;
+  try {
+    await deleteCurrent(
+      { driver: fakeDriver, meta: failMeta } as unknown as StorageRuntime,
+      bucket,
+      "k.txt",
+      SERVICE,
+    );
+  } catch {
+    caught = true;
+  }
+  assert(caught);
+  assert(removedKeys.length >= 1, "orphaned version copy cleaned up on rollback");
 });
