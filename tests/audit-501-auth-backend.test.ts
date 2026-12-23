@@ -1499,10 +1499,35 @@ Deno.test("[coverage-501] storage-meta-pg, storage-meta-sqlite, and storage-vers
       SERVICE,
       () => Promise.resolve(),
     );
+    await sq.writeObject(
+      {
+        bucket_id: "b",
+        name: "doc.txt",
+        owner_id: USER_A,
+        version: "v2",
+        metadata: null,
+        user_metadata: null,
+        is_delete_marker: false,
+        is_versioned: true,
+      },
+      true,
+      SERVICE,
+    );
+    await sq.deleteCurrentVersion(
+      { bucket: "b", name: "doc.txt", markerVersion: "m2", isVersioned: true, keep: () => true },
+      SERVICE,
+      () => Promise.resolve(),
+    );
     const noncur = await sq.noncurrentVersions("b", "", 10);
-    assert(noncur.length >= 1);
-    const expired = await sq.expireNoncurrent("b", 0, 0, 10);
-    assert(Array.isArray(expired));
+    assert(noncur.length >= 2);
+    // Keep newer / future cutoff branch (none expired).
+    assertEquals((await sq.expireNoncurrent("b", 365, 1, 10)).length, 0);
+    // Immediate expiry with limit=1 (exercises doomed.length < limit both true and false).
+    await new Promise((r) => setTimeout(r, 5));
+    const expiredOne = await sq.expireNoncurrent("b", 0, 0, 1);
+    assertEquals(expiredOne.length, 1);
+    const expiredRest = await sq.expireNoncurrent("b", 0, 0, 10);
+    assertEquals(expiredRest.length, 1);
   } finally {
     sq.close?.();
   }

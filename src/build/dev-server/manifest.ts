@@ -217,47 +217,58 @@ async function compatLoader(st: DevState, platform: Platform): Promise<ModuleLoa
   return load;
 }
 
-/** Recompute the Flight boundary for this generation (routes, client refs, server refs). */
-async function refreshBoundary(st: DevState, m: RouteManifest): Promise<void> {
-  const gen = st.generation;
-  if (st.boundaryGen === gen) return;
-  if (st.boundaryInFlight?.gen === gen) return await st.boundaryInFlight.promise;
-  const run = (async () => {
-    // Install this generation's platform-file redirects for the crawls below.
-    await devPlatformImports(st);
-    const routes = await computeBoundaryRoutes(st.paths.appDir, m.pages, {
-      npm: await compatNpmFinder(st),
-    });
-    const boundary = await scanBoundary(st, m);
-    if (st.generation !== gen) return;
-    // Swap boundary collections atomically after async scans settle so concurrent renders
-    // never observe transiently emptied client/server maps.
-    st.flightRoutes.clear();
-    for (const r of routes) st.flightRoutes.add(r);
-    st.flightClients.clear();
-    for (const [id, ref] of boundary.client) st.flightClients.set(id, ref);
-    st.flightServers.clear();
-    for (const [id, ref] of boundary.server) st.flightServers.set(id, ref);
-    st.flightBundle = null;
-    st.compatBoundary = boundary;
-    if (await isCompat(st)) {
-      if (st.generation !== gen) return;
-      // Build the react→denext compat bundle (routes + islands + actions) and the compat
-      // flight client bundle NOW, so the tagging below and the render that follows resolve the
-      // SAME island instances the page bundle references (through the compat loader).
-      await ensureCompatBuilt(st, m);
-    }
-    if (st.generation !== gen) return;
-    await tagServerModules(
-      boundary.server,
-      boundaryRefLoader(compatBuildOf(st, "web").load ?? tagLoaderFor(st, "web")),
-    );
-    if (st.generation === gen) st.boundaryGen = gen;
-  })().finally(() => {
-    if (st.boundaryInFlight?.promise === run) st.boundaryInFlight = null;
+/** Single pass of Flight boundary recomputation for `gen` (aborts quietly if `gen` goes stale). */
+async function refreshBoundaryPass(
+  st: DevState,
+  m: RouteManifest,
+  gen: number,
+): Promise<void> {
+  // Install this generation's platform-file redirects for the crawls below.
+  await devPlatformImports(st);
+  const routes = await computeBoundaryRoutes(st.paths.appDir, m.pages, {
+    npm: await compatNpmFinder(st),
   });
-  st.boundaryInFlight = { gen, promise: run };
-  await run;
+  const boundary = await scanBoundary(st, m);
+  if (st.generation !== gen) return;
+  // Swap boundary collections atomically after async scans settle so concurrent renders
+  // never observe transiently emptied client/server maps.
+  st.flightRoutes.clear();
+  for (const r of routes) st.flightRoutes.add(r);
+  st.flightClients.clear();
+  for (const [id, ref] of boundary.client) st.flightClients.set(id, ref);
+  st.flightServers.clear();
+  for (const [id, ref] of boundary.server) st.flightServers.set(id, ref);
+  st.flightBundle = null;
+  st.compatBoundary = boundary;
+  if (await isCompat(st)) {
+    if (st.generation !== gen) return;
+    // Build the react→denext compat bundle (routes + islands + actions) and the compat
+    // flight client bundle NOW, so the tagging below and the render that follows resolve the
+    // SAME island instances the page bundle references (through the compat loader).
+    await ensureCompatBuilt(st, m);
+  }
+  if (st.generation !== gen) return;
+  await tagServerModules(
+    boundary.server,
+    boundaryRefLoader(compatBuildOf(st, "web").load ?? tagLoaderFor(st, "web")),
+  );
+  if (st.generation === gen) st.boundaryGen = gen;
+}
+
+/** Recompute the Flight boundary for this generation (retrying if a watcher bump lands mid-scan). */
+async function refreshBoundary(st: DevState, m: RouteManifest): Promise<void> {
+  for (let attempt = 0; attempt < 8 && st.boundaryGen !== st.generation; attempt++) {
+    const gen = st.generation;
+    if (st.boundaryInFlight?.gen === gen) {
+      await st.boundaryInFlight.promise;
+      continue;
+    }
+    const run = refreshBoundaryPass(st, m, gen).finally(() => {
+      if (st.boundaryInFlight?.promise === run) st.boundaryInFlight = null;
+    });
+    st.boundaryInFlight = { gen, promise: run };
+    await run;
+  }
 }
 
 /** The web target's boundary, as {@linkcode refreshBoundary} left it. */
