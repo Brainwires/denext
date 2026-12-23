@@ -326,6 +326,12 @@ export async function unenroll(ctx: GoTrueContext): Promise<Response> {
 
 // ── recovery codes (denext's backup codes) ───────────────────────────────────
 
+const PRIMARY_FACTORS = new Set<MfaFactorRecord["type"]>(["totp", "phone", "webauthn"]);
+
+function hasVerifiedPrimaryFactor(factors: MfaFactorRecord[]): boolean {
+  return factors.some((f) => f.status === "verified" && PRIMARY_FACTORS.has(f.type));
+}
+
 /** The caller and their stored backup codes. */
 async function recoveryState(ctx: GoTrueContext) {
   const caller = await requireUser(ctx, { allowPending: true });
@@ -333,11 +339,18 @@ async function recoveryState(ctx: GoTrueContext) {
   return { caller, record, id: await recoveryFactorId(caller.user.id) };
 }
 
-/** A change to the codes needs `aal2` once the user holds a verified factor. */
+/** Managing recovery codes requires an `aal2` non-pending session and a verified primary MFA factor. */
 async function requireAalForCodes(ctx: GoTrueContext, caller: CallerUser): Promise<void> {
-  const factors = await userFactors(ctx.config, caller.user.id);
-  if (factors.some((f) => f.status === "verified") && caller.claims.aal !== "aal2") {
+  if (caller.pending || caller.claims.aal !== "aal2") {
     throw new GoTrueError(403, "insufficient_aal", "AAL2 required to manage recovery codes");
+  }
+  const factors = await userFactors(ctx.config, caller.user.id);
+  if (!hasVerifiedPrimaryFactor(factors)) {
+    throw new GoTrueError(
+      422,
+      "mfa_factor_not_found",
+      "A verified MFA factor is required to manage recovery codes",
+    );
   }
 }
 
@@ -406,6 +419,14 @@ export async function recoveryRemove(ctx: GoTrueContext): Promise<Response> {
 /** `POST /factors/recovery-codes/verify`: spend one code; the session becomes `aal2`. */
 export async function recoveryVerify(ctx: GoTrueContext): Promise<Response> {
   const caller = await requireUser(ctx, { allowPending: true });
+  const factors = await userFactors(ctx.config, caller.user.id);
+  if (!hasVerifiedPrimaryFactor(factors)) {
+    throw new GoTrueError(
+      422,
+      "mfa_factor_not_found",
+      "A verified MFA factor is required to verify a recovery code",
+    );
+  }
   const body = await readJson(ctx);
   const code = str(body, "code") ?? "";
   const attempt = await spend(ctx, mfaLimiter(ctx.config), "mfa", `factor:${caller.user.id}`);

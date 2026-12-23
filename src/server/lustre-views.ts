@@ -45,6 +45,7 @@ import type { LustreServerRuntime } from "../lustre/server-kit.ts";
 import { inRootContext } from "./root-context.ts";
 import {
   type AdmitPolicy,
+  armAuthTimer,
   authorizeView,
   createMountQueue,
   endView,
@@ -245,16 +246,7 @@ export function createLustreViewHub<C extends LustreConn>(deps: LustreHubDeps<C>
   };
 
   /** While attached, `authorize` again every TTL. */
-  const armAuth = (inst: Instance<C>): void => {
-    clearTimeout(inst.authTimer);
-    inst.authTimer = inRootContext(() =>
-      setTimeout(() => {
-        inst.authTimer = undefined;
-        if (inst.stopped || !inst.attached) return;
-        void reauthorize(inst).then((ok) => ok && inst.attached && armAuth(inst));
-      }, ttlMs())
-    );
-  };
+  const armAuth = (inst: Instance<C>): void => armAuthTimer(inst, ttlMs, reauthorize);
 
   /** Bytes of whole-view frames the connection's other views hold. */
   const viewBytesHeld = (conn: C, except: Instance<C>): number => {

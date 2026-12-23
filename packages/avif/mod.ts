@@ -101,30 +101,34 @@ type AvifModule = {
   encode(data: Uint8Array, w: number, h: number, opts: any): Uint8Array | null;
 };
 
-let modulePromise: Promise<AvifModule> | undefined;
+let encoderWasm: Promise<WebAssembly.Module> | undefined;
 
-/** Compile the vendored wasm and hand it to the emscripten module via `instantiateWasm`. */
-function loadModule(): Promise<AvifModule> {
-  if (!modulePromise) {
-    modulePromise = (async () => {
-      const wasmUrl = new URL("./lib/avif_enc.wasm", import.meta.url);
-      const wasmModule = await WebAssembly.compileStreaming(fetch(wasmUrl));
+/**
+ * The encoder: the wasm is compiled once (evicting rejected promises so transient load errors
+ * recover), and every call gets a fresh instance so grown WASM linear memory is released with it
+ * instead of staying pinned in the process.
+ */
+async function newEncoder(): Promise<AvifModule> {
+  encoderWasm ??= WebAssembly.compileStreaming(
+    fetch(new URL("./lib/avif_enc.wasm", import.meta.url)),
+  ).catch((error) => {
+    encoderWasm = undefined;
+    throw error;
+  });
+  const wasmModule = await encoderWasm;
+  // deno-lint-ignore no-explicit-any
+  return await (moduleFactory as any)({
+    noInitialRun: true,
+    instantiateWasm: (
       // deno-lint-ignore no-explicit-any
-      return await (moduleFactory as any)({
-        noInitialRun: true,
-        instantiateWasm: (
-          // deno-lint-ignore no-explicit-any
-          imports: any,
-          callback: (i: WebAssembly.Instance) => void,
-        ) => {
-          const instance = new WebAssembly.Instance(wasmModule, imports);
-          callback(instance);
-          return instance.exports;
-        },
-      }) as AvifModule;
-    })();
-  }
-  return modulePromise;
+      imports: any,
+      callback: (i: WebAssembly.Instance) => void,
+    ) => {
+      const instance = new WebAssembly.Instance(wasmModule, imports);
+      callback(instance);
+      return instance.exports;
+    },
+  }) as AvifModule;
 }
 
 /**
@@ -137,7 +141,7 @@ export async function encode(
   image: AvifImageData,
   options: AvifEncodeOptions = {},
 ): Promise<ArrayBuffer> {
-  const module = await loadModule();
+  const module = await newEncoder();
   const opts = { ...DEFAULT_OPTIONS, ...options };
   const bytes = image.data instanceof Uint8Array ? image.data : new Uint8Array(
     image.data.buffer,
@@ -146,7 +150,8 @@ export async function encode(
   );
   const output = module.encode(bytes, image.width, image.height, opts);
   if (!output) throw new Error("@denext/avif: AVIF encoding failed");
-  return output.buffer as ArrayBuffer;
+  // Copy out of the instance so its WASM linear memory can be reclaimed after encode().
+  return output.slice().buffer;
 }
 
 /** A decoded AVIF image: 8-bit RGBA pixels plus dimensions (the DOM `ImageData` shape). */

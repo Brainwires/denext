@@ -1,8 +1,13 @@
 // Types and small helpers shared by the Pages Router handler stages.
 
-import type { I18nConfig, PageCache, RouteParams } from "@denext/denext/server";
+import {
+  type I18nConfig,
+  matchSegments,
+  type PageCache,
+  type RouteParams,
+} from "@denext/denext/server";
 import type { PageComponent } from "../render.ts";
-import type { PagesScan } from "../scan.ts";
+import type { PageEntry, PagesScan } from "../scan.ts";
 import type { ClientBundler } from "../client-bundle.ts";
 
 /** A loaded page module's relevant exports. */
@@ -96,16 +101,26 @@ export type DataOutcome =
     preview?: boolean;
   };
 
-/** True when `params` matches one of `getStaticPaths`' pre-listed param sets. */
+/** True when `params` matches one of `getStaticPaths`' pre-listed param sets (object or string form). */
 export function paramsListed(
   params: RouteParams,
   paths: StaticPathsResult["paths"],
+  pattern?: PageEntry["pattern"],
 ): boolean {
   const keys = Object.keys(params);
   return paths.some((p) => {
-    const listed = typeof p === "string" ? null : p.params;
+    const listed = typeof p === "string" ? (pattern ? matchSegments(pattern, p) : null) : p.params;
     if (!listed) return false;
-    return keys.every((k) => String(listed[k]) === String(params[k]));
+    return keys.every((k) => {
+      const a = listed[k];
+      const b = params[k];
+      if (Array.isArray(a) || Array.isArray(b)) {
+        const arrA = Array.isArray(a) ? a : (a === undefined ? [] : [String(a)]);
+        const arrB = Array.isArray(b) ? b : (b === undefined ? [] : [String(b)]);
+        return arrA.length === arrB.length && arrA.every((v, i) => String(v) === String(arrB[i]));
+      }
+      return String(a) === String(b);
+    });
   });
 }
 
@@ -116,6 +131,14 @@ export function buildQuery(params: RouteParams, url: URL): Record<string, string
   for (const [k, v] of Object.entries(params)) query[k] = Array.isArray(v) ? v.join("/") : v;
   for (const [k, v] of url.searchParams) query[k] = v;
   return query;
+}
+
+/** Cached build-time prerendered disk metadata and HTML seed for one pathname. */
+export interface PrerenderDiskEntry {
+  readonly revalidate: number | undefined;
+  readonly dataJson: string;
+  html?: string;
+  htmlLoaded?: boolean;
 }
 
 /** Everything the handler stages share for one `createPagesHandler` instance. */
@@ -131,6 +154,8 @@ export interface HandlerState {
    * instead of re-seeding the stale build-time disk artifact.
    */
   readonly seeded: Set<string>;
+  /** In-memory cache of build-time prerendered `props.json` / `index.html` by pathname. */
+  readonly prerenderCache: Map<string, PrerenderDiskEntry>;
 }
 
 /** Create the shared state for one handler. */
@@ -140,6 +165,7 @@ export function createHandlerState(opts: HandlerOptions): HandlerState {
     base: opts.basePath?.replace(/\/$/, "") || "",
     regenerating: new Set(),
     seeded: new Set(),
+    prerenderCache: new Map(),
   };
 }
 
@@ -153,6 +179,8 @@ export interface PageRequest {
   pathname: string;
   /** The matched route pattern (`/blog/[slug]`). */
   routePath: string;
+  /** Parsed route segments for matching string-form `getStaticPaths` entries. */
+  pattern?: PageEntry["pattern"];
   locale: string | undefined;
 }
 

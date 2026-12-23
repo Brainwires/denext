@@ -247,15 +247,28 @@ export function createLeanFfiKernel(options: LeanFfiKernelOptions): LeanKernelCl
   }
 
   let lib: Deno.DynamicLibrary<Record<string, Deno.ForeignFunction>> | null = null;
+  let closed = false;
   const encoder = new TextEncoder();
 
   function ensureOpen(): Deno.DynamicLibrary<Record<string, Deno.ForeignFunction>> {
+    if (closed) {
+      throw new LeanRuntimeError("ffi_error", "Lean FFI client has been closed");
+    }
     if (lib) return lib;
+    let opened: Deno.DynamicLibrary<Record<string, Deno.ForeignFunction>> | null = null;
     try {
-      lib = Deno.dlopen(options.library, symbols);
-      (lib.symbols.denext_lean_init as () => void)();
+      opened = Deno.dlopen(options.library, symbols);
+      (opened.symbols.denext_lean_init as () => void)();
+      lib = opened;
       return lib;
     } catch (err) {
+      if (opened) {
+        try {
+          opened.close();
+        } catch {
+          // ignore close error during failed init cleanup
+        }
+      }
       throw new LeanRuntimeError(
         "ffi_error",
         `Failed to load Lean shared library ${options.library}: ${String(err)}`,
@@ -265,35 +278,51 @@ export function createLeanFfiKernel(options: LeanFfiKernelOptions): LeanKernelCl
 
   return {
     call<TIn, TOut>(kernelName: string, input: TIn): Promise<TOut> {
-      const spec = byName.get(kernelName);
-      if (!spec) {
-        return Promise.reject(
-          new LeanRuntimeError("kernel_error", `Unknown Lean kernel \`${kernelName}\``),
-        );
-      }
-      const handle = ensureOpen();
-      const fn = handle.symbols[`denext_ffi_${spec.symbol}`] as (
-        buf: BufferSource,
-      ) => Deno.PointerValue;
-      const freeFn = handle.symbols.denext_lean_free as (ptr: Deno.PointerValue) => void;
-      const serialized = spec.input === "json" ? JSON.stringify(input) : String(input);
-      const bytes = encoder.encode(serialized + "\0");
-      const outPtr = fn(bytes);
-      if (!outPtr) {
-        return Promise.reject(
-          new LeanRuntimeError("ffi_error", `Lean kernel \`${kernelName}\` returned NULL`),
-        );
-      }
       try {
-        const view = new Deno.UnsafePointerView(outPtr);
-        const text = view.getCString();
-        const result = spec.output === "json" ? JSON.parse(text) : text;
-        return Promise.resolve(result as TOut);
-      } finally {
-        freeFn(outPtr);
+        const spec = byName.get(kernelName);
+        if (!spec) {
+          throw new LeanRuntimeError("kernel_error", `Unknown Lean kernel \`${kernelName}\``);
+        }
+        if (
+          (spec.input !== "json" && spec.input !== "string") ||
+          (spec.output !== "json" && spec.output !== "string")
+        ) {
+          throw new LeanRuntimeError(
+            "ffi_error",
+            `Lean FFI bridge only supports json/string ABIs; kernel \`${kernelName}\` uses input=${spec.input}, output=${spec.output}`,
+          );
+        }
+        const handle = ensureOpen();
+        const fn = handle.symbols[`denext_ffi_${spec.symbol}`] as
+          | ((buf: BufferSource) => Deno.PointerValue)
+          | undefined;
+        if (typeof fn !== "function") {
+          throw new LeanRuntimeError(
+            "ffi_error",
+            `Lean FFI symbol \`denext_ffi_${spec.symbol}\` is not available`,
+          );
+        }
+        const freeFn = handle.symbols.denext_lean_free as (ptr: Deno.PointerValue) => void;
+        const serialized = spec.input === "json" ? JSON.stringify(input) : String(input);
+        const bytes = encoder.encode(serialized + "\0");
+        const outPtr = fn(bytes);
+        if (!outPtr) {
+          throw new LeanRuntimeError("ffi_error", `Lean kernel \`${kernelName}\` returned NULL`);
+        }
+        try {
+          const view = new Deno.UnsafePointerView(outPtr);
+          const text = view.getCString();
+          const result = spec.output === "json" ? JSON.parse(text) : text;
+          return Promise.resolve(result as TOut);
+        } finally {
+          freeFn(outPtr);
+        }
+      } catch (err) {
+        return Promise.reject(err);
       }
     },
     close(): Promise<void> {
+      closed = true;
       if (lib) {
         lib.close();
         lib = null;

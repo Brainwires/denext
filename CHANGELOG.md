@@ -8,6 +8,78 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Security
+
+- **Parallel routes (`x-denext-slot-state`)**: Re-verify every remembered pathname through the
+  app's trailing-slash canonicalization, config redirects/rewrites, and root middleware in an
+  isolated request context (failing closed on any non-`next` response or rewrite), and reject
+  malformed/traversal/prototype-keyed slot state.
+- **Image optimizer (`/_denext/image`)**: Canonicalize local `src` paths (rejecting `#`, `\0`,
+  `\`, `%2f`/`%5c`/`%00`, `//`, and dot-segment traversal) before checking `images.localPatterns`
+  and pass the canonical path to local fetching and cache keys.
+- **`defineLiveView` passive re-authorization**: Periodically re-authorize passive sockets on
+  `channelAuthTtlSeconds` and re-check authorization before pushing `renderOnce`, `resync`, and
+  `replayPending` frames.
+- **API & HTTP server hardening**: Pass `{ lockoutAt: options.max + 1 }` in `rateLimit()`,
+  validate strict hex/bounds/CRLF in `safeFetch` `dechunk()`, use null-prototype records in
+  `defineApi` `queryRecord()` and cookie stores, and forward `originAllowlist`/`desktopAppOrigin`/
+  `cors` through `runSubRequest`.
+- **`@denext/auth` & `@denext/backend`**:
+  - Close pre-authorization broadcast/presence write race on private Realtime channels (fail-closed
+    permissions until admission completes), re-evaluate private channel permissions and reset
+    `postgres_changes` tracked keys on `rescope()`, guard `presence.key` against `Object.prototype`
+    collisions, and escape spoofed `__denext_binary` payloads.
+  - Require a verified primary MFA factor + `aal2` for recovery code generation/verification in
+    GoTrue, and canonicalize Ethereum Web3 addresses to lowercase for `providerId`.
+  - Make versioned storage deletion transactional (`FOR UPDATE` + savepoint RLS check + `id`/
+    `version`-pinned archive update).
+- **Desktop, Mobile, Build & Compat**:
+  - Gate WebView extension loading/permissions behind opt-in `desktop.webViews.allowExtensions` +
+    confined `extensionDirs`, fix Windows/case-insensitive `file://` root and app-dir exclusion,
+    enforce `downloadDirs` (`fs.write`) on `controlDownload("save")`, preserve opener partitions on
+    ephemeral WebView popups, cap `fs.download` error body reads, harden sidecar unpacker path
+    confinement, pin `react-native-webview` `postMessage` targetOrigin, and confine
+    `materializeDenextPatch` against symlink escapes.
+  - Fix Remix `createSessionStorage` session fixation and bind `shouldRevalidate` HMAC tokens to
+    the request auth context; normalize IPv4-mapped IPv6 and validate CIDR prefix lengths in
+    `denext/fresh` `ipFilter`.
+- **Plugins**: Verify cookie sessions on `protectedPaths` in `@denext/supabase` SSR middleware,
+  close multi-line/`attribute` `implemented_by`/`extern` and fail-open `#print axioms` bypasses in
+  `@denext/lean`, catch malformed preview cookies and block `javascript:`/`data:` URLs in fallback
+  `Router.push`/`replace` in `@denext/pages-router`.
+
+### Fixed
+
+- **SSR, Flight & Client Fiber**: Recurse into `FlightBoundary` nodes in `fillFlightHoles`,
+  preserve sub-context flags in `renderToStr`, isolate `TransitionLane` vs `SyncLane` `useState`
+  pending queues, keep latest `getSnapshot` and preserve `Activity.park()` subscriptions in
+  `useSyncExternalStore`, abort/drop superseded `flightNav` navigations, and clean up detached
+  lazy island roots.
+- **Desktop, Build, Compat & Plugins**: Fix detached sidecar `release()`/`stop()`, secondary window
+  listener leaks, binary WebSocket proxy `Buffer` offset slicing, `better-sqlite3` `.raw()`
+  duplicate JOIN columns / array binds / atomic `backup()`, dev-server stale-generation cache
+  poisoning, Preact signal unmount leaks + computed error propagation, Redis handshake/buffer
+  handling, webhook batch isolation + lease guards, Edge Function worker crash handling, AVIF WASM
+  memory reclamation + init retry, Lean FFI cleanup, and Pages Router/TanStack Start bundler retry
+  & string `getStaticPaths` matching.
+
+### Performance
+
+- **Hot-path benchmark harness (`deno task bench:hotpaths`)**: Added reproducible 20-benchmark
+  suite (`bench/hotpaths/run.ts`) with `--save`, `--compare`, and `--fail-on-regression`.
+- **O(1) Indexed Router (`src/router/match.ts`)**: Compiled static map + static-prefix segment trie
+  preserving exact route precedence (**14×–71× faster** across 100-route static, dynamic,
+  catch-all, 404 miss, and 50-route API lookups).
+- **SSR, Streaming & Flight**: Hybrid SIMD + charCode `escapeHtml` (**2× faster** on dirty HTML),
+  sync fast-paths in `StreamRenderer` and `render-shared` (**1.5× faster** streaming & Flight
+  tables), and exact `content-length` on buffered HTML/`json()` responses.
+- **HTTP, Live, Client, Build & Backend**: Zero-allocation `negotiateEncoding` (**5.5× faster**),
+  coalesced Live presence broadcasts, batched `storage.bucket().list()` RLS checks, O(N) Auto-REST
+  CSV parser/formatter (**2.45× faster**), hydration skipping redundant DOM writes, cached
+  `#__denext_data`, `NativeViewTracker` caching/throttling, single-pass `computeBoundaryRoutes()`,
+  cached `next-compat` `node_modules` resolution, and in-memory caching for Skia/Supabase WASM
+  assets and Pages Router ISR hits.
+
 ## [5.0.0] - 2026-12-22
 
 ### Breaking

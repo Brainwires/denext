@@ -378,15 +378,33 @@ function ipv4(addr: string): number | null {
   return n;
 }
 
+/** Normalize an IP address, unwrapping IPv4-mapped IPv6 forms (`::ffff:10.0.0.5`, `::ffff:0a00:0005`). */
+function normalizeIp(raw: string): string {
+  const s = raw.trim().toLowerCase();
+  const mappedDotted = /^(?:0{0,4}:){0,5}:?ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(s);
+  if (mappedDotted && ipv4(mappedDotted[1]) !== null) return mappedDotted[1];
+  const mappedHex = /^(?:0{0,4}:){0,5}:?ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(s);
+  if (mappedHex) {
+    const hi = parseInt(mappedHex[1], 16);
+    const lo = parseInt(mappedHex[2], 16);
+    return `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+  }
+  return s;
+}
+
 /** Whether `addr` is `rule` or inside the IPv4 range `rule` (`10.0.0.0/8`). */
 function ipMatches(addr: string, rule: string): boolean {
-  if (addr === rule) return true;
-  const [net, bits] = rule.split("/");
-  const a = ipv4(addr);
-  const b = ipv4(net);
-  if (a === null || b === null || bits === undefined) return false;
+  const normAddr = normalizeIp(addr);
+  const slash = rule.indexOf("/");
+  if (slash === -1) return normAddr === normalizeIp(rule);
+  const net = normalizeIp(rule.slice(0, slash));
+  const bits = rule.slice(slash + 1);
+  if (!/^\d{1,2}$/.test(bits)) return false;
   const size = Number(bits);
-  if (!(size >= 0 && size <= 32)) return false;
+  if (size < 0 || size > 32) return false;
+  const a = ipv4(normAddr);
+  const b = ipv4(net);
+  if (a === null || b === null) return false;
   const shift = 32 - size;
   return Math.floor(a / 2 ** shift) === Math.floor(b / 2 ** shift);
 }

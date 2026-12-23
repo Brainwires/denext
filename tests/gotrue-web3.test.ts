@@ -208,12 +208,14 @@ Deno.test("web3 grant: an Ethereum sign-in creates the user, then signs the same
     const second = await grant(app, ethereum(again, wallet.sign(again)));
     assertEquals(second.status, 200);
     assertEquals(second.json.user.id, first.json.user.id, "the same address is the same user");
-    // As in GoTrue, the checksummed spelling is another identity (another user).
+    // The EIP-55 checksummed spelling canonicalizes to the same lowercase Ethereum identity.
     const checksummed = siweMessage({ address: wallet.address, nonce: "nonce0003" });
     const third = await grant(app, ethereum(checksummed, wallet.sign(checksummed)));
+    assertEquals(third.status, 200);
+    assertEquals(third.json.user.id, first.json.user.id, "checksummed address is the same user");
     assertEquals(
       third.json.user.identities[0].identity_data.sub,
-      `web3:ethereum:${wallet.address}`,
+      `web3:ethereum:${address}`,
     );
   });
 });

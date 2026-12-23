@@ -10,6 +10,7 @@ import type { DeferredValueSink } from "../jsx/render-to-html-flight.ts";
 import type { FlightValue } from "../jsx/render-to-flight.ts";
 import { type Serialized, SKIP } from "../jsx/render-shared.ts";
 import { serializeThenable } from "../jsx/flight-scalar.ts";
+import { beginStreamedBody, currentContext } from "./request-context.ts";
 
 /** One settled deferred value: its value-hole id and serialized value. */
 type Settled = [id: string, value: FlightValue];
@@ -66,18 +67,31 @@ export function navDeferredBody(
 ): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
   const settled = values.settled();
+  const ctx = currentContext();
+  const endStreaming = ctx ? beginStreamedBody(ctx) : () => {};
   return new ReadableStream<Uint8Array>({
     start(controller) {
       // Each line ends with its newline, so the client reads it the moment it lands.
       controller.enqueue(encoder.encode(payload + "\n"));
     },
     async pull(controller) {
-      const next = signal?.aborted ? undefined : await settled.next();
-      if (!next || next.done) return controller.close();
-      const [v, x] = next.value;
-      controller.enqueue(encoder.encode(JSON.stringify({ v, x }).replace(/</g, "\\u003c") + "\n"));
+      try {
+        const next = signal?.aborted ? undefined : await settled.next();
+        if (!next || next.done) {
+          endStreaming();
+          return controller.close();
+        }
+        const [v, x] = next.value;
+        controller.enqueue(
+          encoder.encode(JSON.stringify({ v, x }).replace(/</g, "\\u003c") + "\n"),
+        );
+      } catch (err) {
+        endStreaming();
+        controller.error(err);
+      }
     },
     cancel() {
+      endStreaming();
       void settled.return(undefined);
     },
   });

@@ -337,16 +337,17 @@ Deno.test("live views (security): authorize refuses a mount, and a later event o
   allowed.add("revocable");
   try {
     const first = await mounted(hub, c);
+    const revoked = next(c, isError("denied"));
     allowed.delete("revocable"); // access revoked mid-session
     await new Promise((r) => setTimeout(r, 5)); // past the 1 ms TTL
     const u = updates;
-    const revoked = next(c, isError("denied"));
     hub.event(c, { type: "view-event", vid: "v1", rev: first.rev, h: 0 });
     await revoked;
     assertEquals(updates, u, "update never ran for the revoked viewer");
     assertEquals(c.views.size, 0, "the view ended");
   } finally {
     allowed.delete("revocable");
+    hub.dispose();
   }
 });
 

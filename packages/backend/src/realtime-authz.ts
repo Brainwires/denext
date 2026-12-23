@@ -30,6 +30,14 @@ export const PUBLIC_PERMISSIONS: ChannelPermissions = {
   writePresence: true,
 };
 
+/** No permissions (fail-closed default for private channels prior to admission). */
+export const NO_PERMISSIONS: ChannelPermissions = {
+  readBroadcast: false,
+  readPresence: false,
+  writeBroadcast: false,
+  writePresence: false,
+};
+
 /** Thrown to roll the probe transaction back. */
 const ROLLBACK = Symbol("rollback");
 

@@ -15,6 +15,7 @@
  * @module
  */
 
+import { dirname, join } from "@std/path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 
 /** better-sqlite3 constructor options (the supported subset). */
@@ -95,9 +96,11 @@ export class Statement {
     this.source = source;
   }
 
-  // Effective bind parameters: the call's own args, else the pre-bound ones.
+  // Effective bind parameters: the call's own args (flattening a single array argument),
+  // else the pre-bound ones.
   #params(params: Params): Params {
-    return params.length > 0 ? params : (this.#bound ?? []);
+    if (params.length === 0) return this.#bound ?? [];
+    return params.length === 1 && Array.isArray(params[0]) ? (params[0] as unknown[]) : params;
   }
 
   /** Execute with `params`, returning `{ changes, lastInsertRowid }`. */
@@ -126,18 +129,19 @@ export class Statement {
 
   /** Return all matching rows (each shaped by pluck/raw). */
   all(...params: Params): unknown[] {
-    return (this.#stmt.all(...(this.#params(params) as never[])) as Record<string, unknown>[]).map(
-      (r) => this.#shape(r),
+    const cols = this.#expand ? this.columns() : undefined;
+    return (this.#stmt.all(...(this.#params(params) as never[])) as unknown[]).map(
+      (r) => this.#shape(r, cols),
     );
   }
 
   /** Iterate matching rows lazily (falls back to `all` if unsupported). */
   *iterate(...params: Params): IterableIterator<unknown> {
-    const iter = (this.#stmt as { iterate?: (...p: never[]) => Iterable<Record<string, unknown>> })
-      .iterate;
+    const iter = (this.#stmt as { iterate?: (...p: never[]) => Iterable<unknown> }).iterate;
     if (typeof iter === "function") {
+      const cols = this.#expand ? this.columns() : undefined;
       for (const row of iter.call(this.#stmt, ...(this.#params(params) as never[]))) {
-        yield this.#shape(row);
+        yield this.#shape(row, cols);
       }
     } else {
       for (const row of this.all(...params)) yield row;
@@ -181,14 +185,31 @@ export class Statement {
     return this;
   }
 
+  #syncReturnArrays(): void {
+    const set = (this.#stmt as { setReturnArrays?: (t: boolean) => void }).setReturnArrays;
+    if (typeof set === "function") {
+      set.call(this.#stmt, this.#pluck || this.#raw || this.#expand);
+    }
+  }
+
   /** Return only the first column of each row. */
   pluck(toggle = true): this {
     this.#pluck = toggle;
+    if (toggle) {
+      this.#raw = false;
+      this.#expand = false;
+    }
+    this.#syncReturnArrays();
     return this;
   }
   /** Return each row as an array of column values. */
   raw(toggle = true): this {
     this.#raw = toggle;
+    if (toggle) {
+      this.#pluck = false;
+      this.#expand = false;
+    }
+    this.#syncReturnArrays();
     return this;
   }
   /**
@@ -199,26 +220,36 @@ export class Statement {
    */
   expand(toggle = true): this {
     this.#expand = toggle;
-    // Expansion needs positional values: a flat object row collapses same-named JOIN
-    // columns (`a.id`/`b.id` → one `id` key), so switch the underlying statement to
-    // array rows and rebuild the nesting from column metadata.
-    const set = (this.#stmt as { setReturnArrays?: (t: boolean) => void }).setReturnArrays;
-    if (typeof set === "function") set.call(this.#stmt, toggle);
+    if (toggle) {
+      this.#pluck = false;
+      this.#raw = false;
+    }
+    this.#syncReturnArrays();
     return this;
   }
 
-  #shape(row: unknown): unknown {
+  #shape(row: unknown, cols?: ColumnDefinition[]): unknown {
     if (row == null) return row;
-    if (this.#expand) return this.#expandRow(row as unknown[]);
-    const obj = row as Record<string, unknown>;
-    if (this.#pluck) return Object.values(obj)[0];
-    if (this.#raw) return Object.values(obj);
-    return obj;
+    if (this.#expand) {
+      return this.#expandRow(
+        Array.isArray(row) ? row : Object.values(row as Record<string, unknown>),
+        cols ?? this.columns(),
+      );
+    }
+    if (this.#pluck) {
+      return Array.isArray(row) ? row[0] : Object.values(row as Record<string, unknown>)[0];
+    }
+    if (this.#raw) {
+      return Array.isArray(row) ? row : Object.values(row as Record<string, unknown>);
+    }
+    return row;
   }
 
   /** Group array-form row `values` into `{ table: { column: value } }` by column metadata. */
-  #expandRow(values: unknown[]): Record<string, Record<string, unknown>> {
-    const cols = this.columns();
+  #expandRow(
+    values: unknown[],
+    cols: ColumnDefinition[],
+  ): Record<string, Record<string, unknown>> {
     const out: Record<string, Record<string, unknown>> = {};
     values.forEach((value, i) => {
       const def = cols[i];
@@ -433,18 +464,20 @@ export default class Database {
     destination: string,
     _options?: { attached?: string; progress?: (info: unknown) => number },
   ): Promise<{ totalPages: number; remainingPages: number }> {
+    const tmp = join(dirname(destination), `.better-sqlite3-backup-${crypto.randomUUID()}.tmp`);
     try {
-      try {
-        Deno.removeSync(destination); // VACUUM INTO refuses to overwrite
-      } catch {
-        // destination didn't exist — fine
-      }
-      const escaped = destination.replace(/'/g, "''");
+      const escaped = tmp.replace(/'/g, "''");
       this.#db.exec(`VACUUM INTO '${escaped}'`);
+      Deno.renameSync(tmp, destination);
       const rows = this.#db.prepare("PRAGMA page_count").all() as Record<string, unknown>[];
       const totalPages = rows[0] ? Number(Object.values(rows[0])[0]) : 0;
       return Promise.resolve({ totalPages, remainingPages: 0 });
     } catch (err) {
+      try {
+        Deno.removeSync(tmp);
+      } catch {
+        // best-effort temp cleanup
+      }
       return Promise.reject(err);
     }
   }

@@ -610,6 +610,9 @@ interface WindowState {
   guardQuitOnly: boolean;
   pending: { id: string; at: number; acked: boolean; reason: CloseReason } | undefined;
   installed: boolean;
+  closed: boolean;
+  onDisplayChanged?: (event: Event) => void;
+  onTitleBarPreferencesChanged?: (event: Event) => void;
   /** The window's embedded web views. */
   readonly webViews: WebViewHost;
 }
@@ -1350,18 +1353,23 @@ function interceptClose(s: WindowState, event: Event): boolean {
 /** Subscribe to the window's and the runtime's events (once). */
 function installWindowEvents(s: WindowState): void {
   const win = s.win;
-  if (s.installed || !win) return;
+  if (s.installed || s.closed || !win) return;
   s.installed = true;
   for (const type of STATE_EVENTS) win.addEventListener(type, () => s.emit("state", null));
   win.addEventListener("drop", (e) => void acceptDrop(s, (e as CustomEvent).detail));
   win.addEventListener("focus", () => s.emit("focus", null, LIVE_ONLY));
   win.addEventListener("blur", () => s.emit("blur", null, LIVE_ONLY));
-  s.api?.addEventListener?.("displaychanged", () => s.emit("display", null));
+  const onDisplayChanged = () => {
+    if (!s.closed) s.emit("display", null);
+  };
+  const onTitleBarPreferencesChanged = () => {
+    if (!s.closed) s.emit("titleBarPreferences", null);
+  };
+  s.onDisplayChanged = onDisplayChanged;
+  s.onTitleBarPreferencesChanged = onTitleBarPreferencesChanged;
+  s.api?.addEventListener?.("displaychanged", onDisplayChanged);
   // The user's title bar settings changed (runtime 2.9.7-denext.12).
-  s.api?.addEventListener?.(
-    "titlebarpreferenceschanged",
-    () => s.emit("titleBarPreferences", null),
-  );
+  s.api?.addEventListener?.("titlebarpreferenceschanged", onTitleBarPreferencesChanged);
 }
 
 /**
@@ -1392,6 +1400,7 @@ export function createWindowController(options: WindowControllerOptions): Window
     guardQuitOnly: false,
     pending: undefined,
     installed: false,
+    closed: false,
     webViews: createWebViewHost({
       window: win as WebViewHostWindow | undefined,
       api: options.api as Parameters<typeof createWebViewHost>[0]["api"],
@@ -1431,7 +1440,23 @@ export function createWindowController(options: WindowControllerOptions): Window
     clearBrowsingData: (opts) => s.webViews.clearBrowsingData(opts),
     setWebViewPrivacyPolicy: (opts) => s.webViews.setWebViewPrivacyPolicy(opts),
     contentRules: s.webViews.contentRules,
-    windowClosed: () => s.webViews.windowClosed(),
+    windowClosed: () => {
+      s.closed = true;
+      if (s.onDisplayChanged) {
+        s.api?.removeEventListener?.("displaychanged", s.onDisplayChanged);
+        s.onDisplayChanged = undefined;
+      }
+      if (s.onTitleBarPreferencesChanged) {
+        s.api?.removeEventListener?.("titlebarpreferenceschanged", s.onTitleBarPreferencesChanged);
+        s.onTitleBarPreferencesChanged = undefined;
+      }
+      if (s.api) quitStates.get(s.api)?.approved.delete(s);
+      s.drops.length = 0;
+      s.pending = undefined;
+      s.guard = false;
+      s.guardQuitOnly = false;
+      s.webViews.windowClosed();
+    },
     interceptClose: (event) => interceptClose(s, event),
     install: () => installWindowEvents(s),
   };

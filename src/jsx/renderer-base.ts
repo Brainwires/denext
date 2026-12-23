@@ -112,7 +112,7 @@ export abstract class VNodeRenderer<T> {
     children: VNodeChildren,
     scopes: ProviderScope[],
     head?: HeadCollector | null,
-  ): Promise<T>;
+  ): T | Promise<T>;
 
   /** The output for nothing (a Portal targets a client DOM node absent during SSR). */
   protected abstract empty(): T;
@@ -155,14 +155,14 @@ export abstract class VNodeRenderer<T> {
     props: Props,
     scopes: ProviderScope[],
     head: HeadCollector | null,
-  ): Promise<T>;
+  ): T | Promise<T>;
 
   /** An intrinsic host element. */
   protected abstract renderHost(
     node: VNode,
     scopes: ProviderScope[],
     head: HeadCollector | null,
-  ): Promise<T>;
+  ): T | Promise<T>;
 
   /**
    * Render children, retrying whenever a descendant suspends. `idRoot` re-roots the id scope
@@ -204,8 +204,12 @@ export abstract class VNodeRenderer<T> {
    */
   protected suspended(_scopes: ProviderScope[]): void {}
 
-  /** Dispatch one VNode by kind. */
-  renderVNode(node: VNode, scopes: ProviderScope[], head: HeadCollector | null = null): Promise<T> {
+  /** Dispatch one VNode by kind. Stays synchronous on sync subtrees. */
+  renderVNode(
+    node: VNode,
+    scopes: ProviderScope[],
+    head: HeadCollector | null = null,
+  ): T | Promise<T> {
     const { type } = node;
     // Some npm libraries construct elements with a null `props`; React treats it as {}.
     const props = node.props ?? {};
@@ -238,7 +242,7 @@ export abstract class VNodeRenderer<T> {
     children: VNodeChildren,
     scopes: ProviderScope[],
     head: HeadCollector | null,
-  ): Promise<T> {
+  ): T | Promise<T> {
     return this.renderChildren(children, scopes, head);
   }
 
@@ -356,7 +360,7 @@ export abstract class VNodeRenderer<T> {
     props: Props,
     scopes: ProviderScope[],
     head: HeadCollector | null,
-  ): Promise<T> {
+  ): T | Promise<T> {
     const island = this.isoIslands ? isoIsland(type, props) : null;
     return island
       ? this.renderComponent(node, IsoIslandServer, island as unknown as Props, scopes, head)
@@ -365,26 +369,35 @@ export abstract class VNodeRenderer<T> {
 
   /**
    * Function component (or a memo/forwardRef object wrapper). Each opens a fresh id scope
-   * (one slot in its parent) so its ids derive from its tree position.
+   * (one slot in its parent) so its ids derive from its tree position. Stays synchronous
+   * on sync components without allocating a Promise.
    */
-  private async renderComponent(
+  private renderComponent(
     node: VNode,
     type: unknown,
     props: Props,
     scopes: ProviderScope[],
     head: HeadCollector | null,
-  ): Promise<T> {
+  ): T | Promise<T> {
     const { parent, scope } = pushScope(this.ids);
+    let pending: T | Promise<T>;
     try {
       this.activate(scopes);
       const ref = clientRefOf(type);
-      if (ref) {
-        return await this.renderClientRef(node, type, ref, props, scopePrefix(scope), scopes, head);
-      }
-      return await this.renderServerComponent(type, props, scopes, head);
-    } finally {
+      pending = ref
+        ? this.renderClientRef(node, type, ref, props, scopePrefix(scope), scopes, head)
+        : this.renderServerComponent(type, props, scopes, head);
+    } catch (err) {
       this.ids.scope = parent;
+      throw err;
     }
+    if (isThenable(pending)) {
+      return (pending as Promise<T>).finally(() => {
+        this.ids.scope = parent;
+      });
+    }
+    this.ids.scope = parent;
+    return pending;
   }
 
   /**
@@ -392,7 +405,7 @@ export abstract class VNodeRenderer<T> {
    * any component; a dual renderer overrides this to emit a client island (a reference in
    * the Flight tree, tagged with `prefix` — the component's tree-path id).
    */
-  protected async renderClientRef(
+  protected renderClientRef(
     _node: VNode,
     type: unknown,
     _ref: ClientRefInfo,
@@ -400,21 +413,23 @@ export abstract class VNodeRenderer<T> {
     _prefix: string,
     scopes: ProviderScope[],
     head: HeadCollector | null,
-  ): Promise<T> {
-    return await this.renderServerComponent(type, props, scopes, head);
+  ): T | Promise<T> {
+    return this.renderServerComponent(type, props, scopes, head);
   }
 
   /** Invoke and expand a server component; a sync component never allocates a promise. */
-  private async renderServerComponent(
+  private renderServerComponent(
     type: unknown,
     props: Props,
     scopes: ProviderScope[],
     head: HeadCollector | null,
-  ): Promise<T> {
+  ): T | Promise<T> {
     const out = invokeServerComponent(type, props, scopes);
-    if (!(out instanceof Promise)) return await this.renderChild(out, scopes, head);
+    if (!isThenable(out)) return this.renderChild(out as VNodeChild, scopes, head);
     this.suspended(scopes);
-    return await this.renderChild(await out, scopes, head);
+    return (out as Promise<VNodeChild>).then((resolved) =>
+      this.renderChild(resolved, scopes, head)
+    );
   }
 }
 

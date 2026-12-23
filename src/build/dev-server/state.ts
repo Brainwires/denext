@@ -240,7 +240,10 @@ export interface DevState extends DevInspectState {
   readonly flightClients: Map<string, { url: string }>;
   readonly flightServers: Map<string, { url: string }>;
   boundaryGen: number;
+  boundaryInFlight: { gen: number; promise: Promise<void> } | null;
   flightBundle: string | null;
+  /** In-flight Flight bundles keyed by `${gen}\0${platform}`. */
+  readonly flightInFlight: Map<string, Promise<string>>;
   /**
    * Each other target's Flight boundary this generation, crawled through its platform files
    * (`devBoundaryFor`): its variants may reach other `"use client"` modules than web's files.
@@ -272,6 +275,7 @@ export interface DevState extends DevInspectState {
   cssAssets: AppCss | null;
   cssGen: number;
   cssHadEntries: boolean;
+  cssInFlight: { gen: number; withEntries: boolean; promise: Promise<AppCss | null> } | null;
 
   /**
    * Auto-memo compiler (opt-in) + qrl handler extraction: maps of original →
@@ -279,6 +283,8 @@ export interface DevState extends DevInspectState {
    */
   compilerMap: Record<string, string>;
   qrlMap: Record<string, string>;
+  /** Component sources collected for `compilerGen` (reused by `getRefreshMap`). */
+  componentSources: string[];
   /**
    * The bundled client's Fast Refresh registrations (`refresh-modules.ts`), over the compiler +
    * qrl output: original → instrumented module URLs, and the generation they were built for.
@@ -286,6 +292,8 @@ export interface DevState extends DevInspectState {
   refreshMap: Record<string, string>;
   refreshGen: number;
   compilerGen: number;
+  transformInFlight: { gen: number; promise: Promise<Record<string, string>> } | null;
+  refreshInFlight: { gen: number; promise: Promise<Record<string, string>> } | null;
 
   /**
    * The project's platform-file scan, which each target's file-URL redirects for the native path
@@ -386,7 +394,9 @@ export function createDevState(options: DevServerOptions): DevState {
     flightClients: new Map(),
     flightServers: new Map(),
     boundaryGen: -1,
+    boundaryInFlight: null,
     flightBundle: null,
+    flightInFlight: new Map(),
     platformBoundaries: new Map(),
     compatP: undefined,
     compatBuilds: new Map(),
@@ -394,11 +404,15 @@ export function createDevState(options: DevServerOptions): DevState {
     cssAssets: null,
     cssGen: -1,
     cssHadEntries: false,
+    cssInFlight: null,
     compilerMap: {},
     qrlMap: {},
+    componentSources: [],
     refreshMap: {},
     refreshGen: -1,
     compilerGen: -1,
+    transformInFlight: null,
+    refreshInFlight: null,
     platformScanner: createPlatformScanner(paths.projectDir),
     platformImports: new Map(),
     stylesheetImports: new Map(),

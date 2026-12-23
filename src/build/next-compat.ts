@@ -2330,6 +2330,41 @@ async function browserFileRemap(
   return null;
 }
 
+/** Per-build cache for `node_modules` walks, parsed `package.json` files, and resolution results. */
+interface NodeResolveCache {
+  readonly pkgJson: Map<string, Promise<PackageEntryFields | null>>;
+  readonly resolved: Map<string, Promise<string | false | null>>;
+  readonly selfPkg: Map<string, Promise<string | null>>;
+}
+
+function createNodeResolveCache(): NodeResolveCache {
+  return {
+    pkgJson: new Map(),
+    resolved: new Map(),
+    selfPkg: new Map(),
+  };
+}
+
+/** Read and parse `join(dir, "package.json")`, caching hits and misses per build when `cache` is set. */
+function readPackageJsonCached(
+  dir: string,
+  cache?: NodeResolveCache,
+): Promise<PackageEntryFields | null> {
+  if (!cache) {
+    return Deno.readTextFile(join(dir, "package.json"))
+      .then((text) => JSON.parse(text) as PackageEntryFields)
+      .catch(() => null);
+  }
+  let hit = cache.pkgJson.get(dir);
+  if (!hit) {
+    hit = Deno.readTextFile(join(dir, "package.json"))
+      .then((text) => JSON.parse(text) as PackageEntryFields)
+      .catch(() => null);
+    cache.pkgJson.set(dir, hit);
+  }
+  return hit;
+}
+
 /**
  * What the `browser` map of the package owning `importer` says about the bare specifier
  * `spec` (`"readable-stream": "./lib/readable-stream-browser.js"`, `"fs": false`): the
@@ -2340,22 +2375,25 @@ export async function resolveBrowserSpecifier(
   importer: string,
   spec: string,
   platformExtensions?: readonly string[],
+  cache?: NodeResolveCache,
 ): Promise<string | false | null> {
   const pkgDir = await ownerPackageDir(importer);
   if (!pkgDir) return null;
-  let pkg: { browser?: BrowserField };
-  try {
-    pkg = JSON.parse(await Deno.readTextFile(join(pkgDir, "package.json")));
-  } catch {
-    return null;
-  }
+  const pkg = await readPackageJsonCached(pkgDir, cache);
+  if (!pkg) return null;
   const map = browserMap(pkg.browser);
   if (!map || !(spec in map)) return null;
   const target = map[spec];
   if (target === false) return false;
   // A remap to another package (`"lodash": "lodash-es"`) is a bare specifier again.
   if (!target.startsWith(".")) {
-    return await resolveNodeFromBrowser(pkgDir, target, BROWSER_CONDITIONS, platformExtensions);
+    return await resolveNodeFromBrowser(
+      pkgDir,
+      target,
+      BROWSER_CONDITIONS,
+      platformExtensions,
+      cache,
+    );
   }
   const file = await probePackageFile(
     join(pkgDir, target.replace(/^\.\//, "")),
@@ -2375,6 +2413,7 @@ async function realPathOr(file: string): Promise<string> {
 
 /** The `package.json` fields the package-dir resolver reads. */
 interface PackageEntryFields {
+  name?: unknown;
   exports?: unknown;
   module?: unknown;
   main?: unknown;
@@ -2460,13 +2499,10 @@ async function resolveInPackageDirBrowser(
   subpath: string,
   conditions: string[],
   platformExtensions?: readonly string[],
+  cache?: NodeResolveCache,
 ): Promise<string | false | null> {
-  let pkg: PackageEntryFields;
-  try {
-    pkg = JSON.parse(await Deno.readTextFile(join(pkgDir, "package.json")));
-  } catch {
-    return null;
-  }
+  const pkg = await readPackageJsonCached(pkgDir, cache);
+  if (!pkg) return null;
   const browser = conditions.includes("browser") ? pkg.browser : undefined;
   const candidates = packageEntryCandidates(pkgDir, pkg, subpath, conditions, browser);
   let file: string | false | null = await firstPackageFile(pkgDir, candidates, platformExtensions);
@@ -2501,30 +2537,58 @@ export async function resolveNodeFrom(
   return orNull(await resolveNodeFromBrowser(fromDir, spec, conditions, platformExtensions));
 }
 
-/**
- * {@link resolveNodeFrom}, with a `browser`-field `false` (an empty module) kept as `false`
- * instead of folded into "unresolved".
- */
-async function resolveNodeFromBrowser(
+async function resolveNodeFromBrowserUncached(
   fromDir: string,
   spec: string,
   conditions: string[],
   platformExtensions?: readonly string[],
+  cache?: NodeResolveCache,
 ): Promise<string | false | null> {
   const [name, subpath] = splitPackageSpecifier(spec);
   let dir = fromDir;
   for (;;) {
     const pkgDir = join(dir, "node_modules", name);
-    const r = await resolveInPackageDirBrowser(pkgDir, subpath, conditions, platformExtensions);
+    const r = await resolveInPackageDirBrowser(
+      pkgDir,
+      subpath,
+      conditions,
+      platformExtensions,
+      cache,
+    );
     if (r !== null) return r;
     const parent = dirname(dir);
     if (parent === dir) break;
     dir = parent;
   }
-  const self = await selfPackageDir(fromDir, name);
+  const self = await selfPackageDir(fromDir, name, cache);
   return self
-    ? await resolveInPackageDirBrowser(self, subpath, conditions, platformExtensions)
+    ? await resolveInPackageDirBrowser(self, subpath, conditions, platformExtensions, cache)
     : null;
+}
+
+/**
+ * {@link resolveNodeFrom}, with a `browser`-field `false` (an empty module) kept as `false`
+ * instead of folded into "unresolved".
+ */
+function resolveNodeFromBrowser(
+  fromDir: string,
+  spec: string,
+  conditions: string[],
+  platformExtensions?: readonly string[],
+  cache?: NodeResolveCache,
+): Promise<string | false | null> {
+  if (!cache) {
+    return resolveNodeFromBrowserUncached(fromDir, spec, conditions, platformExtensions);
+  }
+  const key = `${fromDir}\0${spec}\0${conditions.join(",")}\0${
+    platformExtensions?.join(",") ?? ""
+  }`;
+  let hit = cache.resolved.get(key);
+  if (!hit) {
+    hit = resolveNodeFromBrowserUncached(fromDir, spec, conditions, platformExtensions, cache);
+    cache.resolved.set(key, hit);
+  }
+  return hit;
 }
 
 /**
@@ -2532,18 +2596,30 @@ async function resolveNodeFromBrowser(
  * reference rule), or null. Stops at a `node_modules` boundary — a dependency's own tree
  * is not "self" for the importing app.
  */
-async function selfPackageDir(fromDir: string, name: string): Promise<string | null> {
-  let dir = fromDir;
-  for (;;) {
-    if (basename(dir) === "node_modules") return null;
-    try {
-      const pkg = JSON.parse(await Deno.readTextFile(join(dir, "package.json")));
+function selfPackageDir(
+  fromDir: string,
+  name: string,
+  cache?: NodeResolveCache,
+): Promise<string | null> {
+  const walk = async (): Promise<string | null> => {
+    let dir = fromDir;
+    for (;;) {
+      if (basename(dir) === "node_modules") return null;
+      const pkg = await readPackageJsonCached(dir, cache);
       if (pkg?.name === name) return dir;
-    } catch { /* no package.json here */ }
-    const parent = dirname(dir);
-    if (parent === dir) return null;
-    dir = parent;
+      const parent = dirname(dir);
+      if (parent === dir) return null;
+      dir = parent;
+    }
+  };
+  if (!cache) return walk();
+  const key = `${fromDir}\0${name}`;
+  let hit = cache.selfPkg.get(key);
+  if (!hit) {
+    hit = walk();
+    cache.selfPkg.set(key, hit);
   }
+  return hit;
 }
 
 /**
@@ -2675,11 +2751,13 @@ async function resolveBareForBuild(
   spec: string,
   conditions: string[],
   platformExtensions?: readonly string[],
+  cache?: NodeResolveCache,
 ): Promise<string | false | null> {
   const remapped = conditions.includes("browser") && importer
-    ? await resolveBrowserSpecifier(importer, spec, platformExtensions)
+    ? await resolveBrowserSpecifier(importer, spec, platformExtensions, cache)
     : null;
-  return remapped ?? await resolveNodeFromBrowser(fromDir, spec, conditions, platformExtensions);
+  return remapped ??
+    await resolveNodeFromBrowser(fromDir, spec, conditions, platformExtensions, cache);
 }
 
 /**
@@ -2720,6 +2798,12 @@ export function catalogResolverPlugin(
   return {
     name: all ? "denext-node-modules-resolver" : "denext-pnpm-catalog-resolver",
     setup(build) {
+      const cache = createNodeResolveCache();
+      build.onStart(() => {
+        cache.pkgJson.clear();
+        cache.resolved.clear();
+        cache.selfPkg.clear();
+      });
       build.onResolve({ filter: /.*/ }, async (args) => {
         if (args.namespace !== "file" && args.namespace !== "") return null;
         if (args.path.startsWith(".") || isAbsolute(args.path)) return null;
@@ -2744,6 +2828,7 @@ export function catalogResolverPlugin(
           args.path,
           conditions,
           platformExtensions,
+          cache,
         );
         if (resolved === false) return { path: args.path, namespace: BROWSER_EMPTY_NS };
         if (!resolved) return null;

@@ -25,6 +25,47 @@ export interface ResumedFlightHole {
   flight: FlightNode | Promise<FlightNode>;
 }
 
+function fillFlightProps(
+  p: Record<string, unknown>,
+  holes: Map<string, FlightNode>,
+  keepMissing: boolean,
+): Record<string, unknown> {
+  let out: Record<string, unknown> | null = null;
+  for (const k in p) {
+    const v = p[k];
+    const nv = fillFlightValue(v, holes, keepMissing);
+    if (nv !== v) {
+      if (out === null) out = { ...p };
+      out[k] = nv;
+    }
+  }
+  return out ?? p;
+}
+
+function fillFlightValue(
+  value: unknown,
+  holes: Map<string, FlightNode>,
+  keepMissing: boolean,
+): unknown {
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) {
+    let out: unknown[] | null = null;
+    for (let i = 0; i < value.length; i++) {
+      const nv = fillFlightValue(value[i], holes, keepMissing);
+      if (nv !== value[i]) {
+        if (out === null) out = value.slice();
+        out[i] = nv;
+      }
+    }
+    return out ?? value;
+  }
+  const tag = (value as { $?: string }).$;
+  if (tag === "$" || tag === "h" || tag === "c" || tag === "b") {
+    return fillFlightHoles(value as FlightNode, holes, keepMissing);
+  }
+  return fillFlightProps(value as Record<string, unknown>, holes, keepMissing);
+}
+
 /**
  * Recursively fill `{$:"$",r}` Suspense holes in a Flight tree with their resolved
  * subtrees. A hole with no resolved subtree collapses to `null` (its shell fallback
@@ -45,9 +86,14 @@ export function fillFlightHoles(
     if (filled === undefined) return keepMissing ? node : null;
     return fillFlightHoles(filled, holes, keepMissing);
   }
-  if (tag === "h" || tag === "c") {
+  if (tag === "b") {
     const n = node as { c: FlightNode[] };
     return { ...node, c: n.c.map((c) => fillFlightHoles(c, holes, keepMissing)) } as FlightNode;
+  }
+  if (tag === "h" || tag === "c") {
+    const n = node as { p?: Record<string, unknown>; c: FlightNode[] };
+    const p = n.p ? fillFlightProps(n.p, holes, keepMissing) : n.p;
+    return { ...node, p, c: n.c.map((c) => fillFlightHoles(c, holes, keepMissing)) } as FlightNode;
   }
   return node;
 }

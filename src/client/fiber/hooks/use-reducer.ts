@@ -8,9 +8,9 @@ import type { HookCell } from "../fiber.ts";
 import { HK_REDUCER } from "../hook-kinds.ts";
 import type { ClientHookHost } from "../hooks-dispatcher.ts";
 
-/** useReducer's dispatch for `cell` (created once per cell); applies the latest reducer. */
+/** useReducer's dispatch for `cell` (created once per cell); queues a lane-aware reducer thunk. */
 function reducerDispatch(host: ClientHookHost, cell: HookCell): (action: unknown) => void {
-  return (action) => host.commitCell(cell, cell.reducer!(cell.value, action));
+  return (action) => host.commitCell(cell, (s: unknown) => cell.reducer!(s, action));
 }
 
 /**
@@ -30,8 +30,9 @@ export function clientUseReducer<S, A, I>(
 ): [S, (action: A) => void] {
   const hook = host.cell(HK_REDUCER);
   if (!hook.inited) hook.value = init ? init(initialArg) : initialArg;
+  // Refresh reducer BEFORE stateCell processes queued actions so the latest reducer always runs.
+  hook.reducer = reducer as (s: unknown, a: unknown) => unknown;
   const cell = host.stateCell(hook);
-  cell.reducer = reducer as (s: unknown, a: unknown) => unknown; // always use the latest reducer
   // Stable dispatch identity (React guarantee), created once; uses the latest reducer.
   cell.updater ??= reducerDispatch(host, cell);
   return [cell.value as S, cell.updater as (a: A) => void];

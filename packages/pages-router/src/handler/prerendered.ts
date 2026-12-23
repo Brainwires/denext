@@ -4,7 +4,7 @@
 import { join } from "@std/path";
 import { staticPageDir } from "../static-dir.ts";
 import type { PageCache } from "@denext/denext/server";
-import { type HandlerState, html, jsonText } from "./shared.ts";
+import { type HandlerState, html, jsonText, type PrerenderDiskEntry } from "./shared.ts";
 
 /** A prerendered page's `props.json` (the soft-nav data response + `revalidate`). */
 type PrerenderMeta = { revalidate?: number } & Record<string, unknown>;
@@ -15,7 +15,7 @@ type CachedPage = NonNullable<Awaited<ReturnType<PageCache["get"]>>>;
 /** A pair of cache key + live renderer for HTML or soft-nav JSON. */
 interface IsrTarget {
   key: string;
-  seedBody: string;
+  loadSeed: () => Promise<string | null>;
   regen: () => Promise<Response>;
   respond: (body: string) => Response;
   pair?: { key: string; regen: () => Promise<Response> };
@@ -24,6 +24,45 @@ interface IsrTarget {
 /** Cache keys for a prerendered page's HTML and soft-nav JSON entries. */
 export function isrKeys(pathname: string): [htmlKey: string, dataKey: string] {
   return [`pr:${pathname}`, `pr-data:${pathname}`];
+}
+
+/** Load and memoize build-time `props.json` metadata for `pathname`. */
+async function loadPrerenderEntry(
+  st: HandlerState,
+  pathname: string,
+  dir: string,
+): Promise<PrerenderDiskEntry | null> {
+  const cached = st.prerenderCache.get(pathname);
+  if (cached) return cached;
+  let meta: PrerenderMeta;
+  try {
+    meta = JSON.parse(await Deno.readTextFile(join(dir, "props.json")));
+  } catch {
+    return null; // not prerendered
+  }
+  const revalidate = typeof meta.revalidate === "number" ? meta.revalidate : undefined;
+  const { revalidate: _drop, ...data } = meta;
+  const entry: PrerenderDiskEntry = {
+    revalidate,
+    dataJson: JSON.stringify(data),
+  };
+  st.prerenderCache.set(pathname, entry);
+  return entry;
+}
+
+/** Lazily read and memoize build-time `index.html` for a prerendered page. */
+async function loadPrerenderHtml(
+  entry: PrerenderDiskEntry,
+  dir: string,
+): Promise<string | null> {
+  if (entry.htmlLoaded) return entry.html ?? null;
+  try {
+    entry.html = await Deno.readTextFile(join(dir, "index.html"));
+  } catch {
+    entry.html = undefined;
+  }
+  entry.htmlLoaded = true;
+  return entry.html ?? null;
 }
 
 /**
@@ -42,37 +81,28 @@ export async function servePrerendered(
 ): Promise<Response | null> {
   const dir = st.opts.staticDir ? staticPageDir(st.opts.staticDir, pathname) : null;
   if (!dir) return null; // no static dir, or the path would escape it
-  let meta: PrerenderMeta;
-  try {
-    meta = JSON.parse(await Deno.readTextFile(join(dir, "props.json")));
-  } catch {
-    return null; // not prerendered
-  }
-  const revalidate = typeof meta.revalidate === "number" ? meta.revalidate : undefined;
+  const entry = await loadPrerenderEntry(st, pathname, dir);
+  if (!entry) return null;
+  const { revalidate } = entry;
   const cache = st.opts.pageCache;
   const [htmlKey, dataKey] = isrKeys(pathname);
   if (wantsData) {
-    const { revalidate: _drop, ...data } = meta;
-    const seed = JSON.stringify(data);
-    if (!revalidate || !cache || !regenData) return jsonText(seed);
+    if (!revalidate || !cache || !regenData) return jsonText(entry.dataJson);
     return await serveIsr(st, cache, pathname, revalidate, {
       key: dataKey,
-      seedBody: seed,
+      loadSeed: () => Promise.resolve(entry.dataJson),
       regen: regenData,
       respond: jsonText,
       pair: { key: htmlKey, regen: regenHtml },
     });
   }
-  let body: string;
-  try {
-    body = await Deno.readTextFile(join(dir, "index.html"));
-  } catch {
-    return null;
+  if (!revalidate || !cache) {
+    const body = await loadPrerenderHtml(entry, dir);
+    return body === null ? null : html(body);
   }
-  if (!revalidate || !cache) return html(body);
   return await serveIsr(st, cache, pathname, revalidate, {
     key: htmlKey,
-    seedBody: body,
+    loadSeed: () => loadPrerenderHtml(entry, dir),
     regen: regenHtml,
     respond: html,
     pair: regenData ? { key: dataKey, regen: regenData } : undefined,
@@ -91,15 +121,16 @@ async function serveIsr(
   pathname: string,
   revalidate: number,
   target: IsrTarget,
-): Promise<Response> {
-  const { key, seedBody, respond } = target;
+): Promise<Response | null> {
+  const { key, loadSeed, respond } = target;
   const now = Date.now();
   let cached: CachedPage | null | undefined;
   try {
     cached = await cache.get(key);
   } catch (err) {
     console.error("@denext/pages-router: ISR cache read failed for", pathname, err);
-    return respond(seedBody);
+    const seed = await loadSeed();
+    return seed === null ? null : respond(seed);
   }
   if (cached) {
     st.seeded.add(key);
@@ -115,6 +146,8 @@ async function serveIsr(
   if (st.seeded.has(key)) {
     return await renderLiveIsr(cache, pathname, revalidate, target);
   }
+  const seedBody = await loadSeed();
+  if (seedBody === null) return null;
   st.seeded.add(key);
   await storeIsrEntry(cache, key, pathname, seedBody, now + revalidate * 1000, "seed");
   return respond(seedBody);

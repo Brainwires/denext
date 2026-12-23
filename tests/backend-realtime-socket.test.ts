@@ -1177,9 +1177,9 @@ Deno.test({
       assertEquals(r.binds[0].init.scope, scopeOf(A));
       const permsBefore = r.perms.length;
 
-      // The same subject: rescoped in place.
+      // The same subject: rescoped in place, and private channel policies are re-evaluated.
       c.send(joined.joinRef, null, "realtime:t1", "access_token", { access_token: "user-a2" });
-      await until(() => r.binds[0].scopes.length === 2);
+      await until(() => r.binds[0].scopes.length === 2 && r.perms.length === permsBefore + 1);
       assertEquals(r.binds.length, 1);
 
       // Another subject: the bindings are re-created as them, the policies evaluated again.
@@ -1187,7 +1187,7 @@ Deno.test({
       await until(() => r.binds.length === 2);
       assert(r.binds[0].stopped);
       assertEquals(r.binds[1].init.scope, scopeOf(B));
-      assertEquals(r.perms.length, permsBefore + 1);
+      assertEquals(r.perms.length, permsBefore + 2);
 
       // An expired token closes the channel, with a system message.
       c.send(joined.joinRef, null, "realtime:t1", "access_token", { access_token: expired });

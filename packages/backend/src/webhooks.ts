@@ -374,7 +374,7 @@ export function targetFor(
   config: ResolvedWebhooks,
   hook: string,
 ): (WebhookTarget & { secret?: string }) | null {
-  const named = config.hooks[hook];
+  const named = Object.hasOwn(config.hooks, hook) ? config.hooks[hook] : undefined;
   if (named) return { ...named, secret: named.secret ?? config.secret };
   let url: URL;
   try {
@@ -470,21 +470,41 @@ async function attempt(
   }
 }
 
-/** Send one event. */
+/** Send one event. Malformed event metadata becomes a final failure so sibling events finish. */
 async function send(config: ResolvedWebhooks, event: EventRow): Promise<Outcome> {
   const target = targetFor(config, event.hook);
   if (!target) return notConfigured(event.hook);
-  const payload = typeof event.payload === "string" ? event.payload : JSON.stringify(event.payload);
-  const body = bodiless(event.method) ? "" : payload;
-  const url = new URL(target.url);
-  for (const [k, v] of Object.entries(objectOf(event.params))) url.searchParams.set(k, String(v));
-  const headers = await headersFor(target, event, body);
-  const init = { method: event.method, headers, body: body === "" ? undefined : body };
-  return await attempt(config, url, init, target.timeoutMs ?? event.timeout_ms ?? 5000);
+  try {
+    const payload = typeof event.payload === "string"
+      ? event.payload
+      : JSON.stringify(event.payload);
+    const body = bodiless(event.method) ? "" : payload;
+    const url = new URL(target.url);
+    for (const [k, v] of Object.entries(objectOf(event.params))) {
+      url.searchParams.set(k, String(v));
+    }
+    const headers = await headersFor(target, event, body);
+    const init = { method: event.method, headers, body: body === "" ? undefined : body };
+    const rawTimeout = target.timeoutMs ?? event.timeout_ms ?? 5000;
+    const timeoutMs = Math.min(
+      MAX_TIMEOUT_MS,
+      Math.max(1, Number.isFinite(rawTimeout) ? Math.floor(rawTimeout) : 5000),
+    );
+    return await attempt(config, url, init, timeoutMs);
+  } catch (error) {
+    return {
+      ok: false,
+      status: null,
+      error: String((error as Error)?.message ?? error).slice(0, 500),
+      final: true,
+    };
+  }
 }
 
 /** How long a leased event is hidden from other deliverers (longer than any request). */
 const LEASE_SECONDS = 300;
+/** Cap request timeouts strictly below the lease duration so stale attempts cannot outlive it. */
+const MAX_TIMEOUT_MS = (LEASE_SECONDS - 10) * 1000;
 
 /**
  * Lease up to `limit` due events: their next attempt moves past the lease and their attempt
@@ -516,21 +536,24 @@ async function record(
   if (outcome.ok) {
     await sql.unsafe(
       "UPDATE supabase_functions.webhook_events SET status = 'delivered', delivered_at = now(), " +
-        "last_status = $2, last_error = NULL WHERE id = $1::bigint",
-      [event.id, outcome.status],
+        "last_status = $2, last_error = NULL " +
+        "WHERE id = $1::bigint AND status = 'pending' AND attempts = $3",
+      [event.id, outcome.status, event.attempts],
     );
     return;
   }
   const failed = outcome.final || event.attempts >= config.maxAttempts;
   await sql.unsafe(
     "UPDATE supabase_functions.webhook_events SET status = $2, last_status = $3, last_error = $4, " +
-      "next_attempt_at = now() + make_interval(secs => $5) WHERE id = $1::bigint",
+      "next_attempt_at = now() + make_interval(secs => $5) " +
+      "WHERE id = $1::bigint AND status = 'pending' AND attempts = $6",
     [
       event.id,
       failed ? "failed" : "pending",
       outcome.status,
       outcome.error,
       backoffDelay(config, event.attempts) / 1000,
+      event.attempts,
     ],
   );
 }

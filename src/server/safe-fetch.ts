@@ -428,22 +428,33 @@ function indexOfCRLFCRLF(b: Uint8Array): number {
   return -1;
 }
 
-/** Decode a chunked transfer-encoded body. */
-function dechunk(input: Uint8Array): Uint8Array {
-  const dec = new TextDecoder();
-  const parts: Uint8Array[] = [];
-  let i = 0;
-  while (i < input.length) {
-    let j = i;
-    while (j + 1 < input.length && !(input[j] === 13 && input[j + 1] === 10)) j++;
-    const size = parseInt(dec.decode(input.subarray(i, j)).trim().split(";")[0], 16);
-    if (!Number.isFinite(size)) throw new Error("malformed chunk size");
-    i = j + 2; // past CRLF
-    if (size === 0) break;
-    parts.push(input.subarray(i, i + size));
-    i += size + 2; // data + trailing CRLF
+/** Find the index of `\r\n` at or after `from`, or `-1`. */
+function indexOfCRLF(input: Uint8Array, from: number): number {
+  for (let j = from; j + 1 < input.length; j++) {
+    if (input[j] === 13 && input[j + 1] === 10) return j;
   }
-  const total = parts.reduce((n, p) => n + p.byteLength, 0);
+  return -1;
+}
+
+/** Parse one chunk-size header line starting at `from`, returning `{ size, dataStart }`. */
+function parseChunkHeader(
+  input: Uint8Array,
+  from: number,
+  dec: TextDecoder,
+): { size: number; dataStart: number } {
+  const crlf = indexOfCRLF(input, from);
+  if (crlf < 0) throw new Error("malformed chunked encoding: missing CRLF");
+  const sizeText = dec.decode(input.subarray(from, crlf)).split(";")[0].trim();
+  if (!/^[0-9a-fA-F]+$/.test(sizeText)) throw new Error("malformed chunk size");
+  const size = parseInt(sizeText, 16);
+  if (!Number.isSafeInteger(size) || size < 0) throw new Error("malformed chunk size");
+  return { size, dataStart: crlf + 2 };
+}
+
+/** Concatenate byte slices into one contiguous buffer. */
+function concatBytes(parts: readonly Uint8Array[]): Uint8Array {
+  let total = 0;
+  for (const p of parts) total += p.byteLength;
   const out = new Uint8Array(total);
   let at = 0;
   for (const p of parts) {
@@ -451,6 +462,31 @@ function dechunk(input: Uint8Array): Uint8Array {
     at += p.byteLength;
   }
   return out;
+}
+
+/** Decode a chunked transfer-encoded body. */
+function dechunk(input: Uint8Array): Uint8Array {
+  const dec = new TextDecoder();
+  const parts: Uint8Array[] = [];
+  let i = 0;
+  while (i < input.length) {
+    const { size, dataStart } = parseChunkHeader(input, i, dec);
+    i = dataStart;
+    if (size === 0) break;
+    const end = i + size;
+    if (end > input.length) {
+      // Truncated stream (e.g. response hit EOF or byte cap mid-chunk): bounded by actual bytes.
+      parts.push(input.subarray(i, input.length));
+      break;
+    }
+    parts.push(input.subarray(i, end));
+    if (end === input.length) break;
+    if (end + 2 > input.length || input[end] !== 13 || input[end + 1] !== 10) {
+      throw new Error("malformed chunked encoding: missing chunk CRLF");
+    }
+    i = end + 2; // data + trailing CRLF
+  }
+  return concatBytes(parts);
 }
 
 /** Redirect status codes followed (and re-validated) by {@linkcode safeFetch}. */

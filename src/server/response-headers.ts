@@ -147,13 +147,13 @@ export function notFound(pathname: string): Response {
  * @param doc The rendered document.
  * @returns The body to send and the headers to add.
  */
+const utf8Encoder = new TextEncoder();
+
 export function documentBody(
   request: Request,
   doc: string,
-): { body: string | null; headers: Record<string, string> } {
-  if (request.method !== "HEAD") return { body: doc, headers: {} };
-  return {
-    body: null,
-    headers: { "content-length": String(new TextEncoder().encode(doc).byteLength) },
-  };
+): { body: Uint8Array<ArrayBuffer> | null; headers: Record<string, string> } {
+  const bytes = utf8Encoder.encode(doc);
+  const headers = { "content-length": String(bytes.byteLength) };
+  return request.method === "HEAD" ? { body: null, headers } : { body: bytes, headers };
 }

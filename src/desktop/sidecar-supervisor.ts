@@ -279,6 +279,8 @@ export function createSidecarSupervisor(options: SidecarSupervisorOptions): Side
   let resetTimer: SidecarTimer | undefined;
   let started = 0;
   let stopping: Promise<void> | undefined;
+  let launching: Promise<void> | undefined;
+  let released = false;
 
   const set = (patch: Partial<SidecarStatus> & { state: SidecarState }): void => {
     const next: Record<string, unknown> = { ...status, ...patch, since: clock.now() };
@@ -456,9 +458,56 @@ export function createSidecarSupervisor(options: SidecarSupervisorOptions): Side
     return outcome;
   };
 
+  /** Dispose an instance whose launch settled after a newer generation or stop/release. */
+  const cleanupSupersededLaunch = async (
+    inst: SidecarInstance,
+    finishLaunch: () => void,
+  ): Promise<void> => {
+    try {
+      if (released) {
+        // Released while launching a detached sidecar: leave it running and keep its record.
+        inst.detach?.();
+      } else {
+        // Stopped while launching: end the late instance.
+        await inst.stop(0);
+      }
+    } catch {
+      // Late cleanup failure during stop/release; already superseded.
+    } finally {
+      finishLaunch();
+    }
+  };
+
+  /** Wait for readiness, mark ready, and watch the adopted instance until exit. */
+  const superviseAdopted = async (
+    inst: SidecarInstance,
+    gen: number,
+    signal: Promise<void>,
+    line: Promise<void>,
+  ): Promise<void> => {
+    const outcome = await firstOutcome(inst, gen, signal, line);
+    if (gen !== generation) return;
+    if (outcome.kind === "exit") return endedBeforeReady(gen, outcome.exit);
+    if (outcome.kind === "timeout") {
+      await inst.stop(graceMs);
+      if (gen !== generation) return;
+      return afterEnd({ error: `not ready within ${readyTimeoutMs} ms` }, false);
+    }
+    repicks = 0;
+    set({ state: "ready" });
+    resetTimer = clock.setTimeout(() => {
+      resetTimer = undefined;
+      if (gen === generation && status.state === "ready") set({ state: "ready", attempts: 0 });
+    }, resetAfterMs);
+    const exit = await inst.exited;
+    if (gen !== generation) return;
+    afterEnd(exit, true);
+  };
+
   /** One start: launch, then race readiness against the end and the timeout. */
   const launchOnce = (isRestart: boolean): void => {
     const gen = ++generation;
+    released = false;
     started++;
     instanceValues = undefined;
     set({
@@ -468,6 +517,13 @@ export function createSidecarSupervisor(options: SidecarSupervisorOptions): Side
     });
     const signal = deferred<void>();
     const line = deferred<void>();
+    const launchDone = deferred<void>();
+    const thisLaunch = launchDone.promise;
+    launching = thisLaunch;
+    const finishLaunch = () => {
+      if (launching === thisLaunch) launching = undefined;
+      launchDone.resolve();
+    };
     void (async () => {
       let inst: SidecarInstance;
       try {
@@ -484,45 +540,37 @@ export function createSidecarSupervisor(options: SidecarSupervisorOptions): Side
           onReadySignal: () => signal.resolve(),
         });
       } catch (err) {
+        finishLaunch();
         if (gen !== generation) return;
         endedBeforeReady(gen, { error: err instanceof Error ? err.message : String(err) });
         return;
       }
-      if (gen !== generation) {
-        // Stopped while launching: end the late instance.
-        await inst.stop(0);
-        return;
-      }
+      if (gen !== generation) return await cleanupSupersededLaunch(inst, finishLaunch);
       adopt(inst);
-      const outcome = await firstOutcome(inst, gen, signal.promise, line.promise);
-      if (gen !== generation) return;
-      if (outcome.kind === "exit") return endedBeforeReady(gen, outcome.exit);
-      if (outcome.kind === "timeout") {
-        await inst.stop(graceMs);
-        if (gen !== generation) return;
-        return afterEnd({ error: `not ready within ${readyTimeoutMs} ms` }, false);
-      }
-      repicks = 0;
-      set({ state: "ready" });
-      resetTimer = clock.setTimeout(() => {
-        resetTimer = undefined;
-        if (gen === generation && status.state === "ready") set({ state: "ready", attempts: 0 });
-      }, resetAfterMs);
-      const exit = await inst.exited;
-      if (gen !== generation) return;
-      afterEnd(exit, true);
+      finishLaunch();
+      await superviseAdopted(inst, gen, signal.promise, line.promise);
     })();
   };
 
   const stop = (): Promise<void> => {
     if (stopping) return stopping;
+    released = false;
     generation++;
     clearTimers();
     const inst = instance;
     instance = undefined;
+    const inflight = launching;
     if (!inst) {
-      if (status.state !== "idle" && status.state !== "failed") set({ state: "stopped" });
-      return Promise.resolve();
+      if (!inflight) {
+        if (status.state !== "idle" && status.state !== "failed") set({ state: "stopped" });
+        return Promise.resolve();
+      }
+      set({ state: "stopping" });
+      stopping = inflight.then(() => {
+        stopping = undefined;
+        if (status.state !== "idle" && status.state !== "failed") set({ state: "stopped" });
+      });
+      return stopping;
     }
     set({ state: "stopping" });
     stopping = inst.stop(graceMs).then(async () => {
@@ -541,6 +589,7 @@ export function createSidecarSupervisor(options: SidecarSupervisorOptions): Side
 
   const release = (): void => {
     if (!detached) return void stop().catch(() => {});
+    released = true;
     generation++;
     clearTimers();
     const inst = instance;

@@ -40,6 +40,8 @@ export interface LazyIsland {
 
 interface Registered extends LazyIsland {
   done: boolean;
+  /** Whether `container` was connected when registered (so later detachment bails out). */
+  wasConnected: boolean;
   /** Strategy-specific listener/observer cleanup, run once when hydration fires. */
   teardown?: () => void;
   /** The in-flight (or settled) hydration promise, so a resume can await handler attach. */
@@ -53,8 +55,8 @@ const islands = new Set<Registered>();
  * `visible` deterministically instead of waiting on real idle/observer callbacks.
  */
 export interface LazyScheduler {
-  /** Invoke `cb` when the main thread is idle. */
-  idle(cb: () => void): void;
+  /** Invoke `cb` when the main thread is idle; optionally return a cancel function. */
+  idle(cb: () => void): (() => void) | void;
   /** Invoke `cb` when `el` is first visible; return a disconnect function. */
   visible(el: Element, cb: () => void): () => void;
   /** Invoke `cb` when the media `query` first matches; return a disconnect function. */
@@ -75,6 +77,7 @@ export function setLazyScheduler(s: LazyScheduler = defaultScheduler()): void {
 export function dropDetachedLazyIslands(): void {
   for (const r of islands) {
     if (!r.container.isConnected) {
+      r.done = true;
       r.teardown?.();
       islands.delete(r);
     }
@@ -83,7 +86,10 @@ export function dropDetachedLazyIslands(): void {
 
 /** Drop all pending islands (tests) — real pages never unregister globally. */
 export function resetLazyIslands(): void {
-  for (const r of islands) r.teardown?.();
+  for (const r of islands) {
+    r.done = true;
+    r.teardown?.();
+  }
   islands.clear();
   resuming.length = 0;
 }
@@ -153,6 +159,7 @@ function runHydrate(r: Registered): void | Promise<void> {
   r.done = true;
   r.teardown?.();
   islands.delete(r);
+  if (r.wasConnected && !r.container.isConnected) return;
   r.hydrating = Promise.resolve(r.hydrate());
   recordIslandHydration(r);
   return r.hydrating;
@@ -164,7 +171,11 @@ function runHydrate(r: Registered): void | Promise<void> {
  * `interaction` waits for {@link dispatchInteraction}.
  */
 export function registerLazyIsland(island: LazyIsland): void {
-  const r: Registered = { ...island, done: false };
+  const r: Registered = {
+    ...island,
+    done: false,
+    wasConnected: island.container.isConnected === true,
+  };
   islands.add(r);
   switch (r.strategy) {
     case "load":
@@ -174,7 +185,7 @@ export function registerLazyIsland(island: LazyIsland): void {
       runHydrate(r);
       break;
     case "idle":
-      scheduler.idle(() => runHydrate(r));
+      r.teardown = scheduler.idle(() => runHydrate(r)) ?? undefined;
       break;
     case "visible":
       r.teardown = scheduler.visible(r.container, () => runHydrate(r));
@@ -263,10 +274,15 @@ function defaultScheduler(): LazyScheduler {
   return {
     idle(cb) {
       const g = globalThis as unknown as {
-        requestIdleCallback?: (cb: () => void) => void;
+        requestIdleCallback?: (cb: () => void) => number;
+        cancelIdleCallback?: (id: number) => void;
       };
-      if (typeof g.requestIdleCallback === "function") g.requestIdleCallback(cb);
-      else setTimeout(cb, 0);
+      if (typeof g.requestIdleCallback === "function") {
+        const id = g.requestIdleCallback(cb);
+        return () => g.cancelIdleCallback?.(id);
+      }
+      const id = setTimeout(cb, 0);
+      return () => clearTimeout(id);
     },
     visible(el, cb) {
       const g = globalThis as unknown as {

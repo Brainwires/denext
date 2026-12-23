@@ -9,6 +9,7 @@ import { verifyLiveViewToken } from "../runtime/live-view.ts";
 import { decodeWire, WIRE_ENC } from "../runtime/wire-codec.ts";
 import { sha256Hex } from "./hash.ts";
 import { auth, peekAuthRuntime } from "./auth-registry.ts";
+import { inRootContext } from "./root-context.ts";
 
 /** The caps a view hub reads (a subset of `live.limits`). */
 export interface ViewLimits {
@@ -489,4 +490,39 @@ export function endView<C>(
     deps.sendError(inst.owner, code, reason, { subId: inst.vid });
   }
   stop();
+}
+
+/** An instance whose `authorize` gate is periodically re-checked while attached. */
+export interface Reauthorizable {
+  /** Stopped for good. */
+  stopped: boolean;
+  /** On a connection now (not parked). */
+  attached: boolean;
+  /** The periodic re-authorization timer. */
+  authTimer?: ReturnType<typeof setTimeout>;
+}
+
+/**
+ * While `inst` stays attached and not stopped, re-run `reauthorize` every `ttlMs()` inside the
+ * root async context so passive sockets lose push access on revoke.
+ *
+ * @param inst The view instance.
+ * @param ttlMs Returns the current authorization TTL in milliseconds.
+ * @param reauthorize Re-runs `authorize` and returns whether the instance stays permitted.
+ */
+export function armAuthTimer<I extends Reauthorizable>(
+  inst: I,
+  ttlMs: () => number,
+  reauthorize: (inst: I) => Promise<boolean>,
+): void {
+  clearTimeout(inst.authTimer);
+  inst.authTimer = inRootContext(() =>
+    setTimeout(() => {
+      inst.authTimer = undefined;
+      if (inst.stopped || !inst.attached) return;
+      void reauthorize(inst).then((ok) => {
+        if (ok && !inst.stopped && inst.attached) armAuthTimer(inst, ttlMs, reauthorize);
+      });
+    }, ttlMs())
+  );
 }

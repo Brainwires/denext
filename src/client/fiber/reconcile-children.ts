@@ -26,37 +26,31 @@ import {
 const INHERITED_BITS = StrictBit | UnderProfilerBit;
 
 /**
- * Dev Fast Refresh fallback for the unkeyed matcher: find and remove an unused old
- * unkeyed fiber whose type FAMILY-matches `nv` (an edit changed its type identity, so
- * it isn't in `nv`'s exact-type bucket). Each queue holds one type, so testing a
- * queue's head identifies the family; the head is popped to keep document order. Never
- * runs in production (the sole caller is guarded by `familyMatchActive()`).
+ * Dev Fast Refresh fallback for the unkeyed matcher: each queue stores its head cursor in `q[0]`
+ * (indices follow from `q[1..]`) for O(1) pops with no wrapper object.
  */
 function takeUnkeyedFamilyMatch(
   unkeyedByType: Map<unknown, number[]>,
   old: readonly Fiber[],
+  used: Uint8Array,
   nv: VNode,
 ): number {
   for (const q of unkeyedByType.values()) {
-    if (q.length > 0 && sameType(old[q[0]].vnode, nv)) return q.shift()!;
+    while (q[0] < q.length && used[q[q[0]]]) q[0]++;
+    if (q[0] < q.length && sameType(old[q[q[0]]].vnode, nv)) return q[q[0]++];
   }
   return -1;
 }
 
 /**
  * The remaining committed children of a fiber, indexed for matching against the new vnodes
- * (by position in the remaining list).
+ * (by position in the remaining list). Maps are allocated lazily so all-keyed lists never
+ * allocate `slots` or `unkeyed` maps (and all-unkeyed lists never allocate `keyed`).
  */
 interface OldChildIndex {
-  /** Keyed old children, by key (a direct child) or by {@linkcode scopedKey}. */
-  keyed: Map<unknown, number>;
-  /** Unkeyed old children, by their slot ({@linkcode slotOf}). */
-  slots: Map<string | number | undefined, number>;
-  /**
-   * Unkeyed old children bucketed by element type, each queue kept in document order — one
-   * bucket map per key scope (`undefined` is the direct children).
-   */
-  unkeyed: Map<string | undefined, Map<unknown, number[]>>;
+  keyed: Map<unknown, number> | null;
+  slots: Map<string | number | undefined, number> | null;
+  unkeyed: Map<string | undefined, Map<unknown, number[]>> | null;
 }
 
 /**
@@ -67,29 +61,22 @@ function scopedKey(key: unknown, scope: string | undefined): unknown {
   return scope === undefined ? key : `\u0000${scope}\u0000${String(key)}`;
 }
 
-/**
- * Index the remaining committed children. Matching an unkeyed new child pops the
- * FIRST unused old child of the SAME type, so inserting or removing a child of one type
- * never strands the reusable same-type siblings that follow it. (A single forward
- * cursor instead CONSUMED candidates on a type mismatch: one front-insert would burn the
- * cursor past every real candidate and remount all trailing siblings — a whole-subtree
- * churn under any list that grows a differently-typed child at the front.)
- */
 function indexOldChildren(old: readonly Fiber[]): OldChildIndex {
-  const keyed = new Map<unknown, number>();
-  const slots = new Map<string | number | undefined, number>();
-  const unkeyed = new Map<string | undefined, Map<unknown, number[]>>();
+  let keyed: Map<unknown, number> | null = null;
+  let slots: Map<string | number | undefined, number> | null = null;
+  let unkeyed: Map<string | undefined, Map<unknown, number[]>> | null = null;
   for (let i = 0; i < old.length; i++) {
     const c = old[i];
     if (c.vnode.key != null) {
-      keyed.set(scopedKey(c.vnode.key, c.keyScope as string | undefined), i);
+      (keyed ??= new Map()).set(scopedKey(c.vnode.key, c.keyScope as string | undefined), i);
     } else {
-      slots.set(c.keyScope, i);
+      (slots ??= new Map()).set(c.keyScope, i);
       const scope = scopeOfSlot(c.keyScope);
+      unkeyed ??= new Map();
       let byType = unkeyed.get(scope);
       if (byType === undefined) unkeyed.set(scope, byType = new Map());
       let q = byType.get(c.vnode.type);
-      if (q === undefined) byType.set(c.vnode.type, q = []);
+      if (q === undefined) byType.set(c.vnode.type, q = [1]);
       q.push(i);
     }
   }
@@ -253,7 +240,7 @@ function reconcileRemaining(
   let changed = false;
   let last = -1;
   for (let j = start; j < newVNodes.length; j++) {
-    const i = matched[j] ?? -1;
+    const i = matched[j - start];
     // A reuse that lands before the previous one moved (an out-of-order match); a mount changed.
     changed ||= i < last;
     last = Math.max(last, i);
@@ -261,14 +248,14 @@ function reconcileRemaining(
       ? createFiberFromVNode(newVNodes[j])
       : createWorkInProgress(old[i], newVNodes[j]);
     if (i < 0) fiber.flags |= Placement, changed = true;
-    prev = linkChildFiber(fiber, returnFiber, host, boundary, inherited, prev, ids[j]);
+    prev = linkChildFiber(fiber, returnFiber, host, boundary, inherited, prev, ids[j - start]);
   }
   if (collectDeletions(returnFiber, old, used) || changed) {
     returnFiber.flags |= ChildrenChanged;
   }
 }
 
-/** The old child each new vnode from `start` reuses (by position; unset: mount it). */
+/** The old child each new vnode from `start` reuses (contiguous Int32Array; -1: mount it). */
 function matchRemaining(
   newVNodes: readonly VNode[],
   ids: (string | number | undefined)[],
@@ -276,26 +263,33 @@ function matchRemaining(
   index: OldChildIndex,
   old: readonly Fiber[],
   used: Uint8Array,
-): number[] {
-  const matched: number[] = [];
-  const claim = (j: number, i: number | undefined) => {
+): Int32Array {
+  const count = newVNodes.length - start;
+  const matched = new Int32Array(count);
+  matched.fill(-1);
+  const claim = (k: number, j: number, i: number | undefined) => {
     if (i !== undefined && i >= 0 && !used[i] && sameType(old[i].vnode, newVNodes[j])) {
       used[i] = 1;
-      matched[j] = i;
+      matched[k] = i;
     }
   };
-  for (let j = start; j < newVNodes.length; j++) {
+  for (let k = 0; k < count; k++) {
+    const j = start + k;
     const nv = newVNodes[j];
     claim(
+      k,
       j,
       nv.key != null
-        ? index.keyed.get(scopedKey(nv.key, ids[j] as string))
-        : index.slots.get(ids[j]),
+        ? index.keyed?.get(scopedKey(nv.key, ids[k] as string))
+        : index.slots?.get(ids[k]),
     );
   }
-  for (let j = start; j < newVNodes.length; j++) {
-    if (matched[j] === undefined && newVNodes[j].key == null) {
-      claim(j, looseOldChild(newVNodes[j], scopeOfSlot(ids[j]), index, old, used));
+  if (index.unkeyed !== null) {
+    for (let k = 0; k < count; k++) {
+      const j = start + k;
+      if (matched[k] === -1 && newVNodes[j].key == null) {
+        claim(k, j, looseOldChild(newVNodes[j], scopeOfSlot(ids[k]), index, old, used));
+      }
     }
   }
   return matched;
@@ -314,14 +308,16 @@ function looseOldChild(
   old: readonly Fiber[],
   used: Uint8Array,
 ): number {
-  const byType = index.unkeyed.get(scope);
+  const byType = index.unkeyed?.get(scope);
   if (byType === undefined) return -1;
-  const q = byType.get(nv.type) ?? [];
-  while (q.length > 0) {
-    const i = q.shift()!;
-    if (!used[i]) return i;
+  const q = byType.get(nv.type);
+  if (q !== undefined) {
+    while (q[0] < q.length) {
+      const i = q[q[0]++];
+      if (!used[i]) return i;
+    }
   }
-  return familyMatchActive() ? takeUnkeyedFamilyMatch(byType, old, nv) : -1;
+  return familyMatchActive() ? takeUnkeyedFamilyMatch(byType, old, used, nv) : -1;
 }
 
 export function reconcileChildren(
@@ -362,13 +358,16 @@ export function reconcileChildren(
     oldFiber = next;
   }
   if (j < newVNodes.length || oldFiber !== null) {
+    const count = newVNodes.length - j;
+    const remIds = new Array<string | number | undefined>(count);
+    for (let k = 0; k < count; k++) remIds[k] = idOf(newVNodes[j + k], scopes, slots, j + k);
     reconcileRemaining(
       returnFiber,
       childHost,
       childBoundary,
       childInherited,
       newVNodes,
-      newVNodes.map((nv, k) => idOf(nv, scopes, slots, k)),
+      remIds,
       j,
       oldFiber,
       prev,

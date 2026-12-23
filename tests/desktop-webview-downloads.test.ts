@@ -122,7 +122,16 @@ function controller(opts: {
     exit: () => {},
     webViewClass: opts.viewClass ?? FakeView,
     appOrigins: () => [],
-    ...(opts.dirs ? { dirs: opts.dirs } : {}),
+    ...(opts.dirs
+      ? {
+        dirs: opts.dirs,
+        webViews: () => ({
+          limit: 8,
+          allowedOrigins: null,
+          downloadDirs: ["data", "cache", "documents"],
+        }),
+      }
+      : {}),
     ...(opts.picked ? { picked: opts.picked } : {}),
   });
   const call = async (method: string, args: unknown) =>

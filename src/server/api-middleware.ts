@@ -120,7 +120,7 @@ export interface ApiRateLimitOptions {
  * @returns A middleware (no context extension).
  */
 export function rateLimit(options: ApiRateLimitOptions): ApiMiddleware<object> {
-  const store = options.store ?? inMemoryRateLimitStore();
+  const store = options.store ?? inMemoryRateLimitStore({ lockoutAt: options.max + 1 });
   const message = options.message ?? "Too Many Requests";
   const mw: ApiMiddleware<object> = async (input) => {
     const key = options.key

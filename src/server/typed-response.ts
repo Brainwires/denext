@@ -46,6 +46,8 @@ export interface TypedRequest<TBody> extends Request {
   readonly __reqBody?: TBody;
 }
 
+const utf8Encoder = new TextEncoder();
+
 /**
  * Like `Response.json`, but the returned response remembers `T`. Use it in route handlers
  * so callers of the route get a typed body back through the generated `apiClient`. The body
@@ -63,8 +65,10 @@ export function json<T>(data: T, init?: ResponseInit): TypedResponse<T> {
   // carries `x-denext-wire: 1` ONLY when a tag was needed — a plain-JSON body is byte-identical
   // to `Response.json(data)` and the typed client skips the decode walk.
   const { body, tagged } = encodeWire(data);
+  const bytes = utf8Encoder.encode(body);
   const headers = new Headers(init?.headers);
   if (!headers.has("content-type")) headers.set("content-type", "application/json");
+  if (!headers.has("content-length")) headers.set("content-length", String(bytes.byteLength));
   if (tagged) headers.set(WIRE_HEADER, "1");
-  return new Response(body, { ...init, headers }) as TypedResponse<T>;
+  return new Response(bytes, { ...init, headers }) as TypedResponse<T>;
 }

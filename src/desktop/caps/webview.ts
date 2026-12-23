@@ -47,11 +47,16 @@
  * @module
  */
 
-import { dirname, fromFileUrl, isAbsolute, resolve } from "@std/path";
+import { dirname, fromFileUrl, isAbsolute, join, resolve } from "@std/path";
 import { bytesToBase64 } from "../../mobile/base64.ts";
 import type { DesktopAppDirs } from "../app-dirs.ts";
 import { type DesktopCapability, DesktopCapError } from "../extension.ts";
-import { confineRelative, refuseReservedDataPath } from "../path-scope.ts";
+import {
+  confineRelative,
+  confineWithinRoots,
+  realPathOf,
+  refuseReservedDataPath,
+} from "../path-scope.ts";
 import type { PickedPaths } from "../picked-paths.ts";
 import { runShellTool, shellPathCommand } from "./shell.ts";
 import {
@@ -648,9 +653,9 @@ function createOptionsOf(raw: unknown): RuntimeWebViewOptions {
   };
 }
 
-/** Whether `path` is a filesystem root (`/` or Windows `C:/`). */
+/** Whether `path` is a filesystem root (`/` or Windows `C:/` or URL pathname `/C:`). */
 function isFilesystemRoot(path: string): boolean {
-  return path === "/" || /^[A-Za-z]:[/\\]?$/.test(path);
+  return path === "" || path === "/" || /^\/?[A-Za-z]:[/\\]?$/.test(path);
 }
 
 /** Parse and validate a single local `file://` URL (no traversal, NUL, backslash, or remote host). */
@@ -691,13 +696,37 @@ function assertCleanFilePathname(pathname: string, name: string): void {
   }
 }
 
-/** Whether `base` and `target` overlap (equal or either is an ancestor of the other). */
-function pathsOverlap(base: string, target: string): boolean {
-  const b = resolve(base);
+/** Whether the running OS defaults to case-insensitive filesystem matching. */
+const CASE_INSENSITIVE_FS = Deno.build.os === "windows" || Deno.build.os === "darwin";
+
+/** Normalize a resolved path for overlap checks (strip trailing sep except root; fold case on Win/macOS). */
+function normalizeForOverlap(path: string): string {
+  const sep = Deno.build.os === "windows" ? "\\" : "/";
+  let n = resolve(path);
+  if (n.length > 1 && n.endsWith(sep) && !/^[A-Za-z]:\\$/.test(n)) {
+    n = n.slice(0, -1);
+  }
+  return CASE_INSENSITIVE_FS ? n.toLowerCase() : n;
+}
+
+/** Lexical overlap check between two already-normalized paths. */
+function lexicalPathsOverlap(base: string, target: string): boolean {
+  const b = normalizeForOverlap(base);
+  const t = normalizeForOverlap(target);
   const sep = Deno.build.os === "windows" ? "\\" : "/";
   const bPrefix = b.endsWith(sep) ? b : b + sep;
-  const tPrefix = target.endsWith(sep) ? target : target + sep;
-  return target === b || target.startsWith(bPrefix) || b.startsWith(tPrefix);
+  const tPrefix = t.endsWith(sep) ? t : t + sep;
+  return t === b || t.startsWith(bPrefix) || b.startsWith(tPrefix);
+}
+
+/** Whether `base` and `target` overlap (lexically or after resolving symlinks, case-normalized on Win/macOS). */
+async function pathsOverlap(base: string, target: string): Promise<boolean> {
+  if (lexicalPathsOverlap(base, target)) return true;
+  const realBase = await realPathOf(resolve(base));
+  const realTarget = await realPathOf(resolve(target));
+  if (realTarget === undefined) return true; // dangling symlink: fail closed
+  if (realBase !== undefined && lexicalPathsOverlap(realBase, realTarget)) return true;
+  return false;
 }
 
 /** Refuse `file://` URLs that touch the app's data or cache directories. */
@@ -709,8 +738,11 @@ async function refuseAppDirsForFileUrls(
   try {
     const fsFile = resolve(fromFileUrl(fileUrl));
     const fsRoot = resolve(fromFileUrl(rootUrl));
+    if (isFilesystemRoot(fsRoot)) {
+      throw fail("not_allowed_url", "readAccessUrl cannot be the filesystem root");
+    }
     for (const dir of [dirs.data, dirs.cache]) {
-      if (pathsOverlap(dir, fsFile) || pathsOverlap(dir, fsRoot)) {
+      if ((await pathsOverlap(dir, fsFile)) || (await pathsOverlap(dir, fsRoot))) {
         throw fail(
           "not_allowed_url",
           "file:// web views cannot access the app's data or cache directory",
@@ -1129,7 +1161,7 @@ function popupOpened(h: HostState, opener: Entry, raw: RuntimePopupWindow): void
   const popup = register(h, view, opener.owner, {
     openerId: opener.id,
     windowId: detail.windowId,
-  });
+  }, opener.partition);
   if (opener.owner === "page") {
     h.options.emit("webview", { id: opener.id, event: "new-window", detail });
     return;
@@ -1738,11 +1770,20 @@ function downloadActionOf(value: unknown): WebViewDownloadAction {
   return action;
 }
 
-/** `mkdir -p dir` (best effort: the runtime reports a folder that still does not exist). */
-async function ensureDir(dir: string): Promise<void> {
+/** `mkdir -p dir` (best effort for picked dirs; `strict` fails closed on Deno sandbox `NotCapable`). */
+async function ensureDir(dir: string, strict = false): Promise<void> {
   try {
     await Deno.mkdir(dir, { recursive: true });
-  } catch { /* the runtime's save refuses a missing folder */ }
+  } catch (err) {
+    if (strict && err instanceof Deno.errors.NotCapable) {
+      throw new DesktopCapError(
+        "forbidden",
+        "the app does not have write permission for this download directory",
+        { status: 403 },
+      );
+    }
+    /* the runtime's save refuses a missing folder */
+  }
 }
 
 /**
@@ -1775,7 +1816,7 @@ async function pickedDestination(h: HostState, handle: unknown, rel: string): Pr
   return picked.target;
 }
 
-/** A page's `save` into an app folder: `rel` confined to it, never the runtime's own folders. */
+/** A page's `save` into an app folder: `rel` confined to it, allowed by `downloadDirs` / `fs.write`, never the runtime's own folders. */
 async function appFolderDestination(
   h: HostState,
   directory: unknown,
@@ -1787,9 +1828,18 @@ async function appFolderDestination(
   const dirs = h.options.dirs;
   if (!dirs) throw invalid("the app folders are not available");
   if (rel === "") throw invalid("target.path must name a file in the app folder");
+  const allowedDirs = settingsOf(h).downloadDirs;
+  if (!allowedDirs || !allowedDirs.includes(directory)) {
+    throw new DesktopCapError(
+      "forbidden",
+      `saving web view downloads to "${directory}" is not permitted (grant write access in ` +
+        "desktop.capabilities.fs.write or desktop.webViews.downloadDirs)",
+      { status: 403 },
+    );
+  }
   const target = await confineRelative(dirs[directory], rel);
   await refuseReservedDataPath(dirs.data, target, dirs.cache);
-  await ensureDir(dirname(target));
+  await ensureDir(dirname(target), true);
   return target;
 }
 
@@ -1979,19 +2029,101 @@ function assertCdpAllowed(s: DesktopWebViewSettings, partition: string): void {
   }
 }
 
+/** Enforce explicit opt-in (`desktop.webViews.allowExtensions`) before mutating WebView extensions. */
+function assertExtensionsAllowed(h: HostState): void {
+  if (!settingsOf(h).allowExtensions) {
+    throw fail(
+      "not_allowed",
+      "managing web view extensions requires desktop.webViews.allowExtensions: true in denext.config.ts",
+    );
+  }
+}
+
+/** Try confining a relative extension path under each configured root in order. */
+async function confineRelativeInRoots(roots: readonly string[], rawPath: string): Promise<string> {
+  for (const root of roots) {
+    try {
+      return await confineRelative(root, rawPath);
+    } catch (err) {
+      if (!(err instanceof DesktopCapError && err.code === "forbidden")) throw err;
+    }
+  }
+  throw new DesktopCapError(
+    "forbidden",
+    "extension path escapes desktop.webViews.extensionDirs",
+    { status: 403 },
+  );
+}
+
+/** Resolve an extension path against `extensionDirs` or `<data>/extensions`. */
+async function resolveExtensionTarget(
+  rawPath: string,
+  roots: readonly string[] | undefined,
+  dirs: HostState["options"]["dirs"],
+): Promise<string> {
+  if (isAbsolute(rawPath)) {
+    if (!roots) {
+      throw fail(
+        "not_allowed",
+        "loading an extension from an absolute path requires desktop.webViews.extensionDirs",
+      );
+    }
+    return await confineWithinRoots(rawPath, roots);
+  }
+  if (roots) return await confineRelativeInRoots(roots, rawPath);
+  if (dirs) return await confineRelative(join(dirs.data, "extensions"), rawPath);
+  throw fail(
+    "not_allowed",
+    "loading a web view extension requires desktop.webViews.extensionDirs or app directories",
+  );
+}
+
+/** Refuse extension targets overlapping reserved app data paths or the app cache directory. */
+async function assertExtensionNotReserved(
+  dirs: NonNullable<HostState["options"]["dirs"]>,
+  target: string,
+): Promise<void> {
+  await refuseReservedDataPath(dirs.data, target, dirs.cache);
+  if (await pathsOverlap(dirs.cache, target)) {
+    throw new DesktopCapError(
+      "forbidden",
+      "web view extensions cannot be loaded from the app cache directory",
+      { status: 403 },
+    );
+  }
+}
+
+/** Confine a WebView extension path to `desktop.webViews.extensionDirs` (or `<data>/extensions` for relative paths). */
+async function resolveExtensionPath(h: HostState, rawPath: string): Promise<string> {
+  // deno-lint-ignore no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(rawPath)) {
+    throw invalid("path contains forbidden characters");
+  }
+  const s = settingsOf(h);
+  const dirs = h.options.dirs;
+  const roots = s.extensionDirs && s.extensionDirs.length > 0
+    ? s.extensionDirs.map((d) => resolve(d))
+    : undefined;
+  const target = await resolveExtensionTarget(rawPath, roots, dirs);
+  if (dirs) await assertExtensionNotReserved(dirs, target);
+  return target;
+}
+
 /** Wave 4 extension RPC helpers. */
 async function extensionLoad(h: HostState, raw: unknown): Promise<WebViewExtensionInfo> {
+  assertExtensionsAllowed(h);
   const o = objectOf(raw);
   if (!o || typeof o.path !== "string" || o.path === "") {
     throw invalid("path must be a non-empty string");
   }
   const part = o.partition !== undefined ? partitionOf(o.partition) : "webview:default";
+  const safePath = await resolveExtensionPath(h, o.path);
   const api = h.options.api;
   if (typeof api?.loadWebViewExtension !== "function") {
     throw fail("unsupported", "this Deno Desktop runtime does not support browser extensions");
   }
   try {
-    return await api.loadWebViewExtension(part, o.path) as WebViewExtensionInfo;
+    return await api.loadWebViewExtension(part, safePath) as WebViewExtensionInfo;
   } catch (err) {
     throw fromRuntime(err, "load the web view extension");
   }
@@ -2012,6 +2144,7 @@ async function extensionList(h: HostState, raw: unknown): Promise<WebViewExtensi
 }
 
 async function extensionSetEnabled(h: HostState, raw: unknown): Promise<null> {
+  assertExtensionsAllowed(h);
   const o = objectOf(raw);
   if (!o || typeof o.id !== "string" || o.id === "" || typeof o.enabled !== "boolean") {
     throw invalid("id (string) and enabled (boolean) are required");
@@ -2043,6 +2176,7 @@ function parseExtensionTarget(raw: unknown): {
 }
 
 async function extensionRemove(h: HostState, raw: unknown): Promise<null> {
+  assertExtensionsAllowed(h);
   const { id, part } = parseExtensionTarget(raw);
   const api = h.options.api;
   if (typeof api?.removeWebViewExtension !== "function") {
@@ -2057,6 +2191,7 @@ async function extensionRemove(h: HostState, raw: unknown): Promise<null> {
 }
 
 function extensionOpenPopup(h: HostState, raw: unknown): null {
+  assertExtensionsAllowed(h);
   const { o, id, part } = parseExtensionTarget(raw);
   const entry = pageView(h, o.viewId);
   const api = h.options.api;
@@ -2072,6 +2207,7 @@ function extensionOpenPopup(h: HostState, raw: unknown): null {
 }
 
 function extensionRespondPermission(h: HostState, raw: unknown): null {
+  assertExtensionsAllowed(h);
   const o = objectOf(raw);
   if (
     !o || !Number.isSafeInteger(o.requestId) || (o.requestId as number) <= 0 ||

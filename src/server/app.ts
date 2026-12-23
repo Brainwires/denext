@@ -312,7 +312,12 @@ function withRequestTimeout(
   pipeline: Promise<Response>,
   ms: number,
   controller: AbortController,
-  ctx: { timeoutMs?: number; rearmTimeout?: () => void; holdDeadline?: () => () => void },
+  ctx: {
+    timeoutMs?: number;
+    rearmTimeout?: () => void;
+    holdDeadline?: () => () => void;
+    bodyStreaming?: boolean;
+  },
 ): Promise<Response> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let timedOut = false;
@@ -358,7 +363,7 @@ function withRequestTimeout(
     arm();
   });
   return Promise.race([pipeline, timeout]).then(
-    (res) => timedOut || !res.body ? clear(res) : deadlineBody(res),
+    (res) => timedOut || !res.body || !ctx.bodyStreaming ? clear(res) : deadlineBody(res),
     (err) => {
       done();
       throw err;
@@ -384,13 +389,13 @@ function withRequestTimeout(
    * stream completes with the shell fallbacks left in place instead of hanging forever.
    */
   function deadlineBody(res: Response): Response {
-    const body = res.body!.pipeThrough(
-      new TransformStream<Uint8Array, Uint8Array>({
-        flush: done,
-        cancel: done,
-      }),
-    );
-    return new Response(body, {
+    const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>({
+      flush: done,
+      cancel: done,
+    });
+    // Ensure a stream error also clears the timeout timer immediately instead of leaving it armed.
+    void res.body!.pipeTo(writable).then(done, done);
+    return new Response(readable, {
       status: res.status,
       statusText: res.statusText,
       headers: cloneForwardHeaders(res),

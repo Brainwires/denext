@@ -269,6 +269,11 @@ async function assertSharedRuntimeChunk(clientDir: string): Promise<void> {
  * namespaced SVG attributes (`setAttributeNS`/`removeAttributeNS`), `unmountRoot` multi-sibling
  * cleanup + concurrent transition cancellation, and commit-phase deferral of hydrated host
  * mutations/listeners so `SUSPENDED_ROOT` retries never dirty live server DOM.
+ * Raised 66,500 → 68,500 B on 2026-12-23 (measured 67,666 B on the toolchain, +1,619 B): 5.0.1
+ * audit fixes — lane-isolated `useState` pending update queues so `TransitionLane` state never
+ * leaks into `SyncLane` renders, superseded `flightNav` + `AbortController` race guards,
+ * hydration skipping redundant DOM prop/child writes, O(1) cursor `reconcileChildren`, and
+ * cached `#__denext_data` parsing in `readData()`.
  */
 async function assertBundleBudgets(clientDir: string): Promise<void> {
   let sharedTotal = 0;
@@ -285,7 +290,7 @@ async function assertBundleBudgets(clientDir: string): Promise<void> {
 }
 
 /** The shared-chunk budget for examples/hello, in raw bytes (its history is in the comment above). */
-const SHARED_BUDGET = 66_500;
+const SHARED_BUDGET = 68_500;
 
 /** The over-budget message: how far over, how to reproduce it, and the two ways out. */
 function budgetMessage(total: number): string {

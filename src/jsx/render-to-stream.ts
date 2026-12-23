@@ -11,6 +11,7 @@
 // bind the active provider scopes immediately before each component call.
 
 import { abortedPromise } from "../runtime/abort-promise.ts";
+import { isThenable } from "../runtime/suspense.ts";
 import type { VNode, VNodeChild, VNodeChildren } from "./types.ts";
 import {
   beginServerInsertCollection,
@@ -46,6 +47,12 @@ type ProviderScope = Map<symbol, unknown>;
  */
 export type PendingHole = Promise<SettledBoundary & { ms?: number }>;
 
+function suppressPendingParts(parts: (string | Promise<string>)[], count: number): void {
+  for (let i = 0; i < count; i++) {
+    if (isThenable(parts[i])) (parts[i] as Promise<string>).catch(() => {});
+  }
+}
+
 class StreamRenderer extends VNodeRenderer<string> {
   private id = 0;
   protected override isoIslands = true;
@@ -69,18 +76,44 @@ class StreamRenderer extends VNodeRenderer<string> {
   // siblings/boundaries keeps the documented streaming caveat. No `effects` ⇒ effect
   // hooks no-op.
 
-  async renderChildren(
+  renderChildren(
     children: VNodeChildren,
     scopes: ProviderScope[],
     head: HeadCollector | null = null,
-  ): Promise<string> {
-    if (Array.isArray(children)) {
-      const parts = await Promise.all(
-        children.map((c) => this.renderChild(c, scopes, head)),
-      );
-      return parts.join("");
+  ): string | Promise<string> {
+    if (!Array.isArray(children)) {
+      return this.renderChild(children as VNodeChild, scopes, head);
     }
-    return this.renderChild(children as VNodeChild, scopes, head);
+    const len = children.length;
+    if (len === 0) return "";
+    if (len === 1) return this.renderChild(children[0], scopes, head);
+    const parts = new Array<string | Promise<string>>(len);
+    for (let i = 0; i < len; i++) {
+      const part = this.renderChild(children[i], scopes, head);
+      parts[i] = part;
+      if (isThenable(part)) return this.finishAsyncChildren(children, parts, i + 1, scopes, head);
+    }
+    return (parts as string[]).join("");
+  }
+
+  private finishAsyncChildren(
+    children: readonly VNodeChild[],
+    parts: (string | Promise<string>)[],
+    start: number,
+    scopes: ProviderScope[],
+    head: HeadCollector | null,
+  ): Promise<string> {
+    let filled = start;
+    try {
+      for (let i = start; i < children.length; i++) {
+        parts[i] = this.renderChild(children[i], scopes, head);
+        filled = i + 1;
+      }
+    } catch (err) {
+      suppressPendingParts(parts, filled);
+      throw err;
+    }
+    return Promise.all(parts).then((resolved) => resolved.join(""));
   }
 
   protected empty(): string {
@@ -143,7 +176,7 @@ class StreamRenderer extends VNodeRenderer<string> {
     node: VNode,
     scopes: ProviderScope[],
     head: HeadCollector | null,
-  ): Promise<string> {
+  ): string | Promise<string> {
     const props = node.props ?? {};
     const tag = hostTagOf(node);
     return renderHostHtml(tag, props, hostAttrs(props, tag), head, {

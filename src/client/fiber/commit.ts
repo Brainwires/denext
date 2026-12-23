@@ -123,7 +123,7 @@ function commitMutation(wipRoot: Fiber): void {
       const prevProps = alt === null
         ? (adoptServerHtml(f, el, rawHtmlOf(nextProps)) ?? NO_PROPS)
         : (alt.vnode.props ?? NO_PROPS) as Record<string, unknown>;
-      applyProps(el, f, prevProps, nextProps, onErrorFor(f), alt !== null);
+      applyProps(el, f, prevProps, nextProps, onErrorFor(f), alt !== null, alt === null);
     } else if (f.tag === "text") {
       (f.stateNode as Text).nodeValue = String(f.vnode.props.nodeValue ?? "");
     }
@@ -175,6 +175,26 @@ function clearCommittedFlags(wipRoot: Fiber): void {
  * clone (flags zeroed by createWorkInProgress) or a current fiber an earlier commit already
  * cleared. So a re-render of a long list of bailed rows no longer walks every row's subtree.
  */
+function mergeHookQueue(cell: HookCell): HookCell["q"] {
+  const n = cell.wn ?? 0;
+  const q = cell.q;
+  if (!q || q.length <= n) return cell.wq;
+  const tail = q.slice(n);
+  return cell.wq ? cell.wq.concat(tail) : tail;
+}
+
+function promoteRenderedHooks(hooks: HookCell[]): void {
+  for (let i = 0; i < hooks.length; i++) {
+    const cell = hooks[i];
+    if (!("rendered" in cell)) continue;
+    cell.committed = cell.rendered;
+    cell.base = cell.wb;
+    cell.q = mergeHookQueue(cell);
+    cell.wq = undefined;
+    cell.wn = 0;
+  }
+}
+
 function clearFiberFlags(f: Fiber, hidden = false): void {
   const descend = f.subtreeFlags !== NoFlags;
   // A fresh mount's deferred ref attaches HERE — after commitPlacement put the node in the
@@ -191,13 +211,7 @@ function clearFiberFlags(f: Fiber, hidden = false): void {
   // rendered this pass need it: a bailed fiber's hook cells are unchanged, so `committed`
   // already equals `rendered`.
   if ((f.bits & DidRenderBit) !== 0) {
-    const hooks = f.hooks;
-    if (hooks) {
-      for (let i = 0; i < hooks.length; i++) {
-        const cell = hooks[i];
-        if ("rendered" in cell) cell.committed = cell.rendered;
-      }
-    }
+    if (f.hooks) promoteRenderedHooks(f.hooks);
     f.bits &= ~DidRenderBit;
   }
   if (!descend) return;

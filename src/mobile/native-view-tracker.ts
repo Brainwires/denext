@@ -206,13 +206,17 @@ export interface TrackedSlot {
 interface Entry {
   readonly slot: TrackedSlot;
   clippers: GeometryElement[] | null;
-  last: string;
+  scroller: GeometryElement | null;
+  innerClippers: readonly GeometryElement[];
+  last: NativeViewFrame | null;
   stopResize: () => void;
   /** The covered answer in effect, and how many measurements in a row said otherwise. */
   covered: boolean | undefined;
   flips: number;
-  /** The last raw (undebounced) covered answer, for the diagnostics. */
+  /** The last raw (undebounced) covered answer, for occlusion throttling and diagnostics. */
   raw?: boolean;
+  lastHitAt: number;
+  lastVisible: Box | null;
 }
 
 /**
@@ -296,7 +300,9 @@ function debounceCover(entry: Entry, frame: NativeViewFrame, placement: NativeVi
 const HOT_MS = 500;
 /** How often it measures while the page is still. */
 const IDLE_MS = 250;
-/** The document events that mean the page is moving. */
+/** Minimum interval between hit-tests when geometry is steady and no flip is pending. */
+const OCCLUSION_THROTTLE_MS = 100;
+/** The document events that mean the page is moving (pointermove excluded to avoid idle reflows). */
 const DOCUMENT_EVENTS = [
   "scroll",
   "transitionrun",
@@ -304,7 +310,6 @@ const DOCUMENT_EVENTS = [
   "animationstart",
   "animationend",
   "touchmove",
-  "pointermove",
   "visibilitychange",
 ] as const;
 
@@ -395,17 +400,34 @@ function relativeTo(b: Box, origin: { x: number; y: number }): Box {
 /** Ids for scroll containers (the document is 0), one set per tracker. */
 type ScrollerIds = WeakMap<object, number> & { next?: number };
 
+/** Pre-read per-tick geometry context shared across slots in a single measurement pass. */
+interface TickReadCache {
+  readonly viewport: Box;
+  readonly visualViewport: ViewportLike | undefined;
+  readonly pageScroll: { x: number; y: number; width: number; height: number };
+}
+
+/** Optional per-slot precomputed data to avoid per-frame `getComputedStyle` and redundant hit-tests. */
+interface MeasureCache {
+  readonly scrollerEl: GeometryElement | null;
+  readonly innerClippers: readonly GeometryElement[];
+  readonly tick?: TickReadCache;
+  readonly skipOcclusion?: (visibleLayout: Box | null) => boolean | undefined;
+  readonly onVisible?: (visibleLayout: Box | null, hitTested: boolean) => void;
+}
+
 /** The scroller a slot scrolls with, and the slot's box in its content coordinates. */
 function scrollerOf(
   env: TrackerEnv,
   ids: ScrollerIds,
   scroller: GeometryElement | null,
   layoutBox: Box,
+  tick?: TickReadCache,
 ): { info: NativeViewScroller; content: Box } {
-  const vv = env.visualViewport();
+  const vv = tick ? tick.visualViewport : env.visualViewport();
   if (!scroller) {
-    const page = env.pageScroll();
-    const view = toScreen(env.viewport(), vv);
+    const page = tick ? tick.pageScroll : env.pageScroll();
+    const view = toScreen(tick ? tick.viewport : env.viewport(), vv);
     return {
       info: {
         id: 0,
@@ -452,22 +474,75 @@ function localClipOf(layoutBox: Box, inner: readonly GeometryElement[]): Box | n
   return visible && roundBox(relativeTo(visible, layoutBox));
 }
 
+/** Resolve a slot's nearest scrolling ancestor and the clippers inside it. */
+function resolveSlotClippers(
+  env: TrackerEnv,
+  clippers: readonly GeometryElement[],
+  cache?: MeasureCache,
+): { scrollerEl: GeometryElement | null; inner: readonly GeometryElement[] } {
+  if (cache) return { scrollerEl: cache.scrollerEl, inner: cache.innerClippers };
+  const scrollerEl = nearestScroller(clippers, (el) => env.styleOf(el));
+  const inner = scrollerEl ? clippers.slice(0, clippers.indexOf(scrollerEl)) : clippers;
+  return { scrollerEl, inner };
+}
+
+/** Check whether `el`'s visible box is covered, reusing a cached result when valid. */
+function measureOcclusion(
+  env: TrackerEnv,
+  el: GeometryElement,
+  visibleLayout: Box | null,
+  active: boolean,
+  cache?: MeasureCache,
+): { covered: boolean; hitTested: boolean } {
+  if (visibleLayout === null || !active) return { covered: false, hitTested: false };
+  const cached = cache?.skipOcclusion?.(visibleLayout);
+  if (cached !== undefined) return { covered: cached, hitTested: false };
+  return {
+    covered: isOccluded(el, visibleLayout, (x, y) => env.hitTest(x, y)),
+    hitTested: true,
+  };
+}
+
+/** Whether the native view should draw nothing for this measurement. */
+function isSlotHidden(
+  slot: TrackedSlot,
+  active: boolean,
+  covered: boolean,
+  follows: boolean,
+  visibleLayout: Box | null,
+): boolean {
+  // Drawn over the page, a covered view would draw over what covers it: hide it instead.
+  return !active || (covered && slot.placement === "over") || (!follows && !visibleLayout);
+}
+
+/** Optional embed marker and scroll passthrough fields for a measured slot frame. */
+function optionalSlotFields(
+  slot: TrackedSlot,
+): Partial<Pick<NativeViewFrame, "embedMarker" | "scrollPassthrough">> {
+  return {
+    ...(slot.placement === "embed" && slot.marker ? { embedMarker: slot.marker } : {}),
+    ...(slot.scrollPassthrough ? { scrollPassthrough: slot.scrollPassthrough() } : {}),
+  };
+}
+
 /** Measure one slot into the frame the native side applies. */
 export function measureSlot(
   env: TrackerEnv,
   slot: TrackedSlot,
   clippers: readonly GeometryElement[],
   ids: ScrollerIds = new WeakMap(),
+  cache?: MeasureCache,
 ): NativeViewFrame {
-  const vv = env.visualViewport();
+  const tick = cache?.tick;
+  const vv = tick ? tick.visualViewport : env.visualViewport();
+  const vp = tick ? tick.viewport : env.viewport();
   const layoutBox = boxOf(slot.el.getBoundingClientRect());
-  const visibleLayout = visiblePart(layoutBox, clippers, env.viewport());
-  const scrollerEl = nearestScroller(clippers, (el) => env.styleOf(el));
-  const inner = scrollerEl ? clippers.slice(0, clippers.indexOf(scrollerEl)) : clippers;
-  const { info, content } = scrollerOf(env, ids, scrollerEl, layoutBox);
+  const visibleLayout = visiblePart(layoutBox, clippers, vp);
+  const { scrollerEl, inner } = resolveSlotClippers(env, clippers, cache);
+  const { info, content } = scrollerOf(env, ids, scrollerEl, layoutBox, tick);
   const active = slot.active();
-  const covered = visibleLayout !== null && active &&
-    isOccluded(slot.el, visibleLayout, (x, y) => env.hitTest(x, y));
+  const { covered, hitTested } = measureOcclusion(env, slot.el, visibleLayout, active, cache);
+  cache?.onVisible?.(visibleLayout, hitTested);
   const follows = env.nativeFollows(info.kind);
   return {
     id: slot.id,
@@ -476,26 +551,85 @@ export function measureSlot(
     scroller: info,
     content,
     localClip: localClipOf(layoutBox, inner),
-    // Drawn over the page, a covered view would draw over what covers it: hide it instead.
-    hidden: !active || (covered && slot.placement === "over") || (!follows && !visibleLayout),
+    hidden: isSlotHidden(slot, active, covered, follows, visibleLayout),
     active,
     covered,
     interactive: active && !covered,
     passthrough: passthroughOf(slot.overlay(), layoutBox),
-    ...(slot.placement === "embed" && slot.marker ? { embedMarker: slot.marker } : {}),
-    ...(slot.scrollPassthrough ? { scrollPassthrough: slot.scrollPassthrough() } : {}),
+    ...optionalSlotFields(slot),
   };
 }
 
+/** Field-by-field box equality (null-safe). */
+function boxesEqual(a: Box | null, b: Box | null): boolean {
+  if (a === b) return true;
+  if (a === null || b === null) return false;
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+}
+
+/** Field-by-field box list equality. */
+function boxListsEqual(a: readonly Box[], b: readonly Box[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (!boxesEqual(a[i], b[i])) return false;
+  }
+  return true;
+}
+
+const FRAME_STATIC_KEYS = [
+  "id",
+  "width",
+  "height",
+  "hidden",
+  "active",
+  "covered",
+  "interactive",
+  "embedMarker",
+  "scrollPassthrough",
+] as const;
+
+const SCROLLER_STATIC_KEYS = [
+  "id",
+  "kind",
+  "width",
+  "height",
+  "scrollWidth",
+  "scrollHeight",
+] as const;
+
+/** Compare a fixed list of scalar fields on two records. */
+function fieldsEqual<T>(a: T, b: T, keys: readonly (keyof T)[]): boolean {
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (a[k] !== b[k]) return false;
+  }
+  return true;
+}
+
+/** Compare scroll-driven coordinates and clip when the native side does not follow the scroller. */
+function scrollFieldsEqual(prev: NativeViewFrame, next: NativeViewFrame): boolean {
+  const ps = prev.scroller;
+  const ns = next.scroller;
+  return prev.x === next.x &&
+    prev.y === next.y &&
+    ps.x === ns.x &&
+    ps.y === ns.y &&
+    ps.scrollLeft === ns.scrollLeft &&
+    ps.scrollTop === ns.scrollTop &&
+    boxesEqual(prev.clip, next.clip);
+}
+
 /**
- * What decides whether a frame must be sent: everything but the scroll-driven fields when the
- * native side follows the scroller itself (then a scroll sends nothing).
+ * Direct numeric/field comparison deciding whether `next` differs from `prev` in any field the
+ * native side needs (ignoring scroll-driven fields when the native side follows the scroller).
  */
-function frameKey(env: TrackerEnv, f: NativeViewFrame): string {
-  if (!env.nativeFollows(f.scroller.kind)) return JSON.stringify(f);
-  const { x: _x, y: _y, clip: _clip, scroller, ...rest } = f;
-  const { x: _sx, y: _sy, scrollLeft: _l, scrollTop: _t, ...size } = scroller;
-  return JSON.stringify({ ...rest, size });
+function framesEqual(env: TrackerEnv, prev: NativeViewFrame, next: NativeViewFrame): boolean {
+  if (!fieldsEqual(prev, next, FRAME_STATIC_KEYS)) return false;
+  if (!fieldsEqual(prev.scroller, next.scroller, SCROLLER_STATIC_KEYS)) return false;
+  if (!env.nativeFollows(next.scroller.kind) && !scrollFieldsEqual(prev, next)) return false;
+  return boxesEqual(prev.content, next.content) &&
+    boxesEqual(prev.localClip, next.localClip) &&
+    boxListsEqual(prev.passthrough, next.passthrough);
 }
 
 /** Keeps every mounted slot's native view on its slot. */
@@ -515,13 +649,19 @@ export class NativeViewTracker {
     const entry: Entry = {
       slot,
       clippers: null,
-      last: "",
+      scroller: null,
+      innerClippers: [],
+      last: null,
       stopResize: () => {},
       covered: undefined,
       flips: 0,
+      lastHitAt: -Infinity,
+      lastVisible: null,
     };
     entry.stopResize = this.env.observeResize(slot.el, () => {
       entry.clippers = null;
+      entry.scroller = null;
+      entry.innerClippers = [];
       this.kick();
     });
     this.#entries.set(slot.id, entry);
@@ -553,29 +693,60 @@ export class NativeViewTracker {
 
   /** Measure every slot, send what changed, and schedule the next measurement. */
   tick(): void {
+    const now = this.env.now();
+    const tickCache: TickReadCache = {
+      viewport: this.env.viewport(),
+      visualViewport: this.env.visualViewport(),
+      pageScroll: this.env.pageScroll(),
+    };
     const changed: NativeViewFrame[] = [];
     for (const entry of this.#entries.values()) {
-      entry.clippers ??= clippingAncestors(entry.slot.el, (el) => this.env.styleOf(el));
-      const measured = measureSlot(this.env, entry.slot, entry.clippers, this.#scrollerIds);
+      if (entry.clippers === null) {
+        const clippers = clippingAncestors(entry.slot.el, (el) => this.env.styleOf(el));
+        const scroller = nearestScroller(clippers, (el) => this.env.styleOf(el));
+        entry.clippers = clippers;
+        entry.scroller = scroller;
+        entry.innerClippers = scroller ? clippers.slice(0, clippers.indexOf(scroller)) : clippers;
+      }
+      const measured = measureSlot(this.env, entry.slot, entry.clippers, this.#scrollerIds, {
+        scrollerEl: entry.scroller,
+        innerClippers: entry.innerClippers,
+        tick: tickCache,
+        skipOcclusion: (visibleLayout) => {
+          if (
+            entry.raw !== undefined &&
+            entry.flips === 0 &&
+            now > entry.lastHitAt &&
+            now - entry.lastHitAt < OCCLUSION_THROTTLE_MS &&
+            boxesEqual(visibleLayout, entry.lastVisible)
+          ) {
+            return entry.raw;
+          }
+          return undefined;
+        },
+        onVisible: (visibleLayout, hitTested) => {
+          entry.lastVisible = visibleLayout;
+          if (hitTested) entry.lastHitAt = now;
+        },
+      });
       if (measured.covered !== entry.raw) {
         entry.raw = measured.covered;
         logOcclusion(this.env, entry, measured.covered);
       }
       const frame = debounceCover(entry, measured, entry.slot.placement);
-      const key = frameKey(this.env, frame);
-      if (key === entry.last) continue;
-      entry.last = key;
+      if (entry.last !== null && framesEqual(this.env, entry.last, frame)) continue;
+      entry.last = frame;
       changed.push(frame);
     }
     if (changed.length > 0) {
       this.plugin.update({ frames: changed, dpr: this.env.dpr() }).catch(() => {});
     }
-    this.#schedule();
+    this.#schedule(now);
   }
 
-  #schedule(): void {
+  #schedule(now: number = this.env.now()): void {
     if (this.#entries.size === 0) return;
-    if (this.env.now() < this.#hotUntil) {
+    if (now < this.#hotUntil) {
       this.#frame = this.env.raf(() => {
         this.#frame = undefined;
         this.tick();

@@ -158,6 +158,15 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+interface CachedSupabaseAsset {
+  readonly mtimeMs: number | null;
+  readonly size: number;
+  readonly ino: number | null;
+  readonly promise: Promise<SupabaseAssetPayload>;
+}
+
+const supabaseAssetCache = new Map<string, CachedSupabaseAsset>();
+
 /**
  * Read a single allowlisted Supabase WASM asset from `dir` with its Content-Type and ETag.
  * Returns `null` for non-allowlisted filenames or missing files.
@@ -167,15 +176,44 @@ export async function readSupabaseAsset(
   fileName: string,
 ): Promise<SupabaseAssetPayload | null> {
   if (!isSupabaseAssetFileName(fileName)) return null;
+  const fullPath = join(dir, fileName);
+  let stat: Deno.FileInfo;
   try {
-    const bytes = await Deno.readFile(join(dir, fileName));
+    stat = await Deno.stat(fullPath);
+  } catch {
+    supabaseAssetCache.delete(fullPath);
+    return null;
+  }
+  if (!stat.isFile) {
+    supabaseAssetCache.delete(fullPath);
+    return null;
+  }
+  const mtimeMs = stat.mtime?.getTime() ?? null;
+  const ino = stat.ino ?? null;
+  const cached = supabaseAssetCache.get(fullPath);
+  if (cached && cached.size === stat.size && cached.mtimeMs === mtimeMs && cached.ino === ino) {
+    try {
+      return await cached.promise;
+    } catch {
+      if (supabaseAssetCache.get(fullPath) === cached) supabaseAssetCache.delete(fullPath);
+      return null;
+    }
+  }
+  const promise: Promise<SupabaseAssetPayload> = (async () => {
+    const bytes = await Deno.readFile(fullPath);
     const hash = (await sha256Hex(bytes)).slice(0, 16);
     return {
       bytes,
       contentType: SUPABASE_ASSET_MIME_TYPES[fileName],
       etag: `"supabase-wasm-${hash}"`,
     };
+  })();
+  const entry: CachedSupabaseAsset = { mtimeMs, size: stat.size, ino, promise };
+  supabaseAssetCache.set(fullPath, entry);
+  try {
+    return await promise;
   } catch {
+    if (supabaseAssetCache.get(fullPath) === entry) supabaseAssetCache.delete(fullPath);
     return null;
   }
 }

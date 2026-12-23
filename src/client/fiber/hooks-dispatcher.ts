@@ -14,11 +14,12 @@ import { devHydrationActive } from "./fiber-utils.ts";
 import { ERR_MORE_HOOKS, reconcilerError } from "./errors.ts";
 import { componentDisplayName } from "../../runtime/react-brands.ts";
 import {
+  currentUpdateLane,
   duringRender,
   renderLanes,
   scheduleStoreUpdate,
-  scheduleUpdate,
   scheduleUpdateLane,
+  scheduleUpdateWithLane,
 } from "./scheduler.ts";
 import { HK_EFFECT, HK_LAYOUT, HK_MEMO, HK_REF, HK_STATE } from "./hook-kinds.ts";
 
@@ -33,7 +34,9 @@ import {
   type HookCell,
   NoLane,
   type QueuedEffect,
+  type StateUpdate,
   StrictBit,
+  SyncLane,
   TransitionLane,
 } from "./fiber.ts";
 import { isHydrating } from "./hydration.ts";
@@ -209,31 +212,86 @@ function scheduleEffect(
 }
 
 /**
+ * Replay `cell.q` against `cell.base` for `lanes` (React's base-state + rebase queue):
+ * updates outside `lanes` are skipped and preserved for their own render, and any later included
+ * update is both applied to this render's value and retained at `NoLane` so the deferred render
+ * replays it on top of the skipped updates in exact enqueue order. Stores WIP commit fields on
+ * `cell` (`wb`/`wq`/`wn`) without mutating `cell.base` or `cell.q` so abandoned renders leave
+ * committed state and pending updates untouched.
+ */
+function applyStateUpdate(u: StateUpdate, state: unknown): unknown {
+  return !u.e && typeof u.a === "function" ? (u.a as (p: unknown) => unknown)(state) : u.a;
+}
+
+function rebaseUpdate(u: StateUpdate): StateUpdate {
+  return u.e ? { l: NoLane, a: u.a, e: true } : { l: NoLane, a: u.a };
+}
+
+function replayQueue(
+  q: StateUpdate[],
+  base0: unknown,
+  active: number,
+  cell: HookCell,
+): unknown {
+  let state = base0, newBase = base0, rem: StateUpdate[] | undefined;
+  for (const u of q) {
+    if (u.l && !(u.l & active)) {
+      if (!rem) newBase = state, rem = [u];
+      else rem.push(u);
+      continue;
+    }
+    state = applyStateUpdate(u, state);
+    if (rem) rem.push(rebaseUpdate(u));
+    else newBase = state;
+  }
+  cell.wb = newBase;
+  cell.wq = rem;
+  cell.wn = q.length;
+  return state;
+}
+
+export function evalCell(cell: HookCell, lanes: number): unknown {
+  const q = cell.q;
+  const base0 = "base" in cell ? cell.base : cell.value;
+  if (!q?.length) return cell.wb = base0, cell.wq = undefined, cell.wn = 0, base0;
+  const active = (lanes & TransitionLane) ? (lanes | SyncLane) : (lanes || SyncLane);
+  return replayQueue(q, base0, active, cell);
+}
+
+/**
  * The cell for a stateful hook (useState/useReducer), initialised by the caller on its first
  * render (`inited`), re-pointed at the live fiber every render so its setter keeps targeting
- * the live buffer across the double-buffer swap.
+ * the live buffer across the double-buffer swap, and updated from its lane-tagged queue.
  */
 function stateCell(cell: HookCell): HookCell {
-  cell.inited = true;
+  if (!cell.inited) {
+    cell.inited = true;
+    cell.base = cell.value;
+  }
   cell.owner = currentFiber!;
-  cell.rendered = cell.value; // what this render reads (see HookCell.rendered)
+  cell.value = cell.rendered = evalCell(cell, renderLanes);
   return cell;
 }
 
 /**
- * Commit a stateful hook's next value and schedule its owner. A render-phase update
- * (the owning component setting its own state while it renders) is converged locally
- * by re-invoking the render instead of scheduling. Setter identities are created ONCE
- * and reused every render — React guarantees a stable setter (Base UI and others put
- * it in effect/memo deps; a fresh closure per render would re-fire those effects and
- * loop) — so they read cell.value/cell.owner live at call time.
+ * Enqueue a stateful hook's next update with its lane and schedule its owner. Never mutates
+ * `cell.base` or `cell.value` in place at dispatch time, so uncommitted TransitionLane state
+ * cannot leak into interrupting SyncLane renders.
  */
-function commitCellUpdate(cell: HookCell, next: unknown): void {
-  if (Object.is(next, cell.value)) return;
-  cell.value = next;
+function commitCellUpdate(cell: HookCell, action: unknown): void {
   const f = cell.owner!;
-  if (duringRender && f === currentFiber) renderPhaseUpdateScheduled = true;
-  else scheduleUpdate(f, true);
+  const isRender = duringRender && f === currentFiber;
+  const lane = isRender ? (renderLanes || SyncLane) : currentUpdateLane();
+  if (!isRender && !cell.q?.length && f.lanes === NoLane) {
+    const base = "base" in cell ? cell.base : cell.value;
+    const next = typeof action === "function" ? (action as (p: unknown) => unknown)(base) : action;
+    if (Object.is(next, base)) return;
+    cell.q = [{ l: lane, a: next, e: true }];
+  } else {
+    (cell.q ??= []).push({ l: lane, a: action });
+  }
+  if (isRender) renderPhaseUpdateScheduled = true;
+  else scheduleUpdateWithLane(f, lane, true);
 }
 
 // The closures below are built in their own functions, never inline in a hook: a hook body
@@ -242,7 +300,7 @@ function commitCellUpdate(cell: HookCell, next: unknown): void {
 
 /** useState's setter for `cell` (created once per cell). */
 function stateSetter(cell: HookCell): (v: unknown) => void {
-  return (v) => commitCellUpdate(cell, typeof v === "function" ? v(cell.value) : v);
+  return (v) => commitCellUpdate(cell, v);
 }
 
 /**
@@ -257,8 +315,8 @@ export interface ClientHookHost extends Dispatcher {
   fiber(): Fiber;
   /** Re-point a stateful hook's cell at the live fiber for this render (useState's). */
   stateCell(cell: HookCell): HookCell;
-  /** Commit a stateful hook's next value and schedule its owner (useState's). */
-  commitCell(cell: HookCell, next: unknown): void;
+  /** Enqueue a stateful hook's update/action and schedule its owner (useState/useReducer). */
+  commitCell(cell: HookCell, action: unknown): void;
   /** Queue an insertion effect for `cell` (outside the Offscreen connect/disconnect cycle). */
   insertion(cell: HookCell, effect: () => (() => void) | void, deps?: DependencyList): void;
   /** Whether this render is on the transition lane. */

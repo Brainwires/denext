@@ -438,6 +438,15 @@ export function sqliteMetaStore(path: string): MetaStore {
     getObject(bucket, name) {
       return later(() => getObject(bucket, name));
     },
+    visibleObjects(bucket, names) {
+      return later(() => {
+        const out = new Set<string>();
+        for (const name of names) {
+          if (getObject(bucket, name)) out.add(name);
+        }
+        return out;
+      });
+    },
     writeObject(row, upsert) {
       return later(() => {
         const existing = currentRow(row.bucket_id, row.name);
@@ -544,6 +553,46 @@ export function sqliteMetaStore(path: string): MetaStore {
             run("update objects set archived_at = ? where id = ?", now(), current.id);
           } else if (current) run("delete from objects where id = ?", current.id);
           return insertObject(row);
+        })
+      );
+    },
+    async deleteCurrentVersion(target, _as, during) {
+      const current = await later(() => {
+        const row = currentRow(target.bucket, target.name);
+        return row && !row.is_delete_marker ? row : null;
+      });
+      if (!current) return null;
+      const keep = target.keep(current);
+      await during(current, keep);
+      return await later(() =>
+        transaction(() => {
+          const live = currentRow(target.bucket, target.name);
+          if (!live || live.id !== current.id || live.version !== current.version) return null;
+          if (keep) {
+            run(
+              "update objects set archived_at = ? where id = ? and version = ?",
+              now(),
+              current.id,
+              current.version,
+            );
+          } else {
+            run(
+              "delete from objects where id = ? and version = ?",
+              current.id,
+              current.version,
+            );
+          }
+          insertObject({
+            bucket_id: target.bucket,
+            name: target.name,
+            owner_id: current.owner_id,
+            version: target.markerVersion,
+            metadata: null,
+            user_metadata: null,
+            is_delete_marker: true,
+            is_versioned: target.isVersioned,
+          });
+          return current;
         })
       );
     },

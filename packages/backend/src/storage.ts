@@ -542,12 +542,13 @@ function bucketHandle(name: string, service: boolean): StorageBucket {
       const limitN = Math.min(Math.max(Math.trunc(options.limit ?? 100), 1), 1000);
       const page = await rt.driver.list(bucket.name, p, { limit: limitN, cursor: options.cursor });
       const actor = await actorFor(rt, caller);
-      if (actor.kind === "service" || bucket.public) return page;
-      // SQL-RLS: only the objects the policies let this caller see.
-      const visible = new Set<string>();
-      for (const object of page.objects) {
-        if (await rt.meta.getObject(bucket.name, object.key, actor)) visible.add(object.key);
-      }
+      if (actor.kind === "service" || bucket.public || page.objects.length === 0) return page;
+      // SQL-RLS: only the objects the policies let this caller see (one batched query).
+      const visible = await rt.meta.visibleObjects(
+        bucket.name,
+        page.objects.map((o) => o.key),
+        actor,
+      );
       return { ...page, objects: page.objects.filter((o) => visible.has(o.key)) };
     },
     async listFolder(prefix = "", options: FolderListOptions = {}): Promise<FolderEntry[]> {

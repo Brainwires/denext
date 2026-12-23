@@ -130,6 +130,11 @@ export interface SupabaseMiddlewareOptions extends LoadServerSupabaseWasmOptions
   readonly protectedPaths?: readonly string[];
   /** Login path for unauthenticated requests to `protectedPaths` (default: `"/login"`). */
   readonly loginPath?: string;
+  /**
+   * How to verify sessions on `protectedPaths`: `"claims"` uses JWKS (`verifiedClaims()`,
+   * default), `"user"` verifies against GoTrue (`verifiedUser()`).
+   */
+  readonly verifyWith?: "claims" | "user";
   /** Optional environment reader override. */
   readonly env?: (name: string) => string | undefined;
 }
@@ -308,6 +313,31 @@ function matchesPrefix(pathname: string, prefixes: readonly string[]): boolean {
   return prefixes.some((p) => pathname === p || pathname.startsWith(p.endsWith("/") ? p : `${p}/`));
 }
 
+async function verifyProtectedSession(
+  server: DenextServerSupabaseClient,
+  verifyWith: SupabaseMiddlewareOptions["verifyWith"],
+): Promise<boolean> {
+  try {
+    return Boolean(
+      verifyWith === "user" ? await server.verifiedUser() : await server.verifiedClaims(),
+    );
+  } catch {
+    return false;
+  }
+}
+
+function buildLoginRedirect(
+  url: URL,
+  loginPath: string,
+  setCookieHeaders: readonly string[],
+): Response {
+  const dest = new URL(loginPath, url.origin);
+  dest.searchParams.set("next", `${url.pathname}${url.search}`);
+  const headers = new Headers({ location: dest.toString() });
+  for (const c of setCookieHeaders) headers.append("set-cookie", c);
+  return new Response(null, { status: 307, headers });
+}
+
 /**
  * Create a Denext middleware helper that refreshes expiring Supabase sessions on every request
  * and optionally redirects anonymous visitors on `protectedPaths` to `loginPath`.
@@ -324,17 +354,16 @@ export function createSupabaseMiddleware(
       request,
     });
     try {
-      const session = await server.initializeSession();
-      const setCookieHeaders = server.setCookieHeaders();
+      let session = await server.initializeSession();
       const url = new URL(request.url);
-      let redirectResponse: Response | null = null;
-      if (!session && protectedPaths.length > 0 && matchesPrefix(url.pathname, protectedPaths)) {
-        const dest = new URL(loginPath, url.origin);
-        dest.searchParams.set("next", `${url.pathname}${url.search}`);
-        const headers = new Headers({ location: dest.toString() });
-        for (const c of setCookieHeaders) headers.append("set-cookie", c);
-        redirectResponse = new Response(null, { status: 307, headers });
+      const isProtected = protectedPaths.length > 0 && matchesPrefix(url.pathname, protectedPaths);
+      if (session && isProtected && !(await verifyProtectedSession(server, options.verifyWith))) {
+        session = null;
       }
+      const setCookieHeaders = server.setCookieHeaders();
+      const redirectResponse = !session && isProtected
+        ? buildLoginRedirect(url, loginPath, setCookieHeaders)
+        : null;
       return {
         session,
         setCookieHeaders,

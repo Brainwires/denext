@@ -274,10 +274,14 @@ export function createClientBundler(opts: ClientBundlerOptions): ClientBundler {
     if (!inflight || inflight.sig !== sig) {
       inflight = { sig, promise: bundle(scan, opts, sig, cssOutDir) };
     }
-    const built = await inflight.promise;
-    cache = built;
-    inflight = null;
-    return built;
+    const current = inflight;
+    try {
+      const built = await current.promise;
+      cache = built;
+      return built;
+    } finally {
+      if (inflight === current) inflight = null;
+    }
   }
 
   return {

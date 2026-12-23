@@ -27,6 +27,7 @@
 // unchanged (it never learns the shell was cached).
 
 import type { VNode, VNodeChildren } from "./types.ts";
+import { isThenable } from "../runtime/suspense.ts";
 import { setDispatcher } from "../runtime/hooks.ts";
 import { isPostpone } from "../runtime/postpone.ts";
 import { beginSignalCollection, endSignalCollection } from "../runtime/signal-state.ts";
@@ -100,7 +101,7 @@ class PPRFlightRenderer extends PprVNodeRenderer<Dual> implements IslandRenderer
     this.effects = effects;
   }
 
-  renderChildren(children: VNodeChildren, scopes: ProviderScope[]): Promise<Dual> {
+  renderChildren(children: VNodeChildren, scopes: ProviderScope[]): Dual | Promise<Dual> {
     return renderDualChildren(children, (child) => this.renderChild(child, scopes));
   }
 
@@ -129,7 +130,7 @@ class PPRFlightRenderer extends PprVNodeRenderer<Dual> implements IslandRenderer
   }
 
   /** <title>/<meta>/<link> hoist into the head collector (shell only; holes emit inline). */
-  protected renderHost(node: VNode, scopes: ProviderScope[]): Promise<Dual> {
+  protected renderHost(node: VNode, scopes: ProviderScope[]): Dual | Promise<Dual> {
     return renderHostDual(this, node, this.resumable, scopes, this.head);
   }
 
@@ -233,10 +234,15 @@ class PPRFlightRenderer extends PprVNodeRenderer<Dual> implements IslandRenderer
     };
   }
 
-  serializeValue(value: unknown, scopes: ProviderScope[]): Promise<Serialized> {
+  serializeValue(value: unknown, scopes: ProviderScope[]): Serialized | Promise<Serialized> {
     return serializeFlightValue(value, {
       value: (v) => this.serializeValue(v, scopes),
-      vnode: async (n) => (await this.renderChild(n, scopes)).flight as FlightValue,
+      vnode: (n) => {
+        const res = this.renderChild(n, scopes);
+        return isThenable(res)
+          ? (res as Promise<Dual>).then((d) => d.flight as FlightValue)
+          : res.flight as FlightValue;
+      },
     });
   }
 }

@@ -359,7 +359,10 @@ Deno.test("Wave 3: CDP requires allowCdp opt-in and refuses ephemeral partitions
 });
 
 Deno.test("Wave 4: WebView browser extensions CRUD, popup, permissions, and events", async () => {
-  const { host, views, emitted, extCalls } = makeHost();
+  const { host, views, emitted, extCalls } = makeHost({
+    allowExtensions: true,
+    extensionDirs: ["/tmp"],
+  });
   const rt = installRuntime(host);
   try {
     const caps = await webViewCapabilities();
@@ -464,6 +467,12 @@ Deno.test("Wave 4: unsupported runtime rejects all extension methods", async () 
       createWebView: () => ({ id: 1, close() {}, addEventListener() {}, removeEventListener() {} }),
     } as never,
     api: { webViewCapabilities: () => ({}) } as never,
+    settings: () => ({
+      limit: 8,
+      allowedOrigins: null,
+      allowExtensions: true,
+      extensionDirs: ["/tmp"],
+    }),
     appOrigins: () => ["https://app.local"],
     emit: () => {},
   });
@@ -508,6 +517,12 @@ Deno.test("Wave 4: runtime errors in extension methods map through DesktopCapErr
       openWebViewExtensionPopup: boom,
       respondWebViewExtensionPermission: boom,
     } as never,
+    settings: () => ({
+      limit: 8,
+      allowedOrigins: null,
+      allowExtensions: true,
+      extensionDirs: ["/tmp"],
+    }),
     appOrigins: () => ["https://app.local"],
     emit: () => {},
   });

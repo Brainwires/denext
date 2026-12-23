@@ -789,8 +789,6 @@ async function pristineFrameworkFile(root: string, rel: string): Promise<string>
 
 const workPath = (projectDir: string, rel: string) =>
   join(projectDir, PATCHES_DIR, WORK_DIR, MATERIALIZED_DIR, rel);
-const materializedPath = (projectDir: string, rel: string) =>
-  join(projectDir, PATCHES_DIR, MATERIALIZED_DIR, rel);
 
 /**
  * Prepare a framework file for editing: `patches/.work/denext/<rel>` holds the pristine
@@ -881,6 +879,17 @@ async function materializeDenextPatch(
       `denext patch: denext is ${version} but the patch was made against ${entry.version} — applying anyway`,
     );
   }
+  const projectReal = await Deno.realPath(projectDir);
+  const patchesDir = await confinedRealTarget(
+    projectReal,
+    join(projectDir, PATCHES_DIR),
+    DENEXT_PATCH_NAME,
+  );
+  const materializedRootReal = await confinedRealTarget(
+    patchesDir,
+    join(patchesDir, MATERIALIZED_DIR),
+    DENEXT_PATCH_NAME,
+  );
   const entries = new Map<string, string>();
   const files: string[] = [];
   for (const diff of await readPatch(entry)) {
@@ -891,12 +900,23 @@ async function materializeDenextPatch(
     }
     const rel = diff.newPath.replace(/^denext\//, "");
     // `rel` is spliced onto the framework root URL and onto the materialized dir: it must be
-    // a plain relative path (no `..`, no absolute, no scheme).
-    if (isAbsolute(rel) || /^[a-z]+:/i.test(rel) || rel.split(/[\\/]/).includes("..")) {
+    // a plain relative path (no `..`, no absolute, no scheme, no backslash or NUL).
+    if (
+      !rel ||
+      rel.includes("\0") ||
+      rel.includes("\\") ||
+      isAbsolute(rel) ||
+      /^[a-z]+:/i.test(rel) ||
+      rel.split("/").some((seg) => seg === "" || seg === "." || seg === "..")
+    ) {
       throw new Error(`denext patch: framework patch names ${JSON.stringify(rel)}, outside denext`);
     }
+    const out = await confinedRealTarget(
+      materializedRootReal,
+      join(materializedRootReal, rel),
+      DENEXT_PATCH_NAME,
+    );
     const patched = applyFileDiff(await pristineFrameworkFile(root, rel), diff);
-    const out = materializedPath(projectDir, rel);
     await Deno.mkdir(dirname(out), { recursive: true });
     await Deno.writeTextFile(out, await absolutizeImports(patched, root + rel));
     entries.set(root + rel, `${MANAGED_PREFIX}${rel}`);

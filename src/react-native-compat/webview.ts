@@ -200,19 +200,37 @@ export interface WebViewHandle {
 /** The marker the in-page bridge tags its messages with. */
 const TAG = "__denextWebView";
 
+/** The embedding page's origin when it is a concrete http(s) origin, else `"*"` (tests / opaque). */
+function parentOriginOf(): string {
+  const origin = (globalThis as { location?: { origin?: string } }).location?.origin;
+  return origin && (origin.startsWith("http://") || origin.startsWith("https://")) ? origin : "*";
+}
+
+/** The concrete http(s) origin of `uri` (resolved against `location.href` when relative), else null. */
+function targetOriginOf(uri: string | undefined): string | null {
+  if (!uri) return null;
+  try {
+    const base = (globalThis as { location?: { href?: string } }).location?.href;
+    const parsed = base ? new URL(uri, base) : new URL(uri);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.origin : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The in-page bridge: `window.ReactNativeWebView` and the injection channel from the app. */
-function bridgeScript(): string {
-  return `(function(){var t=${JSON.stringify(TAG)};` +
+function bridgeScript(parentOrigin: string = parentOriginOf()): string {
+  return `(function(){var t=${JSON.stringify(TAG)},o=${JSON.stringify(parentOrigin)};` +
     `window.ReactNativeWebView={postMessage:function(d){` +
-    `window.parent.postMessage({__denextWebView:true,data:String(d)},"*");}};` +
+    `window.parent.postMessage({__denextWebView:true,data:String(d)},o);}};` +
     `window.addEventListener("message",function(e){var m=e.data;` +
     `if(e.source===window.parent&&m&&typeof m==="object"&&m[t]==="inject"){` +
     `(0,eval)(String(m.code));e.stopImmediatePropagation();}});})();`;
 }
 
-/** `code` as a `<script>` element (a `</script` inside it cannot end the element). */
+/** `code` as a `<script>` element (`</script` and `<!--` inside cannot break out of the tag). */
 function scriptTag(code: string): string {
-  return `<script>${code.replace(/<\/script/gi, "<\\/script")}</script>`;
+  return `<script>${code.replace(/<\/script/gi, "<\\/script").replace(/<!--/g, "<\\!--")}</script>`;
 }
 
 /**
@@ -292,11 +310,50 @@ function nativeEventOf(
   };
 }
 
+/**
+ * Compute the safe `targetOrigin` for posting a message to `frame`, or `null` if posting must be
+ * suppressed (e.g. a non-http(s) cross-origin URL or an inline `srcdoc` frame that navigated away).
+ */
+function postTargetOrigin(
+  frame: HTMLIFrameElement | null,
+  inline: boolean,
+  uri: string | undefined,
+  inlineNavigatedAway: boolean,
+): string | null {
+  if (!frame?.contentWindow) return null;
+  const pageOrigin = parentOriginOf();
+  if (inline) {
+    if (inlineNavigatedAway) return null;
+    if (sameOriginWindow(frame) && pageOrigin !== "*") return pageOrigin;
+    // Sandboxed srcdoc iframes have an opaque ("null") origin, so browsers only deliver
+    // postMessage to the initial srcdoc document with "*". Once a second load fires
+    // (`inlineNavigatedAway`), posting is refused above.
+    return "*";
+  }
+  const uriOrigin = targetOriginOf(uri);
+  if (uriOrigin) return uriOrigin;
+  if (sameOriginWindow(frame) && pageOrigin !== "*") return pageOrigin;
+  return null;
+}
+
 /** Run `code` in the frame: through the bridge for inline HTML, by `eval` for a same-origin page. */
-function runInFrame(frame: HTMLIFrameElement | null, inline: boolean, code: string): void {
+function runInFrame(
+  frame: HTMLIFrameElement | null,
+  inline: boolean,
+  code: string,
+  inlineNavigatedAway = false,
+): void {
   if (!frame) return;
   if (inline) {
-    frame.contentWindow?.postMessage({ [TAG]: "inject", code }, "*");
+    const targetOrigin = postTargetOrigin(frame, true, undefined, inlineNavigatedAway);
+    if (!targetOrigin) {
+      warnOnce(
+        "inject:inline-navigated",
+        "inline HTML frame navigated away from its initial document; injectJavaScript was skipped.",
+      );
+      return;
+    }
+    frame.contentWindow?.postMessage({ [TAG]: "inject", code }, targetOrigin);
     return;
   }
   const win = sameOriginWindow(frame);
@@ -356,6 +413,7 @@ function webViewHandle(
   inline: boolean,
   srcDoc: string | undefined,
   uri: string | undefined,
+  inlineLoadsRef: { current: number },
 ): WebViewHandle {
   return {
     goBack: () => sameOriginWindow(frameRef.current)?.history.back(),
@@ -365,13 +423,21 @@ function webViewHandle(
       if (!frame) return;
       const win = sameOriginWindow(frame);
       if (win && !inline) win.location.reload();
-      else if (inline && srcDoc !== undefined) frame.srcdoc = srcDoc;
-      else if (uri !== undefined) frame.src = uri;
+      else if (inline && srcDoc !== undefined) {
+        inlineLoadsRef.current = 0;
+        frame.srcdoc = srcDoc;
+      } else if (uri !== undefined) frame.src = uri;
     },
     stopLoading: () => sameOriginWindow(frameRef.current)?.stop(),
-    injectJavaScript: (code: string) => runInFrame(frameRef.current, inline, code),
+    injectJavaScript: (code: string) =>
+      runInFrame(frameRef.current, inline, code, inlineLoadsRef.current > 1),
     requestFocus: () => frameRef.current?.focus(),
-    postMessage: (data: string) => frameRef.current?.contentWindow?.postMessage(data, "*"),
+    postMessage: (data: string) => {
+      const frame = frameRef.current;
+      const targetOrigin = postTargetOrigin(frame, inline, uri, inlineLoadsRef.current > 1);
+      if (!targetOrigin) return;
+      frame?.contentWindow?.postMessage(data, targetOrigin);
+    },
     clearCache: () => {},
     clearFormData: () => {},
     clearHistory: () => {},
@@ -418,6 +484,7 @@ export function WebView(props: WebViewProps): VNode {
     testID,
   } = props;
   const frameRef = useRef<HTMLIFrameElement | null>(null);
+  const inlineLoadsRef = useRef(0);
   const inline = !!source && "html" in source;
   const uri = source && "uri" in source ? source.uri : undefined;
   const html = source && "html" in source ? source.html : undefined;
@@ -438,18 +505,20 @@ export function WebView(props: WebViewProps): VNode {
 
   // A load starts whenever the source changes.
   useEffect(() => {
+    inlineLoadsRef.current = 0;
     onLoadStart?.({ nativeEvent: nativeEventOf(frameRef.current, source, true) });
   }, [uri, srcDoc]);
 
   useFrameMessages(frameRef, latest, [uri, srcDoc]);
   useImperativeHandle(
     props.ref as never,
-    (): WebViewHandle => webViewHandle(frameRef, inline, srcDoc, uri),
+    (): WebViewHandle => webViewHandle(frameRef, inline, srcDoc, uri, inlineLoadsRef),
     [inline, srcDoc, uri],
   );
 
   const handleLoad = () => {
     const frame = frameRef.current;
+    if (inline) inlineLoadsRef.current += 1;
     if (!inline && javaScriptEnabled) injectOnLoad(frame, props);
     const nativeEvent = nativeEventOf(frame, source, false);
     onLoad?.({ nativeEvent });

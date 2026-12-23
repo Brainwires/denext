@@ -296,12 +296,14 @@ async function startWeb3Session(
   chain: Chain,
   message: Web3Message,
 ): Promise<GoTrueSessionJson> {
-  // GoTrue's shape: the address as the message writes it (supabase-js writes it lower-case).
-  const providerId = `${PROVIDER}:${chain}:${message.address}`;
+  // Canonicalize Ethereum addresses to lowercase so 0xabc / 0xABC / EIP-55 map to one identity;
+  // Solana base58 addresses are case-sensitive and kept as written.
+  const address = chain === "ethereum" ? message.address.toLowerCase() : message.address;
+  const providerId = `${PROVIDER}:${chain}:${address}`;
   const identityData = {
     sub: providerId,
     custom_claims: {
-      address: message.address,
+      address,
       chain,
       network: message.chainId ?? "",
       domain: message.domain,

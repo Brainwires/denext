@@ -132,6 +132,8 @@ interface Ctx {
   carvedNested?: WeakMap<VNode, CarvedIsland>;
   /** See {@link HtmlFlightOptions.deferValues}. */
   deferred?: DeferredValueSink;
+  /** Cached DualHost adapter for this ctx (avoids per-host closure allocations). */
+  host?: DualHost;
 }
 
 /**
@@ -202,7 +204,7 @@ async function renderRootSettled(node: VNodeChild, ctx: Ctx): Promise<Dual> {
   }
 }
 
-function renderChildrenDual(children: VNodeChildren, ctx: Ctx): Promise<Dual> {
+function renderChildrenDual(children: VNodeChildren, ctx: Ctx): Dual | Promise<Dual> {
   return renderDualChildren(children, (child) => renderChildDual(child, ctx));
 }
 
@@ -230,7 +232,7 @@ function renderChildDual(child: VNodeChild, ctx: Ctx): Dual | Promise<Dual> {
   return renderVNodeDual(child as VNode, ctx);
 }
 
-function renderVNodeDual(node: VNode, ctx: Ctx): Promise<Dual> {
+function renderVNodeDual(node: VNode, ctx: Ctx): Dual | Promise<Dual> {
   const { type } = node;
   // Null `props` (some npm libs) is treated as {} — parity with render-to-string.
   const props = node.props ?? {};
@@ -261,24 +263,33 @@ function renderSuspenseDual(props: Record<string, unknown>, ctx: Ctx): Promise<D
 
 /** The dual-render operations {@link renderHostDual} composes (a null `head` renders a hoisted `<title>`'s text). */
 function hostOf(ctx: Ctx): DualHost {
-  return {
+  return (ctx.host ??= {
     insideIsland: ctx.insideIsland ?? false,
     serializeValue: (value) => serializeValue(value, ctx),
     renderChildren: (children, _scopes, head) =>
-      renderChildrenDual(children, head === ctx.head ? ctx : { ...ctx, head }),
-  };
+      renderChildrenDual(children, head === ctx.head ? ctx : { ...ctx, head, host: undefined }),
+  });
 }
 
 /** A fragment, or a context provider whose scope wraps its children. */
-async function renderFragmentDual(props: Record<string, unknown>, ctx: Ctx): Promise<Dual> {
+function renderFragmentDual(props: Record<string, unknown>, ctx: Ctx): Dual | Promise<Dual> {
   const scope = providerScopeOf(props);
   if (!scope) return renderChildrenDual(props.children as VNodeChildren, ctx);
   ctx.scopes.push(scope);
+  let res: Dual | Promise<Dual>;
   try {
-    return await renderChildrenDual(props.children as VNodeChildren, ctx);
-  } finally {
+    res = renderChildrenDual(props.children as VNodeChildren, ctx);
+  } catch (err) {
     ctx.scopes.pop();
+    throw err;
   }
+  if (isThenable(res)) {
+    return (res as Promise<Dual>).finally(() => {
+      ctx.scopes.pop();
+    });
+  }
+  ctx.scopes.pop();
+  return res;
 }
 
 /** Error boundary (see {@link renderErrorBoundaryWith}). */
@@ -296,22 +307,38 @@ async function renderErrorBoundaryDual(props: Record<string, unknown>, ctx: Ctx)
  * consuming a slot in its parent's scope, so ids derive from tree position. A client island
  * renders to HTML for first paint but emits only a REFERENCE in the Flight tree (see
  * {@link renderClientIsland}); a server component is invoked and expanded in both outputs.
+ * Stays synchronous for sync server components without allocating a Promise.
  */
-async function renderComponentDual(
+function renderComponentDual(
   node: VNode,
   type: unknown,
   props: Record<string, unknown>,
   ctx: Ctx,
-): Promise<Dual> {
+): Dual | Promise<Dual> {
   const { parent, scope } = pushScope(ctx.ids);
+  let res: Dual | Promise<Dual>;
   try {
     setDispatcher(ctx.dispatcher);
     const ref = clientRefOf(type);
-    if (ref) return await renderIslandDual(node, type, ref, props, scopePrefix(scope), ctx);
-    return await renderChildDual(await invokeServerComponent(type, props, ctx.scopes), ctx);
-  } finally {
+    if (ref) {
+      res = renderIslandDual(node, type, ref, props, scopePrefix(scope), ctx);
+    } else {
+      const out = invokeServerComponent(type, props, ctx.scopes);
+      res = isThenable(out)
+        ? (out as Promise<VNodeChild>).then((resolved) => renderChildDual(resolved, ctx))
+        : renderChildDual(out as VNodeChild, ctx);
+    }
+  } catch (err) {
     ctx.ids.scope = parent;
+    throw err;
   }
+  if (isThenable(res)) {
+    return (res as Promise<Dual>).finally(() => {
+      ctx.ids.scope = parent;
+    });
+  }
+  ctx.ids.scope = parent;
+  return res;
 }
 
 /**
@@ -327,13 +354,14 @@ function renderIslandDual(
   prefix: string,
   ctx: Ctx,
 ): Promise<Dual> {
+  const insideCtx: Ctx = { ...ctx, insideIsland: true, host: undefined };
   const renderer: IslandRenderer = {
     resumable: ctx.resumable,
     effects: ctx.effects,
     insideIsland: ctx.insideIsland ?? false,
     carvedNested: ctx.carvedNested ?? new WeakMap(),
     recordIsland: (island) => ctx.islands.push(island),
-    renderChild: (child) => renderChildDual(child, { ...ctx, insideIsland: true }),
+    renderChild: (child) => renderChildDual(child, insideCtx),
     serializeValue: (value) => serializeValue(value, ctx),
     flightChildren: (children) => flightOfChildren(children, ctx),
   };
@@ -354,7 +382,7 @@ function walkerOf(ctx: Ctx): FlightWalker {
     activate: () => setDispatcher(ctx.dispatcher),
     carvedNested: ctx.carvedNested,
     serializeProps: (props, scopes) =>
-      serializeFlightProps(props, (v) => serializeValue(v, { ...ctx, scopes })),
+      serializeFlightProps(props, (v) => serializeValue(v, { ...ctx, scopes, host: undefined })),
   };
 }
 
@@ -366,18 +394,21 @@ function flightOfVNode(node: VNode, ctx: Ctx): FlightNode | Promise<FlightNode> 
   return flightOnlyChild(node, walkerOf(ctx), ctx.scopes);
 }
 
-function serializeValue(value: unknown, ctx: Ctx): Promise<Serialized> {
+function serializeValue(value: unknown, ctx: Ctx): Serialized | Promise<Serialized> {
   // A streamed soft navigation leaves a deferred value as a hole sent after the payload.
   const scalar = ctx.deferred ? serializeScalar(value) : null;
   if (scalar?.kind === "thenable") {
-    return Promise.resolve(ctx.deferred!.hole(scalar.promise, (v) => serializeValue(v, ctx)));
+    return ctx.deferred!.hole(
+      scalar.promise,
+      (v) => Promise.resolve(serializeValue(v, ctx)),
+    );
   }
   // Taint check (React `taint*`): refuse to serialize a value marked as secret before it
   // Taint enforcement lives in the shared leaf cascade (`serializeScalar`), so every
   // serializer — not just this one — refuses a tainted value.
   return serializeFlightValue(value, {
     value: (v) => serializeValue(v, ctx),
-    vnode: (n) => flightOfVNode(n, ctx) as Promise<FlightValue>,
+    vnode: (n) => flightOfVNode(n, ctx) as FlightValue | Promise<FlightValue>,
   });
 }
 

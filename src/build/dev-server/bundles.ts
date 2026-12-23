@@ -49,6 +49,7 @@ async function buildRouteBundle(
   st: DevState,
   route: PageRoute,
   platform: Platform,
+  gen: number,
 ): Promise<string> {
   const bundle = await bundleRoute(route, {
     configPath: st.paths.configPath,
@@ -63,9 +64,11 @@ async function buildRouteBundle(
     features: featureFlags(st.paths.config),
     devMetaFooter: await routeDevMeta(st, route),
   });
-  cacheChunks(st, bundle);
   const js = entryCode(bundle);
-  st.bundleCache.set(bundleKey(route.routePath, platform), js);
+  if (st.generation === gen) {
+    cacheChunks(st, bundle);
+    st.bundleCache.set(bundleKey(route.routePath, platform), js);
+  }
   return js;
 }
 
@@ -86,6 +89,7 @@ export async function getRouteBundle(
   route: PageRoute,
   platform: Platform = "web",
 ): Promise<string> {
+  const gen = st.generation;
   if (await isCompat(st)) {
     // Compat client entries are built (into bundleCache) per generation and target: web's with
     // the manifest, a shell's own with its boundary.
@@ -99,14 +103,15 @@ export async function getRouteBundle(
   const key = bundleKey(route.routePath, platform);
   const cached = st.bundleCache.get(key);
   if (cached) return cached;
-  const pending = st.routeInFlight.get(key);
+  const flightKey = `${gen}\0${key}`;
+  const pending = st.routeInFlight.get(flightKey) ?? st.routeInFlight.get(key);
   if (pending) return pending;
-  const build = buildRouteBundle(st, route, platform);
-  st.routeInFlight.set(key, build);
+  const build = buildRouteBundle(st, route, platform, gen);
+  st.routeInFlight.set(flightKey, build);
   try {
     return await build;
   } finally {
-    st.routeInFlight.delete(key);
+    if (st.routeInFlight.get(flightKey) === build) st.routeInFlight.delete(flightKey);
   }
 }
 
@@ -119,6 +124,7 @@ export async function getRouteBundle(
  * hot-swaps that single module in place — the same per-module HMR as native routes.
  */
 export async function getFlightBundle(st: DevState, platform: Platform = "web"): Promise<string> {
+  const gen = st.generation;
   const m = await getManifest(st);
   if (await isCompat(st)) {
     // The target's own islands, as its compat server render tagged them (web's unless its
@@ -134,18 +140,31 @@ export async function getFlightBundle(st: DevState, platform: Platform = "web"):
   const web = platform === "web";
   const cached = web ? st.flightBundle : st.bundleCache.get(bundleKey(FLIGHT_KEY, platform));
   if (cached) return cached;
-  // The target's own islands: its platform files may reach other `"use client"` modules.
-  const boundary = web
-    ? await buildBoundaryManifest(st.paths.appDir, [
-      ...new Set(m.pages.flatMap(routeEntryFiles)),
-    ], { exportsOf: importFunctionExports })
-    : (await devBoundaryFor(st, platform)).manifest;
-  const entry = st.unbundledActive
-    ? await getUnbundled(st).serveFlightEntry(boundary, platform)
-    : await bundledFlightEntry(st, boundary, platform);
-  if (web) st.flightBundle = entry;
-  else st.bundleCache.set(bundleKey(FLIGHT_KEY, platform), entry);
-  return entry;
+  const inFlightKey = `${gen}\0${platform}`;
+  const pending = st.flightInFlight.get(inFlightKey);
+  if (pending) return pending;
+  const build = (async () => {
+    // The target's own islands: its platform files may reach other `"use client"` modules.
+    const boundary = web
+      ? await buildBoundaryManifest(st.paths.appDir, [
+        ...new Set(m.pages.flatMap(routeEntryFiles)),
+      ], { exportsOf: importFunctionExports })
+      : (await devBoundaryFor(st, platform)).manifest;
+    const entry = st.unbundledActive
+      ? await getUnbundled(st).serveFlightEntry(boundary, platform)
+      : await bundledFlightEntry(st, boundary, platform, gen);
+    if (st.generation === gen) {
+      if (web) st.flightBundle = entry;
+      else st.bundleCache.set(bundleKey(FLIGHT_KEY, platform), entry);
+    }
+    return entry;
+  })();
+  st.flightInFlight.set(inFlightKey, build);
+  try {
+    return await build;
+  } finally {
+    if (st.flightInFlight.get(inFlightKey) === build) st.flightInFlight.delete(inFlightKey);
+  }
 }
 
 /** The bundled path's Flight entry for a target (its chunks cached for serving). */
@@ -153,6 +172,7 @@ async function bundledFlightEntry(
   st: DevState,
   boundary: BoundaryManifest,
   platform: Platform,
+  gen: number,
 ): Promise<string> {
   const bundle = await bundleFlightEntry(boundary, {
     configPath: st.paths.configPath,
@@ -162,7 +182,7 @@ async function bundledFlightEntry(
     classRuntime: "eager", // dev installs the class runtime unconditionally
     features: featureFlags(st.paths.config), // as the route bundles (see buildRouteBundle)
   });
-  cacheChunks(st, bundle);
+  if (st.generation === gen) cacheChunks(st, bundle);
   return entryCode(bundle);
 }
 
@@ -177,6 +197,7 @@ export async function getGlobalErrorBundle(
 ): Promise<string> {
   const m = await getManifest(st);
   if (!m.rootGlobalError) return "// no global-error.tsx";
+  const gen = st.generation;
   const target = (await isCompat(st)) ? "web" : platform;
   const bundle = await bundleGlobalError(m.rootGlobalError, {
     configPath: st.paths.configPath,
@@ -186,7 +207,7 @@ export async function getGlobalErrorBundle(
     dev: true,
     features: featureFlags(st.paths.config), // as the route bundles (see buildRouteBundle)
   });
-  cacheChunks(st, bundle);
+  if (st.generation === gen) cacheChunks(st, bundle);
   return entryCode(bundle);
 }
 
@@ -215,13 +236,18 @@ export function styleHrefsFor(st: DevState, route: PageRoute): string[] | undefi
 /** Middleware runner, rebuilt whenever the generation changes. */
 export async function getMiddleware(st: DevState): Promise<MiddlewareRunner> {
   if (!st.paths.middlewarePath) return null;
-  if (st.middlewareGen !== st.generation) {
+  const gen = st.generation;
+  if (st.middlewareGen !== gen) {
     const mod = await st.load(st.paths.middlewarePath);
-    st.middlewareRunner = createMiddlewareRunner(
+    const runner = createMiddlewareRunner(
       mod as never,
       relative(st.paths.projectDir, st.paths.middlewarePath),
     );
-    st.middlewareGen = st.generation;
+    if (st.generation === gen) {
+      st.middlewareRunner = runner;
+      st.middlewareGen = gen;
+    }
+    return runner;
   }
   return st.middlewareRunner;
 }

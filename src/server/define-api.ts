@@ -558,12 +558,14 @@ async function parseSection<T>(
 
 /** The query string as a record; a key repeated becomes an array of its values. */
 function queryRecord(request: Request): QueryRecord {
-  const out: QueryRecord = {};
+  const out: QueryRecord = Object.create(null);
   for (const [k, v] of new URL(request.url).searchParams) {
-    const prev = out[k];
-    if (prev === undefined) out[k] = v;
-    else if (Array.isArray(prev)) prev.push(v);
-    else out[k] = [prev, v];
+    if (!Object.hasOwn(out, k)) out[k] = v;
+    else {
+      const prev = out[k];
+      if (Array.isArray(prev)) prev.push(v);
+      else out[k] = [prev, v];
+    }
   }
   return out;
 }

@@ -103,9 +103,7 @@ export function isSkiaAssetFileName(name: string): name is SkiaAssetFileName {
 
 /** Compute a lowercase hex SHA-256 digest of `bytes`. */
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  const digest = await crypto.subtle.digest("SHA-256", copy);
+  const digest = await crypto.subtle.digest("SHA-256", bytes as BufferSource);
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
@@ -214,6 +212,15 @@ export async function resolveSkiaAssetsDir(
   return await probeAssetsDir(join(projectRoot, "public", "wasm", "canvaskit"), "public");
 }
 
+interface CachedSkiaAsset {
+  readonly mtimeMs: number | null;
+  readonly size: number;
+  readonly ino: number | null;
+  readonly promise: Promise<SkiaAssetPayload>;
+}
+
+const skiaAssetCache = new Map<string, CachedSkiaAsset>();
+
 /**
  * Read one allowlisted CanvasKit asset from `assetsDir` and compute its ETag & MIME type.
  *
@@ -226,19 +233,46 @@ export async function readSkiaAsset(
 ): Promise<SkiaAssetPayload | null> {
   if (!isSkiaAssetFileName(fileName)) return null;
   const fullPath = join(assetsDir, fileName);
-  let bytes: Uint8Array;
+  let stat: Deno.FileInfo;
   try {
-    bytes = await Deno.readFile(fullPath);
+    stat = await Deno.stat(fullPath);
   } catch {
+    skiaAssetCache.delete(fullPath);
     return null;
   }
-  const digest = await sha256Hex(bytes);
-  return {
-    fileName,
-    bytes,
-    contentType: SKIA_ASSET_MIME_TYPES[fileName],
-    etag: `"skia-${digest.slice(0, 16)}"`,
-  };
+  if (!stat.isFile) {
+    skiaAssetCache.delete(fullPath);
+    return null;
+  }
+  const mtimeMs = stat.mtime?.getTime() ?? null;
+  const ino = stat.ino ?? null;
+  const cached = skiaAssetCache.get(fullPath);
+  if (cached && cached.size === stat.size && cached.mtimeMs === mtimeMs && cached.ino === ino) {
+    try {
+      return await cached.promise;
+    } catch {
+      if (skiaAssetCache.get(fullPath) === cached) skiaAssetCache.delete(fullPath);
+      return null;
+    }
+  }
+  const promise: Promise<SkiaAssetPayload> = (async () => {
+    const bytes = await Deno.readFile(fullPath);
+    const digest = await sha256Hex(bytes);
+    return {
+      fileName,
+      bytes,
+      contentType: SKIA_ASSET_MIME_TYPES[fileName],
+      etag: `"skia-${digest.slice(0, 16)}"`,
+    };
+  })();
+  const entry: CachedSkiaAsset = { mtimeMs, size: stat.size, ino, promise };
+  skiaAssetCache.set(fullPath, entry);
+  try {
+    return await promise;
+  } catch {
+    if (skiaAssetCache.get(fullPath) === entry) skiaAssetCache.delete(fullPath);
+    return null;
+  }
 }
 
 /**

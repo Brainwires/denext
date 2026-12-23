@@ -102,7 +102,59 @@ export function parseIntercept(raw: string): Intercept | null {
 
 /** Split a URL path or pattern into non-empty segments. */
 export function splitPath(path: string): string[] {
-  return path.split("/").filter((s) => s.length > 0);
+  const parts: string[] = [];
+  const len = path.length;
+  let i = 0;
+  while (i < len) {
+    while (i < len && path.charCodeAt(i) === 47) i++; // '/'
+    if (i >= len) break;
+    let end = path.indexOf("/", i);
+    if (end === -1) end = len;
+    parts.push(path.slice(i, end));
+    i = end + 1;
+  }
+  return parts;
+}
+
+function matchCatchAllParts(
+  seg: Segment,
+  parts: readonly string[],
+  start: number,
+  params: RouteParams,
+): RouteParams | null {
+  const remaining = parts.length - start;
+  if (remaining <= 0) return seg.kind === "optionalCatchAll" ? params : null;
+  const out = new Array<string>(remaining);
+  for (let k = 0; k < remaining; k++) out[k] = decodeSegment(parts[start + k]);
+  params[seg.value] = out;
+  return params;
+}
+
+/**
+ * Attempt to match pre-split path segments against a parsed pattern, starting at `startIndex`
+ * (when a prefix trie has already verified `0 .. startIndex - 1` match static segments).
+ */
+export function matchParts(
+  pattern: Segment[],
+  parts: readonly string[],
+  startIndex = 0,
+): RouteParams | null {
+  const pLen = pattern.length;
+  const partsLen = parts.length;
+  const params: RouteParams = {};
+  for (let i = startIndex; i < pLen; i++) {
+    const seg = pattern[i];
+    if (seg.kind === "catchAll" || seg.kind === "optionalCatchAll") {
+      return matchCatchAllParts(seg, parts, i, params);
+    }
+    if (i >= partsLen) return null;
+    if (seg.kind === "static") {
+      if (seg.value !== parts[i]) return null;
+    } else {
+      params[seg.value] = decodeSegment(parts[i]);
+    }
+  }
+  return pLen === partsLen ? params : null;
 }
 
 /**
@@ -113,36 +165,11 @@ export function matchSegments(
   pattern: Segment[],
   pathname: string,
 ): RouteParams | null {
-  const parts = splitPath(pathname);
-  const params: RouteParams = {};
-  for (let i = 0; i < pattern.length; i++) {
-    const seg = pattern[i];
-    // A catch-all consumes every remaining part, so the match is complete here.
-    if (seg.kind === "catchAll" || seg.kind === "optionalCatchAll") {
-      return matchCatchAll(seg, parts.slice(i), params);
-    }
-    // static / dynamic consume exactly one part
-    if (i >= parts.length || !matchOne(seg, parts[i], params)) return null;
-  }
-  // All pattern segments consumed; path must be fully consumed too.
-  return pattern.length === parts.length ? params : null;
-}
-
-/** A catch-all must consume at least one part; an optional one may consume none. */
-function matchCatchAll(seg: Segment, rest: string[], params: RouteParams): RouteParams | null {
-  if (rest.length === 0) return seg.kind === "optionalCatchAll" ? params : null;
-  params[seg.value] = rest.map(decodeSegment);
-  return params;
-}
-
-/** A static segment must equal the part; a dynamic one captures it. */
-function matchOne(seg: Segment, part: string, params: RouteParams): boolean {
-  if (seg.kind === "static") return seg.value === part;
-  params[seg.value] = decodeSegment(part);
-  return true;
+  return matchParts(pattern, splitPath(pathname), 0);
 }
 
 function decodeSegment(part: string): string {
+  if (part.indexOf("%") === -1) return part;
   try {
     return decodeURIComponent(part);
   } catch {

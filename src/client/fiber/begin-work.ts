@@ -33,6 +33,7 @@ import {
   ForceRenderBit,
   hasBit,
   HiddenBit,
+  type HookCell,
   NoLane,
   OffscreenBit,
   RefAttach,
@@ -47,6 +48,7 @@ import { noteOffscreen, notePortalTarget, noteProfiler } from "./state.ts";
 import { listenOn } from "./events.ts";
 import { getSingletonSupport } from "./singleton-support.ts";
 import { fragmentRuntimeLoad } from "./fragment-ref-support.ts";
+import { evalCell } from "./hooks-dispatcher.ts";
 import { renderLanes } from "./scheduler.ts";
 
 /** Perform one unit of work; return the next unit (first child) or null. */
@@ -95,6 +97,22 @@ function canSkipComponentRender(
  * bailout discards that render's children. A `forceRender` (Suspense retry, store change,
  * boundary reset) always renders.
  */
+function hooksUnchanged(hooks: HookCell[]): boolean {
+  for (const cell of hooks) {
+    if (!("rendered" in cell)) continue;
+    if (!("committed" in cell) || !Object.is(evalCell(cell, renderLanes), cell.committed)) {
+      return false;
+    }
+  }
+  for (const cell of hooks) {
+    if ("rendered" in cell && cell.q?.length) {
+      cell.base = cell.wb;
+      cell.q = cell.wq;
+    }
+  }
+  return true;
+}
+
 function ownUpdateIsNoop(wip: Fiber, current: Fiber | null): boolean {
   const bits = wip.bits | (current?.bits ?? 0);
   const forced = (bits & ForceRenderBit) !== 0;
@@ -104,14 +122,7 @@ function ownUpdateIsNoop(wip: Fiber, current: Fiber | null): boolean {
   // Only an update that state setters scheduled can be a no-op; a lane pending for any other
   // reason (a suspended child's retry, a retained hidden-subtree lane) is real work.
   if (forced || !fromState || !current) return false;
-  const hooks = wip.hooks;
-  for (let i = 0; hooks !== undefined && i < hooks.length; i++) {
-    const cell = hooks[i];
-    if (!("rendered" in cell)) continue; // not a stateful cell
-    // Never committed (only an abandoned render saw it) or changed since the last commit.
-    if (!("committed" in cell) || !Object.is(cell.value, cell.committed)) return false;
-  }
-  return true;
+  return !wip.hooks || hooksUnchanged(wip.hooks);
 }
 
 function beginComponent(wip: Fiber, hasOwnUpdate: boolean): Fiber | null {

@@ -274,6 +274,8 @@ export interface MetaStore {
   /** @returns Whether a row was deleted. @throws {StorageError} `not_empty`. */
   deleteBucket(id: string, as: Actor): Promise<boolean>;
   getObject(bucket: string, name: string, as: Actor): Promise<ObjectRow | null>;
+  /** The subset of `names` in `bucket` that are live objects visible to `as`. */
+  visibleObjects(bucket: string, names: string[], as: Actor): Promise<Set<string>>;
   /**
    * Insert an object row; with `upsert`, replace an existing one.
    * @throws {StorageError} `duplicate` (no upsert, the name exists); `forbidden` under a policy.
@@ -333,6 +335,24 @@ export interface MetaStore {
    * deleted first. As the service (the caller has already been authorized).
    */
   replaceCurrent(row: ObjectWrite, keep: boolean): Promise<ObjectRow>;
+  /**
+   * Delete the current live version of an object in a versioned bucket, in one transaction:
+   * locks the current row (`FOR UPDATE`), verifies the caller's delete policy under `as`, archives
+   * (`keep`) or deletes the locked row pinned by `id` + `version`, inserts the delete marker, and
+   * invokes `during(current, keep)` before commit. Returns the deleted row, or `null` when absent
+   * or hidden by RLS.
+   */
+  deleteCurrentVersion(
+    target: {
+      bucket: string;
+      name: string;
+      markerVersion: string;
+      isVersioned: boolean;
+      keep: (current: ObjectRow) => boolean;
+    },
+    as: Actor,
+    during: (current: ObjectRow, keep: boolean) => Promise<void>,
+  ): Promise<ObjectRow | null>;
   /**
    * The row a delete would remove — the current object, or the exact `version` — checked under
    * `as` (`select` + `delete`, rolled back), or `null` when absent or hidden.
