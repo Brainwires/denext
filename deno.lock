@@ -50,6 +50,7 @@
     "jsr:@std/path@1": "1.1.6",
     "jsr:@std/path@^1.0.6": "1.1.6",
     "jsr:@std/path@^1.0.8": "1.1.6",
+    "jsr:@std/path@^1.1.0": "1.1.6",
     "jsr:@std/path@^1.1.5": "1.1.6",
     "jsr:@std/path@^1.1.6": "1.1.6",
     "jsr:@std/streams@^1.0.17": "1.1.2",
@@ -82,6 +83,7 @@
     "npm:sass@^1.80.0": "1.106.1",
     "npm:tus-js-client@4.3.1": "4.3.1",
     "npm:typescript@5": "5.9.3",
+    "npm:typescript@7.1.2": "7.1.2",
     "npm:typescript@~7.0.2": "7.0.2",
     "npm:ws@8": "8.23.1"
   },
@@ -845,8 +847,23 @@
       "os": ["aix"],
       "cpu": ["ppc64"]
     },
+    "@typescript/typescript-aix-ppc64@7.1.2": {
+      "integrity": "sha512-YsNgZa+GznqU44qLeZgixR7cwSCJO9WHuI0bf7CtPV8Z1knfzy5kIU/I+P5b4BLtNNLyz6OAbDHLzCFN+jJLpg==",
+      "os": ["aix"],
+      "cpu": ["ppc64"]
+    },
+    "@typescript/typescript-android-arm64@7.1.2": {
+      "integrity": "sha512-n2PyVOnlJtU4vqVxi2U3DknIcKjuGwGgXBiOjo3UOmF2isK3a14iZGTeNBjUZSGcmaU2t8OBuEXOtq3oPv5Iqw==",
+      "os": ["android"],
+      "cpu": ["arm64"]
+    },
     "@typescript/typescript-darwin-arm64@7.0.2": {
       "integrity": "sha512-gowzar9MwS/aRWp6f3a4KUqzRjAZjOsmGNCM6LcTgXum+dBfgsBVMN+AgvOCCbguXyick6LJhpBszxMebJ8syA==",
+      "os": ["darwin"],
+      "cpu": ["arm64"]
+    },
+    "@typescript/typescript-darwin-arm64@7.1.2": {
+      "integrity": "sha512-ROVgh8dtipoZEPF/9iT0KXjmSYYqEvJkE0lZ04hCOXuJM7aaZk/cqorkjTTxTg5flNNmgTkinIMKLso7xsqQAA==",
       "os": ["darwin"],
       "cpu": ["arm64"]
     },
@@ -855,8 +872,18 @@
       "os": ["darwin"],
       "cpu": ["x64"]
     },
+    "@typescript/typescript-darwin-x64@7.1.2": {
+      "integrity": "sha512-M6lYqP/RRk/R7qhC1/1w529Ta9j+xPmPC07VVqJffPRDcSeV6gapFu3z6kpjv8pt5D3ukjjonG7OZ+6laa4A9Q==",
+      "os": ["darwin"],
+      "cpu": ["x64"]
+    },
     "@typescript/typescript-freebsd-arm64@7.0.2": {
       "integrity": "sha512-W5NH4y/J0plIIS5b2xvTEkU7JFxyqdMAOgf+Ilhl0vHQXKO5dZoxd+C/jEtq56c4F3wk71RB4BMRQ2XdI+bwYQ==",
+      "os": ["freebsd"],
+      "cpu": ["arm64"]
+    },
+    "@typescript/typescript-freebsd-arm64@7.1.2": {
+      "integrity": "sha512-HwXqnoIqGZw5Tqkg6rErOfs2LSsvQDJ1+QwoPVVVlS5UI9mUIc0/h+yAO6guvSn4gg9RqfcvxP2kcIIV4CxGGw==",
       "os": ["freebsd"],
       "cpu": ["arm64"]
     },
@@ -865,8 +892,18 @@
       "os": ["freebsd"],
       "cpu": ["x64"]
     },
+    "@typescript/typescript-freebsd-x64@7.1.2": {
+      "integrity": "sha512-rrb0b6dPAgqvLCu6/dz7+urwmnikpWlbo7f75GjZTL1yZzM0KTiDH3o+2uKorWW0U2+EoUHnzDxMKKWOFXB/0A==",
+      "os": ["freebsd"],
+      "cpu": ["x64"]
+    },
     "@typescript/typescript-linux-arm64@7.0.2": {
       "integrity": "sha512-Qh4eU4/y3yDjnfjjyPYihMj5/ODIlmt+Bzu17OI+fiSRDW57QmU5SiN63exPRNJPKUzcc1INa1NXdrJ+MqHjUQ==",
+      "os": ["linux"],
+      "cpu": ["arm64"]
+    },
+    "@typescript/typescript-linux-arm64@7.1.2": {
+      "integrity": "sha512-zq0kYEeJC23DfgGqh8muxOJEAhNxbWpsHpjz1iSex7sO7mX5tGZsLPmIGQO7IkJPQYNLxSQRX4FHpvH094uT1w==",
       "os": ["linux"],
       "cpu": ["arm64"]
     },
@@ -875,8 +912,18 @@
       "os": ["linux"],
       "cpu": ["arm"]
     },
+    "@typescript/typescript-linux-arm@7.1.2": {
+      "integrity": "sha512-FyanH4+/SarhqHEKDgTEObfKxoIWAlyMCwU37gAoZY9S3Fz6IOttqXQzL4QWac2hGZglbLw8RWyNiDcU9gGO0Q==",
+      "os": ["linux"],
+      "cpu": ["arm"]
+    },
     "@typescript/typescript-linux-loong64@7.0.2": {
       "integrity": "sha512-uEHck9i8hoAzXPiYRib1O7miOnz23SxIeVl6F4LXox+qov1K35jHcEW6VHKvZI+pyvl7fZEP4MCU5LYvIq1GuQ==",
+      "os": ["linux"],
+      "cpu": ["loong64"]
+    },
+    "@typescript/typescript-linux-loong64@7.1.2": {
+      "integrity": "sha512-0KSGwfqibTsLMvWZ7Y7jqZNeGYLpi8ckcbW9Ucm9/nuyIrbo305TcQcpDw0Cr+Mq5+LNnCLyYBjAsqtOb9q13w==",
       "os": ["linux"],
       "cpu": ["loong64"]
     },
@@ -885,8 +932,18 @@
       "os": ["linux"],
       "cpu": ["mips64el"]
     },
+    "@typescript/typescript-linux-mips64el@7.1.2": {
+      "integrity": "sha512-XOOBsphHfdsTli6N7YE7NjkEVimdEABnlM1uebgI7nkmPJfJNjWcx9+y90UnKL/vY6w84XriVtClZySTb4VUTQ==",
+      "os": ["linux"],
+      "cpu": ["mips64el"]
+    },
     "@typescript/typescript-linux-ppc64@7.0.2": {
       "integrity": "sha512-DORx5b3sd/4S7eayxm4FQv+A7CrkUIGRaHiwI8oiHTAI1fAPWhF4J0vAlkC8biAlHSVVwxMQ3tjZ2/DVbnQiiA==",
+      "os": ["linux"],
+      "cpu": ["ppc64"]
+    },
+    "@typescript/typescript-linux-ppc64@7.1.2": {
+      "integrity": "sha512-39qp4v0NxL4XMmTpFks6IMSgsDmJnXKXCF7X/QQav3saRdETDIqd2CVN+z3zr/h9xywlwSt3/d+Wf7lmcn3Yow==",
       "os": ["linux"],
       "cpu": ["ppc64"]
     },
@@ -895,8 +952,18 @@
       "os": ["linux"],
       "cpu": ["riscv64"]
     },
+    "@typescript/typescript-linux-riscv64@7.1.2": {
+      "integrity": "sha512-DLoZiLLG20x0PijSJ6dNzxrrzyTNRSzxg5tJQitP1kUp7noNuaZgVR2LGBnv0/wZQzvTNJZZ1JY5Accsu5GLXQ==",
+      "os": ["linux"],
+      "cpu": ["riscv64"]
+    },
     "@typescript/typescript-linux-s390x@7.0.2": {
       "integrity": "sha512-IkwJc3L7yhytWd/ewjyxNDfOmswCm9GWMJT/ue/dU4aZNbwZeYAetq42VyLmsmSjvoX7z74X6ZaYCtzAr0EuGw==",
+      "os": ["linux"],
+      "cpu": ["s390x"]
+    },
+    "@typescript/typescript-linux-s390x@7.1.2": {
+      "integrity": "sha512-QM2qw0r6ipAknjGP+MAudLz8A6AWOy+Omy0MI7sFGRfP4XqcHOStZLS4IQa24wyfB6IilEo0jBnEcBpmIcRwyQ==",
       "os": ["linux"],
       "cpu": ["s390x"]
     },
@@ -905,8 +972,18 @@
       "os": ["linux"],
       "cpu": ["x64"]
     },
+    "@typescript/typescript-linux-x64@7.1.2": {
+      "integrity": "sha512-LSv/JtN5OWFCbptROBUlqgGaYF1f7oF8jDCvrZiGIUQJZZEfCWI6QPVzV3L/o8at0PavPSzrjVhfUPdpJvg0cg==",
+      "os": ["linux"],
+      "cpu": ["x64"]
+    },
     "@typescript/typescript-netbsd-arm64@7.0.2": {
       "integrity": "sha512-+polYF4MF04aPpO5FTkHran9yUQDSXqy5GiSDKpsll5jy3l3+g9QLhpf39T+ePtefhXLOGrLl0QIjkQP6VnelA==",
+      "os": ["netbsd"],
+      "cpu": ["arm64"]
+    },
+    "@typescript/typescript-netbsd-arm64@7.1.2": {
+      "integrity": "sha512-SIdelBM3Ez7gnKRKX7E+G3amRZxOfFOXNBG1+ctQ2o1WwXu1xv9vFUJZMNtEphmAA+X/kn1qMICra3Ere6xnBw==",
       "os": ["netbsd"],
       "cpu": ["arm64"]
     },
@@ -915,8 +992,18 @@
       "os": ["netbsd"],
       "cpu": ["x64"]
     },
+    "@typescript/typescript-netbsd-x64@7.1.2": {
+      "integrity": "sha512-2ARc0RcV2C4ZMk5IGY2F7CwxQG109haDqKhW/ipjcqwcpirBA6Hsco80Fd1BEmEsEZZxRCNRsOTYDmry4hmvjg==",
+      "os": ["netbsd"],
+      "cpu": ["x64"]
+    },
     "@typescript/typescript-openbsd-arm64@7.0.2": {
       "integrity": "sha512-APT8+ClYnuYm1u9+kgGXoMj2VzWzcymwh2gNSQVySHfkRDGOTVkoWLjCmOQSaO+PoqQ57B0flRp9SA+7GnnkzQ==",
+      "os": ["openbsd"],
+      "cpu": ["arm64"]
+    },
+    "@typescript/typescript-openbsd-arm64@7.1.2": {
+      "integrity": "sha512-7jGJg4ONS55EDZ1XM9NjAh8KMzs12d8Z5D9fNmXZCENUV9w9DsbTi6+tuJkZz+duv/2qwG4DN/uAjl/Hjld/mw==",
       "os": ["openbsd"],
       "cpu": ["arm64"]
     },
@@ -925,8 +1012,18 @@
       "os": ["openbsd"],
       "cpu": ["x64"]
     },
+    "@typescript/typescript-openbsd-x64@7.1.2": {
+      "integrity": "sha512-9eVxgWWbFYKitj1QdWooGuGtkRi9/G0voRkavzDSofnCeKk66fGTRnpl77JoeQvrQURQu2NdbE6W+1giO6Mpnw==",
+      "os": ["openbsd"],
+      "cpu": ["x64"]
+    },
     "@typescript/typescript-sunos-x64@7.0.2": {
       "integrity": "sha512-dLJDGaLZ1D4HPQn62u1n8mBDkJREwMsAkCdkwd4Ieqw+x3TUyTsqY0YiBCtE6H6OzzgGk3iuZ3vFWRS+E8/d1g==",
+      "os": ["sunos"],
+      "cpu": ["x64"]
+    },
+    "@typescript/typescript-sunos-x64@7.1.2": {
+      "integrity": "sha512-o38jupUDH8Q+JE1i8CKZU4Qo54LTmpwXec0zajQ9L/hxSR/C/9NRYWa1oTM5KOBIAiPKThx5zCWNs0UNEfIeLg==",
       "os": ["sunos"],
       "cpu": ["x64"]
     },
@@ -935,8 +1032,18 @@
       "os": ["win32"],
       "cpu": ["arm64"]
     },
+    "@typescript/typescript-win32-arm64@7.1.2": {
+      "integrity": "sha512-rX04yghyJ/j+MHeTZ4tF+UEGxJd5ou3vN8/MhEP1HyiGwxDx+di6AWv7jfQppBW5L31d9eIraIgkI64SDwYiFA==",
+      "os": ["win32"],
+      "cpu": ["arm64"]
+    },
     "@typescript/typescript-win32-x64@7.0.2": {
       "integrity": "sha512-0BQ3HkAHHlKLSp1qRvf3SUhGpGsDuhB/jgFw75guyqbxJqEaS0Cw/VFO8i2nHglJUzQCRtMMR/IBAKE3ETMC4g==",
+      "os": ["win32"],
+      "cpu": ["x64"]
+    },
+    "@typescript/typescript-win32-x64@7.1.2": {
+      "integrity": "sha512-SNVdGaIOq1Ju3DwgbFp6ZgO3mLjR2Glav8VZkTVcfl3yrVVnU5XXKHLHzSNuuQzh/eB72A/+ekqeJ3vr8ofvgQ==",
       "os": ["win32"],
       "cpu": ["x64"]
     },
@@ -2149,26 +2256,53 @@
     "typescript@7.0.2": {
       "integrity": "sha512-8FYau96o3NKOhbjKi/qNvG/W5jhzxkbdm5sj9AbZ/5T5sWqn3hJgLfGx27sRKZWTvyzCP8dLRBTf5tBTSRVUNA==",
       "optionalDependencies": [
-        "@typescript/typescript-aix-ppc64",
-        "@typescript/typescript-darwin-arm64",
-        "@typescript/typescript-darwin-x64",
-        "@typescript/typescript-freebsd-arm64",
-        "@typescript/typescript-freebsd-x64",
-        "@typescript/typescript-linux-arm",
-        "@typescript/typescript-linux-arm64",
-        "@typescript/typescript-linux-loong64",
-        "@typescript/typescript-linux-mips64el",
-        "@typescript/typescript-linux-ppc64",
-        "@typescript/typescript-linux-riscv64",
-        "@typescript/typescript-linux-s390x",
-        "@typescript/typescript-linux-x64",
-        "@typescript/typescript-netbsd-arm64",
-        "@typescript/typescript-netbsd-x64",
-        "@typescript/typescript-openbsd-arm64",
-        "@typescript/typescript-openbsd-x64",
-        "@typescript/typescript-sunos-x64",
-        "@typescript/typescript-win32-arm64",
-        "@typescript/typescript-win32-x64"
+        "@typescript/typescript-aix-ppc64@7.0.2",
+        "@typescript/typescript-darwin-arm64@7.0.2",
+        "@typescript/typescript-darwin-x64@7.0.2",
+        "@typescript/typescript-freebsd-arm64@7.0.2",
+        "@typescript/typescript-freebsd-x64@7.0.2",
+        "@typescript/typescript-linux-arm@7.0.2",
+        "@typescript/typescript-linux-arm64@7.0.2",
+        "@typescript/typescript-linux-loong64@7.0.2",
+        "@typescript/typescript-linux-mips64el@7.0.2",
+        "@typescript/typescript-linux-ppc64@7.0.2",
+        "@typescript/typescript-linux-riscv64@7.0.2",
+        "@typescript/typescript-linux-s390x@7.0.2",
+        "@typescript/typescript-linux-x64@7.0.2",
+        "@typescript/typescript-netbsd-arm64@7.0.2",
+        "@typescript/typescript-netbsd-x64@7.0.2",
+        "@typescript/typescript-openbsd-arm64@7.0.2",
+        "@typescript/typescript-openbsd-x64@7.0.2",
+        "@typescript/typescript-sunos-x64@7.0.2",
+        "@typescript/typescript-win32-arm64@7.0.2",
+        "@typescript/typescript-win32-x64@7.0.2"
+      ],
+      "bin": true
+    },
+    "typescript@7.1.2": {
+      "integrity": "sha512-cdQgy9zeZD9/O33DgeCRmRCC2Krndfwy28I/iE3smiIe94nXIxVHOHTWDa/uVFOXVjsUlc6IWAgtn7cGAVIEog==",
+      "optionalDependencies": [
+        "@typescript/typescript-aix-ppc64@7.1.2",
+        "@typescript/typescript-android-arm64",
+        "@typescript/typescript-darwin-arm64@7.1.2",
+        "@typescript/typescript-darwin-x64@7.1.2",
+        "@typescript/typescript-freebsd-arm64@7.1.2",
+        "@typescript/typescript-freebsd-x64@7.1.2",
+        "@typescript/typescript-linux-arm@7.1.2",
+        "@typescript/typescript-linux-arm64@7.1.2",
+        "@typescript/typescript-linux-loong64@7.1.2",
+        "@typescript/typescript-linux-mips64el@7.1.2",
+        "@typescript/typescript-linux-ppc64@7.1.2",
+        "@typescript/typescript-linux-riscv64@7.1.2",
+        "@typescript/typescript-linux-s390x@7.1.2",
+        "@typescript/typescript-linux-x64@7.1.2",
+        "@typescript/typescript-netbsd-arm64@7.1.2",
+        "@typescript/typescript-netbsd-x64@7.1.2",
+        "@typescript/typescript-openbsd-arm64@7.1.2",
+        "@typescript/typescript-openbsd-x64@7.1.2",
+        "@typescript/typescript-sunos-x64@7.1.2",
+        "@typescript/typescript-win32-arm64@7.1.2",
+        "@typescript/typescript-win32-x64@7.1.2"
       ],
       "bin": true
     },
@@ -2298,7 +2432,7 @@
     "dependencies": [
       "jsr:@astral/astral@~0.5.3",
       "jsr:@b-fuze/deno-dom@0.1.56",
-      "jsr:@denext/docs-corpus@4.33.1",
+      "jsr:@denext/docs-corpus@5.0.0",
       "jsr:@denext/lightningcss@^1.0.0-rc.72",
       "jsr:@denext/swc@76",
       "jsr:@luca/esbuild-deno-loader@0.11",
@@ -2324,15 +2458,23 @@
       "npm:ws@8"
     ],
     "members": {
+      "packages/auth": {
+        "dependencies": [
+          "jsr:@denext/denext@5.0.0",
+          "jsr:@std/encoding@1",
+          "jsr:@std/path@1"
+        ]
+      },
       "packages/backend": {
         "dependencies": [
-          "jsr:@denext/denext@^4.33.1",
+          "jsr:@denext/auth@5",
+          "jsr:@denext/denext@5",
           "jsr:@std/path@1"
         ]
       },
       "packages/content-collections": {
         "dependencies": [
-          "jsr:@denext/denext@^4.33.1",
+          "jsr:@denext/denext@5",
           "jsr:@std/front-matter@1",
           "jsr:@std/fs@1",
           "jsr:@std/path@1",
@@ -2341,13 +2483,13 @@
       },
       "packages/effect": {
         "dependencies": [
-          "jsr:@denext/denext@^4.33.1",
+          "jsr:@denext/denext@5",
           "npm:effect@^3.22.0"
         ]
       },
       "packages/graphql": {
         "dependencies": [
-          "jsr:@denext/denext@^4.33.1",
+          "jsr:@denext/denext@5",
           "jsr:@denext/openapi@0.7",
           "jsr:@std/path@1",
           "npm:graphql-yoga@^5.24.6",
@@ -2356,53 +2498,53 @@
       },
       "packages/htmx": {
         "dependencies": [
-          "jsr:@denext/denext@^4.33.1",
+          "jsr:@denext/denext@5",
           "jsr:@std/path@1"
         ]
       },
       "packages/lean": {
         "dependencies": [
+          "jsr:@denext/denext@5",
           "jsr:@denext/denext@^4.30.0",
-          "jsr:@denext/denext@^4.33.1",
           "jsr:@std/path@1"
         ]
       },
       "packages/openapi": {
         "dependencies": [
-          "jsr:@denext/denext@^4.33.1",
+          "jsr:@denext/denext@5",
           "jsr:@std/path@1"
         ]
       },
       "packages/pages-router": {
         "dependencies": [
-          "jsr:@denext/denext@^4.33.1",
+          "jsr:@denext/denext@5",
           "jsr:@std/path@1"
         ]
       },
       "packages/react-router": {
         "dependencies": [
-          "jsr:@denext/denext@^4.33.1",
+          "jsr:@denext/denext@5",
           "jsr:@std/fs@1",
           "jsr:@std/path@1"
         ]
       },
       "packages/skia": {
         "dependencies": [
+          "jsr:@denext/denext@5",
           "jsr:@denext/denext@^4.30.0",
-          "jsr:@denext/denext@^4.33.1",
           "jsr:@std/path@1",
           "npm:@brainwires/react-skia-pack@2"
         ]
       },
       "packages/supabase": {
         "dependencies": [
-          "jsr:@denext/denext@^4.33.1",
+          "jsr:@denext/denext@5",
           "jsr:@std/path@^1.1.0"
         ]
       },
       "packages/tanstack-start": {
         "dependencies": [
-          "jsr:@denext/denext@^4.33.1",
+          "jsr:@denext/denext@5",
           "jsr:@std/path@1"
         ]
       }

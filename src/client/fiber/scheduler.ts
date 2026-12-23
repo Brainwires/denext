@@ -118,29 +118,33 @@ export function scheduleStoreUpdate(fiber: Fiber): void {
 }
 
 /**
+ * The lane an update enqueued right now belongs to (`TransitionLane` inside an active
+ * transition, else `SyncLane`). Shared by `scheduleUpdate` and stateful hook queues so queued
+ * updates carry the exact lane the scheduler schedules.
+ */
+export function currentUpdateLane(): number {
+  const isTransition = transitionVar
+    ? transitionVar.get() != null
+    : transitionDepth > 0 || (asyncTransitionDepth > 0 && !inEventDispatch());
+  return isTransition ? TransitionLane : SyncLane;
+}
+
+/**
+ * Mark `fiber` (and both its buffers) as having a pending update on `lane`, propagate the
+ * child-lane hint up to the root, and schedule the appropriate flush.
+ */
+export function scheduleUpdateWithLane(fiber: Fiber, lane: number, fromState = false): void {
+  markUpdateSource(fiber, fromState);
+  scheduleUpdateLane(fiber, lane);
+}
+
+/**
  * Mark `fiber` (and both its buffers) as having a pending update, propagate the
  * child-lane hint up to the root (marking both buffers so whichever is current
  * sees it), and schedule the appropriate flush.
  */
 export function scheduleUpdate(fiber: Fiber, fromState = false): void {
-  markUpdateSource(fiber, fromState);
-  // With AsyncContext scoping enabled (`asyncContext` + the build
-  // transform), priority is decided by transition IDENTITY: an update belongs to a
-  // transition iff it is enqueued inside that transition's context — which the
-  // transform propagates across the user's `await`s. An unrelated urgent update in
-  // the pending window carries no transition id, so it stays urgent (the fix).
-  // Without scoping, fall back to the time-window depth counters — but an update
-  // enqueued synchronously in a DOM event handler is a discrete user interaction
-  // and stays urgent even while an async transition is pending (React's model: a
-  // click/keydown is never demoted to transition priority). The coarse async window
-  // then only entangles updates OUTSIDE any event handler — i.e. the transition's
-  // own post-`await` continuations. `transitionDepth > 0` (a synchronous
-  // startTransition callback) still wins, so wrapping in startTransition inside a
-  // handler is honored.
-  const isTransition = transitionVar
-    ? transitionVar.get() != null
-    : transitionDepth > 0 || (asyncTransitionDepth > 0 && !inEventDispatch());
-  scheduleUpdateLane(fiber, isTransition ? TransitionLane : SyncLane);
+  scheduleUpdateWithLane(fiber, currentUpdateLane(), fromState);
 }
 
 /** Like {@link scheduleUpdate} but with an explicit lane (e.g. a self-scheduled deferral). */

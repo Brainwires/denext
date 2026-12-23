@@ -91,7 +91,7 @@ class PPRRenderer extends PprVNodeRenderer<string> {
    * Host element. <title>/<meta>/<link> hoist into the head collector (shell only; holes
    * stream after <head> is sent, so they emit inline).
    */
-  protected renderHost(node: VNode, scopes: ProviderScope[]): Promise<string> {
+  protected renderHost(node: VNode, scopes: ProviderScope[]): string | Promise<string> {
     const props = node.props ?? {};
     const tag = hostTagOf(node);
     return renderHostHtml(tag, props, hostAttrs(props, tag), this.head, {

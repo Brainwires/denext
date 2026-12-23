@@ -21,7 +21,7 @@ things compared with a web page served by that same server:
   origin. Expose the same logic as a route handler — `defineApi` gives it a validated, typed
   contract — and call it with [`createApiClient({ base, auth })`](#the-client).
 
-Everything below comes from `denext/server` (the server) and `denext` (the client).
+Everything below comes from `@denext/auth` (auth & native sessions), `denext/server` (CORS, API handlers & session reads) and `denext` (the client).
 
 ## CORS for app origins
 
@@ -115,7 +115,7 @@ URIs:
 
 ```ts
 // denext.config.ts
-import { denextAuth, google, sqliteAuthAdapter } from "denext/server";
+import { denextAuth, google, sqliteAuthAdapter } from "@denext/auth";
 
 export default {
   cors: { origins: ["capacitor://localhost", "https://localhost"] },

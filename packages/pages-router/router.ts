@@ -142,6 +142,21 @@ function nav(kind: "assign" | "replace"): (url: string) => Promise<boolean> {
   return (url: string) => {
     if (typeof globalThis !== "undefined" && "location" in globalThis) {
       const loc = (globalThis as { location: Location }).location;
+      let protocol = "";
+      try {
+        protocol = new URL(url, loc.href || "http://localhost/").protocol;
+      } catch {
+        const trimmed = url.trim().toLowerCase();
+        if (
+          trimmed.startsWith("javascript:") || trimmed.startsWith("vbscript:") ||
+          trimmed.startsWith("data:")
+        ) {
+          return Promise.resolve(false);
+        }
+      }
+      if (/^(?:javascript|vbscript|data):$/i.test(protocol)) {
+        return Promise.resolve(false);
+      }
       if (kind === "assign") loc.assign(url);
       else loc.replace(url);
     }

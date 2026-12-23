@@ -127,7 +127,7 @@ export class RealtimeUnsupportedError extends Error {
   constructor() {
     super(
       "backend({ realtime }): this Postgres client has no listen() — LISTEN/NOTIFY is needed. " +
-        "Deno.SQL (denext's Deno runtime) has it; on stock Deno pass " +
+        "Deno.SQL (denext's Deno runtime) has it; elsewhere (Deno Deploy) pass " +
         "`postgres: { sql: fromPostgresJs(postgres(url)) }` (the npm `postgres` package).",
     );
     this.name = "RealtimeUnsupportedError";
@@ -1475,7 +1475,9 @@ export class RealtimeEngine {
       const tracked = await this.#seedSlot(() =>
         this.#seed(audience.table, audience.filter, scope)
       );
-      if (audience.scope === scope) audience.tracked = tracked;
+      if (this.#audiences.get(audience.key) === audience && audience.scope === scope) {
+        audience.tracked = tracked;
+      }
     } catch (error) {
       this.#warnOnce(error);
     }
@@ -1664,11 +1666,19 @@ export class RealtimeEngine {
     return {
       stop: () => void this.#audiences.delete(key),
       // A binding's frames go to its own socket's callback in this process, never over the
-      // channel transport, so its grant stamp is not what gates them; the scope alone moves.
+      // channel transport. When the grant changes (e.g. role/tenant/aal downgrade), drop any
+      // queued frames and tracked keys from the old grant so no DELETE (with old row image)
+      // leaks for rows the new scope cannot view, then re-seed under the new scope.
       rescope: (scope: RlsScope) => {
         const audience = this.#audiences.get(key);
         if (!audience || identityOf(scope) !== audience.identity) return false;
+        const regranted = grantOf(scope) !== grantOf(audience.scope);
         audience.scope = scope;
+        if (regranted) {
+          audience.queue.length = 0;
+          audience.tracked = new Set();
+          void this.#reseed(audience, scope);
+        }
         return true;
       },
     };

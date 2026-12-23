@@ -510,6 +510,16 @@ export function postgresMetaStore(): MetaStore {
       return rows.length > 0;
     },
     getObject,
+    async visibleObjects(bucket, names, as) {
+      if (names.length === 0) return new Set();
+      const rows = await query<{ name: string }>(
+        as,
+        `select name from storage.objects
+         where bucket_id = $1 and name = any($2::text[]) and ${LIVE}`,
+        [bucket, names],
+      );
+      return new Set(rows.map((r) => r.name));
+    },
     async writeObject(row, upsert, as) {
       if (as.kind === "scoped") {
         await exec(as, objectWriteSql(upsert), objectParams(row));
@@ -710,6 +720,71 @@ export function postgresMetaStore(): MetaStore {
       } catch (err) {
         mapError(err);
       }
+    },
+    deleteCurrentVersion(target, as, during) {
+      return transaction(as, async (tx, act, serve) => {
+        const current = await currentIn(tx, target.bucket, target.name, true);
+        if (!current || current.is_delete_marker) return null;
+        const keep = target.keep(current);
+        if (as.kind === "scoped") {
+          await tx.unsafe("savepoint denext_delete_check");
+          await act();
+          const allowed = await tx.unsafe<JsonRow>(
+            dml(
+              `delete from storage.objects where id = $1 and version = $2 and ${LIVE}`,
+              "id",
+            ),
+            [current.id, current.version],
+          );
+          if (allowed.length === 0) {
+            await tx.unsafe("rollback to savepoint denext_delete_check");
+            await serve();
+            return null;
+          }
+          if (keep) {
+            await tx.unsafe("rollback to savepoint denext_delete_check");
+          } else {
+            await tx.unsafe("release savepoint denext_delete_check");
+          }
+          await serve();
+        }
+        if (keep) {
+          const archived = await tx.unsafe<JsonRow>(
+            dml(
+              `update storage.objects set archived_at = now()
+               where id = $1 and version = $2 and archived_at is null`,
+              "id",
+            ),
+            [current.id, current.version],
+          );
+          if (archived.length === 0) return null;
+        } else if (as.kind === "service") {
+          const deleted = await tx.unsafe<JsonRow>(
+            dml(
+              `delete from storage.objects
+               where id = $1 and version = $2 and archived_at is null`,
+              "id",
+            ),
+            [current.id, current.version],
+          );
+          if (deleted.length === 0) return null;
+        }
+        await tx.unsafe(
+          objectWriteSql(false),
+          objectParams({
+            bucket_id: target.bucket,
+            name: target.name,
+            owner_id: current.owner_id,
+            version: target.markerVersion,
+            metadata: null,
+            user_metadata: null,
+            is_delete_marker: true,
+            is_versioned: target.isVersioned,
+          }),
+        );
+        await during(current, keep);
+        return current;
+      });
     },
     async checkDelete(bucket, name, version, as) {
       const text = dml(

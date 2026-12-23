@@ -1073,6 +1073,13 @@ export interface DesktopCapabilitiesConfig {
    * `Info.plist` and adds `com.apple.security.device.audio-input` to signed builds.
    */
   speechRecognition?: boolean | DesktopSpeechRecognitionConfig;
+  /**
+   * Web MIDI (`navigator.requestMIDIAccess()`) in the packaged app's Deno backend: CoreMIDI on
+   * macOS, WinMM on Windows, the ALSA sequencer on Linux. `true` bakes `--allow-midi` (device
+   * access without SysEx); `{ sysex: true }` bakes `--allow-midi=devices,sysex` so the backend may
+   * also send and receive System Exclusive messages.
+   */
+  midi?: boolean | DesktopMidiConfig;
   /** The `echo` diagnostic capability (bridge connectivity check). */
   echo?: boolean;
   /** User extension module paths (`defineDesktopExtension`); each module's `name` is its cap name. */
@@ -1142,6 +1149,15 @@ export interface DesktopSpeechRecognitionConfig {
    * microphone."`.
    */
   microphoneUsageDescription?: string;
+}
+
+/** `desktop.capabilities.midi` options. */
+export interface DesktopMidiConfig {
+  /**
+   * Also allow System Exclusive (SysEx) messages (`--allow-midi=devices,sysex` instead of
+   * `--allow-midi`). SysEx can reprogram connected MIDI hardware, so it is opt-in.
+   */
+  sysex?: boolean;
 }
 
 /** `desktop.capabilities.passkeys` options. */
@@ -1432,7 +1448,7 @@ export interface DesktopConfig {
    * of the packaging tools) plus {@link DesktopPermissionsConfig.env} and
    * {@link DesktopExtraPermissions.env}. Strict mode never falls back to the unscoped grants:
    * packaging fails, naming the reason and the fix, when the runtime is older (or
-   * `DENEXT_DESKTOP_RUNTIME=stock` / `DENEXT_DESKTOP_RUNTIME_DIR` is set) or the identifier is
+   * `DENEXT_DESKTOP_RUNTIME_DIR` is set) or the identifier is
    * missing, and when a read has no folder token or absolute path (a capability that reads a path
    * picked at run time, `dialogs`; `$DOCUMENTS`; a relative path; `"*"`) or an env entry is `"*"`.
    * `denext desktop run` / `dev` warn and bake the default instead for the first two. Refused with
@@ -1579,6 +1595,11 @@ export interface DesktopSidecarDetachedConfig {
 export interface DesktopSidecarRunConfig {
   /** The module, relative to the project. */
   module?: string;
+  /**
+   * How `module` runs: `"process"` (default — child Deno process) or `"worker"` (in-process
+   * module `Worker` sharing the app's runtime). Ignored for `exec`.
+   */
+  mode?: "process" | "worker";
   /** Its `node_modules` folder: a Node backend, bundled at packaging. */
   nodeModules?: string;
   /** Packages copied whole rather than bundled (loaded with `require()` at run time). */
@@ -2407,8 +2428,7 @@ export interface StartConfig {
    * never for `dev`, tests or `denext job` (a compiled executable enforces them on whatever it
    * runs, `./app job` included). Each limit ends the whole process with its own exit code, for
    * a supervisor (Docker's restart policy, systemd's `Restart=`) to start it again. Best-effort
-   * guardrails, not a security boundary: subprocesses are not counted. On stock Deno they are not
-   * applied (a warning says so). See
+   * guardrails, not a security boundary: subprocesses are not counted. See
    * {@link https://denext.dev/docs/deployment-targets#resource-limits}.
    */
   limits?: StartLimits;
@@ -2624,15 +2644,13 @@ export interface DesktopExtraPermissions {
    */
   net?: string[];
   /**
-   * Outbound hosts only (`--allow-net-connect` under the pinned runtime; folded into `--allow-net`
-   * under the stock one). The loopback baseline is always there.
+   * Outbound hosts only (`--allow-net-connect`). The loopback baseline is always there.
    *
    * @itemPattern "^(?!.*://)[^\\s,]+$"
    */
   netConnect?: string[];
   /**
-   * Listen addresses only (`--allow-net-listen` under the pinned runtime; folded into
-   * `--allow-net` under the stock one). The baseline listens on loopback (`127.0.0.1`,
+   * Listen addresses only (`--allow-net-listen`). The baseline listens on loopback (`127.0.0.1`,
    * `localhost`, any port).
    *
    * @itemPattern "^(?!.*://)[^\\s,]+$"

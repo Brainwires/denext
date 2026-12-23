@@ -180,9 +180,14 @@ async function hydrateIsland(
   reg: ClientRegistry,
   mount: boolean,
 ): Promise<void> {
+  if (!wrapper.isConnected) return;
   wrapper.setAttribute(HYDRATED_ATTR, "");
   try {
     await ensureFlightModules(reg, flight); // code-split islands: load this island's chunks
+    if (!(wrapper as { isConnected: boolean }).isConnected) {
+      wrapper.removeAttribute(HYDRATED_ATTR);
+      return;
+    }
     const tree = parseFlight(flight, reg) as never;
     const id = wrapper.getAttribute(ISLAND_ID_ATTR);
     if (mount) {

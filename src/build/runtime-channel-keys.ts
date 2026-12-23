@@ -40,4 +40,4 @@ export const RUNTIME_CHANNEL_PQC_PUBLIC_KEYS: readonly [active: string, backup: 
  * yank. `deno task release` raises it to the published index's sequence before the release commit
  * (`deno task runtime:channel floor`); `0` until an index is published.
  */
-export const RUNTIME_CHANNEL_MIN_SEQUENCE: number = 1797824200;
+export const RUNTIME_CHANNEL_MIN_SEQUENCE: number = 1797970009;

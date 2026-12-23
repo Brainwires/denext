@@ -5,7 +5,7 @@ lead: Compiled binaries and packaged desktop apps carry their grant and their ke
 ---
 
 > [!IMPORTANT]
-> **An opt-in preview ships in denext 4.x; automatic enforcement lands in denext 5.0.** A program
+> **Opt-in in denext 5.0 (`--kernel-sandbox=enforce`); `auto` remains in preview.** A program
 > compiled with `deno compile --kernel-sandbox=enforce` confines itself today on Linux and macOS,
 > and gets the small tier on Windows. A packaged desktop app is confined only when its build baked
 > `enforce`; `auto` leaves desktop apps alone. Parts still being written say so. The
@@ -16,7 +16,7 @@ lead: Compiled binaries and packaged desktop apps carry their grant and their ke
 `deno compile` bakes the mode next to the baked `--allow-*` list, from `--kernel-sandbox` or else
 `deno.json`'s `permissions.kernelSandbox`. The binary reads only that baked mode: the run-time
 flag, `DENO_KERNEL_SANDBOX` and `deno.json` are ignored. With no mode baked, `auto` applies nothing
-in denext 4.x, so a program compiled without one runs as before.
+in denext 5.0 while `auto` remains in preview, so a program compiled without an explicit mode runs as before.
 
 **`--kernel-sandbox=enforce`** builds a command-line program that confines itself to its baked
 grant at startup, with no flag at run time:

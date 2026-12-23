@@ -8,6 +8,216 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Security
+
+- **Parallel routes (`x-denext-slot-state`)**: Re-verify every remembered pathname through the
+  app's trailing-slash canonicalization, config redirects/rewrites, and root middleware in an
+  isolated request context (failing closed on any non-`next` response or rewrite), and reject
+  malformed/traversal/prototype-keyed slot state.
+- **Image optimizer (`/_denext/image`)**: Canonicalize local `src` paths (rejecting `#`, `\0`,
+  `\`, `%2f`/`%5c`/`%00`, `//`, and dot-segment traversal) before checking `images.localPatterns`
+  and pass the canonical path to local fetching and cache keys.
+- **`defineLiveView` passive re-authorization**: Periodically re-authorize passive sockets on
+  `channelAuthTtlSeconds` and re-check authorization before pushing `renderOnce`, `resync`, and
+  `replayPending` frames.
+- **API & HTTP server hardening**: Pass `{ lockoutAt: options.max + 1 }` in `rateLimit()`,
+  validate strict hex/bounds/CRLF in `safeFetch` `dechunk()`, use null-prototype records in
+  `defineApi` `queryRecord()` and cookie stores, and forward `originAllowlist`/`desktopAppOrigin`/
+  `cors` through `runSubRequest`.
+- **`@denext/auth` & `@denext/backend`**:
+  - Close pre-authorization broadcast/presence write race on private Realtime channels (fail-closed
+    permissions until admission completes), re-evaluate private channel permissions and reset
+    `postgres_changes` tracked keys on `rescope()`, guard `presence.key` against `Object.prototype`
+    collisions, and escape spoofed `__denext_binary` payloads.
+  - Require a verified primary MFA factor + `aal2` for recovery code generation/verification in
+    GoTrue, and canonicalize Ethereum Web3 addresses to lowercase for `providerId`.
+  - Make versioned storage deletion transactional (`FOR UPDATE` + savepoint RLS check + `id`/
+    `version`-pinned archive update).
+- **Desktop, Mobile, Build & Compat**:
+  - Gate WebView extension loading/permissions behind opt-in `desktop.webViews.allowExtensions` +
+    confined `extensionDirs`, fix Windows/case-insensitive `file://` root and app-dir exclusion,
+    enforce `downloadDirs` (`fs.write`) on `controlDownload("save")`, preserve opener partitions on
+    ephemeral WebView popups, cap `fs.download` error body reads, harden sidecar unpacker path
+    confinement, pin `react-native-webview` `postMessage` targetOrigin, and confine
+    `materializeDenextPatch` against symlink escapes.
+  - Fix Remix `createSessionStorage` session fixation and bind `shouldRevalidate` HMAC tokens to
+    the request auth context; normalize IPv4-mapped IPv6 and validate CIDR prefix lengths in
+    `denext/fresh` `ipFilter`.
+- **Plugins**: Verify cookie sessions on `protectedPaths` in `@denext/supabase` SSR middleware,
+  close multi-line/`attribute` `implemented_by`/`extern` and fail-open `#print axioms` bypasses in
+  `@denext/lean`, catch malformed preview cookies and block `javascript:`/`data:` URLs in fallback
+  `Router.push`/`replace` in `@denext/pages-router`.
+
+### Fixed
+
+- **SSR, Flight & Client Fiber**: Recurse into `FlightBoundary` nodes in `fillFlightHoles`,
+  preserve sub-context flags in `renderToStr`, isolate `TransitionLane` vs `SyncLane` `useState`
+  pending queues, keep latest `getSnapshot` and preserve `Activity.park()` subscriptions in
+  `useSyncExternalStore`, abort/drop superseded `flightNav` navigations, and clean up detached
+  lazy island roots.
+- **Desktop, Build, Compat & Plugins**: Fix detached sidecar `release()`/`stop()`, secondary window
+  listener leaks, binary WebSocket proxy `Buffer` offset slicing, `better-sqlite3` `.raw()`
+  duplicate JOIN columns / array binds / atomic `backup()`, dev-server stale-generation cache
+  poisoning, Preact signal unmount leaks + computed error propagation, Redis handshake/buffer
+  handling, webhook batch isolation + lease guards, Edge Function worker crash handling, AVIF WASM
+  memory reclamation + init retry, Lean FFI cleanup, and Pages Router/TanStack Start bundler retry
+  & string `getStaticPaths` matching.
+
+### Performance
+
+- **Hot-path benchmark harness (`deno task bench:hotpaths`)**: Added reproducible 20-benchmark
+  suite (`bench/hotpaths/run.ts`) with `--save`, `--compare`, and `--fail-on-regression`.
+- **O(1) Indexed Router (`src/router/match.ts`)**: Compiled static map + static-prefix segment trie
+  preserving exact route precedence (**14×–71× faster** across 100-route static, dynamic,
+  catch-all, 404 miss, and 50-route API lookups).
+- **SSR, Streaming & Flight**: Hybrid SIMD + charCode `escapeHtml` (**2× faster** on dirty HTML),
+  sync fast-paths in `StreamRenderer` and `render-shared` (**1.5× faster** streaming & Flight
+  tables), and exact `content-length` on buffered HTML/`json()` responses.
+- **HTTP, Live, Client, Build & Backend**: Zero-allocation `negotiateEncoding` (**5.5× faster**),
+  coalesced Live presence broadcasts, batched `storage.bucket().list()` RLS checks, O(N) Auto-REST
+  CSV parser/formatter (**2.45× faster**), hydration skipping redundant DOM writes, cached
+  `#__denext_data`, `NativeViewTracker` caching/throttling, single-pass `computeBoundaryRoutes()`,
+  cached `next-compat` `node_modules` resolution, and in-memory caching for Skia/Supabase WASM
+  assets and Pages Router ISR hits.
+
+## [5.0.0] - 2026-12-22
+
+### Breaking
+
+- **denext 5.0 requires denext's own Deno runtime; stock Deno is no longer supported.** Every
+  command runs on the pinned toolchain (`3.0.0-denext.8` or later) and nothing else:
+  - `DENEXT_DENO=stock` and `DENEXT_DESKTOP_RUNTIME=stock` are refused with an error naming the
+    5.0 change and the fix (`denext runtime install`). Unset them.
+  - `DENEXT_DENO=<path>`, and a `DENO_BIN` you set, must name a build of denext's runtime: it is
+    verified by the `denext <version> (Brainwires)` line of its `deno --version` (`3.0.0-denext.8` or
+    later), and any other binary is refused. The child marker is now that build's version.
+  - A compiled `denext` no longer looks for `~/.deno/bin/deno` or a `deno` on PATH when the
+    toolchain is missing; it refuses with the fix.
+  - Bundling refuses a `deno` that is not denext's runtime (a build started from a plain
+    `deno run` / `deno test` on upstream Deno): the `deno bundle --define` probe and the seeded
+    feature-flag fallback are gone. Run builds and tests through `denext` / `denext task`.
+  - esbuild comes from the toolchain or `ESBUILD_BINARY_PATH`; the npm `@esbuild/<platform>`
+    fallback and its `<DENO_DIR>/denext-esbuild/` cache are gone (delete the directory).
+  - `denext desktop run` / `dev` no longer fall back to the stock Deno Desktop runtime, and every
+    desktop build needs denext's Deno built from the runtime's release; `denext desktop package`
+    now puts the toolchain first on the packaging script's PATH. A task that runs a
+    `scripts/package-*.ts` straight on upstream Deno is refused. The `desktop:package` (`:linux`,
+    `:windows`) tasks `denext create --desktop` writes now run `denext desktop package`
+    (`--target-os linux|windows`), so a plain `deno task desktop:package` works; arguments after it
+    still reach the script (`--arch universal`). `denext upgrade` rewrites the
+    `deno run -A scripts/package-*.ts` tasks an older `create` wrote, and reports one edited by
+    hand.
+  - `build()`, `createTestApp()` and `probeApp()` check the runtime once per process before doing
+    anything, and throw a `denext:` error naming 5.0 and `denext runtime install` on any other
+    Deno (they used to start and fail later, or run on it).
+  - `"unstable": ["no-legacy-abort"]` is retired (the runtime's default): `denext create` and
+    `denext migrate` no longer write it, and `denext upgrade` (or a `migrate` re-run over its own
+    `deno.json`) removes it. The `denext ui` Setup page no longer asks for it.
+    `desktopRuntimeDenoFlags` stays exported for older scripts and returns no flags.
+  - A least-privilege process that can't start the toolchain (`start` launched by a plain
+    `deno task` on another Deno) is always refused, never run on that Deno.
+  - Gates that assumed an older or stock runtime are gone: the idle trim, the lifecycle-script jail
+    default and the direction-split network grant (Docker, generic host, `build --compile`, desktop)
+    always apply; `denext test` always runs Vitest files; `--unstable-no-legacy-abort` is never
+    passed. `DENEXT_ALLOW_SKIP_VITEST` is gone from `scripts/test-run.ts`.
+  - The 4.x stock-Deno deprecation notice is gone with the paths it named: each is an error now,
+    and `DENEXT_NO_DEPRECATION_WARNINGS` / `DENEXT_STOCK_DEPRECATION_SHOWN` are no longer read.
+  - `start.limits` no longer skips a Deno without the limit flags, and its `stock Deno` warning is
+    gone; `build --compile` bakes them whenever the compile runs on a runtime that takes them.
+  - The lifecycle-script jail's runtime-in-use planning (`denext add`, `denext doctor`) refuses a
+    `deno` that is not denext's runtime instead of planning for a Deno with no jail.
+  - Crash reports, multi-certificate `start.tls` and the desktop launch-policy gates no longer
+    branch on stock Deno: crash reports follow the runtime's version only (the retired `path`
+    marker no longer counts), and `DENEXT_DESKTOP_RUNTIME=stock` is no input to the launch file.
+  - The workflow `denext generate ci` writes runs every step through the pinned denext CLI
+    (`deno run -A jsr:@denext/denext@^<version>/cli task check`, or `fmt --check`, `lint`, `test`,
+    then `task build`), so its tests run on the toolchain; `setup-deno` only bootstraps the CLI.
+    The old plain `deno test -A` step refused every test that calls `createTestApp()`.
+  - Platforms that run upstream Deno you don't control (Deno Deploy) are unaffected; there
+    `Deno.SQL` is missing, so give Postgres `fromPostgresJs(postgres(url))`.
+    **Upgrading to 5.0:** unset `DENEXT_DENO=stock` / `DENEXT_DESKTOP_RUNTIME=stock`; run
+    `denext runtime install` once; run tasks, builds and tests with `denext task …` /
+    `denext test` rather than a plain `deno task` / `deno test`; regenerate packaging scripts with
+    `denext desktop package --regenerate-scripts`; point any `DENEXT_DENO` / `DENO_BIN` at a build of
+    denext's runtime. See https://denext.dev/docs/upgrading-to-5.
+- **The auth layer is its own package, `@denext/auth`.** `denextAuth()`, the providers, the
+  adapters and stores, SAML, the GoTrue-compatible `/auth/v1`, passkeys, MFA, the mailers and the
+  `next-auth` compat left `@denext/denext` (which is 2.1 MiB smaller, back under JSR's 20 MiB
+  package cap with room to grow). `@denext/auth` is versioned with denext and pins that
+  `@denext/denext` version exactly; import its names from `"@denext/auth"`.
+  - The `denext/auth` entry point and the `denext/next-auth/*` subpaths are gone: the `next-auth`
+    compat is `@denext/auth/next-auth/*`.
+  - `denext/server` keeps `auth()`, `requireAuth()`, `requireSession()` and `getSession()`, the
+    `AuthSession` / `AuthUser` / `AuthSessionSaml` / `SessionStore` types, `inMemoryRateLimitStore`
+    and `RateLimitStore`, `hashPassword()` / `verifyPassword()` and the Supabase key helpers
+    (`generateSupabaseKeys()`, `signSupabaseJwt()`, …). Every other auth name it re-exported moved.
+  - `auth()`, `requireAuth()` and `requireSession()` read through the `denextAuth()` plugin and,
+    without it, throw `AuthPluginMissingError` (new in `denext/server`) naming `@denext/auth` and
+    how to add it, instead of reading as signed out. A `getLoadContext` that `denext migrate`
+    ported from a Remix custom server reads `req.user` through a `requestAuth()` helper that stays
+    signed out without the plugin.
+  - `denext create` writes `"@denext/auth": "jsr:@denext/auth@^<version>"` beside denext;
+    `denext migrate` writes it too and maps `next-auth` / `next-auth/*` to
+    `jsr:@denext/auth@^<version>/next-auth/*`; `denext plugin add @denext/auth` wires
+    `denextAuth({ … })` (the catalog now names each first-party plugin's factory). Like every
+    `@denext/*` pin, it is held by Deno's minimum dependency age.
+  - `denext upgrade` from 4.x into 5.0 pins `@denext/auth` (the newest version that admits the
+    denext it picks and that the hold lets in), splits each import of the moved names from
+    `denext/server`, `denext/auth`, `@denext/denext/server` or a pinned
+    `jsr:@denext/denext@…/server` between `denext/server` and `@denext/auth`, replaces the
+    `denext/auth` import-map entry and points the `next-auth` aliases at `@denext/auth` (the app's
+    `next-auth` imports stay as written). A namespace import, `export *` or dynamic `import()` is
+    named for a hand edit. `--dry-run`, `--check` and `--json` report the rewrite.
+  - `@denext/backend` imports the auth names it uses from `@denext/auth`, and reads a request as
+    anonymous when no `denextAuth()` plugin is configured.
+  - Plugin authors: `@denext/denext/auth-kit` (server) and `@denext/denext/auth-kit/client` are the
+    internals `@denext/auth` builds on; they move with each release and are not a stable API.
+  - See https://denext.dev/docs/upgrading-to-5.
+
+### Added
+
+- **Desktop: opt-in custom-drawn `<WindowTitleBar>`** (`denext/desktop/window`): cross-platform
+  custom title bar component pairing with `desktop.titleBar: "hidden" | "hiddenInset"` or
+  `frameless: true`. Marks the bar as a desktop drag region, keeps children and control buttons
+  non-draggable, adapts to macOS / Windows / Linux (including Linux `titleBarPreferences` side),
+  includes a WebKit/WebView2 pointer-drag fallback, and degrades safely during SSR and in browsers.
+- **Desktop: in-process module Worker sidecars** (`run: { module, mode: "worker" }`,
+  `denext/desktop/sidecar-worker`): runs module sidecars inside a dedicated Deno `Worker` with
+  structured `postMessage` bootstrap delivery, readiness/log/error signaling, graceful stop with
+  termination fallback, and fail-closed scoped `Worker.deno.permissions` enforcement.
+- **Desktop: `midi` capability (`denext desktop add midi [--sysex]`)**: writes
+  `desktop.capabilities.midi: true | { sysex: true }` and bakes `--allow-midi` (or
+  `--allow-midi=devices,sysex`) into packaged desktop apps and `denext desktop run` / `dev`.
+- **Examples: WebGPU, React Native Skia, and React Three Fiber**: added `examples/webgpu` (shared
+  WGSL compute + render pipeline across browser, native Deno Desktop surface, and headless server
+  compute), `examples/rn-skia` (`@shopify/react-native-skia` CanvasKit WASM in RN SPA mode), and
+  `examples/r3f` (`@react-three/fiber` + `@react-three/drei` + `its-fine` context bridging).
+
+### Changed
+
+- **Runtime upgrade (`rtci` v1.3.0 & Node.js v26.15.1 parity expansion):** pins the Deno runtime
+  with `rtci` v1.3.0 WebRTC (`rtci-host 0.8.0`, unified `aws-lc-rs 1.20.0`), plus expanded Node.js
+  v26.15.1 compatibility (including upstream `known_issues/` tests).
+- **TypeScript 7.1.2 program API (`src/ts/program-api.ts`):** moved denext's parity tooling off
+  TypeScript 7.0's unstable IPC subpaths onto TypeScript 7.1.2's stable `typescript/async` and
+  `typescript/ast` APIs.
+- **Third-party notices & SPDX manifests:** added root `THIRD-PARTY-NOTICES.md` covering all 19
+  workspace packages and runtime crates (with LGPL compliance audit), refreshed
+  `packages/swc/THIRD-PARTY-LICENSES.md` for `swc_core 76.0.0`, and added explicit SPDX `"license"`
+  fields to every workspace `packages/*/deno.json`.
+
+### Documentation
+
+- **Upgrading to denext 5.0** (`/docs/upgrading-to-5`): what breaks, what to do instead, the auth
+  move to `@denext/auth` and what `denext upgrade` rewrites, the CI changes and the errors the 5.0
+  refusals print. The remaining docs that described stock-Deno
+  behaviour (resource limits, crash reports, multi-certificate TLS, desktop network grants,
+  patches) now describe the required runtime.
+- **Kernel sandbox & operator runbooks:** added `/docs/kernel-sandbox-migrating`,
+  `/docs/kernel-sandbox-doctor`, `/docs/runtime-repin` (one-commit runtime re-pin and revert
+  runbook), and documented the kernel sandbox vulnerability boundary in `SECURITY.md` and
+  `POLICIES.md`.
+
 ## [4.33.1] - 2026-12-21
 
 ### Fixed
@@ -23898,7 +24108,8 @@ reconciler, the router, the middleware runner, **and** the linter together.
   `notFound()`, middleware, client navigation, and the lint plugin — 75 passing.
   Ships a tiny in-memory DOM shim so reconciler tests need no third-party DOM.
 
-[Unreleased]: https://github.com/Brainwires/denext/compare/v4.33.1...development
+[Unreleased]: https://github.com/Brainwires/denext/compare/v5.0.0...development
+[5.0.0]: https://jsr.io/@denext/denext@5.0.0
 [4.33.1]: https://jsr.io/@denext/denext@4.33.1
 [4.33.0]: https://jsr.io/@denext/denext@4.33.0
 [4.32.1]: https://jsr.io/@denext/denext@4.32.1

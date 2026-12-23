@@ -6,8 +6,12 @@
 
 import { assert, assertEquals, assertRejects, assertStringIncludes } from "@std/assert";
 import { join } from "@std/path";
-import { codemodCommand, migrateCommand } from "../src/cli/commands/migrate.ts";
+import { codemodCommand, createMigrateCommand } from "../src/cli/commands/migrate.ts";
 import { capture, makeCtx } from "./_cli-coverage-helpers.ts";
+
+const migrateCommand = createMigrateCommand(undefined, {
+  rule: { cutoff: null, exclude: [], source: "env" },
+});
 
 async function nextApp(withImports: boolean): Promise<string> {
   const dir = await Deno.makeTempDir({ prefix: "denext_migrate_cli_" });

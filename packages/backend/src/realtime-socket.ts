@@ -27,7 +27,7 @@ import {
   TOO_LARGE as BODY_TOO_LARGE,
   verifyOrigin,
 } from "@denext/denext/plugin-kit";
-import type { RealtimeBinding, RealtimeEngine } from "./realtime.ts";
+import { grantOf, type RealtimeBinding, type RealtimeEngine } from "./realtime.ts";
 import { DEFAULT_SOCKET_LIMITS, type ResolvedTable, type SocketLimits } from "./realtime-sql.ts";
 import {
   type ParsedFilter,
@@ -52,7 +52,7 @@ import type {
   PresenceEntry,
   RealtimeBus,
 } from "./realtime-bus.ts";
-import { type ChannelPermissions, PUBLIC_PERMISSIONS } from "./realtime-authz.ts";
+import { type ChannelPermissions, NO_PERMISSIONS, PUBLIC_PERMISSIONS } from "./realtime-authz.ts";
 import { isIdentityError } from "./identity.ts";
 import { clientErrorMessage } from "./errors.ts";
 import {
@@ -127,6 +127,8 @@ interface Channel {
   /** The identity came from the socket's cookie session (not a token). */
   fromSession: boolean;
   perms: ChannelPermissions;
+  /** `true` once authorization and binding have finished and `phx_reply: ok` has been sent. */
+  admitted: boolean;
   self: boolean;
   ack: boolean;
   presenceEnabled: boolean;
@@ -437,8 +439,10 @@ class Connection {
       return;
     }
     this.identity = next;
-    for (const channel of this.channels.values()) {
-      if (channel.fromSession) this.hub.rescope(channel, next);
+    for (const channel of [...this.channels.values()]) {
+      if (channel.fromSession && channel.admitted) {
+        await this.hub.rescope(channel, next);
+      }
     }
   }
 
@@ -531,11 +535,11 @@ export class RealtimeHub {
    * @returns Key → presences.
    */
   async presenceKeys(topic: string, isPrivate: boolean): Promise<Record<string, number>> {
-    const out: Record<string, number> = {};
+    const counts = new Map<string, number>();
     for (const entry of await this.#bus.presenceState(topic, isPrivate)) {
-      out[entry.key] = (out[entry.key] ?? 0) + 1;
+      counts.set(entry.key, (counts.get(entry.key) ?? 0) + 1);
     }
-    return out;
+    return Object.fromEntries(counts);
   }
 
   /**
@@ -669,16 +673,29 @@ export class RealtimeHub {
       });
       return;
     }
+    this.#dispatchChannelMessage(conn, message);
+  }
+
+  #dispatchChannelMessage(conn: Connection, message: PhxMessage): void {
     const channel = conn.channels.get(message.topic);
     if (!channel || (message.joinRef !== null && message.joinRef !== channel.joinRef)) {
       if (message.ref !== null) conn.send(reply(message, "error", { reason: "unmatched topic" }));
       return;
     }
+    if (message.event === "phx_leave") {
+      conn.send(reply(message, "ok"));
+      this.#close(channel, false);
+      return;
+    }
+    if (!channel.admitted) {
+      if (message.ref !== null) conn.send(reply(message, "error", { reason: "unmatched topic" }));
+      return;
+    }
+    this.#dispatchAdmittedEvent(conn, channel, message);
+  }
+
+  #dispatchAdmittedEvent(conn: Connection, channel: Channel, message: PhxMessage): void {
     switch (message.event) {
-      case "phx_leave":
-        conn.send(reply(message, "ok"));
-        this.#close(channel, false);
-        return;
       case "access_token":
         void this.#accessToken(channel, record(message.payload).access_token);
         return;
@@ -714,16 +731,18 @@ export class RealtimeHub {
     if ("expired" in resolved) {
       return fail(`InvalidJWTToken: ${resolved.reason}`);
     }
+    const isPrivate = config.private === true;
     const channel: Channel = {
       conn,
       topic,
       sub,
       joinRef: message.joinRef,
       uid: `${conn.id}.${randomId(6)}`,
-      private: config.private === true,
+      private: isPrivate,
       identity: resolved,
       fromSession: resolved === conn.identity,
-      perms: PUBLIC_PERMISSIONS,
+      perms: isPrivate ? NO_PERMISSIONS : PUBLIC_PERMISSIONS,
+      admitted: false,
       self: broadcast.self === true,
       ack: broadcast.ack === true,
       // A client from before `presence.enabled` existed always received presence.
@@ -777,6 +796,7 @@ export class RealtimeHub {
       this.#forget(channel);
       return;
     }
+    channel.admitted = true;
     this.#register(channel);
     conn.send(reply(message, "ok", { postgres_changes: echoed }));
     if (channel.bindings.length > 0) {
@@ -784,9 +804,13 @@ export class RealtimeHub {
     }
     this.#armExpiry(channel);
     if (channel.presenceEnabled && (!channel.private || channel.perms.readPresence)) {
-      await this.#sendPresenceState(channel);
+      await this.#sendPresenceState(channel).catch((error) =>
+        console.error("[@denext/backend] realtime presence state failed", error)
+      );
     }
-    await this.#afterJoin(channel, record(config.broadcast));
+    await this.#afterJoin(channel, record(config.broadcast)).catch((error) =>
+      console.error("[@denext/backend] realtime after-join failed", error)
+    );
   }
 
   /**
@@ -983,10 +1007,40 @@ export class RealtimeHub {
   }
 
   /** The same subject's refreshed scope: the bindings and private permissions follow it. */
-  rescope(channel: Channel, identity: SocketIdentity): void {
+  async rescope(channel: Channel, identity: SocketIdentity): Promise<void> {
+    if (channel.closed) return;
+    const prevScope = channel.identity.scope;
     channel.identity = identity;
     for (const binding of channel.bindings) {
       for (const handle of binding.handles) handle.rescope(identity.scope);
+    }
+    if (!channel.private) return;
+    if (grantOf(identity.scope) !== grantOf(prevScope)) {
+      channel.perms = NO_PERMISSIONS;
+    }
+    try {
+      const perms = await this.#permissions(identity.scope, channel.sub);
+      if (channel.closed || channel.identity !== identity) return;
+      channel.perms = perms;
+      if (!perms.readBroadcast && !perms.readPresence) {
+        this.#system(
+          channel,
+          "system",
+          "error",
+          "Unauthorized: You do not have permissions to read from this Channel topic: " +
+            channel.sub,
+        );
+        this.#close(channel, true);
+      }
+    } catch (error) {
+      if (channel.closed || channel.identity !== identity) return;
+      this.#system(
+        channel,
+        "system",
+        "error",
+        clientErrorMessage(error, "realtime: rebind failed"),
+      );
+      this.#close(channel, true);
     }
   }
 
@@ -1014,8 +1068,8 @@ export class RealtimeHub {
     const changed = subjectOf(resolved) !== subjectOf(channel.identity);
     channel.fromSession = resolved === channel.conn.identity;
     if (!changed) {
-      this.rescope(channel, resolved);
-      this.#armExpiry(channel);
+      await this.rescope(channel, resolved);
+      if (!channel.closed && channel.identity === resolved) this.#armExpiry(channel);
       return;
     }
     channel.identity = resolved;
@@ -1054,6 +1108,9 @@ export class RealtimeHub {
   async #broadcast(channel: Channel, message: PhxMessage): Promise<void> {
     const body = record(message.payload);
     const answer = answerer(channel, message, channel.ack);
+    if (!channel.admitted || channel.closed) {
+      return answer("error", "unmatched topic");
+    }
     if (typeof body.event !== "string" || body.event === "") {
       return answer("error", "an event name is required");
     }
@@ -1085,6 +1142,9 @@ export class RealtimeHub {
   async #presence(channel: Channel, message: PhxMessage): Promise<void> {
     const body = record(message.payload);
     const answer = answerer(channel, message, true);
+    if (!channel.admitted || channel.closed) {
+      return answer("error", "unmatched topic");
+    }
     if (channel.private && !channel.perms.writePresence) {
       return answer(
         "error",
@@ -1128,7 +1188,7 @@ export class RealtimeHub {
   #presenceMap(
     entries: PresenceEntry[],
   ): Record<string, { metas: Array<Record<string, unknown>> }> {
-    const out: Record<string, { metas: Array<Record<string, unknown>> }> = {};
+    const out: Record<string, { metas: Array<Record<string, unknown>> }> = Object.create(null);
     for (const entry of entries) {
       (out[entry.key] ??= { metas: [] }).metas.push({ ...entry.meta, phx_ref: entry.ref });
     }

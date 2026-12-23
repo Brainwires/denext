@@ -66,7 +66,7 @@ database, an object store and a migrations step:
 
 ## Deno Deploy
 
-Point the entrypoint at `jsr:@denext/denext@^4.0.0/cli` with `start .` (or run
+Point the entrypoint at `jsr:@denext/denext@^5.0.0/cli` with `start .` (or run
 `deno task build` in a build step), or let the `denoDeploy()` preset write the entrypoint:
 `deploy: { adapter: denoDeploy({ org, app }) }` in `denext.config.ts` makes every build write
 `denext.deploy.ts`, which registers the build's schedules with `Deno.cron` at its top level (where
@@ -89,7 +89,7 @@ settings; `denext deploy` pushes with `DENO_DEPLOY_TOKEN`
   ([Environment › Deno Deploy](/docs/environment#deno-deploy-and-other-platforms)).
 - TLS and autoscaling are the platform's; still set `maxConcurrency` per
   isolate.
-- The platform runs stock Deno, which has no `Deno.SQL`: give `@denext/backend`
+- The platform runs upstream Deno, which has no `Deno.SQL`: give `@denext/backend`
   and your own code a postgres.js client
   (`fromPostgresJs(postgres(url))`, [Databases › Postgres](/docs/database#postgres)).
 
@@ -99,14 +99,14 @@ Recipe: [Deployment › Deno Deploy](/docs/deploy#deno-deploy).
 
 A unit that runs
 `deno run --allow-net --allow-read --allow-env --allow-write=.denext
-jsr:@denext/denext@^4.0.0/cli start .`
+jsr:@denext/denext@^5.0.0/cli start .`
 (`genericHost()` writes the network grant as `--allow-net-connect` plus an `--allow-net-listen`
 for its loopback port on denext's toolchain) with `Restart=always`, `Environment=PORT=3000` and the secrets;
-`denext task build` (or `deno task build`) in the deploy step, then `systemctl restart my-app`. Front it
+`denext task build` in the deploy step, then `systemctl restart my-app`. Front it
 with nginx or Caddy for TLS and the connection ceiling. For a zero-downtime
 restart run two units on two ports and switch the upstream, or accept the drain
-window (below). A `Deno.SQL` Postgres client needs the unit's `deno` to be denext's
-toolchain (`denext runtime path`). Long-lived work in `services/` runs inside this one
+window (below). In denext 5.0, every `start` unit must run on denext's
+toolchain (`denext runtime path`) — upstream Deno is refused. Long-lived work in `services/` runs inside this one
 process under [a supervisor](/docs/services), so the unit's restart policy only has to cover
 the server. Recipe:
 [Deployment › Self-host](/docs/deploy#self-host-systemd).
@@ -267,7 +267,7 @@ it back: once the event loop has gone a second without work, it runs a full V8 G
 | `denext generate docker`, the `docker` / `fly` presets | `ENV DENO_UNSTABLE_IDLE_TRIM=1` in the image |
 | the `genericHost()` systemd unit                       | `Environment=DENO_UNSTABLE_IDLE_TRIM=1`      |
 
-`denext dev`, tests, `denext job`, the desktop runtime and stock Deno never get it, and it does
+`denext dev`, tests, `denext job`, the desktop runtime and a platform's upstream Deno never get it, and it does
 anything on glibc Linux only (macOS, Windows and musl ignore it). `denext start` can set it only on
 a process it starts itself (the switch onto the toolchain, a compiled `denext`'s run of the
 project's pinned denext). A `start` task run straight on the toolchain (`denext task start`)
@@ -344,8 +344,7 @@ them. A `start` task run straight on the toolchain (`denext task start`) re-runs
 them when it has `--allow-run` for its own Deno; the least-privilege task has not, so it warns
 instead: put the flags after `run` in the task, and set `DENEXT_LIMITS_APPLIED` to them
 (space-separated) to say so.
-On stock Deno (`DENEXT_DENO=stock`) or an older toolchain they are never passed (Deno would refuse
-the flags), and `denext start` / `build --compile` warn that they are not applied. The Docker image
+Every runtime denext 5.0 runs on takes them. The Docker image
 needs a start task that is a plain `deno run` line, and the fly preset warns when `memory` is not
 below the machine's memory (the OOM killer would end the server first).
 
@@ -360,7 +359,7 @@ The config is read as the idle trim's is: what the last `denext build` recorded 
 `.denext/deploy-manifest.json` (`server.limits`), and before a first build the literal values in the
 config file. A generated file keeps the limits it was written with; regenerate after a change.
 
-`denext start` may re-run itself before it serves: onto denext's Deno toolchain from stock Deno, a
+`denext start` may re-run itself before it serves: onto denext's Deno toolchain from the Deno that started the CLI, a
 compiled `denext` handing the project to its pinned version, a source checkout's CSS or module
 config. Only the last process, the one that serves, runs with the flags; the ones before it hand
 the limits down as data and run without them, so no CLI hop's `--max-time` ends before the
@@ -376,16 +375,16 @@ removes both variables from its own environment, so nothing it starts inherits t
 
 `build --compile` bakes the limits into the executable, and denort reads them only from the
 binary's own metadata: it takes no `--max-*` flag at run time (every argument goes to the program)
-and no variable that lifts or changes them. Where the runtime has `Deno.disarmResourceLimits`, the binary's
+and no variable that lifts or changes them. The binary's
 generated main module lifts them for `./app job <name>` and `./app db migrate` before it dispatches
 (`Deno.disarmResourceLimits(import.meta)`, which the runtime takes only with the main module's own
 `import.meta` while it evaluates, so neither the app's code, a dependency nor whoever starts the
 program can lift them).
 `./app` and `./app start` serve under them as before.
 
-On an older runtime, which has no such call, `job` and `db` run under the server's `memory`,
-`cpuSeconds` and `deadlineSeconds` as well, a long migration or job past them ends with the limit's
-exit code, and those verbs print a notice naming the baked flags. Run long jobs and migrations with
+If the runtime refuses the call, `job` and `db` run under the server's `memory`, `cpuSeconds` and
+`deadlineSeconds` as well, a long migration or job past them ends with the limit's exit code, and
+those verbs print a notice naming the baked flags. Run long jobs and migrations with
 `denext job` / `denext db` from the project, or from a second binary compiled without
 `start.limits`.
 
@@ -423,7 +422,7 @@ and resource-limit re-runs), unless the variable is already set: set it yourself
 `A-Z a-z 0-9 @ . _ + / -`, for example `shop@2.3.1`) to name your app instead.
 
 `denext doctor` checks a set URL: it warns on `http:` and on any URL the runtime would ignore, and
-on stock Deno or an older runtime, which send no reports. `denext crash-report test` checks the
+on a runtime that sends no reports. `denext crash-report test` checks the
 pipeline end to end: it runs the toolchain's `deno --version` with `DENEXT_CRASH_REPORT_SELFTEST=1`,
 which panics on purpose just after start-up and sends one report with `kind: "selftest"`. For a
 `file:` URL it prints the line that was written; for an endpoint, look for the report there.
@@ -474,7 +473,7 @@ Several certificates use the runtime's `resolveCertificate`, which picks one per
 name the client asks for (SNI) and caches it per name. It is behind the unstable net APIs, so the
 project's `deno.json` turns them on (`"unstable": ["net"]`), which every `deno` that runs the
 server reads: `denext start` and a Docker image's or systemd unit's `deno run`; `denext build
---compile` bakes `--unstable-net` into the binary itself. On stock Deno, an older toolchain, or without the flag, the server
+--compile` bakes `--unstable-net` into the binary itself. On a runtime without `resolveCertificate`, or without the flag, the server
 does not start and says which is missing, rather than serve one certificate for every name.
 
 The files are read once, when the server starts: a variable that is unset or a file that can't be
@@ -631,9 +630,9 @@ export default {
 
 The binary takes its port from `--port` / `$PORT` at run time, so denext does not narrow listen
 unasked: list the port you deploy with, and a listener anywhere else (another port, a dependency's
-own server) is refused. The split needs the toolchain compiling onto its own `denort`; on stock Deno
-(`DENEXT_DENO=stock`), or for a target the toolchain has no `denort` for, the binary keeps
-`--allow-net` and the build warns.
+own server) is refused. The split needs the toolchain compiling onto its own `denort`; under a
+`DENEXT_DENO=<path>` build of another version, or for a target the toolchain has no `denort` for,
+the binary keeps `--allow-net` and the build warns.
 
 The generated deploy files scope listen for you, because they know the port: `denext generate
 docker` (and the `docker()` / `fly()` adapters) turn the `start` command's `--allow-net` into
@@ -717,9 +716,8 @@ runtime is the `denort` of denext's [Deno toolchain](/docs/toolchain) for that
 target: the same release as the CLI, pinned by SHA-256 in denext and downloaded into the
 toolchain cache on first use, so the binary carries the toolchain's patches.
 `Deno.SQL` is there (`postgresClient(url)` and `backend({ postgres: {} })` work
-as under `denext start`). With `DENEXT_DENO=stock` (or another `deno` through
-`DENEXT_DENO=<path>`), `deno compile` picks its own runtime, Deno's stock
-`denort`, which has no `Deno.SQL`.
+as under `denext start`). Under a `DENEXT_DENO=<path>` build of another version, `deno compile`
+picks its own runtime for that build.
 
 A compiled binary behaves as `denext start` does: its `request.signal` aborts
 only when a response is not delivered, and it prints no `request.signal` notice
@@ -768,8 +766,8 @@ That is the skew rule in `src/cli/self-exec.ts`:
 That child runs on denext's own Deno toolchain, downloaded and SHA-256-verified
 on first need, so no Deno install is required. Offline on first use, with no
 toolchain cached, the command stops and prints the fix (`denext runtime
-install` once online, or an explicit `DENEXT_DENO=stock | <path>` opt-out); it
-never runs another Deno on its own ([Known limitations](/docs/limitations)).
+install` once online, or `DENEXT_DENO=<path>` to a local build of denext's
+runtime); it never runs another Deno on its own ([Known limitations](/docs/limitations)).
 
 See also: [Production checklist](/docs/production-checklist),
 [Deployment](/docs/deploy), [Multi-instance](/docs/multi-instance),

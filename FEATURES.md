@@ -185,7 +185,7 @@ security posture see [the CVE-defense guide](https://denext.dev/docs/security).
   `Deno.Kv` (chunked large values, version-checked commits). The exported contract suites
   `cacheStoreContract` / `sessionStoreContract` / `rateLimitStoreContract` (`denext/testing`)
   run against every shipped store and prove a community one. — `src/server/redis.ts`,
-  `redis-cache.ts`, `deno-kv.ts`, `deno-kv-cache.ts`, `src/server/auth/redis-*.ts`,
+  `redis-cache.ts`, `deno-kv.ts`, `deno-kv-cache.ts`, `packages/auth/src/redis-*.ts`,
   `deno-kv-stores.ts`, `src/testing/store-contracts.ts`.
 
 ## Server features
@@ -194,7 +194,8 @@ security posture see [the CVE-defense guide](https://denext.dev/docs/security).
   `Response`).
 - **Server Actions** (`"use server"`, progressive-enhancement forms,
   CSRF-defended).
-- **Authentication** — first-party **`denextAuth`** plugin: OAuth 2.0 / OIDC
+- **Authentication** — first-party **`denextAuth`** plugin (its own package, `@denext/auth`,
+  versioned with denext): OAuth 2.0 / OIDC
   (Authorization Code + PKCE) with **twelve provider presets** (Google, GitHub,
   Microsoft Entra, Apple, Discord, GitLab, Slack, Auth0, Okta, Keycloak,
   Facebook, generic **OIDC**) plus an email-password **Credentials** provider and
@@ -316,7 +317,7 @@ security posture see [the CVE-defense guide](https://denext.dev/docs/security).
   `src/server/fetch-cookies.ts`.
 - **Databases**: any DB that runs on Deno works — built-in **`node:sqlite`** and
   **Deno KV** are zero-npm; Postgres/MySQL/Drizzle via standard drivers, and Postgres
-  first-party — `postgresClient` on `Deno.SQL` (or `fromPostgresJs` on stock Deno), Postgres
+  first-party — `postgresClient` on `Deno.SQL` (or `fromPostgresJs` where it is missing, e.g. Deno Deploy), Postgres
   auth / session / rate-limit / cache / job-history stores and `migratePostgres` (see
   [Backend](#backend-opt-in-plugin-denextbackend)). See
   [the database guide](https://denext.dev/docs/database), [`examples/notes`](./examples/notes) (SQLite,
@@ -396,7 +397,7 @@ and [Coming from Supabase](https://denext.dev/docs/coming-from-supabase).
   could render as a page. — `packages/backend/src/storage.ts`, `s3-driver.ts`, `fs-driver.ts`,
   `sigv4.ts`.
 - **Postgres everywhere** — `postgresClient(url?)` (`denext/server`) is a tagged-template client
-  on **`Deno.SQL`**, built into denext's Deno runtime; on stock Deno,
+  on **`Deno.SQL`**, built into denext's Deno runtime; where it is missing (Deno Deploy),
   `fromPostgresJs(postgres(url))` adapts the npm `postgres` package to the same `SqlClient`
   shape. The Postgres stores take `{ sql | url, schema? }` and create their tables by migration
   on first use: `postgresAuthAdapter` (denext auth's users, accounts, credentials, tokens and
@@ -412,7 +413,7 @@ and [Coming from Supabase](https://denext.dev/docs/coming-from-supabase).
   `backend({ postgres: {} })` (reads `DATABASE_URL`) opens one client for the app and
   `backendAuthAdapter()` puts auth's tables on it. — `src/server/postgres.ts`,
   `postgres-migrate.ts`, `postgres-cache.ts`, `postgres-job-history.ts`,
-  `src/server/auth/postgres-*.ts`.
+  `packages/auth/src/postgres-*.ts`.
 - **Supabase-compatible row-level security** ⚑ — `db()` from `@denext/backend/server` runs every
   query as the request's user: `authenticated` with the session's claims in `request.jwt.claims`
   (the keys of a Supabase access token), or `anon` when signed out or outside a request, set
@@ -460,7 +461,7 @@ and [Coming from Supabase](https://denext.dev/docs/coming-from-supabase).
   `denextAuth()` users: password, OTP and magic links, phone, anonymous, OAuth and stored custom
   providers, Web3, MFA (TOTP, SMS, WebAuthn), passkeys, SAML SSO, the OAuth 2.1 server and the
   admin API. With `storage`, `/storage/v1` speaks Supabase's Storage API (TUS uploads,
-  versioning, `storage: { rls: true }` SQL policies). — `src/server/auth/gotrue/`,
+  versioning, `storage: { rls: true }` SQL policies). — `packages/auth/src/gotrue/`,
   `packages/backend/src/identity.ts`, `storage-api.ts`, `storage-tus.ts`.
 - **Edge Functions, Vault, Queues, vector search, webhooks** — `functions: {}` serves
   `functions/<name>.ts` at `/functions/v1/<name>`, each in its own Deno Worker (`memoryMb` caps
@@ -692,8 +693,8 @@ unit-tested); the iOS halves were run on an iPhone — per-item status in
   pinned by URL, size and SHA-256, downloaded once, verified before extraction,
   extracted safely and cached for offline use, with optional `gh attestation`
   provenance pinned to the release workflow and tag; `deno task
-  desktop:pin-runtime <tag>` writes a new pin; `DENEXT_DESKTOP_RUNTIME=stock`
-  opts out on a stock Deno CLI (`DENEXT_DENO=stock`). It carries a **stable app origin** (`desktop.app.origin`, so
+  desktop:pin-runtime <tag>` writes a new pin (denext 5.0 has no stock-runtime
+  opt-out). It carries a **stable app origin** (`desktop.app.origin`, so
   storage and server allow-lists survive relaunch) that the window **stays on** (a top-level
   navigation elsewhere opens in the user's browser unless
   `desktop.app.allowedNavigationOrigins` lists it), **deep links and opened
@@ -852,8 +853,23 @@ unit-tested); the iOS halves were run on an iPhone — per-item status in
   `confirmAppUpdate`, published by `denext desktop publish-update`): the whole
   signed app swapped atomically, no downgrades, the same code-signing identity
   required (on macOS the same Team ID and a notarized build Gatekeeper accepts),
-  rolled back if the new version never confirms. —
+  rolled back if the new version never confirms, with optional hybrid
+  post-quantum ML-DSA-65 co-signing (`pqcPublicKey` / `pqcSignature`) verified
+  natively by the desktop runtime. —
   `src/desktop/updater.ts`, `src/desktop/app-updater.ts`.
+- **Custom title bars (`<WindowTitleBar>`), Worker sidecars & WebView controls** —
+  `<WindowTitleBar>` (`denext/desktop/window`) pairs with hidden/frameless
+  chrome to render platform-aware drag regions and safe-area traffic-light
+  padding; in-process module Worker sidecars (`run: { module, mode: "worker" }`,
+  `denext/desktop/sidecar-worker`) run lightweight background services inside a
+  fail-closed Deno `Worker` without spawning an OS subprocess;
+  `denext desktop add midi [--sysex]` bakes Web MIDI permissions; and embedded
+  WebViews support native tab suspension (`setSuspended` / `isSuspended`),
+  per-tab CPU%, full-page and clipped screenshots, per-cookie inspection and
+  deletion (including `HttpOnly`), OS hardware media keys / system Now Playing,
+  and strict per-tab process isolation (`isolatedProcess`). —
+  `src/desktop/window-title-bar.ts`, `src/desktop/sidecar-worker.ts`,
+  `src/desktop/sidecar.ts`.
 - **React Native / Expo apps on the web** ⚑ — `reactNative: true` (SPA mode)
   builds an Expo / React Native app's own source through react-native-web:
   `react-native` (and deep `Libraries/…` paths) resolves to react-native-web for
@@ -984,7 +1000,7 @@ Full Next.js Pages Router parity as a plugin (`plugins: [pagesRouter()]`):
 - **`next-auth` (Auth.js v5 / NextAuth.js v4)** — `NextAuth()`, `next-auth/react`,
   `next-auth/jwt`, the adapters and 101 `next-auth/providers/*` modules (every
   Auth.js provider but three, the OAuth / OIDC ones generated from `@auth/core`)
-  run on `denextAuth`, passkeys included. — `src/compat/next-auth/`.
+  run on `denextAuth`, passkeys included. — `packages/auth/next-auth/`.
 - Build-time **react → denext rewrite** (incl. inside npm packages) so the whole
   app runs on **one** React; the RSC/Flight island boundary is preserved.
 - **Tolerant `node_modules` resolver** (`nodeResolve`, default on
@@ -1008,12 +1024,27 @@ Details and caveats: [the Next migration guide](https://denext.dev/docs/migratin
 
 ## Ecosystem packages (first-party JSR)
 
-`@denext/photon`, `@denext/avif`, `@denext/og`, `@denext/pages-router`,
+`@denext/auth`, `@denext/photon`, `@denext/avif`, `@denext/og`, `@denext/pages-router`,
 `@denext/htmx`, `@denext/effect`, `@denext/openapi`, `@denext/graphql`, `@denext/react-router`,
-`@denext/content-collections`, `@denext/backend` — published independently. All zero-npm
-except the two deliberate npm bridges (`@denext/effect` → `npm:effect`, `@denext/graphql` →
-`npm:graphql-yoga`), which a consumer opts into. (The
-cache uses Deno's built-in `node:sqlite`.)
+`@denext/content-collections`, `@denext/backend`, `@denext/skia`, `@denext/supabase`,
+`@denext/lean` — published independently.
+
+- **`@denext/auth`** (`packages/auth`): split out of core in 5.0 — sessions, OAuth/OIDC presets,
+  passwords, magic links, passkeys, TOTP, API keys, and native bearer tokens.
+- **`@denext/skia`** (`packages/skia`): CanvasKit WASM 2D graphics, charts, gauges, sparklines,
+  and server-side PNG/WebP rendering.
+- **`@denext/supabase`** (`packages/supabase`): unified Supabase client & `@supabase/ssr` cookie
+  authentication backed by Brainwires `rust-supabase-client` v0.8.0 WASM, targeting Supabase Cloud,
+  self-hosted Supabase, or `@denext/backend` with zero client code changes.
+- **`@denext/lean`** (`packages/lean`): opt-in Lean 4 formal verification plugin for critical
+  security invariants and state machines (complementing denext's own `specs/lean/` proofs).
+- **Runtime 5.0 foundation**: exclusive denext runtime with Node.js v26.15.1
+  compatibility (including post-quantum `ML-KEM`, `ML-DSA`, and `SLH-DSA`), `rtci` v1.3.0 WebRTC,
+  TypeScript 7.1.2 stable program API (`src/ts/program-api.ts`), hybrid PQC runtime & updater
+  signing, and new 5.0 examples (`examples/webgpu`, `examples/rn-skia`, `examples/r3f`).
+  All zero-npm except deliberate npm bridges (`@denext/effect` → `npm:effect`,
+  `@denext/graphql` → `npm:graphql-yoga`), which a consumer opts into. (The
+  cache uses Deno's built-in `node:sqlite`.)
 
 ## End-to-end typed API surface
 
@@ -1136,14 +1167,15 @@ cache uses Deno's built-in `node:sqlite`.)
 ## Build, tooling & CLI
 
 - **denext's own Deno build (the toolchain)** — the verbs that run project code re-run
-  themselves on a pinned build of denext's Deno (stock Deno plus `Deno.SQL` and Vitest/Jest
-  compatibility in `deno test`), downloaded on first need into `<DENO_DIR>/denext-deno/`,
+  themselves on a pinned build of denext's Deno (upstream Deno plus `Deno.SQL` and Vitest/Jest
+  compatibility in `deno test`; from 5.0 the only Deno denext runs on), downloaded on first need into `<DENO_DIR>/denext-deno/`,
   SHA-256-verified before it is extracted or run, and never replacing the `deno` on `PATH`.
   The compiled `denext` binary needs no Deno installed: the installer fetches the toolchain (and
   links it as `deno` only when none is on `PATH`), and every child the CLI starts finds it first
   on `PATH`. `denext runtime install|status|path|link|unlink`, and `uninstall <version>|--all`
-  / `prune` to remove cached versions with the space freed; `DENEXT_DENO=stock` opts out,
-  and a toolchain that can't be had stops the command with the fix (never another Deno). See
+  / `prune` to remove cached versions with the space freed; `DENEXT_DENO=<path>` runs another
+  build of the runtime (verified by its identity line), and a toolchain that can't be had stops
+  the command with the fix (never another Deno; `DENEXT_DENO=stock` is refused). See
   [the toolchain](https://denext.dev/docs/toolchain). — `src/cli/self-exec.ts`,
   `src/build/deno-executable.ts`.
 - **Every Deno verb through `denext`** — a verb denext doesn't define (`compile`, `run`, `x`,

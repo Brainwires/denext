@@ -107,6 +107,9 @@ interface DataSub {
   restarts?: number;
 }
 
+/** Max serialized UTF-8 bytes for a single peer's presence state. */
+const MAX_PRESENCE_STATE_BYTES = 4 * 1024;
+
 /** How long to coalesce a burst of tag invalidations before re-rendering (ms). */
 const COALESCE_MS = 16;
 
@@ -735,8 +738,7 @@ function dropConnection(conn: Conn): void {
     if (!members) continue;
     members.delete(conn);
     if (members.size === 0) rooms.delete(room);
-    else broadcastRoom(room);
-    announceRoom(room);
+    schedulePresenceFlush(room, members.size > 0, true);
   }
   conn.presenceRooms.clear();
 }
@@ -875,8 +877,7 @@ function handlePresenceLeave(
   if (!members) return;
   members.delete(conn);
   if (members.size === 0) rooms.delete(msg.room);
-  else broadcastRoom(msg.room);
-  announceRoom(msg.room);
+  schedulePresenceFlush(msg.room, members.size > 0, true);
 }
 
 /** Authorize + register a `useLive` data subscription (subscribing runs the action). */
@@ -942,6 +943,14 @@ async function handlePresence(
   // pass the pre-await check). A NEW membership past either cap is refused; a state update
   // by an existing member is not.
   if (refuseRoomJoin(conn, room)) return;
+  const stateJson = msg.state === undefined ? "" : JSON.stringify(msg.state) ?? "";
+  if (
+    stateJson.length > MAX_PRESENCE_STATE_BYTES ||
+    utf8Bytes(stateJson) > MAX_PRESENCE_STATE_BYTES
+  ) {
+    sendError(conn, "limit", "presence state too large", { room });
+    return;
+  }
   let decision: AuthDecision = "deny";
   try {
     decision = await authorizeRoom(conn, room);
@@ -960,8 +969,7 @@ async function handlePresence(
   let members = rooms.get(room);
   if (!members) rooms.set(room, members = new Set());
   members.add(conn);
-  broadcastRoom(room);
-  announceRoom(room);
+  schedulePresenceFlush(room, true, true);
 }
 
 /** A NEW data-subscription id would push `conn` past its cap. */
@@ -1019,14 +1027,36 @@ function announceRoom(room: string): void {
   });
 }
 
+/** Rooms with a coalesced presence broadcast and/or cross-instance announce pending. */
+const pendingPresenceBroadcast = new Set<string>();
+const pendingPresenceAnnounce = new Set<string>();
+let presenceFlushTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Coalesce presence room broadcasts and cross-instance publishes across a burst. */
+function schedulePresenceFlush(room: string, broadcast: boolean, announce: boolean): void {
+  if (broadcast) pendingPresenceBroadcast.add(room);
+  if (announce) pendingPresenceAnnounce.add(room);
+  if (presenceFlushTimer !== null) return;
+  presenceFlushTimer = inRootContext(() => setTimeout(flushPresence, COALESCE_MS));
+}
+
+function flushPresence(): void {
+  presenceFlushTimer = null;
+  const toBroadcast = [...pendingPresenceBroadcast];
+  const toAnnounce = [...pendingPresenceAnnounce];
+  pendingPresenceBroadcast.clear();
+  pendingPresenceAnnounce.clear();
+  for (const room of toBroadcast) broadcastRoom(room);
+  for (const room of toAnnounce) announceRoom(room);
+}
+
 /** Another instance's snapshot of a room: merge it, and answer a newcomer with ours. */
 function onRemotePresence(ev: ChannelEvent): void {
   const applied = remotePresence.apply(ev, limits.maxPeersPerRoom);
   if (!applied) return;
   startPresenceHeartbeat(); // there are other instances: keep them current, prune the dead
   if (!rooms.has(applied.room)) return;
-  broadcastRoom(applied.room);
-  if (applied.newcomer) announceRoom(applied.room);
+  schedulePresenceFlush(applied.room, true, applied.newcomer);
 }
 
 /** Republish our rooms and drop dead instances' peers — only once another instance exists. */
@@ -1055,6 +1085,12 @@ function stopPresence(): void {
   }
   if (presenceHeartbeat !== null) clearInterval(presenceHeartbeat);
   presenceHeartbeat = null;
+  if (presenceFlushTimer !== null) {
+    clearTimeout(presenceFlushTimer);
+    presenceFlushTimer = null;
+  }
+  pendingPresenceBroadcast.clear();
+  pendingPresenceAnnounce.clear();
   remotePresence.clear();
 }
 

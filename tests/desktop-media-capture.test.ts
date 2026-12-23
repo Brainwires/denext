@@ -187,7 +187,6 @@ Deno.test("media capture: gated on runtime 3.0.0-denext.10", () => {
   const env = (vars: Record<string, string>) => (k: string) => vars[k];
   assert(mediaCaptureRuntime(env({}), "3.0.0-denext.10"));
   assert(!mediaCaptureRuntime(env({}), "3.0.0-denext.7"));
-  assert(!mediaCaptureRuntime(env({ DENEXT_DESKTOP_RUNTIME: "stock" }), "3.0.0-denext.10"));
   assert(!mediaCaptureRuntime(env({ DENEXT_DESKTOP_RUNTIME_DIR: "/x" }), "3.0.0-denext.10"));
   assertEquals(desktopRuntimeLabel(env({}), "3.0.0-denext.7"), "runtime 3.0.0-denext.7");
   assertEquals(desktopRuntimeLabel(env({ DENEXT_DESKTOP_RUNTIME: "Stock" })), "the stock runtime");
@@ -680,11 +679,11 @@ Deno.test("media capture: the doctor names a runtime without the grant", async (
     assertStringIncludes(bad!.detail, "DENEXT_DESKTOP_RUNTIME");
     assertStringIncludes(bad!.detail, "denext upgrade");
 
-    const stock = await desktopLaunchPolicyCheck(dir, BOTH, {
-      env: env({ DENEXT_DESKTOP_RUNTIME: "stock" }),
+    const local = await desktopLaunchPolicyCheck(dir, BOTH, {
+      env: env({ DENEXT_DESKTOP_RUNTIME_DIR: "/x" }),
       runtimeVersion: "3.0.0-denext.10",
     });
-    assertStringIncludes(stock!.detail, "the stock runtime");
+    assertStringIncludes(local!.detail, "a local runtime build of unknown version");
 
     const good = await desktopLaunchPolicyCheck(dir, BOTH, {
       env: env({}),

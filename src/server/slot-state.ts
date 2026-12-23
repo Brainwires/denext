@@ -21,6 +21,25 @@ const MAX_KEY = 80;
 const MAX_PATH = 2048;
 const MAX_HEADER = 8192;
 const KEY_RE = /^[\w@:.-]+$/;
+const UNSAFE_SLOT_ESCAPE = /%(?:2f|5c|00)/i;
+const UNRESERVED = /^[A-Za-z0-9\-._~]$/;
+
+/** Reject malformed, non-canonical, or traversal-bearing remembered slot pathnames. */
+function isValidSlotPath(value: string): boolean {
+  if (!value.startsWith("/") || value.length > MAX_PATH) return false;
+  if (value.includes("?") || value.includes("#") || value.includes("\\") || value.includes("\0")) {
+    return false;
+  }
+  if (value.includes("//") || UNSAFE_SLOT_ESCAPE.test(value)) return false;
+  if (value.includes("%")) {
+    const decoded = value.replace(/%([0-9A-Fa-f]{2})/g, (esc, hex) => {
+      const ch = String.fromCharCode(parseInt(hex, 16));
+      return UNRESERVED.test(ch) ? ch : esc;
+    });
+    if (decoded !== value) return false;
+  }
+  return !value.split("/").some((seg) => seg === "." || seg === "..");
+}
 
 /** The slot state a soft-nav request echoed, validated; `{}` when absent or malformed. */
 export function readSlotState(request: Request): Record<string, string> {
@@ -33,12 +52,13 @@ export function readSlotState(request: Request): Record<string, string> {
     return {};
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-  const out: Record<string, string> = {};
+  const out: Record<string, string> = Object.create(null);
   for (
     const [key, value] of Object.entries(parsed as Record<string, unknown>).slice(0, MAX_ENTRIES)
   ) {
-    const ok = key.length <= MAX_KEY && KEY_RE.test(key) && typeof value === "string" &&
-      value.startsWith("/") && value.length <= MAX_PATH;
+    const ok = key.length <= MAX_KEY && KEY_RE.test(key) &&
+      key !== "__proto__" && key !== "constructor" && key !== "prototype" &&
+      typeof value === "string" && isValidSlotPath(value);
     if (ok) out[key] = value;
   }
   return out;

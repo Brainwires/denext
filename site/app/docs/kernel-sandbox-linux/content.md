@@ -5,7 +5,7 @@ lead: How the kernel sandbox holds a grant on Linux. Landlock for files and TCP 
 ---
 
 > [!IMPORTANT]
-> **An opt-in preview ships in denext 4.x; automatic enforcement lands in denext 5.0.**
+> **Opt-in in denext 5.0 (`--kernel-sandbox=enforce`); `auto` remains in preview.**
 > `--kernel-sandbox=enforce` confines `deno run`, `deno serve`, `deno test` and `deno bench` on
 > Linux x86_64 and aarch64 today (Landlock and seccomp, with the Mode B supervisor for the rules
 > they can't hold), and so does a program compiled with it; the rest of this page is filled in as

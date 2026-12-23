@@ -560,6 +560,8 @@ Deno.test("migrate --from expo --enable-capacitor: the same shell, the steps, --
   );
 });
 
+const NO_DEP_AGE = { rule: { cutoff: null, exclude: [], source: "env" as const } };
+
 Deno.test("migrate CLI --enable-capacitor: runs the install and cap add, and reports", async () => {
   await withTree(t3Like(), async (root) => {
     const dir = join(root, "apps/web");
@@ -569,7 +571,7 @@ Deno.test("migrate CLI --enable-capacitor: runs the install and cap add, and rep
       // The install puts the project's own Capacitor CLI in place, as pnpm would.
       if (c.cmd === "pnpm") await installFakeCapacitorCli(c.cwd);
       return { code: 0 };
-    });
+    }, NO_DEP_AGE);
     const out = capture();
     try {
       await command.run(makeCtx({
@@ -597,7 +599,7 @@ Deno.test("migrate CLI --enable-capacitor: no @capacitor/cli after the install, 
     const command = createMigrateCommand((c) => {
       ran.push(c);
       return Promise.resolve({ code: 0 });
-    });
+    }, NO_DEP_AGE);
     const out = capture();
     try {
       await command.run(makeCtx({
@@ -643,7 +645,7 @@ async function migrateCapacitorGated(
         // The install puts the project's own Capacitor CLI in place, as pnpm would.
         if (c.cmd === "pnpm") await installFakeCapacitorCli(c.cwd);
         return { code: 0 };
-      });
+      }, NO_DEP_AGE);
       const out = capture();
       try {
         await command.run(makeCtx({
@@ -703,7 +705,7 @@ Deno.test("migrate CLI --enable-capacitor: an interactive run asks, and runs onl
 Deno.test("migrate CLI --enable-capacitor: a failed install prints what is left", async () => {
   await withTree(t3Like(), async (root) => {
     const dir = join(root, "apps/web");
-    const command = createMigrateCommand(() => Promise.resolve({ code: 1 }));
+    const command = createMigrateCommand(() => Promise.resolve({ code: 1 }), NO_DEP_AGE);
     const out = capture();
     try {
       await command.run(makeCtx({
@@ -728,7 +730,7 @@ Deno.test("migrate CLI: --enable-capacitor on a Pages Router app says it was not
     async (dir) => {
       const out = capture();
       try {
-        await createMigrateCommand(() => Promise.resolve({ code: 0 })).run(makeCtx({
+        await createMigrateCommand(() => Promise.resolve({ code: 0 }), NO_DEP_AGE).run(makeCtx({
           positionals: [dir],
           flags: { "enable-capacitor": true },
         }));

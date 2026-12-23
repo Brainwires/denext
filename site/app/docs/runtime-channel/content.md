@@ -181,11 +181,13 @@ The channel is two kinds of file, served from `https://denext.dev/runtime/` and 
 denext asks both at once and takes the newest valid copy:
 
 - **The index** (`channel.json`) lists every release with its version, publication date,
-  compatibility range and the SHA-256 of its release document. It is signed with an ECDSA P-256
-  key held offline by the maintainers, never in CI, and denext verifies it against public keys
-  compiled into denext. It expires 45 days after signing, carries a sequence number that only
-  grows (denext refuses one older than it has seen, and each denext release compiles in a floor),
-  and is refused when dated in the future.
+  compatibility range and the SHA-256 of its release document. It is hybrid-signed with an ECDSA
+  P-256 key and a post-quantum ML-DSA-65 key (with SLH-DSA-SHA2-128s backup) held offline by the
+  maintainers, never in CI, and denext verifies it against public keys compiled into denext. It
+  expires 45 days after signing, carries a sequence number that only grows (denext refuses one older
+  than it has seen, and each denext release compiles in a floor), and is refused when dated in the
+  future. Maintainers pinning a new runtime release follow the
+  [runtime re-pin runbook](/docs/runtime-repin).
 - **A release document** (`releases/<version>.json`) holds the runtime's archives and their
   SHA-256s. It is not signed; it is trusted only through the hash the index (or your project pin)
   names.

@@ -144,6 +144,25 @@ export {
   type StartSpeechRecognitionOptions,
   stopSpeechRecognition,
 } from "./speech-recognition.ts";
+// Opt-in custom-drawn window title bar for apps using `titleBar: "hidden"` / `"hiddenInset"`.
+export type {
+  Component,
+  FRAGMENT,
+  Key,
+  VNode,
+  VNodeChild,
+  VNodeChildren,
+  VNodeType,
+  VProps,
+} from "../jsx/types.ts";
+export type { ReactNode } from "../compat/react-types.ts";
+export {
+  type ResolvedTitleBarPlatform,
+  resolveTitleBarPlatform,
+  WindowTitleBar,
+  type WindowTitleBarPlatform,
+  type WindowTitleBarProps,
+} from "./window-title-bar.ts";
 
 /** The capability every call goes to. */
 const CAP = "window";

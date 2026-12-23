@@ -1,7 +1,7 @@
 ---
 title: "denext's Deno toolchain"
 slug: toolchain
-lead: You install denext, nothing else — stock Deno is optional. The denext commands that run Deno run it on denext's own Deno build, which adds Deno.SQL and Vitest/Jest compatibility to deno test. It downloads on first need, is pinned by version and SHA-256, and never replaces a deno on your PATH.
+lead: You install denext, nothing else. denext runs on its own Deno build and no other (from 5.0, stock Deno is not supported); the build adds Deno.SQL and Vitest/Jest compatibility to deno test. It downloads on first need, is pinned by version and SHA-256, and never replaces a deno on your PATH.
 ---
 
 ## What you don't have to set up
@@ -34,7 +34,7 @@ and saves an AI agent the compute and tokens it would spend wiring a build.
 
 denext's Deno toolchain is the Deno CLI built from the public
 [Brainwires/deno](https://github.com/Brainwires/deno) fork (`2.9.7-denext.N`, then its own
-version from `3.0.0-rc.1`; see [Versions](#versions)): stock Deno plus
+version from `3.0.0-rc.1`; see [Versions](#versions)): upstream Deno plus
 `Deno.SQL` (the Postgres client behind [`postgresClient()`](/docs/database#postgres)) and
 Vitest/Jest compatibility in `deno test`. denext manages it the same way it manages the
 [Deno Desktop runtime](/docs/desktop-runtime): each denext release bundles a pin of one build per
@@ -45,8 +45,9 @@ release from the signed [runtime channel](/docs/runtime-channel), and `denext ru
 which one runs. Every API, flag, config key and environment variable the build adds is
 listed, with the version it arrived in, in the [runtime reference](/docs/runtime-reference).
 
-There is nothing to install and nothing to configure. Install denext as usual; Deno itself is
-optional.
+There is nothing to install and nothing to configure. Install denext as usual; you need no Deno of
+your own. From denext 5.0 the toolchain is the only Deno denext runs on: stock Deno is no longer
+supported ([Upgrading to denext 5.0](/docs/upgrading-to-5)).
 
 ## With no Deno installed
 
@@ -85,10 +86,9 @@ embeds every verb already.
 
 When the toolchain can't be had (offline on first use, a host with no build, a failed or
 mismatching download) the command stops with one error that names the fix — run
-`denext runtime install` once you are online — and the explicit opt-outs. denext never runs
-another Deno on its own. With `DENEXT_DENO=stock` the binary runs a stock `deno` — `DENO_BIN`,
-`~/.deno/bin/deno`, then `deno` on PATH — and with none of those it stops with the same kind of
-error.
+`denext runtime install` once you are online. denext never runs another Deno: a compiled binary
+does not look for a `deno` of yours (`~/.deno/bin/deno`, PATH), and `DENEXT_DENO=stock` is refused
+with the same fix.
 
 ## Which commands use it
 
@@ -108,7 +108,8 @@ code switch to it on their own, and the others hand it to the `deno` they start:
 | `migration`, `db`, `gen` (they import the project's config)                   | the `deno` they start |
 | help, `--version`, `runtime`, `completions`                                   | no (they run no Deno) |
 
-When one of them starts under stock Deno, denext re-runs the same invocation under the toolchain:
+When one of them starts under another Deno (the one a `deno install` or a plain `deno task`
+launched it with), denext re-runs the same invocation under the toolchain:
 the same arguments, working directory, standard streams and exit code, with Ctrl-C and `SIGTERM`
 forwarded. A `--config` the first process was started with is passed on (read from its command line on
 Linux and macOS). Denied permissions stay denied (`--deny-net`), and
@@ -119,24 +120,18 @@ only in part — an allow with a deny list beside it (`--allow-net --deny-net=ho
 drop the deny list: the child is refused (or asked) instead. Everything that command spawns (`deno test`, `deno bundle`,
 `deno desktop`) runs on the toolchain too. The child carries `DENEXT_TOOLCHAIN_ACTIVE=<version>`,
 so it never switches twice. Only the running version decides: a process whose `Deno.version.deno`
-is not the pinned build (stock Deno that inherited the marker inside `denext task`, or an older
+is not the pinned build (an upstream Deno that inherited the marker inside `denext task`, or an older
 `-denext.N` that a `runtime link` from before a denext upgrade still points at) switches to the
 pinned one.
 
-On the toolchain, `request.signal` aborts only when a response is not delivered (the client went
-away or the request timed out) by default, and Deno prints no legacy-abort notice; code
-that relied on the old abort after every delivered response opts back in with
-`--unstable-legacy-abort`, `"unstable": ["legacy-abort"]` or `DENO_LEGACY_ABORT=1` (use the
-handler's `info.completed` to learn that a response was delivered). A Deno without that default
-(stock Deno 2.9, or an older build a `runtime link` from before a denext upgrade still points at)
-needs `--unstable-no-legacy-abort` for it, which the switch passes to it. A server verb (`dev`,
-`start`, `profile`) started on such a toolchain directly (the `deno` that `runtime link` puts on
-PATH, or a `deno task` step running it) checks whether it has that flag, with one loopback
-request, and re-runs once on the same binary with it when it does not. The `deno.json` that
-`denext create` and `denext migrate` write carries `"unstable": ["no-legacy-abort"]`, which turns
-the new behavior on for stock Deno 2.9 and older toolchains too (a least-privilege `start` task
-included); the toolchain accepts it and does nothing. Add it to an older project's
-`deno.json` (the Setup page of `denext ui` offers to), beside any features already listed.
+`request.signal` aborts only when a response is not delivered (the client went away or the request
+timed out), and Deno prints no legacy-abort notice: that is the default of every runtime denext 5.0
+runs on (`3.0.0-denext.8` and later). Code that relied on the old abort after every delivered response
+opts back in with `--unstable-legacy-abort`, `"unstable": ["legacy-abort"]` or
+`DENO_LEGACY_ABORT=1` (use the handler's `info.completed` to learn that a response was delivered).
+`denext create` and `denext migrate` no longer write `"unstable": ["no-legacy-abort"]` into
+`deno.json` (a no-op on these runtimes), and `denext upgrade` (or a `denext migrate` re-run) takes
+it out of a project that has it.
 
 The toolchain can also trim a server's memory once its event loop goes
 idle (a full GC, then `malloc_trim(0)`; glibc Linux only). `denext start` turns it on for the
@@ -147,7 +142,8 @@ waits for it once (up to about 240 ms on a large app). `start: { idleTrim: false
 [Deployment targets › Idle memory trim](/docs/deployment-targets#idle-memory-trim).
 
 A compiled `denext` binary can't change its own runtime. It hands the toolchain to the processes it
-starts instead (through `DENO_BIN`, unless you set `DENO_BIN` yourself), and the project's pinned
+starts instead (through `DENO_BIN`; a `DENO_BIN` you set yourself is verified as a build of
+denext's runtime, like `DENEXT_DENO=<path>`, and refused otherwise), and the project's pinned
 denext then runs on it. Finding a project's own verbs (`denext commands`, a project verb) also
 re-runs on the project's pinned denext, so the config resolves through the
 project's import map rather than the binary's embedded one.
@@ -209,53 +205,64 @@ supported list on musl or an older glibc, rather than downloading a binary that 
   `DENEXT_DOWNLOAD_IDLE_TIMEOUT_MS` and `DENEXT_DOWNLOAD_TOTAL_TIMEOUT_MS` change the deadlines
   (milliseconds; `0` turns one off), `DENEXT_DOWNLOAD_ATTEMPTS` the number of attempts.
 
-## Opting out, and when it falls back
+## Another build of the runtime, and when it refuses
 
-| Setting              | Effect                                                                    |
-| -------------------- | ------------------------------------------------------------------------- |
-| `DENEXT_DENO=stock`  | Everything runs on the Deno that started the CLI (deprecated: see below). |
-| `DENEXT_DENO=<path>` | That binary is used as the toolchain, unverified (one warning per run).   |
+| Setting              | Effect                                                                                                                                                                                                                  |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DENEXT_DENO=<path>` | That build of denext's runtime is used as the toolchain (one warning per run). Its `deno --version` must carry the `denext <version> (Brainwires)` line of `3.0.0-denext.8` or later; it is not pinned or hash-checked. |
+| `DENO_BIN=<path>`    | The same, for the `deno` the CLI's own child processes run, when `DENEXT_DENO` is unset.                                                                                                                                |
+| `DENEXT_DENO=stock`  | Refused since denext 5.0 (it used to run everything on the Deno that started the CLI).                                                                                                                                  |
 
-denext never falls back to another Deno on its own. On a platform with no pinned build, offline on
-first use, or behind a failed or mismatching download, a command that needs the toolchain stops
-with one error that says why, names the fix (`denext runtime install`) and the two explicit
-opt-outs above. A command that runs project code (`start`, `dev`, `build`, `job`, …) in a process
-that lacks the grants to install and run the toolchain (`--allow-run`, and read/write on the cache
-directory) stops too, rather than run on another Deno, where `Deno.SQL` (`postgresClient()`, the
-Prisma adapter) and the toolchain's other changes would be missing. That is the case for the
-least-privilege `start` task `denext create` scaffolds (`deno run --allow-net --allow-read
---allow-env --allow-write=.denext …`) when stock Deno runs it, so launch it on the toolchain
-instead: `denext task start` (a task's `deno` is the toolchain), the binary `denext runtime path`
-prints, or the Dockerfile / systemd unit that [`denext deploy prepare`](/docs/deploy) writes, which
-run the server on the toolchain directly. Started on the toolchain, that `start` spawns no child
-process, so it needs no `--allow-run`. Running `start` with `-A` (or with `--allow-run` and write
-access to the cache) also works: it re-runs itself on the toolchain. `DENEXT_DENO=stock` keeps the
-command on the Deno that started it. `denext runtime version` says which Deno a command runs on.
+denext never runs another Deno. On a platform with no pinned build, offline on first use, behind a
+failed or mismatching download, with `DENEXT_DENO=stock`, or with a `DENEXT_DENO` / `DENO_BIN` that
+is upstream Deno (or denext's runtime from before `3.0.0-denext.8`), a command stops with one error that
+says why and names the fix (`denext runtime install`). A command that runs project code (`start`,
+`dev`, `build`, `job`, …) in a process that lacks the grants to install and run the toolchain
+(`--allow-run`, and read/write on the cache directory) stops too, rather than run on another Deno,
+where `Deno.SQL` (`postgresClient()`, the Prisma adapter) and the toolchain's other changes would
+be missing. That is the case for the least-privilege `start` task `denext create` scaffolds
+(`deno run --allow-net --allow-read --allow-env --allow-write=.denext …`) when a plain `deno task`
+starts it on another Deno, so launch it on the toolchain instead: `denext task start` (a task's
+`deno` is the toolchain), the binary `denext runtime path` prints, or the Dockerfile / systemd
+unit that [`denext deploy prepare`](/docs/deploy) writes, which run the server on the toolchain
+directly. Started on the toolchain, that `start` spawns no child process, so it needs no
+`--allow-run`. Running `start` with `-A` (or with `--allow-run` and write access to the cache) also
+works: it re-runs itself on the toolchain. `denext runtime version` says which Deno a command runs
+on.
 
-`DENO_BIN`, when you set it, still decides which `deno` the CLI's own child processes run.
+A library call outside the CLI (a `build()` from your own script, `createTestApp()` under a plain
+`deno test`) runs on whatever Deno started it; the first bundle it makes refuses with the same fix
+unless that Deno is denext's runtime. Run such scripts and tests with `denext task` / `denext test`.
 
-### Stock Deno is deprecated
+## Upgrading to 5.0
 
-denext 5.0 drops stock Deno support: project code runs on denext's own Deno. Until then a command
-that runs project code on stock Deno says so once, with the fix, on stderr:
+denext 5.0 removed every stock-Deno path (the steps, CI changes and errors are in
+[Upgrading to denext 5.0](/docs/upgrading-to-5)):
 
-```
-denext: deprecated: DENEXT_DENO=stock runs this command on stock Deno. denext 5.0 drops stock Deno support.
-  Fix: unset DENEXT_DENO (`denext runtime install` fetches denext's Deno ahead). DENEXT_NO_DEPRECATION_WARNINGS=1 hides this notice.
-```
-
-| What runs on stock Deno                                                 | The fix                                                        |
-| ----------------------------------------------------------------------- | -------------------------------------------------------------- |
-| `DENEXT_DENO=stock`                                                     | unset it                                                       |
-| `DENEXT_DENO=<path>` at a stock Deno binary                             | point it at denext's Deno, or unset it                         |
-| `DENEXT_DESKTOP_RUNTIME=stock`                                          | unset it (the pinned runtime downloads on first use)           |
-| `desktop run` / `dev` falling back to the stock Deno Desktop runtime    | `denext runtime install`, and unset `DENEXT_DENO` / `DENO_BIN` |
-| the npm esbuild (the [esbuild](#esbuild) fallback)                      | `denext runtime install`                                       |
-| `createTestApp()` under a plain `deno test` / `deno task` on stock Deno | run it with `denext test` or `denext task <name>`              |
-
-The notice is printed once per process tree: the first one sets `DENEXT_STOCK_DEPRECATION_SHOWN=1`
-in the command's environment, so the processes it starts stay quiet.
-`DENEXT_NO_DEPRECATION_WARNINGS=1` hides it.
+- `DENEXT_DENO=stock` and `DENEXT_DESKTOP_RUNTIME=stock` are refused; unset them.
+- `DENEXT_DENO=<path>` and a `DENO_BIN` of yours must name a build of denext's runtime
+  (`3.0.0-denext.8` or later, told by its `--version` identity line).
+- A compiled `denext` no longer looks for a `deno` of yours (`~/.deno/bin`, PATH) when the toolchain
+  is missing; it refuses with `denext runtime install`.
+- Bundling, `deno desktop` packaging and Vitest files in `denext test` need the runtime: a plain
+  `deno test`, or a task that runs a `scripts/package-*.ts` straight on stock Deno, refuses. Use
+  `denext task …`, `denext desktop package` and `denext test`, which run on it. The
+  `desktop:package` tasks `denext create --desktop` writes run `denext desktop package` (extra
+  arguments after it reach the script: `deno task desktop:package --arch universal`), and
+  `denext upgrade` rewrites the `deno run -A scripts/package-*.ts` tasks an older `create` wrote
+  (one edited by hand is reported, not rewritten).
+- denext's library entry points — `build()`, `createTestApp()` and `probeApp()` — check the
+  runtime once per process before doing anything, and throw a `denext:` error naming
+  `denext runtime install` on any other Deno.
+- esbuild comes from the toolchain (or `ESBUILD_BINARY_PATH`); the npm `@esbuild/<platform>`
+  fallback and its `<DENO_DIR>/denext-esbuild/` cache are gone (delete that directory).
+- Platforms that run upstream Deno you don't control (Deno Deploy) still work; there,
+  `Deno.SQL` is missing, so give Postgres a postgres.js client with
+  [`fromPostgresJs`](/docs/database#postgres).
+- The 4.x deprecation notice for these paths is gone with them: each one is an error now, and
+  `DENEXT_NO_DEPRECATION_WARNINGS` / `DENEXT_STOCK_DEPRECATION_SHOWN` are no longer read.
+- `start.limits` and the lifecycle-script jail no longer check for a Deno without them: every
+  runtime denext 5.0 runs on has both, and `doctor` / `deps` refuse a `deno` that is not denext's.
 
 ## Packaged toolchain
 
@@ -273,7 +280,7 @@ binary runs (there is no `/lib64` loader): it fetches the pinned toolchain by it
 patches it for the Nix store and sets the variable in `denext`'s wrapper. Upgrading the package
 upgrades the toolchain with it, so `DENEXT_RUNTIME`, a project's runtime pin and
 `denext runtime use` don't apply there: when one of them names another version, the command says
-once that it is ignored and the packaged toolchain runs. An explicit `DENEXT_DENO=stock | <path>`
+once that it is ignored and the packaged toolchain runs. An explicit `DENEXT_DENO=<path>`
 still wins. The [revoked-runtimes list](#revoked-runtimes) is consulted as on every other path
 (the cached list, refreshed only when it is stale): a packaged version it revokes still runs, since
 the package installed no other, with a warning (once per command) naming the reason and the fix,
@@ -349,7 +356,7 @@ at all.
   pinned toolchain once the list no longer calls for the fallback, and `build --compile`,
   `desktop build` and `desktop package` ship the fallback only while the list picks it.
 - `DENEXT_REVOCATION_CHECK=0` turns the check off. A pin file override
-  (`DENEXT_TOOLCHAIN_PIN_FILE`) and `DENEXT_DENO=stock | <path>` are never checked.
+  (`DENEXT_TOOLCHAIN_PIN_FILE`) and `DENEXT_DENO=<path>` are never checked.
 
 The maintainers' two public keys (an active one and an offline backup, so a key rotates with no
 gap) are compiled into denext from 4.11.8; a list signed by neither is refused.
@@ -367,18 +374,11 @@ there is no `npm:esbuild` import. The binary it starts is, in order:
    version and SHA-256, the install extracts it from the already-verified zip, checks that hash,
    and records it in the stamp. Later runs re-hash it whenever its size or modification time
    changed.
-3. Otherwise — `DENEXT_DENO=stock`, plain stock Deno, a Deno with no bundled esbuild, or a
-   process that hasn't installed the toolchain — the official `@esbuild/<platform>` 0.25.5 npm
-   package's binary, cached in `<DENO_DIR>/denext-esbuild/`. It is copied from Deno's npm cache
-   when a copy there hashes to the pin, and otherwise downloaded from the registry
-   (`NPM_CONFIG_REGISTRY`, default `registry.npmjs.org`) with the tarball checked against its
-   pinned npm integrity and the binary against its pinned SHA-256 before it is made executable.
-   This fallback is [deprecated](#stock-deno-is-deprecated) and goes away in denext 5.0.
-
-A toolchain esbuild that does not match its pin (or is missing from the zip) is never installed:
-builds use the npm one and print one warning saying why. `denext runtime version` shows which
-esbuild the next build runs and where it comes from. An idle esbuild process never keeps a command
-alive.
+   Nothing else runs: a toolchain esbuild that does not match its pin (or is missing from the zip) is
+   never installed, and a build then refuses with the fix (`denext runtime install`, or point
+   `ESBUILD_BINARY_PATH` at an esbuild 0.25.5). Under a `DENEXT_DENO=<path>` build the pinned
+   toolchain's esbuild still runs. `denext runtime version` shows which esbuild the next build runs
+   and where it comes from. An idle esbuild process never keeps a command alive.
 
 ## Gleam
 
@@ -415,21 +415,20 @@ is never used unless you name it there.
 it every `deno` is the toolchain: Deno's task shell runs its own executable for a `deno …` step, and
 a shell script, `bash -c` or a Node tool the task starts that spawns `deno` finds the same binary
 on `PATH`. Only `deno` changes: the toolchain's own cache directory (which holds nothing else) goes
-first, and any other binary — stock Deno in `/usr/bin` or `~/.deno/bin`, a `DENEXT_DENO=<path>`
-override — is reached through a directory in the toolchain cache that holds only a `deno` link to
+first, and any other binary — a `DENEXT_DENO=<path>` build of the runtime — is reached through a directory in the toolchain cache that holds only a `deno` link to
 it, so `node`, `npm` or `python` resolve exactly as before. When `PATH` already finds that binary,
 nothing is added. Global flags before the verb go after it (`denext --config deno.json task p`
 runs `deno task --config deno.json p`).
 
-A plain `deno task` runs the `deno` inside a task's command on the Deno that started it — stock
-Deno, without the toolchain's Vitest/Jest compatibility or `Deno.SQL`. Run tasks through denext
+A plain `deno task` runs the `deno` inside a task's command on the Deno that started it — an
+upstream Deno on your PATH, without the toolchain's Vitest/Jest compatibility or `Deno.SQL`. Run tasks through denext
 instead, or write the step itself as a denext verb:
 
 ```jsonc
 {
   "tasks": {
     // denext's own test verb (`deno test -A` on the toolchain); what `denext create` scaffolds
-    "test": "deno run -A jsr:@denext/denext@^4.0.0/cli test",
+    "test": "deno run -A jsr:@denext/denext@^5.0.0/cli test",
     // or run any deno subcommand on it, arguments verbatim
     "test:raw": "denext deno test -A"
   }
@@ -462,8 +461,9 @@ denext deno coverage cov --lcov --output=cov.lcov
 The Vitest layer changes the code a module emits, so a module run by both passes has two
 profiles of two different scripts; the toolchain's `deno coverage` reports each through its own
 source map and merges the two reports line for line (a line run by either pass counts as covered).
-Run every pass and the report on the toolchain: stock Deno's `deno coverage` merges such profiles
-range by range, offsets into two different scripts, and under-reports the module.
+Run every pass and the report on the toolchain (`denext test --coverage` does): upstream Deno's
+`deno coverage` merges such profiles range by range, offsets into two different scripts, and
+under-reports the module.
 
 denext never rewrites the tasks in your existing `deno.json`; `denext doctor` names the tasks that
 call `deno test` directly so you can change them, or run them with `denext task`.
@@ -539,7 +539,8 @@ space freed; `--dry-run` only lists it, and `--json` reports it for scripts. The
 lock, so they never delete a download in progress.
 
 `denext doctor` reports the toolchain as one check: the pinned version, whether it is cached and
-verified, and whether the run is on it or on stock Deno, and why.
+verified, and whether the run is on it (and why not); `DENEXT_DENO=stock` or a `DENEXT_DENO` /
+`DENO_BIN` that is not denext's runtime fails the check.
 
 ## Native TypeScript 7 type checking
 
@@ -586,7 +587,8 @@ native check also:
 
 denext's own tooling reaches TypeScript in one place, `src/ts/`: the engine choice
 (`engine.ts`), the type check the dev overlay runs (`check.ts`) and TypeScript's program API for
-the parity extractors (`program-api.ts`, TypeScript 7.0's IPC client until 7.1's stable API).
+the parity extractors (`program-api.ts`, using TypeScript 7.1.2's stable `typescript/async` and
+`typescript/ast` APIs).
 
 ## TypeScript 7 language server
 
@@ -619,8 +621,8 @@ TypeScript 6 service:
 The editor runs whichever `deno` it finds, so point it at the toolchain: `denext runtime link`
 puts it on `PATH`, or set the Deno extension's `deno.path` to what `denext runtime path` prints.
 A `deno` that doesn't find `typescript-lsp/` beside itself downloads the same pinned build into
-`DENO_DIR` on first use and checks it against the integrity compiled into the runtime. Stock Deno
-has no TypeScript 7 backend and keeps its TypeScript 6 service.
+`DENO_DIR` on first use and checks it against the integrity compiled into the runtime. An upstream
+Deno has no TypeScript 7 backend and keeps its TypeScript 6 service.
 
 The backend learns a project's import map, `jsr:` / `npm:` packages and Deno's own types from the
 stock `tsconfig.json` + `.deno/` tree that `deno sync-types` generates, which it runs for each
@@ -690,10 +692,10 @@ and Arm64 (`desktop-ci`). What works:
 Not on Windows: `denext fastlane` and iOS builds (both need macOS).
 
 A `deno.json` `file:` target on another drive (an app on `C:` importing a checkout on `D:`, as
-`migrate --denext-local-path` writes) resolves on the toolchain, and so does a workspace member's
-mapping to a module on another drive. Stock
-Deno 2.9 still resolves it as `file:///C:/D:/…`, so under `DENEXT_DENO=stock` keep the project and
-its `file:` targets on one drive.
+`migrate --denext-local-path` writes, and a workspace member's mapping to a module on another
+drive) resolves on denext's Deno toolchain (every runtime denext 5.0 runs on). Upstream Deno 2.9
+resolves it as `file:///C:/D:/…`, so an editor or tool that runs it needs the project and its
+`file:` targets on one drive.
 
 ## A local denext checkout
 
@@ -899,10 +901,10 @@ grants `"net": true` (all a runtime before `3.0.0-rc.6` could take) and prints t
 its download hosts and cache, with your own `env` and `write` kept.
 
 **The runtime in use, not the pin.** `denext add` and `denext doctor` plan the jail for the Deno
-the install runs on: the pinned toolchain, or what `DENEXT_DENO=stock` / `DENEXT_DENO=<path>` or a
-`DENO_BIN` chose (its `deno --version`). Stock Deno has no jail, so nothing is written for it and
-doctor says which Deno it planned for; another release of denext's Deno gets its own defaults
-(on by default, host lists). `migrate`, `create` and `upgrade` configure the project for the
+the install runs on: the pinned toolchain, or the build of denext's runtime `DENEXT_DENO=<path>` or
+a `DENO_BIN` chose (its `deno --version`); doctor says which one it planned for, and refuses a
+`deno` that is not denext's runtime. Another release of denext's Deno gets its own defaults (host
+lists). `migrate`, `create` and `upgrade` configure the project for the
 pinned toolchain.
 
 `denext doctor` also says what the jail really does on the machine,
@@ -1044,14 +1046,14 @@ schemes sort in release order by semver (`2.9.7-denext.22` < `3.0.0-rc.1` < `3.0
 `3.0.0`), and denext accepts both: a pin, a `Deno.version.deno` and a `DENO_BIN` are compared that
 way. The Deno release a build is made from is the pin's `deno` field (2.9.7 up to `3.0.0-rc.3`,
 2.9.8 from `3.0.0-rc.4`): it is what a `Dockerfile`'s `denoland/deno` tag, `setup-deno` and the
-[Deno Desktop runtime](/docs/desktop-runtime)'s "Deno 2.9.8 exactly" check use. Releases are tagged
+[Deno Desktop runtime](/docs/desktop-runtime)'s build check (denext's Deno built from that release) use. Releases are tagged
 `denext-runtime-v<version>` on [Brainwires/deno](https://github.com/Brainwires/deno/releases). The
 toolchain's own `deno upgrade` is off from `3.0.0-rc.1` (it would replace denext's build with
-stock Deno): `denext upgrade` moves the pin, or `denext runtime install` fetches it.
+upstream Deno): `denext upgrade` moves the pin, or `denext runtime install` fetches it.
 
 ### Identity
 
-Telling denext's Deno from stock Deno: there is no upstream 3.0 (upstream Deno stays on its 2.9.x
+Telling denext's Deno from upstream Deno: there is no upstream 3.0 (upstream Deno stays on its 2.9.x
 LTS line, and denext's runtime is the forward line), but a version number alone still doesn't say
 whose runtime it is: any build can carry `3.0.0-rc.3` in its version. From `3.0.0-rc.3`
 denext's Deno carries an identity marker: `Deno.build.denext` (its version, a string; absent on
@@ -1067,9 +1069,10 @@ denext 3.0.0-rc.5 (Brainwires)
 denext recognises its toolchain and the `deno` a desktop build runs by that marker (in its own
 process by `Deno.build.denext`, for another binary by the `--version` line): whether a command
 already runs on the toolchain, `denext runtime version`, `denext doctor`, the native type check,
-the Deno release a Dockerfile or CI workflow is generated for, the desktop runtime's "Deno 2.9.8
-exactly" check and the direction-split network flags. A Deno without the marker is stock Deno whatever
-its number. A build from before the marker is recognised by its version only:
+the Deno release a Dockerfile or CI workflow is generated for, and the desktop runtime's build
+check. A Deno without the marker is upstream Deno
+whatever its number, and denext 5.0 refuses it. A build from before the marker is recognised by its
+version only (5.0 runs on none of them):
 `2.9.7-denext.N`, or exactly the pinned toolchain while the pin predates the marker (`3.0.0-rc.2`
 and earlier). A runtime release from `3.0.0-rc.3` must record the marker in its manifest
 (`cli.identity`), or `deno task desktop:pin-runtime` refuses it.
@@ -1164,7 +1167,9 @@ OS's text to speech ([Our Deno Desktop runtime](/docs/desktop-runtime#overlay-wi
 `3.0.0-denext.36` (there is no `3.0.0-denext.35` release; its build failed to sign) hardens the external permission broker's protocol v2 ([GHSA-hwpf-vw93-r9fx](https://github.com/Brainwires/deno/security/advisories/GHSA-hwpf-vw93-r9fx), [GHSA-4qvf-mqh2-vr9r](https://github.com/Brainwires/deno/security/advisories/GHSA-4qvf-mqh2-vr9r), [GHSA-24pj-m45j-9pjf](https://github.com/Brainwires/deno/security/advisories/GHSA-24pj-m45j-9pjf)) and `Deno.openRoot`, takes rtci 0.5's WebRTC security fixes, fixes the op contexts' lifetime, makes `fs.rm` retry like Node and remove read-only files on Windows, and moves Deno Desktop to laufey 0.9.3.
 `3.0.0-denext.37` adds the Origin Private File System (`navigator.storage`) and `Deno.dock.setProgress`, moves V8 to 15.6.75.97, takes rtci 0.6's WebRTC security fixes, and fixes a freed stream sink ([GHSA-rjpj-wv2g-9368](https://github.com/Brainwires/deno/security/advisories/GHSA-rjpj-wv2g-9368)), internal ops reachable from user code ([GHSA-qjq8-7hqp-ccpr](https://github.com/Brainwires/deno/security/advisories/GHSA-qjq8-7hqp-ccpr)), an unchecked native response pointer ([GHSA-fq38-8phh-2cfp](https://github.com/Brainwires/deno/security/advisories/GHSA-fq38-8phh-2cfp)) and a forked child's inherited IPC channel ([GHSA-h663-vw3h-5vrh](https://github.com/Brainwires/deno/security/advisories/GHSA-h663-vw3h-5vrh)), plus `node:sqlite` TEXT with a NUL, exit code 134 for `--abort-on-uncaught-exception` on Windows and `deno install -g`'s skipped-script advice. It is published on GitHub but the runtime channel doesn't offer it: its compatibility check found a type-declaration conflict with denext, and `3.0.0-denext.38` carries its fixes.
 `3.0.0-denext.38` carries `3.0.0-denext.37`'s work with the OPFS directory types fixed, moves V8 to 15.8.62.91 (Chrome Stable 158) and holds V8 to Chrome Stable, lets `worker.terminate()` interrupt a worker running synchronous code (with a V8 patch for optimized loops that create arrays), gives `Deno.serve` default header and keep-alive timeouts and size-limit options, keeps sub-millisecond file times in `Deno.stat` and `node:fs`, bounds a chunked request body's reads by its payload, runs the type checker on its own thread, adds `unix:$DENO_DESKTOP_IPC` and laufey 0.11.0's vibrancy `state` and `cornerRadius` to Deno Desktop, and fixes Node compatibility (dual-stack listening on Windows, `node:http` retries, zstd frames, `process.abort()`'s exit code on Windows, `node:test` and `Buffer`).
-The [runtime reference](/docs/runtime-reference) lists every addition by the version it arrived in.
+`3.0.0-denext.39` through `3.0.0-denext.49` advance Deno Desktop through laufey 0.19 (API 72): OS-attached child windows, native OS speech recognition, Browser Waves 2–4, native WebView tab suspension (`setSuspended` / `isSuspended`), per-tab CPU%, full-page and clipped WebView screenshots, per-cookie inspection and deletion (including `HttpOnly`), OS hardware media keys and system Now Playing integration, and strict per-tab process isolation (`isolatedProcess`).
+`3.0.0-denext.50` through `3.0.0-denext.52` bring the Node.js compatibility layer up to Node.js v26.15.1 parity (including post-quantum crypto `ML-KEM`, `ML-DSA`, and `SLH-DSA`), add native `aws-lc-rs` hybrid PQC verification for the runtime channel and desktop updater, and upgrade the WebRTC engine to `rtci` v1.3.0 (`rtci-host` 0.8.0).
+The [runtime reference](/docs/runtime-reference) lists every addition by the version it arrived in, and the [runtime re-pin runbook](/docs/runtime-repin) documents how denext pins a new runtime release.
 
 ### Support across denext releases
 
@@ -1173,9 +1178,8 @@ exactly one build (a SHA-256 per target, checked on download), the one it was te
 upgrading denext moves that pin with it. The bundled build is the fallback: a release from the
 [runtime channel](/docs/runtime-channel) chosen by `DENEXT_RUNTIME`, a project pin or your default
 (which the installer sets) runs instead when one is set, within the range this denext supports.
-`denext runtime version` names the release that runs and the rung that chose it. Until denext 5.0, `DENEXT_DENO=stock` works ([deprecated](#stock-deno-is-deprecated)): what
-needs the build (`Deno.SQL`, Vitest/Jest compatibility, the bundled esbuild) falls back or says why
-it can't.
+`denext runtime version` names the release that runs and the rung that chose it. From denext 5.0
+nothing runs without it: there is no stock-Deno fallback to fall back to.
 
 ### Bootstrapping
 
@@ -1184,4 +1188,5 @@ downloads the pinned build for the platform into `<DENO_DIR>/denext-deno/`, veri
 against the pin, records a stamp and re-runs itself on it. Every child process it starts (tasks,
 the UI, the MCP server, builds) finds that `deno` first on `PATH`. The `deno` on your `PATH` is never
 replaced (`denext runtime link` opts in), and a failed download stops the command with the fix
-(earlier versions fell back to stock Deno with one warning). The same download also carries esbuild 0.25.5.
+(denext before 4.0 fell back to stock Deno with one warning; 5.0 removed the opt-out too). The same
+download also carries esbuild 0.25.5.

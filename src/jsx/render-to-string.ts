@@ -64,29 +64,40 @@ export const VOID_ELEMENTS = new Set([
   "wbr",
 ]);
 
-const ESCAPE_RE = /[&<>"']/g;
-// Non-global twin of ESCAPE_RE for the fast-path membership test — `.test` on a
-// `/g` regex advances `lastIndex` and would desync across calls.
 const ESCAPE_TEST = /[&<>"']/;
-const ESCAPE_MAP: Record<string, string> = {
-  "&": "&amp;",
-  "<": "&lt;",
-  ">": "&gt;",
-  '"': "&quot;",
-  "'": "&#39;",
-};
 
 /** Escape `&`, `<`, `>`, `"`, and `'` so a string is safe as HTML text or attribute content. */
 export function escapeHtml(value: string): string {
-  // Fast path: the overwhelming majority of text/attribute values contain no
-  // special char, so skip the `.replace` callback machinery entirely.
-  if (!ESCAPE_TEST.test(value)) return value;
-  return value.replace(ESCAPE_RE, (c) => ESCAPE_MAP[c]);
+  // Fast path: V8's C++ Irregexp scans clean ASCII at SIMD speed (~60 ns/KB) and, on a match,
+  // tells us the exact index of the first special character so the JS loop skips the prefix.
+  const first = ESCAPE_TEST.exec(value);
+  if (first === null) return value;
+  const len = value.length;
+  let out = "";
+  let last = 0;
+  for (let i = first.index; i < len; i++) {
+    const ch = value.charCodeAt(i);
+    if (ch > 62) continue;
+    let esc: string;
+    if (ch === 38) esc = "&amp;";
+    else if (ch === 60) esc = "&lt;";
+    else if (ch === 62) esc = "&gt;";
+    else if (ch === 34) esc = "&quot;";
+    else if (ch === 39) esc = "&#39;";
+    else continue;
+    if (last !== i) out += value.slice(last, i);
+    out += esc;
+    last = i + 1;
+  }
+  return last < len ? out + value.slice(last) : out;
 }
 
-// Event-handler prop matcher, hoisted to a module constant (was re-created inline
-// per attribute in the hot serialization loop). Non-global, so `.test` is safe.
-const ON_ATTR_RE = /^on/i;
+/** Fast case-insensitive `on*` prefix test without regex overhead (`NaN | 32 === 32`). */
+function isOnAttr(name: string): boolean {
+  return (name.charCodeAt(0) | 32) === 111 && (name.charCodeAt(1) | 32) === 110;
+}
+
+const hasOwn = Object.prototype.hasOwnProperty;
 
 // The prop key providers stash their context payload under (the PROVIDER symbol
 // coerced to a string). Hoisted so serializeAttributes doesn't recompute
@@ -110,7 +121,7 @@ const ILLEGAL_ATTR_NAME = /[\s"'>/=<\u0000-\u001F\u007F]/;
  * reconciler's `setAttribute`.
  */
 export function isValidAttrName(name: string): boolean {
-  return name.length > 0 && !ILLEGAL_ATTR_NAME.test(name) && !ON_ATTR_RE.test(name);
+  return name.length > 0 && !isOnAttr(name) && !ILLEGAL_ATTR_NAME.test(name);
 }
 
 // URL-bearing attributes: the browser navigates to or loads a resource from the
@@ -686,11 +697,8 @@ export function renderToStringSync(node: VNodeChildren, options: RenderOptions =
 function renderToStr(children: VNodeChildren, ctx: RenderCtx): string | Promise<string> {
   const sub: string[] = [];
   const pending = renderChildrenInto(children, {
+    ...ctx,
     out: sub,
-    scopes: ctx.scopes,
-    dispatcher: ctx.dispatcher,
-    head: ctx.head,
-    ids: ctx.ids,
   });
   if (isThenable(pending)) return (pending as Promise<void>).then(() => sub.join(""));
   return sub.join("");
@@ -1171,6 +1179,17 @@ function hoistInto(
   head.title = t;
 }
 
+function appendHandlerMark(
+  dnxH: string,
+  rawName: string,
+  value: unknown,
+  resumable: boolean,
+): string {
+  const mark = handlerMark(rawName, value, resumable);
+  if (!mark) return dnxH;
+  return dnxH ? `${dnxH} ${mark}` : mark;
+}
+
 /**
  * Serialize a props object into an attribute string (leading space per attr).
  * `tag` (the host element name, when known) lets URL-attribute sanitization tell a
@@ -1186,20 +1205,20 @@ export function serializeAttributes(
   // the client can dispatch the handler without running the component (stage 4).
   let dnxH = "";
   const custom = isCustomElement(tag);
-  // Object.keys + index avoids the [key, value] tuple array Object.entries
-  // allocates per element (a real cost on prop-heavy nodes).
-  const keys = Object.keys(props);
-  for (let i = 0; i < keys.length; i++) {
-    const rawName = keys[i];
-    if (STRUCTURAL_PROPS.has(rawName)) continue;
+  // `for...in` + hasOwn avoids allocating the Object.keys array on every host element.
+  for (const rawName in props) {
+    if (!hasOwn.call(props, rawName)) continue;
+    if (
+      rawName === "children" || rawName === "key" || rawName === "ref" ||
+      STRUCTURAL_PROPS.has(rawName)
+    ) continue;
     const value = props[rawName];
     // Event handlers are client-only; skip during SSR. Match case-INsensitively:
     // React-style `onClick` AND lowercase HTML-native names (`onmouseover`,
     // `onerror`, …). The lowercase forms would otherwise pass `isValidAttrName`
     // and emit a live handler attribute — an XSS sink for `<div {...untrusted}>`.
-    if (ON_ATTR_RE.test(rawName)) {
-      const mark = handlerMark(rawName, value, resumable);
-      if (mark) dnxH += (dnxH ? " " : "") + mark;
+    if (isOnAttr(rawName)) {
+      dnxH = appendHandlerMark(dnxH, rawName, value, resumable);
       continue;
     }
     out += attributeFor(rawName, value, tag, custom, props);

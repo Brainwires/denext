@@ -21,7 +21,7 @@ import {
   toFileUrl,
 } from "@std/path";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { type Directive, readDirective } from "./directives.ts";
+import { type Directive, readDirective, scanDirective } from "./directives.ts";
 import { referencedActionExports } from "./action-references.ts";
 import { canonicalPath } from "./canonical-path.ts";
 import { clientIdFor, serverModuleIdFor, shortHash } from "./boundary-ids.ts";
@@ -77,6 +77,43 @@ interface DenoInfoSpan {
   start?: { line?: number; character?: number };
 }
 
+/** Enqueue unseen runtime (`dep.code`) dependency specifiers of `mod`. */
+function enqueueRuntimeDeps(
+  mod: DenoInfoModule,
+  seen: Set<string>,
+  queue: string[],
+): void {
+  if (!mod.dependencies) return;
+  for (const dep of mod.dependencies) {
+    const next = dep.code?.specifier;
+    if (next && !seen.has(next)) queue.push(next);
+  }
+}
+
+/**
+ * Breadth-first walk over runtime (`dep.code`) edges in `byId` starting from `roots`.
+ * `visit` returns `"continue"` to descend into `id`'s dependencies, `"skip"` to skip descending,
+ * or `"stop"` to halt early (returning `true`).
+ */
+function walkRuntimeGraph(
+  byId: Map<string, DenoInfoModule>,
+  roots: string[],
+  visit: (id: string, mod: DenoInfoModule | undefined) => "continue" | "skip" | "stop",
+): boolean {
+  const seen = new Set<string>();
+  const queue = [...roots];
+  for (let head = 0; head < queue.length; head++) {
+    const id = queue[head];
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const mod = byId.get(id);
+    const action = visit(id, mod);
+    if (action === "stop") return true;
+    if (action === "continue" && mod) enqueueRuntimeDeps(mod, seen, queue);
+  }
+  return false;
+}
+
 /**
  * The modules reachable from `root` through RUNTIME import edges only. `deno info` lists
  * every module in the graph, including ones reached solely through `import type` — which
@@ -89,23 +126,14 @@ function runtimeReachable(
   info: DenoInfo,
   roots: string[],
   enter: (m: DenoInfoModule) => boolean = () => true,
+  byId: Map<string, DenoInfoModule> = new Map(info.modules.map((m) => [m.specifier, m])),
 ): DenoInfoModule[] {
-  const byId = new Map(info.modules.map((m) => [m.specifier, m]));
-  const seen = new Set<string>();
   const out: DenoInfoModule[] = [];
-  const queue = [...roots];
-  while (queue.length > 0) {
-    const id = queue.shift()!;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    const m = byId.get(id);
-    if (!m || !enter(m)) continue;
+  walkRuntimeGraph(byId, roots, (_id, m) => {
+    if (!m || !enter(m)) return "skip";
     out.push(m);
-    for (const dep of m.dependencies ?? []) {
-      const next = dep.code?.specifier;
-      if (next) queue.push(next);
-    }
-  }
+    return "continue";
+  });
   return out;
 }
 
@@ -785,6 +813,16 @@ export function isUnderFrameworkSrc(filePath: string, fwSrc: string): boolean {
   return filePath === fwSrc || filePath.startsWith(fwSrc + SEPARATOR);
 }
 
+/** Resolve the framework's `src/` prefix once (following symlinks when on disk). */
+async function resolvedFrameworkSrc(): Promise<string> {
+  const fwRoot = frameworkRoot();
+  let fwSrc = fwRoot.includes("://") ? new URL("src", fwRoot).href : join(fwRoot, "src");
+  try {
+    fwSrc = await Deno.realPath(fwSrc);
+  } catch { /* framework src not on disk */ }
+  return fwSrc;
+}
+
 /**
  * The local modules `entryFiles` reach, without the framework's own source: its modules are
  * local `file://` too in a source checkout / monorepo, but are never app modules. The exclusion
@@ -794,17 +832,7 @@ export function isUnderFrameworkSrc(filePath: string, fwSrc: string): boolean {
  * modules are already excluded as non-`file://`.)
  */
 async function appLocalModules(entryFiles: string[]): Promise<string[]> {
-  // frameworkRoot() is a filesystem path for a local checkout, but the remote framework URL
-  // when run from JSR — `join` would corrupt a URL's `//`, so build the src ref per scheme.
-  const fwRoot = frameworkRoot();
-  let fwSrc = fwRoot.includes("://") ? new URL("src", fwRoot).href : join(fwRoot, "src");
-  // Resolve symlinks so a symlinked checkout (the framework linked into a monorepo)
-  // still matches the realpath'd module paths `deno info` reports. If the src tree
-  // isn't on disk (a jsr install), keep the logical path — those modules are
-  // non-file:// and already excluded upstream.
-  try {
-    fwSrc = await Deno.realPath(fwSrc);
-  } catch { /* framework src not on disk */ }
+  const fwSrc = await resolvedFrameworkSrc();
   // The crawl's own paths need the same canonical spelling: an import map can name the checkout
   // through a symlink, and its modules then arrive under that spelling (see canonical-path.ts).
   return await crawlLocalModules(entryFiles, {
@@ -1058,25 +1086,106 @@ export function routeEntryFiles(r: RouteEntrySource): string[] {
   return entries;
 }
 
+/** Whether `roots` reach any specifier in `triggers` over `byId` (in-memory BFS, O(edges)). */
+function reachesAnyTrigger(
+  byId: Map<string, DenoInfoModule>,
+  roots: string[],
+  triggers: Set<string>,
+): boolean {
+  if (triggers.size === 0) return false;
+  return walkRuntimeGraph(byId, roots, (id) => triggers.has(id) ? "stop" : "continue");
+}
+
+/** Local (non-framework) `file://` modules reachable in `graph`. */
+function collectLocalGraphModules(
+  graph: ModuleGraph,
+  byId: Map<string, DenoInfoModule>,
+  fwSrc: string,
+): Array<{ specifier: string; filePath: string }> {
+  const localModules: Array<{ specifier: string; filePath: string }> = [];
+  for (const m of runtimeReachable(graph.info, graph.roots, undefined, byId)) {
+    if (m.error || !m.specifier.startsWith("file://")) continue;
+    const filePath = fromFileUrl(m.specifier);
+    if (
+      isUnderFrameworkSrc(filePath, fwSrc) || isUnderFrameworkSrc(canonicalPath(filePath), fwSrc)
+    ) {
+      continue;
+    }
+    localModules.push({ specifier: m.specifier, filePath });
+  }
+  return localModules;
+}
+
+/** Specifiers among `localModules` that declare a client boundary, live view, or npm client dep. */
+async function findBoundaryTriggers(
+  localModules: Array<{ specifier: string; filePath: string }>,
+  npm: BoundaryManifestOptions["npm"],
+): Promise<Set<string>> {
+  const triggers = new Set<string>();
+  if (npm && localModules.length > 0) {
+    await npmBoundaryFor(localModules.map((m) => m.filePath), npm).catch(() => {});
+    for (const { specifier, filePath } of localModules) {
+      if ((npmBoundaryCache.get(filePath)?.client.length ?? 0) > 0) triggers.add(specifier);
+    }
+  }
+  await Promise.all(
+    localModules.map(async ({ specifier, filePath }) => {
+      if (triggers.has(specifier)) return;
+      const src = await Deno.readTextFile(filePath).catch(() => "");
+      if (scanDirective(src) === "client" || /\bdefineLiveView\b/.test(src)) {
+        triggers.add(specifier);
+      }
+    }),
+  );
+  return triggers;
+}
+
+/** Single-pass route classification over the union `deno info` graph. */
+async function classifyRoutesWithUnionGraph(
+  union: string[],
+  unionGraph: ModuleGraph,
+  routeEntries: Array<{ routePath: string; entries: string[] }>,
+  opts: Pick<BoundaryManifestOptions, "npm">,
+): Promise<Set<string>> {
+  const byId = new Map(unionGraph.info.modules.map((m) => [m.specifier, m]));
+  const rootByEntry = new Map(union.map((entry, i) => [entry, unionGraph.roots[i]]));
+  const fwSrc = await resolvedFrameworkSrc();
+  const localModules = collectLocalGraphModules(unionGraph, byId, fwSrc);
+  const triggers = await findBoundaryTriggers(localModules, opts.npm);
+  const out = new Set<string>();
+  for (const r of routeEntries) {
+    const roots = r.entries
+      .map((e) => rootByEntry.get(e))
+      .filter((u): u is string => u !== undefined);
+    if (reachesAnyTrigger(byId, roots, triggers)) out.add(r.routePath);
+  }
+  return out;
+}
+
 export async function computeBoundaryRoutes(
   appDir: string,
   routes: Array<RouteEntrySource & { routePath: string }>,
   opts: Pick<BoundaryManifestOptions, "npm"> = {},
 ): Promise<Set<string>> {
-  const out = new Set<string>();
-  // ONE crawl over every route's entries primes the graph cache; each route's classification
-  // below is then a BFS over it instead of its own `deno info` process (and, with `npm`, one
-  // esbuild walk primes the npm boundary cache the same way).
-  const union = [...new Set(routes.flatMap(routeEntryFiles))];
-  if (union.length > 0) await denoInfoGraph(union).catch(() => {});
-  if (opts.npm && union.length > 0) {
-    await npmBoundaryFor(await crawlLocalModules(union).catch(() => []), opts.npm).catch(() => {});
+  if (routes.length === 0) return new Set();
+  const routeEntries = routes.map((r) => ({ routePath: r.routePath, entries: routeEntryFiles(r) }));
+  const union = [...new Set(routeEntries.flatMap((r) => r.entries))];
+  if (union.length === 0) return new Set();
+
+  // Fast O(M) single-pass classification over the union graph: build `byId` once, scan each
+  // unique local app module once (directive + defineLiveView + optional npm client boundary),
+  // then classify every route via an in-memory BFS with zero redundant disk I/O or regex scans.
+  const unionGraph = await denoInfoGraph(union).catch(() => null);
+  if (unionGraph) {
+    return await classifyRoutesWithUnionGraph(union, unionGraph, routeEntries, opts);
   }
+
+  // Fallback when the union graph itself failed (e.g. one broken route entry): classify per route.
+  const out = new Set<string>();
   await Promise.all(
-    routes.map(async (r) => {
-      const entries = routeEntryFiles(r);
-      const bm = await buildBoundaryManifest(appDir, entries, opts);
-      if (bm.client.size > 0 || await reachesLiveView(entries)) out.add(r.routePath);
+    routeEntries.map(async (r) => {
+      const bm = await buildBoundaryManifest(appDir, r.entries, opts);
+      if (bm.client.size > 0 || await reachesLiveView(r.entries)) out.add(r.routePath);
     }),
   );
   return out;

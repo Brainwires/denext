@@ -61,7 +61,7 @@ Deno.test("monorepo root deno.json: explicit members, root-only fields, shared o
   const root = JSON.parse(content(monorepoFiles({ dir: ROOT }), "deno.json")) as Json;
   // Listed one by one (a glob member works too, but the root says exactly what it holds).
   assertEquals(root.workspace, ["./apps/web", "./packages/ui", "./packages/shared"]);
-  assertEquals(root.unstable, ["no-legacy-abort"]);
+  assertEquals(root.unstable, undefined);
   assertEquals(root.allowScripts, { deny: ["npm:@parcel/watcher"] });
   assertEquals((root.compilerOptions as Json).jsxImportSource, "denext");
   assertEquals((root.lint as Json).plugins, [`jsr:@denext/denext@^${VERSION}/lint-plugin`]);
@@ -129,7 +129,7 @@ Deno.test("monorepo app: a normal app that imports the shared packages by name",
   const files = scaffoldFiles(opts);
   const config = JSON.parse(content(files, "deno.json")) as Json;
   // Fields a member may not set (Deno warns), and the lint the root shares, stay at the root.
-  for (const key of ["allowScripts", "unstable", "lint"]) assertEquals(config[key], undefined, key);
+  for (const key of ["allowScripts", "lint"]) assertEquals(config[key], undefined, key);
   assertEquals((config.compilerOptions as Json).jsxImportSource, "denext");
   assertStringIncludes(content(files, "app/layout.tsx"), 'import "@my-shop/ui/styles.css";');
   const page = content(files, "app/page.tsx");
@@ -152,7 +152,7 @@ Deno.test("monorepo app: the minimal template renders the shared Card", () => {
 
 Deno.test("a standalone app keeps every root field (no monorepo scope)", () => {
   const config = JSON.parse(denoJson({ dir: "/x" })) as Json;
-  for (const key of ["allowScripts", "unstable", "lint"]) assert(config[key] !== undefined, key);
+  for (const key of ["allowScripts", "lint"]) assert(config[key] !== undefined, key);
   const page = content(scaffoldFiles({ dir: "/x" }), "app/page.tsx");
   assert(!page.includes("Card"), page);
 });
@@ -219,9 +219,10 @@ Deno.test("pinEligibleFiles: one plan moves the pin in every config", async () =
     const ago = (h: number) => new Date(now.getTime() - h * 3_600_000).toISOString();
     // This release is inside Deno's two-day hold; an older one is past it.
     const lookups: UpgradeLookups = {
+      // @denext/auth is versioned with denext, each release pinning its own denext exactly.
       versions: (name) =>
         Promise.resolve(
-          name === "@denext/denext"
+          name === "@denext/denext" || name === "@denext/auth"
             ? {
               latest: VERSION,
               versions: ["4.0.0", VERSION],
@@ -229,7 +230,7 @@ Deno.test("pinEligibleFiles: one plan moves the pin in every config", async () =
             }
             : null,
         ),
-      denextRange: () => Promise.resolve(null),
+      denextRange: (name, version) => Promise.resolve(name === "@denext/auth" ? version : null),
     };
     const out = await pinEligibleFiles(paths, dir, {
       lookups,
@@ -237,11 +238,13 @@ Deno.test("pinEligibleFiles: one plan moves the pin in every config", async () =
       now,
     });
     assert(out.ok, out.error);
-    assertEquals(out.notes.length, 1);
+    // One hold line per package: denext, and @denext/auth beside it.
+    assertEquals(out.notes.length, 2);
     for (const path of paths.slice(0, 3)) {
       const text = await Deno.readTextFile(path);
       assertStringIncludes(text, "jsr:@denext/denext@^4.0.0", path);
       assert(!text.includes(`@denext/denext@^${VERSION}`), path);
+      assert(!text.includes(`@denext/auth@^${VERSION}`), path);
     }
     // Nothing old enough: an error, and no file touched.
     const none: UpgradeLookups = {

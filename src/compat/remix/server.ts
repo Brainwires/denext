@@ -17,7 +17,11 @@ import { h } from "../../../mod.ts";
 import { safeRedirectLocation } from "../../server/config.ts";
 import { verifyOrigin } from "../../server/origin-check.ts";
 import { fromBase64Url, hmacSign, hmacVerify, toBase64Url } from "../../server/session.ts";
-import { signRevalidationToken, verifyRevalidationToken } from "./revalidation-sign.ts";
+import {
+  revalidationAuthBinding,
+  signRevalidationToken,
+  verifyRevalidationToken,
+} from "./revalidation-sign.ts";
 import { currentContext, headers as requestHeaders } from "../../server/request-context.ts";
 import type { RequestContext } from "../../server/request-context.ts";
 import {
@@ -830,8 +834,9 @@ async function resolveRouteRender(
   const loaderData = kept.kept
     ? kept.data
     : await runLoaderOnce(options.id, options.loader, options.params, options.middleware);
+  const authBinding = revalidationAuthBinding(currentContext()?.request);
   const loaderToken = options.shouldRevalidate
-    ? signRevalidationToken(options.id, options.params, loaderData)
+    ? signRevalidationToken(options.id, options.params, loaderData, undefined, authBinding)
     : undefined;
   const formAction = bindAction(options.action, options.id, options.params, options.middleware);
   recordServerMatch(options.id, options.params, loaderData, options.handle);
@@ -941,7 +946,8 @@ function keptLoaderData(
     ? rawParams as Record<string, string>
     : options.params;
   const echoedData = input.data[options.id];
-  if (!verifyRevalidationToken(token, options.id, currentParams, echoedData)) {
+  const authBinding = revalidationAuthBinding(req);
+  if (!verifyRevalidationToken(token, options.id, currentParams, echoedData, authBinding)) {
     return { kept: false };
   }
   // `shouldRevalidate` returns TRUE to re-run; keep prior data ONLY when it returns false.
@@ -1405,7 +1411,7 @@ export function createSessionStorage(strategy: SessionIdStorageStrategy): Sessio
       const parsed = cookieHeader ? await c.parse(cookieHeader, options) : null;
       const id = typeof parsed === "string" && parsed.length > 0 ? parsed : null;
       const data = id ? await strategy.readData(id) : null;
-      return createSession(data ?? {}, id ?? "");
+      return createSession(data ?? {}, data ? id! : "");
     },
     async commitSession(session, options) {
       let id = session.id;

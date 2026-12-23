@@ -18,7 +18,7 @@ import { createRequestContext, runWithContext } from "../src/server/request-cont
 import { applyPlugins, resetPlugins, runPluginTeardown } from "../src/plugin/mod.ts";
 import type { DenextConfig } from "../src/server/config.ts";
 import type { ModuleLoader } from "../src/server/types.ts";
-import { denextAuth } from "../src/server/auth/mod.ts";
+import { denextAuth } from "../packages/auth/src/mod.ts";
 import { resetChannels } from "../src/runtime/channel.ts";
 import { backend } from "../packages/backend/mod.ts";
 import { broadcast as serverBroadcast } from "../packages/backend/server.ts";
@@ -77,7 +77,7 @@ import {
   installSupabaseKeys,
   resolveSupabaseKeys,
   signSupabaseJwt,
-} from "../src/server/auth/gotrue/keys.ts";
+} from "../src/server/supabase-keys.ts";
 import type { TableChangesFrame } from "../packages/backend/src/realtime-shared.ts";
 import { fakeRealtimeClient } from "./helpers/fake-realtime-client.ts";
 import { authConfig, cookieFor, settle, until } from "./helpers/realtime-harness.ts";
@@ -1177,9 +1177,9 @@ Deno.test({
       assertEquals(r.binds[0].init.scope, scopeOf(A));
       const permsBefore = r.perms.length;
 
-      // The same subject: rescoped in place.
+      // The same subject: rescoped in place, and private channel policies are re-evaluated.
       c.send(joined.joinRef, null, "realtime:t1", "access_token", { access_token: "user-a2" });
-      await until(() => r.binds[0].scopes.length === 2);
+      await until(() => r.binds[0].scopes.length === 2 && r.perms.length === permsBefore + 1);
       assertEquals(r.binds.length, 1);
 
       // Another subject: the bindings are re-created as them, the policies evaluated again.
@@ -1187,7 +1187,7 @@ Deno.test({
       await until(() => r.binds.length === 2);
       assert(r.binds[0].stopped);
       assertEquals(r.binds[1].init.scope, scopeOf(B));
-      assertEquals(r.perms.length, permsBefore + 1);
+      assertEquals(r.perms.length, permsBefore + 2);
 
       // An expired token closes the channel, with a system message.
       c.send(joined.joinRef, null, "realtime:t1", "access_token", { access_token: expired });

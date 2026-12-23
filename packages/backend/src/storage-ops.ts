@@ -580,13 +580,16 @@ async function removeVersioned(
 ): Promise<ObjectRow[]> {
   const out: ObjectRow[] = [];
   for (const { key, versionId } of entries) {
-    const row = await rt.meta.checkDelete(bucket.name, key, versionId, actor);
-    if (!row) continue;
-    out.push(
-      versionId === undefined && isVersioned(bucket)
-        ? await deleteCurrent(rt, bucket, row)
-        : await deleteVersion(rt, bucket, row),
-    );
+    if (versionId !== undefined) {
+      const deleted = await deleteVersion(rt, bucket, key, versionId, actor);
+      if (deleted) out.push(deleted);
+    } else if (isVersioned(bucket)) {
+      const deleted = await deleteCurrent(rt, bucket, key, actor);
+      if (deleted) out.push(deleted);
+    } else {
+      const deleted = await removeCurrent(rt, bucket, [key], actor);
+      out.push(...deleted);
+    }
   }
   return out;
 }

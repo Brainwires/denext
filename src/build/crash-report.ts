@@ -48,19 +48,18 @@ export function crashReportUrlProblem(value: string): string | null {
 
 /**
  * Whether a CLI child on `runtime` reads the crash-report variables: denext's Deno from
- * 3.0.0-denext.5, or a `DENEXT_DENO=<path>` build (`"path"`), whose version is unknown (the
- * variables are harmless where they are not read).
+ * 3.0.0-denext.5.
  *
- * @param runtime The child's toolchain marker (a version or `"path"`), `undefined` for stock Deno.
+ * @param runtime The child's toolchain marker (its version), `undefined` when it is not known.
  * @returns Whether to hand it the application name.
  */
 function readsCrashReportEnv(runtime: string | undefined): boolean {
-  return runtime === "path" || (runtime !== undefined && supportsCrashReports(runtime));
+  return runtime !== undefined && supportsCrashReports(runtime);
 }
 
 /** What decides the application name a CLI hop gets. */
 export interface CrashReportAppInputs {
-  /** The child's runtime: a toolchain marker (a version or `"path"`), `undefined` for stock Deno. */
+  /** The child's runtime: its toolchain marker (a version), `undefined` when it is not known. */
   readonly runtime: string | undefined;
   /** Reads this process's environment. */
   readonly env: (name: string) => string | undefined;
@@ -104,10 +103,10 @@ function destination(value: string): string {
 /**
  * The `denext doctor` check of `DENEXT_CRASH_REPORT_URL`: `null` while it is unset; a warning
  * when the runtime would ignore it (`http:`, a `file://` host, not a URL) or when the running
- * Deno sends no reports (stock Deno, or denext's before 3.0.0-denext.5).
+ * Deno sends no reports (denext's before 3.0.0-denext.5).
  *
  * @param env Reads the environment.
- * @param runtime The running Deno's denext version (`Deno.build.denext`), `undefined` for stock.
+ * @param runtime The running Deno's denext version (`Deno.build.denext`), `undefined` when absent.
  * @returns The check, or `null`.
  */
 export function crashReportCheck(
@@ -128,7 +127,7 @@ export function crashReportCheck(
   }
   if (runtime === undefined || !supportsCrashReports(runtime)) {
     const on = runtime === undefined
-      ? "stock Deno sends no crash reports"
+      ? "this Deno is not denext's runtime and sends no crash reports"
       : `denext's Deno ${runtime} sends none`;
     return {
       name,
@@ -153,7 +152,7 @@ export interface CrashReportTestOptions {
   readonly env: (name: string) => string | undefined;
   /** The toolchain's `deno`. */
   readonly deno: string;
-  /** Its marker: a version, `"path"` (a `DENEXT_DENO=<path>` build) or `undefined` (stock). */
+  /** Its marker (its version), `undefined` when it is not known. */
   readonly runtime: string | undefined;
   /** denext's version (the application name). */
   readonly version: string;
@@ -261,10 +260,9 @@ function selftestRefusal(value: string | undefined, runtime: string | undefined)
   if (problem) return `${CRASH_REPORT_URL_ENV} ${problem}`;
   if (!readsCrashReportEnv(runtime)) {
     return runtime === undefined
-      ? "stock Deno sends no crash reports: run this on denext's Deno toolchain " +
-        "(unset DENEXT_DENO=stock)"
-      : `denext's Deno ${runtime} sends no crash reports (a newer toolchain does): ` +
-        "upgrade denext";
+      ? "this Deno is not denext's runtime and sends no crash reports: run this on denext's " +
+        "Deno toolchain (`denext runtime install`)"
+      : `denext's Deno ${runtime} does not support crash reports: upgrade denext`;
   }
   return null;
 }
@@ -292,7 +290,7 @@ export async function crashReportTest(
   const env: Record<string, string> = {
     [CRASH_REPORT_URL_ENV]: value,
     [CRASH_REPORT_SELFTEST_ENV]: "1",
-    ...crashReportAppEnv({ ...options, runtime: "path" }),
+    ...crashReportAppEnv(options),
   };
   const { code, stderr, timedOut } = await (options.run ?? runSelftest)(options.deno, env);
   if (timedOut) {

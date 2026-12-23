@@ -100,11 +100,20 @@ Deno.test("HSTS is configurable: includeSubDomains/preload/maxAge and disable", 
 Deno.test("L9: a page response varies on the soft-nav header", async () => {
   // The same URL yields full HTML to a hard request but a Flight/soft variant to
   // a soft nav (x-denext-nav), so any intermediary cache must key on that header.
+  // A tiny page (< 1 KB) has a known Content-Length below the compression threshold
+  // and is always sent as identity, so it does not add Accept-Encoding; a larger page does.
   const app = appWith();
   const res = await app(new Request("http://localhost/"));
   await res.text();
-  // …and on Accept-Encoding: the page is a compressible type (response compression).
-  assertEquals(res.headers.get("vary"), "x-denext-nav, Accept-Encoding");
+  assertEquals(res.headers.get("vary"), "x-denext-nav");
+
+  const bigApp = createApp({
+    getManifest: manifest,
+    load: () => Promise.resolve({ default: () => h("p", null, "x".repeat(2048)) }),
+  });
+  const bigRes = await bigApp(new Request("http://localhost/"));
+  await bigRes.text();
+  assertEquals(bigRes.headers.get("vary"), "x-denext-nav, Accept-Encoding");
 });
 
 Deno.test("M1: a dynamic (cookies-reading) page is uncacheable by a shared cache", async () => {
@@ -131,7 +140,7 @@ Deno.test("M1: a static page is not marked no-store", async () => {
   const res = await app(new Request("http://localhost/"));
   await res.text();
   assertEquals(res.headers.get("cache-control"), null);
-  assertEquals(res.headers.get("vary"), "x-denext-nav, Accept-Encoding"); // no Cookie
+  assertEquals(res.headers.get("vary"), "x-denext-nav"); // no Cookie
 });
 
 Deno.test("an app-set header overrides the default", async () => {

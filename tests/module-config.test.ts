@@ -167,7 +167,7 @@ Deno.test("a scaffolded app's map, passed to the CLI with --config, anchors noth
       "denext/server": `${fw}src/server/mod.ts`,
       "denext/client": `${fw}src/client/mod.ts`,
       "denext/testing": `${fw}src/testing/mod.ts`,
-      "denext/auth": `${fw}src/server/auth/public.ts`,
+      "@denext/auth": `${fw}packages/auth/mod.ts`,
       "denext/deploy": `${fw}src/deploy/mod.ts`,
     });
     await Deno.writeTextFile(join(dir, "deno.json"), JSON.stringify(cfg, null, 2));
@@ -225,7 +225,7 @@ Deno.test("a re-exec the CLI may not spawn fails with the way out, not NotCapabl
       cwd: dir,
       // stdin is null (no terminal): Deno cannot ask for --allow-run, so the CLI refuses up front
       // On stock Deno: the module gate's refusal, past the toolchain gate's (scaffold-start.test.ts).
-      env: { NO_COLOR: "1", DENEXT_DENO: "stock" },
+      env: { NO_COLOR: "1", DENEXT_DENO: Deno.execPath() },
     });
     const stderr = new TextDecoder().decode(out.stderr);
     assert(out.code !== 0, stderr);

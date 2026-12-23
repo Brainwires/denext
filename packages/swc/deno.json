@@ -1,6 +1,7 @@
 {
   "name": "@denext/swc",
   "version": "76.0.2",
+  "license": "Apache-2.0",
   "exports": "./mod.ts",
   "denext": { "catalog": { "kind": "library" } },
   "publish": {

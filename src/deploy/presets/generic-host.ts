@@ -11,7 +11,7 @@ import { basename } from "@std/path";
 import type { DeployAdapter, DeployContext } from "../adapter.ts";
 import type { DeployManifest } from "../manifest.ts";
 import { appName, header } from "./shared.ts";
-import { splitNetFlag, toolchainNetSplit } from "../../build/net-permissions.ts";
+import { splitNetFlag } from "../../build/net-permissions.ts";
 import {
   LIMITS_APPLIED_ENV,
   pinnedLimitFlags,
@@ -192,7 +192,7 @@ function toolchainNet(
   port: number | null,
 ): readonly string[] {
   const net = manifest.permissions.net;
-  if (!net || !toolchainNetSplit()) return words;
+  if (!net) return words;
   const scoped = (values: readonly string[]) => values.includes("*") ? undefined : values;
   const own = manifest.server.tls ? [`:${port}`, `[::]:${port}`] : [`127.0.0.1:${port}`];
   const listen = scoped(net.listen) ?? (port === null ? undefined : own);
@@ -202,7 +202,7 @@ function toolchainNet(
 /**
  * The unit's idle-trim lines: `DENO_UNSTABLE_IDLE_TRIM=1` when the manifest asks for it
  * (`server.idleTrim`) and `ExecStart` runs on the toolchain `build.sh` links (a `--compile`
- * executable has it baked in; another `deno` may be stock). Before the env file, which may set
+ * executable has it baked in; another `deno` may not be denext's runtime). Before the env file, which may set
  * `DENO_UNSTABLE_IDLE_TRIM=0` to turn it off.
  */
 function idleTrimLines(manifest: DeployManifest, o: Resolved): string {

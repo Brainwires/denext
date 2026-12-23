@@ -15,10 +15,18 @@ import {
 import { type IsoNavPayload, renderDocument, serializeFlightNav } from "./document.ts";
 import { resolveCsp } from "./csp.ts";
 import { isRedirect } from "../runtime/error-boundary.ts";
-import { safeRedirectLocation } from "./config.ts";
+import { matchPattern, safeRedirectLocation } from "./config.ts";
 import { isAbortError } from "./abort.ts";
 import { isRegenRequest, reportRequestError } from "./app-config.ts";
-import { finalize, finalizeLacking, type RequestState } from "./pipeline-state.ts";
+import {
+  addInjectedHeader,
+  finalize,
+  finalizeLacking,
+  type RequestState,
+} from "./pipeline-state.ts";
+import { matcherSpellings, type MiddlewareRunner } from "./middleware.ts";
+import { copyRemoteAddr } from "./remote-addr.ts";
+import { createRequestContext, runWithContext } from "./request-context.ts";
 import { resolveFlightLoader } from "./flight-routing.ts";
 import {
   augmentPageMetadata,
@@ -77,7 +85,7 @@ async function preparePageRequest(
   { manifest, matched, localeInfo, soft, routingPath }: MatchedPageRequest,
 ): Promise<PageRequest> {
   const { config } = state.app;
-  const base = withSlotState(state, manifest, matched, soft, routingPath);
+  const base = await withSlotState(state, manifest, matched, soft, routingPath);
   const page = localeInfo
     ? { route: base.route, params: { ...base.params, locale: localeInfo.locale } }
     : base;
@@ -111,14 +119,17 @@ async function preparePageRequest(
  * THAT page (with its params) renders under the shared layouts, as Next does. Records the
  * `children` state for any route that has slots to render into.
  */
-function withSlotState(
+async function withSlotState(
   state: RequestState,
   manifest: RouteManifest,
   matched: PageMatch,
   soft: boolean,
   routingPath: string,
-): PageMatch {
-  const slotState = soft ? readSlotState(state.request) : {};
+): Promise<PageMatch> {
+  const raw = soft && (matched.route.slotOnly || matched.route.layoutSlots)
+    ? readSlotState(state.request)
+    : {};
+  const slotState = await verifySlotState(state, raw, routingPath);
   state.ctx.slotState = slotState;
   const prev = slotState[CHILDREN_SLOT];
   const kept = prev && matched.route.slotOnly ? matchUnderLayouts(manifest, prev, matched) : null;
@@ -127,6 +138,129 @@ function withSlotState(
     recordSlotState(state.ctx, CHILDREN_SLOT, kept ? prev : routingPath);
   }
   return page;
+}
+
+/**
+ * Re-verify every remembered pathname from the unsigned `x-denext-slot-state` header against
+ * trailing-slash canonicalization, config redirect/rewrite rules, and root middleware before any
+ * parallel route can match and render it. Fails closed on redirects, rewrites, non-next responses,
+ * or middleware errors.
+ */
+async function verifySlotState(
+  state: RequestState,
+  raw: Record<string, string>,
+  routingPath: string,
+): Promise<Record<string, string>> {
+  const entries = Object.entries(raw);
+  if (entries.length === 0) return {};
+  const { config } = state.app;
+  const runner = config.getMiddleware ? await config.getMiddleware() : null;
+  const rules = state.app.rules();
+  const verified: Record<string, string> = Object.create(null);
+  const checked = new Map<string, boolean>();
+  for (const [key, remembered] of entries) {
+    let ok = checked.get(remembered);
+    if (ok === undefined) {
+      ok = remembered === routingPath ||
+        await allowRememberedPath(state, remembered, rules, runner);
+      checked.set(remembered, ok);
+    }
+    if (ok) verified[key] = remembered;
+  }
+  return verified;
+}
+
+/** Whether a remembered slot pathname conforms to the app's `trailingSlash` setting. */
+function matchesTrailingSlashPolicy(state: RequestState, pathname: string): boolean {
+  if (pathname === "/" || /\.[^/]+$/.test(pathname) || pathname.startsWith("/_denext")) {
+    return true;
+  }
+  return (state.app.config.trailingSlash === true) === pathname.endsWith("/");
+}
+
+/** Whether any config redirect or rewrite rule intercepts `remembered`. */
+function blockedByRouteRules(
+  state: RequestState,
+  remembered: string,
+  rules: ReturnType<RequestState["app"]["rules"]>,
+): boolean {
+  const basePath = state.app.basePath;
+  const fullPath = basePath
+    ? (remembered === "/" ? basePath : `${basePath}${remembered}`)
+    : remembered;
+  if (
+    rules.redirects.some(({ pattern }) =>
+      matchPattern(pattern, fullPath) || matchPattern(pattern, remembered)
+    )
+  ) {
+    return true;
+  }
+  return rules.rewrites.some(({ pattern }) => matchPattern(pattern, remembered));
+}
+
+/** Inject matching config `headers` rules for `remembered` onto `state`. */
+function applyRuleHeaders(
+  state: RequestState,
+  remembered: string,
+  rules: ReturnType<RequestState["app"]["rules"]>,
+): void {
+  const spellings = matcherSpellings(remembered);
+  for (const { pattern, rule } of rules.headers) {
+    if (!spellings.some((s) => matchPattern(pattern, s))) continue;
+    for (const { key, value } of rule.headers) addInjectedHeader(state, key, value);
+  }
+}
+
+/** Whether a remembered slot pathname passes config rules and middleware for this viewer. */
+async function allowRememberedPath(
+  state: RequestState,
+  remembered: string,
+  rules: ReturnType<RequestState["app"]["rules"]>,
+  runner: MiddlewareRunner,
+): Promise<boolean> {
+  if (!matchesTrailingSlashPolicy(state, remembered)) return false;
+  if (blockedByRouteRules(state, remembered, rules)) return false;
+  if (runner && !(await probeMiddlewareForSlot(state, remembered, runner))) return false;
+  applyRuleHeaders(state, remembered, rules);
+  return true;
+}
+
+/** Run the app's middleware for a remembered slot pathname in an isolated context; fail closed. */
+async function probeMiddlewareForSlot(
+  state: RequestState,
+  remembered: string,
+  runner: NonNullable<MiddlewareRunner>,
+): Promise<boolean> {
+  const probeUrl = new URL(state.request.url);
+  probeUrl.pathname = remembered;
+  probeUrl.search = "";
+  probeUrl.hash = "";
+  const headers = new Headers(state.request.headers);
+  headers.delete("x-denext-slot-state");
+  for (const name of [...headers.keys()]) {
+    if (name.startsWith("x-middleware-")) headers.delete(name);
+  }
+  const probeReq = new Request(probeUrl.toString(), { method: "GET", headers });
+  copyRemoteAddr(state.request, probeReq);
+  const probeCtx = createRequestContext(probeReq, state.ctx.signal, {
+    trustForwardedHeaders: state.ctx.trustForwardedHeaders,
+    limitPolicy: state.ctx.limitPolicy,
+  });
+  probeCtx.routes = state.ctx.routes;
+  probeCtx.cors = state.ctx.cors;
+  probeCtx.desktopAppOrigin = state.ctx.desktopAppOrigin;
+  probeCtx.originAllowlist = state.ctx.originAllowlist;
+  probeCtx.routing = state.ctx.routing;
+  try {
+    const outcome = await runWithContext(probeCtx, () => runner(probeReq, remembered));
+    if (outcome.type === "response") {
+      await outcome.response.body?.cancel();
+      return false;
+    }
+    return outcome.type === "next";
+  } catch {
+    return false;
+  }
 }
 
 /** The real (non-slot-only) page at `pathname`, when it lives under `under`'s layouts. */

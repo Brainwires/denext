@@ -421,7 +421,9 @@ function reactNativeListTypes(nm: string): { flat: string; section: string; virt
 // fallow-ignore-next-line complexity -- CLI parity-report script; not unit-tested, CRAP is coverage-estimated
 async function captureTypes(dir: string): Promise<Record<string, ListSurface>> {
   // TypeScript 7's native compiler, through its program API (src/ts/program-api.ts).
-  const { ts, SyntaxKind } = await import("../../../src/ts/program-api.ts");
+  const { createTypeScriptApi, openConfiguredProject, ts, SyntaxKind } = await import(
+    "../../../src/ts/program-api.ts"
+  );
   const kinds = {
     Interface: SyntaxKind.InterfaceDeclaration,
     TypeAlias: SyntaxKind.TypeAliasDeclaration,
@@ -451,10 +453,9 @@ async function captureTypes(dir: string): Promise<Record<string, ListSurface>> {
       files: Object.values(files),
     }),
   );
-  const api = new ts.API({ cwd: dir });
+  const api = createTypeScriptApi({ cwd: dir });
   try {
-    const project = (await api.updateSnapshot({ openProjects: [config] })).getProject(config);
-    if (!project) throw new Error(`typescript did not open ${config}`);
+    const project = await openConfiguredProject(api, config);
     const { program, checker } = project;
     const sourceFile = async (file: string) => {
       const sf = await program.getSourceFile(file);

@@ -191,51 +191,61 @@ export async function replaceVersioned(
 }
 
 /**
- * Delete a versioned bucket's object (by its path): its current version becomes noncurrent (or
- * goes) and a delete marker becomes current.
+ * Delete a versioned bucket's object (by its path) atomically under `actor`: locks the current
+ * row, verifies RLS, archives (`keep`) or removes the locked row pinned by `id` + `version`,
+ * copies its bytes to the version store while locked, and inserts a delete marker.
  *
- * @returns The deleted (now noncurrent) row.
+ * @returns The deleted (now noncurrent) row, or `null` when absent or hidden by RLS.
  */
 export async function deleteCurrent(
   rt: StorageRuntime,
   bucket: ResolvedBucket,
-  row: ObjectRow,
-): Promise<ObjectRow> {
-  const keep = keepsCurrent(bucket, row);
-  if (keep) {
-    await rawCopy(
-      rt,
-      { bucket: bucket.name, key: row.name },
-      versionLocation(bucket.name, row.version),
+  key: string,
+  actor: Actor,
+): Promise<ObjectRow | null> {
+  let kept: Location | undefined;
+  try {
+    const deleted = await rt.meta.deleteCurrentVersion(
+      {
+        bucket: bucket.name,
+        name: key,
+        markerVersion: crypto.randomUUID(),
+        isVersioned: bucket.versioning === "ENABLED",
+        keep: (current) => keepsCurrent(bucket, current),
+      },
+      actor,
+      async (current, keep) => {
+        if (keep && current.metadata) {
+          kept = versionLocation(bucket.name, current.version);
+          await rawCopy(rt, { bucket: bucket.name, key: current.name }, kept);
+        }
+      },
     );
+    if (!deleted) return null;
+    kept = undefined;
+    await rt.driver.remove(bucket.name, deleted.name);
+    sweepLifecycle(rt, bucket);
+    return deleted;
+  } finally {
+    if (kept) await rt.driver.remove(kept.bucket, kept.key).catch(() => {});
   }
-  await rt.meta.replaceCurrent({
-    bucket_id: bucket.name,
-    name: row.name,
-    owner_id: row.owner_id,
-    version: crypto.randomUUID(),
-    metadata: null,
-    user_metadata: null,
-    is_delete_marker: true,
-    is_versioned: bucket.versioning === "ENABLED",
-  }, keep);
-  await rt.driver.remove(bucket.name, row.name);
-  sweepLifecycle(rt, bucket);
-  return row;
 }
 
 /**
- * Permanently delete one version. When it was the current one, the newest noncurrent version
- * (or delete marker) becomes current again, its bytes moved back to the object's key.
+ * Permanently delete one version under `actor`. When it was the current one, the newest noncurrent
+ * version (or delete marker) becomes current again, its bytes moved back to the object's key.
  *
- * @returns The deleted row.
+ * @returns The deleted row, or `null` when absent or hidden by RLS.
  */
 export async function deleteVersion(
   rt: StorageRuntime,
   bucket: ResolvedBucket,
-  row: ObjectRow,
-): Promise<ObjectRow> {
-  await rt.meta.deleteVersion(bucket.name, row.name, row.version);
+  key: string,
+  versionId: string,
+  actor: Actor,
+): Promise<ObjectRow | null> {
+  const row = await rt.meta.deleteVersion(bucket.name, key, versionId, actor);
+  if (!row) return null;
   if (!row.is_delete_marker) {
     const at = locationOf(bucket.name, row.name, row);
     await rt.driver.remove(at.bucket, at.key);

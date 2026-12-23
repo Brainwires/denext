@@ -156,6 +156,9 @@ export async function runSubRequest(
   });
   child.subRequestDepth = depth;
   child.routes = parentCtx.routes;
+  child.cors = parentCtx.cors;
+  child.desktopAppOrigin = parentCtx.desktopAppOrigin;
+  child.originAllowlist = parentCtx.originAllowlist;
   const res = await runWithContext(child, () => run(app, child, request));
   propagateToParent(child, parentCtx);
   await runDeferred(child);

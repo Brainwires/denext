@@ -24,6 +24,7 @@ import { serializeFlight } from "./render-to-html-flight.ts";
 import { inlinedRootFlight } from "./flight-inline.ts";
 import { fillFlightHoles } from "./flight-holes.ts";
 import { substituteValueHoles } from "./flight-value-holes.ts";
+import { isThenable } from "../runtime/suspense.ts";
 import { deferErrorMarker, serializeScalar } from "./flight-scalar.ts";
 import {
   type CarvedIsland,
@@ -141,7 +142,7 @@ class StreamFlightRenderer extends VNodeRenderer<Dual> implements IslandRenderer
     children: VNodeChildren,
     scopes: ProviderScope[],
     head: HeadCollector | null = null,
-  ): Promise<Dual> {
+  ): Dual | Promise<Dual> {
     return renderDualChildren(children, (child) => this.renderChild(child, scopes, head));
   }
 
@@ -219,7 +220,7 @@ class StreamFlightRenderer extends VNodeRenderer<Dual> implements IslandRenderer
     node: VNode,
     scopes: ProviderScope[],
     head: HeadCollector | null,
-  ): Promise<Dual> {
+  ): Dual | Promise<Dual> {
     return renderHostDual(this, node, this.resumable, scopes, head);
   }
 
@@ -262,7 +263,7 @@ class StreamFlightRenderer extends VNodeRenderer<Dual> implements IslandRenderer
    * promise settles as the deferred `<Await>`'s Suspense hole streams, and its resolved value
    * is substituted into the tail Flight (see resolveValueHoles / substituteValueHoles).
    */
-  async serializeValue(value: unknown, scopes: ProviderScope[]): Promise<Serialized> {
+  serializeValue(value: unknown, scopes: ProviderScope[]): Serialized | Promise<Serialized> {
     const scalar = serializeScalar(value);
     if (scalar.kind === "value") return scalar.value;
     if (scalar.kind === "skip") return SKIP;
@@ -271,9 +272,14 @@ class StreamFlightRenderer extends VNodeRenderer<Dual> implements IslandRenderer
       this.valueActive.add(this.settleValueHole(id, scalar.promise, scopes));
       return { $: "vh", r: id } as unknown as FlightValue;
     }
-    return await serializeCompound(value, {
+    return serializeCompound(value, {
       value: (v) => this.serializeValue(v, scopes),
-      vnode: async (n) => (await this.renderChild(n, scopes)).flight as FlightValue,
+      vnode: (n) => {
+        const res = this.renderChild(n, scopes);
+        return isThenable(res)
+          ? (res as Promise<Dual>).then((d) => d.flight as FlightValue)
+          : res.flight as FlightValue;
+      },
     });
   }
 

@@ -126,7 +126,7 @@ async function staticPathsGate(
 ): Promise<DataOutcome | null> {
   if (!mod.getStaticProps || typeof mod.getStaticPaths !== "function") return null;
   const gsp = await (mod.getStaticPaths as () => Promise<StaticPathsResult>)();
-  if (!gsp || paramsListed(req.params, gsp.paths)) return null;
+  if (!gsp || paramsListed(req.params, gsp.paths, req.pattern)) return null;
   if (gsp.fallback === false) return { kind: "notFound" };
   if (gsp.fallback === true && allowFallbackShell) return { kind: "fallback" };
   return null;

@@ -23,10 +23,19 @@ import type { DevState } from "./state.ts";
  * generation so those out-of-tree stylesheets are picked up.
  */
 export async function getCss(st: DevState): Promise<AppCss | null> {
+  const gen = st.generation;
   const entryFiles = st.manifest ? [...new Set(st.manifest.pages.flatMap(routeEntryFiles))] : [];
   const wantEntries = entryFiles.length > 0;
-  if (st.cssGen !== st.generation || (wantEntries && !st.cssHadEntries)) {
-    st.cssAssets = await buildAppCss({
+  if (st.cssGen === gen && (!wantEntries || st.cssHadEntries)) return st.cssAssets;
+  if (
+    st.cssInFlight &&
+    st.cssInFlight.gen === gen &&
+    (!wantEntries || st.cssInFlight.withEntries)
+  ) {
+    return await st.cssInFlight.promise;
+  }
+  const run = (async () => {
+    const assets = await buildAppCss({
       projectDir: st.paths.projectDir,
       configPath: st.paths.configPath,
       outDir: st.paths.outDir,
@@ -34,10 +43,17 @@ export async function getCss(st: DevState): Promise<AppCss | null> {
       entryFiles,
       tailwind: tailwindPaths(st.paths.projectDir, st.paths.config?.tailwind),
     });
-    st.cssGen = st.generation;
-    st.cssHadEntries = wantEntries;
-  }
-  return st.cssAssets;
+    if (st.generation === gen) {
+      st.cssAssets = assets;
+      st.cssGen = gen;
+      st.cssHadEntries = wantEntries;
+    }
+    return assets;
+  })().finally(() => {
+    if (st.cssInFlight?.promise === run) st.cssInFlight = null;
+  });
+  st.cssInFlight = { gen, withEntries: wantEntries, promise: run };
+  return await run;
 }
 
 /**
@@ -47,15 +63,27 @@ export async function getCss(st: DevState): Promise<AppCss | null> {
  * touch (handler extraction on resumable).
  */
 export async function getTransformMaps(st: DevState): Promise<Record<string, string>> {
-  if (st.compilerGen !== st.generation) {
+  const gen = st.generation;
+  if (st.compilerGen === gen) return { ...st.compilerMap, ...st.qrlMap };
+  if (st.transformInFlight?.gen === gen) return await st.transformInFlight.promise;
+  const run = (async () => {
     const sources = await collectComponentSources(st.paths.projectDir);
-    st.compilerMap = reactCompilerEnabled(st.paths.config)
+    const compilerMap = reactCompilerEnabled(st.paths.config)
       ? await compileModules(sources, { outDir: st.paths.outDir })
       : {};
-    st.qrlMap = await compileQrlModules(sources, { outDir: st.paths.outDir });
-    st.compilerGen = st.generation;
-  }
-  return { ...st.compilerMap, ...st.qrlMap };
+    const qrlMap = await compileQrlModules(sources, { outDir: st.paths.outDir });
+    if (st.generation === gen) {
+      st.componentSources = sources;
+      st.compilerMap = compilerMap;
+      st.qrlMap = qrlMap;
+      st.compilerGen = gen;
+    }
+    return { ...compilerMap, ...qrlMap };
+  })().finally(() => {
+    if (st.transformInFlight?.promise === run) st.transformInFlight = null;
+  });
+  st.transformInFlight = { gen, promise: run };
+  return await run;
 }
 
 /**
@@ -64,13 +92,25 @@ export async function getTransformMaps(st: DevState): Promise<Record<string, str
  * client-reference exports). Rebuilt per generation; the unbundled loop registers per module.
  */
 async function getRefreshMap(st: DevState): Promise<Record<string, string>> {
-  if (st.refreshGen !== st.generation) {
+  const gen = st.generation;
+  if (st.refreshGen === gen) return st.refreshMap;
+  if (st.refreshInFlight?.gen === gen) return await st.refreshInFlight.promise;
+  const run = (async () => {
     const prior = await getTransformMaps(st);
-    const sources = await collectComponentSources(st.paths.projectDir);
-    st.refreshMap = await compileRefreshModules(sources, prior, { outDir: st.paths.outDir });
-    st.refreshGen = st.generation;
-  }
-  return st.refreshMap;
+    const sources = st.compilerGen === gen
+      ? st.componentSources
+      : await collectComponentSources(st.paths.projectDir);
+    const refreshMap = await compileRefreshModules(sources, prior, { outDir: st.paths.outDir });
+    if (st.generation === gen) {
+      st.refreshMap = refreshMap;
+      st.refreshGen = gen;
+    }
+    return refreshMap;
+  })().finally(() => {
+    if (st.refreshInFlight?.promise === run) st.refreshInFlight = null;
+  });
+  st.refreshInFlight = { gen, promise: run };
+  return await run;
 }
 
 /**

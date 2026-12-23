@@ -236,6 +236,33 @@ interface WsBridge {
   label: string;
 }
 
+/** Normalize a `npm:ws` binary `RawData` (`Buffer | ArrayBuffer | Buffer[]`) honoring view slice bounds. */
+function wsBinaryBytes(data: unknown): Uint8Array {
+  if (ArrayBuffer.isView(data)) {
+    return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  }
+  if (data instanceof ArrayBuffer) return new Uint8Array(data);
+  if (Array.isArray(data)) {
+    let total = 0;
+    const parts: Uint8Array[] = [];
+    for (const chunk of data) {
+      const view = ArrayBuffer.isView(chunk)
+        ? new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)
+        : new Uint8Array(chunk as ArrayBuffer);
+      parts.push(view);
+      total += view.byteLength;
+    }
+    const merged = new Uint8Array(total);
+    let offset = 0;
+    for (const part of parts) {
+      merged.set(part, offset);
+      offset += part.byteLength;
+    }
+    return merged;
+  }
+  return new Uint8Array(data as ArrayBufferLike);
+}
+
 /** Relay upstream → client: flush the queue on open, forward frames, mirror close/error. */
 function wireUpstream(b: WsBridge): void {
   const { upstream, client } = b;
@@ -253,7 +280,7 @@ function wireUpstream(b: WsBridge): void {
   upstream.on("message", (data: any, isBinary: boolean) => {
     b.up2c++;
     try {
-      client.send(isBinary ? new Uint8Array(data.buffer ?? data) : data.toString());
+      client.send(isBinary ? wsBinaryBytes(data) : data.toString());
     } catch { /* client gone */ }
   });
   // deno-lint-ignore no-explicit-any

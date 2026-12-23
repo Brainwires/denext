@@ -36,10 +36,18 @@ export function endHydration(): void {
   islandRoot = null;
 }
 
-/** Leaving a host: restore the parent's cursor that claimHost pushed (and end an island's). */
-export function popHydrationCursor(wip: Fiber): void {
+/**
+ * Leaving a host: restore the parent's cursor that claimHost pushed (and end an island's).
+ * Returns true if the adopted host had skipped comments, unwrapped placeholders, or trailing
+ * server DOM nodes that require `syncChildren` at commit.
+ */
+export function popHydrationCursor(wip: Fiber): boolean {
+  const cur = hydrationCursor;
+  const dirty = cur !== null &&
+    (cur.dirty === true || cur.index < cur.parent.childNodes.length);
   hydrationCursor = hydrationStack.pop() ?? null;
   if (wip === islandRoot) endHydration();
+  return dirty;
 }
 
 /** The island wrapper whose children are hydrating after the page did (see iso-island.ts). */
@@ -108,9 +116,13 @@ export function cursorNode(): Node | null {
   for (;;) {
     const node = cursor.parent.childNodes[cursor.index] ?? null;
     if (node === null) return null;
-    if (node.nodeType === 8) cursor.index++;
-    else if (isBoundaryPlaceholder(node)) unwrap(node as Element);
-    else return node;
+    if (node.nodeType === 8) {
+      cursor.dirty = true;
+      cursor.index++;
+    } else if (isBoundaryPlaceholder(node)) {
+      cursor.dirty = true;
+      unwrap(node as Element);
+    } else return node;
   }
 }
 

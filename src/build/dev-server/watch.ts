@@ -74,6 +74,14 @@ async function applyUnbundledChange(st: DevState, changedPaths: string[]): Promi
 function bumpGeneration(st: DevState): void {
   st.generation++;
   st.manifest = null;
+  st.manifestInFlight = null;
+  st.boundaryInFlight = null;
+  st.cssInFlight = null;
+  st.transformInFlight = null;
+  st.refreshInFlight = null;
+  st.flightBundle = null;
+  st.flightInFlight.clear();
+  st.routeInFlight.clear();
   resetModuleGraphCache(); // the import graph may have changed shape
   clearLiveCacheResults(); // in-process "use cache" trees are keyed by module URL, not content
   // Re-tag the boundary on the next render or action: an edited island or `"use server"` module

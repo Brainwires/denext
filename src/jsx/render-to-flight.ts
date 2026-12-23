@@ -330,7 +330,10 @@ async function flightComponent(
   }
 }
 
-function serializeProps(props: Record<string, unknown>, ctx: FlightCtx): Promise<FlightProps> {
+function serializeProps(
+  props: Record<string, unknown>,
+  ctx: FlightCtx,
+): FlightProps | Promise<FlightProps> {
   return serializeFlightProps(props, (v) => serializeValue(v, ctx));
 }
 
@@ -338,9 +341,9 @@ function serializeProps(props: Record<string, unknown>, ctx: FlightCtx): Promise
  * Leaf cases (primitives, action/qrl refs, dropped functions, Date, thenables) are shared
  * across every Flight serializer; a VNode-valued prop (`icon={<Icon/>}`) is a Flight node.
  */
-function serializeValue(value: unknown, ctx: FlightCtx): Promise<Serialized> {
+function serializeValue(value: unknown, ctx: FlightCtx): Serialized | Promise<Serialized> {
   return serializeFlightValue(value, {
     value: (v) => serializeValue(v, ctx),
-    vnode: (n) => flightVNode(n, ctx) as Promise<FlightValue>,
+    vnode: (n) => flightVNode(n, ctx) as FlightValue | Promise<FlightValue>,
   });
 }

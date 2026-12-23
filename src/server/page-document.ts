@@ -159,6 +159,8 @@ function navValuesOf(pr: PageRequest): NavDeferredValues | undefined {
   return streams ? (pr.navValues = new NavDeferredValues()) : undefined;
 }
 
+const utf8Encoder = new TextEncoder();
+
 /** A finalized HTML document response. */
 export function htmlResponse(
   state: RequestState,
@@ -167,7 +169,16 @@ export function htmlResponse(
   csp: string | undefined,
   extra?: Record<string, string>,
 ): Response {
-  return finalizeNew(state, body, status, htmlHeaders(csp, extra));
+  let finalBody = body;
+  let headers = htmlHeaders(csp, extra);
+  if (typeof body === "string") {
+    const bytes = utf8Encoder.encode(body);
+    finalBody = bytes;
+    if (!("content-length" in headers)) {
+      headers = { ...headers, "content-length": String(bytes.byteLength) };
+    }
+  }
+  return finalizeNew(state, finalBody, status, headers);
 }
 
 /** `metadata.title` when it is a plain string (the soft-nav payloads carry only that). */

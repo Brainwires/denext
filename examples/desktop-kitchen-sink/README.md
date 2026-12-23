@@ -47,13 +47,12 @@ token. It needs a LAN IPv4 address and, on Linux, a session with a Secret Servic
 | `--no-signing`        | Windows: skip the signing and trusted-update phases                                                                                                                                  |
 | `--backend <b>`       | Package for `webview` or `cef` instead of `deno.json`'s `desktop.backend` (written for the packaging, then restored); with `--no-package`, the build in `dist/` must be that backend |
 | `--runtime-dir <dir>` | Package with a local runtime build (`DENEXT_DESKTOP_RUNTIME_DIR`: `libdenort` plus `laufey/`, unverified)                                                                            |
-| `--stock-runtime`     | Package with the stock Deno Desktop runtime (`DENEXT_DESKTOP_RUNTIME=stock`; needs a stock Deno CLI, `DENEXT_DENO=stock`)                                                            |
 | `--results <file>`    | Also write the results document to `<file>`                                                                                                                                          |
 | `--json`              | Print only the results document on stdout (the progress goes to stderr)                                                                                                              |
 
-Without `--runtime-dir` or `--stock-runtime` the runtime is the one denext downloads and verifies
-(`src/build/desktop-runtime-pin.json` names it), and the output's first lines name its version and
-the backend. An unknown flag is an error. `KITCHEN_SINK_TIMEOUT_MS` (default 240000) bounds each launch.
+Without `--runtime-dir` the runtime is denext's pinned one
+(`src/build/desktop-runtime-pin.json`), and the output's first lines name its version and the
+backend. An unknown flag is an error. `KITCHEN_SINK_TIMEOUT_MS` (default 240000) bounds each launch.
 
 The results document (`e2e/.run/results.json`, `--results`, `--json`) is the machine-readable run:
 
@@ -201,8 +200,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
     desktop-file-utils i3-wm openbox xfwm4 weston sway libwebkit2gtk-4.1-0 libgtk-3-0 \
     libsoup-3.0-0 libayatana-appindicator3-1 libnss3 libatk-bridge2.0-0 libcups2 libxkbcommon0 \
     libgbm1 libasound2t64 libglib2.0-bin ca-certificates curl unzip git fonts-dejavu-core
-# The Deno that denext's desktop runtime is built from (`denext runtime version` names it).
-# Copy the binary in, or install it with deno's script.
+# denext's Deno toolchain (the binary `denext runtime path` prints): copy it in as `deno`.
 COPY deno /usr/local/bin/deno
 RUN useradd -m u
 USER u

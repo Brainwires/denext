@@ -25,9 +25,20 @@ import {
   stripDenextExclude,
 } from "../../build/dep-age.ts";
 import { addTsgoLspSetting, tsgoLspByDefault } from "../../ts/lsp-settings.ts";
-import { SCAFFOLD_EXCLUDE } from "../../build/scaffold.ts";
-import { setJsonValue } from "../../build/json-edit.ts";
+import {
+  desktopPackageTasks,
+  LEGACY_DESKTOP_PACKAGE_TASKS,
+  RETIRED_UNSTABLE,
+  SCAFFOLD_EXCLUDE,
+} from "../../build/scaffold.ts";
+import { deleteJsonValue, setJsonValue } from "../../build/json-edit.ts";
 import { applyJailExceptions, type JailReport } from "../../build/jail-scripts.ts";
+import {
+  authSpecifierFor,
+  crossesAuthSplit,
+  planAuthSourceRewrites,
+  rewriteAuthConfig,
+} from "../../build/upgrade-auth.ts";
 import { commandMeta } from "../command-meta.ts";
 import type { StaleNativeTemplate } from "../../build/native-template-status.ts";
 import {
@@ -103,7 +114,11 @@ function describeSteps(steps: readonly UpgradeStep[]): string {
   const width = Math.max(...steps.map((s) => s.name.length));
   return steps.map((s) =>
     `  ${s.name.padEnd(width)}  ${
-      s.from === s.to ? `${s.from} (up to date)` : `${s.from} → ${s.to}`
+      s.from === ""
+        ? `added at ${s.to}`
+        : s.from === s.to
+        ? `${s.from} (up to date)`
+        : `${s.from} → ${s.to}`
     }`
   ).join("\n");
 }
@@ -136,6 +151,161 @@ interface UpgradeOutcome {
   readonly nativeTemplates: readonly StaleNativeTemplate[];
   /** What the project's runtime pin means for the denext it moves to (`null`: nothing to say). */
   readonly runtimePin: string | null;
+  /** The 5.0 config clean-ups made (or that would be), per config that needed one. */
+  readonly retired: readonly RetiredConfigChange[];
+  /** The 4.x → 5.0 auth rewrite (`null`: the upgrade doesn't cross into 5.0). */
+  readonly auth: AuthMigration | null;
+}
+
+/** What the 4.x → 5.0 auth rewrite changed (or would). */
+interface AuthMigration {
+  /** The `@denext/auth` specifier pinned. */
+  readonly spec: string;
+  /** The source modules whose imports were split, relative to the project. */
+  readonly files: readonly string[];
+  /** Statements left for a hand edit. */
+  readonly warnings: readonly string[];
+}
+
+/** What {@linkcode retiredConfigUpdate} changed in one config. */
+interface RetiredConfigChange {
+  /** The config's path. */
+  readonly path: string;
+  /** The retired `unstable` entries removed (`no-legacy-abort`). */
+  readonly unstable: readonly string[];
+  /** The scaffold's pre-5.0 packaging tasks rewritten to `denext desktop package`. */
+  readonly tasks: readonly string[];
+  /**
+   * Packaging tasks that run a `scripts/package-*.ts` straight on `deno` but could not be
+   * rewritten safely (edited by hand, or no `jsr:@denext/denext@…/cli` task to take the CLI
+   * from): each needs `denext desktop package` by hand.
+   */
+  readonly manual: readonly string[];
+  /** Whether the file was written. */
+  readonly written: boolean;
+}
+
+/** The CLI specifier a project's tasks run (`jsr:@denext/denext@^4.9.0/cli`). */
+const CLI_SPEC = /jsr:@denext\/denext@[~^]?\d[^\s/"']*\/cli(?=[\s"']|$)/;
+
+/** A task that runs a packaging script straight on `deno`, refused there off denext's runtime. */
+const RAW_PACKAGE_TASK = /\bdeno\s+run\b[^&|;]*\bscripts\/package-(?:macos|linux|windows)\.ts\b/;
+
+/**
+ * A config's text with denext 5.0's clean-ups applied, or `null` when it needs none (or isn't a
+ * JSON object): the retired `unstable` entries ({@linkcode RETIRED_UNSTABLE}) removed (the key
+ * too once empty), and the packaging tasks `denext create --desktop` wrote before 5.0 (exactly
+ * {@linkcode LEGACY_DESKTOP_PACKAGE_TASKS}) rewritten to `denext desktop package` over the CLI the
+ * project's other tasks run. A packaging task edited by hand is left for the user (`manual`).
+ * Comments and key order are kept.
+ *
+ * @param text The `deno.json` / `deno.jsonc` text.
+ * @returns The new text and what changed, or `null`.
+ */
+export async function retiredConfigUpdate(
+  text: string,
+): Promise<{ text: string; unstable: string[]; tasks: string[]; manual: string[] } | null> {
+  let doc: unknown;
+  try {
+    doc = parseJsonc(text);
+  } catch {
+    return null;
+  }
+  if (doc === null || typeof doc !== "object" || Array.isArray(doc)) return null;
+  let source = text;
+  const config = doc as { unstable?: unknown; tasks?: unknown };
+  const unstable: string[] = [];
+  if (Array.isArray(config.unstable)) {
+    const kept = config.unstable.filter((f) => !RETIRED_UNSTABLE.includes(f as string));
+    unstable.push(...config.unstable.filter((f) => RETIRED_UNSTABLE.includes(f as string)));
+    if (unstable.length) {
+      const edit = kept.length
+        ? await setJsonValue(source, ["unstable"], kept)
+        : await deleteJsonValue(source, ["unstable"]);
+      if (edit.ok) source = edit.source;
+      else unstable.length = 0;
+    }
+  }
+  const { tasks, manual, source: next } = await rewritePackageTasks(source, config.tasks);
+  source = next;
+  if (!unstable.length && !tasks.length && !manual.length) return null;
+  return { text: source, unstable, tasks, manual };
+}
+
+/** A config's string tasks (`{ command }` objects included), as `[name, command]`. */
+function taskCommands(tasks: Record<string, unknown>): [string, string][] {
+  return Object.entries(tasks)
+    .map(([k, v]): [string, unknown] => [k, typeof v === "string" ? v : objectCommand(v)])
+    .filter((e): e is [string, string] => typeof e[1] === "string");
+}
+
+/** A `{ command }` task's command. */
+function objectCommand(v: unknown): unknown {
+  return v !== null && typeof v === "object" ? (v as { command?: unknown }).command : undefined;
+}
+
+/** Whether `tasks[name]` is exactly the string a pre-5.0 `create --desktop` wrote. */
+function isLegacyPackageTask(tasks: Record<string, unknown>, name: string): boolean {
+  return Object.hasOwn(LEGACY_DESKTOP_PACKAGE_TASKS, name) &&
+    tasks[name] === LEGACY_DESKTOP_PACKAGE_TASKS[name];
+}
+
+/** {@linkcode retiredConfigUpdate}'s task half. */
+async function rewritePackageTasks(
+  source: string,
+  value: unknown,
+): Promise<{ tasks: string[]; manual: string[]; source: string }> {
+  const tasks: string[] = [];
+  const manual: string[] = [];
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return { tasks, manual, source };
+  }
+  const all = value as Record<string, unknown>;
+  const entries = taskCommands(all);
+  const spec = entries.map(([, v]) => CLI_SPEC.exec(v)?.[0]).find((s) => s !== undefined);
+  const wanted = spec === undefined ? {} : desktopPackageTasks(spec);
+  for (const [name] of entries.filter(([, c]) => RAW_PACKAGE_TASK.test(c))) {
+    const next = isLegacyPackageTask(all, name) ? await setTask(source, name, wanted[name]) : null;
+    if (next === null) manual.push(name);
+    else {
+      source = next;
+      tasks.push(name);
+    }
+  }
+  return { tasks, manual, source };
+}
+
+/** `source` with `tasks[name]` set to `command`, or `null` (no command, or the edit refused). */
+async function setTask(
+  source: string,
+  name: string,
+  command: string | undefined,
+): Promise<string | null> {
+  if (command === undefined) return null;
+  const edit = await setJsonValue(source, ["tasks", name], command);
+  return edit.ok ? edit.source : null;
+}
+
+/** {@linkcode retiredConfigUpdate} over every config (the root's and the members'), written when `write`. */
+async function applyRetiredConfig(
+  paths: readonly string[],
+  write: boolean,
+): Promise<RetiredConfigChange[]> {
+  const changes: RetiredConfigChange[] = [];
+  for (const path of paths) {
+    const update = await retiredConfigUpdate(await Deno.readTextFile(path));
+    if (update === null) continue;
+    const writes = write && (update.unstable.length > 0 || update.tasks.length > 0);
+    if (writes) await Deno.writeTextFile(path, update.text);
+    changes.push({
+      path,
+      unstable: update.unstable,
+      tasks: update.tasks,
+      manual: update.manual,
+      written: writes,
+    });
+  }
+  return changes;
 }
 
 /** Whether an `exclude` entry already keeps the runtime's `.deno/` directory out. */
@@ -228,32 +398,34 @@ function outcomeJson(
   o: UpgradeOutcome,
   files: { changedFiles: string[]; unresolved: string[]; outside: string[] },
 ): Record<string, unknown> {
-  const optional: Record<string, unknown> = {
-    removedExclude: nonEmpty(o.stripped),
-    denextExemptions: nonEmpty(o.exemptions),
-    lockRefreshed: o.lock,
-    editorSettings: o.editor,
-    denoExclude: o.denoExclude,
-    jailExceptions: o.jail && { action: o.jail.action, lines: o.jail.lines },
-    nativeTemplates: nonEmpty(o.nativeTemplates),
-    runtimePin: o.runtimePin,
-    unresolvedMembers: nonEmpty(files.unresolved),
-    outsideMembers: nonEmpty(files.outside),
-  };
+  // Each optional key only when it says something (an empty list, `null` or `undefined` is left out).
+  const optional: [string, unknown][] = [
+    ["removedExclude", o.stripped],
+    ["denextExemptions", o.exemptions],
+    ["lockRefreshed", o.lock],
+    ["editorSettings", o.editor],
+    ["denoExclude", o.denoExclude],
+    ["jailExceptions", o.jail && { action: o.jail.action, lines: o.jail.lines }],
+    ["retiredConfig", o.retired],
+    ["nativeTemplates", o.nativeTemplates],
+    ["runtimePin", o.runtimePin],
+    ["authPackage", o.auth],
+    ["unresolvedMembers", files.unresolved],
+    ["outsideMembers", files.outside],
+  ];
   return {
     config: o.path,
     ...o.plan,
     written: o.written,
     files: files.changedFiles,
-    ...Object.fromEntries(
-      Object.entries(optional).filter(([, v]) => v !== undefined && v !== null),
-    ),
+    ...Object.fromEntries(optional.filter(([, v]) => presentValue(v))),
   };
 }
 
-/** A list, or undefined when it is empty (left out of the `--json` document). */
-function nonEmpty<T>(list: readonly T[]): readonly T[] | undefined {
-  return list.length ? list : undefined;
+/** Whether an optional `--json` value is worth a key: not `undefined` / `null` / an empty list. */
+function presentValue(value: unknown): boolean {
+  if (value === undefined || value === null) return false;
+  return !Array.isArray(value) || value.length > 0;
 }
 
 /** Print the outcome: one JSON document, or the human report. */
@@ -269,6 +441,7 @@ function printOutcome(
   reportExemptions(o.dir, o.exemptions);
   reportWorkspace(o.dir, o.plan.ok ? changedFiles : [], unresolved, outside);
   reportEditor(o.dir, o.editor);
+  reportAuthMigration(o);
   reportProjectRepairs(o);
   reportNativeTemplates(o.nativeTemplates);
   if (o.runtimePin) console.error(o.runtimePin);
@@ -383,18 +556,9 @@ export async function runUpgrade(
   } = {},
 ): Promise<number> {
   const dir = projectDir(ctx);
-  const path = await configPath(dir);
-  if (!path) {
-    console.error(`denext upgrade: no deno.json in ${dir}`);
-    return 1;
-  }
+  const path = await upgradeConfigPath(dir);
+  if (!path) return 1;
   // A workspace's members pin denext too: plan over every config at once so they all agree.
-  if (!await insideProject(dir, path)) {
-    console.error(
-      `denext upgrade: ${path} is a symlink that leads out of the project; not changed`,
-    );
-    return 1;
-  }
   const { files: read, unresolved, outside } = await workspaceConfigs(dir, path);
   // The `jsr:@denext/*` exemption from Deno's dependency-age hold goes first: the plan then
   // picks only versions the hold lets in.
@@ -407,8 +571,9 @@ export async function runUpgrade(
   });
   const now = options.now ?? new Date();
   const rule = options.rule ?? await readProjectRule(dir, now, files[0].text);
-  const plan = await planUpgrade(
-    files.map((f) => f.text).join("\n"),
+  const { plan, split, auth } = await planWithAuthSplit(
+    dir,
+    files,
     { ...upgradeFlags(ctx), rule, now },
     lookups,
   );
@@ -416,7 +581,13 @@ export async function runUpgrade(
   const changed = plan.ok && (plan.changed || stripped.length > 0);
   const written = changed && !check && ctx.flags["dry-run"] !== true;
   const changedFiles = plan.ok ? await applyToFiles(read, files, plan.steps, written) : [];
-  const repairs = await projectRepairs(dir, path, plan.ok, !check && ctx.flags["dry-run"] !== true);
+  if (written) await writeAuthSources(dir, split);
+  const repairs = await projectRepairs(
+    dir,
+    files.map((f) => f.path),
+    plan.ok,
+    !check && ctx.flags["dry-run"] !== true,
+  );
   const lock = written && await hasLockfile(dir) ? await refreshLock(dir) : undefined;
   const nativeTemplates = await nativeTemplatesBehind(dir);
   const runtimePin = await runtimePinNotice(dir, plan, options.channelEntries);
@@ -430,6 +601,7 @@ export async function runUpgrade(
     stripped,
     exemptions,
     now,
+    auth,
     ...repairs,
     nativeTemplates,
     runtimePin,
@@ -440,21 +612,126 @@ export async function runUpgrade(
 }
 
 /**
+ * Plan the upgrade; when it moves denext from 4.x into 5.0, apply the auth split to `files` (in
+ * place: their texts gain the `@denext/auth` pin and lose `denext/auth`) and plan again, so the
+ * new pin is chosen like any other: the newest `@denext/auth` that admits the denext the plan
+ * picks and the dependency-age rule lets in (it starts at a placeholder floor).
+ */
+async function planWithAuthSplit(
+  dir: string,
+  files: { path: string; text: string; removed: boolean }[],
+  flags: Parameters<typeof planUpgrade>[1],
+  lookups: UpgradeLookups,
+): Promise<{ plan: UpgradePlan; split: AuthSplit | null; auth: AuthMigration | null }> {
+  const first = await planUpgrade(files.map((f) => f.text).join("\n"), flags, lookups);
+  const split = first.ok ? await authSplit(dir, files, first.steps) : null;
+  if (!split) return { plan: first, split: null, auth: null };
+  files.splice(0, files.length, ...split.files);
+  const plan = await planUpgrade(split.files.map((f) => f.text).join("\n"), flags, lookups);
+  if (!plan.ok) return { plan, split, auth: null };
+  const steps = plan.steps.map((s) => addedStep(s, split.floor));
+  const to = steps.find((s) => s.name === "@denext/auth")?.to;
+  const auth = to ? { ...split.migration, spec: authSpecifierFor(files[0].text, to) } : null;
+  return { plan: { ...plan, steps }, split, auth };
+}
+
+/** The 4.x → 5.0 auth rewrite planned over a project (see {@link authSplit}). */
+interface AuthSplit {
+  /** The placeholder version the new `@denext/auth` pin starts at (the plan moves it up). */
+  readonly floor: string;
+  /** Each config's text with the auth entries rewritten. */
+  readonly files: { path: string; text: string; removed: boolean }[];
+  /** The source modules to write. */
+  readonly sources: readonly { path: string; text: string }[];
+  /** What to report. */
+  readonly migration: AuthMigration;
+}
+
+/**
+ * When the plan moves denext from 4.x into 5.0 or later: the configs with `@denext/auth` pinned
+ * at the target (the root's entry added when a source needs it) and the `next-auth` aliases on
+ * its shim, plus the source modules whose auth imports split. `null` otherwise.
+ */
+async function authSplit(
+  dir: string,
+  files: readonly { path: string; text: string; removed: boolean }[],
+  steps: readonly UpgradeStep[],
+): Promise<AuthSplit | null> {
+  const denext = steps.find((s) => s.name === "@denext/denext");
+  if (!denext || !crossesAuthSplit(denext.from, denext.to)) return null;
+  const sources = await planAuthSourceRewrites(dir);
+  // A prerelease floor lets the plan consider prereleases (`5.0.0-rc.1`) for a prerelease target.
+  const floor = /-/.test(denext.to) ? "0.0.0-0" : "0.0.0";
+  const spec = authSpecifierFor(files[0].text, floor);
+  const rewritten = [];
+  for (const [i, f] of files.entries()) {
+    const out = await rewriteAuthConfig(f.text, spec, i === 0 && sources.needsAuth);
+    rewritten.push({ ...f, text: out.text });
+  }
+  return {
+    floor,
+    files: rewritten,
+    sources: sources.files,
+    migration: { spec, files: sources.files.map((f) => f.path), warnings: sources.warnings },
+  };
+}
+
+/** A step from the placeholder floor is a package the upgrade adds (`from` is empty). */
+function addedStep(step: UpgradeStep, floor: string): UpgradeStep {
+  return step.name === "@denext/auth" && step.from === floor ? { ...step, from: "" } : step;
+}
+
+/** The auth rewrite's lines: the package, the modules split, and what needs a hand edit. */
+function reportAuthMigration(o: UpgradeOutcome): void {
+  if (!o.auth) return;
+  const verb = o.written ? "Moved" : "Would move";
+  console.log(
+    `\n${verb} the auth imports to ${o.auth.spec} (denext 5.0 ships the auth layer as its own ` +
+      `package: https://denext.dev/docs/upgrading-to-5)` +
+      (o.auth.files.length ? `:\n${o.auth.files.map((f) => `  ${f}`).join("\n")}` : "."),
+  );
+  for (const w of o.auth.warnings) console.error(`denext upgrade: ${w}`);
+}
+
+/** The project config `upgrade` edits, or `null` (and why, printed): none, or linked outside. */
+async function upgradeConfigPath(dir: string): Promise<string | null> {
+  const path = await configPath(dir);
+  if (!path) {
+    console.error(`denext upgrade: no deno.json in ${dir}`);
+    return null;
+  }
+  if (!await insideProject(dir, path)) {
+    console.error(
+      `denext upgrade: ${path} is a symlink that leads out of the project; not changed`,
+    );
+    return null;
+  }
+  return path;
+}
+
+/** Write the source modules the auth split rewrote (none without a split). */
+async function writeAuthSources(dir: string, split: AuthSplit | null): Promise<void> {
+  for (const f of split?.sources ?? []) await Deno.writeTextFile(join(dir, f.path), f.text);
+}
+
+/**
  * What an upgrade sets right beside the pins (only once the plan is good): the `.deno/` exclude,
- * the jail exceptions and the editor's language server, written when `write` (not with
- * `--dry-run` / `--check`, which only report them).
+ * the jail exceptions, the editor's language server and denext 5.0's config clean-ups (every
+ * config: the root's, then the members'), written when `write` (not with `--dry-run` /
+ * `--check`, which only report them).
  */
 async function projectRepairs(
   dir: string,
-  path: string,
+  paths: readonly string[],
   ok: boolean,
   write: boolean,
-): Promise<Pick<UpgradeOutcome, "denoExclude" | "jail" | "editor">> {
-  if (!ok) return { denoExclude: null, jail: null, editor: null };
+): Promise<Pick<UpgradeOutcome, "denoExclude" | "jail" | "editor" | "retired">> {
+  if (!ok) return { denoExclude: null, jail: null, editor: null, retired: [] };
   return {
-    denoExclude: await applyDenoExclude(path, write),
+    denoExclude: await applyDenoExclude(paths[0], write),
     jail: await applyJail(dir, write),
     editor: await applyEditorSetting(dir, write),
+    retired: await applyRetiredConfig(paths, write),
   };
 }
 
@@ -536,6 +813,36 @@ function reportProjectRepairs(o: UpgradeOutcome): void {
     );
   }
   if (o.jail) console.log(`\n${o.jail.lines.join("\n")}`);
+  for (const r of o.retired) reportRetired(o.dir, r);
+}
+
+/** One config's 5.0 clean-ups: what was (or would be) changed, and what is left to the user. */
+function reportRetired(dir: string, r: RetiredConfigChange): void {
+  const where = relative(dir, r.path) || r.path;
+  const verb = r.written ? "Removed" : "Would remove";
+  if (r.unstable.length) {
+    console.log(
+      `\n${verb} ${r.unstable.map((f) => `"${f}"`).join(", ")} from ${where}'s "unstable": ` +
+        "denext 5.0's runtime has that behavior by default.",
+    );
+  }
+  if (r.tasks.length) {
+    console.log(
+      `\n${r.written ? "Rewrote" : "Would rewrite"} ${r.tasks.join(", ")} in ${where} to run ` +
+        "`denext desktop package`, which runs the packaging script on denext's runtime (a plain " +
+        "`deno task` on another Deno would be refused).",
+    );
+  }
+  if (r.manual.length) {
+    console.error(
+      `denext upgrade: ${r.manual.join(", ")} in ${where} run${
+        r.manual.length === 1 ? "s" : ""
+      } a scripts/package-*.ts straight on \`deno\`, ` +
+        "which denext 5.0 refuses off its runtime; not rewritten (edited by hand, or no denext " +
+        "CLI task to copy). Point it at `denext desktop package [--target-os linux|windows]`, " +
+        "or run it with `denext task`.",
+    );
+  }
 }
 
 /**

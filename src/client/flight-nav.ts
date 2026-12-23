@@ -41,7 +41,8 @@ export function setFlightParser(
   parse: (flight: unknown) => VNodeChild | Promise<VNodeChild>,
 ): void {
   flightParser = parse;
-  setFlightNavigator(async (body, url, href, options, nav, res) => {
+  setFlightNavigator(async (body, url, href, options, nav, res, isCurrent) => {
+    if (isCurrent && !isCurrent()) return;
     // No root to render into (and not a root-less page this runtime can mount one for): hard
     // navigate rather than leave the user on the old route.
     if (!retainedRoot && !canMountRootless()) {
@@ -52,8 +53,16 @@ export function setFlightParser(
     // DOM synchronously inside the view transition: an async transition callback is aborted by
     // the browser when it outlives the transition ("invalid state").
     const stream = res ? await openStream(res, parse) : undefined;
+    if (isCurrent && !isCurrent()) return;
     if (stream === null) return void (location.href = href);
-    const prepared = await prepareFlightNav(parse, stream?.body ?? body, href, stream?.fill);
+    const prepared = await prepareFlightNav(
+      parse,
+      stream?.body ?? body,
+      href,
+      stream?.fill,
+      isCurrent,
+    );
+    if (isCurrent && !isCurrent()) return;
     if (prepared) nav.withViewTransition(() => commitFlightNav(nav, prepared, url, href, options));
   });
 }
@@ -87,13 +96,14 @@ async function prepareFlightNav(
   body: string,
   href: string,
   fill?: (flight: unknown) => unknown,
+  isCurrent?: () => boolean,
 ): Promise<PreparedFlightNav | null> {
   try {
     const payload = JSON.parse(body) as FlightNavPayload;
     const tree = await parse(fill ? fill(payload.flight) : payload.flight) as VNode;
     return { payload, tree };
   } catch {
-    location.href = href; // malformed payload / reconstruction failure: hard navigate
+    if (!isCurrent || isCurrent()) location.href = href; // malformed payload / reconstruction failure: hard navigate
     return null;
   }
 }

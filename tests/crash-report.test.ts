@@ -55,9 +55,9 @@ Deno.test("a CLI hop names denext as the application, on a runtime that reads it
   const app = { [CRASH_REPORT_APP_ENV]: `denext@${VERSION}` };
   const env = envOf({});
   assertEquals(crashReportAppEnv({ runtime: "3.0.0-denext.5", env, version: VERSION }), app);
-  // A DENEXT_DENO=<path> build: its version is unknown, and the variable is harmless unread.
-  assertEquals(crashReportAppEnv({ runtime: "path", env, version: VERSION }), app);
-  // Stock Deno, or denext's Deno before crash reports: nothing.
+  // The retired "path" marker names no version (5.0 markers are versions), so nothing for it.
+  assertEquals(crashReportAppEnv({ runtime: "path", env, version: VERSION }), {});
+  // A runtime that is not known, or denext's Deno before crash reports: nothing.
   assertEquals(crashReportAppEnv({ runtime: undefined, env, version: VERSION }), {});
   assertEquals(crashReportAppEnv({ runtime: "3.0.0-denext.3", env, version: VERSION }), {});
   // The operator's own name stands.
@@ -70,7 +70,7 @@ Deno.test("a CLI hop names denext as the application, on a runtime that reads it
   );
 });
 
-Deno.test("doctor: off while unset; http and stock Deno are flagged; a valid URL is on", () => {
+Deno.test("doctor: off while unset; http and a non-denext Deno are flagged; a valid URL is on", () => {
   assertEquals(crashReportCheck(envOf({}), "3.0.0-denext.5"), null);
   assertEquals(crashReportCheck(envOf({ [CRASH_REPORT_URL_ENV]: "" }), "3.0.0-denext.5"), null);
 
@@ -79,9 +79,9 @@ Deno.test("doctor: off while unset; http and stock Deno are flagged; a valid URL
   assertStringIncludes(http.detail, "http://");
 
   const set = envOf({ [CRASH_REPORT_URL_ENV]: TOKEN_URL });
-  const stock = crashReportCheck(set, undefined)!;
-  assertEquals(stock.ok, false);
-  assertStringIncludes(stock.detail, "set but unsupported: stock Deno");
+  const other = crashReportCheck(set, undefined)!;
+  assertEquals(other.ok, false);
+  assertStringIncludes(other.detail, "set but unsupported: this Deno is not denext's runtime");
   const old = crashReportCheck(set, "3.0.0-denext.3")!;
   assertEquals(old.ok, false);
   assertStringIncludes(old.detail, "3.0.0-denext.3 sends none");
@@ -176,10 +176,11 @@ Deno.test("crash-report test: refusals and a child that did not panic", async ()
   assertStringIncludes(unset.lines[0], "is not set");
   const http = await run({ [CRASH_REPORT_URL_ENV]: "http://h/" }, "3.0.0-denext.5");
   assertStringIncludes(http.lines[0], "http://");
-  const stock = await run({ [CRASH_REPORT_URL_ENV]: TOKEN_URL }, undefined);
-  assertStringIncludes(stock.lines[0], "stock Deno sends no crash reports");
+  const other = await run({ [CRASH_REPORT_URL_ENV]: TOKEN_URL }, undefined);
+  assertStringIncludes(other.lines[0], "not denext's runtime and sends no crash reports");
+  assertStringIncludes(other.lines[0], "denext runtime install");
   const old = await run({ [CRASH_REPORT_URL_ENV]: TOKEN_URL }, "3.0.0-denext.3");
-  assertStringIncludes(old.lines[0], "3.0.0-denext.3 sends no crash reports");
+  assertStringIncludes(old.lines[0], "3.0.0-denext.3 does not support crash reports");
   const calm = await run({ [CRASH_REPORT_URL_ENV]: TOKEN_URL }, "3.0.0-denext.5", 0);
   assertEquals(calm.ok, false);
   assertStringIncludes(calm.lines[0], "did not panic");
@@ -234,8 +235,8 @@ Deno.test("denext crash-report: the action, its exit code and output", async () 
   assertEquals(await crashReportAction("test", deps), 0);
   assert(out.every(([, error]) => !error));
   out.length = 0;
-  const stock = { ...deps, binary: () => Promise.resolve({ deno: "deno", marker: "" }) };
-  assertEquals(await crashReportAction("test", stock), 1);
+  const unknown = { ...deps, binary: () => Promise.resolve({ deno: "deno", marker: "" }) };
+  assertEquals(await crashReportAction("test", unknown), 1);
   assert(out.every(([, error]) => error));
 });
 

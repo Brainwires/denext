@@ -18,7 +18,7 @@ function jsr(versions: Record<string, number>): UpgradeLookups {
   return {
     versions: (name: string) =>
       Promise.resolve(
-        name === "@denext/denext"
+        name === "@denext/denext" || name === "@denext/auth"
           ? { latest: Object.keys(versions).at(-1)!, versions: Object.keys(versions), published }
           : null,
       ),

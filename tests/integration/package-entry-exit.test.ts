@@ -22,11 +22,12 @@ const TIMEOUT_MS = 60_000;
 /** Run a subprocess with a hard timeout; returns its exit code (or -1 on timeout). */
 async function runWithTimeout(
   args: string[],
-  opts: { cwd?: string } = {},
+  opts: { cwd?: string; env?: Record<string, string> } = {},
 ): Promise<{ code: number; timedOut: boolean; stderr: string }> {
   const command = new Deno.Command(Deno.execPath(), {
     args,
     cwd: opts.cwd,
+    env: opts.env,
     stdout: "piped",
     stderr: "piped",
   });
@@ -67,7 +68,7 @@ Deno.test("`denext init --yes` exits cleanly", async () => {
     const cli = fromFileUrl(new URL("../../cli.ts", import.meta.url));
     const { code, timedOut, stderr } = await runWithTimeout(
       ["run", "-A", cli, "init", "--yes"],
-      { cwd: dir },
+      { cwd: dir, env: { DENEXT_MIN_DEP_AGE: "0" } },
     );
     assert(!timedOut, "`denext init` hung after finishing its work (leaked handle)");
     assertEquals(code, 0, `denext init exited non-zero:\n${stderr}`);

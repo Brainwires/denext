@@ -13,7 +13,7 @@ import {
 } from "@std/assert";
 import { join } from "@std/path";
 import {
-  assertStockRuntimeUsable,
+  assertDesktopRuntimeMode,
   crossHostBackendRename,
   denoCacheDir,
   denoVersionMismatchMessage,
@@ -21,7 +21,6 @@ import {
   desktopRuntimeDir,
   DesktopRuntimeDownloadError,
   type DesktopRuntimePin,
-  desktopRuntimeStatus,
   desktopRuntimeTarget,
   ensureDesktopRuntime,
   ghSignedIn,
@@ -46,6 +45,7 @@ import {
 import {
   compareDenoVersions,
   denextVersionLine,
+  denoReleaseVersion,
   isDenextReleaseVersion,
   pinnedDenoReleaseVersion,
 } from "../src/build/deno-version.ts";
@@ -65,6 +65,11 @@ import { canSymlink, sha256Hex, tarGz, zip } from "./_archive-fixtures.ts";
 import { ESBUILD_VERSION } from "../src/build/esbuild/version.ts";
 import { minGlibcFor } from "../src/build/linux-libc.ts";
 import { acquireCacheLock, withProjectLocks } from "../src/build/project-locks.ts";
+
+/** What denext's toolchain says about itself: the only Deno that builds on the runtime (5.0). */
+const TOOLCHAIN_DENO = { deno: "3.0.0-denext.8", denext: "3.0.0-denext.8" };
+/** The Deno release the toolchain is built from (`deno-toolchain-pin.json`'s `deno`). */
+const RUNTIME_DENO_RELEASE = denoReleaseVersion(TOOLCHAIN_DENO);
 
 const TARGET = "x86_64-unknown-linux-gnu";
 const LIB = "libdenort.so";
@@ -101,7 +106,7 @@ async function fixture(archive: Uint8Array): Promise<Fixture> {
     version: "9.9.9-denext.1",
     tag: "denext-runtime-v9.9.9-denext.1",
     repository: "https://github.com/Brainwires/deno",
-    deno: "9.9.9",
+    deno: RUNTIME_DENO_RELEASE,
     denoSha: "",
     laufeySha: "",
     laufeyApiVersion: null,
@@ -276,11 +281,10 @@ Deno.test("ensureDesktopRuntime gives up on a stalled download: no headers, or n
   }
 });
 
-/** Every download failure ends with the same way out: a local runtime dir, or the stock runtime. */
+/** Every download failure ends with the same way out: a local runtime dir (no stock runtime). */
 function assertDownloadHint(message: string): void {
-  assertStringIncludes(message, "DENEXT_DESKTOP_RUNTIME_DIR=<an unpacked runtime>");
-  assertStringIncludes(message, "on a stock Deno CLI (DENEXT_DENO=stock), set");
-  assertStringIncludes(message, "DENEXT_DESKTOP_RUNTIME=stock to use the stock runtime (");
+  assertStringIncludes(message, "DENEXT_DESKTOP_RUNTIME_DIR=<an unpacked runtime build>");
+  assert(!message.includes("DENEXT_DESKTOP_RUNTIME=stock"), message);
 }
 
 Deno.test("ensureDesktopRuntime refuses an oversized and a truncated download", async () => {
@@ -608,7 +612,7 @@ Deno.test("resolveDesktopRuntimeEnv: with DENEXT_DESKTOP_RUNTIME_ATTEST unset, a
       pin: f.pin,
       cacheRoot: f.cacheRoot,
       env: (k) => ({} as Record<string, string>)[k],
-      denoVersion: () => Promise.resolve("9.9.9"),
+      denoVersion: () => Promise.resolve(TOOLCHAIN_DENO),
       capture: ghAuth(true),
       run: (cmd, args) => (runs.push([cmd, ...args]), Promise.resolve(0)),
       log: quiet,
@@ -890,7 +894,7 @@ Deno.test("resolveDesktopRuntimeEnv: the pinned runtime's env for a matching den
       pin: f.pin,
       cacheRoot: f.cacheRoot,
       env: envOf({}),
-      denoVersion: () => Promise.resolve("9.9.9"),
+      denoVersion: () => Promise.resolve(TOOLCHAIN_DENO),
       log: quiet,
     });
     assertEquals(r.mode, "pinned");
@@ -905,7 +909,7 @@ Deno.test("resolveDesktopRuntimeEnv: the pinned runtime's env for a matching den
   }
 });
 
-Deno.test("resolveDesktopRuntimeEnv: a deno version mismatch fails with the install command", async () => {
+Deno.test("resolveDesktopRuntimeEnv: upstream Deno, or denext's Deno of another release, is refused", async () => {
   const f = await fixture(await fixtureArchive());
   try {
     const err = await assertRejects(
@@ -922,79 +926,64 @@ Deno.test("resolveDesktopRuntimeEnv: a deno version mismatch fails with the inst
         }),
       Error,
     );
-    assertEquals(err.message, denoVersionMismatchMessage("2.9.6", f.pin));
-    assertStringIncludes(err.message, "deno upgrade --version 9.9.9");
-    assertStringIncludes(err.message, "DENO_BIN");
-    assertStringIncludes(err.message, "DENEXT_DESKTOP_RUNTIME=stock");
+    assertEquals(err.message, denoVersionMismatchMessage({ deno: "2.9.6" }, f.pin));
+    assertStringIncludes(err.message, "is upstream Deno 2.9.6");
+    assertStringIncludes(err.message, "denext desktop run | dev | package");
+    assertStringIncludes(err.message, "denext runtime install");
+    assert(!err.message.includes("DENEXT_DESKTOP_RUNTIME=stock"), err.message);
+    // Upstream Deno of exactly the runtime's release: still not denext's runtime.
+    const upstream = await assertRejects(
+      () =>
+        resolveDesktopRuntimeEnv({
+          projectDir: ".",
+          target: TARGET,
+          hostOs: "linux",
+          pin: f.pin,
+          cacheRoot: f.cacheRoot,
+          env: envOf({}),
+          denoVersion: () => Promise.resolve(RUNTIME_DENO_RELEASE),
+          log: quiet,
+        }),
+      Error,
+    );
+    assertStringIncludes(upstream.message, `is upstream Deno ${RUNTIME_DENO_RELEASE}`);
+    // denext's own Deno from before 5.0's minimum.
+    const old = await assertRejects(
+      () =>
+        resolveDesktopRuntimeEnv({
+          projectDir: ".",
+          target: TARGET,
+          hostOs: "linux",
+          pin: f.pin,
+          cacheRoot: f.cacheRoot,
+          env: envOf({}),
+          denoVersion: () => Promise.resolve({ deno: "3.0.0-denext.7", denext: "3.0.0-denext.7" }),
+          log: quiet,
+        }),
+      Error,
+    );
+    assertStringIncludes(old.message, "older than the minimum runtime");
     assertEquals(f.hits(), 0);
   } finally {
     await f.close();
   }
 });
 
-Deno.test("resolveDesktopRuntimeEnv: DENEXT_DESKTOP_RUNTIME=stock on denext's Deno stops, naming DENEXT_DENO=stock", async () => {
-  const logs: string[] = [];
-  const err = await assertRejects(
+Deno.test("resolveDesktopRuntimeEnv: DENEXT_DESKTOP_RUNTIME=stock is refused before any check (5.0)", async () => {
+  const stock = await assertRejects(
     () =>
       resolveDesktopRuntimeEnv({
         projectDir: ".",
         target: TARGET,
-        deno: "the-deno",
         env: envOf({ DENEXT_DESKTOP_RUNTIME: "stock" }),
-        denoVersion: () => Promise.resolve({ deno: "3.0.0-denext.8", denext: "3.0.0-denext.8" }),
-        log: (l) => logs.push(l),
+        denoVersion: () => Promise.reject(new Error("must not be called")),
+        log: quiet,
       }),
     Error,
   );
-  assertStringIncludes(err.message, "needs a stock Deno CLI");
-  assertStringIncludes(err.message, "`the-deno` is denext's Deno (3.0.0-denext.8)");
-  assertStringIncludes(err.message, "DENEXT_DENO=stock");
-  assertStringIncludes(err.message, "Unset DENEXT_DESKTOP_RUNTIME");
-  assertEquals(logs, [], "nothing claims to build on the stock runtime");
-});
-
-Deno.test("assertStockRuntimeUsable: only the stock mode on denext's Deno is refused", async () => {
-  const denext = () => Promise.resolve({ deno: "3.0.0-denext.8", denext: "3.0.0-denext.8" });
-  const stock = envOf({ DENEXT_DESKTOP_RUNTIME: "stock" });
-  await assertRejects(() => assertStockRuntimeUsable({ env: stock, denoVersion: denext }));
-  await assertStockRuntimeUsable({ env: envOf({}), denoVersion: denext });
-  await assertStockRuntimeUsable({
-    env: envOf({ DENEXT_DESKTOP_RUNTIME: "pinned" }),
-    denoVersion: denext,
-  });
-  await assertStockRuntimeUsable({ env: stock, denoVersion: () => Promise.resolve("2.9.8") });
-  // A `deno` that can't be asked: the build itself reports that.
-  await assertStockRuntimeUsable({
-    env: stock,
-    denoVersion: () => Promise.reject(new Error("no deno")),
-  });
-});
-
-Deno.test("resolveDesktopRuntimeEnv: DENEXT_DESKTOP_RUNTIME=stock on a stock Deno → no env, a warning, no checks", async () => {
-  const logs: string[] = [];
-  const r = await resolveDesktopRuntimeEnv({
-    projectDir: ".",
-    target: TARGET,
-    env: envOf({ DENEXT_DESKTOP_RUNTIME: "stock" }),
-    denoVersion: () => Promise.resolve("2.9.8"),
-    log: (l) => logs.push(l),
-  });
-  assertEquals(r, { mode: "stock", env: {} });
-  assertStringIncludes(logs.join("\n"), "deep links");
-  // Deprecated: the notice names 5.0 and the fix.
-  assertStringIncludes(logs.join("\n"), "denext 5.0 drops stock Deno support");
-  assertStringIncludes(logs.join("\n"), "Fix: unset DENEXT_DESKTOP_RUNTIME");
-  // DENEXT_NO_DEPRECATION_WARNINGS=1 hides it (the stock line itself stays).
-  const hushed: string[] = [];
-  await resolveDesktopRuntimeEnv({
-    projectDir: ".",
-    target: TARGET,
-    env: envOf({ DENEXT_DESKTOP_RUNTIME: "stock", DENEXT_NO_DEPRECATION_WARNINGS: "1" }),
-    denoVersion: () => Promise.resolve("2.9.8"),
-    log: (l) => hushed.push(l),
-  });
-  assertStringIncludes(hushed.join("\n"), "STOCK Deno Desktop runtime");
-  assert(!hushed.join("\n").includes("deprecated"), hushed.join("\n"));
+  assertStringIncludes(stock.message, "DENEXT_DESKTOP_RUNTIME=stock is no longer supported");
+  assertStringIncludes(stock.message, "denext 5.0");
+  assertStringIncludes(stock.message, "DENEXT_DESKTOP_RUNTIME_DIR");
   await assertRejects(
     () =>
       resolveDesktopRuntimeEnv({
@@ -1003,6 +992,21 @@ Deno.test("resolveDesktopRuntimeEnv: DENEXT_DESKTOP_RUNTIME=stock on a stock Den
         env: envOf({ DENEXT_DESKTOP_RUNTIME: "bogus" }),
         log: quiet,
       }),
+    Error,
+    "must be",
+  );
+});
+
+Deno.test("assertDesktopRuntimeMode: unset or pinned passes; stock and anything else are refused (5.0)", () => {
+  assertDesktopRuntimeMode(envOf({}));
+  assertDesktopRuntimeMode(envOf({ DENEXT_DESKTOP_RUNTIME: " Pinned " }));
+  assertThrows(
+    () => assertDesktopRuntimeMode(envOf({ DENEXT_DESKTOP_RUNTIME: "stock" })),
+    Error,
+    "DENEXT_DESKTOP_RUNTIME=stock is no longer supported",
+  );
+  assertThrows(
+    () => assertDesktopRuntimeMode(envOf({ DENEXT_DESKTOP_RUNTIME: "bogus" })),
     Error,
     "must be",
   );
@@ -1098,7 +1102,7 @@ Deno.test({
         pin,
         cacheRoot: f.cacheRoot,
         env: envOf({}),
-        denoVersion: () => Promise.resolve("9.9.9"),
+        denoVersion: () => Promise.resolve(TOOLCHAIN_DENO),
         log: (l) => logs.push(l),
       });
     const r = await resolve();
@@ -1167,7 +1171,7 @@ Deno.test({
         pin,
         cacheRoot: f.cacheRoot,
         env: envOf(vars),
-        denoVersion: () => Promise.resolve("9.9.9"),
+        denoVersion: () => Promise.resolve(TOOLCHAIN_DENO),
         log: (l) => logs.push(l),
       });
     const shim = (await resolve()).env.LAUFEY_DEV_DIR;
@@ -1210,7 +1214,7 @@ Deno.test({
       pin,
       cacheRoot: f.cacheRoot,
       env: envOf({}),
-      denoVersion: () => Promise.resolve("9.9.9"),
+      denoVersion: () => Promise.resolve(TOOLCHAIN_DENO),
       log: quiet,
     };
     // Install the runtime first (its own extraction needs real symlinks), then refuse them.
@@ -1242,7 +1246,7 @@ Deno.test("resolveDesktopRuntimeEnv: a Linux target from Windows offers the back
       pin: f.pin,
       cacheRoot: f.cacheRoot,
       env: envOf({}),
-      denoVersion: () => Promise.resolve("9.9.9"),
+      denoVersion: () => Promise.resolve(TOOLCHAIN_DENO),
       log: quiet,
     });
     const shim = `${desktopRuntimeDir(f.cacheRoot, f.pin, TARGET, "webview")}.cross-host`;
@@ -1272,42 +1276,12 @@ Deno.test("resolveDesktopRuntimeEnv: a cross-host runtime without its backend bi
           pin,
           cacheRoot: f.cacheRoot,
           env: envOf({}),
-          denoVersion: () => Promise.resolve("9.9.9"),
+          denoVersion: () => Promise.resolve(TOOLCHAIN_DENO),
           log: quiet,
         }),
       Error,
       "has no laufey_webview.exe",
     );
-  } finally {
-    await f.close();
-  }
-});
-
-Deno.test("resolveDesktopRuntimeEnv: onDenoMismatch stock warns (naming DENO_BIN) and builds stock", async () => {
-  const f = await fixture(await fixtureArchive());
-  try {
-    const logs: string[] = [];
-    const r = await resolveDesktopRuntimeEnv({
-      projectDir: ".",
-      target: TARGET,
-      hostOs: "linux",
-      pin: f.pin,
-      cacheRoot: f.cacheRoot,
-      env: envOf({}),
-      denoVersion: () => Promise.resolve("2.9.6"),
-      onDenoMismatch: "stock",
-      log: (l) => logs.push(l),
-    });
-    assertEquals(r, { mode: "stock", env: {} });
-    const text = logs.join("\n");
-    assertStringIncludes(text, "is Deno 2.9.6");
-    assertStringIncludes(text, "DENO_BIN");
-    assertStringIncludes(text, "STOCK runtime");
-    assertStringIncludes(text, "packaging still requires Deno 9.9.9");
-    // Deprecated, after the fallback's own warning.
-    assertStringIncludes(logs.at(-1)!, "denext 5.0 drops stock Deno support");
-    assertStringIncludes(logs.at(-1)!, "`denext runtime install`, and unset DENEXT_DENO");
-    assertEquals(f.hits(), 0);
   } finally {
     await f.close();
   }
@@ -1368,55 +1342,7 @@ Deno.test("renameRetrying: retries a Windows PermissionDenied with backoff, noth
   }
 });
 
-Deno.test("resolveDesktopRuntimeEnv: onDenoMismatch stock on denext's Deno of another release fails", async () => {
-  const f = await fixture(await fixtureArchive());
-  try {
-    const logs: string[] = [];
-    const err = await assertRejects(
-      () =>
-        resolveDesktopRuntimeEnv({
-          projectDir: ".",
-          target: TARGET,
-          hostOs: "linux",
-          pin: f.pin,
-          cacheRoot: f.cacheRoot,
-          env: envOf({}),
-          denoVersion: () => Promise.resolve({ deno: "2.9.6-denext.3", denext: "2.9.6-denext.3" }),
-          onDenoMismatch: "stock",
-          log: (l) => logs.push(l),
-        }),
-      Error,
-    );
-    assertStringIncludes(err.message, "is built for Deno 9.9.9");
-    assertStringIncludes(err.message, "on a stock Deno CLI (DENEXT_DENO=stock)");
-    assert(!logs.join("\n").includes("STOCK runtime"), logs.join("\n"));
-  } finally {
-    await f.close();
-  }
-});
-
-Deno.test("desktopRuntimeStatus: the stock mode is a problem on denext's Deno, not on a stock one", async () => {
-  const env = envOf({ DENEXT_DESKTOP_RUNTIME: "stock" });
-  const refused = await desktopRuntimeStatus({
-    projectDir: ".",
-    target: TARGET,
-    env,
-    denoVersion: () => Promise.resolve({ deno: "3.0.0-denext.8", denext: "3.0.0-denext.8" }),
-  });
-  assertEquals([refused.mode, refused.ok], ["stock", false]);
-  assertEquals(refused.deno.denext, "3.0.0-denext.8");
-  assertStringIncludes(refused.detail, "DENEXT_DENO=stock");
-  const fine = await desktopRuntimeStatus({
-    projectDir: ".",
-    target: TARGET,
-    env,
-    denoVersion: () => Promise.resolve("2.9.8"),
-  });
-  assertEquals([fine.mode, fine.ok, fine.deno.found], ["stock", true, "2.9.8"]);
-  assertStringIncludes(fine.detail, "the stock runtime (");
-});
-
-Deno.test("resolveDesktopRuntimeEnv: an unpinned target names the stock opt-out", async () => {
+Deno.test("resolveDesktopRuntimeEnv: an unpinned target names a local runtime build, not stock", async () => {
   const f = await fixture(await fixtureArchive());
   try {
     const err = await assertRejects(
@@ -1428,13 +1354,14 @@ Deno.test("resolveDesktopRuntimeEnv: an unpinned target names the stock opt-out"
           pin: f.pin,
           cacheRoot: f.cacheRoot,
           env: envOf({}),
-          denoVersion: () => Promise.resolve("9.9.9"),
+          denoVersion: () => Promise.resolve(TOOLCHAIN_DENO),
           log: quiet,
         }),
       Error,
     );
     assertStringIncludes(err.message, "has no webview build for aarch64-unknown-linux-gnu");
-    assertStringIncludes(err.message, "on a stock Deno CLI (DENEXT_DENO=stock)");
+    assertStringIncludes(err.message, "DENEXT_DESKTOP_RUNTIME_DIR");
+    assert(!err.message.includes("stock"), err.message);
   } finally {
     await f.close();
   }
@@ -1447,7 +1374,7 @@ Deno.test("projectDesktopBackend reads deno.json desktop.backend", async () => {
     await Deno.writeTextFile(join(dir, "deno.json"), '{ "desktop": { "backend": "cef" } }');
     assertEquals(await projectDesktopBackend(dir), "cef");
     await Deno.writeTextFile(join(dir, "deno.json"), '{ "desktop": { "backend": "raw" } }');
-    await assertRejects(() => projectDesktopBackend(dir), Error, "(DENEXT_DENO=stock)");
+    await assertRejects(() => projectDesktopBackend(dir), Error, 'ships "webview" and "cef"');
   } finally {
     await Deno.remove(dir, { recursive: true });
   }
@@ -1504,7 +1431,7 @@ Deno.test("doctor desktopRuntimeCheck: version, cache state and the deno match",
       pin: f.pin,
       cacheRoot: f.cacheRoot,
       env: envOf({}),
-      denoVersion: () => Promise.resolve("9.9.9"),
+      denoVersion: () => Promise.resolve(TOOLCHAIN_DENO),
     };
     // Not a desktop project: no check.
     assertEquals(await desktopRuntimeCheck(project, opts), null);
@@ -1518,7 +1445,7 @@ Deno.test("doctor desktopRuntimeCheck: version, cache state and the deno match",
     const rt = await ensure(f);
     c = (await desktopRuntimeCheck(project, opts))!;
     assertStringIncludes(c.detail, "cached + verified");
-    assertStringIncludes(c.detail, "deno 9.9.9 ✓");
+    assertStringIncludes(c.detail, "deno 3.0.0-denext.8 (denext's Deno) ✓");
     await Deno.writeTextFile(rt.runtimeLib, "r");
     c = (await desktopRuntimeCheck(project, opts))!;
     assertEquals(c.ok, false);
@@ -1528,13 +1455,13 @@ Deno.test("doctor desktopRuntimeCheck: version, cache state and the deno match",
       denoVersion: () => Promise.resolve("2.9.6"),
     }))!;
     assertEquals(c.ok, false);
-    assertStringIncludes(c.detail, "deno upgrade --version 9.9.9");
+    assertStringIncludes(c.detail, "deno 2.9.6 ✗ — needs denext's Deno built from");
     c = (await desktopRuntimeCheck(project, {
       ...opts,
       env: envOf({ DENEXT_DESKTOP_RUNTIME: "stock" }),
     }))!;
-    assertEquals(c.ok, true);
-    assertStringIncludes(c.detail, "stock");
+    assertEquals(c.ok, false, "DENEXT_DESKTOP_RUNTIME=stock is refused since 5.0");
+    assertStringIncludes(c.detail, "DENEXT_DESKTOP_RUNTIME=stock is no longer supported");
   } finally {
     await f.close();
     await Deno.remove(project, { recursive: true });

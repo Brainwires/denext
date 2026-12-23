@@ -5,13 +5,13 @@ lead: What the kernel sandbox defends against, what it doesn't, and where the bo
 ---
 
 > [!IMPORTANT]
-> **An opt-in preview ships in denext 4.x; automatic enforcement lands in denext 5.0.** **Draft,
-> being validated.** This threat model is checked against the escape-test corpus alongside the
-> [guarantee matrix](/docs/kernel-sandbox-guarantees), and is finished before the release. Today
-> the kernel holds the matrix only in a run started with `--kernel-sandbox=enforce` (or `broker`)
-> on Linux or macOS and in a program compiled with it, and the `documented` gaps that run lists
-> (port lists of addresses held by port, library loading bounded by the read scope) are part of the
-> boundary described here. The [overview](/docs/kernel-sandbox) has the design.
+> **Opt-in in denext 5.0 (`--kernel-sandbox=enforce`); `auto` remains in preview.** This threat
+> model is verified against the escape-test corpus alongside the
+> [guarantee matrix](/docs/kernel-sandbox-guarantees). In 5.0 the kernel holds the matrix in runs
+> started with `--kernel-sandbox=enforce` (or `broker`) on Linux or macOS and in programs compiled
+> with it, and the `documented` gaps that run lists (port lists of addresses held by port, library
+> loading bounded by the read scope) are part of the boundary described here. The
+> [overview](/docs/kernel-sandbox) has the design.
 
 ## The attacker
 

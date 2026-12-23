@@ -836,10 +836,15 @@ Deno.test("spa/dev-watch: unbundledAction, broadcastHmr, platform invalidation, 
   const watchers: FakeWatcher[] = [];
   const controller = new AbortController();
 
-  // Capture SSE frames pushed to reloadClients
+  // Capture SSE frames pushed to reloadClients (queue unread frames so an early push never hangs)
   const frames: string[] = [];
+  const unreadFrames: string[] = [];
   const frameWaiters: Array<(f: string) => void> = [];
-  const nextFrame = (): Promise<string> => new Promise((resolve) => frameWaiters.push(resolve));
+  const nextFrame = (): Promise<string> => {
+    const queued = unreadFrames.shift();
+    if (queued !== undefined) return Promise.resolve(queued);
+    return new Promise((resolve) => frameWaiters.push(resolve));
+  };
 
   const goodClient = {
     enqueue(chunk: Uint8Array) {
@@ -850,6 +855,7 @@ Deno.test("spa/dev-watch: unbundledAction, broadcastHmr, platform invalidation, 
           frames.push(payload);
           const w = frameWaiters.shift();
           if (w) w(payload);
+          else unreadFrames.push(payload);
         }
       }
     },

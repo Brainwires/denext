@@ -13,6 +13,8 @@ export const KERNEL_SANDBOX_PAGES: readonly { page: string; label: string }[] = 
   { page: "macos", label: "macOS" },
   { page: "windows", label: "Windows" },
   { page: "desktop-and-compiled", label: "Desktop & compiled apps" },
+  { page: "migrating", label: "Migrating" },
+  { page: "doctor", label: "Doctor & diagnostics" },
   { page: "troubleshooting", label: "Troubleshooting" },
   { page: "threat-model", label: "Threat model" },
 ];

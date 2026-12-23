@@ -73,33 +73,53 @@ export function completeHostUpdate(wip: Fiber): boolean {
   return true;
 }
 
-function completeHost(wip: Fiber): void {
-  if (isHydrating) popHydrationCursor(wip);
-  if (completeHostUpdate(wip)) return;
-  const props = wip.vnode.props ?? NO_PROPS;
-  const html = rawHtmlOf(props);
-  const fresh = wip.stateNode == null;
-  if (!fresh) {
-    // Hydrated (adopted) live server DOM: defer all attribute/listener mutations, fiber
-    // stamping, and child syncing to the commit phase so an aborted `SUSPENDED_ROOT`
-    // hydration never mutates live server DOM or leaks non-delegated event listeners.
-    wip.flags |= Update | Placement;
-    if (props.ref != null) wip.flags |= RefAttach;
-    if (props[FOREIGN_PROP] !== true && html === undefined) wip.flags |= ChildrenChanged;
-    return;
+function hasPlacedChild(wip: Fiber): boolean {
+  for (let c = wip.child; c !== null; c = c.sibling) {
+    if (c.tag !== "portal" && ((c.flags | c.subtreeFlags) & Placement)) return true;
   }
+  return false;
+}
+
+function completeHydratedHost(
+  wip: Fiber,
+  props: Record<string, unknown>,
+  manageChildren: boolean,
+  dirtyHydration: boolean,
+): void {
+  // Hydrated (adopted) live server DOM: defer fiber stamping, listener wiring, and any
+  // mismatched attribute patching to commitMutation (via hydrateProps) so an aborted
+  // `SUSPENDED_ROOT` hydration never mutates live server DOM or leaks listeners.
+  wip.flags |= Update;
+  if (props.ref != null) wip.flags |= RefAttach;
+  if (manageChildren && (dirtyHydration || hasPlacedChild(wip))) {
+    wip.flags |= ChildrenChanged;
+  }
+}
+
+function completeFreshHost(
+  wip: Fiber,
+  props: Record<string, unknown>,
+  manageChildren: boolean,
+): void {
   // Fresh mount: build off-DOM. Apply every prop EXCEPT the ref — a ref callback must fire
   // at commit (after the node is placed), never during this render phase — and flag `RefAttach`.
   const el = createHostInstance(wip);
   wip.stateNode = el;
   applyProps(el, wip, NO_PROPS, props, onErrorFor(wip), false);
   if (props.ref != null) wip.flags |= RefAttach;
-  if (props[FOREIGN_PROP] !== true && html === undefined) {
-    syncChildren(el, childrenDom(wip));
-  }
+  if (manageChildren) syncChildren(el, childrenDom(wip));
   if (wip.vnode.type === "select") initSelect(el, props);
   stampFiber(el, wip);
   wip.flags |= Placement;
+}
+
+function completeHost(wip: Fiber): void {
+  const dirtyHydration = isHydrating ? popHydrationCursor(wip) : false;
+  if (completeHostUpdate(wip)) return;
+  const props = wip.vnode.props ?? NO_PROPS;
+  const manageChildren = props[FOREIGN_PROP] !== true && rawHtmlOf(props) === undefined;
+  if (wip.stateNode != null) completeHydratedHost(wip, props, manageChildren, dirtyHydration);
+  else completeFreshHost(wip, props, manageChildren);
 }
 
 function completeText(wip: Fiber): void {

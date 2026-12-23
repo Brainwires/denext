@@ -143,7 +143,10 @@ export function createBundles(
   spa?: SpaOptions,
 ): StartBundles {
   let tc: ReturnType<typeof loadStartToolchain> | undefined;
-  const toolchain = () => (tc ??= loadStartToolchain(app.projectRoot));
+  const toolchain = () => (tc ??= loadStartToolchain(app.projectRoot).catch((err) => {
+    tc = undefined;
+    throw err;
+  }));
   const compat = {
     projectDir: app.projectRoot,
     configPath: app.configPath,
@@ -232,7 +235,12 @@ export function createBundles(
       return (await server)(app.serverEntry) as never;
     },
     client: () =>
-      built ??= (ctx.mode === "prod" ? Promise.resolve() : bundle()).then(() => app.clientDir),
+      built ??= (ctx.mode === "prod" ? Promise.resolve() : bundle())
+        .then(() => app.clientDir)
+        .catch((err) => {
+          built = undefined;
+          throw err;
+        }),
     bundle,
     clientGraph: () => lastClient?.clientGraph() ?? null,
     forgetServerBuild: () => Deno.remove(serverRecord).catch(() => {}),

@@ -49,31 +49,59 @@ function canonicalJson(value: unknown): string | null {
 }
 
 /**
- * Mint an HMAC-signed token binding `(id, params, data)` with an expiry so the server can
- * safely reuse echoed loader data when `shouldRevalidate` returns `false`. Returns `undefined`
- * when `data` is not JSON-serializable (the route will simply revalidate).
+ * Compute a keyed digest of the request's auth context (`Cookie` and `Authorization` headers)
+ * so revalidation tokens cannot be replayed across logout, session rotation, or another user.
+ * Returns `""` when neither header is present.
+ */
+export function revalidationAuthBinding(
+  source: Request | Headers | null | undefined,
+): string {
+  if (!source) return "";
+  const headers = source instanceof Request ? source.headers : source;
+  const rawCookie = headers.get("cookie") ?? "";
+  const canonicalCookie = rawCookie
+    ? rawCookie.split(";").map((part) => part.trim()).filter(Boolean).sort().join("; ")
+    : "";
+  const auth = headers.get("authorization") ?? "";
+  if (!canonicalCookie && !auth) return "";
+  return toBase64Url(
+    new Uint8Array(
+      createHmac("sha256", revalidationHmacKey())
+        .update(`auth\0${canonicalCookie}\0${auth}`)
+        .digest(),
+    ),
+  );
+}
+
+/**
+ * Mint an HMAC-signed token binding `(id, params, data, authBinding)` with an expiry so the
+ * server can safely reuse echoed loader data when `shouldRevalidate` returns `false`. Returns
+ * `undefined` when `data` is not JSON-serializable (the route will simply revalidate).
  */
 export function signRevalidationToken(
   id: string,
   params: Record<string, string>,
   data: unknown,
   ttlSec: number = REVALIDATE_TOKEN_TTL_SEC,
+  authBinding: string = "",
 ): string | undefined {
   const paramsJson = canonicalJson(params);
   const dataJson = canonicalJson(data);
   if (paramsJson === null || dataJson === null) return undefined;
   const exp = Math.floor(Date.now() / 1000) + ttlSec;
-  const payload = `${REVALIDATE_TOKEN_VERSION}\0${exp}\0${id}\0${paramsJson}\0${dataJson}`;
+  const payload =
+    `${REVALIDATE_TOKEN_VERSION}\0${exp}\0${id}\0${paramsJson}\0${dataJson}\0${authBinding}`;
   const mac = createHmac("sha256", revalidationHmacKey()).update(payload).digest();
   return `${REVALIDATE_TOKEN_VERSION}.${exp}.${toBase64Url(new Uint8Array(mac))}`;
 }
 
-/** Verify a server-issued {@link signRevalidationToken} against `(id, params, data)`. */
+/** Verify a server-issued {@link signRevalidationToken} against `(id, params, data, authBinding)`. */
 export function verifyRevalidationToken(
   token: string,
   id: string,
   params: Record<string, string>,
   data: unknown,
+  authBinding: string = "",
 ): boolean {
   const parts = token.split(".");
   if (parts.length !== 3 || parts[0] !== REVALIDATE_TOKEN_VERSION) return false;
@@ -88,7 +116,8 @@ export function verifyRevalidationToken(
   } catch {
     return false;
   }
-  const payload = `${REVALIDATE_TOKEN_VERSION}\0${exp}\0${id}\0${paramsJson}\0${dataJson}`;
+  const payload =
+    `${REVALIDATE_TOKEN_VERSION}\0${exp}\0${id}\0${paramsJson}\0${dataJson}\0${authBinding}`;
   const expected = new Uint8Array(
     createHmac("sha256", revalidationHmacKey()).update(payload).digest(),
   );

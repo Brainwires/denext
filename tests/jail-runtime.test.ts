@@ -2,7 +2,13 @@
 // the hosts an unreviewed package's failed script tried to reach, and a configured `"net": true`
 // that a runtime with host lists can narrow (the 4.8 supply-chain audit's Lows).
 
-import { assert, assertEquals, assertFalse, assertStringIncludes } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertFalse,
+  assertRejects,
+  assertStringIncludes,
+} from "@std/assert";
 import { dirname, join } from "@std/path";
 import { parse as parseJsonc } from "@std/jsonc";
 import {
@@ -10,6 +16,7 @@ import {
   jailEffective,
   jailFailures,
   jailRuntimeInUse,
+  JailRuntimeRefusedError,
   type JailRuntimeSeams,
   readJailSetting,
 } from "../src/build/jail-scripts.ts";
@@ -53,10 +60,10 @@ Deno.test("jailRuntimeInUse: the Deno installs run on, not the pin", async () =>
     pinned: RC5,
   });
   assertEquals([self.version, self.overridden], [RC5, false]);
-  // DENEXT_DENO=stock / a DENO_BIN: stock Deno has no jail at all.
-  const stock = await jailRuntimeInUse(STOCK);
-  assertEquals([stock.version, stock.overridden], [null, true]);
-  assertStringIncludes(stock.label, "stock Deno 2.9.8 at /bin/other-deno");
+  // A `deno` that is not denext's runtime (upstream Deno): refused, as denext 5.0 runs on no other.
+  const stock = await assertRejects(() => jailRuntimeInUse(STOCK), JailRuntimeRefusedError);
+  assertStringIncludes(stock.message, "/bin/other-deno is upstream Deno 2.9.8");
+  assertStringIncludes(stock.message, "denext runtime install");
   // DENEXT_DENO=<path> to another release of denext's Deno: planned for that release.
   const rc6 = await jailRuntimeInUse(DENEXT_RC6);
   assertEquals([rc6.version, rc6.overridden], [RC6, true]);
@@ -70,22 +77,24 @@ Deno.test("jailRuntimeInUse: the Deno installs run on, not the pin", async () =>
   assert(real.label.length > 0);
 });
 
-Deno.test("jailEffective: a Deno with no jail never jails, whatever the project asks", () => {
-  const on = readJailSetting({ npmrc: "jail-scripts=true\n" });
-  assertEquals(jailEffective(on, RC5), true);
-  assertEquals(jailEffective(on, null), false);
+Deno.test("jailEffective: on unless the project turns it off (every 5.0 runtime has the jail)", () => {
+  assertEquals(jailEffective(readJailSetting({ npmrc: "jail-scripts=true\n" })), true);
+  assertEquals(jailEffective(readJailSetting({})), true);
+  assertEquals(jailEffective(readJailSetting({ npmrc: "jail-scripts=false\n" })), false);
 });
 
-Deno.test("denext add under stock Deno writes no exception; under the pin it does", async () => {
+Deno.test("denext add on a Deno that is not denext's runtime is refused; on another release it plans for it", async () => {
   const ctx = (dir: string) => makeCtx({ rest: ["npm:sharp@^0.34"], global: { cwd: dir } });
   const out = capture();
   const dirs: string[] = [];
   try {
     const stockDir = await project({ "deno.json": "{}\n", ".npmrc": "jail-scripts=true\n" });
     dirs.push(stockDir);
-    assertEquals(await addWithJail(ctx(stockDir), () => Promise.resolve(0), STOCK), 0);
+    let ran = false;
+    const run = () => (ran = true, Promise.resolve(0));
+    await assertRejects(() => addWithJail(ctx(stockDir), run, STOCK), JailRuntimeRefusedError);
     assertEquals(await Deno.readTextFile(join(stockDir, "deno.json")), "{}\n");
-    assertStringIncludes(out.errs.join("\n"), "planned for stock Deno 2.9.8");
+    assertFalse(ran, "deno add never ran");
     const rc6Dir = await project({ "deno.json": "{}\n" });
     dirs.push(rc6Dir);
     await addWithJail(ctx(rc6Dir), () => Promise.resolve(0), DENEXT_RC6);
@@ -107,8 +116,10 @@ Deno.test("doctor: the jail check says which runtime installs run on when it is 
   });
   try {
     const stock = await jailScriptsCheck(dir, { env: NO_ENV, os: "linux", runtime: STOCK });
-    assertEquals(stock?.ok, true, "no jail, nothing missing");
-    assertStringIncludes(stock!.detail, "installs run on stock Deno 2.9.8");
+    assertEquals(stock?.ok, false, "a deno that is not denext's runtime is refused");
+    assertStringIncludes(stock!.detail, "not denext's runtime");
+    const rc6 = await jailScriptsCheck(dir, { env: NO_ENV, os: "linux", runtime: DENEXT_RC6 });
+    assertStringIncludes(rc6!.detail, `installs run on denext's runtime ${RC6}`);
     const pinned = await jailScriptsCheck(dir, { version: RC5, env: NO_ENV, os: "linux" });
     assertEquals(pinned?.ok, false);
     assertFalse(pinned!.detail.includes("installs run on"));

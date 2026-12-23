@@ -32,9 +32,10 @@ name: CI
 #     re-emit and `deno coverage` on the toolchain they resolve the same way.
 #   - `backend-integration`: the toolchain downloaded from its release URL and SHA-256 (pinned in
 #     its env, kept equal to the pin by tests/deno-toolchain.test.ts).
-#   - Stock Deno stays under test where it is meant to: the suites' `DENEXT_DENO=stock` cases
-#     and the stock-Deno paths (npm:postgres via fromPostgresJs), and publishing (the release
-#     script's `deno publish --dry-run`, publish.yml's `deno publish`).
+#   - Upstream Deno stays where it is meant to: the postgres.js adapter (npm:postgres via
+#     fromPostgresJs, what an app on Deno Deploy uses), and publishing (the release script's
+#     `deno publish --dry-run`, publish.yml's `deno publish`). denext 5.0 refuses
+#     `DENEXT_DENO=stock`, and the suites assert that refusal.
 on:
   push:
     branches: [main, development]
@@ -715,7 +716,7 @@ jobs:
     env:
       DENEXT_TEST_POSTGRES_URL: postgres://postgres:pw@127.0.0.1:5432/postgres
       DENEXT_TEST_POSTGIS_URL: postgres://postgres:pw@127.0.0.1:5433/postgres
-      DENEXT_TEST_POSTGRES_JS: "1" # the stock-Deno path (npm:postgres via fromPostgresJs) too
+      DENEXT_TEST_POSTGRES_JS: "1" # the postgres.js adapter (npm:postgres via fromPostgresJs) too
       DENEXT_TEST_POSTGRES_LOGICAL: "1" # wal_level = logical (set below): realtime's logical source
       DENEXT_TEST_SUPABASE_JS: "1" # the stock @supabase/supabase-js client against the app
       DENEXT_TEST_S3_ENDPOINT: http://127.0.0.1:9100
@@ -723,9 +724,9 @@ jobs:
       DENEXT_TEST_S3_SECRET_KEY: dnxtest-secret
       DENEXT_TEST_REDIS_URL: redis://127.0.0.1:6379/0
       # denext's Deno toolchain (Deno.SQL): the Brainwires/deno fork's CLI release, verified.
-      DENEXT_DENO_RELEASE: denext-runtime-v3.0.0-denext.50
-      DENEXT_DENO_ZIP: deno-cli-3.0.0-denext.50-x86_64-unknown-linux-gnu.zip
-      DENEXT_DENO_SHA256: b04949a95ecfe9efcf677d3dfda9c74d4893e68b48ed6417970fa498194c9fe1
+      DENEXT_DENO_RELEASE: denext-runtime-v3.0.0-denext.52
+      DENEXT_DENO_ZIP: deno-cli-3.0.0-denext.52-x86_64-unknown-linux-gnu.zip
+      DENEXT_DENO_SHA256: 670285fe3012312688e74b8551ed9d20c20fa196bc4fa207d7f101f40956aba3
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 

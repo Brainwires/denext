@@ -134,13 +134,13 @@ curl -fsSL https://denext.dev/install.sh | sh -s -- --runtime=<version>
         writes — and that is what the binary defers to; an unversioned{" "}
         <code>jsr:@denext/denext</code>{" "}
         means "the latest published version", which is reproducible only until the next release.
-        With Deno 2.9+ installed, every command on this page also works without the binary — replace
+        With Deno installed, read-only or general CLI commands can also be invoked directly via{" "}
+        <code>deno run -A jsr:@denext/denext/cli</code> (add <code>--no-config</code>{" "}
+        on a repository you don't trust). In denext 5.0, running least-privilege <code>start</code>
         {" "}
-        <code>denext</code> with <code>deno run -A jsr:@denext/denext/cli</code>, and{" "}
-        <code>denext task</code> with <code>deno task</code>. Deno applies the working directory's
+        or <code>test</code> requires denext's own toolchain — use <code>denext task start</code>,
         {" "}
-        <code>deno.json</code> to that CLI, so add <code>--no-config</code>{" "}
-        on a repository you don't trust.
+        <code>denext test</code>, or <code>denext runtime link</code>.
       </p>
       <p>
         The installer downloads the release archive for your platform (<code>
@@ -252,7 +252,7 @@ denext task dev`}
         range), keeping each pin's <code>^</code>/<code>~</code> and the rest of the file as it was.
         {" "}
         <code>--dry-run</code> prints the plan, <code>--check</code>{" "}
-        exits 1 when anything is out of date (for CI), and <code>--to 4.16.0</code>{" "}
+        exits 1 when anything is out of date (for CI), and <code>--to 5.0.0</code>{" "}
         names the version (one older than the pin also needs <code>--allow-downgrade</code>).
       </p>
 

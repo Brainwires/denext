@@ -24,7 +24,6 @@ import { CONFIG_FILES } from "./paths.ts";
 import { readConfigModel, setConfigValue } from "./config-edit.ts";
 import { createUnifiedDiff } from "./patch-diff.ts";
 import { desktopImportMapArgsFor } from "./desktop-import-map.ts";
-import { desktopNetSplitFor } from "./desktop-runtime.ts";
 import {
   desktopBakedCapabilitiesRuntime,
   desktopDataTokenRuntime,
@@ -99,6 +98,8 @@ export interface DesktopPermissionSet {
   readonly env?: readonly string[];
   /** `--allow-sys`: system-information APIs. */
   readonly sys?: readonly string[];
+  /** `--allow-midi`: Web MIDI (`"devices"`, `"sysex"`). */
+  readonly midi?: readonly string[];
 }
 
 /**
@@ -147,10 +148,48 @@ export interface DesktopCapabilityEntry {
 
 /**
  * What the permissions of some capabilities depend on besides the OS: the config
- * (`desktop.secureStore.legacy`) and the Deno Desktop runtime the app is packaged for (whether it
- * gates its store on the baked capability list, whether it has its own macOS store).
+ * (`desktop.secureStore.legacy`, `desktop.capabilities.midi.sysex`) and the Deno Desktop runtime
+ * the app is packaged for (whether it gates its store on the baked capability list, whether it has
+ * its own macOS store).
  */
-export type DesktopPermissionContext = SecureStorePermissionContext;
+export interface DesktopPermissionContext extends SecureStorePermissionContext {
+  /** Whether `desktop.capabilities.midi` enables System Exclusive (SysEx) messages (`{ sysex: true }`). */
+  readonly midiSysex?: boolean;
+}
+
+/** Whether `desktop.capabilities.midi` requests System Exclusive (SysEx) messages (`{ sysex: true }`). */
+function desktopMidiSysex(config: unknown): boolean {
+  const caps = (config as DesktopFlagConfig | null | undefined)?.desktop?.capabilities;
+  const midi = typeof caps === "object" && caps !== null
+    ? (caps as { midi?: unknown }).midi
+    : undefined;
+  return typeof midi === "object" && midi !== null && !Array.isArray(midi) &&
+    (midi as { sysex?: unknown }).sysex === true;
+}
+
+/**
+ * Validate `desktop.capabilities.midi` for unvalidated config readers (package scripts): a
+ * boolean, or `{ sysex?: boolean }`. Throws on any other shape or unknown option.
+ */
+function assertMidiConfig(config: unknown): void {
+  const caps = (config as DesktopFlagConfig | null | undefined)?.desktop?.capabilities;
+  const midi = typeof caps === "object" && caps !== null
+    ? (caps as { midi?: unknown }).midi
+    : undefined;
+  if (midi === undefined || typeof midi === "boolean") return;
+  if (typeof midi !== "object" || midi === null || Array.isArray(midi)) {
+    throw new Error("denext: desktop.capabilities.midi must be a boolean or { sysex?: boolean }");
+  }
+  const obj = midi as Record<string, unknown>;
+  for (const key of Object.keys(obj)) {
+    if (key !== "sysex") {
+      throw new Error(`denext: desktop.capabilities.midi.${key} is not an option (only sysex)`);
+    }
+  }
+  if (obj.sysex !== undefined && typeof obj.sysex !== "boolean") {
+    throw new Error("denext: desktop.capabilities.midi.sysex must be a boolean");
+  }
+}
 
 /**
  * The context an older runtime and the default config give: what the catalog's static
@@ -175,8 +214,12 @@ const LEGACY_PERMISSION_CONTEXT: DesktopPermissionContext = {
  */
 export function desktopPermissionContext(
   config: unknown,
-  options: { bakedCapabilities?: boolean; macSecureStore?: boolean; windowsSecureStore?: boolean } =
-    {},
+  options: {
+    bakedCapabilities?: boolean;
+    macSecureStore?: boolean;
+    windowsSecureStore?: boolean;
+    midiSysex?: boolean;
+  } = {},
 ): DesktopPermissionContext {
   const desktop = (config as { desktop?: unknown } | null | undefined)?.desktop;
   return {
@@ -184,6 +227,7 @@ export function desktopPermissionContext(
     bakedCapabilities: options.bakedCapabilities ?? desktopBakedCapabilitiesRuntime(),
     macRuntimeStore: options.macSecureStore ?? macSecureStoreRuntime(),
     windowsRuntimeStore: options.windowsSecureStore ?? windowsSecureStoreRuntime(),
+    midiSysex: options.midiSysex ?? desktopMidiSysex(config),
   };
 }
 
@@ -586,6 +630,22 @@ export const DESKTOP_CAPABILITIES: Readonly<Record<string, DesktopCapabilityEntr
       "passkeys: the packaged app's laufey-launch.json carries desktop.capabilities.passkeys.rpIds as passkeyRpIds, enforced natively; under a runtime with the strict launch policy (strictPolicy, as the pinned one has) a launch file without it refuses every request. Linux has no OS passkey API: USB security keys work natively where the runtime carries libwebauthn (the pinned one does), the browser otherwise.",
     ],
   },
+  midi: {
+    key: "midi",
+    value: true,
+    api: ["navigator.requestMIDIAccess() (backend Deno process)"],
+    all: { midi: ["devices"] },
+    permissionsFor: (_os, ctx) => ({
+      midi: ctx.midiSysex ? ["devices", "sysex"] : ["devices"],
+    }),
+    trust: "scoped",
+    notes:
+      "Web MIDI in the app's Deno backend (CoreMIDI / WinMM / ALSA sequencer); --sysex also grants System Exclusive messages",
+    manual: [
+      "midi: bakes --allow-midi (or --allow-midi=devices,sysex with { sysex: true }) into the packaged app's Deno backend for navigator.requestMIDIAccess(). SysEx can reprogram connected MIDI hardware, so enable --sysex only when your app needs it.",
+      "midi: on Linux the ALSA sequencer library is loaded when first used; without it navigator.requestMIDIAccess() rejects NotSupportedError.",
+    ],
+  },
 };
 
 /** A capability name as typed (`secure-store`, or its config key `secureStore`) → its table name. */
@@ -595,7 +655,17 @@ function canonicalName(name: string): string | undefined {
 }
 
 /** The permission kinds, in flag order. */
-const PERMISSION_KINDS = ["read", "write", "net", "env", "sys", "run", "ffi"] as const;
+const PERMISSION_KINDS = ["read", "write", "net", "env", "sys", "run", "ffi", "midi"] as const;
+
+/**
+ * Format a `midi` permission set as its `--allow-midi` flag: empty → none; `"sysex"` →
+ * `--allow-midi=devices,sysex` (SysEx is opt-in because it can reprogram devices, and covers
+ * `devices`); otherwise (`"devices"` / `"*"`) → bare `--allow-midi`.
+ */
+function formatMidiFlag(values: ReadonlySet<string>): string[] {
+  if (values.size === 0) return [];
+  return values.has("sysex") ? ["--allow-midi=devices,sysex"] : ["--allow-midi"];
+}
 
 /** The permission sets capability `name` needs on `os` (none for an unknown name). */
 function capabilitySets(
@@ -642,9 +712,10 @@ export function desktopPermissionFlags(
   for (const name of names) {
     for (const set of capabilitySets(name, os, ctx)) addPermissionSet(union, set);
   }
-  return PERMISSION_KINDS.filter((k) => union.has(k)).map((kind) => {
+  return PERMISSION_KINDS.filter((k) => union.has(k)).flatMap((kind) => {
+    if (kind === "midi") return formatMidiFlag(union.get(kind)!);
     const values = [...union.get(kind)!].sort();
-    return values.includes("*") ? `--allow-${kind}` : `--allow-${kind}=${values.join(",")}`;
+    return [values.includes("*") ? `--allow-${kind}` : `--allow-${kind}=${values.join(",")}`];
   });
 }
 
@@ -694,6 +765,7 @@ function capabilityFlags(
   os: DesktopOs,
   options: DesktopBuildFlagOptions,
 ): string[] {
+  assertMidiConfig(cfg);
   const keys = enabledCapabilityKeys(cfg.desktop?.capabilities).filter((k) => k !== "pty");
   const flags = desktopPermissionFlags(keys, os, desktopPermissionContext(cfg, options));
   const pty = desktopPtyRunPaths(cfg, os);
@@ -722,9 +794,9 @@ const DESKTOP_LISTEN_BASELINE = ["127.0.0.1", "localhost"] as const;
 /** Options for {@linkcode desktopBuildFlags}. */
 export interface DesktopBuildFlagOptions {
   /**
-   * The runtime has the direction-split network flags (denext's Deno Desktop runtime and
-   * toolchain; `desktopNetSplit` detects it): bake `--allow-net-connect` +
-   * `--allow-net-listen` instead of `--allow-net`. Default `false` (the stock runtime's flags).
+   * Bake the direction-split network flags (`--allow-net-connect` + `--allow-net-listen`) instead
+   * of `--allow-net`. The packaging scripts and `desktop run` / `dev` always do (every runtime
+   * denext builds on has them); default `false` (one `--allow-net`).
    */
   readonly netSplit?: boolean;
   /**
@@ -986,24 +1058,29 @@ function valuesOfFlag(flag: string): string[] {
   return eq < 0 ? ["*"] : flag.slice(eq + 1).split(",");
 }
 
-/** The `run` / `ffi` / `sys` values from the capabilities' flags, unioned with extraPermissions'. */
+/** The `run` / `ffi` / `sys` / `midi` values from the capabilities' flags, unioned with extraPermissions'. */
 function bakeableSets(
   capFlags: readonly string[],
   extra: DesktopPermissionSet,
-): { run: Set<string>; ffi: Set<string>; sys: Set<string> } {
+): { run: Set<string>; ffi: Set<string>; sys: Set<string>; midi: Set<string> } {
   const run = new Set(extra.run ?? []);
   const ffi = new Set(extra.ffi ?? []);
   const sys = new Set(extra.sys ?? []);
+  const midi = new Set(extra.midi ?? []);
   const byKind: Record<string, Set<string> | undefined> = {
     "--allow-run": run,
     "--allow-ffi": ffi,
     "--allow-sys": sys,
+    "--allow-midi": midi,
   };
   for (const f of capFlags) {
     const set = byKind[kindOfFlag(f)];
-    if (set) { for (const v of valuesOfFlag(f)) set.add(v); }
+    if (set) {
+      if (f === "--allow-midi") set.add("devices");
+      else for (const v of valuesOfFlag(f)) set.add(v);
+    }
   }
-  return { run, ffi, sys };
+  return { run, ffi, sys, midi };
 }
 
 /** The `desktop.sidecars` entries of a config (an invalid value reads as none). */
@@ -1869,7 +1946,7 @@ export function desktopBuildFlags(
   // extraPermissions' net (both ways), netConnect and netListen + localIpc token.
   const { connect, listen } = desktopNetGrantSets(cfg, extra, options);
 
-  const { run, ffi, sys } = bakeableSets(capFlags, extra);
+  const { run, ffi, sys, midi } = bakeableSets(capFlags, extra);
   const strict = strictMode(cfg, options);
   // Deep links: the pinned runtime lets the app claim a declared scheme back from another handler
   // (`registerScheme({ force: true })`, `claimDeepLinkScheme` on a user action) only with an
@@ -1890,8 +1967,8 @@ export function desktopBuildFlags(
       : [];
 
   return [
-    // `"*"` (a sidecar or `extraPermissions` that talks to any host) is the unscoped flag. The
-    // stock runtime knows only `--allow-net`, both directions in ONE flag (Deno keeps the last).
+    // `"*"` (a sidecar or `extraPermissions` that talks to any host) is the unscoped flag. Without
+    // the split, `--allow-net` carries both directions in ONE flag (Deno keeps the last).
     ...(options.netSplit
       ? netSplitFlags([...connect], [...listen])
       : listFlag("net", new Set([...connect, ...listen]))),
@@ -1901,6 +1978,7 @@ export function desktopBuildFlags(
     ...listFlag("sys", sys),
     ...listFlag("run", run),
     ...listFlag("ffi", ffi),
+    ...formatMidiFlag(midi),
   ];
 }
 
@@ -1911,13 +1989,11 @@ export function desktopBuildFlags(
  * desktopBuildFlags}. A project without a config (or one that exports none) gets the baseline. The
  * config is imported dynamically at run time from a caller-supplied URL, so it is never part of
  * this module's own dependency graph (nor a build-time import of user code). The network grant is
- * split by direction when the build runs on denext's runtime and toolchain with the split flags,
- * read from the `deno` on `PATH` the script builds with ({@linkcode desktopNetSplitFor});
- * `DENEXT_DESKTOP_RUNTIME=stock`, a local runtime build or a stock `deno` keep `--allow-net`.
+ * split by direction: every runtime denext builds on has the split.
  *
  * @param entryUrl The packaging script's `import.meta.url`.
  * @param os The target OS.
- * @param netSplit Override the detection (default {@linkcode desktopNetSplitFor}).
+ * @param netSplit Bake the split network grant (default `true`).
  * @returns The `--allow-*` flags, ready to splice into the `deno desktop` argv.
  */
 export async function desktopPackageFlags(
@@ -1930,7 +2006,7 @@ export async function desktopPackageFlags(
   const root = new URL("../", entryUrl);
   // Strict mode that cannot be honoured throws here: a packaged build never falls back.
   return desktopBuildFlags(config, os, {
-    netSplit: netSplit ?? await desktopNetSplitFor(),
+    netSplit: netSplit ?? true,
     ...(root.protocol === "file:" ? { projectDir: fromFileUrl(root) } : {}),
   });
 }
@@ -1967,8 +2043,8 @@ function strictProblem(cfg: DesktopFlagConfig, options: DesktopBuildFlagOptions)
 /**
  * Why `desktop.permissions: "strict"` cannot be honoured in this build, with the fix, else `null`
  * (strict not requested, or honourable): `desktop.app.identifier` is unset, or the runtime does
- * not expand `$DENO_DESKTOP_DATA` / `$DENO_DESKTOP_CACHE` (an older runtime,
- * `DENEXT_DESKTOP_RUNTIME=stock`, a `DENEXT_DESKTOP_RUNTIME_DIR` build). A packaging build throws
+ * not expand `$DENO_DESKTOP_DATA` / `$DENO_DESKTOP_CACHE` (a runtime older than 3.0.0-denext.8,
+ * a `DENEXT_DESKTOP_RUNTIME_DIR` build). A packaging build throws
  * this ({@linkcode desktopBuildFlags}); `denext desktop run` / `dev` print it as a warning and bake
  * the default grants.
  *
@@ -2184,6 +2260,11 @@ export interface AddDesktopCapabilitiesOptions {
    * existing list); only with the `passkeys` capability. Each must be a registrable domain.
    */
   readonly passkeyRpIds?: readonly string[];
+  /**
+   * `--sysex`: enable System Exclusive (SysEx) messages in `desktop.capabilities.midi`
+   * (`{ sysex: true }`); only with the `midi` capability.
+   */
+  readonly midiSysex?: boolean;
 }
 
 /** What {@linkcode addDesktopCapabilities} did (or would do, with `dryRun`). */
@@ -2310,34 +2391,65 @@ function mergedRpIds(
   return { list, edit: changed ? { path: [...base, "rpIds"], value: list } : null };
 }
 
-/** Splice one capability into `result` (added, kept, or its passkeys `rpIds` merged). */
+/**
+ * `--sysex` merged into an existing `midi` value: the edit that enables `sysex: true` (null when
+ * already `{ sysex: true }`), and whether it turned a disabled `midi: false` on.
+ */
+function mergedMidiSysex(
+  existing: unknown,
+): { edit: { path: string[]; value: unknown } | null; enabled: boolean } {
+  const base = ["desktop", "capabilities", "midi"];
+  if (existing === null || typeof existing !== "object" || Array.isArray(existing)) {
+    return { edit: { path: base, value: { sysex: true } }, enabled: existing === false };
+  }
+  if ((existing as { sysex?: unknown }).sysex === true) return { edit: null, enabled: false };
+  return { edit: { path: [...base, "sysex"], value: true }, enabled: false };
+}
+
+/** Splice one capability into `result` (added, kept, or its passkeys `rpIds` / midi `sysex` merged). */
 async function spliceOne(
   result: SpliceResult,
   name: string,
   present: Record<string, unknown>,
   rpIds: readonly string[],
+  midiSysex: boolean,
   configPath: string,
 ): Promise<void> {
   const cap = DESKTOP_CAPABILITIES[name];
   const ids = name === "passkeys" ? rpIds : [];
+  const sysex = name === "midi" && midiSysex;
   if (Object.hasOwn(present, cap.key)) {
-    return await mergeExisting(result, name, present[cap.key], ids, configPath);
+    return await mergeExisting(result, name, present[cap.key], ids, sysex, configPath);
   }
   if (ids.length) result.rpIds = [...ids];
-  const value = ids.length ? { rpIds: [...ids] } : cap.value;
+  const value = ids.length ? { rpIds: [...ids] } : sysex ? { sysex: true } : cap.value;
   const path = ["desktop", "capabilities", cap.key];
   result.source = await setOrThrow(result.source, path, value, configPath);
   result.added.push(name);
 }
 
-/** A capability already present: kept, unless `--rp-id` adds relying parties to it. */
+/** A capability already present: kept, unless `--rp-id` or `--sysex` updates it. */
 async function mergeExisting(
   result: SpliceResult,
   name: string,
   existing: unknown,
   rpIds: readonly string[],
+  midiSysex: boolean,
   configPath: string,
 ): Promise<void> {
+  if (midiSysex) {
+    const merge = mergedMidiSysex(existing);
+    if (merge.edit) {
+      result.source = await setOrThrow(
+        result.source,
+        merge.edit.path,
+        merge.edit.value,
+        configPath,
+      );
+    }
+    (merge.enabled ? result.added : result.kept).push(name);
+    return;
+  }
   const merge = rpIds.length ? mergedRpIds(existing, rpIds) : null;
   if (merge) result.rpIds = merge.list;
   const edit = merge?.edit;
@@ -2352,11 +2464,12 @@ async function spliceCapabilities(
   names: readonly string[],
   configPath: string,
   rpIds: readonly string[],
+  midiSysex: boolean,
 ): Promise<SpliceResult> {
   const desktop = await presentDesktop(before);
   const present = capabilitiesOf(desktop);
   const result: SpliceResult = { source: before, added: [], kept: [] };
-  for (const name of names) await spliceOne(result, name, present, rpIds, configPath);
+  for (const name of names) await spliceOne(result, name, present, rpIds, midiSysex, configPath);
   if (result.added.includes("secure-store") && desktop.secureStore === undefined) {
     result.source = await setSecureStoreDefaults(result.source, configPath);
   }
@@ -2413,10 +2526,16 @@ export async function addDesktopCapabilities(
       "--rp-id applies to the passkeys capability: `denext desktop add passkeys --rp-id <domain>`",
     );
   }
+  const midiSysex = opts.midiSysex === true;
+  if (midiSysex && !names.includes("midi")) {
+    throw new Error(
+      "--sysex applies to the midi capability: `denext desktop add midi --sysex`",
+    );
+  }
   const existing = await findConfig(opts.dir);
   const configPath = existing ?? join(opts.dir, "denext.config.ts");
   const before = existing ? await Deno.readTextFile(existing) : NEW_CONFIG;
-  const spliced = await spliceCapabilities(before, names, configPath, rpIds);
+  const spliced = await spliceCapabilities(before, names, configPath, rpIds, midiSysex);
   const { source, added, kept } = spliced;
   const changed = source !== before || !existing;
   const label = basename(configPath);

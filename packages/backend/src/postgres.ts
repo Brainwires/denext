@@ -4,15 +4,17 @@
 // copy of this package. `backendAuthAdapter()` puts denext auth's tables on that same client.
 
 import {
-  type AuthAdapter,
   type AuthSession,
-  postgresAuthAdapter,
-  type PostgresAuthAdapterOptions,
   postgresClient,
   sessionClient,
   type SqlClient,
   withDirectConnection,
 } from "@denext/denext/server";
+import {
+  type AuthAdapter,
+  postgresAuthAdapter,
+  type PostgresAuthAdapterOptions,
+} from "@denext/auth";
 import { identityScope, isRequestIdentity, resolveIdentity } from "./identity.ts";
 import {
   ANON_SCOPE,
@@ -36,8 +38,8 @@ export interface PostgresOptions {
    */
   url?: string;
   /**
-   * A client to use instead of `url`: any `SqlClient` (on stock Deno,
-   * `fromPostgresJs(postgres(url))` with the npm `postgres` package). It is never closed by the
+   * A client to use instead of `url`: any `SqlClient` (where `Deno.SQL` is missing, such as Deno
+   * Deploy's upstream Deno, `fromPostgresJs(postgres(url))` with the npm `postgres` package). It is never closed by the
    * plugin.
    */
   sql?: SqlClient;
@@ -74,8 +76,8 @@ export function installPostgres(slot: PostgresSlot | undefined): void {
 
 /**
  * Open the configured client. Never throws: on a Deno without `Deno.SQL` (and no `sql` given)
- * the slot carries the error, so `db()` explains it where it is used and a build on stock Deno
- * still succeeds.
+ * the slot carries the error, so `db()` explains it where it is used and a build that never
+ * queries still succeeds.
  *
  * @param options The `postgres` options.
  * @param env Reads an environment variable.
@@ -311,7 +313,7 @@ export type BackendAuthAdapterOptions = Omit<PostgresAuthAdapterOptions, "sql" |
  *
  * ```ts
  * // denext.config.ts
- * import { denextAuth, github } from "denext/server";
+ * import { denextAuth, github } from "@denext/auth";
  * import { backend, backendAuthAdapter } from "@denext/backend";
  * export default {
  *   plugins: [

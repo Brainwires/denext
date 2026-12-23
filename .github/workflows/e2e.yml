@@ -279,7 +279,8 @@ jobs:
 
       - name: Install and run an app in a container with no Deno
         run: |
-          docker run --rm -v "$PWD/dist/no-deno:/art:ro" debian:bookworm-slim sh -c '
+          docker run --rm -e DENEXT_REVOCATION_CHECK -e DENEXT_RUNTIME_CHANNEL -e DENEXT_MIN_DEP_AGE=0 \
+            -v "$PWD/dist/no-deno:/art:ro" debian:bookworm-slim sh -c '
             apt-get update -qq && apt-get install -y -qq curl ca-certificates procps >/dev/null &&
             sh /art/no-deno-e2e.sh'
 

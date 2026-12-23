@@ -5,16 +5,16 @@ lead: How to choose what the kernel sandbox does — the --kernel-sandbox flag, 
 ---
 
 > [!IMPORTANT]
-> **An opt-in preview ships in denext 4.x; automatic enforcement lands in denext 5.0.** The flags,
+> **Opt-in in denext 5.0 (`--kernel-sandbox=enforce`); `auto` remains in preview.** The flags,
 > the `deno.json` key, the report and the `deno info --json` shape on this page are in the Deno
-> toolchain and Desktop runtime that denext pins. **Status:** the preview enforces when you ask it
-> to. `auto` changes nothing in denext 4.x, `warn` reports, `enforce` confines `deno run`,
+> toolchain and Desktop runtime that denext pins. **Status:** `enforce` confines `deno run`,
 > `deno serve`, `deno test` and `deno bench` on Linux and macOS (taking Mode B where a rule needs
-> it), and `broker` runs Mode B on Linux and macOS.
+> it), `broker` runs Mode B on Linux and macOS, `warn` reports, and `auto` changes nothing by
+> default in denext 5.0 while remaining runtime preconditions settle in 5.x.
 
-## What the preview does today
+## What each mode does in 5.0
 
-- With no setting, nothing changes: the default `auto` applies nothing in denext 4.x and only
+- With no setting, nothing changes: the default `auto` applies nothing by default in denext 5.0 and only
   records what it would apply. It costs nothing: no policy is compiled.
 - `warn` runs your program normally and reports what `enforce` would refuse: the rules it couldn't
   start with, and, where the platform can observe it, each access by native code and children
@@ -79,7 +79,7 @@ deno run --kernel-sandbox=warn --allow-read=. --allow-net=api.example.com:443 ma
   workspace members bring permission sets of their own; `auto` runs those as `warn`.
 - **Not covered, and not refused either:** `deno lint` plugins and the language server's lint
   plugins run their code with no kernel sandbox, whatever `deno.json`'s `kernelSandbox` says
-  (`deno lint` prints a warning when the key is set). Confining them is planned before 5.0; until
+  (`deno lint` prints a warning when the key is set). Confining them is planned for 5.x; until
   then, review a lint plugin as you would any build-time code.
 - The value is required: `--kernel-sandbox` alone is an error. The values are `off`, `warn`, `auto`,
   `enforce` and `broker`.
@@ -111,7 +111,7 @@ deno run --kernel-sandbox=warn --allow-read=. --allow-net=api.example.com:443 ma
 ## `DENO_KERNEL_SANDBOX`
 
 ```sh
-DENO_KERNEL_SANDBOX=warn deno task start
+DENO_KERNEL_SANDBOX=warn denext task start
 ```
 
 - Takes `off` or `warn` only, and **only lowers** the mode: it can turn a `deno.json`

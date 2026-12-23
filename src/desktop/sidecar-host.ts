@@ -61,6 +61,7 @@ import {
   resolveSidecarProgram,
   workerSidecarLauncher,
 } from "./sidecar-launch.ts";
+import { inProcessWorkerSidecarLauncher } from "./sidecar-worker.ts";
 import { registerSidecarStopper, type SidecarKillReason } from "./sidecar-registry.ts";
 import { freeLoopbackPort, loopbackPortTaken, pickFreeLoopbackPort } from "../utils/loopback.ts";
 import { parentChildBase, type SidecarChildBase } from "./sidecar-child.ts";
@@ -209,6 +210,26 @@ function detachedLauncherOf(def: SidecarDefinition, options: SidecarHostOptions)
   });
 }
 
+function moduleLauncherOf(
+  def: SidecarDefinition,
+  base: string,
+  options: SidecarHostOptions,
+): SidecarLauncher {
+  const entry = sidecarModuleUrl(def, base);
+  if ("module" in def.run && def.run.mode === "worker") {
+    return inProcessWorkerSidecarLauncher({
+      entry,
+      ...(options.dataDir ? { dataDir: options.dataDir } : {}),
+      ...(options.cacheDir ? { cacheDir: options.cacheDir } : {}),
+    });
+  }
+  const child = parentChildBase(def.name, options.importMetaUrl, options.denoFlags);
+  if ("module" in def.run && def.run.nodeModules === undefined) {
+    return workerSidecarLauncher({ entry, child });
+  }
+  return bundledLauncher(def.name, entry, options.cacheDir, child);
+}
+
 /** The default launcher of `def`: a worker for a module, a spawned program for `exec`. */
 async function defaultLauncher(
   def: SidecarDefinition,
@@ -216,12 +237,7 @@ async function defaultLauncher(
 ): Promise<SidecarLauncher> {
   const base = options.importMetaUrl ?? `${toFileUrl(Deno.cwd()).href}/`;
   if (isDetachedSidecar(def)) return detachedLauncherOf(def, options);
-  if ("module" in def.run) {
-    const entry = sidecarModuleUrl(def, base);
-    const child = parentChildBase(def.name, options.importMetaUrl, options.denoFlags);
-    if (def.run.nodeModules === undefined) return workerSidecarLauncher({ entry, child });
-    return bundledLauncher(def.name, entry, options.cacheDir, child);
-  }
+  if ("module" in def.run) return moduleLauncherOf(def, base, options);
   const program = await resolveSidecarProgram(
     def.run.exec,
     def.name,

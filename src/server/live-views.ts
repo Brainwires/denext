@@ -61,6 +61,7 @@ import {
 } from "./live-view-store.ts";
 import { recordViewMessages, type RedactedValue, redactValue } from "./live-devtools.ts";
 import {
+  armAuthTimer,
   authorizeView,
   createMountQueue,
   endView,
@@ -135,6 +136,7 @@ interface Instance<C> extends ViewInstance {
   inbox: number;
   chain: Promise<void>;
   authExpires: number;
+  authTimer?: ReturnType<typeof setTimeout>;
   parkTimer?: ReturnType<typeof setTimeout>;
   /** The store writes for this instance, in order. */
   storeChain?: Promise<void>;
@@ -338,6 +340,8 @@ export function createLiveViewHub<C extends ViewConn>(deps: ViewHubDeps<C>): Vie
     if (inst.stopped) return;
     inst.stopped = true;
     inst.engine.stop();
+    if (inst.authTimer !== undefined) clearTimeout(inst.authTimer);
+    inst.authTimer = undefined;
     if (inst.parkTimer !== undefined) clearTimeout(inst.parkTimer);
     inst.parkTimer = undefined;
     parkedViews.delete(inst.iid);
@@ -403,6 +407,8 @@ export function createLiveViewHub<C extends ViewConn>(deps: ViewHubDeps<C>): Vie
 
   const renderOnce = async (inst: Instance<C>): Promise<void> => {
     const conn = inst.owner;
+    if (!(await stillAuthorized(inst))) return;
+    if (inst.stopped || !inst.attached || inst.owner !== conn) return;
     const { send, table } = createHandlerTable<unknown>();
     const root = await deps.render(
       conn,
@@ -587,6 +593,7 @@ export function createLiveViewHub<C extends ViewConn>(deps: ViewHubDeps<C>): Vie
     inst.owner = conn;
     inst.attached = true;
     inst.needsFull = true;
+    armAuth(inst);
     scheduleRender(inst);
   };
 
@@ -618,16 +625,23 @@ export function createLiveViewHub<C extends ViewConn>(deps: ViewHubDeps<C>): Vie
     return null;
   };
 
-  /** Re-run `authorize` once its TTL passed; `false` ended the view. */
-  const stillAuthorized = async (inst: Instance<C>): Promise<boolean> => {
-    if (Date.now() < inst.authExpires) return true;
-    if (!(await authorize(inst, inst.owner))) {
-      end(inst, "denied", "view not permitted");
+  /** Re-run `authorize`; `false` ended the view. */
+  const reauthorize = async (inst: Instance<C>): Promise<boolean> => {
+    const conn = inst.owner;
+    if (!(await authorize(inst, conn))) {
+      if (!inst.stopped && inst.owner === conn) end(inst, "denied", "view not permitted");
       return false;
     }
     inst.authExpires = Date.now() + ttlMs();
     return true;
   };
+
+  /** Re-run `authorize` once its TTL passed; `false` ended the view. */
+  const stillAuthorized = (inst: Instance<C>): Promise<boolean> =>
+    Date.now() < inst.authExpires ? Promise.resolve(true) : reauthorize(inst);
+
+  /** While attached, `authorize` again every TTL (passive sockets lose push access on revoke). */
+  const armAuth = (inst: Instance<C>): void => armAuthTimer(inst, ttlMs, reauthorize);
 
   /**
    * The message source behind handler `index` of render `rev`. `undefined` when the view is gone,
@@ -791,8 +805,14 @@ export function createLiveViewHub<C extends ViewConn>(deps: ViewHubDeps<C>): Vie
       const inst = own(conn, vid);
       if (!inst) return;
       inst.needsFull = true;
-      if (inst.rendering) inst.dirty = true;
-      else sendWhole(inst);
+      if (inst.rendering) {
+        inst.dirty = true;
+        return;
+      }
+      if (Date.now() < inst.authExpires) return sendWhole(inst);
+      void stillAuthorized(inst).then((ok) => {
+        if (ok && !inst.stopped && inst.attached && inst.owner === conn) sendWhole(inst);
+      });
     },
 
     drop(conn) {
@@ -802,6 +822,8 @@ export function createLiveViewHub<C extends ViewConn>(deps: ViewHubDeps<C>): Vie
         const inst = v as Instance<C>;
         conn.views.delete(inst.vid);
         inst.attached = false;
+        clearTimeout(inst.authTimer);
+        inst.authTimer = undefined;
         if (inst.stopped) continue;
         parkedViews.set(inst.iid, inst);
         persist(inst);
@@ -831,8 +853,16 @@ export function createLiveViewHub<C extends ViewConn>(deps: ViewHubDeps<C>): Vie
         const inst = own(conn, vid);
         if (!inst) continue;
         inst.needsFull = true;
-        if (inst.rendering) inst.dirty = true;
-        else sendWhole(inst);
+        if (inst.rendering) {
+          inst.dirty = true;
+          continue;
+        }
+        if (Date.now() < inst.authExpires) sendWhole(inst);
+        else {
+          void stillAuthorized(inst).then((ok) => {
+            if (ok && !inst.stopped && inst.attached && inst.owner === conn) sendWhole(inst);
+          });
+        }
       }
     },
 

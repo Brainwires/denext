@@ -430,31 +430,104 @@ const ESCAPE_HATCH_PATTERNS: ReadonlyArray<{
     code: "admit_found",
     message: "`admit` is forbidden in verified Lean modules",
   },
+];
+
+const ATTRIBUTE_ESCAPE_HATCHES: ReadonlyArray<{
+  pattern: RegExp;
+  code: LeanDiagnosticCode;
+  message: string;
+}> = [
   {
-    pattern: /@\[[^\]]*\bimplemented_by\b/,
+    pattern: /\bimplemented_by\b/g,
     code: "implemented_by_found",
-    message: "`@[implemented_by]` bypasses the verified Lean definition and is forbidden",
+    message:
+      "`@[implemented_by]` / `attribute [implemented_by]` bypasses the verified Lean definition and is forbidden",
   },
   {
-    pattern: /@\[[^\]]*\bextern\b/,
+    pattern: /\bextern\b/g,
     code: "extern_found",
-    message: "`@[extern]` introduces unverified native code inside a verified Lean module",
+    message:
+      "`@[extern]` / `attribute [extern]` introduces unverified native code inside a verified Lean module",
   },
 ];
 
-function qualifyName(namespaceStack: readonly string[], name: string): string {
-  return namespaceStack.length > 0 ? `${namespaceStack.join(".")}.${name}` : name;
+interface ScopeFrame {
+  readonly kind: "namespace" | "section";
+  readonly name: string | null;
 }
 
-function updateNamespaceStack(codeLine: string, namespaceStack: string[]): void {
+function lineNumberAt(text: string, offset: number): number {
+  let line = 1;
+  for (let i = 0; i < offset; i++) {
+    if (text.charCodeAt(i) === 10) line++;
+  }
+  return line;
+}
+
+function scanAttributeEscapeHatches(
+  stripped: string,
+  relPath: string,
+  diagnostics: LeanDiagnostic[],
+): void {
+  const attrStartRe = /(?:@|\battribute\s+)\[/g;
+  let match: RegExpExecArray | null;
+  while ((match = attrStartRe.exec(stripped)) !== null) {
+    const contentStart = match.index + match[0].length;
+    let depth = 1;
+    let i = contentStart;
+    while (i < stripped.length && depth > 0) {
+      const ch = stripped.charCodeAt(i);
+      if (ch === 91) depth++;
+      else if (ch === 93) depth--;
+      i++;
+    }
+    const body = stripped.slice(contentStart, depth === 0 ? i - 1 : i);
+    for (const rule of ATTRIBUTE_ESCAPE_HATCHES) {
+      rule.pattern.lastIndex = 0;
+      let km: RegExpExecArray | null;
+      while ((km = rule.pattern.exec(body)) !== null) {
+        diagnostics.push({
+          code: rule.code,
+          severity: "error",
+          message: rule.message,
+          file: relPath,
+          line: lineNumberAt(stripped, contentStart + km.index),
+        });
+      }
+    }
+    attrStartRe.lastIndex = i;
+  }
+}
+
+function qualifyName(scopeStack: readonly ScopeFrame[], name: string): string {
+  const ns: string[] = [];
+  for (const frame of scopeStack) {
+    if (frame.kind === "namespace" && frame.name) ns.push(frame.name);
+  }
+  return ns.length > 0 ? `${ns.join(".")}.${name}` : name;
+}
+
+function updateScopeStack(codeLine: string, scopeStack: ScopeFrame[]): void {
   const nsOpen = codeLine.match(/^\s*namespace\s+([A-Za-z_][A-Za-z0-9_.]*)\b/);
   if (nsOpen) {
-    namespaceStack.push(...nsOpen[1].split("."));
+    for (const part of nsOpen[1].split(".")) {
+      scopeStack.push({ kind: "namespace", name: part });
+    }
   }
-  const nsClose = codeLine.match(/^\s*end(?:\s+([A-Za-z_][A-Za-z0-9_.]*))?\s*$/);
-  if (nsClose && namespaceStack.length > 0) {
-    const count = nsClose[1] ? nsClose[1].split(".").length : 1;
-    namespaceStack.splice(Math.max(0, namespaceStack.length - count), count);
+  const secOpen = codeLine.match(/^\s*section(?:\s+([A-Za-z_][A-Za-z0-9_.]*))?(?:\s|$)/);
+  if (secOpen) {
+    if (secOpen[1]) {
+      for (const part of secOpen[1].split(".")) {
+        scopeStack.push({ kind: "section", name: part });
+      }
+    } else {
+      scopeStack.push({ kind: "section", name: null });
+    }
+  }
+  const scopeClose = codeLine.match(/^\s*end(?:\s+([A-Za-z_][A-Za-z0-9_.]*))?\s*$/);
+  if (scopeClose && scopeStack.length > 0) {
+    const count = scopeClose[1] ? scopeClose[1].split(".").length : 1;
+    scopeStack.splice(Math.max(0, scopeStack.length - count), count);
   }
 }
 
@@ -462,7 +535,7 @@ function checkProofEscapeHatches(
   codeLine: string,
   relPath: string,
   lineNo: number,
-  namespaceStack: readonly string[],
+  scopeStack: readonly ScopeFrame[],
   allowedSet: ReadonlySet<string>,
   diagnostics: LeanDiagnostic[],
 ): void {
@@ -482,7 +555,7 @@ function checkProofEscapeHatches(
   );
   if (!axiomMatch) return;
   const axName = axiomMatch[1];
-  const qual = qualifyName(namespaceStack, axName);
+  const qual = qualifyName(scopeStack, axName);
   if (!allowedSet.has(axName) && !allowedSet.has(qual)) {
     diagnostics.push({
       code: "axiom_declared",
@@ -500,11 +573,11 @@ function resolveKernelFromDef(
   relPath: string,
   modName: string,
   lineNo: number,
-  namespaceStack: readonly string[],
+  scopeStack: readonly ScopeFrame[],
   pendingExportAttr: { line: number; attrs: Record<string, string> } | null,
   pendingCSymbol: { line: number; symbol: string } | null,
 ): { kernel?: LeanKernelSpec; diagnostic?: LeanDiagnostic } {
-  const leanDecl = qualifyName(namespaceStack, defName);
+  const leanDecl = qualifyName(scopeStack, defName);
   const attrs = pendingExportAttr?.attrs ?? {};
   const inputAbi = parseAbiType(attrs.input, "json");
   const outputAbi = parseAbiType(attrs.output, "json");
@@ -547,7 +620,7 @@ interface LeanLineScanState {
   readonly kernels: LeanKernelSpec[];
   readonly theorems: LeanTheoremSpec[];
   readonly diagnostics: LeanDiagnostic[];
-  readonly namespaceStack: string[];
+  readonly scopeStack: ScopeFrame[];
   pendingExportAttr: { line: number; attrs: Record<string, string> } | null;
   pendingCSymbol: { line: number; symbol: string } | null;
 }
@@ -580,7 +653,7 @@ function scanLeanLine(
   rawLine: string,
   codeLine: string,
 ): void {
-  updateNamespaceStack(codeLine, state.namespaceStack);
+  updateScopeStack(codeLine, state.scopeStack);
   if (tryConsumeExportAnnotation(state, rawLine, lineNo)) return;
 
   const exportAttr = codeLine.match(/@\[\s*export\s+([A-Za-z_][A-Za-z0-9_]*)\s*\]/);
@@ -590,7 +663,7 @@ function scanLeanLine(
     codeLine,
     state.relPath,
     lineNo,
-    state.namespaceStack,
+    state.scopeStack,
     state.allowedSet,
     state.diagnostics,
   );
@@ -601,7 +674,7 @@ function scanLeanLine(
   if (thmMatch) {
     const name = thmMatch[1];
     state.theorems.push({
-      qualifiedName: qualifyName(state.namespaceStack, name),
+      qualifiedName: qualifyName(state.scopeStack, name),
       name,
       file: state.relPath,
       line: lineNo,
@@ -617,7 +690,7 @@ function scanLeanLine(
       state.relPath,
       state.modName,
       lineNo,
-      state.namespaceStack,
+      state.scopeStack,
       state.pendingExportAttr,
       state.pendingCSymbol,
     );
@@ -651,38 +724,37 @@ export function scanLeanSource(
     kernels: [],
     theorems: [],
     diagnostics: [],
-    namespaceStack: [],
+    scopeStack: [],
     pendingExportAttr: null,
     pendingCSymbol: null,
   };
+  const stripped = stripLeanCommentsPreserveLines(source);
   const rawLines = source.split(/\r?\n/);
-  const strippedLines = stripLeanCommentsPreserveLines(source).split(/\r?\n/);
+  const strippedLines = stripped.split(/\r?\n/);
   for (let idx = 0; idx < rawLines.length; idx++) {
     scanLeanLine(state, idx + 1, rawLines[idx], strippedLines[idx] ?? "");
   }
+  scanAttributeEscapeHatches(stripped, relPath, state.diagnostics);
   return { kernels: state.kernels, theorems: state.theorems, diagnostics: state.diagnostics };
 }
 
 /**
  * Parse the stdout of Lean's `#print axioms <decl>` commands into a map from declaration name
- * to its list of axiom names.
+ * to its list of axiom names (supports single-line and wrapped multi-line outputs).
  */
 export function parsePrintAxiomsOutput(stdout: string): Map<string, string[]> {
   const map = new Map<string, string[]>();
-  const lines = stdout.split(/\r?\n/);
-  for (const line of lines) {
-    const noneMatch = line.match(/^'([^']+)' does not depend on any axioms\s*$/);
-    if (noneMatch) {
-      map.set(noneMatch[1], []);
-      continue;
-    }
-    const depsMatch = line.match(/^'([^']+)' depends on axioms:\s*\[([^\]]*)\]\s*$/);
-    if (depsMatch) {
-      const axioms = depsMatch[2]
+  const re = /'([^']+)'\s+(?:(does not depend on any axioms)|depends on axioms:\s*\[([^\]]*)\])/g;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(stdout)) !== null) {
+    if (match[2]) {
+      map.set(match[1], []);
+    } else {
+      const axioms = (match[3] ?? "")
         .split(",")
         .map((s) => s.trim())
         .filter(Boolean);
-      map.set(depsMatch[1], axioms);
+      map.set(match[1], axioms);
     }
   }
   return map;
@@ -730,7 +802,34 @@ async function computeSourceHash(dir: string, files: readonly string[]): Promise
     "SHA-256",
     new TextEncoder().encode(chunks.join("\0")),
   );
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  let hex = "";
+  for (const byte of new Uint8Array(digest)) {
+    hex += byte.toString(16).padStart(2, "0");
+  }
+  return hex;
+}
+
+function mergeScannedKernels(
+  scanned: readonly LeanKernelSpec[],
+  seenExports: Set<string>,
+  kernels: LeanKernelSpec[],
+  diagnostics: LeanDiagnostic[],
+): void {
+  for (const k of scanned) {
+    if (seenExports.has(k.name)) {
+      diagnostics.push({
+        code: "duplicate_export",
+        severity: "error",
+        message: `duplicate exported Lean kernel name \`${k.name}\``,
+        file: k.file,
+        line: k.line,
+        declaration: k.leanDecl,
+      });
+    } else {
+      seenExports.add(k.name);
+      kernels.push(k);
+    }
+  }
 }
 
 async function scanProjectFiles(
@@ -751,21 +850,7 @@ async function scanProjectFiles(
     const rel = relative(dir, full).replace(/\\/g, "/");
     if (rel === "lakefile.lean") continue;
     const scan = scanLeanSource(rel, await Deno.readTextFile(full), allowAxioms);
-    for (const k of scan.kernels) {
-      if (seenExports.has(k.name)) {
-        diagnostics.push({
-          code: "duplicate_export",
-          severity: "error",
-          message: `duplicate exported Lean kernel name \`${k.name}\``,
-          file: k.file,
-          line: k.line,
-          declaration: k.leanDecl,
-        });
-      } else {
-        seenExports.add(k.name);
-        kernels.push(k);
-      }
-    }
+    mergeScannedKernels(scan.kernels, seenExports, kernels, diagnostics);
     theorems.push(...scan.theorems);
     diagnostics.push(...scan.diagnostics);
   }
@@ -793,17 +878,28 @@ function buildAxiomAuditScript(
   ].join("\n");
 }
 
-function collectAxiomDiagnostics(
-  stdout: string,
-  theorems: readonly LeanTheoremSpec[],
+function reportMissingAuditDecls(
+  expected: ReadonlySet<string>,
+  axiomMap: ReadonlyMap<string, string[]>,
+  diagnostics: LeanDiagnostic[],
+): void {
+  for (const decl of expected) {
+    if (!axiomMap.has(decl)) {
+      diagnostics.push({
+        code: "build_failed",
+        severity: "error",
+        message: `declaration \`${decl}\` missing from Lean \`#print axioms\` audit output`,
+        declaration: decl,
+      });
+    }
+  }
+}
+
+function reportUntrustedAxioms(
+  axiomMap: ReadonlyMap<string, string[]>,
   allowedAxioms: ReadonlySet<string>,
   diagnostics: LeanDiagnostic[],
 ): void {
-  const axiomMap = parsePrintAxiomsOutput(stdout);
-  for (const t of theorems) {
-    const used = axiomMap.get(t.qualifiedName);
-    if (used) t.axioms = used;
-  }
   for (const [decl, used] of axiomMap) {
     for (const ax of used) {
       if (!FORBIDDEN_LEAN_AXIOMS.includes(ax) && allowedAxioms.has(ax)) continue;
@@ -815,6 +911,25 @@ function collectAxiomDiagnostics(
       });
     }
   }
+}
+
+function collectAxiomDiagnostics(
+  stdout: string,
+  kernels: readonly LeanKernelSpec[],
+  theorems: readonly LeanTheoremSpec[],
+  allowedAxioms: ReadonlySet<string>,
+  diagnostics: LeanDiagnostic[],
+): void {
+  const axiomMap = parsePrintAxiomsOutput(stdout);
+  const expected = new Set<string>();
+  for (const k of kernels) expected.add(k.leanDecl);
+  for (const t of theorems) {
+    expected.add(t.qualifiedName);
+    const used = axiomMap.get(t.qualifiedName);
+    if (used) t.axioms = used;
+  }
+  reportMissingAuditDecls(expected, axiomMap, diagnostics);
+  reportUntrustedAxioms(axiomMap, allowedAxioms, diagnostics);
 }
 
 async function runLakeBuildAndAudit(params: {
@@ -863,7 +978,13 @@ async function runLakeBuildAndAudit(params: {
     return leanVersion;
   }
 
-  collectAxiomDiagnostics(audit.stdout, params.theorems, params.allowedAxioms, params.diagnostics);
+  collectAxiomDiagnostics(
+    audit.stdout,
+    params.kernels,
+    params.theorems,
+    params.allowedAxioms,
+    params.diagnostics,
+  );
   return leanVersion;
 }
 

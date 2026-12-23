@@ -157,7 +157,9 @@ Deno.test("useSignal / useComputed / useSignalEffect, Show and For", async () =>
 Deno.test("a signal prop crosses the Flight boundary as one live signal per server signal", async () => {
   const shared = signal(7);
   const serialize = (v: unknown): Promise<unknown> =>
-    serializeFlightValue(v, { value: serialize as never, vnode: () => Promise.resolve(null) });
+    Promise.resolve(
+      serializeFlightValue(v, { value: serialize as never, vnode: () => Promise.resolve(null) }),
+    );
   const wire = await serialize({ a: shared, b: shared, c: signal({ d: new Date(0) }) });
   const { a, b, c } = wire as Record<string, { $: string; i: number; v: unknown }>;
   assertEquals(a.$, "sg");

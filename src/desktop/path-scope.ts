@@ -59,7 +59,7 @@ async function realWithin(base: string, candidate: string): Promise<boolean> {
  * a DANGLING symlink: `realPath` fails on one, but the link exists and a write through it creates
  * the file at its target — so it is never judged by its (in-scope) parent.
  */
-async function realPathOf(candidate: string): Promise<string | undefined> {
+export async function realPathOf(candidate: string): Promise<string | undefined> {
   let existing = candidate;
   for (;;) {
     let real: string;

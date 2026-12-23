@@ -131,7 +131,7 @@ export function checkpointScope(ids: IdHolder): ScopeCheckpoint {
  */
 export async function resolveInBoundaryScope<T>(
   ids: IdHolder,
-  render: () => Promise<T>,
+  render: () => T | Promise<T>,
 ): Promise<T> {
   const parentScope = ids.scope;
   const boundaryScope = enterScope(parentScope);
@@ -183,7 +183,7 @@ export async function renderBoundaryFallback(
 /** What {@link renderErrorBoundaryWith} composes from a function-style renderer. */
 export interface ErrorBoundaryOps<T> {
   /** Render the boundary's children. */
-  render(children: VNodeChildren): Promise<T>;
+  render(children: VNodeChildren): T | Promise<T>;
   /** Render what the fallback returned. */
   renderFallback(child: VNodeChild): T | Promise<T>;
   /** Re-install the renderer's hook dispatcher before the fallback runs. */
@@ -287,19 +287,28 @@ function dangerousInnerHtml(props: Record<string, unknown>, tag: string): string
 
 /**
  * React 19 document metadata: hoist an in-tree `<title>`/`<meta>`/`<link>` into the head
- * collector instead of emitting it inline. Callers check `hoistsToHead` synchronously first
- * — an `await` on a non-hoisted element would delay its children by a microtask.
+ * collector instead of emitting it inline. Stays synchronous when `<meta>`/`<link>` or a sync
+ * `<title>` renders.
  */
-async function hoistIntoHead(
+function hoistIntoHead(
   head: HeadCollector,
   tag: string,
   props: Record<string, unknown>,
   attrs: string,
-  renderTitle: () => Promise<string>,
+  renderTitle: () => string | Promise<string>,
   key: unknown,
-): Promise<void> {
-  if (tag === "title") head.title = await renderTitle();
-  else head.tags.push({ html: `<${tag}${attrs}>`, dedup: headDedupKey(tag, props, key) });
+): void | Promise<void> {
+  if (tag === "title") {
+    const t = renderTitle();
+    if (isThenable(t)) {
+      return (t as Promise<string>).then((title) => {
+        head.title = title;
+      });
+    }
+    head.title = t;
+    return;
+  }
+  head.tags.push({ html: `<${tag}${attrs}>`, dedup: headDedupKey(tag, props, key) });
 }
 
 /** Whether `tag` hoists into an active head collector. */
@@ -345,37 +354,41 @@ function asFlightArray(flight: FlightNode): FlightNode[] {
 /** The operations {@link renderHostHtml} composes, bound to the renderer's current scopes. */
 export interface HostHtmlOps {
   /** Render children; with `hoist` false, nothing in them hoists into the head (an `<svg>`). */
-  renderChildren(children: VNodeChildren, hoist: boolean): Promise<string>;
+  renderChildren(children: VNodeChildren, hoist: boolean): string | Promise<string>;
   /** Render a hoisted `<title>`'s children to its text. */
-  renderTitle(children: VNodeChildren): Promise<string>;
+  renderTitle(children: VNodeChildren): string | Promise<string>;
 }
 
 /**
- * Render an intrinsic host element to HTML. React 19 document metadata: an in-tree
+ * Render an intrinsic host element to HTML. Stays synchronous when children are synchronous
+ * (no Promise allocation per element). React 19 document metadata: an in-tree
  * `<title>`/`<meta>`/`<link>` hoists into `head` when a collector is active (the shell
  * render) instead of emitting inline.
  */
-export async function renderHostHtml(
+export function renderHostHtml(
   tag: string,
   props: Record<string, unknown>,
   attrs: string,
   head: HeadCollector | null,
   ops: HostHtmlOps,
   key: unknown = props.key,
-): Promise<string> {
+): string | Promise<string> {
   const children = hostChildren(tag, props);
   if (hoistsToHead(head, tag)) {
-    await hoistIntoHead(head, tag, props, attrs, () => ops.renderTitle(children), key);
-    return "";
+    const hoisted = hoistIntoHead(head, tag, props, attrs, () => ops.renderTitle(children), key);
+    return isThenable(hoisted) ? (hoisted as Promise<void>).then(() => "") : "";
   }
   recordDocumentAttrs(tag, props);
   // The page render (a head collector is active): a root layout's `<html>`/`<head>`/`<body>`
   // are the document's own tags, which the assembler writes; only their content goes here.
-  if (head !== null && isDocumentTag(tag)) return await ops.renderChildren(children, true);
+  if (head !== null && isDocumentTag(tag)) return ops.renderChildren(children, true);
   if (VOID_ELEMENTS.has(tag)) return hostHtml(tag, attrs, "");
   const dangerous = dangerousInnerHtml(props, tag);
   if (dangerous !== null) return hostHtml(tag, attrs, dangerous);
-  return hostHtml(tag, attrs, await ops.renderChildren(children, childrenHoist(tag)));
+  const inner = ops.renderChildren(children, childrenHoist(tag));
+  return isThenable(inner)
+    ? (inner as Promise<string>).then((s) => hostHtml(tag, attrs, s))
+    : hostHtml(tag, attrs, inner);
 }
 
 /** What {@link renderHostDual} needs from a dual renderer, bound to explicit scopes. */
@@ -387,27 +400,54 @@ export interface DualHost {
    * and warns in dev ({@link warnDroppedFunctionProps}); left unset, nothing warns.
    */
   insideIsland?: boolean;
-  /** Serialize one prop value for Flight. */
-  serializeValue(value: unknown, scopes: ProviderScope[]): Promise<Serialized>;
+  /** Serialize one prop value for Flight (sync for scalars/sync compounds, Promise on thenables). */
+  serializeValue(value: unknown, scopes: ProviderScope[]): Serialized | Promise<Serialized>;
   /** Render children into both outputs; `head` is null for a hoisted `<title>`'s text. */
   renderChildren(
     children: VNodeChildren,
     scopes: ProviderScope[],
     head: HeadCollector | null,
-  ): Promise<Dual>;
+  ): Dual | Promise<Dual>;
+}
+
+function finishHostDualWithProps(
+  r: DualHost,
+  tag: string,
+  props: Record<string, unknown>,
+  attrs: string,
+  children: VNodeChildren,
+  scopes: ProviderScope[],
+  head: HeadCollector | null,
+  key: unknown,
+  p: FlightProps,
+): Dual | Promise<Dual> {
+  if (VOID_ELEMENTS.has(tag)) {
+    return { html: hostHtml(tag, attrs, ""), flight: flightHost(tag, p, [], key) };
+  }
+  const dangerous = dangerousInnerHtml(props, tag);
+  if (dangerous !== null) {
+    return { html: hostHtml(tag, attrs, dangerous), flight: flightHost(tag, p, [], key) };
+  }
+  const inner = r.renderChildren(children, scopes, childrenHoist(tag) ? head : null);
+  const wrap = (d: Dual): Dual => ({
+    html: head !== null && isDocumentTag(tag) ? d.html : hostHtml(tag, attrs, d.html),
+    flight: flightHost(tag, p, asFlightArray(d.flight), key),
+  });
+  return isThenable(inner) ? (inner as Promise<Dual>).then(wrap) : wrap(inner);
 }
 
 /**
  * Render an intrinsic host element into both outputs (see {@link renderHostHtml} for the
- * head hoisting). A hoisted element contributes nothing to either output.
+ * head hoisting). Stays synchronous when props and children are synchronous. A hoisted
+ * element contributes nothing to either output.
  */
-export async function renderHostDual(
+export function renderHostDual(
   r: DualHost,
   node: VNode,
   resumable: boolean,
   scopes: ProviderScope[],
   head: HeadCollector | null,
-): Promise<Dual> {
+): Dual | Promise<Dual> {
   const props = node.props ?? {};
   const tag = hostTagOf(node);
   // A server-authored `<button onClick={fn}>`: the function is dropped from Flight below and
@@ -416,32 +456,29 @@ export async function renderHostDual(
   const attrs = hostAttrs(props, tag, resumable);
   const children = hostChildren(tag, props);
   if (hoistsToHead(head, tag)) {
-    await hoistIntoHead(
+    const hoisted = hoistIntoHead(
       head,
       tag,
       props,
       attrs,
-      async () => (await r.renderChildren(children, scopes, null)).html,
+      () => {
+        const res = r.renderChildren(children, scopes, null);
+        return isThenable(res) ? (res as Promise<Dual>).then((d) => d.html) : res.html;
+      },
       node.key,
     );
-    return { html: "", flight: null };
+    return isThenable(hoisted)
+      ? (hoisted as Promise<void>).then(() => ({ html: "", flight: null }))
+      : { html: "", flight: null };
   }
   recordDocumentAttrs(tag, props);
-  const p = await serializeFlightProps(props, (v) => r.serializeValue(v, scopes));
-  if (VOID_ELEMENTS.has(tag)) {
-    return { html: hostHtml(tag, attrs, ""), flight: flightHost(tag, p, [], node.key) };
+  const p = serializeFlightProps(props, (v) => r.serializeValue(v, scopes));
+  if (isThenable(p)) {
+    return (p as Promise<FlightProps>).then((resolvedP) =>
+      finishHostDualWithProps(r, tag, props, attrs, children, scopes, head, node.key, resolvedP)
+    );
   }
-  const dangerous = dangerousInnerHtml(props, tag);
-  if (dangerous !== null) {
-    return { html: hostHtml(tag, attrs, dangerous), flight: flightHost(tag, p, [], node.key) };
-  }
-  const inner = await r.renderChildren(children, scopes, childrenHoist(tag) ? head : null);
-  return {
-    // A root layout's document tags in the page render: their content only (see
-    // `renderHostHtml`); the Flight node is already peeled to the children.
-    html: head !== null && isDocumentTag(tag) ? inner.html : hostHtml(tag, attrs, inner.html),
-    flight: flightHost(tag, p, asFlightArray(inner.flight), node.key),
-  };
+  return finishHostDualWithProps(r, tag, props, attrs, children, scopes, head, node.key, p);
 }
 
 // ---- PPR holes -------------------------------------------------------------------------------
@@ -516,13 +553,16 @@ export interface IslandRenderer {
     head: HeadCollector | null,
   ): Dual | Promise<Dual>;
   /** Serialize one prop value for the island's client reference. */
-  serializeValue(value: unknown, scopes: ProviderScope[]): Promise<Serialized>;
+  serializeValue(value: unknown, scopes: ProviderScope[]): Serialized | Promise<Serialized>;
   /**
    * Serialize the island's children (Flight only — the HTML came from the island's own
    * render). Defaults to a dual render of each child with the HTML discarded; a renderer
    * with a cheaper Flight-only walk supplies its own.
    */
-  flightChildren?(children: VNodeChildren, scopes: ProviderScope[]): Promise<FlightNode[]>;
+  flightChildren?(
+    children: VNodeChildren,
+    scopes: ProviderScope[],
+  ): FlightNode[] | Promise<FlightNode[]>;
 }
 
 /**
@@ -540,23 +580,70 @@ export function childList(children: VNodeChildren): VNodeChild[] {
   return (iterableChildren(children) ?? [children]) as VNodeChild[];
 }
 
+async function finishDualArray(
+  arr: VNodeChild[],
+  start: number,
+  htmlParts: string[],
+  flight: FlightNode[],
+  first: Promise<Dual>,
+  renderChild: (child: VNodeChild) => Dual | Promise<Dual>,
+): Promise<Dual> {
+  const firstRes = await first;
+  htmlParts.push(firstRes.html);
+  flight.push(firstRes.flight);
+  for (let i = start + 1; i < arr.length; i++) {
+    const d = await renderChild(arr[i]);
+    htmlParts.push(d.html);
+    flight.push(d.flight);
+  }
+  return { html: htmlParts.join(""), flight };
+}
+
+function renderSingleDualChild(
+  child: VNodeChild,
+  renderChild: (child: VNodeChild) => Dual | Promise<Dual>,
+): Dual | Promise<Dual> {
+  const d = renderChild(child);
+  if (isThenable(d)) {
+    return (d as Promise<Dual>).then((r) => ({ html: r.html, flight: [r.flight] }));
+  }
+  return { html: d.html, flight: [d.flight] };
+}
+
+function renderDualArray(
+  arr: VNodeChild[],
+  renderChild: (child: VNodeChild) => Dual | Promise<Dual>,
+): Dual | Promise<Dual> {
+  const len = arr.length;
+  if (len === 0) return { html: "", flight: [] };
+  if (len === 1) return renderSingleDualChild(arr[0], renderChild);
+  const htmlParts: string[] = [];
+  const flight: FlightNode[] = [];
+  for (let i = 0; i < len; i++) {
+    const d = renderChild(arr[i]);
+    if (isThenable(d)) {
+      return finishDualArray(arr, i, htmlParts, flight, d as Promise<Dual>, renderChild);
+    }
+    htmlParts.push(d.html);
+    flight.push(d.flight);
+  }
+  return { html: htmlParts.join(""), flight };
+}
+
 /**
  * Render children **sequentially** into both outputs (deterministic DFS order, so the shared
  * useId counter advances in tree order — matching how the browser re-runs the islands).
+ * Stays synchronous on sync subtrees and joins HTML chunks in one pass.
  */
-export async function renderDualChildren(
+export function renderDualChildren(
   children: VNodeChildren,
   renderChild: (child: VNodeChild) => Dual | Promise<Dual>,
-): Promise<Dual> {
-  const arr = childList(children);
-  let html = "";
-  const flight: FlightNode[] = [];
-  for (const child of arr) {
-    const d = await renderChild(child);
-    html += d.html;
-    flight.push(d.flight);
-  }
-  return { html, flight };
+): Dual | Promise<Dual> {
+  if (Array.isArray(children)) return renderDualArray(children as VNodeChild[], renderChild);
+  if (children == null) return { html: "", flight: [] };
+  const items = iterableChildren(children);
+  if (items) return renderDualArray(items as VNodeChild[], renderChild);
+  return renderSingleDualChild(children as VNodeChild, renderChild);
 }
 
 // ---- Flight-only walk (an island's serialized children) -----------------------------------
@@ -576,7 +663,10 @@ export interface FlightWalker {
   /** Nested islands already carved by the HTML pass (see `carveIsland`). */
   carvedNested?: WeakMap<VNode, CarvedIsland>;
   /** Serialize an element's props (nested elements walk through this walker again). */
-  serializeProps(props: Record<string, unknown>, scopes: ProviderScope[]): Promise<FlightProps>;
+  serializeProps(
+    props: Record<string, unknown>,
+    scopes: ProviderScope[],
+  ): FlightProps | Promise<FlightProps>;
 }
 
 /** Flight nodes for `children`, walked under `scopes` without invoking client components. */
@@ -921,21 +1011,49 @@ export const SKIP: unique symbol = /* @__PURE__ */ Symbol("skip");
 /** The result of serializing one value: a Flight value, or {@link SKIP}. */
 export type Serialized = FlightValue | typeof SKIP;
 
+const PROVIDER_KEY_STR = /* @__PURE__ */ PROVIDER.toString();
+const hasOwn = Object.prototype.hasOwnProperty;
+
 /** A prop that never serializes: children render separately; key/ref/provider are structural. */
 function isStructuralProp(name: string): boolean {
-  return name === "children" || name === "key" || name === "ref" || name === PROVIDER.toString();
+  return name === "children" || name === "key" || name === "ref" || name === PROVIDER_KEY_STR;
+}
+
+async function finishSerializeProps(
+  props: Record<string, unknown>,
+  keys: string[],
+  start: number,
+  out: FlightProps,
+  first: Promise<Serialized>,
+  serialize: (value: unknown) => Serialized | Promise<Serialized>,
+): Promise<FlightProps> {
+  const firstSv = await first;
+  if (firstSv !== SKIP) out[keys[start]] = firstSv;
+  for (let i = start + 1; i < keys.length; i++) {
+    const name = keys[i];
+    if (isStructuralProp(name)) continue;
+    assertNotTaintedValue(name);
+    const sv = await serialize(props[name]);
+    if (sv !== SKIP) out[name] = sv;
+  }
+  return out;
 }
 
 /** Serialize a props record into Flight props, skipping structural props and dropped values. */
-export async function serializeFlightProps(
+export function serializeFlightProps(
   props: Record<string, unknown>,
-  serialize: (value: unknown) => Promise<Serialized>,
-): Promise<FlightProps> {
+  serialize: (value: unknown) => Serialized | Promise<Serialized>,
+): FlightProps | Promise<FlightProps> {
   const out: FlightProps = {};
-  for (const [name, value] of Object.entries(props)) {
-    if (isStructuralProp(name)) continue;
+  for (const name in props) {
+    if (!hasOwn.call(props, name) || isStructuralProp(name)) continue;
     assertNotTaintedValue(name);
-    const sv = await serialize(value);
+    const sv = serialize(props[name]);
+    if (isThenable(sv)) {
+      const keys = Object.keys(props);
+      const idx = keys.indexOf(name);
+      return finishSerializeProps(props, keys, idx, out, sv as Promise<Serialized>, serialize);
+    }
     if (sv !== SKIP) out[name] = sv;
   }
   return out;
@@ -944,9 +1062,9 @@ export async function serializeFlightProps(
 /** How a renderer serializes the compound cases (see {@link serializeFlightValue}). */
 export interface ValueSerializer {
   /** Recursive entry: serialize one nested value (the renderer's own `serializeValue`). */
-  value: (value: unknown) => Promise<Serialized>;
+  value: (value: unknown) => Serialized | Promise<Serialized>;
   /** A VNode-valued prop (`icon={<Icon/>}`) — rendered as a Flight node. */
-  vnode: (node: VNode) => Promise<FlightValue>;
+  vnode: (node: VNode) => FlightValue | Promise<FlightValue>;
 }
 
 /**
@@ -954,59 +1072,150 @@ export interface ValueSerializer {
  * functions, Date), an awaited thenable (a Remix `defer()` field — the resolved value is
  * re-serialized; a rejection becomes the error marker so `<Await>` renders its `errorElement`),
  * then the compound cases: arrays, VNodes and plain objects. Anything else (a symbol, a bigint)
- * is dropped.
+ * is dropped. Stays synchronous when no thenable is encountered.
  */
-export async function serializeFlightValue(
+export function serializeFlightValue(
   value: unknown,
   s: ValueSerializer,
-): Promise<Serialized> {
+): Serialized | Promise<Serialized> {
   const scalar = serializeScalar(value);
   if (scalar.kind === "value") return scalar.value;
   if (scalar.kind === "skip") return SKIP;
-  if (scalar.kind === "thenable") return await serializeThenable(scalar.promise, s.value);
-  return await serializeCompound(value, s);
+  if (scalar.kind === "thenable") {
+    return serializeThenable(scalar.promise, (v) => Promise.resolve(s.value(v)));
+  }
+  return serializeCompound(value, s);
 }
 
 /** The compound half of {@link serializeFlightValue}: arrays, Maps, Sets, VNodes, plain objects. */
-export async function serializeCompound(value: unknown, s: ValueSerializer): Promise<Serialized> {
-  if (Array.isArray(value)) return await serializeArray(value, s);
+export function serializeCompound(
+  value: unknown,
+  s: ValueSerializer,
+): Serialized | Promise<Serialized> {
+  if (Array.isArray(value)) return serializeArray(value, s);
   // Before the VNode check: a signal also renders as a child, so it is element-shaped.
-  if (isSignal(value)) return await serializeSignal(value, s);
-  if (value instanceof Map) return await serializeMap(value, s);
-  if (value instanceof Set) return { $: "S", v: await serializeArray([...value], s) };
-  if (isVNode(value)) return await s.vnode(value);
-  if (typeof value === "object" && value !== null) return await serializeObject(value, s);
+  if (isSignal(value)) return serializeSignal(value, s);
+  if (value instanceof Map) return serializeMap(value, s);
+  if (value instanceof Set) {
+    const items = serializeArray([...value], s);
+    return isThenable(items)
+      ? (items as Promise<FlightValue[]>).then((v) => ({ $: "S", v }))
+      : { $: "S", v: items };
+  }
+  if (isVNode(value)) return s.vnode(value);
+  if (typeof value === "object" && value !== null) return serializeObject(value, s);
   return SKIP;
 }
 
 /** A signal prop: its wire id and current value (the client revives a live signal). */
-async function serializeSignal(value: BrandedSignal, s: ValueSerializer): Promise<FlightValue> {
-  const v = await s.value(value.peek());
-  return { $: "sg", i: signalWireId(value), v: v === SKIP ? null : v };
+function serializeSignal(
+  value: BrandedSignal,
+  s: ValueSerializer,
+): FlightValue | Promise<FlightValue> {
+  const v = s.value(value.peek());
+  const id = signalWireId(value);
+  return isThenable(v)
+    ? (v as Promise<Serialized>).then((r) => ({ $: "sg", i: id, v: r === SKIP ? null : r }))
+    : { $: "sg", i: id, v: v === SKIP ? null : v };
 }
 
-/** A Map prop: entries whose key or value is dropped are removed (a JSON-less `Map` was `{}`). */
-async function serializeMap(
-  value: Map<unknown, unknown>,
+async function finishSerializeMap(
+  rest: Array<[unknown, unknown]>,
+  start: number,
+  entries: [FlightValue, FlightValue][],
+  firstKey: Serialized | Promise<Serialized>,
+  firstVal: Serialized | Promise<Serialized>,
   s: ValueSerializer,
 ): Promise<FlightValue> {
-  const entries: [FlightValue, FlightValue][] = [];
-  for (const [k, v] of value) {
-    const sk = await s.value(k);
-    const sv = await s.value(v);
-    if (sk !== SKIP && sv !== SKIP) entries.push([sk, sv]);
+  const sk = await firstKey;
+  const sv = await firstVal;
+  if (sk !== SKIP && sv !== SKIP) entries.push([sk, sv]);
+  for (let i = start + 1; i < rest.length; i++) {
+    const k = await s.value(rest[i][0]);
+    const v = await s.value(rest[i][1]);
+    if (k !== SKIP && v !== SKIP) entries.push([k, v]);
   }
   return { $: "M", v: entries };
 }
 
-/** An array prop: dropped entries are removed. */
-async function serializeArray(value: unknown[], s: ValueSerializer): Promise<FlightValue[]> {
-  const items: FlightValue[] = [];
-  for (const el of value) {
-    const sv = await s.value(el);
+/** A Map prop: entries whose key or value is dropped are removed (a JSON-less `Map` was `{}`). */
+function serializeMap(
+  value: Map<unknown, unknown>,
+  s: ValueSerializer,
+): FlightValue | Promise<FlightValue> {
+  const entries: [FlightValue, FlightValue][] = [];
+  let idx = 0;
+  for (const [k, v] of value) {
+    const sk = s.value(k);
+    if (isThenable(sk)) {
+      const rest = [...value];
+      return finishSerializeMap(
+        rest,
+        idx,
+        entries,
+        sk,
+        (sk as Promise<Serialized>).then(() => s.value(v)),
+        s,
+      );
+    }
+    const sv = s.value(v);
+    if (isThenable(sv)) {
+      const rest = [...value];
+      return finishSerializeMap(rest, idx, entries, sk, sv, s);
+    }
+    if (sk !== SKIP && sv !== SKIP) entries.push([sk, sv]);
+    idx++;
+  }
+  return { $: "M", v: entries };
+}
+
+async function finishSerializeArray(
+  value: unknown[],
+  start: number,
+  items: FlightValue[],
+  first: Promise<Serialized>,
+  s: ValueSerializer,
+): Promise<FlightValue[]> {
+  const firstSv = await first;
+  if (firstSv !== SKIP) items.push(firstSv);
+  for (let i = start + 1; i < value.length; i++) {
+    const sv = await s.value(value[i]);
     if (sv !== SKIP) items.push(sv);
   }
   return items;
+}
+
+/** An array prop: dropped entries are removed. */
+function serializeArray(
+  value: unknown[],
+  s: ValueSerializer,
+): FlightValue[] | Promise<FlightValue[]> {
+  const items: FlightValue[] = [];
+  for (let i = 0; i < value.length; i++) {
+    const sv = s.value(value[i]);
+    if (isThenable(sv)) return finishSerializeArray(value, i, items, sv as Promise<Serialized>, s);
+    if (sv !== SKIP) items.push(sv);
+  }
+  return items;
+}
+
+async function finishSerializeObject(
+  rec: Record<string, unknown>,
+  keys: string[],
+  start: number,
+  obj: Record<string, FlightValue>,
+  first: Promise<Serialized>,
+  s: ValueSerializer,
+): Promise<FlightValue> {
+  const firstSv = await first;
+  if (firstSv !== SKIP) obj[escapeFlightKey(keys[start])] = firstSv;
+  for (let i = start + 1; i < keys.length; i++) {
+    const k = keys[i];
+    assertNotTaintedValue(k);
+    const sv = await s.value(rec[k]);
+    if (sv !== SKIP) obj[escapeFlightKey(k)] = sv;
+  }
+  return obj;
 }
 
 /**
@@ -1018,11 +1227,18 @@ async function serializeArray(value: unknown[], s: ValueSerializer): Promise<Fli
  * client parser's plain-object branch reverses it unconditionally — so an un-escaped
  * serializer would also have its user keys silently mangled.
  */
-async function serializeObject(value: object, s: ValueSerializer): Promise<FlightValue> {
+function serializeObject(value: object, s: ValueSerializer): FlightValue | Promise<FlightValue> {
+  const rec = value as Record<string, unknown>;
   const obj: Record<string, FlightValue> = {};
-  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+  for (const k in rec) {
+    if (!hasOwn.call(rec, k)) continue;
     assertNotTaintedValue(k);
-    const sv = await s.value(v);
+    const sv = s.value(rec[k]);
+    if (isThenable(sv)) {
+      const keys = Object.keys(rec);
+      const idx = keys.indexOf(k);
+      return finishSerializeObject(rec, keys, idx, obj, sv as Promise<Serialized>, s);
+    }
     if (sv !== SKIP) obj[escapeFlightKey(k)] = sv;
   }
   return obj;

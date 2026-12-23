@@ -48,7 +48,7 @@ what its route files say. Version 1 only ever gains fields; a breaking change bu
 
 A **deploy adapter** turns the manifest into a target's files. Name one in `denext.config.ts`
 (`denext create` maps `denext/deploy`; an older project adds
-`"denext/deploy": "jsr:@denext/denext@^4/deploy"` to `deno.json`'s imports):
+`"denext/deploy": "jsr:@denext/denext@^5/deploy"` to `deno.json`'s imports):
 
 ```ts
 // denext.config.ts
@@ -184,7 +184,7 @@ RUN deno task build
 # Prisma adapter). The build above already downloaded it into DENO_DIR and verified its SHA-256;
 # `runtime path` re-verifies it and the link puts it first on PATH for everything below.
 RUN mkdir -p /deno-dir/toolchain-bin && \
-  ln -sf "$(deno run -A --config deno.json jsr:@denext/denext@^4.0.0/cli runtime path)" /deno-dir/toolchain-bin/deno
+  ln -sf "$(deno run -A --config deno.json jsr:@denext/denext@^5.0.0/cli runtime path)" /deno-dir/toolchain-bin/deno
 ENV PATH=/deno-dir/toolchain-bin:$PATH
 
 # Hand the memory a load burst leaves behind back to the OS once the server goes idle (a full
@@ -215,7 +215,7 @@ STOPSIGNAL SIGTERM
 # Its --allow-net is split by direction (the toolchain's Deno has it): the server may listen
 # only on port 3000 (0.0.0.0, [::], 127.0.0.1, localhost) and connect anywhere, so no
 # dependency can open a listener of its own. A new port needs --allow-net-listen changed too.
-CMD ["deno", "run", "--allow-net-connect", "--allow-net-listen=:3000,[::]:3000", "--allow-read", "--allow-env", "--allow-write=.denext", "jsr:@denext/denext@^4.0.0/cli", "start", "."]
+CMD ["deno", "run", "--allow-net-connect", "--allow-net-listen=:3000,[::]:3000", "--allow-read", "--allow-env", "--allow-write=.denext", "jsr:@denext/denext@^5.0.0/cli", "start", "."]
 ```
 
 `denext build` / `denext export` set `DENEXT_PHASE=build` while they run: a `RUN deno task build`
@@ -231,9 +231,9 @@ without it every Server Action posted through a proxy that rewrites `Host` is
 refused as cross-origin (`403`).
 
 **Don't hand-write it.** `denext generate ci` writes a GitHub Actions workflow
-(`.github/workflows/ci.yml`: Deno pinned to the version that generated it, then
-the project's `check` task — else `deno fmt --check`, `deno lint`, `deno test` —
-and its `build` task, or `export` for a SPA). `denext generate docker` writes the `Dockerfile`,
+(`.github/workflows/ci.yml`: `setup-deno` pinned to the Deno release that generated it, then every
+step through the pinned denext CLI on denext's Deno toolchain: the project's `check` task — else
+`fmt --check`, `lint`, `test` — and its `build` task, or `export` for a SPA). `denext generate docker` writes the `Dockerfile`,
 `docker-compose.yml` and `.dockerignore` for you — SSR or static image
 auto-detected from your config — plus, when the project needs them, a database, an object store
 and a migrations step (the [self-hosted stack](#self-hosted-stack-postgres-storage-migrations)
@@ -319,8 +319,8 @@ client that reaches the server directly could spoof the headers.
 
 **The runtime.** Every generated image runs on denext's Deno toolchain (the build already
 downloaded it; a layer puts it first on `PATH`), the runtime `dev` and `build` use:
-`@denext/backend`'s Postgres client and `postgresClient()` are `Deno.SQL`, which stock Deno does
-not have.
+`@denext/backend`'s Postgres client and `postgresClient()` are `Deno.SQL`, which upstream Deno
+does not have.
 
 **Object storage from the browser.** The app talks to the store at `S3_ENDPOINT` (default
 `http://minio:9000`, which only the containers can resolve), and signs every URL it hands a
@@ -464,7 +464,7 @@ anything. Without it the Logs page says so; `denext stack logs` works either way
 
 ### Deno Deploy
 
-Push the repo and point the entrypoint at `jsr:@denext/denext@^4.0.0/cli` with args
+Push the repo and point the entrypoint at `jsr:@denext/denext@^5.0.0/cli` with args
 `start .`, or add a build step running `deno task build`. Deno Deploy provides
 TLS and autoscaling; still set a per-instance `maxConcurrency` (§1) and your
 secrets (`SESSION_SECRET`, etc.) as environment variables.
@@ -493,7 +493,7 @@ Environment=SESSION_SECRET=…
 Environment=DENEXT_CANONICAL_ORIGIN=https://example.com
 # The toolchain binary `denext runtime path` prints (here linked into the app's DENO_DIR).
 Environment=DENO_DIR=/srv/my-app/.deno
-ExecStart=/srv/my-app/.deno/bin/deno run --allow-net --allow-read --allow-env --allow-write=.denext jsr:@denext/denext@^4.0.0/cli start .
+ExecStart=/srv/my-app/.deno/bin/deno run --allow-net --allow-read --allow-env --allow-write=.denext jsr:@denext/denext@^5.0.0/cli start .
 Restart=always
 [Install]
 WantedBy=multi-user.target
@@ -643,8 +643,8 @@ environment, as `fetch` does, and the runtime checks the destination behind it (
 proxy itself is not checked). A refusal is the same `SafeFetchError` with `code:
 "blocked-address"`. The client is built with the runtime's `loopback`, `private`, `link-local`
 and `metadata` presets as well; the userland list also refuses Azure's WireServer
-(168.63.129.16), so both paths refuse the same cloud metadata endpoints. On a runtime without `denyAddresses`
-(`DENEXT_DENO=stock`) `safeFetch` resolves, checks and pins in userland as above, with the
+(168.63.129.16), so both paths refuse the same cloud metadata endpoints. Where `denyAddresses`
+is unavailable, `safeFetch` still resolves, checks and pins in userland as above, with the
 same options and errors.
 
 ```ts

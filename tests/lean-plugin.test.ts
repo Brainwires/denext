@@ -321,7 +321,13 @@ Deno.test("lean: plugin integrates with Denext PluginRegistry (prepare, attestat
         if (args[0] === "build") return Promise.resolve({ success: true, stdout: "", stderr: "" });
         return Promise.resolve({
           success: true,
-          stdout: "'DenextKernel.Rbac.guest_cannot_delete' does not depend on any axioms",
+          stdout: [
+            "'DenextKernel.Rbac.authorizeJson' depends on axioms: [propext, Quot.sound]",
+            "'DenextKernel.Rbac.guest_cannot_delete' does not depend on any axioms",
+            "'DenextKernel.Rbac.member_cannot_delete' does not depend on any axioms",
+            "'DenextKernel.Rbac.admin_can_perform_all' does not depend on any axioms",
+            "'DenextKernel.Rbac.member_requires_ownership_to_write' does not depend on any axioms",
+          ].join("\n"),
           stderr: "",
         });
       },

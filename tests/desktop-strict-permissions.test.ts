@@ -201,21 +201,16 @@ Deno.test("strict: an older runtime or no identifier fails the build, naming the
 
 Deno.test("strict: why the runtime can't expand the folder tokens, with the fix", () => {
   const env = (vars: Record<string, string>) => (k: string) => vars[k];
-  const denextDeno = { deno: "2.9.8", denext: "3.0.0-denext.8" };
-  assertEquals(desktopDataTokenRuntimeProblem(env({}), "3.0.0-denext.8", denextDeno), null);
-  assertEquals(desktopDataTokenRuntimeProblem(env({}), "3.0.0-denext.10", denextDeno), null);
-  assertStringIncludes(
-    desktopDataTokenRuntimeProblem(env({}), "3.0.0-denext.8", { deno: "2.9.8" }) ?? "",
-    "compiled by stock Deno 2.9.8",
-  );
+  assertEquals(desktopDataTokenRuntimeProblem(env({}), "3.0.0-denext.8"), null);
+  assertEquals(desktopDataTokenRuntimeProblem(env({}), "3.0.0-denext.9"), null);
   assertStringIncludes(
     desktopDataTokenRuntimeProblem(env({}), "3.0.0-denext.7") ?? "",
     "is 3.0.0-denext.7",
   );
-  assertStringIncludes(
-    desktopDataTokenRuntimeProblem(env({ DENEXT_DESKTOP_RUNTIME: " Stock " }), "3.0.0-denext.8") ??
-      "",
-    "Unset DENEXT_DESKTOP_RUNTIME",
+  // DENEXT_DESKTOP_RUNTIME=stock is refused before any build since 5.0, so no input here.
+  assertEquals(
+    desktopDataTokenRuntimeProblem(env({ DENEXT_DESKTOP_RUNTIME: " Stock " }), "3.0.0-denext.8"),
+    null,
   );
   assertStringIncludes(
     desktopDataTokenRuntimeProblem(env({ DENEXT_DESKTOP_RUNTIME_DIR: "/rt" }), "3.0.0-denext.8") ??

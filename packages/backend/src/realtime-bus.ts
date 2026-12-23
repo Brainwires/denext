@@ -105,6 +105,8 @@ const CLEANUP_EVERY = 60;
 
 /** A binary payload's marker when it travels as JSON (base64). */
 const BINARY_KEY = "__denext_binary";
+/** Escape wrapper for user JSON objects that collide with internal sentinel markers. */
+const ESCAPED_KEY = "__denext_json";
 
 function toBase64(bytes: Uint8Array): string {
   let text = "";
@@ -121,9 +123,16 @@ function fromBase64(text: string): Uint8Array {
   return bytes;
 }
 
-/** A payload as JSON: raw bytes as `{ __denext_binary: base64 }`. */
+/** A payload as JSON: raw bytes as `{ __denext_binary: base64 }`, sentinel-shaped objects escaped. */
 export function payloadToJson(payload: unknown): unknown {
-  return payload instanceof Uint8Array ? { [BINARY_KEY]: toBase64(payload) } : payload ?? null;
+  if (payload instanceof Uint8Array) return { [BINARY_KEY]: toBase64(payload) };
+  if (payload && typeof payload === "object" && !Array.isArray(payload)) {
+    const keys = Object.keys(payload as Record<string, unknown>);
+    if (keys.length === 1 && (keys[0] === BINARY_KEY || keys[0] === ESCAPED_KEY)) {
+      return { [ESCAPED_KEY]: payload };
+    }
+  }
+  return payload ?? null;
 }
 
 /** The inverse of {@linkcode payloadToJson}. */
@@ -131,8 +140,19 @@ export function payloadFromJson(value: unknown): unknown {
   if (value && typeof value === "object" && !Array.isArray(value)) {
     const record = value as Record<string, unknown>;
     const keys = Object.keys(record);
-    if (keys.length === 1 && typeof record[BINARY_KEY] === "string") {
-      return fromBase64(record[BINARY_KEY] as string);
+    if (keys.length === 1 && Object.hasOwn(record, ESCAPED_KEY)) {
+      return record[ESCAPED_KEY];
+    }
+    if (
+      keys.length === 1 &&
+      Object.hasOwn(record, BINARY_KEY) &&
+      typeof record[BINARY_KEY] === "string"
+    ) {
+      try {
+        return fromBase64(record[BINARY_KEY] as string);
+      } catch {
+        return value;
+      }
     }
   }
   return value;

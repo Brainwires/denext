@@ -213,8 +213,9 @@ async function fetchLocalSource(
 ): Promise<FetchedLocal | Response | null> {
   if (!opts.fetchLocal || !src.startsWith("/")) return null;
   const refused = () => new Response("image not found", { status: 404 });
-  if (!isAllowedLocal(src, opts.localPatterns)) return refused();
-  const response = await opts.fetchLocal(src, request);
+  const canonical = canonicalizeLocalSrc(src);
+  if (!canonical || !isAllowedLocal(canonical.src, opts.localPatterns)) return refused();
+  const response = await opts.fetchLocal(canonical.src, request);
   if (response.status !== 200) {
     await response.body?.cancel();
     return refused();
@@ -411,17 +412,52 @@ function globToRegExp(glob: string): RegExp {
   return new RegExp(`^${re}$`);
 }
 
+const UNSAFE_LOCAL_ESCAPE = /%(?:2f|5c|00)/i;
+const UNRESERVED_CHAR = /^[A-Za-z0-9\-._~]$/;
+
+/**
+ * Canonicalize a local image source (`/...`, optional `?query`) before pattern matching or
+ * fetching. Rejects `#` fragments, NULs, backslashes, encoded separators/NULs (`%2f`, `%5c`,
+ * `%00`), repeated slashes (`//`), and dot-segments (`.`/`..`, including `%2e`). Unreserved
+ * percent-escapes are decoded so `localPatterns`, `fetchLocal`, and `serveStatic` see one path.
+ */
+function canonicalizeLocalSrc(
+  src: string,
+): { pathname: string; search: string; src: string } | null {
+  if (!src.startsWith("/") || src.includes("#") || src.includes("\0") || src.includes("\\")) {
+    return null;
+  }
+  const q = src.indexOf("?");
+  const rawPath = q === -1 ? src : src.slice(0, q);
+  const rawSearch = q === -1 ? "" : src.slice(q + 1);
+  if (UNSAFE_LOCAL_ESCAPE.test(rawPath)) return null;
+  const unescaped = rawPath.includes("%")
+    ? rawPath.replace(/%([0-9A-Fa-f]{2})/g, (escape, hex) => {
+      const char = String.fromCharCode(parseInt(hex, 16));
+      return UNRESERVED_CHAR.test(char) ? char : escape;
+    })
+    : rawPath;
+  if (unescaped.includes("//") || unescaped.split("/").some((s) => s === "." || s === "..")) {
+    return null;
+  }
+  return {
+    pathname: unescaped,
+    search: rawSearch,
+    src: q === -1 ? unescaped : `${unescaped}?${rawSearch}`,
+  };
+}
+
 /**
  * Does a local source `src` (pathname + optional `?query`) satisfy `localPatterns`?
- * With no patterns configured, every local source is allowed (the default). A
+ * With no patterns configured, every valid canonical local source is allowed (the default). A
  * pattern matches when its `pathname` glob matches and its `search` (if given)
  * equals the query exactly. Guards query-string enumeration of local assets.
  */
 export function isAllowedLocal(src: string, patterns?: LocalPattern[]): boolean {
+  const canonical = canonicalizeLocalSrc(src);
+  if (!canonical) return false;
   if (!patterns || patterns.length === 0) return true;
-  const q = src.indexOf("?");
-  const pathname = q === -1 ? src : src.slice(0, q);
-  const search = q === -1 ? "" : src.slice(q + 1);
+  const { pathname, search } = canonical;
   for (const p of patterns) {
     if (p.pathname !== undefined && !globToRegExp(p.pathname).test(pathname)) continue;
     if (p.search !== undefined && p.search !== search) continue;
@@ -437,11 +473,11 @@ async function loadSource(
 ): Promise<Uint8Array | null> {
   if (src.startsWith("/")) {
     if (!opts.publicDir) return null;
-    // Enforce the local-source allowlist (enumeration guard) before touching disk.
-    if (!isAllowedLocal(src, opts.localPatterns)) return null;
-    // Reuse serveStatic's path-traversal guard, then take the bytes. Strip any
-    // query string (localPatterns validated it) so the file lookup resolves.
-    const asset = await serveStatic(opts.publicDir, src.split("?")[0]);
+    // Canonicalize and enforce the local-source allowlist before touching disk.
+    const canonical = canonicalizeLocalSrc(src);
+    if (!canonical || !isAllowedLocal(canonical.src, opts.localPatterns)) return null;
+    // Reuse serveStatic's path-traversal guard, passing the canonical pathname.
+    const asset = await serveStatic(opts.publicDir, canonical.pathname);
     if (!asset) return null;
     const b = new Uint8Array(await asset.arrayBuffer());
     // Byte-cap local sources too — a huge public/ file would otherwise be decoded
@@ -677,6 +713,71 @@ function hasImageSignature(bytes: Uint8Array): boolean {
   );
 }
 
+/** Canonicalize a local `/…` image source or return a 404 response. */
+function resolveOptimizeSrc(src: string): string | Response {
+  if (!src.startsWith("/")) return src;
+  const canonical = canonicalizeLocalSrc(src);
+  return canonical ? canonical.src : new Response("image not found", { status: 404 });
+}
+
+/** Build the response headers for an optimized image variant. */
+function optimizedImageHeaders(
+  format: string,
+  cacheControl: string | undefined,
+  ttl: number,
+): Record<string, string> {
+  return {
+    "content-type": format,
+    "cache-control": cacheControl ?? `public, max-age=${ttl}, immutable`,
+    // Output depends on the Accept header (format negotiation) — key any shared
+    // cache on it so an AVIF response is never served to a WebP-only client.
+    "vary": "Accept",
+  };
+}
+
+/** Return a cached shared variant response (cancelling any unread local body), or `null`. */
+async function cachedVariantResponse(
+  perVisitor: boolean,
+  urlKey: string,
+  local: FetchedLocal | null,
+  headers: Record<string, string>,
+): Promise<Response | null> {
+  if (perVisitor) return null;
+  const cached = cacheGet(urlKey);
+  if (!cached) return null;
+  await local?.response.body?.cancel();
+  return new Response(cached as BodyInit, { headers });
+}
+
+/** Read, deduplicate (for per-visitor responses), encode, and cache an image under the gate. */
+async function encodeUnderGate(
+  params: {
+    src: string;
+    width: number;
+    quality: number;
+    format: string;
+    urlKey: string;
+    perVisitor: boolean;
+    local: FetchedLocal | null;
+    headers: Record<string, string>;
+  },
+  opts: ImageOptimizeOptions,
+): Promise<Response> {
+  const { src, width, quality, format, urlKey, perVisitor, local, headers } = params;
+  const fetched = local ? await readCapped(local.response, MAX_SOURCE_BYTES) : undefined;
+  if (fetched === null) return new Response("image not found", { status: 404 });
+  const cacheKey = perVisitor && fetched
+    ? `local|${src}|${await sha256Hex(fetched)}|${width}|${quality}|${format}`
+    : urlKey;
+  // A per-visitor source already encoded from these very bytes: no second encode.
+  const same = perVisitor ? cacheGet(cacheKey) : undefined;
+  if (same) return new Response(same as BodyInit, { headers });
+  const out = await loadAndEncode(src, opts, width, format, quality, fetched);
+  if (out instanceof Response) return out;
+  cacheSet(cacheKey, out);
+  return new Response(out as BodyInit, { headers });
+}
+
 /**
  * Handle a `/_denext/image` optimization request: validate the `url`/`w`/`q` params
  * against the configured allowlists (SSRF-safe fetch, local/remote patterns), decode
@@ -696,19 +797,15 @@ export async function optimizeImage(
 ): Promise<Response> {
   const parsed = parseOptimizeRequest(request, opts);
   if (parsed instanceof Response) return parsed;
-  const { src, width, quality, format } = parsed;
+  const { width, quality, format } = parsed;
+  const src = resolveOptimizeSrc(parsed.src);
+  if (src instanceof Response) return src;
   const ttl = opts.minimumCacheTTL ?? DEFAULT_MIN_CACHE_TTL;
   // A local source is fetched through the app (middleware included) for THIS visitor, on every
   // request: the app decides whether they may have it, and which bytes are theirs.
   const local = await fetchLocalSource(src, request, opts, ttl);
   if (local instanceof Response) return local;
-  const headers = {
-    "content-type": format,
-    "cache-control": local?.cacheControl ?? `public, max-age=${ttl}, immutable`,
-    // Output depends on the Accept header (format negotiation) — key any shared
-    // cache on it so an AVIF response is never served to a WebP-only client.
-    "vary": "Accept",
-  };
+  const headers = optimizedImageHeaders(format, local?.cacheControl, ttl);
   // An answer that may be this visitor's alone (fetched with their credentials, or marked so
   // by the app) is cached under the bytes it carried, never under the URL alone: one URL can
   // answer a different image per visitor. Its key is known only once the body is read, which
@@ -718,11 +815,8 @@ export async function optimizeImage(
   // Serve from the server-side cache when we've already encoded this exact variant.
   // Cache hits skip the concurrency gate entirely — only the heavy first-encode
   // work below is serialized.
-  const cached = perVisitor ? undefined : cacheGet(urlKey);
-  if (cached) {
-    await local?.response.body?.cancel();
-    return new Response(cached as BodyInit, { headers });
-  }
+  const hit = await cachedVariantResponse(perVisitor, urlKey, local, headers);
+  if (hit) return hit;
   // Acquire the concurrency gate BEFORE loading the source. The source can be a
   // remote fetch of tens of MB, so gating only the decode let a burst of concurrent
   // requests hold that many large source buffers resident at once and issue that many
@@ -734,18 +828,10 @@ export async function optimizeImage(
     return release;
   }
   try {
-    const fetched = local ? await readCapped(local.response, MAX_SOURCE_BYTES) : undefined;
-    if (fetched === null) return new Response("image not found", { status: 404 });
-    const cacheKey = perVisitor && fetched
-      ? `local|${src}|${await sha256Hex(fetched)}|${width}|${quality}|${format}`
-      : urlKey;
-    // A per-visitor source already encoded from these very bytes: no second encode.
-    const same = perVisitor ? cacheGet(cacheKey) : undefined;
-    if (same) return new Response(same as BodyInit, { headers });
-    const out = await loadAndEncode(src, opts, width, format, quality, fetched);
-    if (out instanceof Response) return out;
-    cacheSet(cacheKey, out);
-    return new Response(out as BodyInit, { headers });
+    return await encodeUnderGate(
+      { src, width, quality, format, urlKey, perVisitor, local, headers },
+      opts,
+    );
   } catch (err) {
     console.error("denext: image optimization failed", err);
     return new Response("image optimization failed", { status: 500 });

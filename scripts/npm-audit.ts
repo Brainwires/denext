@@ -205,23 +205,31 @@ export function judge(advisories: Advisory[], allow: Allowed[], today: string): 
   };
 }
 
+const TRANSIENT_AUDIT_ERR = /connection reset|unexpected-eof|timed out|error sending request/i;
+
 /**
  * Run `deno audit` on one lockfile, from its own directory (an example is its own project);
- * returns the combined output.
+ * returns the combined output, retrying twice on transient registry connection resets.
  *
  * @param root The repository root.
  * @param lock The lockfile, repository-relative.
  */
 export async function runAudit(root: string = ROOT, lock = "deno.lock"): Promise<string> {
-  const { stdout, stderr } = await new Deno.Command(Deno.execPath(), {
-    args: ["audit", "--lock", "deno.lock"],
-    cwd: join(root, dirname(lock)),
-    env: { NO_COLOR: "1" },
-    stdout: "piped",
-    stderr: "piped",
-  }).output();
   const decode = (b: Uint8Array) => new TextDecoder().decode(b);
-  return `${decode(stdout)}\n${decode(stderr)}`;
+  let last = "";
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const { stdout, stderr } = await new Deno.Command(Deno.execPath(), {
+      args: ["audit", "--lock", "deno.lock"],
+      cwd: join(root, dirname(lock)),
+      env: { NO_COLOR: "1" },
+      stdout: "piped",
+      stderr: "piped",
+    }).output();
+    last = `${decode(stdout)}\n${decode(stderr)}`;
+    if (parseAudit(last) !== null || !TRANSIENT_AUDIT_ERR.test(last)) return last;
+    await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+  }
+  return last;
 }
 
 /** One lockfile's audit. */

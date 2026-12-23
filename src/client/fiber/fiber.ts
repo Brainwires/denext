@@ -90,6 +90,16 @@ export interface QueuedEffect {
   cleanup(): void;
 }
 
+/** A lane-tagged state update queued on a stateful HookCell (`useState`/`useReducer`). */
+export interface StateUpdate {
+  /** Priority lane (`SyncLane`, `TransitionLane`, or `NoLane` when rebased). */
+  l: number;
+  /** Value or updater function `(prev) => next`. */
+  a: unknown;
+  /** True when `a` is an eagerly evaluated next value (never invoke even if function). */
+  e?: boolean;
+}
+
 /** A hook cell (identical shape to the recursive reconciler's). */
 export interface HookCell {
   value?: unknown;
@@ -102,6 +112,16 @@ export interface HookCell {
   /** Stateful cells: `rendered` as of the last COMMITTED render (an abandoned render — a
    * suspended transition — never promotes its value here, so its retry still renders). */
   committed?: unknown;
+  /** Stateful cells: committed base state before any pending/skipped lane updates. */
+  base?: unknown;
+  /** Stateful cells: pending lane-tagged updates (applied during render matching renderLanes). */
+  q?: StateUpdate[];
+  /** Stateful cells: WIP render's computed baseState/remaining queue/consumed count (promoted on commit). */
+  wb?: unknown;
+  wq?: StateUpdate[];
+  wn?: number;
+  /** useSyncExternalStore: latest snapshot getter, refreshed every render. */
+  snap?: () => unknown;
   deps?: DependencyList;
   cleanup?: (() => void) | void;
   inited?: boolean;
@@ -159,6 +179,8 @@ export interface DebugValueEntry {
 export interface Cursor {
   parent: Node;
   index: number;
+  /** True when hydration skipped a comment node or unwrapped a placeholder under `parent`. */
+  dirty?: boolean;
 }
 
 // ---- Effect flags (bitmask) ------------------------------------------------

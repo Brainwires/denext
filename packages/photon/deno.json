@@ -1,6 +1,7 @@
 {
   "name": "@denext/photon",
   "version": "0.3.6",
+  "license": "Apache-2.0",
   "exports": "./mod.ts",
   "denext": { "catalog": { "kind": "library" } },
   "publish": {

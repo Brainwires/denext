@@ -1368,7 +1368,10 @@ async function renderSlotMap(
   const ctx = currentContext();
   for (const [name, slot] of Object.entries(slots)) {
     const key = `${layoutIndex}:${name}`;
-    const kept = matchSlotWithState(slot, pathname, soft, ctx?.slotState?.[key]);
+    const remembered = ctx?.slotState && Object.hasOwn(ctx.slotState, key)
+      ? ctx.slotState[key]
+      : undefined;
+    const kept = matchSlotWithState(slot, pathname, soft, remembered);
     if (kept) {
       recordSlotState(ctx, key, kept.pathname);
       out[name] = await composeSlotPage(kept.match, load);

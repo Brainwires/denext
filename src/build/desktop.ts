@@ -429,11 +429,49 @@ export {
   type SidecarReady,
   type SidecarRestart,
   type SidecarRun,
+  type SidecarRunMode,
   type SidecarShutdown,
   type SidecarState,
   type SidecarStatus,
 } from "../desktop/sidecar.ts";
-export type { SidecarHandle } from "../desktop/sidecar-supervisor.ts";
+export {
+  buildWorkerPermissions,
+  type DenoWorkerPermissionObject,
+  type DenoWorkerPermissions,
+  type DenoWorkerPermissionValue,
+  type InProcessWorkerLauncherOptions,
+  inProcessWorkerSidecarLauncher,
+  launchWorkerSidecar,
+  type LaunchWorkerSidecarOptions,
+  onWorkerSidecarBootstrap,
+  onWorkerSidecarStop,
+  readWorkerSidecarBootstrap,
+  SIDECAR_BOOTSTRAP_MESSAGE_TYPE,
+  SIDECAR_ERROR_MESSAGE_TYPE,
+  SIDECAR_LOG_MESSAGE_TYPE,
+  SIDECAR_READY_MESSAGE_TYPE,
+  SIDECAR_STOP_MESSAGE_TYPE,
+  SIDECAR_STOPPED_MESSAGE_TYPE,
+  signalWorkerSidecarError,
+  signalWorkerSidecarReady,
+  type WorkerMessageTarget,
+  type WorkerSidecarAppDirs,
+  type WorkerSidecarBootstrap,
+  type WorkerSidecarBootstrapMessage,
+  type WorkerSidecarControl,
+  type WorkerSidecarErrorMessage,
+  type WorkerSidecarInstance,
+  type WorkerSidecarLogMessage,
+  type WorkerSidecarReadyMessage,
+  type WorkerSidecarStopMessage,
+  type WorkerSidecarStoppedMessage,
+} from "../desktop/sidecar-worker.ts";
+export type {
+  SidecarHandle,
+  SidecarInstance,
+  SidecarLaunchContext,
+  SidecarLauncher,
+} from "../desktop/sidecar-supervisor.ts";
 export { stopSidecars } from "../desktop/sidecar-registry.ts";
 export type { DetachedSidecarEntry } from "../desktop/sidecar-detached.ts";
 

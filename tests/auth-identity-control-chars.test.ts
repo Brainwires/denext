@@ -16,17 +16,17 @@ import {
   hasControlCharacter,
   InvalidIdentityError,
   lookupEmailKey,
-} from "../src/server/auth/email-key.ts";
-import { sqliteAuthAdapter } from "../src/server/auth/sqlite-adapter.ts";
-import { inMemoryAuthAdapter } from "../src/server/auth/memory-adapter.ts";
-import { hashPassword } from "../src/server/auth/password.ts";
-import { handleAuthRequest } from "../src/server/auth/routes.ts";
-import type { AuthConfig } from "../src/server/auth/types.ts";
-import { normalizeEmail } from "../src/server/auth/gotrue/context.ts";
-import { GoTrueError } from "../src/server/auth/gotrue/errors.ts";
-import { ssoUser, type SsoUserContext } from "../src/server/auth/gotrue/routes-sso.ts";
-import type { SsoProvider } from "../src/server/auth/gotrue/sso-providers.ts";
-import { type AuthJsAdapter, fromAuthJsAdapter } from "../src/compat/next-auth/adapter.ts";
+} from "../src/server/email-key.ts";
+import { sqliteAuthAdapter } from "../packages/auth/src/sqlite-adapter.ts";
+import { inMemoryAuthAdapter } from "../packages/auth/src/memory-adapter.ts";
+import { hashPassword } from "../src/server/password.ts";
+import { handleAuthRequest } from "../packages/auth/src/routes.ts";
+import type { AuthConfig } from "../packages/auth/src/types.ts";
+import { normalizeEmail } from "../packages/auth/src/gotrue/context.ts";
+import { GoTrueError } from "../packages/auth/src/gotrue/errors.ts";
+import { ssoUser, type SsoUserContext } from "../packages/auth/src/gotrue/routes-sso.ts";
+import type { SsoProvider } from "../packages/auth/src/gotrue/sso-providers.ts";
+import { type AuthJsAdapter, fromAuthJsAdapter } from "../packages/auth/next-auth/adapter.ts";
 import { createRequestContext, runWithContext } from "../src/server/request-context.ts";
 import { makeTempDirUntilExit } from "./helpers/temp.ts";
 

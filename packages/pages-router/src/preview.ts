@@ -64,7 +64,11 @@ export function previewCookieFrom(
     const eq = pair.indexOf("=");
     if (eq === -1) continue;
     if (pair.slice(0, eq).trim() === PREVIEW_COOKIE) {
-      return decodeURIComponent(pair.slice(eq + 1).trim());
+      try {
+        return decodeURIComponent(pair.slice(eq + 1).trim());
+      } catch {
+        return undefined;
+      }
     }
   }
   return undefined;

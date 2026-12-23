@@ -98,9 +98,9 @@ function cookieStoreOver(
 ): CookieStore {
   const all = () => Object.entries(incoming).map(([name, value]) => ({ name, value }));
   const store: CookieStore = {
-    get: (name) => (name in incoming ? { name, value: incoming[name] } : undefined),
+    get: (name) => (Object.hasOwn(incoming, name) ? { name, value: incoming[name] } : undefined),
     getAll: (name) => (name === undefined ? all() : all().filter((c) => c.name === name)),
-    has: (name) => name in incoming,
+    has: (name) => Object.hasOwn(incoming, name),
     get size() {
       return Object.keys(incoming).length;
     },
@@ -141,7 +141,7 @@ function cookieStoreOver(
  * is what `cookies().get()` sees, as in Next.js.
  */
 function effectiveCookies(ctx: RequestContext): Record<string, string> {
-  const incoming: Record<string, string> = {};
+  const incoming: Record<string, string> = Object.create(null);
   for (const [name, value] of Object.entries(getCookies(ctx.request.headers))) {
     if (typeof value === "string") incoming[name] = value;
   }

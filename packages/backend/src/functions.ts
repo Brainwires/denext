@@ -29,12 +29,12 @@ import {
   clientIp,
   csrf,
   localServerOrigin,
-  nativeBearerToken,
   type PluginContext,
   readCappedBody,
   STALLED,
   TOO_LARGE,
 } from "@denext/denext/server";
+import { nativeBearerToken } from "@denext/auth";
 import type { HostMessage, WorkerMessage } from "./functions-protocol.ts";
 import { positiveOption } from "./options.ts";
 import { isIdentityError, resolveIdentity } from "./identity.ts";
@@ -522,7 +522,12 @@ export class FunctionHost {
     this.#finish(id);
     const worker = this.#worker;
     if (!worker) return;
-    worker.postMessage({ t: "abort", id } satisfies HostMessage);
+    try {
+      worker.postMessage({ t: "abort", id } satisfies HostMessage);
+    } catch {
+      this.#die(worker);
+      return;
+    }
     this.#unacked.set(
       id,
       setTimeout(() => {
@@ -554,6 +559,7 @@ export class FunctionHost {
       await this.#ready;
     } catch (error) {
       console.error(`[@denext/backend] function ${this.name} failed to start:`, error);
+      this.#stopIfRetired();
       return relayError(503, "BOOT_ERROR", "Function failed to start (please check logs)");
     } finally {
       this.#booting--;
@@ -562,7 +568,11 @@ export class FunctionHost {
       this.#stopIfRetired();
       return relayError(499, "CLIENT_CLOSED", "the client closed the request");
     }
-    const worker = this.#worker!;
+    const worker = this.#worker;
+    if (!worker) {
+      this.#stopIfRetired();
+      return relayError(503, "WORKER_CRASHED", WORKER_ERROR_MESSAGE);
+    }
     const id = this.#nextId++;
     return await new Promise<Response>((resolve) => {
       const pending: Pending = {
@@ -587,10 +597,11 @@ export class FunctionHost {
         this.#abort(id);
       }, timeoutMs);
       this.#pending.set(id, pending);
-      call.signal?.addEventListener("abort", () => {
+      const onAbort = () => {
         pending.fail(499, "CLIENT_CLOSED", "the client closed the request");
         this.#abort(id);
-      }, { once: true });
+      };
+      call.signal?.addEventListener("abort", onAbort, { once: true });
       const message: HostMessage = {
         t: "req",
         id,
@@ -600,7 +611,14 @@ export class FunctionHost {
         body: call.body,
         remote: call.remote,
       };
-      worker.postMessage(message, call.body ? [call.body] : []);
+      try {
+        worker.postMessage(message, call.body ? [call.body] : []);
+      } catch (error) {
+        call.signal?.removeEventListener("abort", onAbort);
+        this.#finish(id);
+        console.error(`[@denext/backend] function ${this.name} postMessage failed:`, error);
+        pending.fail(503, "WORKER_CRASHED", WORKER_ERROR_MESSAGE);
+      }
     });
   }
 

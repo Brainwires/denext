@@ -7,8 +7,8 @@
 // `start: { limits: { memory, cpuSeconds, deadlineSeconds } }` in denext.config turns them on for
 // the production server only, where it starts: the process of `denext start` that serves, the
 // `build --compile` executable, the Docker image's `CMD` and the systemd unit's `ExecStart` —
-// never `dev` (a watcher), tests or jobs. Stock Deno and older toolchains reject the flags, so
-// they are never passed there; the server then runs without them and says so.
+// never `dev` (a watcher), tests or jobs. Every runtime denext 5.0 runs on (3.0.0-denext.8 and later)
+// takes them.
 //
 // `denext start` may re-run itself before it serves (onto the toolchain, to the project's pinned
 // denext, under the CSS / module config). Only the last process, the one that serves, runs with the
@@ -64,7 +64,7 @@ export interface ChildLimits {
  * as data ({@linkcode START_LIMITS_ENV}). Nothing at all when no limits are configured.
  *
  * @param serves Whether the child is the process that serves.
- * @param runtime The toolchain the child runs (`undefined`: stock Deno; `"path"`: unknown).
+ * @param runtime The toolchain version the child runs (`undefined` when it is not known).
  * @param configured The configured flags ({@linkcode resourceLimitFlags}).
  * @returns The child's flags and environment.
  */
@@ -180,17 +180,15 @@ export function resourceLimitFlags(limits: StartLimits | undefined): string[] {
 
 /**
  * The limit flags a process running on `runtime` gets: all of `flags` on denext's Deno from
- * 3.0.0-rc.2, none on stock Deno (`undefined`), a `DENEXT_DENO=<path>` binary of unknown version
- * (`"path"`) or an older toolchain, which would refuse them.
+ * 3.0.0-rc.2 (every runtime denext 5.0 runs on, so a version that is not known gets them too),
+ * none on an older release, which would refuse them.
  *
- * @param runtime The toolchain version the process runs, or `undefined` / `"path"`.
+ * @param runtime The toolchain version the process runs, or `undefined` when it is not known.
  * @param flags The configured flags ({@linkcode resourceLimitFlags}).
  * @returns The flags to pass.
  */
 export function limitFlagsFor(runtime: string | undefined, flags: readonly string[]): string[] {
-  return runtime !== undefined && runtime !== "path" && supportsResourceLimits(runtime)
-    ? [...flags]
-    : [];
+  return runtime === undefined || supportsResourceLimits(runtime) ? [...flags] : [];
 }
 
 /**
@@ -228,16 +226,11 @@ export function withLimitFlags(
  * Why a process on `runtime` runs without the limits ({@linkcode limitFlagsFor} gave it none), for
  * {@linkcode limitsNotAppliedWarning}.
  *
- * @param runtime The toolchain version, or `undefined` (stock Deno) / `"path"` (unknown version).
+ * @param runtime The toolchain version.
  * @returns The reason.
  */
 export function supportsLimitsWhy(runtime: string | undefined): string {
-  if (runtime === undefined) {
-    return "they need denext's Deno toolchain (resource-limit flags), and this server runs on " +
-      "stock Deno (unset DENEXT_DENO=stock)";
-  }
-  if (runtime === "path") return "a DENEXT_DENO=<path> Deno's version is unknown";
-  return `this Deno (${runtime}) has no resource-limit flags — \`denext runtime install\``;
+  return `this Deno (${runtime}) does not support resource limit flags — \`denext runtime install\``;
 }
 
 /** The warning when configured limits can't be applied to the server process. */
@@ -251,7 +244,7 @@ export function limitsNotAppliedWarning(flags: readonly string[], why: string): 
  * denext's Deno from 3.0.0-rc.2; otherwise none, with a warning when limits are configured.
  *
  * @param limits The configured limits.
- * @param toolchain The toolchain version compiling, or `undefined` (stock Deno, an explicit `deno`).
+ * @param toolchain The toolchain version compiling (`undefined` when it is not known).
  * @param warn Where the warning goes.
  * @returns The flags.
  */
@@ -265,8 +258,8 @@ export function compileLimitFlags(
   if (flags.length > 0 && baked.length === 0) {
     warn(limitsNotAppliedWarning(
       flags,
-      "only a denext Deno toolchain with resource-limit flags bakes them into an executable " +
-        "(`denext runtime install`, and no DENEXT_DENO=stock)",
+      "only a newer denext Deno toolchain bakes them into an executable " +
+        "(`denext runtime install`)",
     ));
   }
   return baked;

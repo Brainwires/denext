@@ -12,7 +12,7 @@ import {
   storeResponseCookies,
 } from "../src/server/fetch-cookies.ts";
 import { makeSafeFetch, type Resolver, type Transport } from "../src/server/safe-fetch.ts";
-import { makeHostPinnedFetch } from "../src/server/auth/flow.ts";
+import { makeHostPinnedFetch } from "../packages/auth/src/flow.ts";
 import { CookieJar, createTestClient, type TestCookieStore } from "../src/testing/client.ts";
 
 const dec = new TextDecoder();

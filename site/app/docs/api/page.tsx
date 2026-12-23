@@ -10,6 +10,8 @@ const BLURB: Record<string, string> = {
   "denext": "The main entrypoint — JSX runtime, hooks, components, client navigation, SSR.",
   "denext/server":
     "createApp / serve, middleware, caching, Server Actions, cookies & sessions, image optimization.",
+  "@denext/auth":
+    "denextAuth, OAuth providers, email/password, magic links, TOTP, sessions and adapters.",
   "denext/client": "The browser reconciler + hydration, client hooks, and soft navigation.",
   "denext/devtools": "The glass-box DevTools inspector API.",
   "denext/testing": "In-process app & component testing (no browser) + route conformance probing.",
@@ -19,7 +21,9 @@ const BLURB: Record<string, string> = {
   "denext/desktop/updater": "Signed over-the-air UI updates for a Deno Desktop app.",
   "denext/desktop/client": "The page side of a Deno Desktop app: OS events, sidecars, extensions.",
   "denext/desktop/window":
-    "The Deno Desktop window: state, bounds, title bar, backdrop, file drops.",
+    "The Deno Desktop window: state, bounds, title bar (<WindowTitleBar>), backdrop, file drops.",
+  "denext/desktop/sidecar-worker":
+    "In-process module Worker sidecar bootstrap helpers for Deno Desktop apps.",
   "denext/desktop/app": "App menu, tray, Dock badge and bounce for a Deno Desktop app.",
   "denext/desktop/clerk": "Clerk's Electron provider and passkeys in a Deno Desktop window.",
   "denext/mobile/clerk": "Clerk sign-in in the Capacitor iOS / Android shell.",
@@ -30,6 +34,12 @@ const BLURB: Record<string, string> = {
   "denext/virtual-masonry": "VirtualMasonry: a virtualized masonry (Pinterest-style) grid.",
   "denext/feature": "feature(): compile-time feature flags, folded and dead-code eliminated.",
   "denext/result": "Result values (ok / err / tryAsync) and an exhaustive match() for unions.",
+  "denext/mvu": "Elm / Lustre-style Model-View-Update state machines and effects.",
+  "denext/gleam": "Gleam & Lustre integration helpers.",
+  "denext/platform": "Runtime platform and capability detection across web, mobile and desktop.",
+  "denext/signals": "Fine-grained Preact-compatible signals (signal, computed, effect, batch).",
+  "denext/prisma-adapter": "Prisma driver adapter wired to Deno's built-in SQLite and Deno.SQL.",
+  "denext/ui-kit": "Unstyled accessible primitives and layout building blocks.",
   "denext/markdown": "renderMarkdown() and <Markdown>: Markdown rendered escaped by default.",
   "denext/deploy": "Deploy adapters and presets: docker, fly, denoDeploy, genericHost, staticHost.",
   "denext/jsx-directives": "ClientDirectives: the client:* props, for apps typed by @types/react.",

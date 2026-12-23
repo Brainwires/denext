@@ -57,7 +57,7 @@ denext create my-app
 
 Everything else is pinned to your denext release and fetched the first time a command needs it:
 
-- **denext's Deno build**: stock Deno plus `Deno.SQL` and Vitest/Jest compatibility in `deno test`,
+- **denext's Deno build** (the only Deno denext runs on, from 5.0): upstream Deno plus `Deno.SQL` and Vitest/Jest compatibility in `deno test`,
   SHA-256-verified into `<DENO_DIR>/denext-deno/`, with **native TypeScript 7** type checking. A
   `deno` you already have is never replaced.
 - **esbuild 0.25.5**, shipped in the toolchain and hash-checked; its JS API is vendored, so there
@@ -236,7 +236,7 @@ WebSocket when a cache tag is invalidated from anywhere — a Server Action, a w
 push; `useLive`, `usePresence` and `useLiveOptimistic` ride the same socket, across instances.
 → [Live](https://denext.dev/docs/live)
 
-**Auth.** `denextAuth()` mounts `/auth/*` with twelve OAuth/OIDC presets, SAML 2.0 identity
+**Auth.** `denextAuth()` (the `@denext/auth` package) mounts `/auth/*` with twelve OAuth/OIDC presets, SAML 2.0 identity
 providers, email and password, magic links and one-time codes (sent with `smtpMailer()` or your
 own mailer), passkeys, TOTP second factor with backup codes, email verification and password
 reset, revocable sessions, roles, bearer API tokens, native sign-in for the shells, rate limits
@@ -436,12 +436,12 @@ A project is a `deno.json` with the JSX settings, the import map and the lint pl
     "lib": ["deno.window", "dom", "dom.iterable", "dom.asynciterable"]
   },
   "imports": {
-    "denext": "jsr:@denext/denext@^4.0.0",
-    "denext/jsx-runtime": "jsr:@denext/denext@^4.0.0/jsx-runtime",
-    "denext/server": "jsr:@denext/denext@^4.0.0/server",
-    "denext/client": "jsr:@denext/denext@^4.0.0/client"
+    "denext": "jsr:@denext/denext@^5.0.0",
+    "denext/jsx-runtime": "jsr:@denext/denext@^5.0.0/jsx-runtime",
+    "denext/server": "jsr:@denext/denext@^5.0.0/server",
+    "denext/client": "jsr:@denext/denext@^5.0.0/client"
   },
-  "lint": { "plugins": ["jsr:@denext/denext@^4.0.0/lint-plugin"] }
+  "lint": { "plugins": ["jsr:@denext/denext@^5.0.0/lint-plugin"] }
 }
 ```
 
@@ -459,9 +459,11 @@ in the [API reference](https://denext.dev/docs/api); every config key in
 
 **Build** — [Typed API](https://denext.dev/docs/typed-api) ·
 [Server Actions](https://denext.dev/docs/server-actions) · [Live](https://denext.dev/docs/live) ·
-[Auth](https://denext.dev/docs/auth) · [Databases](https://denext.dev/docs/database) ·
-[Backend](https://denext.dev/docs/backend) · [Jobs](https://denext.dev/docs/jobs) · [Content collections](https://denext.dev/docs/content-collections)
-· [Testing](https://denext.dev/docs/testing)
+[Auth (`@denext/auth`)](https://denext.dev/docs/auth) · [Databases](https://denext.dev/docs/database) ·
+[Backend](https://denext.dev/docs/backend) · [Supabase](https://denext.dev/docs/supabase) ·
+[Skia](https://denext.dev/docs/skia) · [Lean 4](https://denext.dev/docs/lean) ·
+[Jobs](https://denext.dev/docs/jobs) · [Content collections](https://denext.dev/docs/content-collections)
+· [Testing](https://denext.dev/docs/testing) · [Upgrading to 5.0](https://denext.dev/docs/upgrading-to-5)
 
 **Ship** — [Deployment](https://denext.dev/docs/deploy) · [Desktop apps](https://denext.dev/docs/desktop)
 · [Mobile](https://denext.dev/docs/mobile) · [App backend](https://denext.dev/docs/app-backend) ·

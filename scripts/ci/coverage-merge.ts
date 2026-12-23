@@ -29,7 +29,6 @@ import {
   copyTransformedEmits,
   reEmitCovered,
   type ShardRecord,
-  stockPassDeno,
   toolchainDeno,
   transformedEmitsDir,
 } from "../test-run.ts";
@@ -172,7 +171,8 @@ if (import.meta.main) {
   await Deno.remove(outDir, { recursive: true }).catch(() => {});
   const moved = await gatherProfiles(shards, outDir, root);
   console.log(`coverage-merge: ${moved} profiles from ${shards.length} shards → ${outDir}`);
-  const bin = stockPassDeno(await toolchainDeno(), Deno.execPath());
+  const bin = await toolchainDeno();
+  if (!bin) throw new Error("coverage-merge: denext runtime toolchain is required in 5.0");
   const emitted = await reEmitCovered(outDir, { bin, tempDir: await Deno.makeTempDir() });
   console.log(`coverage-merge: re-emitted ${emitted} covered modules`);
   // The Vitest pass's profiles map through its transformed emits (scripts/test-run.ts's

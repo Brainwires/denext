@@ -51,6 +51,12 @@ export const DESKTOP_ADD_FLAGS: readonly FlagSpec[] = [
     help: "add passkeys: a relying party's domain for desktop.capabilities.passkeys.rpIds " +
       "(repeatable)",
   },
+  {
+    name: "sysex",
+    type: "boolean",
+    help: "add midi: also allow System Exclusive (SysEx) messages " +
+      "(desktop.capabilities.midi = { sysex: true })",
+  },
 ];
 
 /** The flags `desktop publish-update` adds to the `desktop` verb. */

@@ -57,13 +57,13 @@ export function verifyCommands(mode: VerifyMode): string[] {
   if (mode === "delta") {
     return [
       ...base,
-      "deno check cli.ts mod.ts",
+      "deno run -A scripts/toolchain-deno.ts check cli.ts mod.ts packages/auth/mod.ts",
       `deno run -A scripts/test-run.ts ${RELEASE_DELTA_TESTS.join(" ")}`,
     ];
   }
   return [
     ...base,
-    "deno check cli.ts mod.ts",
+    "deno run -A scripts/toolchain-deno.ts check cli.ts mod.ts packages/auth/mod.ts",
     "deno run -A scripts/test-run.ts --ignore=tests/e2e/,tests/migration-bed/",
   ];
 }

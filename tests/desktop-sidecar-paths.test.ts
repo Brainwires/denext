@@ -193,8 +193,7 @@ Deno.test("supervisor: a launcher that throws a non-Error, and a stop while it i
   });
   late.start();
   await until(() => release !== undefined);
-  await late.stop();
-  assertEquals(late.status.state, "stopped");
+  const stopping = late.stop();
   release({
     exited: Promise.resolve({ code: 0 }),
     stop: (g) => {
@@ -202,7 +201,8 @@ Deno.test("supervisor: a launcher that throws a non-Error, and a stop while it i
       return Promise.resolve();
     },
   });
-  await until(() => stops.length === 1);
+  await stopping;
+  assertEquals(late.status.state, "stopped");
   assertEquals(stops, [0], "the late instance is ended at once");
   late.start(); // from stopped
   await until(() => late.status.restarts === 1);

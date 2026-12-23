@@ -48,6 +48,7 @@ on:
       - "src/cli/command.ts"
       - "src/cli/command-meta.ts"
       - "src/cli/commands/start-options.ts"
+      - "src/cli/deno-path.ts"
       - "src/cli/dev-attach.ts"
       - "src/cli/explain-output.ts"
       - "src/cli/self-exec.ts"
@@ -141,6 +142,9 @@ jobs:
       - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           deno-version: "2.9.8" # exactly: denext's pinned Deno Desktop runtime is built for it
+      - name: Put denext's Deno toolchain on PATH
+        working-directory: .
+        run: deno run -A scripts/ci/toolchain-on-path.ts
       # The pinned runtime. A fresh download is checked against the pin's SHA-256; a cache hit is
       # only size-checked by default, so the job sets DENEXT_DESKTOP_RUNTIME_VERIFY=1 (the job env) to
       # re-hash every cached file against the pin before use — a poisoned cache entry fails.

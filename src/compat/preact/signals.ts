@@ -31,7 +31,13 @@ import type { VNode, VNodeChildren, VNodeType, VProps } from "../../jsx/types.ts
 // signal re-renders when it changes. (`denext`'s own entry already loads these modules.)
 import { currentFiber } from "../../client/fiber/hooks-dispatcher.ts";
 import { scheduleUpdate } from "../../client/fiber/scheduler.ts";
-import { type Fiber, hasBit, UnmountedBit } from "../../client/fiber/fiber.ts";
+import {
+  DidRenderBit,
+  type Fiber,
+  hasBit,
+  HasEffect,
+  UnmountedBit,
+} from "../../client/fiber/fiber.ts";
 
 // ── Tracking state ───────────────────────────────────────────────────────────
 
@@ -55,6 +61,92 @@ const pendingEffects = new Set<EffectImpl>();
 const pendingRenders = new Set<Fiber>();
 /** The effects a {@link createModel} factory creates while it runs (the model disposes them). */
 let capturedEffects: EffectImpl[] | undefined;
+
+/** Private marker stored in `fiber.readContexts` to detect fresh render passes and signal drop-offs. */
+const SIGNAL_READ_MARKER = Symbol("denext.signalRead");
+
+/** Per-component subscription record shared across a fiber and its double-buffered alternate. */
+interface FiberSignalSub {
+  fiber: Fiber;
+  readonly signals: Set<Signal<unknown>>;
+  readonly renderSignals: Set<Signal<unknown>>;
+  unmountHooked: boolean;
+  disposed: boolean;
+  dispose(): void;
+}
+
+/** Component subscriptions keyed by either buffer of a fiber pair. */
+const fiberSubs = new WeakMap<Fiber, FiberSignalSub>();
+
+/** Install an unmount cleanup on `fiber` (without clobbering any existing ref) so unmount drops all signals immediately. */
+function attachUnmountHook(fiber: Fiber, sub: FiberSignalSub): void {
+  if (sub.unmountHooked) return;
+  sub.unmountHooked = true;
+  const prevRef = fiber.attachedRef;
+  const prevCleanup = fiber.refCleanup;
+  if (prevRef == null) {
+    fiber.attachedRef = () => sub.dispose();
+  } else {
+    fiber.refCleanup = () => {
+      sub.dispose();
+      if (typeof prevCleanup === "function") prevCleanup();
+      else if (typeof prevRef === "function") (prevRef as (v: null) => void)(null);
+      else if (typeof prevRef === "object") (prevRef as { current: unknown }).current = null;
+    };
+  }
+}
+
+/** Get or create the subscription tracker for `fiber` (sharing state with `fiber.alternate`). */
+function fiberSubOf(fiber: Fiber): FiberSignalSub {
+  let sub = fiberSubs.get(fiber) ??
+    (fiber.alternate !== null ? fiberSubs.get(fiber.alternate) : undefined);
+  if (!sub || sub.disposed) {
+    sub = {
+      fiber,
+      signals: new Set(),
+      renderSignals: new Set(),
+      unmountHooked: false,
+      disposed: false,
+      dispose() {
+        if (this.disposed) return;
+        this.disposed = true;
+        const f = this.fiber;
+        const toDrop = [...this.signals];
+        this.signals.clear();
+        this.renderSignals.clear();
+        for (const sig of toDrop) sig._unrender(f);
+      },
+    };
+  } else if (sub.fiber !== fiber) {
+    // Double-buffer swap: move all existing signal subscriptions from the old buffer to `fiber`.
+    const prev = sub.fiber;
+    sub.fiber = fiber;
+    for (const sig of sub.signals) {
+      if (sig._renders?.delete(prev)) sig._renders.add(fiber);
+    }
+  }
+  fiberSubs.set(fiber, sub);
+  if (fiber.alternate !== null) fiberSubs.set(fiber.alternate, sub);
+  return sub;
+}
+
+/** Whether `sub` is still subscribed to signals after its most recent committed render. */
+function isFiberStillTracking(sub: FiberSignalSub): boolean {
+  const f = sub.fiber;
+  if (sub.disposed || hasBit(f, UnmountedBit)) return false;
+  const alt = f.alternate;
+  if (alt !== null && hasBit(alt, UnmountedBit)) return false;
+  // If the alternate committed a render that read zero signals, `renderComponent` cleared its
+  // `readContexts` and `clearFiberFlags` cleared `DidRenderBit`.
+  if (
+    alt !== null &&
+    !hasBit(alt, DidRenderBit) &&
+    !(alt.readContexts?.has(SIGNAL_READ_MARKER) ?? false)
+  ) {
+    return false;
+  }
+  return true;
+}
 
 /** Re-render a component whose render read a changed signal (a forced render: no hook changed). */
 function rerender(fiber: Fiber): void {
@@ -195,11 +287,43 @@ export class Signal<T = unknown> {
     }
     const fiber = currentFiber;
     if (fiber === null) return;
+    const sub = fiberSubOf(fiber);
+    const readContexts = fiber.readContexts;
+    if (!readContexts || !readContexts.has(SIGNAL_READ_MARKER)) {
+      // First signal read in this render pass: reset per-render set and schedule commit reconcile.
+      (fiber.readContexts ??= new Set()).add(SIGNAL_READ_MARKER);
+      sub.renderSignals.clear();
+      attachUnmountHook(fiber, sub);
+      (fiber.pendingEffects ??= []).push(() => {
+        if (sub.disposed) return;
+        for (const sig of [...sub.signals]) {
+          if (!sub.renderSignals.has(sig)) {
+            sub.signals.delete(sig);
+            sig._unrender(sub.fiber);
+          }
+        }
+        // Mark alternate too so only a later committed render that reads ZERO signals clears it.
+        if (fiber.alternate !== null) {
+          (fiber.alternate.readContexts ??= new Set()).add(SIGNAL_READ_MARKER);
+        }
+        attachUnmountHook(fiber, sub);
+      });
+      fiber.flags |= HasEffect;
+    }
+    sub.renderSignals.add(this as Signal<unknown>);
+    sub.signals.add(this as Signal<unknown>);
     const renders = this._renders ??= new Set();
     if (renders.has(fiber)) return;
     const first = !this._watchedNow();
     renders.add(fiber);
     if (first) this._fireWatch(this._watched);
+  }
+
+  /** @internal Drop a component fiber's subscription (`unwatched` once nothing is left). */
+  _unrender(fiber: Fiber): void {
+    const renders = this._renders;
+    if (!renders || !renders.delete(fiber)) return;
+    if (!this._watchedNow()) this._fireWatch(this._unwatched);
   }
 
   /** @internal Whether anything subscribes to the signal. */
@@ -223,9 +347,14 @@ export class Signal<T = unknown> {
     for (const target of [...this._targets]) target._stale();
     const renders = this._renders;
     if (!renders) return;
-    for (const fiber of renders) {
-      if (hasBit(fiber, UnmountedBit)) renders.delete(fiber);
-      else pendingRenders.add(fiber);
+    for (const fiber of [...renders]) {
+      const sub = fiberSubs.get(fiber);
+      if (hasBit(fiber, UnmountedBit) || (sub !== undefined && !isFiberStillTracking(sub))) {
+        if (sub) sub.dispose();
+        else renders.delete(fiber);
+      } else {
+        pendingRenders.add(fiber);
+      }
     }
     if (!this._watchedNow()) this._fireWatch(this._unwatched);
   }
@@ -332,7 +461,13 @@ function evaluate<R>(computation: Computation, fn: () => R): R {
 /** Whether any source changed since `computation` last evaluated (refreshing stale computeds). */
 function sourcesChanged(computation: Computation): boolean {
   for (const [source, version] of computation._sources) {
-    if (source instanceof ComputedImpl) source._refresh();
+    if (source instanceof ComputedImpl) {
+      try {
+        source._refresh();
+      } catch {
+        return true;
+      }
+    }
     if (source._version !== version) return true;
   }
   return false;
@@ -344,6 +479,8 @@ class ComputedImpl<T> extends Signal<T> implements Computation {
   _fn: () => T;
   _dirty = true;
   _initialized = false;
+  _hasError = false;
+  _error: unknown = undefined;
 
   constructor(fn: () => T, options?: SignalOptions<T>) {
     super(undefined, options);
@@ -353,6 +490,7 @@ class ComputedImpl<T> extends Signal<T> implements Computation {
   override get value(): T {
     this._refresh();
     this._track();
+    if (this._hasError) throw this._error;
     return this._value;
   }
 
@@ -362,19 +500,34 @@ class ComputedImpl<T> extends Signal<T> implements Computation {
 
   override peek(): T {
     this._refresh();
+    if (this._hasError) throw this._error;
     return this._value;
   }
 
   _refresh(): void {
     if (!this._dirty) return;
-    this._dirty = false;
-    if (this._initialized && !sourcesChanged(this)) return;
-    const next = evaluate(this, this._fn);
-    if (!this._initialized || !Object.is(next, this._value)) {
-      this._value = next;
-      this._version++;
+    if (this._initialized && !this._hasError && !sourcesChanged(this)) {
+      this._dirty = false;
+      return;
     }
-    this._initialized = true;
+    try {
+      const next = evaluate(this, this._fn);
+      this._dirty = false;
+      if (this._hasError || !this._initialized || !Object.is(next, this._value)) {
+        this._hasError = false;
+        this._error = undefined;
+        this._value = next;
+        this._version++;
+      }
+      this._initialized = true;
+    } catch (err) {
+      this._dirty = false;
+      this._hasError = true;
+      this._error = err;
+      this._initialized = true;
+      this._version++;
+      throw err;
+    }
   }
 
   _stale(): void {

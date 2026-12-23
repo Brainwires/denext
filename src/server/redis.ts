@@ -158,7 +158,9 @@ type Parsed = { value: RedisReply | RedisError; end: number };
  * An incremental RESP2 reader: feed it bytes as they arrive and take whole replies out.
  */
 export class RespReader {
-  #buffer: Uint8Array = new Uint8Array(0);
+  #buf: Uint8Array = new Uint8Array(0);
+  #head = 0;
+  #tail = 0;
 
   /**
    * Append received bytes.
@@ -166,7 +168,35 @@ export class RespReader {
    * @param chunk The bytes.
    */
   feed(chunk: Uint8Array): void {
-    this.#buffer = this.#buffer.length ? concat([this.#buffer, chunk]) : chunk;
+    if (chunk.length === 0) return;
+    const unread = this.#tail - this.#head;
+    if (unread === 0) {
+      this.#buf = chunk.slice();
+      this.#head = 0;
+      this.#tail = chunk.length;
+      return;
+    }
+    const needed = unread + chunk.length;
+    if (this.#tail + chunk.length <= this.#buf.length) {
+      this.#buf.set(chunk, this.#tail);
+      this.#tail += chunk.length;
+      return;
+    }
+    if (needed <= this.#buf.length) {
+      this.#buf.copyWithin(0, this.#head, this.#tail);
+      this.#buf.set(chunk, unread);
+      this.#head = 0;
+      this.#tail = needed;
+      return;
+    }
+    let cap = Math.max(this.#buf.length * 2, 1024);
+    while (cap < needed) cap *= 2;
+    const next = new Uint8Array(cap);
+    next.set(this.#buf.subarray(this.#head, this.#tail), 0);
+    next.set(chunk, unread);
+    this.#buf = next;
+    this.#head = 0;
+    this.#tail = needed;
   }
 
   /**
@@ -177,16 +207,26 @@ export class RespReader {
    * @throws {RedisConnectionError} On bytes that are not RESP2.
    */
   next(): { value: RedisReply | RedisError } | undefined {
-    const parsed = this.#parse(0);
+    const parsed = this.#parse(this.#head);
     if (!parsed) return undefined;
-    this.#buffer = this.#buffer.subarray(parsed.end);
+    this.#head = parsed.end;
+    if (this.#head === this.#tail) {
+      this.#buf = new Uint8Array(0);
+      this.#head = 0;
+      this.#tail = 0;
+    } else if (this.#head > 65536 && (this.#tail - this.#head) < (this.#buf.length >> 2)) {
+      this.#buf = this.#buf.slice(this.#head, this.#tail);
+      this.#tail -= this.#head;
+      this.#head = 0;
+    }
     return { value: parsed.value };
   }
 
   /** The `\r\n`-terminated line starting at `at`, or undefined while incomplete. */
   #line(at: number): { text: string; end: number } | undefined {
-    const buffer = this.#buffer;
-    for (let i = at; i + 1 < buffer.length; i++) {
+    const buffer = this.#buf;
+    const end = this.#tail;
+    for (let i = at; i + 1 < end; i++) {
       if (buffer[i] === 13 && buffer[i + 1] === 10) {
         return { text: decoder.decode(buffer.subarray(at, i)), end: i + 2 };
       }
@@ -195,8 +235,8 @@ export class RespReader {
   }
 
   #parse(at: number): Parsed | undefined {
-    if (at >= this.#buffer.length) return undefined;
-    const type = this.#buffer[at];
+    if (at >= this.#tail) return undefined;
+    const type = this.#buf[at];
     const line = this.#line(at + 1);
     if (!line) return undefined;
     switch (type) {
@@ -217,8 +257,8 @@ export class RespReader {
 
   #bulk(length: number, at: number): Parsed | undefined {
     if (length < 0) return { value: null, end: at };
-    if (this.#buffer.length < at + length + 2) return undefined;
-    return { value: decoder.decode(this.#buffer.subarray(at, at + length)), end: at + length + 2 };
+    if (this.#tail < at + length + 2) return undefined;
+    return { value: decoder.decode(this.#buf.subarray(at, at + length)), end: at + length + 2 };
   }
 
   #array(length: number, at: number): Parsed | undefined {
@@ -403,7 +443,7 @@ class Connection {
       while (!this.#dead) {
         const n = await this.#conn.read(chunk);
         if (n === null) throw new RedisConnectionError("redis: the server closed the connection");
-        this.#reader.feed(chunk.slice(0, n));
+        this.#reader.feed(chunk.subarray(0, n));
         this.#drain();
       }
     } catch (error) {
@@ -468,24 +508,38 @@ class Client implements RedisClient {
   }
 
   /** The live connection, opening (and authenticating) one when there is none. */
-  #connect(): Promise<Connection> {
+  async #connect(retry = true): Promise<Connection> {
     if (this.#closed) {
-      return Promise.reject(new RedisConnectionError("redis: the client is closed"));
+      throw new RedisConnectionError("redis: the client is closed");
     }
     // Shared by every request, so opened in the root context (see root-context.ts).
-    const opening = this.#connection ??= inRootContext(() => this.#open());
-    return opening.catch((error) => {
+    let opening = this.#connection;
+    if (!opening) {
+      const slot: Promise<Connection> = inRootContext(() =>
+        this.#open(() => {
+          if (this.#connection === slot) this.#connection = undefined;
+        })
+      );
+      this.#connection = opening = slot;
+    }
+    let conn: Connection;
+    try {
+      conn = await opening;
+    } catch (error) {
       if (this.#connection === opening) this.#connection = undefined; // retry next time
       throw error;
-    });
+    }
+    if (conn.dead) {
+      if (this.#connection === opening) this.#connection = undefined;
+      if (retry) return this.#connect(false);
+      throw new RedisConnectionError("redis: the server closed the connection");
+    }
+    return conn;
   }
 
-  async #open(): Promise<Connection> {
+  async #open(onDead: () => void): Promise<Connection> {
     const socket = await dial(this.#target);
-    const connection = new Connection(socket, () => {
-      if (this.#connection === settled) this.#connection = undefined;
-    });
-    const settled = Promise.resolve(connection);
+    const connection = new Connection(socket, onDead);
     const steps = handshake(this.#target);
     if (steps.length) {
       try {
@@ -499,7 +553,9 @@ class Client implements RedisClient {
       await connection.close();
       throw new RedisConnectionError("redis: the client is closed");
     }
-    this.#connection = settled;
+    if (connection.dead) {
+      throw new RedisConnectionError("redis: the server closed the connection");
+    }
     return connection;
   }
 

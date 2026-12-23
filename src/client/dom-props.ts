@@ -132,6 +132,7 @@ function setProp(
   value: unknown,
   oldValue: unknown,
   onError: ErrorRouter,
+  hydrating: boolean,
 ): void {
   if (isEventProp(name)) {
     return setListener(el, state, name, value as EventListener | undefined, onError);
@@ -159,11 +160,33 @@ function setProp(
     return;
   }
   if (typeof value === "function") return; // non-event function props aren't attrs
-  if (oldValue !== value) setValue(el, name, value, oldValue);
+  if (oldValue !== value) setValue(el, name, value, oldValue, hydrating);
+}
+
+function setStyleProp(
+  el: Element,
+  value: Record<string, unknown> | null,
+  oldValue: unknown,
+  hydrating: boolean,
+): void {
+  if (hydrating) {
+    const css = value ? serializeStyle(value) : "";
+    if (el.getAttribute("style") === (css || null)) return;
+  }
+  const prev = oldValue !== null && typeof oldValue === "object"
+    ? oldValue as Record<string, unknown>
+    : undefined;
+  patchStyle(el, prev, value ?? undefined);
 }
 
 /** A changed non-function prop: a form default, a style object, else an attribute. */
-function setValue(el: Element, name: string, value: unknown, oldValue: unknown): void {
+function setValue(
+  el: Element,
+  name: string,
+  value: unknown,
+  oldValue: unknown,
+  hydrating: boolean,
+): void {
   if (name === "defaultValue" || name === "defaultChecked") {
     return setFormDefault(el, name, value, oldValue);
   }
@@ -172,12 +195,9 @@ function setValue(el: Element, name: string, value: unknown, oldValue: unknown):
   // `element.style` write — survive re-renders. A whole-attribute rewrite would wipe them
   // and drive a reposition loop. String styles fall through to setAttribute.
   if (name === "style" && (value === null || typeof value === "object")) {
-    const prev = oldValue !== null && typeof oldValue === "object"
-      ? oldValue as Record<string, unknown>
-      : undefined;
-    return patchStyle(el, prev, (value ?? undefined) as Record<string, unknown> | undefined);
+    return setStyleProp(el, value as Record<string, unknown> | null, oldValue, hydrating);
   }
-  setAttribute(el, name, value);
+  setAttribute(el, name, value, hydrating);
 }
 
 /**
@@ -238,8 +258,9 @@ export function applyProps(
   newProps: Record<string, unknown>,
   onError: ErrorRouter,
   attachRef = true,
+  hydrating = false,
 ): void {
-  removeClearedProps(el, state, oldProps, newProps);
+  if (!hydrating) removeClearedProps(el, state, oldProps, newProps);
   // Refs: attach/detach with React-19 semantics (support cleanup-returning callback refs;
   // detach the old ref when it changes). Handled outside the loop so the previous and next
   // ref can be compared. A fresh MOUNT skips this (`attachRef: false`) and defers the ref to
@@ -249,7 +270,7 @@ export function applyProps(
     if (!hasOwn.call(newProps, name) || isReconcilerProp(name)) continue;
     const next = newProps[name];
     if (next === undefined) continue;
-    setProp(el, state, name, next, oldProps[name], onError);
+    setProp(el, state, name, next, oldProps[name], onError, hydrating);
   }
 }
 
@@ -570,56 +591,62 @@ function shouldDropAttr(name: string, value: unknown, tag: string): boolean {
   return dropsEmptyUrl(name, value, tag);
 }
 
-function syncCheckedProp(el: Element, attr: string, checked: boolean): void {
-  if (attr === "checked" && "checked" in el) {
-    (el as unknown as { checked: boolean }).checked = checked;
+function setBoolAttr(el: Element, attr: string, on: boolean, hydrating: boolean): void {
+  const isChecked = attr === "checked" && "checked" in el;
+  if (hydrating) {
+    const domOn = on ? el.getAttribute(attr) === "" : !el.hasAttribute(attr);
+    const propOk = !isChecked || Boolean((el as unknown as { checked: boolean }).checked) === on;
+    if (domOn && propOk) return;
   }
+  if (isChecked) (el as unknown as { checked: boolean }).checked = on;
+  if (on) writeDomAttribute(el, attr, "");
+  else removeDomAttribute(el, attr);
 }
 
-function setAttribute(el: Element, name: string, value: unknown): void {
-  const attr = domAttrName(el, name);
-  // Skip unsafe names: the DOM throws on them, and they must not reach markup.
-  if (!isValidAttrName(attr)) return;
-  // Booleanish attributes (`aria-*`, `data-*`, `draggable`, `spellCheck`, …) take a boolean
-  // as the string "true"/"false", as React does (`<input spellCheck={false}>` must write
-  // `spellcheck="false"`, not drop the attribute). Tested on the prop name, as SSR does.
-  if (typeof value === "boolean" && isBooleanishAttr(name)) value = String(value);
-  const tag = el.tagName.toLowerCase();
-  // React removes a boolean or an empty `src`/`href` (except `<a href="">`, a reload link).
-  if (shouldDropAttr(name, value, tag)) {
-    syncCheckedProp(el, attr, false);
-    removeDomAttribute(el, attr);
-    return;
+function setValueAttr(
+  el: Element,
+  tag: string,
+  value: unknown,
+  str: string,
+  hydrating: boolean,
+): boolean {
+  if (tag === "select") {
+    syncSelect(el, value, Array.isArray(value));
+    return true;
   }
-  if (value === true) {
-    syncCheckedProp(el, attr, true);
-    writeDomAttribute(el, attr, "");
-    return;
-  }
-  if (attr === "style" && typeof value === "object") {
-    // Patch per-property (preserving foreign inline props) rather than rewriting the
-    // whole attribute. applyProps handles the diff against the old style; a direct
-    // caller lands here with no previous object, so this only adds/updates keys.
-    patchStyle(el, undefined, value as Record<string, unknown>);
-    return;
-  }
-  if (attr === "value") {
-    if (tag === "select") {
-      syncSelect(el, value, Array.isArray(value));
-      return;
-    }
-    // Reflect form values onto the property too so inputs stay controlled.
-    if ("value" in el) (el as unknown as { value: unknown }).value = value;
-  }
-  // Drop a dangerous URL scheme (javascript:/vbscript:/executable data:) before
-  // it reaches a URL-bearing attribute — the same guard the SSR serializer applies.
+  const hasVal = "value" in el;
+  if (
+    hydrating && el.getAttribute("value") === str &&
+    (!hasVal || String((el as unknown as { value: unknown }).value ?? "") === str)
+  ) return true;
+  if (hasVal) (el as unknown as { value: unknown }).value = value;
+  return false;
+}
+
+function setStringAttr(
+  el: Element,
+  tag: string,
+  attr: string,
+  value: unknown,
+  hydrating: boolean,
+): void {
   const str = String(value);
+  if (attr === "value" && setValueAttr(el, tag, value, str, hydrating)) return;
   if (refusesUrlAttr(tag, attr, str)) {
     devWarnings?.url(attr, str);
-    removeDomAttribute(el, attr);
-    return;
+    return removeDomAttribute(el, attr);
   }
-  writeDomAttribute(el, attr, str);
+  if (!hydrating || el.getAttribute(attr) !== str) writeDomAttribute(el, attr, str);
+}
+
+function setAttribute(el: Element, name: string, value: unknown, hydrating = false): void {
+  const attr = domAttrName(el, name);
+  if (!isValidAttrName(attr)) return;
+  if (typeof value === "boolean" && isBooleanishAttr(name)) value = String(value);
+  const tag = el.tagName.toLowerCase();
+  if (shouldDropAttr(name, value, tag)) return setBoolAttr(el, attr, false, hydrating);
+  if (value === true) return setBoolAttr(el, attr, true, hydrating);
+  setStringAttr(el, tag, attr, value, hydrating);
 }
 
 /**

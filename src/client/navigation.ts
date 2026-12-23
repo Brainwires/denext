@@ -234,7 +234,12 @@ function prefetchStore(key: string, body: string, flight: boolean, iso: boolean)
  * server answered with a Flight JSON payload (`x-denext-flight`) rather than a
  * full HTML document. A non-OK, non-404 status rejects (caller hard-navigates).
  */
-async function fetchRoute(href: string, stream = false, signal = ""): Promise<RouteResponse> {
+async function fetchRoute(
+  href: string,
+  stream = false,
+  signal = "",
+  abortSignal?: AbortSignal,
+): Promise<RouteResponse> {
   // A registered request provider (the Remix compat's `shouldRevalidate` optimization) adds
   // per-request headers — and, for an over-large echo, a POST body — so the server can skip
   // unchanged loaders. Never overrides `x-denext-nav`.
@@ -250,6 +255,7 @@ async function fetchRoute(href: string, stream = false, signal = ""): Promise<Ro
       ...signalHeader(signal),
     },
     body: extra.body,
+    signal: abortSignal,
   });
   if (refusedRoute(res, signal)) throw new Error(`status ${res.status}`);
   // A redirect that landed on another origin (an auth provider, a marketing site) is not a
@@ -327,6 +333,7 @@ type FlightNavigator = (
   options: NavigateOptions,
   nav: DocumentNav,
   res?: Response,
+  isCurrent?: () => boolean,
 ) => Promise<void>;
 
 /** Install the Flight soft-nav handler (called by flight-nav.ts's `setFlightParser`). */
@@ -479,16 +486,24 @@ export async function navigate(
   // would desync it; back/forward interception is a documented non-goal.
   if (softNavBlocker && options.history !== false && softNavBlocker(href)) return;
 
-  // Publish the global pending signal for the duration of this same-origin nav.
+  // Publish the global pending signal for the duration of this same-origin nav, aborting any
+  // superseded in-flight route request.
   const token = ++navToken;
+  navAbort?.abort();
+  const ac = typeof AbortController < "u" ? (navAbort = new AbortController()) : null;
   setNavigatingHref(href);
   try {
-    await navigateSameOrigin(url, href, options, token);
-    if (token === navToken) committedHref = url.href; // the committed entry (for undoing a blocked back/forward)
+    await navigateSameOrigin(url, href, options, token, ac?.signal);
+    if (token === navToken) committedHref = url.href;
   } finally {
-    if (token === navToken) setNavigatingHref(null); // only the latest nav clears it
+    if (token === navToken) {
+      if (navAbort === ac) navAbort = null;
+      setNavigatingHref(null);
+    }
   }
 }
+
+let navAbort: AbortController | null = null;
 
 /**
  * The access signal (`404` / `403` / `401`) the next navigation asks the server to raise at the
@@ -505,12 +520,13 @@ let shownSignal = "";
 async function loadRoute(
   url: URL,
   signal: string,
+  abortSignal?: AbortSignal,
 ): Promise<RouteResponse | null> {
   const target = routeHref(url);
   const prefetched = signal ? null : prefetchGet(prefetchKey(target));
   if (prefetched && prefetched.body.length > 0) return prefetched;
   try {
-    return await fetchRoute(target, true, signal);
+    return await fetchRoute(target, true, signal, abortSignal);
   } catch {
     return null;
   }
@@ -522,12 +538,13 @@ async function navigateSameOrigin(
   href: string,
   options: NavigateOptions,
   token: number,
+  abortSignal?: AbortSignal,
 ): Promise<void> {
   const commit = loadDocumentNav(); // every soft-nav commit path needs it: load it alongside
   const signal = pendingSignal;
   pendingSignal = "";
   if (!signal) shownSignal = "";
-  const loaded = await loadRoute(url, signal);
+  const loaded = await loadRoute(url, signal, abortSignal);
   // Superseded while loading (the user clicked again): applying this response now would
   // clobber the newer navigation's document. The newer one owns the page.
   if (token !== navToken) return;
@@ -548,7 +565,7 @@ async function navigateSameOrigin(
   // (no Flight runtime, or no root to render into: see flight-nav.ts), hard navigate rather
   // than DOMParser-ing JSON.
   if (flight) {
-    if (flightNav) await flightNav(body, url, href, options, nav, res);
+    if (flightNav) await flightNav(body, url, href, options, nav, res, () => token === navToken);
     else location.href = href;
     return;
   }
@@ -1189,12 +1206,15 @@ interface ClientData {
   trailingSlash?: boolean;
 }
 
+let dataText = "";
+let dataVal: ClientData = {};
+
 function readData(): ClientData {
   if (typeof document === "undefined") return {};
   try {
-    const el = document.getElementById("__denext_data");
-    if (!el) return {};
-    return JSON.parse(el.textContent ?? "{}") as ClientData;
+    const text = document.getElementById("__denext_data")?.textContent ?? "";
+    if (!text) return {};
+    return text === dataText ? dataVal : (dataVal = JSON.parse(dataText = text));
   } catch {
     return {};
   }
@@ -1258,7 +1278,7 @@ export function useTranslations(): TranslateFn {
     typeof document === "undefined" ? provided : readMessages()
   );
   useEffect(() => subscribeLocation(() => setMessages(readMessages())), []);
-  return makeTranslate(messages);
+  return useMemo(() => makeTranslate(messages), [messages]);
 }
 
 /**

@@ -75,11 +75,13 @@ export async function desktopAdd(
     const rpIds = typeof ctx.flags["rp-id"] === "string"
       ? (ctx.flags["rp-id"] as string).split(",").filter((id) => id.trim() !== "")
       : [];
+    const midiSysex = ctx.flags.sysex === true;
     report = await addDesktopCapabilities({
       capabilities: ctx.positionals.slice(1),
       dir,
       dryRun,
       ...rpIds.length ? { passkeyRpIds: rpIds } : {},
+      ...midiSysex ? { midiSysex: true } : {},
     });
   } catch (err) {
     console.error(`denext desktop add: ${err instanceof Error ? err.message : String(err)}`);

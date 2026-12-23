@@ -114,7 +114,7 @@ Deno.test("packaged toolchain: the pinned version runs with no download, hash or
   try {
     const { asked, opts } = options(dir, cache, denextOutput(VERSION));
     const choice = await resolveDenoToolchain(opts);
-    assertEquals(choice, { kind: "toolchain", deno: join(dir, "deno"), version: VERSION });
+    assertEquals(choice, { deno: join(dir, "deno"), version: VERSION });
     assertEquals(asked, [join(dir, "deno")]);
     // Nothing was downloaded into (or created in) the cache.
     assertEquals([...Deno.readDirSync(cache)], []);
@@ -164,19 +164,23 @@ Deno.test("packaged toolchain: an explicit DENEXT_DENO wins; a process without -
   const cache = await Deno.makeTempDir();
   try {
     const stock = options(dir, cache, denextOutput(VERSION), { DENEXT_DENO: "stock" });
-    assertEquals((await resolveDenoToolchain(stock.opts)).kind, "stock");
+    assertStringIncludes(
+      await refusal(resolveDenoToolchain(stock.opts)),
+      "DENEXT_DENO=stock is no longer supported",
+    );
     const own = join(dir, "deno");
     const path = options(dir, cache, denextOutput(VERSION), { DENEXT_DENO: own });
-    const chosen = await resolveDenoToolchain(path.opts);
-    assert(chosen.kind === "toolchain");
-    assertEquals(chosen.version, "path");
+    const chosen = await resolveDenoToolchain({
+      ...path.opts,
+      identify: () => Promise.resolve({ deno: VERSION, denext: VERSION }),
+    });
+    assertEquals([chosen.deno, chosen.version], [own, VERSION]);
     const { asked, opts } = options(dir, cache, denextOutput(VERSION));
-    const scoped = await resolveDenoToolchain({
+    const scoped = await refusal(resolveDenoToolchain({
       ...opts,
       missingGrants: () => Promise.resolve(["--allow-run"]),
-    });
-    assert(scoped.kind === "stock" && scoped.refusal);
-    assertStringIncludes(scoped.refusal, "--allow-run");
+    }));
+    assertStringIncludes(scoped, "--allow-run");
     assertEquals(asked, [], "nothing was run");
   } finally {
     await Deno.remove(dir, { recursive: true });
@@ -285,7 +289,7 @@ Deno.test("packaged toolchain: a revoked packaged version runs, with a warning n
       });
     };
     const hit = await resolveWith(revoked);
-    assert(hit.kind === "toolchain" && hit.warning);
+    assert(hit.warning);
     assertEquals([hit.deno, hit.version], [join(dir, "deno"), VERSION]);
     assertEquals(hit.revocation?.revoked, true);
     assertStringIncludes(hit.warning, `packaged Deno toolchain ${VERSION} is revoked`);
@@ -294,10 +298,8 @@ Deno.test("packaged toolchain: a revoked packaged version runs, with a warning n
     assertStringIncludes(hit.warning, "fixed in denext 9.9.10");
     // A parent process said it already: the child stays quiet, the status still says revoked.
     const told = await resolveWith(revoked, { [REVOCATION_NOTICED_ENV]: "1" });
-    assert(told.kind === "toolchain");
     assertEquals([told.warning, told.revocation?.revoked], [undefined, true]);
     const fine = await resolveWith(clean);
-    assert(fine.kind === "toolchain");
     assertEquals([fine.warning, fine.revocation?.revoked], [undefined, false]);
   } finally {
     for (const d of [dir, project, revoked.root, clean.root]) {
@@ -324,7 +326,6 @@ Deno.test("packaged toolchain: a runtime selection naming another version is ign
     const warningOf = async (projectDir: string, vars: Record<string, string> = {}) => {
       const { opts } = options(dir, cache, denextOutput(PACKAGED), vars);
       const choice = await resolveDenoToolchain({ ...opts, pin: PIN40, projectDir });
-      assert(choice.kind === "toolchain");
       assertEquals(choice.version, PACKAGED);
       return choice.warning;
     };
@@ -367,10 +368,8 @@ Deno.test("packaged toolchain: the ignored-selection notice is said once per pro
     const resolveOnce = () =>
       resolveDenoToolchain({ ...processOpts, pin: PIN40, projectDir: plain });
     const first = await resolveOnce();
-    assert(first.kind === "toolchain");
     assertStringIncludes(first.warning ?? "", "DENEXT_RUNTIME=3.0.0-denext.35 is ignored");
     const second = await resolveOnce();
-    assert(second.kind === "toolchain");
     assertEquals(second.warning, undefined);
   } finally {
     for (const [k, v] of saved) v === undefined ? Deno.env.delete(k!) : Deno.env.set(k!, v);

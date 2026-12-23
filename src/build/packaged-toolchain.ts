@@ -9,7 +9,7 @@
 // It is still checked, every time it is resolved: `deno --version` must carry denext's identity
 // line and report exactly the version this denext pins. Anything else is a broken package and
 // refuses with the fix (upgrade or reinstall it, or unset the variable). An explicit
-// `DENEXT_DENO=stock | <path>` wins over it; runtime selection (`DENEXT_RUNTIME`, a project pin,
+// `DENEXT_DENO=<path>` wins over it; runtime selection (`DENEXT_RUNTIME`, a project pin,
 // `denext runtime use`) does not apply, since the package manager owns which toolchain is installed:
 // one that names another version gets a notice ({@linkcode ignoredSelectionNotice}). A packaged
 // version the revoked-runtimes list revokes still runs (there is no other), with a warning naming

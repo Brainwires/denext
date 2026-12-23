@@ -13,7 +13,6 @@ import {
   handsToolchainToChildren,
   heapFlagNotice,
   isStandaloneBinary,
-  legacyAbortActive,
   maybeReexecForLimits,
   maybeReexecPinned as reexecPinned,
   maybeReexecToolchain,
@@ -25,13 +24,11 @@ import {
   projectConfigForShim,
   revocationCheckFor,
   runtimeNoticeFor,
-  servesInProcess,
   toolchainApplies,
   toolchainConfigArgs,
-  toolchainRuntimeFlags,
 } from "./self-exec.ts";
 import { appUnstableFlags, missingUnstableFlags } from "./unstable-flags.ts";
-import { resolveDenoToolchain, TOOLCHAIN_ACTIVE_ENV } from "../build/deno-toolchain.ts";
+import { resolveDenoToolchain } from "../build/deno-toolchain.ts";
 import {
   resolveRuntimeRelease,
   type RuntimeRelease,
@@ -409,9 +406,6 @@ function maybeReexecPinned(
         denoExecutable(),
         [
           "-A",
-          ...toolchainRuntimeFlags(
-            childToolchainMarker((n) => Deno.env.get(n), currentDenoIdentity()),
-          ),
           ...pinnedConfigArgs(dir),
           ...appUnstableFlags(dir),
           ...cliNpmModeArgs(dir),
@@ -481,27 +475,21 @@ function gateDir(command: CommandSpec, ctx: CommandContext): string {
 
 /**
  * The environment a child that will serve `denext start` gets: the idle trim
- * (`DENO_UNSTABLE_IDLE_TRIM=1`, src/build/idle-trim.ts) when the child runs denext's Deno from
- * 3.0.0-rc.5 (`marker`) and neither the project's config nor `DENEXT_IDLE_TRIM=0` opts out. The
- * runtime reads it when the process starts, so only a process denext starts itself can get it;
- * every other verb (`dev`, `test`, `job`, …) gets nothing.
+ * (`DENO_UNSTABLE_IDLE_TRIM=1`, src/build/idle-trim.ts) unless the project's config or
+ * `DENEXT_IDLE_TRIM=0` opts out. The runtime reads it when the process starts, so only a process
+ * denext starts itself can get it; every other verb (`dev`, `test`, `job`, a project's own `start`
+ * verb, …) gets nothing.
  *
  * @param command The verb.
  * @param dir The project directory (its config's opt-out is read as text, before any import).
- * @param marker The toolchain the child runs (`undefined`: stock Deno).
  * @returns The variables to add.
  */
 export async function startIdleTrimEnv(
   command: CommandSpec,
   dir: string,
-  marker: string | undefined,
 ): Promise<Record<string, string>> {
-  if (!servesInProcess(command) || command.name !== "start") return {};
-  return idleTrimEnv({
-    runtime: marker,
-    configOff: await configDisablesIdleTrim(dir),
-    env: readEnv,
-  });
+  if ((command.source ?? "core") !== "core" || command.name !== "start") return {};
+  return idleTrimEnv({ configOff: await configDisablesIdleTrim(dir), env: readEnv });
 }
 
 /**
@@ -514,7 +502,7 @@ export async function startIdleTrimEnv(
  * @returns The configured flags, whatever runtime will run them.
  */
 export async function startLimits(command: CommandSpec, dir: string): Promise<string[]> {
-  if (!servesInProcess(command) || command.name !== "start") return [];
+  if ((command.source ?? "core") !== "core" || command.name !== "start") return [];
   return await configuredLimitFlags(dir);
 }
 
@@ -537,29 +525,23 @@ export const LIMIT_HOPS = {
 } as const satisfies Record<string, boolean>;
 
 /**
- * The `deno run` flags of a CLI child on denext's Deno toolchain `marker` that re-runs this
- * invocation (the toolchain re-exec, and the limits re-run of {@linkcode limitsGate}): this
- * process's permissions, then `limits` (the resource-limit flags, for the child that serves), the
- * toolchain's runtime flags and the config and resolution flags this process resolved with —
- * started on `jsr:` (a `deno task`), it found the project's deno.json from the working directory,
- * but the child runs the https URL that resolved to, which discovers no config at all.
+ * The `deno run` flags of a CLI child on denext's Deno toolchain that re-runs this invocation (the
+ * toolchain re-exec, and the limits re-run of {@linkcode limitsGate}): this process's permissions,
+ * then `limits` (the resource-limit flags, for the child that serves) and the config and
+ * resolution flags this process resolved with — started on `jsr:` (a `deno task`), it found the
+ * project's deno.json from the working directory, but the child runs the https URL that resolved
+ * to, which discovers no config at all.
  *
- * @param marker The toolchain the child runs.
  * @param dir The project directory.
  * @param limits The resource-limit flags (none for a child that may re-run again).
  * @returns The flags, to go after `run`.
  */
-async function toolchainChildFlags(
-  marker: string,
-  dir: string,
-  limits: readonly string[],
-): Promise<string[]> {
+async function toolchainChildFlags(dir: string, limits: readonly string[]): Promise<string[]> {
   return [
     ...await toolchainPermissionFlags(),
     ...limits,
     ...mergeRunFlags(
       [
-        ...toolchainRuntimeFlags(marker),
         // The app's `"unstable"` list: this child resolves the CLI's config, not the app's.
         ...appUnstableFlags(dir),
         ...cliNpmModeArgs(dir),
@@ -611,12 +593,12 @@ async function toolchainGate(command: CommandSpec, ctx: CommandContext): Promise
     spawn: async (deno, marker, env = {}) =>
       spawnCliChild(
         deno,
-        await toolchainChildFlags(marker, gateDir(command, ctx), []),
+        await toolchainChildFlags(gateDir(command, ctx), []),
         entrypointArg(entryUrl()),
         {
           ...hopCrashReportEnv(marker),
           ...env,
-          ...await startIdleTrimEnv(command, gateDir(command, ctx), marker),
+          ...await startIdleTrimEnv(command, gateDir(command, ctx)),
           ...hopLimits(LIMIT_HOPS.toolchain, marker, limits).env,
           DENEXT_TOOLCHAIN_ACTIVE: marker,
         },
@@ -624,13 +606,6 @@ async function toolchainGate(command: CommandSpec, ctx: CommandContext): Promise
     exit: (code) => Deno.exit(code),
     warn: (message) => console.error(message),
     pathEnv: (deno) => denoPathEnv(deno),
-    // Already on the toolchain but started without its runtime flags (`runtime link`'s `deno`,
-    // a `deno task` step): a serving verb re-runs once with them.
-    legacyAbort: !standalone && servesInProcess(command) && mayRespawnSelf()
-      ? legacyAbortActive
-      : undefined,
-    execPath: Deno.execPath(),
-    pids: { pid: Deno.pid, ppid: Deno.ppid },
     // A verb that runs no project code still hands the toolchain to the `deno` it spawns.
     handOff,
   });
@@ -661,7 +636,6 @@ async function reexecWithConfig(
       "--unstable-sloppy-imports",
       ...unstable.filter((f) => f !== "--unstable-sloppy-imports"),
       ...limits.flags,
-      ...toolchainRuntimeFlags(childToolchainMarker((n) => Deno.env.get(n), currentDenoIdentity())),
       ...await childPermissionFlags(),
       // Deno's minimum-dependency-age policy applies to the child too and the parent can't
       // read the value it was started with: forward `DENEXT_MIN_DEP_AGE` (see minDepAgeArgs),
@@ -838,7 +812,7 @@ async function moduleGate(command: CommandSpec, ctx: CommandContext): Promise<bo
   if (command.name === "build" || command.name === "export") markBuildPhase();
   const dir = gateDir(command, ctx);
   const marker = childToolchainMarker((n) => Deno.env.get(n), currentDenoIdentity());
-  const pinnedEnv = await startIdleTrimEnv(command, dir, marker);
+  const pinnedEnv = await startIdleTrimEnv(command, dir);
   // `start.limits` go on the process that serves only: the pinned denext's child may re-run again
   // and gets them as data; the CSS / module-config child never re-runs and gets the flags.
   const configured = await startLimits(command, dir);
@@ -888,13 +862,11 @@ async function configNeedsAppImportMap(dir: string, error: unknown): Promise<boo
 
 /**
  * The runtime this process runs, for {@linkcode limitsGate}: denext's Deno version (its identity,
- * src/build/deno-version.ts), `"path"` for a `DENEXT_DENO=<path>` Deno that is not known to be
- * one, else `undefined` (stock Deno).
+ * src/build/deno-version.ts), else `undefined` (not known).
  */
 function ownRuntime(): string | undefined {
   const identity = currentDenoIdentity();
-  if (isDenextDenoVersion(identity)) return identity.deno;
-  return Deno.env.get(TOOLCHAIN_ACTIVE_ENV) === "path" ? "path" : undefined;
+  return isDenextDenoVersion(identity) ? identity.deno : undefined;
 }
 
 /** Read and remove an environment variable of this process (absent without the env grant). */
@@ -916,7 +888,7 @@ function takeEnv(name: string): string | undefined {
  * verb. Returns whether the process re-ran (it then exits with the child's code).
  */
 async function limitsGate(command: CommandSpec, ctx: CommandContext): Promise<boolean> {
-  if (!servesInProcess(command) || command.name !== "start") return false;
+  if ((command.source ?? "core") !== "core" || command.name !== "start") return false;
   const handed = handedLimits(takeEnv(START_LIMITS_ENV));
   const applied = takeEnv(LIMITS_APPLIED_ENV);
   const dir = gateDir(command, ctx);
@@ -926,12 +898,11 @@ async function limitsGate(command: CommandSpec, ctx: CommandContext): Promise<bo
     runtime,
     applied,
     mayRespawn: !isStandaloneBinary() && mayRespawnSelf(),
-    pid: Deno.pid,
     spawn: async (flags, env) =>
       spawnCliChild(
         Deno.execPath(),
         [
-          ...await toolchainChildFlags(runtime ?? "path", dir, flags),
+          ...await toolchainChildFlags(dir, flags),
           // A CSS / module-config child loads Next.js modules with extensionless imports.
           ...(Deno.env.get("DENEXT_CSS_ACTIVE") || Deno.env.get("DENEXT_MODULE_ACTIVE")
             ? ["--unstable-sloppy-imports"]
@@ -940,7 +911,7 @@ async function limitsGate(command: CommandSpec, ctx: CommandContext): Promise<bo
         entrypointArg(entryUrl()),
         {
           ...hopCrashReportEnv(runtime),
-          ...await startIdleTrimEnv(command, dir, runtime),
+          ...await startIdleTrimEnv(command, dir),
           ...env,
         },
       ),
@@ -1000,7 +971,7 @@ async function unstableGate(command: CommandSpec, ctx: CommandContext): Promise<
   const code = await spawnCliChild(
     Deno.execPath(),
     [
-      ...await toolchainChildFlags(runtime ?? "path", dir, []),
+      ...await toolchainChildFlags(dir, []),
       ...(Deno.env.get("DENEXT_CSS_ACTIVE") || Deno.env.get("DENEXT_MODULE_ACTIVE")
         ? ["--unstable-sloppy-imports"]
         : []),

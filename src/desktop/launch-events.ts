@@ -274,6 +274,8 @@ export interface DesktopAppApi {
   readonly devtools?: { readonly enabled?: boolean };
   /** `openurl` / `openfile` / `secondinstance`. */
   addEventListener?(type: string, listener: (event: Event) => void): void;
+  /** Unsubscribe a previously added event listener. */
+  removeEventListener?(type: string, listener: (event: Event) => void): void;
   /** Who handles one of the app's declared schemes. */
   getSchemeOwner?(scheme: string): Promise<SchemeOwnerInfo>;
   /** Register the app as a declared scheme's handler (`force` only on an explicit user action). */

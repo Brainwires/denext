@@ -67,10 +67,9 @@ async function exists(path: string): Promise<boolean> {
   return await Deno.lstat(path).then(() => true, () => false);
 }
 
-Deno.test("jail runtime: each feature from its release, none on stock Deno", () => {
+Deno.test("jail runtime: each feature from its release, none on an unknown version", () => {
   assertEquals(JAIL_HARDENED_RELEASE, DENEXT1);
   const none = {
-    onByDefault: false,
     hostLists: false,
     writeRoots: false,
     knownPackages: false,
@@ -78,19 +77,16 @@ Deno.test("jail runtime: each feature from its release, none on stock Deno", () 
     confinementInfo: false,
     packageJsonHome: false,
   };
-  // stock Deno, the runtimes before the jail's default, and no version at all get nothing
-  for (const v of ["2.9.8", "3.0.0-rc.4", "2.9.7-denext.22", ""]) {
+  // a version that is not denext's, the releases before host lists, and none at all get nothing
+  for (const v of ["2.9.8", "3.0.0-rc.4", "2.9.7-denext.22", "", RC5]) {
     assertEquals(jailRuntime(v), none, v);
   }
-  assertEquals(jailRuntime(RC5), { ...none, onByDefault: true });
   assertEquals(jailRuntime(RC6), {
     ...none,
-    onByDefault: true,
     hostLists: true,
     writeRoots: true,
   });
   const all = {
-    onByDefault: true,
     hostLists: true,
     writeRoots: true,
     knownPackages: true,
@@ -109,7 +105,6 @@ Deno.test("jail runtime: each feature from its release, none on stock Deno", () 
 Deno.test("jail runtime: the hardened gate is 3.0.0-denext.1, above every 3.0.0-rc.N", () => {
   assertEquals(JAIL_HARDENED_RELEASE, DENEXT1);
   const rc6Features = {
-    onByDefault: true,
     hostLists: true,
     writeRoots: true,
     knownPackages: false,

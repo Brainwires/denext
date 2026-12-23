@@ -8,7 +8,7 @@ import { assert, assertEquals, assertRejects, assertStringIncludes } from "@std/
 import { copy } from "@std/fs";
 import { fromFileUrl, join, toFileUrl } from "@std/path";
 import { build } from "../../src/build/build.ts";
-import { bundleSupportsDefine, frameworkRoot } from "../../src/build/bundle.ts";
+import { frameworkRoot } from "../../src/build/bundle.ts";
 import { nativeAnalyzeMeta } from "../../src/build/sourcemap-attribution.ts";
 import { boundedOutput } from "../helpers/bounded-command.ts";
 import { copyExample } from "../helpers/example-copy.ts";
@@ -269,6 +269,11 @@ async function assertSharedRuntimeChunk(clientDir: string): Promise<void> {
  * namespaced SVG attributes (`setAttributeNS`/`removeAttributeNS`), `unmountRoot` multi-sibling
  * cleanup + concurrent transition cancellation, and commit-phase deferral of hydrated host
  * mutations/listeners so `SUSPENDED_ROOT` retries never dirty live server DOM.
+ * Raised 66,500 → 68,500 B on 2026-12-23 (measured 67,666 B on the toolchain, +1,619 B): 5.0.1
+ * audit fixes — lane-isolated `useState` pending update queues so `TransitionLane` state never
+ * leaks into `SyncLane` renders, superseded `flightNav` + `AbortController` race guards,
+ * hydration skipping redundant DOM prop/child writes, O(1) cursor `reconcileChildren`, and
+ * cached `#__denext_data` parsing in `readData()`.
  */
 async function assertBundleBudgets(clientDir: string): Promise<void> {
   let sharedTotal = 0;
@@ -285,7 +290,7 @@ async function assertBundleBudgets(clientDir: string): Promise<void> {
 }
 
 /** The shared-chunk budget for examples/hello, in raw bytes (its history is in the comment above). */
-const SHARED_BUDGET = 66_500;
+const SHARED_BUDGET = 68_500;
 
 /** The over-budget message: how far over, how to reproduce it, and the two ways out. */
 function budgetMessage(total: number): string {
@@ -384,9 +389,8 @@ async function assertGatedRuntimeAbsent(clientDir: string): Promise<void> {
     // The feature runtimes below ship only when the app uses the feature; each one's positive
     // half is FEATURE_MARKERS, asserted against the bundle-features fixture.
     ...FEATURE_MARKERS.map(({ marker, what }): [string, string] => [marker, what]),
-    // The build-scan defines fold their runtime out only where `deno bundle` takes `--define`
-    // (denext's Deno toolchain); a stock Deno keeps it on.
-    ...(await bundleSupportsDefine() ? SCAN_GATE_MARKERS : []).map((
+    // The build-scan defines fold their runtime out (`deno bundle --define`).
+    ...SCAN_GATE_MARKERS.map((
       { marker, what },
     ): [string, string] => [marker, what]),
   ];
@@ -796,7 +800,7 @@ async function assertFlightStartupLean(clientDir: string): Promise<void> {
       { marker, what },
     ): [string, string] => [marker, what]),
     // examples/islands renders no blur placeholder and no form action (build-scan defines).
-    ...(await bundleSupportsDefine() ? SCAN_GATE_MARKERS : []).map((
+    ...SCAN_GATE_MARKERS.map((
       { marker, what },
     ): [string, string] => [marker, what]),
   ];
@@ -860,10 +864,10 @@ Deno.test("build smoke: an app that uses each gated feature ships its runtime", 
 });
 
 // The probe is memoized per process, so run it in a subprocess with DENO_BIN
-// pointed at a fake `deno` that reports an unsupported version. (POSIX only:
+// pointed at a fake `deno` that is not denext's runtime (no identity line). (POSIX only:
 // the fake is a shell script.)
 Deno.test({
-  name: "bundle support probe rejects an old Deno with a clear, actionable error",
+  name: "bundle support probe refuses a Deno that is not denext's runtime (5.0), naming the fix",
   ignore: Deno.build.os === "windows",
 }, async () => {
   const dir = await Deno.makeTempDir({ prefix: "denext_fakedeno_" });
@@ -882,8 +886,9 @@ Deno.test({
     });
     const text = new TextDecoder().decode(out.stdout);
 
-    assertStringIncludes(text, "requires Deno 2");
-    assertStringIncludes(text, "DENO_BIN");
+    assertStringIncludes(text, "bundling needs denext's Deno runtime");
+    assertStringIncludes(text, "upstream Deno 1.40.0");
+    assertStringIncludes(text, "denext runtime install");
   } finally {
     await Deno.remove(dir, { recursive: true }).catch(() => {});
   }

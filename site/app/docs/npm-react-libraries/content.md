@@ -73,13 +73,13 @@ other.
     "skipLibCheck": true
   },
   "imports": {
-    "denext": "jsr:@denext/denext@^4.0.0",
-    "denext/": "jsr:@denext/denext@^4.0.0/",
-    "react": "jsr:@denext/denext@^4.0.0/react",
-    "react/jsx-runtime": "jsr:@denext/denext@^4.0.0/react/jsx-runtime",
-    "react-dom": "jsr:@denext/denext@^4.0.0/react-dom",
-    "react-dom/client": "jsr:@denext/denext@^4.0.0/react-dom/client",
-    "react-is": "jsr:@denext/denext@^4.0.0/react-is"
+    "denext": "jsr:@denext/denext@^5.0.0",
+    "denext/": "jsr:@denext/denext@^5.0.0/",
+    "react": "jsr:@denext/denext@^5.0.0/react",
+    "react/jsx-runtime": "jsr:@denext/denext@^5.0.0/react/jsx-runtime",
+    "react-dom": "jsr:@denext/denext@^5.0.0/react-dom",
+    "react-dom/client": "jsr:@denext/denext@^5.0.0/react-dom/client",
+    "react-is": "jsr:@denext/denext@^5.0.0/react-is"
   }
 }
 ```
@@ -197,9 +197,8 @@ bundler, not a different framework.
 ## The cost, honestly
 
 - **A build-time bundler.** The compat build runs esbuild — the binary
-  denext's Deno toolchain ships, or on stock Deno the official
-  `@esbuild/<platform>` binary fetched and integrity-checked on the first
-  compat build (see [esbuild](/docs/toolchain#esbuild)). It never ships; the
+  denext's Deno toolchain ships, hash-checked against its pin (see
+  [esbuild](/docs/toolchain#esbuild)). It never ships; the
   production image runs `deno` and the `.denext/` output only.
 - **Slower builds** than the native path — esbuild resolves through
   `node_modules` and prebuilds denext's runtime once per project. A large

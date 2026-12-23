@@ -173,7 +173,7 @@ denext migrate
 denext task dev
 ```
 
-With Deno installed and no `denext` command, `deno run -A jsr:@denext/denext@^4.0.0/cli migrate`
+With Deno installed and no `denext` command, `deno run -A jsr:@denext/denext@^5.0.0/cli migrate`
 and `deno task dev` do the same.
 
 By default `migrate` **only creates config files** — it never rewrites your
@@ -251,7 +251,7 @@ are. A few patches are not carried and are listed for review instead, by `migrat
   applier changes existing text files only. Record the change with
   [`denext patch create <pkg>`](/docs/patches), which denext applies at boot;
 - every patch, when the Deno that installs the packages doesn't apply `patchedDependencies`
-  (`DENEXT_DENO=stock`, or an older runtime);
+  (an older runtime);
 - a key `deno.json` already maps to another file (yours is kept), and a patch file that can't be
   read.
 

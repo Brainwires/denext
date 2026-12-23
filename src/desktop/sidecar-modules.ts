@@ -21,7 +21,7 @@
  * @module
  */
 
-import { dirname, join } from "@std/path";
+import { dirname, join, resolve, SEPARATOR } from "@std/path";
 
 /** The archive's file name beside the bundle's `main.mjs`. */
 export const SIDECAR_MODULES_PACK = "modules.pack";
@@ -106,26 +106,44 @@ export async function packSidecarModules(dir: string, outDir: string): Promise<S
   return info;
 }
 
-/** Whether `rel` stays inside the unpack root (no absolute path, no `..`). */
-function safeRelative(rel: string): boolean {
-  return rel !== "" && !rel.startsWith("/") && !/^[A-Za-z]:/.test(rel) &&
+/** Whether `rel` stays inside the unpack root (no absolute path, backslashes, NUL, or `..`). */
+function safeRelative(rel: unknown): rel is string {
+  return typeof rel === "string" && rel !== "" && !rel.startsWith("/") &&
+    !rel.includes("\\") && !rel.includes("\0") && !/^[A-Za-z]:/.test(rel) &&
     rel.split("/").every((s) => s !== "" && s !== "." && s !== "..");
 }
 
 /** Unpack the archive `pack` into `root` (an empty folder). Throws on a malformed archive. */
 async function unpack(pack: Uint8Array, root: string): Promise<void> {
-  if (!MAGIC.every((b, i) => pack[i] === b)) throw new Error("not a sidecar modules archive");
+  if (pack.length < MAGIC.length + 4 || !MAGIC.every((b, i) => pack[i] === b)) {
+    throw new Error("not a sidecar modules archive");
+  }
   const length = new DataView(pack.buffer, pack.byteOffset + MAGIC.length, 4).getUint32(0);
   const start = MAGIC.length + 4;
-  const { files } = JSON.parse(new TextDecoder().decode(pack.subarray(start, start + length))) as {
-    files: PackEntry[];
+  if (start + length > pack.length) {
+    throw new Error("malformed sidecar modules archive (truncated header)");
+  }
+  const parsed = JSON.parse(new TextDecoder().decode(pack.subarray(start, start + length))) as {
+    files?: unknown;
   };
+  if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.files)) {
+    throw new Error("malformed sidecar modules archive (invalid header)");
+  }
+  const files = parsed.files as PackEntry[];
+  const resolvedRoot = resolve(root);
+  const rootPrefix = resolvedRoot.endsWith(SEPARATOR) ? resolvedRoot : resolvedRoot + SEPARATOR;
   let at = start + length;
   for (const f of files) {
-    if (!safeRelative(f.p) || at + f.s > pack.length) {
-      throw new Error(`malformed sidecar modules archive (${f.p})`);
+    const path = f && typeof f === "object" && safeRelative(f.p)
+      ? resolve(resolvedRoot, ...f.p.split("/"))
+      : "";
+    if (
+      !path || !path.startsWith(rootPrefix) ||
+      typeof f.s !== "number" || !Number.isInteger(f.s) || f.s < 0 ||
+      at + f.s > pack.length
+    ) {
+      throw new Error(`malformed sidecar modules archive (${String(f?.p)})`);
     }
-    const path = join(root, ...f.p.split("/"));
     await Deno.mkdir(dirname(path), { recursive: true });
     await Deno.writeFile(path, pack.subarray(at, at + f.s), f.m ? { mode: 0o755 } : {});
     at += f.s;

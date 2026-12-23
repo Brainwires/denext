@@ -93,7 +93,7 @@ denext task dev
 ```
 
 With Deno installed and no `denext` command:
-`deno run --node-modules-dir=none -A jsr:@denext/denext@^4.0.0/cli migrate --from remix`,
+`deno run --node-modules-dir=none -A jsr:@denext/denext@^5.0.0/cli migrate --from remix`,
 then `deno task dev`.
 
 Commit before you run it. The Remix path rewrites `app/` in place, and a clean
@@ -514,7 +514,7 @@ The CLI prints up to twelve notes and a count of the rest.
   `denext task prisma:seed`, and a `new PrismaClient(<non-object>)` is flagged
   for a one-line manual adapter add. A SQLite or Postgres datasource gets
   `denext/prisma-adapter` over `Deno.SQL` (no npm driver); under
-  `--prisma-adapter npm` (or `DENEXT_DENO=stock`) SQLite takes the `links` shim
+  `--prisma-adapter npm` SQLite takes the `links` shim
   over `node:sqlite` and Postgres `@prisma/adapter-pg`. MySQL and SQL Server get
   `@prisma/adapter-mariadb` and `@prisma/adapter-mssql` (see
   [Databases](/docs/database)); MongoDB is not wired. An app that imports

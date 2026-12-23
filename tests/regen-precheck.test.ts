@@ -5,14 +5,16 @@
 import { assert, assertEquals, assertFalse } from "@std/assert";
 import { fromFileUrl, join } from "@std/path";
 import { allOutputs, formatInputsStep, regen, type RegenStep, STEPS } from "../scripts/regen.ts";
-import { rewriteSerialList } from "../scripts/gen-serial-tests.ts";
+import { dropStaleExemptions, rewriteSerialList } from "../scripts/gen-serial-tests.ts";
 import {
   AFFECTED_TESTS_CAP,
   budgetArgs,
   DRIFT_TESTS,
+  driftTestArgs,
   isCheckable,
   isPublishedSource,
   reachesClientBundle,
+  testRunArgs,
   typeCheckArgs,
 } from "../scripts/precheck.ts";
 
@@ -260,7 +262,7 @@ Deno.test("precheck: which changes trigger the bundle budget, doc-lint and the t
   assert(reachesClientBundle("src/client/client-runtime.ts"));
   assert(reachesClientBundle("src/build/build.ts"));
   assertFalse(reachesClientBundle("src/cli/commands/analyze.ts"));
-  assertFalse(reachesClientBundle("src/server/auth/session.ts"));
+  assertFalse(reachesClientBundle("packages/auth/src/session.ts"));
   assertFalse(reachesClientBundle("tests/build.test.ts"));
   assertFalse(reachesClientBundle("src/runtime/x.vitest.ts"));
 
@@ -295,6 +297,28 @@ Deno.test("precheck: the bundle budget runs on denext's toolchain, never PATH's 
   const src = await Deno.readTextFile(new URL("scripts/precheck.ts", ROOT));
   assert(src.includes("deno(budgetArgs())"), "the step runs budgetArgs");
   assertFalse(src.includes(`deno(["task", "budget"])`), "no budget on the running Deno");
+});
+
+Deno.test("precheck: its test steps run on denext's toolchain, never PATH's deno", async () => {
+  // denext 5.0 refuses a test that builds the app on upstream Deno, and some drift tests spawn
+  // `deno` (Deno.execPath()) expecting the toolchain: a push from a shell whose PATH `deno` is
+  // upstream failed them before CI ever saw the change.
+  const args = driftTestArgs();
+  assertEquals(args.slice(0, 4), ["run", "-A", "scripts/toolchain-deno.ts", "test"]);
+  assertEquals(args.slice(-DRIFT_TESTS.length), [...DRIFT_TESTS]);
+  assertEquals(testRunArgs(["tests/a.test.ts"]), [
+    "run",
+    "-A",
+    "scripts/toolchain-deno.ts",
+    "run",
+    "-A",
+    "scripts/test-run.ts",
+    "tests/a.test.ts",
+  ]);
+  const src = await Deno.readTextFile(new URL("scripts/precheck.ts", ROOT));
+  assert(src.includes("deno(driftTestArgs()"), "the drift step runs driftTestArgs");
+  assert(src.includes("deno(testRunArgs(affected)"), "the affected step runs testRunArgs");
+  assertFalse(/deno\(\["test"/.test(src), "no test step on the running Deno");
 });
 
 Deno.test("precheck: the badge check and the affected tests run, the tests capped", async () => {
@@ -341,4 +365,33 @@ Deno.test("gen-serial-tests: adds in path order, drops an entry with its comment
     rewriteSerialList(text, ["tests/a.test.ts", "tests/c.test.ts", "tests/e.test.ts"]),
     text,
   );
+});
+
+Deno.test("gen-serial-tests: an exemption whose module is gone is dropped with its reason", () => {
+  const text = [
+    "// head",
+    "export const SERIAL_SOURCE_EXEMPT: Readonly<Record<string, string>> = {",
+    '  "src/a.ts": "kept",',
+    "  // Why b was exempt.",
+    '  "src/b.ts":',
+    '    "a long reason " +',
+    '    "on two lines",',
+    '  "src/c.ts": "also kept",',
+    "};",
+    "export const OTHER = [];",
+    "",
+  ].join("\n");
+  assertEquals(
+    dropStaleExemptions(text, (p) => p !== "src/b.ts"),
+    [
+      "// head",
+      "export const SERIAL_SOURCE_EXEMPT: Readonly<Record<string, string>> = {",
+      '  "src/a.ts": "kept",',
+      '  "src/c.ts": "also kept",',
+      "};",
+      "export const OTHER = [];",
+      "",
+    ].join("\n"),
+  );
+  assertEquals(dropStaleExemptions(text, () => true), text);
 });

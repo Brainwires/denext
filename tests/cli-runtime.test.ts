@@ -963,9 +963,13 @@ Deno.test({
     // Inside the toolchain cache, where `runtime unlink` recognises a link of its own.
     await Deno.mkdir(join(w.cacheRoot, "fake"), { recursive: true });
     const fake = join(w.cacheRoot, "fake", "deno");
-    await Deno.writeTextFile(fake, "#!/bin/sh\necho 'deno 2.9.8 (stable, release, x86_64)'\n", {
-      mode: 0o755,
-    });
+    await Deno.writeTextFile(
+      fake,
+      "#!/bin/sh\necho 'deno 3.0.0-denext.50 (stable, release, x86_64)'\necho 'denext 3.0.0-denext.50 (Brainwires)'\n",
+      {
+        mode: 0o755,
+      },
+    );
     const home = join(w.root, "home");
     const saved = ["DENEXT_DENO", "DENEXT_INSTALL", "DENO_DIR"].map((k) =>
       [k, Deno.env.get(k)] as const

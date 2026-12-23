@@ -9,10 +9,10 @@ import {
   type AuthConfig,
   credentials,
   denextAuth,
-  hashPassword,
   inMemoryAuthAdapter,
-} from "../src/server/mod.ts";
-import { afterSignIn, sameOriginRedirect } from "../src/server/auth/routes-shared.ts";
+} from "../packages/auth/mod.ts";
+import { afterSignIn, sameOriginRedirect } from "../packages/auth/src/routes-shared.ts";
+import { hashPassword } from "../src/server/mod.ts";
 import { safeRedirectLocation } from "../src/server/config.ts";
 import { setRemoteAddr } from "../src/server/remote-addr.ts";
 import {

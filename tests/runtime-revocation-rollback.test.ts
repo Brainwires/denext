@@ -182,7 +182,6 @@ function resolve(w: World, vars: Record<string, string> = {}, extra = {}) {
 
 /** What a choice ran: the version and the binary's output marker. */
 async function ran(choice: DenoToolchainChoice): Promise<string> {
-  assert(choice.kind === "toolchain");
   const text = await Deno.readTextFile(choice.deno);
   assertStringIncludes(text, choice.version);
   return choice.version;
@@ -195,13 +194,12 @@ Deno.test("a pinned toolchain revoked for this host runs the pin's rollback, wit
     await w.list([]);
     const fine = await resolve(w);
     assertEquals(await ran(fine), PINNED);
-    assert(fine.kind === "toolchain" && fine.warning === undefined);
+    assertEquals(fine.warning, undefined);
     assertEquals(fine.revocation?.revoked, false);
     // Revoked for this target: the rollback, downloaded and verified like the pinned one.
     await w.list([revoke()]);
     const rolled = await resolve(w);
     assertEquals(await ran(rolled), ROLLBACK);
-    assert(rolled.kind === "toolchain");
     assertEquals(
       rolled.warning,
       `denext: Deno toolchain ${PINNED} is revoked for ${TRIPLE} (crashes on start). ` +
@@ -213,7 +211,7 @@ Deno.test("a pinned toolchain revoked for this host runs the pin's rollback, wit
     );
     // A process the first one started says nothing again.
     const child = await resolve(w, { [REVOCATION_NOTICED_ENV]: "1" });
-    assert(child.kind === "toolchain" && child.warning === undefined);
+    assertEquals(child.warning, undefined);
     assertEquals(child.version, ROLLBACK);
     // Revoked for another target only: nothing changes here.
     await w.list([revoke({ targets: ["aarch64-apple-darwin"] })]);
@@ -230,14 +228,12 @@ Deno.test("no safe fallback: the revoked pin still runs, with a warning", async 
     await bare.list([revoke()]);
     const stuck = await resolve(bare);
     assertEquals(await ran(stuck), PINNED);
-    assert(stuck.kind === "toolchain");
     assertStringIncludes(stuck.warning!, "Still running it; no safe fallback is pinned");
     assertFalse(stuck.revocation!.runningRollback);
     // The rollback revoked too: no fallback either.
     await w.list([revoke(), revoke({ version: ROLLBACK, targets: undefined })]);
     const both = await resolve(w);
     assertEquals(await ran(both), PINNED);
-    assert(both.kind === "toolchain");
     assertStringIncludes(both.warning!, "no safe fallback");
   } finally {
     await bare.close();
@@ -373,7 +369,6 @@ Deno.test("the desktop verbs roll the toolchain back with a revoked Deno Desktop
       },
     });
     assertEquals(await ran(both), ROLLBACK);
-    assert(both.kind === "toolchain");
     assertStringIncludes(both.warning!, `Deno Desktop runtime ${PINNED} is revoked`);
     // A desktop rollback of another release can't pair with the toolchain's: both stay.
     const odd = await resolve(w, {}, {
@@ -529,7 +524,10 @@ Deno.test("desktop packaging refuses a revoked runtime; run / dev warn; a rolled
     const allowed = await assertRejects(() =>
       resolveDesktopRuntimeEnv(opts({ DENEXT_ALLOW_REVOKED_RUNTIME: PINNED }))
     );
-    assertStringIncludes((allowed as Error).message, `runtime ${PINNED} is built for Deno 9.9.9`);
+    assertStringIncludes(
+      (allowed as Error).message,
+      `runtime ${PINNED} builds only with denext's Deno runtime built from Deno 9.9.9`,
+    );
     // `desktop run` / `dev` ship nothing: one warning, then the pinned runtime.
     await assertRejects(() => resolveDesktopRuntimeEnv(opts({}, { ship: false })));
     assertStringIncludes(lines.join("\n"), `Deno Desktop runtime ${PINNED} is revoked`);
@@ -542,13 +540,19 @@ Deno.test("desktop packaging refuses a revoked runtime; run / dev warn; a rolled
     const rolled = await assertRejects(() =>
       resolveDesktopRuntimeEnv(opts({ DENEXT_TOOLCHAIN_ACTIVE: ROLLBACK }))
     );
-    assertStringIncludes((rolled as Error).message, `runtime ${ROLLBACK} is built for Deno 8.8.8`);
+    assertStringIncludes(
+      (rolled as Error).message,
+      `runtime ${ROLLBACK} builds only with denext's Deno runtime built from Deno 8.8.8`,
+    );
     // Only the toolchain revoked: both still move back together.
     await w.list([revoke()]);
     const cliOnly = await assertRejects(() =>
       resolveDesktopRuntimeEnv(opts({ DENEXT_TOOLCHAIN_ACTIVE: ROLLBACK }))
     );
-    assertStringIncludes((cliOnly as Error).message, `runtime ${ROLLBACK} is built for Deno 8.8.8`);
+    assertStringIncludes(
+      (cliOnly as Error).message,
+      `runtime ${ROLLBACK} builds only with denext's Deno runtime built from Deno 8.8.8`,
+    );
     // A marker the list doesn't back (nothing revoked; or a toolchain pin of another rollback):
     // packaging is not moved to the older runtime — on to the PINNED one's gate.
     await w.list([]);
@@ -558,7 +562,10 @@ Deno.test("desktop packaging refuses a revoked runtime; run / dev warn; a rolled
       const leaked = await assertRejects(() =>
         resolveDesktopRuntimeEnv(opts({ DENEXT_TOOLCHAIN_ACTIVE: ROLLBACK }, over))
       );
-      assertStringIncludes((leaked as Error).message, `runtime ${PINNED} is built for Deno 9.9.9`);
+      assertStringIncludes(
+        (leaked as Error).message,
+        `runtime ${PINNED} builds only with denext's Deno runtime built from Deno 9.9.9`,
+      );
     }
     assertEquals(rollbackDesktopPin({ ...desktopPin(), rollback: undefined }), null);
   } finally {
@@ -571,7 +578,6 @@ Deno.test("the gate says a revocation once and marks the process tree", async ()
   const vars: Record<string, string> = {};
   const warned: string[] = [];
   const choice: DenoToolchainChoice = {
-    kind: "toolchain",
     deno: "/cache/deno",
     version: ROLLBACK,
     warning: "denext: revoked",

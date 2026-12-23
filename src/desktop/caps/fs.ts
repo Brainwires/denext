@@ -396,6 +396,42 @@ async function fetchChecked(
 /** The most of a failed answer's body a download keeps for the page (bytes of text). */
 const MAX_ERROR_BODY_CHARS = 64 * 1024;
 
+/** Read at most `maxBytes` from `res.body` as UTF-8 text and cancel the stream immediately. */
+async function readCappedText(res: Response, maxBytes: number): Promise<string> {
+  const body = res.body;
+  if (!body) return "";
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (total < maxBytes) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      const remaining = maxBytes - total;
+      if (value.byteLength <= remaining) {
+        chunks.push(value);
+        total += value.byteLength;
+      } else {
+        chunks.push(value.subarray(0, remaining));
+        total += remaining;
+        break;
+      }
+    }
+  } catch {
+    return "";
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(merged).slice(0, MAX_ERROR_BODY_CHARS);
+}
+
 /**
  * A non-2xx answer as the page's error: `download_failed` with the status and, when the page may
  * read the directory the download was going to (so it could read a successful one), (some of)
@@ -408,9 +444,9 @@ async function httpFailure(res: Response, withBody: boolean): Promise<DesktopCap
       data: { status: res.status },
     });
   }
-  const text = await res.text().catch(() => "");
+  const text = await readCappedText(res, MAX_ERROR_BODY_CHARS);
   return new DesktopCapError("download_failed", `download failed with status ${res.status}`, {
-    data: { status: res.status, body: text.slice(0, MAX_ERROR_BODY_CHARS) },
+    data: { status: res.status, body: text },
   });
 }
 

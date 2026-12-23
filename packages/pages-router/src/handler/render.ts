@@ -217,6 +217,7 @@ export function pageRequest(
     url,
     pathname,
     routePath: entry.routePath,
+    pattern: entry.pattern,
     locale,
   };
 }

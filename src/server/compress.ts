@@ -61,11 +61,54 @@ const DEFAULT_ENCODINGS: readonly ContentCoding[] = ["gzip"];
  * @param encodings The codings the server may produce, most preferred first.
  * @returns `"br"`, `"gzip"`, or null.
  */
+function equalsAsciiLower(header: string, start: number, token: string): boolean {
+  for (let k = 0; k < token.length; k++) {
+    let c = header.charCodeAt(start + k);
+    if (c >= 65 && c <= 90) c |= 32;
+    if (c !== token.charCodeAt(k)) return false;
+  }
+  return true;
+}
+
+function isOws(c: number): boolean {
+  return c === 32 || c === 9;
+}
+
+/** Zero-allocation token match in a `;`-free `Accept-Encoding` header (ASCII case-insensitive). */
+function hasBareToken(header: string, token: string): boolean {
+  const hLen = header.length;
+  const tLen = token.length;
+  let i = 0;
+  while (i < hLen) {
+    while (i < hLen && isOws(header.charCodeAt(i))) i++;
+    const comma = header.indexOf(",", i);
+    const end = comma === -1 ? hLen : comma;
+    let trimEnd = end;
+    while (trimEnd > i && isOws(header.charCodeAt(trimEnd - 1))) trimEnd--;
+    if (trimEnd - i === tLen && equalsAsciiLower(header, i, token)) return true;
+    i = end + 1;
+  }
+  return false;
+}
+
+function negotiateBare(
+  header: string,
+  encodings: readonly ContentCoding[],
+): ContentCoding | null {
+  for (let i = 0; i < encodings.length; i++) {
+    const coding = encodings[i];
+    if (hasBareToken(header, coding)) return coding;
+    if (coding === "gzip" && hasBareToken(header, "x-gzip")) return coding;
+  }
+  return hasBareToken(header, "*") ? encodings[0] : null;
+}
+
 export function negotiateEncoding(
   header: string | null,
   encodings: readonly ContentCoding[] = DEFAULT_ENCODINGS,
 ): ContentCoding | null {
-  if (!header) return null;
+  if (!header || encodings.length === 0) return null;
+  if (header.indexOf(";") === -1) return negotiateBare(header, encodings);
   const q = parseAcceptEncoding(header);
   const star = q.get("*");
   let best: ContentCoding | null = null;
@@ -106,7 +149,7 @@ export function compressEncodings(
 
 /** Whether the header forbids the identity coding (`identity;q=0`, or `*;q=0` without it). */
 function identityForbidden(header: string | null): boolean {
-  if (!header) return false;
+  if (!header || header.indexOf(";") === -1) return false;
   const q = parseAcceptEncoding(header);
   const identity = q.get("identity") ?? q.get("*");
   return identity === 0;
