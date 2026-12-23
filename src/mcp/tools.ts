@@ -28,6 +28,28 @@ import { profileApp } from "../profile/core.ts";
 import type { Budget } from "../profile/budget.ts";
 import { checkSnippet, type Diagnostic } from "./check.ts";
 import { explainErrorTool } from "./explain.ts";
+import { findReconcilerErrors, formatReconcilerGuidance } from "../client/fiber/error-texts.ts";
+import {
+  ALL_CHECKS,
+  type DomSnapshot,
+  formatVerifyJson,
+  formatVerifyText,
+  type SafeAreaInsets,
+  verifyApp,
+  type VerifyOptions,
+} from "../verify/mod.ts";
+import {
+  DRIVE_ACTIONS,
+  DRIVE_TARGETS,
+  type DriveAction,
+  type DriveOptions,
+  type DriveTarget,
+  driveTarget,
+  formatDriveResultText,
+  isDriveAction,
+  isDriveTarget,
+  normalizeDrivePrefer,
+} from "../drive/mod.ts";
 import { IMPORT_RULES, lookupImport } from "./next-denext-map.ts";
 import { type DocsKind, formatHits, searchDocs } from "./rag/search.ts";
 import { readDocs } from "./rag/read.ts";
@@ -75,6 +97,98 @@ function formatDiagnostics(diags: Diagnostic[]): string {
 }
 
 const str = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : fallback);
+const optStr = (v: unknown): string | undefined => str(v) || undefined;
+const optNum = (v: unknown): number | undefined => (typeof v === "number" ? v : undefined);
+
+function optEnum<T extends string>(v: unknown, allowed: readonly T[]): T | undefined {
+  return typeof v === "string" && (allowed as readonly string[]).includes(v) ? v as T : undefined;
+}
+
+function collectVerifyUrls(args: Record<string, unknown>): string[] {
+  const urls: string[] = [];
+  if (typeof args.url === "string" && args.url.trim()) urls.push(args.url.trim());
+  if (!Array.isArray(args.urls)) return urls;
+  for (const u of args.urls) {
+    if (typeof u === "string" && u.trim()) urls.push(u.trim());
+  }
+  return urls;
+}
+
+function filterFiniteNumbers(value: unknown): number[] | undefined {
+  return Array.isArray(value)
+    ? value.filter((n): n is number => typeof n === "number" && Number.isFinite(n))
+    : undefined;
+}
+
+function filterAllowedStrings<T extends string>(
+  value: unknown,
+  allowed: readonly T[],
+): T[] | undefined {
+  return Array.isArray(value)
+    ? value.filter((v): v is T =>
+      typeof v === "string" && (allowed as readonly string[]).includes(v)
+    )
+    : undefined;
+}
+
+function parseVerifyToolOptions(args: Record<string, unknown>): VerifyOptions {
+  return {
+    urls: collectVerifyUrls(args),
+    cdpUrl: optStr(args.cdpUrl),
+    snapshot: args.snapshot && typeof args.snapshot === "object"
+      ? args.snapshot as DomSnapshot
+      : undefined,
+    widths: filterFiniteNumbers(args.widths),
+    colorSchemes: filterAllowedStrings(args.colorSchemes, ["light", "dark"] as const),
+    textScales: filterFiniteNumbers(args.textScales),
+    minTapTargetPx: optNum(args.minTapTargetPx),
+    safeAreaInsets: args.safeAreaInsets && typeof args.safeAreaInsets === "object"
+      ? args.safeAreaInsets as SafeAreaInsets
+      : undefined,
+    checks: filterAllowedStrings(args.checks, ALL_CHECKS),
+  };
+}
+
+function parseDriveToolOptions(
+  target: DriveTarget,
+  action: DriveAction,
+  args: Record<string, unknown>,
+  projectDir: (dir?: unknown) => string,
+): DriveOptions {
+  const dir = typeof args.dir === "string" && args.dir.trim() ? projectDir(args.dir) : undefined;
+  const limit = optNum(args.limit);
+  return {
+    target,
+    action,
+    projectDir: dir,
+    buildDir: optStr(args.buildDir),
+    allowStale: args.allowStale === true,
+    cdpUrl: optStr(args.cdpUrl),
+    port: optNum(args.port),
+    serial: optStr(args.serial),
+    package: optStr(args.package),
+    interactiveOnly: args.interactiveOnly === true,
+    maxNodes: limit,
+    outPath: optStr(args.outPath),
+    format: optEnum(args.format, ["png", "jpeg", "webp"] as const),
+    fullPage: args.fullPage === true,
+    locator: {
+      ref: optStr(args.ref),
+      selector: optStr(args.selector),
+      role: optStr(args.role),
+      name: optStr(args.name),
+      x: optNum(args.x),
+      y: optNum(args.y),
+    },
+    text: typeof args.text === "string" ? args.text : undefined,
+    clear: args.clear === true,
+    submit: args.submit === true,
+    component: optStr(args.component),
+    waitMs: optNum(args.waitMs),
+    limit,
+    prefer: normalizeDrivePrefer(args),
+  };
+}
 
 /**
  * The `denext_generate` kinds, rendered for the tool description and its `kind` help. Derived
@@ -233,7 +347,7 @@ async function codemodReport(dir: string): Promise<{ text: string }> {
   };
 }
 
-/** Format one dev event as a single line. */
+/** Format one dev event as a single line, enriching reconciler runtime errors automatically. */
 function formatEvent(e: DevEvent): string {
   const dur = e.durationMs != null ? ` ${e.durationMs}ms` : "";
   const where = e.frame
@@ -242,7 +356,18 @@ function formatEvent(e: DevEvent): string {
     ? ` (${e.url})`
     : "";
   const title = e.title ? `${e.title}: ` : "";
-  const explained = e.explained ? `\n  explained:\n${e.explained.replace(/^/gm, "    ")}` : "";
+  let extraExplained = e.explained;
+  if (!extraExplained) {
+    const matches = findReconcilerErrors(`${e.title ?? ""} ${e.message}`);
+    if (matches.length > 0) {
+      extraExplained = matches.map((m) => formatReconcilerGuidance(m.entry, m.component)).join(
+        "\n",
+      );
+    }
+  }
+  const explained = extraExplained
+    ? `\n  explained:\n${extraExplained.replace(/^/gm, "    ")}`
+    : "";
   return `[${e.kind}/${e.source}] ${e.level}: ${title}${e.message}${dur}${where}${explained}`;
 }
 
@@ -284,12 +409,9 @@ export const TOOLS: readonly Tool[] = [
   {
     name: "denext_explain_error",
     description:
-      "Explain a TypeScript / Deno / denext-lint diagnostic in plain language with a concrete " +
-      "fix and a codeframe: collapses long generic assignability chains (defineApi, useApi, " +
-      "createApiClient) to the one mismatching property path, says why a value may be " +
-      "null/undefined, lists a switch's missing union members, maps react / next/* imports to " +
-      "denext, and suggests the nearest route, param or module for a typo. Pass `output` (what " +
-      "`deno check`, `deno lint`, `denext build` or the dev overlay printed) or one " +
+      "Explain a TypeScript / Deno / denext-lint diagnostic OR a Denext client reconciler runtime " +
+      "error (numeric `denext: error 2` or symbolic `DENEXT_UPDATE_DEPTH`) in plain language with " +
+      "a concrete fix, codeframe, docs URL, and agent skill pointer. Pass `output` or one " +
       "`diagnostic`. The original diagnostic is always included.",
     inputSchema: {
       type: "object",
@@ -681,6 +803,163 @@ export const TOOLS: readonly Tool[] = [
       };
     },
   },
+  {
+    name: "denext_verify",
+    description:
+      "Audit rendered pages (or a serialized DOM snapshot) across light/dark modes, responsive " +
+      "widths, and text scales for 9 layout/a11y checks: clipped text, overlapping interactive " +
+      "controls, controls occluded under fixed/sticky bars, safe-area violations, undersized tap " +
+      "targets, horizontal overflow, WCAG AA contrast ratio, unnamed controls, and focusable " +
+      "elements inside aria-hidden subtrees.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        url: { type: "string", description: "Single URL to audit (e.g. http://localhost:3000/)." },
+        urls: {
+          type: "array",
+          items: { type: "string" },
+          description: "Multiple URLs to audit across the matrix.",
+        },
+        cdpUrl: {
+          type: "string",
+          description: "Optional existing CDP endpoint (ws://... or http://127.0.0.1:9222).",
+        },
+        snapshot: {
+          type: "object",
+          description: "Optional pre-captured DomSnapshot JSON to audit offline without a browser.",
+        },
+        widths: {
+          type: "array",
+          items: { type: "number" },
+          description: "Viewport widths in px (default: [390, 768, 1280]).",
+        },
+        colorSchemes: {
+          type: "array",
+          items: { type: "string", enum: ["light", "dark"] },
+          description: 'Color schemes to emulate (default: ["light", "dark"]).',
+        },
+        textScales: {
+          type: "array",
+          items: { type: "number" },
+          description: "Text scale multipliers (default: [1, 1.5]).",
+        },
+        minTapTargetPx: {
+          type: "number",
+          description: "Override minimum tap target size in px (default: 44 mobile / 24 desktop).",
+        },
+        safeAreaInsets: {
+          type: "object",
+          description: "Optional safe-area insets { top, right, bottom, left } in px.",
+        },
+        checks: {
+          type: "array",
+          items: { type: "string", enum: [...ALL_CHECKS] },
+          description: "Optional subset of checks to run (default: all 9 checks).",
+        },
+        format: {
+          type: "string",
+          enum: ["text", "json"],
+          description: 'Output format: "text" (default) or "json".',
+        },
+      },
+    },
+    run: async (args) => {
+      const report = await verifyApp(parseVerifyToolOptions(args));
+      const text = args.format === "json" ? formatVerifyJson(report) : formatVerifyText(report);
+      return { text, isError: !report.passed };
+    },
+  },
+  {
+    name: "denext_drive",
+    description:
+      "Drive a running Denext app on web, desktop (--inspect-renderer), android (adb WebView CDP), " +
+      "or ios (WebKit inspector) with one unified CDP interface: tree, screenshot, tap, type, " +
+      "state, logs, or prefer. Refuses stale builds unless allowStale is true.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        target: {
+          type: "string",
+          enum: [...DRIVE_TARGETS],
+          description: "Target platform: web, desktop, android, or ios.",
+        },
+        action: {
+          type: "string",
+          enum: [...DRIVE_ACTIONS],
+          description: "Action: tree, screenshot, tap, type, state, logs, or prefer.",
+        },
+        dir: {
+          type: "string",
+          description:
+            "Project directory for the stale-build guard (omit to skip freshness check).",
+        },
+        buildDir: { type: "string", description: "Build directory override (default: .denext)." },
+        allowStale: {
+          type: "boolean",
+          description: "Bypass the stale-build freshness guard when driving.",
+        },
+        cdpUrl: { type: "string", description: "Explicit ws:// or http:// DevTools endpoint." },
+        port: { type: "number", description: "Debugging port override." },
+        serial: { type: "string", description: "Android adb device serial." },
+        package: { type: "string", description: "Android application package id." },
+        ref: { type: "string", description: "Tree snapshot element ref (e.g. @e1) for tap/type." },
+        selector: { type: "string", description: "CSS selector for tap/type." },
+        role: { type: "string", description: "ARIA role for tap/type." },
+        name: { type: "string", description: "Accessible name for tap/type." },
+        x: { type: "number", description: "Viewport X coordinate for tap." },
+        y: { type: "number", description: "Viewport Y coordinate for tap." },
+        text: { type: "string", description: "Text to insert for the type action." },
+        clear: { type: "boolean", description: "Clear the field before typing." },
+        submit: { type: "boolean", description: "Press Enter after typing." },
+        component: { type: "string", description: "Component name filter for state." },
+        interactiveOnly: { type: "boolean", description: "Only interactive nodes for tree." },
+        outPath: { type: "string", description: "File path to save screenshot binary." },
+        format: {
+          type: "string",
+          enum: ["png", "jpeg", "webp"],
+          description: "Screenshot image format.",
+        },
+        fullPage: { type: "boolean", description: "Capture full scrollable page screenshot." },
+        waitMs: { type: "number", description: "Milliseconds to listen for logs." },
+        limit: { type: "number", description: "Max tree nodes or log entries." },
+        colorScheme: {
+          type: "string",
+          enum: ["light", "dark"],
+          description: "Color scheme for prefer.",
+        },
+        reducedMotion: {
+          type: "string",
+          enum: ["reduce", "no-preference"],
+          description: "Reduced motion preference for prefer.",
+        },
+        width: { type: "number", description: "Viewport width for prefer." },
+        height: { type: "number", description: "Viewport height for prefer." },
+        mobile: { type: "boolean", description: "Mobile viewport flag for prefer." },
+        json: { type: "boolean", description: "Return raw JSON result instead of formatted text." },
+      },
+      required: ["target", "action"],
+    },
+    run: async (args) => {
+      const target = str(args.target);
+      const action = str(args.action);
+      if (!isDriveTarget(target)) {
+        return {
+          text: `Invalid target "${target}". Expected one of: ${DRIVE_TARGETS.join(", ")}.`,
+          isError: true,
+        };
+      }
+      if (!isDriveAction(action)) {
+        return {
+          text: `Invalid action "${action}". Expected one of: ${DRIVE_ACTIONS.join(", ")}.`,
+          isError: true,
+        };
+      }
+      const result = await driveTarget(parseDriveToolOptions(target, action, args, projectDir));
+      return {
+        text: args.json === true ? JSON.stringify(result, null, 2) : formatDriveResultText(result),
+      };
+    },
+  },
   // The DevTools bridge: the component tree / render reasons / hook cells a RUNNING dev
   // page pushed to the dev server (see ./devtools.ts).
   ...devtoolsTools(projectDir),
@@ -709,6 +988,10 @@ export const TOOL_GROUPS: Readonly<Record<string, readonly string[]>> = {
   inspect: ["denext_render", "denext_route_map"],
   /** Headless-Chromium performance profiling (CPU self-time + heap/leak). */
   profile: ["denext_profile"],
+  /** Layout, geometry, contrast, and accessibility verification matrix. */
+  verify: ["denext_verify"],
+  /** Unified CDP-level target driver (web, desktop, android, ios). */
+  drive: ["denext_drive"],
   /** The running dev server's live event log. */
   dev: ["denext_dev_logs"],
   /** The in-page DevTools bridge: a running page's live component tree, renders, hooks. */

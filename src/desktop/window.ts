@@ -46,6 +46,13 @@ import {
   isDesktopBridgeError,
   subscribeDesktopEvent,
 } from "./bridge-client.ts";
+import {
+  resolvePresetOnScreens,
+  resolveWindowPositionPreset,
+  WINDOW_POSITION_PRESETS,
+  type WindowPositionPreset,
+  type WindowWorkArea,
+} from "./window-position.ts";
 
 export {
   type DesktopBridgeError,
@@ -177,6 +184,55 @@ export interface WindowBounds {
   readonly width: number;
   /** The height. */
   readonly height: number;
+}
+
+export {
+  resolveWindowPositionPreset,
+  WINDOW_POSITION_PRESETS,
+  type WindowPositionPreset,
+  type WindowWorkArea,
+};
+
+/** Options for {@linkcode positionWindow}. */
+export interface PositionWindowOptions {
+  /** Explicit display to place the window on (defaults to the window's current or primary screen). */
+  readonly screen?: WindowScreen;
+  /** Tray icon bounds for `"tray-*"` presets. */
+  readonly trayRect?: WindowBounds | null;
+  /** Edge margin / tray gap in CSS pixels. */
+  readonly margin?: number;
+}
+
+/**
+ * Move the current window to a {@linkcode WindowPositionPreset} on its current (or specified)
+ * display, clamped within that display's work area.
+ *
+ * @param preset Placement preset.
+ * @param options Optional target screen, tray bounds, and margin.
+ * @returns The applied `{ x, y }` coordinates, or `null` when screen/window bounds are unavailable.
+ */
+export async function positionWindow(
+  preset: WindowPositionPreset,
+  options: PositionWindowOptions = {},
+): Promise<{ readonly x: number; readonly y: number } | null> {
+  const [state, screens] = await Promise.all([
+    getWindowState(),
+    options.screen ? Promise.resolve([options.screen]) : getScreens(),
+  ]);
+  const target = options.screen ??
+    state.screen ??
+    screens.find((s) => s.isPrimary) ??
+    screens[0];
+  if (!target || !state.bounds) return null;
+  const pos = resolveWindowPositionPreset(
+    preset,
+    { width: state.bounds.width, height: state.bounds.height },
+    { ...target.workArea, scaleFactor: target.scaleFactor },
+    options.trayRect,
+    options.margin,
+  );
+  await setWindowPosition(pos.x, pos.y);
+  return pos;
 }
 
 /** A display. */
@@ -1598,6 +1654,27 @@ export interface OpenWindowOptions {
   /** With a `key`: whether the saved frame fills in the bounds left out (default `true`). */
   readonly restoreBounds?: boolean;
   /**
+   * Automatically save and restore this window's bounds and maximized state across launches:
+   * - `true`: persists using `key` if provided, else a stable key derived from `url`.
+   * - `"custom-key"`: persists under that explicit store key.
+   *
+   * **Precedence:** explicit `x` / `y` / `width` / `height` override the corresponding axis; on
+   * subsequent launches a saved `persistState` frame wins over {@linkcode position} and
+   * {@linkcode defaultWidth} / {@linkcode defaultHeight}; on the first launch (no saved state)
+   * {@linkcode position} computes initial placement.
+   */
+  readonly persistState?: boolean | string;
+  /**
+   * Declarative initial placement preset within the target monitor's work area (`"center"`,
+   * `"top-left"`, `"top-right"`, `"bottom-left"`, `"bottom-right"`, `"tray-center"`, `"tray-left"`,
+   * `"tray-right"`). Used when no explicit `x` / `y` and no restored saved bounds exist.
+   */
+  readonly position?: WindowPositionPreset;
+  /** Optional edge margin / tray gap in CSS pixels used with {@linkcode position}. */
+  readonly positionMargin?: number;
+  /** Optional tray icon bounds in screen coordinates used with `"tray-*"` {@linkcode position}. */
+  readonly trayBounds?: WindowBounds;
+  /**
    * The id of an open app window (e.g. `"main"`, `"window-1"`) to attach this window to as a
    * native OS child / owned window, ordered immediately above the parent. Shares the parent's
    * stacking level (so it stays above the parent and its embedded web views without `alwaysOnTop`,
@@ -1691,6 +1768,57 @@ export function windowHandle(id: string): DesktopWindowHandle {
   };
 }
 
+/** Derive a valid window-store key from an app URL path when `persistState: true` has no `key`. */
+function derivePersistKeyFromUrl(url: string): string {
+  const path = url.split(/[?#]/, 1)[0] ?? "";
+  const cleaned = path.replace(/^\/+|\/+$/g, "").replace(/[^A-Za-z0-9._:-]+/g, "-").slice(0, 64);
+  return cleaned !== "" && /^[A-Za-z0-9]/.test(cleaned) ? cleaned : "window";
+}
+
+/** Normalize `persistState` into `payload.key` / `payload.restoreBounds`. */
+function applyPersistStatePayload(
+  options: OpenWindowOptions,
+  payload: Record<string, unknown>,
+): void {
+  if (typeof options.persistState === "string" && options.key === undefined) {
+    payload.key = options.persistState;
+  } else if (options.persistState === true && options.key === undefined) {
+    payload.key = derivePersistKeyFromUrl(options.url);
+  } else if (options.persistState === false && options.restoreBounds === undefined) {
+    payload.restoreBounds = false;
+  }
+}
+
+/** Resolve initial `position` preset coordinates into `payload` when no restore/explicit coords exist. */
+async function applyOpenWindowPreset(
+  options: OpenWindowOptions,
+  payload: Record<string, unknown>,
+): Promise<void> {
+  const willRestore = payload.key !== undefined && payload.restoreBounds !== false;
+  if (
+    options.position === undefined ||
+    options.x !== undefined ||
+    options.y !== undefined ||
+    willRestore
+  ) {
+    return;
+  }
+  const screens = await getScreens().catch(() => []);
+  const pos = resolvePresetOnScreens(
+    options.position,
+    {
+      width: options.width ?? options.defaultWidth ?? 800,
+      height: options.height ?? options.defaultHeight ?? 600,
+    },
+    screens,
+    options.trayBounds,
+    options.positionMargin,
+  );
+  if (!pos) return;
+  payload.x = pos.x;
+  payload.y = pos.y;
+}
+
 /**
  * Open another window of the app on one of its pages (Electron's `new BrowserWindow()` +
  * `loadURL`, Tauri's `WebviewWindow`): a settings window, a document, a frameless overlay. Its page
@@ -1710,7 +1838,10 @@ export function windowHandle(id: string): DesktopWindowHandle {
  * ```
  */
 export async function openWindow(options: OpenWindowOptions): Promise<DesktopWindowHandle> {
-  const out = await desktopRpc<{ id?: unknown }>(WINDOWS, "open", { ...options });
+  const payload: Record<string, unknown> = { ...options };
+  applyPersistStatePayload(options, payload);
+  await applyOpenWindowPreset(options, payload);
+  const out = await desktopRpc<{ id?: unknown }>(WINDOWS, "open", payload);
   return windowHandle(String(out?.id ?? ""));
 }
 

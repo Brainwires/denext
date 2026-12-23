@@ -19,7 +19,21 @@ import type {
   DesktopWindowButtonPosition,
   DesktopWindowLevel,
 } from "../server/config.ts";
-import { windowKeyProblem } from "./window-store.ts";
+import type { DesktopRect, DesktopScreen } from "./launch-events.ts";
+import {
+  clampToScreens,
+  type PersistedWindowState,
+  persistStateProblem,
+  windowKeyProblem,
+} from "./window-store.ts";
+import {
+  resolvePresetOnScreens,
+  resolveWindowPositionPreset,
+  WINDOW_POSITION_PRESETS,
+  type WindowPositionPreset,
+} from "./window-position.ts";
+
+export type { WindowPositionPreset };
 
 /** A window size in CSS pixels. */
 export interface DesktopWindowSize {
@@ -92,6 +106,18 @@ export interface DesktopWindowSettings {
   readonly toolbarStyle?: DesktopToolbarStyle;
   /** How the window is hidden on macOS (`desktop.window.macosHiddenMode`, creation-time). */
   readonly macosHiddenMode?: DesktopMacosHiddenMode;
+  /** Automatically persist and restore window bounds/maximized state (`desktop.window.persistState`). */
+  readonly persistState?: boolean | string;
+  /** Declarative initial placement preset (`desktop.window.position`). */
+  readonly position?:
+    | "center"
+    | "top-left"
+    | "top-right"
+    | "bottom-left"
+    | "bottom-right"
+    | "tray-center"
+    | "tray-left"
+    | "tray-right";
 }
 
 /** The app-level settings of `desktop.app` that `runDesktop` applies at launch. */
@@ -186,6 +212,19 @@ export function macosHiddenModeProblem(value: unknown): string | null {
   return MACOS_HIDDEN_MODES.includes(value as DesktopMacosHiddenMode)
     ? null
     : `must be one of ${MACOS_HIDDEN_MODES.join(", ")}`;
+}
+
+/**
+ * Why `value` is not a valid {@linkcode WindowPositionPreset}, or `null`. Shared by
+ * `desktop.window.position` and `openWindow({ position })`.
+ *
+ * @param value The configured value.
+ * @returns The problem, or `null`.
+ */
+export function windowPositionPresetProblem(value: unknown): string | null {
+  return WINDOW_POSITION_PRESETS.includes(value as WindowPositionPreset)
+    ? null
+    : `must be one of ${WINDOW_POSITION_PRESETS.join(", ")}`;
 }
 const POLICIES = ["regular", "accessory"] as const;
 /** The most `desktop.app.maxWindows` may be. */
@@ -406,6 +445,10 @@ function windowValueProblem(w: Record<string, unknown>): [string, string] | null
   if (title !== null) return [`window.${title[0]}`, title[1]];
   const hidden = w.macosHiddenMode === undefined ? null : macosHiddenModeProblem(w.macosHiddenMode);
   if (hidden !== null) return ["window.macosHiddenMode", hidden];
+  const persist = w.persistState === undefined ? null : persistStateProblem(w.persistState);
+  if (persist !== null) return ["window.persistState", persist];
+  const position = w.position === undefined ? null : windowPositionPresetProblem(w.position);
+  if (position !== null) return ["window.position", position];
   return null;
 }
 
@@ -507,6 +550,8 @@ function windowKeys(raw: unknown): Omit<
     ...(w.macosHiddenMode !== undefined
       ? { macosHiddenMode: w.macosHiddenMode as DesktopMacosHiddenMode }
       : {}),
+    ...(w.persistState !== undefined ? { persistState: w.persistState as boolean | string } : {}),
+    ...(w.position !== undefined ? { position: w.position as WindowPositionPreset } : {}),
   };
 }
 
@@ -877,6 +922,184 @@ function applySize(
   if (area) keepInside(win, area, width, height);
 }
 
+/** Inputs for {@linkcode resolveInitialWindowBounds}. */
+export interface InitialWindowBoundsOptions {
+  /** Explicit caller `x` (wins over saved state and `position`). */
+  readonly x?: number;
+  /** Explicit caller `y` (wins over saved state and `position`). */
+  readonly y?: number;
+  /** Explicit caller `width` (wins over saved state and `defaultWidth`). */
+  readonly width?: number;
+  /** Explicit caller `height` (wins over saved state and `defaultHeight`). */
+  readonly height?: number;
+  /** Fallback width when neither `width` nor saved state specifies one. */
+  readonly defaultWidth?: number;
+  /** Fallback height when neither `height` nor saved state specifies one. */
+  readonly defaultHeight?: number;
+  /** Saved state loaded from {@linkcode WindowStore} (ignored when `restoreBounds === false`). */
+  readonly savedState?: PersistedWindowState;
+  /** Set `false` to ignore `savedState` (default `true`). */
+  readonly restoreBounds?: boolean;
+  /** Placement preset applied when no saved state and no explicit `x`/`y` exist. */
+  readonly position?: WindowPositionPreset;
+  /** Connected displays (primary first). */
+  readonly screens?: readonly DesktopScreen[];
+  /** Optional tray rectangle for `"tray-*"` presets. */
+  readonly trayRect?: DesktopRect | null;
+  /** Optional edge margin / tray gap in CSS pixels for `position`. */
+  readonly margin?: number;
+  /** Whether coordinates are physical pixels (for cross-DPI clamping). */
+  readonly physicalCoordinates?: boolean;
+}
+
+/** Resolved initial placement produced by {@linkcode resolveInitialWindowBounds}. */
+export interface ResolvedInitialWindowBounds {
+  /** Resolved outer bounds (`x`, `y` omitted when neither explicit, saved, nor preset positioned). */
+  readonly bounds: Partial<DesktopRect>;
+  /** Whether the window should open maximized (from `savedState.maximized`). */
+  readonly maximized: boolean;
+  /** Which placement source determined the window's position. */
+  readonly source: "explicit" | "persisted" | "preset" | "default";
+}
+
+function hasAnyExplicitAxis(options: InitialWindowBoundsOptions): boolean {
+  return options.x !== undefined || options.y !== undefined ||
+    options.width !== undefined || options.height !== undefined;
+}
+
+function resolveSavedWindowBounds(
+  options: InitialWindowBoundsOptions,
+  saved: PersistedWindowState,
+  screens: readonly DesktopScreen[],
+  hasExplicitPos: boolean,
+): ResolvedInitialWindowBounds {
+  const merged: DesktopRect = {
+    x: options.x ?? saved.x,
+    y: options.y ?? saved.y,
+    width: options.width ?? saved.width,
+    height: options.height ?? saved.height,
+  };
+  const clamped = clampToScreens(merged, screens, {
+    savedScaleFactor: saved.scaleFactor,
+    physicalCoordinates: options.physicalCoordinates,
+  });
+  return {
+    bounds: clamped,
+    maximized: saved.maximized === true && !hasAnyExplicitAxis(options),
+    source: hasExplicitPos ? "explicit" : "persisted",
+  };
+}
+
+function buildPartialBounds(
+  x: number | undefined,
+  y: number | undefined,
+  width: number | undefined,
+  height: number | undefined,
+): Partial<DesktopRect> {
+  return {
+    ...(x !== undefined ? { x } : {}),
+    ...(y !== undefined ? { y } : {}),
+    ...(width !== undefined ? { width } : {}),
+    ...(height !== undefined ? { height } : {}),
+  };
+}
+
+function resolvePresetWindowBounds(
+  options: InitialWindowBoundsOptions,
+  screens: readonly DesktopScreen[],
+  width: number | undefined,
+  height: number | undefined,
+): ResolvedInitialWindowBounds | undefined {
+  if (options.position === undefined) return undefined;
+  const pos = resolvePresetOnScreens(
+    options.position,
+    { width: width ?? 800, height: height ?? 600 },
+    screens,
+    options.trayRect,
+    options.margin,
+  );
+  if (!pos) return undefined;
+  return {
+    bounds: buildPartialBounds(options.x ?? pos.x, options.y ?? pos.y, width, height),
+    maximized: false,
+    source: "preset",
+  };
+}
+
+/**
+ * Pure precedence resolver for initial window placement and sizing:
+ * 1. Explicit `x` / `y` / `width` / `height` always win on the axes they set.
+ * 2. Restored `savedState` (when `restoreBounds !== false`) wins on subsequent launches over
+ *    `position` and `defaultWidth` / `defaultHeight`, clamped to `screens` via DPI-aware
+ *    {@linkcode clampToScreens}.
+ * 3. `position` computes initial `{ x, y }` via {@linkcode resolveWindowPositionPreset} on the
+ *    target display when no saved state and no explicit `x`/`y` exist.
+ * 4. `defaultWidth` / `defaultHeight` fill in size axes when neither explicit nor saved sizes exist.
+ *
+ * @param options Sizing, saved state, placement preset, and display list.
+ * @returns The resolved bounds, maximized flag, and winning placement source.
+ */
+export function resolveInitialWindowBounds(
+  options: InitialWindowBoundsOptions,
+): ResolvedInitialWindowBounds {
+  const screens = options.screens ?? [];
+  const saved = options.restoreBounds === false ? undefined : options.savedState;
+  const hasExplicitPos = options.x !== undefined && options.y !== undefined;
+
+  if (saved) return resolveSavedWindowBounds(options, saved, screens, hasExplicitPos);
+
+  const width = options.width ?? options.defaultWidth;
+  const height = options.height ?? options.defaultHeight;
+  if (!hasExplicitPos) {
+    const presetResult = resolvePresetWindowBounds(options, screens, width, height);
+    if (presetResult) return presetResult;
+  }
+
+  return {
+    bounds: buildPartialBounds(options.x, options.y, width, height),
+    maximized: false,
+    source: hasExplicitPos ? "explicit" : "default",
+  };
+}
+
+function applyInitialPosition(
+  win: ConfigurableWindow,
+  settings: DesktopWindowSettings,
+  warn: (message: string) => void,
+): void {
+  if (settings.position === undefined) return;
+  const area = workAreaOf(win);
+  if (!area) return;
+  const [curW, curH] = typeof win.getSize === "function" ? win.getSize() : [800, 600];
+  const pos = resolveWindowPositionPreset(
+    settings.position,
+    { width: settings.width ?? curW, height: settings.height ?? curH },
+    area,
+  );
+  tryCall(win, "setPosition", "window.position", warn, pos.x, pos.y);
+}
+
+function applyWindowChromeSettings(
+  win: ConfigurableWindow,
+  settings: DesktopWindowSettings,
+  warn: (message: string) => void,
+): void {
+  if (settings.title !== undefined) tryCall(win, "setTitle", "window.title", warn, settings.title);
+  if (settings.resizable !== undefined) {
+    tryCall(win, "setResizable", "window.resizable", warn, settings.resizable);
+  }
+  if (settings.titleBar !== undefined) applyTitleBarStyle(win, settings.titleBar, warn);
+  if (settings.frameless !== true) {
+    applyTitleOptions(win, settings, warn);
+    if (settings.windowButtonPosition !== undefined) {
+      applyWindowButtonPosition(win, settings.windowButtonPosition, warn);
+    }
+  }
+  if (settings.backdrop !== undefined) {
+    applyBackdrop(win, settings.backdrop, warn, settings.vibrancy);
+  }
+}
+
 /**
  * Apply the settings to the adopted window. A setting the runtime cannot apply (the stock runtime
  * has no size limits, title bar styles or backdrops) is skipped with a warning; nothing throws.
@@ -896,18 +1119,8 @@ export function applyDesktopWindowSettings(
   const win = window as ConfigurableWindow;
   applySizeLimits(win, settings, warn);
   if (settings.width !== undefined || settings.height !== undefined) applySize(win, settings, warn);
-  if (settings.title !== undefined) tryCall(win, "setTitle", "window.title", warn, settings.title);
-  if (settings.resizable !== undefined) {
-    tryCall(win, "setResizable", "window.resizable", warn, settings.resizable);
-  }
-  if (settings.titleBar !== undefined) applyTitleBarStyle(win, settings.titleBar, warn);
-  if (settings.frameless !== true) applyTitleOptions(win, settings, warn);
-  if (settings.windowButtonPosition !== undefined && settings.frameless !== true) {
-    applyWindowButtonPosition(win, settings.windowButtonPosition, warn);
-  }
-  if (settings.backdrop !== undefined) {
-    applyBackdrop(win, settings.backdrop, warn, settings.vibrancy);
-  }
+  applyInitialPosition(win, settings, warn);
+  applyWindowChromeSettings(win, settings, warn);
   applyOverlaySettings(win, settings, warn);
 }
 

@@ -945,6 +945,11 @@ Deno.test("spa/dev-watch: unbundledAction, broadcastHmr, platform invalidation, 
     }
     const iosButton = join(dir, "src", "Button.ios.tsx");
     await Deno.writeTextFile(iosButton, "export const Button = () => null;\n");
+    // Ensure mtime is strictly past watchProjectStructure's `startedAt` even on coarse FS ticks
+    // (Linux ext4 ~4ms, Windows NTFS ~15.6ms, fast macOS SSD sharing the same ms) so
+    // `startupReplay()` never drops this freshly created file.
+    const afterStart = new Date(Date.now() + 5_000);
+    await Deno.utime(iosButton, afterStart, afterStart);
     const platReload = nextFrame();
     // Emit create on the folder watcher(s) created by watchProjectStructure
     for (const w of watchers.slice(0, -1)) {

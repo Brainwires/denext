@@ -7805,7 +7805,7 @@
           "name": "VERSION",
           "slug": "VERSION",
           "kind": "variable",
-          "signature": "VERSION: \"5.0.1\"",
+          "signature": "VERSION: \"5.1.0\"",
           "doc": "The denext framework version.",
           "docFull": "The denext framework version.",
           "params": [],
@@ -16229,6 +16229,18 @@
               "name": "macosHiddenMode",
               "signature": "macosHiddenMode?: \"invisible\" | \"orderOut\"",
               "doc": "How the window is hidden on macOS's system WebView (default `\"invisible\"`). `\"invisible\"` keeps\na hidden window (`show: false`, `hideWindow()`) ordered in but invisible: transparent, clicks\npassing through, out of window cycling and Mission Control, so a page that does background\nwork keeps its timers' rate. `\"orderOut\"` really removes the window, and macOS then throttles\nits page. Other platforms and the CEF backend ignore it. Creation-time (written to\n`.deno-desktop/app.json` `initialWindow.macosHiddenMode`, so the window the app starts with is\nhidden the same way); needs a Deno Desktop runtime with the macOS hidden mode (no effect, with\na warning, elsewhere). Windows opened with `windows.open` / `openWindow` take their own\n`macosHiddenMode`."
+            },
+            {
+              "kind": "property",
+              "name": "persistState",
+              "signature": "persistState?: boolean | string",
+              "doc": "Automatically save and restore the window's bounds and maximized state across launches in\n`windows.json` (clamped onto connected displays via DPI-aware `clampToScreens`).\n\n- `true`: persists under the window's `key` (or `\"main\"` for the main window).\n- `\"custom-key\"`: persists under that explicit store key (1 to 64 letters, digits, `.`, `_`,\n  `:` or `-`, starting with a letter or digit).\n- `false` / omitted: no automatic state persistence unless `key` is set.\n\n**Precedence:** explicit `x` / `y` / `width` / `height` override the corresponding axis; on\nsubsequent launches a saved `persistState` frame wins over {@linkcode position} and\n{@linkcode defaultWidth} / {@linkcode defaultHeight}; on the first launch (no saved state)\n{@linkcode position} computes initial placement."
+            },
+            {
+              "kind": "property",
+              "name": "position",
+              "signature": "position?: \"center\" | \"top-left\" | \"top-right\" | \"bottom-left\" | \"bottom-right\" | \"tray-center\" | \"tray-left\" | \"tray-right\"",
+              "doc": "Initial placement preset within the target monitor's work area (respecting taskbar / menu bar\ninsets and clamped so the window never clips off-screen):\n`\"center\"`, `\"top-left\"`, `\"top-right\"`, `\"bottom-left\"`, `\"bottom-right\"`, or tray-anchored\n`\"tray-center\"`, `\"tray-left\"`, `\"tray-right\"`.\n\nUsed when no explicit `x` / `y` and no restored {@linkcode persistState} bounds exist."
             }
           ]
         },
@@ -48894,6 +48906,44 @@
                 }
               ],
               "returns": "A text/event-stream body."
+            },
+            {
+              "kind": "method",
+              "name": "appendBinary",
+              "signature": "appendBinary(cap: string, event: string, payload: Uint8Array | ArrayBuffer, target?: string): number",
+              "doc": "Append a raw binary event frame (encoded with {@linkcode encodeBinaryFrame}, zero base64) and\nfan it out to every live binary subscriber opened via {@linkcode openBinary}. Returns the\nassigned monotonic sequence id.",
+              "params": [
+                {
+                  "name": "cap",
+                  "doc": "The capability name."
+                },
+                {
+                  "name": "event",
+                  "doc": "The event name."
+                },
+                {
+                  "name": "payload",
+                  "doc": "Raw binary payload."
+                },
+                {
+                  "name": "target",
+                  "doc": "Optional target window id (undefined broadcasts to all windows)."
+                }
+              ],
+              "returns": "The assigned event sequence id."
+            },
+            {
+              "kind": "method",
+              "name": "openBinary",
+              "signature": "openBinary(window?: string): ReadableStream<Uint8Array>",
+              "doc": "Open a raw binary event stream carrying {@linkcode encodeBinaryFrame} frames (no base64).",
+              "params": [
+                {
+                  "name": "window",
+                  "doc": "The subscriber's window id (default \"main\")."
+                }
+              ],
+              "returns": "A ReadableStream<Uint8Array> of binary frames."
             }
           ]
         },
@@ -53598,6 +53648,18 @@
               "name": "macosHiddenMode",
               "signature": "readonly macosHiddenMode?: DesktopMacosHiddenMode",
               "doc": "How the window is hidden on macOS (`desktop.window.macosHiddenMode`, creation-time)."
+            },
+            {
+              "kind": "property",
+              "name": "persistState",
+              "signature": "readonly persistState?: boolean | string",
+              "doc": "Automatically persist and restore window bounds/maximized state (`desktop.window.persistState`)."
+            },
+            {
+              "kind": "property",
+              "name": "position",
+              "signature": "readonly position?: \"center\" | \"top-left\" | \"top-right\" | \"bottom-left\" | \"bottom-right\" | \"tray-center\" | \"tray-left\" | \"tray-right\"",
+              "doc": "Declarative initial placement preset (`desktop.window.position`)."
             }
           ]
         },
@@ -59529,6 +59591,69 @@
       "module": "denext/desktop/updater",
       "symbols": [
         {
+          "name": "applyBlockDelta",
+          "slug": "applyBlockDelta",
+          "kind": "function",
+          "signature": "applyBlockDelta(oldBytes: Uint8Array, deltaBytes: Uint8Array, opts?: ApplyBlockDeltaOptions): Promise<Uint8Array>",
+          "doc": "Apply a DNXD v1 binary delta patch to oldBytes, reconstructing the target bytes.",
+          "docFull": "Apply a `DNXD` v1 binary delta patch to `oldBytes`, reconstructing the target bytes.\n\nEnforces strict bounds checks, memory/operation caps, and SHA-256 verification of both\n`oldBytes` (base) and the reconstructed output (target) before returning.",
+          "params": [
+            {
+              "name": "oldBytes",
+              "doc": "Base (installed) bytes."
+            },
+            {
+              "name": "deltaBytes",
+              "doc": "Encoded DNXD binary delta patch."
+            },
+            {
+              "name": "opts",
+              "doc": "Optional safety caps and expected base/target SHA-256 digests."
+            }
+          ],
+          "returns": "The verified reconstructed target bytes.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "ApplyBlockDeltaOptions",
+          "slug": "ApplyBlockDeltaOptions",
+          "kind": "interface",
+          "signature": "interface ApplyBlockDeltaOptions",
+          "doc": "Options for applyBlockDelta.",
+          "docFull": "Options for {@linkcode applyBlockDelta}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "maxTargetBytes",
+              "signature": "readonly maxTargetBytes?: number",
+              "doc": "Maximum reconstructed target size in bytes (default 512 MiB)."
+            },
+            {
+              "kind": "property",
+              "name": "maxOperations",
+              "signature": "readonly maxOperations?: number",
+              "doc": "Maximum number of COPY/INSERT operations permitted (default 10 000 000)."
+            },
+            {
+              "kind": "property",
+              "name": "expectedBaseSha256",
+              "signature": "readonly expectedBaseSha256?: string",
+              "doc": "Optional expected lowercase hex SHA-256 of `oldBytes` (cross-checked with patch header)."
+            },
+            {
+              "kind": "property",
+              "name": "expectedTargetSha256",
+              "signature": "readonly expectedTargetSha256?: string",
+              "doc": "Optional expected lowercase hex SHA-256 of reconstructed target (cross-checked with header)."
+            }
+          ]
+        },
+        {
           "name": "applyDesktopUpdate",
           "slug": "applyDesktopUpdate",
           "kind": "function",
@@ -59915,6 +60040,228 @@
           "denextOnly": true
         },
         {
+          "name": "createBlockDelta",
+          "slug": "createBlockDelta",
+          "kind": "function",
+          "signature": "createBlockDelta(oldBytes: Uint8Array, newBytes: Uint8Array, opts?: CreateBlockDeltaOptions): Promise<Uint8Array>",
+          "doc": "Create a self-contained DNXD v1 binary delta patch transforming oldBytes into newBytes.",
+          "docFull": "Create a self-contained `DNXD` v1 binary delta patch transforming `oldBytes` into `newBytes`.\n\nUses a rolling-hash block index over `oldBytes` with forward/backward match extension and op\ncoalescing so small edits in multi-megabyte binaries or archives produce compact patches.",
+          "params": [
+            {
+              "name": "oldBytes",
+              "doc": "Base (installed) bytes."
+            },
+            {
+              "name": "newBytes",
+              "doc": "Target (new) bytes."
+            },
+            {
+              "name": "opts",
+              "doc": "Optional tuning parameters (blockSize)."
+            }
+          ],
+          "returns": "The encoded DNXD binary delta patch.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "CreateBlockDeltaOptions",
+          "slug": "CreateBlockDeltaOptions",
+          "kind": "interface",
+          "signature": "interface CreateBlockDeltaOptions",
+          "doc": "Options for createBlockDelta.",
+          "docFull": "Options for {@linkcode createBlockDelta}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "blockSize",
+              "signature": "readonly blockSize?: number",
+              "doc": "Rolling-hash block size in bytes (16..1048576, default 1024)."
+            }
+          ]
+        },
+        {
+          "name": "DELTA_FORMAT_VERSION",
+          "slug": "DELTA_FORMAT_VERSION",
+          "kind": "variable",
+          "signature": "DELTA_FORMAT_VERSION: 1",
+          "doc": "Current binary delta format version.",
+          "docFull": "Current binary delta format version.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "DELTA_MAGIC",
+          "slug": "DELTA_MAGIC",
+          "kind": "variable",
+          "signature": "DELTA_MAGIC: \"DNXD\"",
+          "doc": "Four-byte ASCII magic header for Denext binary delta patches.",
+          "docFull": "Four-byte ASCII magic header for Denext binary delta patches.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "DeltaManifestLike",
+          "slug": "DeltaManifestLike",
+          "kind": "interface",
+          "signature": "interface DeltaManifestLike",
+          "doc": "Minimal manifest shape accepted by selectDeltaPatch.",
+          "docFull": "Minimal manifest shape accepted by {@linkcode selectDeltaPatch}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "deltas",
+              "signature": "readonly deltas?: ReadonlyArray<DeltaPatchEntry>",
+              "doc": "Top-level delta patch entries."
+            },
+            {
+              "kind": "property",
+              "name": "platforms",
+              "signature": "readonly platforms?: Readonly<Record<string, { readonly deltas?: ReadonlyArray<DeltaPatchEntry> }>>",
+              "doc": "Optional per-platform artifact blocks, each with optional `deltas`."
+            }
+          ]
+        },
+        {
+          "name": "DeltaPatchEntry",
+          "slug": "DeltaPatchEntry",
+          "kind": "interface",
+          "signature": "interface DeltaPatchEntry",
+          "doc": "A signed delta patch entry advertised in a release manifest.",
+          "docFull": "A signed delta patch entry advertised in a release manifest.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "fromVersion",
+              "signature": "readonly fromVersion: string",
+              "doc": "Version this patch upgrades FROM (matches the currently installed version)."
+            },
+            {
+              "kind": "property",
+              "name": "url",
+              "signature": "readonly url: string",
+              "doc": "Download URL of the `.dnxd` delta patch (absolute URL or relative to the feed URL)."
+            },
+            {
+              "kind": "property",
+              "name": "sha256",
+              "signature": "readonly sha256: string",
+              "doc": "Lowercase hex SHA-256 of the delta patch bytes."
+            },
+            {
+              "kind": "property",
+              "name": "signature",
+              "signature": "readonly signature: string",
+              "doc": "Standard base64 signature (Ed25519, ECDSA P-256, or PQC) over {@linkcode deltaSignaturePayload}."
+            },
+            {
+              "kind": "property",
+              "name": "size",
+              "signature": "readonly size: number",
+              "doc": "Exact byte length of the delta patch file."
+            },
+            {
+              "kind": "property",
+              "name": "baseSha256",
+              "signature": "readonly baseSha256: string",
+              "doc": "Lowercase hex SHA-256 of the base (installed) archive/image bytes."
+            },
+            {
+              "kind": "property",
+              "name": "targetSha256",
+              "signature": "readonly targetSha256: string",
+              "doc": "Lowercase hex SHA-256 of the reconstructed target archive/image bytes."
+            },
+            {
+              "kind": "property",
+              "name": "platform",
+              "signature": "readonly platform?: string",
+              "doc": "Optional target platform identifier (`\"macos\"`, `\"windows\"`, `\"linux\"`, or `<os>-<arch>`)."
+            }
+          ]
+        },
+        {
+          "name": "DeltaPatchError",
+          "slug": "DeltaPatchError",
+          "kind": "class",
+          "signature": "class DeltaPatchError extends Error",
+          "doc": "An error thrown when creating, validating, verifying, or applying a delta patch.",
+          "docFull": "An error thrown when creating, validating, verifying, or applying a delta patch.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "constructor",
+              "name": "constructor",
+              "signature": "constructor(code: DeltaPatchErrorCode, message: string)",
+              "doc": "Create a delta patch error.",
+              "params": [
+                {
+                  "name": "code",
+                  "doc": "Machine-readable error code."
+                },
+                {
+                  "name": "message",
+                  "doc": "Human-readable explanation."
+                }
+              ]
+            },
+            {
+              "kind": "property",
+              "name": "name",
+              "signature": "readonly name: string",
+              "doc": "Always `\"DeltaPatchError\"`."
+            }
+          ],
+          "extends": [
+            {
+              "type": "Error"
+            }
+          ]
+        },
+        {
+          "name": "DeltaPatchErrorCode",
+          "slug": "DeltaPatchErrorCode",
+          "kind": "typeAlias",
+          "signature": "type DeltaPatchErrorCode = \"invalid_format\" | \"unsupported_version\" | \"size_exceeded\" | \"bounds_exceeded\" | \"base_mismatch\" | \"target_mismatch\" | \"signature\" | \"integrity\"",
+          "doc": "Machine-readable reason why a delta patch operation failed.",
+          "docFull": "Machine-readable reason why a delta patch operation failed.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "deltaSignaturePayload",
+          "slug": "deltaSignaturePayload",
+          "kind": "function",
+          "signature": "deltaSignaturePayload(entry: Pick<DeltaPatchEntry, \"fromVersion\" | \"sha256\" | \"size\" | \"baseSha256\" | \"targetSha256\" | \"platform\">, targetVersion?: string): Uint8Array",
+          "doc": "Canonical UTF-8 payload signed by DeltaPatchEntry.signature.",
+          "docFull": "Canonical UTF-8 payload signed by {@linkcode DeltaPatchEntry.signature}.\n\nBinds `fromVersion`, optional `targetVersion`, `sha256`, `size`, `baseSha256`, `targetSha256`,\nand optional `platform` so a delta patch cannot be substituted across versions, bases, or targets.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
           "name": "desktopBooted",
           "slug": "desktopBooted",
           "kind": "function",
@@ -59925,6 +60272,28 @@
           "returns": "",
           "examples": [],
           "denextOnly": true
+        },
+        {
+          "name": "DesktopOtaManifestWithDeltas",
+          "slug": "DesktopOtaManifestWithDeltas",
+          "kind": "interface",
+          "signature": "interface DesktopOtaManifestWithDeltas extends OtaManifest, DeltaManifestLike",
+          "doc": "An OTA manifest optionally advertising signed delta patches for changed files.",
+          "docFull": "An OTA manifest optionally advertising signed delta patches for changed files.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "extends": [
+            {
+              "type": "OtaManifest",
+              "ref": "denext-desktop-updater/OtaManifest"
+            },
+            {
+              "type": "DeltaManifestLike",
+              "ref": "denext-desktop-updater/DeltaManifestLike"
+            }
+          ]
         },
         {
           "name": "DesktopUi",
@@ -60263,6 +60632,154 @@
           ]
         },
         {
+          "name": "DownloadAppArchiveResult",
+          "slug": "DownloadAppArchiveResult",
+          "kind": "interface",
+          "signature": "interface DownloadAppArchiveResult",
+          "doc": "Result of downloadAppArchiveWithDelta.",
+          "docFull": "Result of {@linkcode downloadAppArchiveWithDelta}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "bytes",
+              "signature": "readonly bytes: Uint8Array",
+              "doc": "Verified target archive bytes."
+            },
+            {
+              "kind": "property",
+              "name": "sha256",
+              "signature": "readonly sha256: string",
+              "doc": "Verified lowercase hex SHA-256 of `bytes`."
+            },
+            {
+              "kind": "property",
+              "name": "size",
+              "signature": "readonly size: number",
+              "doc": "Byte length of `bytes`."
+            },
+            {
+              "kind": "property",
+              "name": "usedDelta",
+              "signature": "readonly usedDelta: boolean",
+              "doc": "`true` when reconstructed via a signed delta patch; `false` when downloaded as a full archive."
+            },
+            {
+              "kind": "property",
+              "name": "fallbackReason",
+              "signature": "readonly fallbackReason?: string",
+              "doc": "Diagnostic reason if an eligible delta failed and fell back to the full archive."
+            },
+            {
+              "kind": "property",
+              "name": "stagedPath",
+              "signature": "readonly stagedPath?: string",
+              "doc": "Set to `stagingPath` when the verified archive was atomically written to disk."
+            }
+          ]
+        },
+        {
+          "name": "downloadAppArchiveWithDelta",
+          "slug": "downloadAppArchiveWithDelta",
+          "kind": "function",
+          "signature": "downloadAppArchiveWithDelta(options: DownloadAppArchiveWithDeltaOptions): Promise<DownloadAppArchiveResult>",
+          "doc": "Download and verify a full-app update archive, preferring an eligible signed DNXD delta patch from manifest.deltas (or manifest.platforms[platform].deltas) when updating from a matching currentVersion + installed base image, and **falling back seamlessly to the full archive** on any delta download, signature, hash, or patch-apply mismatch.",
+          "docFull": "Download and verify a full-app update archive, preferring an eligible signed `DNXD` delta patch\nfrom `manifest.deltas` (or `manifest.platforms[platform].deltas`) when updating from a matching\n`currentVersion` + installed base image, and **falling back seamlessly to the full archive** on\nany delta download, signature, hash, or patch-apply mismatch.\n\nSecurity invariants:\n1. Delta signature (`publicKey`) and SHA-256 are verified before applying the patch.\n2. Both the base image and reconstructed target bytes are SHA-256 verified against the manifest.\n3. When the target artifact carries a `signature`, the reconstructed (or full) archive is\n   verified against `publicKey` before staging or returning.\n4. Staging writes atomically (`<stagingPath>.tmp` → rename) only after all verifications pass.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "DownloadAppArchiveWithDeltaOptions",
+          "slug": "DownloadAppArchiveWithDeltaOptions",
+          "kind": "interface",
+          "signature": "interface DownloadAppArchiveWithDeltaOptions",
+          "doc": "Options for downloadAppArchiveWithDelta.",
+          "docFull": "Options for {@linkcode downloadAppArchiveWithDelta}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "manifest",
+              "signature": "readonly manifest: FullAppReleaseManifest",
+              "doc": "Release manifest describing the target archive and optional signed `deltas`."
+            },
+            {
+              "kind": "property",
+              "name": "publicKey",
+              "signature": "readonly publicKey: string",
+              "doc": "Release verifying public key (Ed25519, ECDSA P-256, or PQC as base64 SPKI or PEM)."
+            },
+            {
+              "kind": "property",
+              "name": "currentVersion",
+              "signature": "readonly currentVersion?: string",
+              "doc": "Currently installed version string (needed to match `delta.fromVersion`)."
+            },
+            {
+              "kind": "property",
+              "name": "currentBaseBytes",
+              "signature": "readonly currentBaseBytes?: Uint8Array",
+              "doc": "Bytes of the currently installed base archive/image (takes precedence over `currentBasePath`)."
+            },
+            {
+              "kind": "property",
+              "name": "currentBasePath",
+              "signature": "readonly currentBasePath?: string",
+              "doc": "Disk path to the currently installed base archive/image."
+            },
+            {
+              "kind": "property",
+              "name": "platform",
+              "signature": "readonly platform?: string",
+              "doc": "Optional platform key (e.g. `\"macos\"`, `\"darwin-arm64\"`) for `manifest.platforms`."
+            },
+            {
+              "kind": "property",
+              "name": "stagingPath",
+              "signature": "readonly stagingPath?: string",
+              "doc": "Optional destination path where the verified archive is written atomically via `.tmp` + rename."
+            },
+            {
+              "kind": "property",
+              "name": "baseUrl",
+              "signature": "readonly baseUrl?: string",
+              "doc": "Optional base URL used when a manifest or delta URL is relative."
+            },
+            {
+              "kind": "property",
+              "name": "timeoutMs",
+              "signature": "readonly timeoutMs?: number",
+              "doc": "Request timeout in ms (default 30 000)."
+            },
+            {
+              "kind": "property",
+              "name": "maxTargetBytes",
+              "signature": "readonly maxTargetBytes?: number",
+              "doc": "Maximum reconstructed target size cap passed to {@linkcode applyBlockDelta}."
+            },
+            {
+              "kind": "property",
+              "name": "headers",
+              "signature": "readonly headers?: Record<string, string>",
+              "doc": "Extra HTTP headers for delta and archive downloads."
+            },
+            {
+              "kind": "property",
+              "name": "onDeltaFallback",
+              "signature": "readonly onDeltaFallback?: (reason: string) => void",
+              "doc": "Invoked whenever an eligible delta patch fails and the updater falls back to the full archive."
+            }
+          ]
+        },
+        {
           "name": "downloadAppUpdate",
           "slug": "downloadAppUpdate",
           "kind": "function",
@@ -60284,6 +60801,142 @@
           "denextOnly": true
         },
         {
+          "name": "FullAppPlatformArtifact",
+          "slug": "FullAppPlatformArtifact",
+          "kind": "interface",
+          "signature": "interface FullAppPlatformArtifact",
+          "doc": "Per-platform full-app release artifact entry, optionally carrying signed delta patches.",
+          "docFull": "Per-platform full-app release artifact entry, optionally carrying signed delta patches.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "url",
+              "signature": "readonly url: string",
+              "doc": "Download URL of the full release archive."
+            },
+            {
+              "kind": "property",
+              "name": "sha256",
+              "signature": "readonly sha256: string",
+              "doc": "Lowercase hex SHA-256 of the full archive."
+            },
+            {
+              "kind": "property",
+              "name": "size",
+              "signature": "readonly size: number",
+              "doc": "Exact byte size of the full archive."
+            },
+            {
+              "kind": "property",
+              "name": "signature",
+              "signature": "readonly signature?: string",
+              "doc": "Optional detached signature (Ed25519 / ECDSA P-256 / PQC) over the full archive."
+            },
+            {
+              "kind": "property",
+              "name": "deltas",
+              "signature": "readonly deltas?: ReadonlyArray<DeltaPatchEntry>",
+              "doc": "Optional signed delta patches targeting this platform archive."
+            }
+          ]
+        },
+        {
+          "name": "FullAppReleaseManifest",
+          "slug": "FullAppReleaseManifest",
+          "kind": "interface",
+          "signature": "interface FullAppReleaseManifest extends DeltaManifestLike",
+          "doc": "A full-app release manifest supporting optional signed delta patches with full-archive fallback.",
+          "docFull": "A full-app release manifest supporting optional signed delta patches with full-archive fallback.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "version",
+              "signature": "readonly version: string",
+              "doc": "Release version string (e.g. `\"1.2.0\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "url",
+              "signature": "readonly url?: string",
+              "doc": "Fallback / default full archive download URL."
+            },
+            {
+              "kind": "property",
+              "name": "sha256",
+              "signature": "readonly sha256?: string",
+              "doc": "Fallback / default full archive lowercase hex SHA-256."
+            },
+            {
+              "kind": "property",
+              "name": "size",
+              "signature": "readonly size?: number",
+              "doc": "Fallback / default full archive exact byte size."
+            },
+            {
+              "kind": "property",
+              "name": "signature",
+              "signature": "readonly signature?: string",
+              "doc": "Optional detached signature (Ed25519 / ECDSA P-256 / PQC) over the full archive."
+            },
+            {
+              "kind": "property",
+              "name": "platforms",
+              "signature": "readonly platforms?: Readonly<Record<string, FullAppPlatformArtifact>>",
+              "doc": "Optional per-platform full-app artifacts (each may advertise its own `deltas`)."
+            }
+          ],
+          "extends": [
+            {
+              "type": "DeltaManifestLike",
+              "ref": "denext-desktop-updater/DeltaManifestLike"
+            }
+          ]
+        },
+        {
+          "name": "generateEd25519KeyPair",
+          "slug": "generateEd25519KeyPair",
+          "kind": "function",
+          "signature": "generateEd25519KeyPair(): Promise<{ privateKey: CryptoKey; publicKey: string }>",
+          "doc": "Return the raw 32-byte base64 or SPKI base64 public key from an Ed25519 key pair (test/CLI aid).",
+          "docFull": "Return the raw 32-byte base64 or SPKI base64 public key from an Ed25519 key pair (test/CLI aid).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "importDeltaVerifyKey",
+          "slug": "importDeltaVerifyKey",
+          "kind": "function",
+          "signature": "importDeltaVerifyKey(publicKey: string): Promise<CryptoKey>",
+          "doc": "Import a verifying public key (Ed25519, ECDSA P-256, ML-DSA-*, or SLH-DSA-*) from base64 SPKI, PUBLIC KEY PEM, or raw 32-byte base64 Ed25519 public key.",
+          "docFull": "Import a verifying public key (Ed25519, ECDSA P-256, ML-DSA-*, or SLH-DSA-*) from base64 SPKI,\n`PUBLIC KEY` PEM, or raw 32-byte base64 Ed25519 public key.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "inspectBlockDeltaHeader",
+          "slug": "inspectBlockDeltaHeader",
+          "kind": "function",
+          "signature": "inspectBlockDeltaHeader(deltaBytes: Uint8Array): { version: number; blockSize: number; targetSize: number; baseSha256: string; targetSha256: string }",
+          "doc": "Inspect header metadata of a DNXD binary delta without applying it.",
+          "docFull": "Inspect header metadata of a `DNXD` binary delta without applying it.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
           "name": "installAppUpdateAndRelaunch",
           "slug": "installAppUpdateAndRelaunch",
           "kind": "function",
@@ -60297,6 +60950,18 @@
             }
           ],
           "returns": "quitting: false when the app refused to quit: the runtime withdraws the install request and the helper stands down (the sidecars stay stopped). quitting: true also while the window lifecycle holds the quit for its onBeforeQuit guards and onAppQuit hooks: the install is issued again once they ran (unless a guard refuses it).",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "isDeltaPatchEntry",
+          "slug": "isDeltaPatchEntry",
+          "kind": "function",
+          "signature": "isDeltaPatchEntry(value: unknown): value is DeltaPatchEntry",
+          "doc": "Type guard validating the shape of a DeltaPatchEntry.",
+          "docFull": "Type guard validating the shape of a {@linkcode DeltaPatchEntry}.",
+          "params": [],
+          "returns": "",
           "examples": [],
           "denextOnly": true
         },
@@ -60483,6 +61148,78 @@
           "returns": "The directory to serve.",
           "examples": [],
           "denextOnly": true
+        },
+        {
+          "name": "selectDeltaPatch",
+          "slug": "selectDeltaPatch",
+          "kind": "function",
+          "signature": "selectDeltaPatch(manifest: DeltaManifestLike | null | undefined, currentVersion: string, currentBaseSha256: string, platform?: string): DeltaPatchEntry | null",
+          "doc": "Select the smallest eligible delta patch from manifest matching currentVersion and currentBaseSha256 (and optional platform), or null if none matches.",
+          "docFull": "Select the smallest eligible delta patch from `manifest` matching `currentVersion` and\n`currentBaseSha256` (and optional `platform`), or `null` if none matches.\n\nChecks per-platform `manifest.platforms[platform].deltas` first when `platform` is given,\nfollowed by top-level `manifest.deltas`.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "signDeltaPatch",
+          "slug": "signDeltaPatch",
+          "kind": "function",
+          "signature": "signDeltaPatch(entry: Omit<DeltaPatchEntry, \"signature\">, privateKey: CryptoKey, targetVersion?: string): Promise<DeltaPatchEntry>",
+          "doc": "Sign a DeltaPatchEntry (excluding signature) with an Ed25519, ECDSA P-256, or PQC private CryptoKey.",
+          "docFull": "Sign a {@linkcode DeltaPatchEntry} (excluding `signature`) with an Ed25519, ECDSA P-256, or PQC\nprivate `CryptoKey`.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "signDeltaPayloadBytes",
+          "slug": "signDeltaPayloadBytes",
+          "kind": "function",
+          "signature": "signDeltaPayloadBytes(privateKey: CryptoKey, payload: Uint8Array): Promise<string>",
+          "doc": "Sign payload using either an Ed25519 key or any Denext signing key (ECDSA P-256 / PQC).",
+          "docFull": "Sign `payload` using either an Ed25519 key or any Denext signing key (ECDSA P-256 / PQC).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "verifyArchiveSignature",
+          "slug": "verifyArchiveSignature",
+          "kind": "function",
+          "signature": "verifyArchiveSignature(archiveBytes: Uint8Array, signature: string, publicKey: string): Promise<boolean>",
+          "doc": "Verify a detached archive signature over the raw archiveBytes (accepting signatures over either the raw archive bytes directly or over the UTF-8 lowercase hex SHA-256 of the archive).",
+          "docFull": "Verify a detached archive signature over the raw `archiveBytes` (accepting signatures over\neither the raw archive bytes directly or over the UTF-8 lowercase hex SHA-256 of the archive).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "verifyDeltaPatchSignature",
+          "slug": "verifyDeltaPatchSignature",
+          "kind": "function",
+          "signature": "verifyDeltaPatchSignature(entry: DeltaPatchEntry, publicKey: string, targetVersion?: string): Promise<boolean>",
+          "doc": "Verify DeltaPatchEntry.signature against publicKey (Ed25519, ECDSA P-256, or PQC as base64 SPKI, PUBLIC KEY PEM, or raw 32-byte base64 Ed25519 key).",
+          "docFull": "Verify {@linkcode DeltaPatchEntry.signature} against `publicKey` (Ed25519, ECDSA P-256, or PQC\nas base64 SPKI, `PUBLIC KEY` PEM, or raw 32-byte base64 Ed25519 key).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "verifyDeltaPayloadBytes",
+          "slug": "verifyDeltaPayloadBytes",
+          "kind": "function",
+          "signature": "verifyDeltaPayloadBytes(publicKey: CryptoKey, signature: string, payload: Uint8Array): Promise<boolean>",
+          "doc": "Verify a base64 signature over payload with an imported verifying key.",
+          "docFull": "Verify a base64 `signature` over `payload` with an imported verifying key.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
         }
       ]
     },
@@ -60505,6 +61242,750 @@
           "returns": "The output kept for it.",
           "examples": [],
           "denextOnly": true
+        },
+        {
+          "name": "BINARY_CHANNEL_PATH",
+          "slug": "BINARY_CHANNEL_PATH",
+          "kind": "variable",
+          "signature": "BINARY_CHANNEL_PATH: \"/_denext/desktop/binary/channel\"",
+          "doc": "The runtime's binary streaming channel WebSocket endpoint.",
+          "docFull": "The runtime's binary streaming channel WebSocket endpoint.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "BINARY_FRAME_HEADER_BYTES",
+          "slug": "BINARY_FRAME_HEADER_BYTES",
+          "kind": "variable",
+          "signature": "BINARY_FRAME_HEADER_BYTES: 24",
+          "doc": "Fixed header size in bytes.",
+          "docFull": "Fixed header size in bytes.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "BINARY_FRAME_MAGIC",
+          "slug": "BINARY_FRAME_MAGIC",
+          "kind": "variable",
+          "signature": "BINARY_FRAME_MAGIC: 1146634822",
+          "doc": "Magic 4-byte header identifying a denext binary IPC frame (\"DXBF\").",
+          "docFull": "Magic 4-byte header identifying a denext binary IPC frame (`\"DXBF\"`).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "BINARY_FRAME_TYPES",
+          "slug": "BINARY_FRAME_TYPES",
+          "kind": "variable",
+          "signature": "BINARY_FRAME_TYPES: \"DATA\" | \"ACK\" | \"END\" | \"ERROR\" | \"RPC_REQ\" | \"RPC_RES\"[]",
+          "doc": "All supported binary IPC frame types.",
+          "docFull": "All supported binary IPC frame types.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "BINARY_FRAME_VERSION",
+          "slug": "BINARY_FRAME_VERSION",
+          "kind": "variable",
+          "signature": "BINARY_FRAME_VERSION: 1",
+          "doc": "Current binary framing protocol version.",
+          "docFull": "Current binary framing protocol version.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "BINARY_RPC_PATH",
+          "slug": "BINARY_RPC_PATH",
+          "kind": "variable",
+          "signature": "BINARY_RPC_PATH: \"/_denext/desktop/binary/rpc\"",
+          "doc": "The runtime's raw binary RPC endpoint (application/octet-stream, no base64).",
+          "docFull": "The runtime's raw binary RPC endpoint (`application/octet-stream`, no base64).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "BinaryBridgeTransport",
+          "slug": "BinaryBridgeTransport",
+          "kind": "interface",
+          "signature": "interface BinaryBridgeTransport",
+          "doc": "Custom or in-process transport backing invokeBinary and openBinaryChannel (for zero-copy in-process bridges, MessagePort, custom schemes, or tests).",
+          "docFull": "Custom or in-process transport backing {@linkcode invokeBinary} and\n{@linkcode openBinaryChannel} (for zero-copy in-process bridges, `MessagePort`, custom schemes,\nor tests).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "method",
+              "name": "invokeBinary",
+              "signature": "invokeBinary(method: string, payload: Uint8Array, options?: BinaryRpcOptions): Promise<Uint8Array>",
+              "doc": "Invoke a binary RPC method with a raw `Uint8Array` payload."
+            },
+            {
+              "kind": "method",
+              "name": "openBinaryChannel",
+              "signature": "openBinaryChannel<T>(topic: string, options?: OpenBinaryChannelOptions<T>): Promise<Channel<T>>",
+              "doc": "Open a bidirectional streaming channel for `topic`."
+            }
+          ]
+        },
+        {
+          "name": "BinaryFrame",
+          "slug": "BinaryFrame",
+          "kind": "interface",
+          "signature": "interface BinaryFrame",
+          "doc": "A decoded binary IPC frame whose payload is a zero-copy Uint8Array view.",
+          "docFull": "A decoded binary IPC frame whose `payload` is a zero-copy `Uint8Array` view.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "version",
+              "signature": "readonly version: number",
+              "doc": "Protocol version ({@linkcode BINARY_FRAME_VERSION})."
+            },
+            {
+              "kind": "property",
+              "name": "type",
+              "signature": "readonly type: BinaryFrameType",
+              "doc": "Frame type (`DATA`, `ACK`, `END`, `ERROR`, `RPC_REQ`, `RPC_RES`)."
+            },
+            {
+              "kind": "property",
+              "name": "flags",
+              "signature": "readonly flags: number",
+              "doc": "Header flags bitmask."
+            },
+            {
+              "kind": "property",
+              "name": "channelId",
+              "signature": "readonly channelId: number",
+              "doc": "Logical channel or stream id (`0` for standalone RPC)."
+            },
+            {
+              "kind": "property",
+              "name": "seq",
+              "signature": "readonly seq: number",
+              "doc": "Monotonic sequence number, or granted credit count on `ACK` frames."
+            },
+            {
+              "kind": "property",
+              "name": "meta",
+              "signature": "readonly meta?: BinaryFrameMeta",
+              "doc": "Decoded header metadata, when present."
+            },
+            {
+              "kind": "property",
+              "name": "payload",
+              "signature": "readonly payload: Uint8Array",
+              "doc": "Raw binary payload view (zero-copy `subarray` when decoded from a frame buffer)."
+            }
+          ]
+        },
+        {
+          "name": "BinaryFrameDecoder",
+          "slug": "BinaryFrameDecoder",
+          "kind": "class",
+          "signature": "class BinaryFrameDecoder",
+          "doc": "Streaming binary frame decoder that handles arbitrarily chunked or coalesced byte streams while preserving zero-copy subarray slices whenever a pushed chunk contains complete frames.",
+          "docFull": "Streaming binary frame decoder that handles arbitrarily chunked or coalesced byte streams while\npreserving zero-copy `subarray` slices whenever a pushed chunk contains complete frames.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "getter",
+              "name": "bufferedBytes",
+              "signature": "get bufferedBytes(): number",
+              "doc": "Unparsed bytes currently buffered waiting for the rest of a frame."
+            },
+            {
+              "kind": "method",
+              "name": "reset",
+              "signature": "reset(): void",
+              "doc": "Discard any buffered partial bytes."
+            },
+            {
+              "kind": "method",
+              "name": "push",
+              "signature": "push(chunk: Uint8Array | ArrayBuffer): BinaryFrame[]",
+              "doc": "Feed a new byte chunk and decode every complete frame now available.",
+              "params": [
+                {
+                  "name": "chunk",
+                  "doc": "Incoming bytes."
+                }
+              ],
+              "returns": "Zero or more decoded BinaryFrame values in arrival order."
+            }
+          ]
+        },
+        {
+          "name": "BinaryFrameInput",
+          "slug": "BinaryFrameInput",
+          "kind": "interface",
+          "signature": "interface BinaryFrameInput",
+          "doc": "Input accepted by encodeBinaryFrame.",
+          "docFull": "Input accepted by {@linkcode encodeBinaryFrame}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "type",
+              "signature": "readonly type: BinaryFrameType",
+              "doc": "Frame type."
+            },
+            {
+              "kind": "property",
+              "name": "channelId",
+              "signature": "readonly channelId?: number",
+              "doc": "Channel or stream id (unsigned 32-bit integer, default `0`)."
+            },
+            {
+              "kind": "property",
+              "name": "seq",
+              "signature": "readonly seq?: number",
+              "doc": "Sequence number or credit count (unsigned 32-bit integer, default `0`)."
+            },
+            {
+              "kind": "property",
+              "name": "flags",
+              "signature": "readonly flags?: number",
+              "doc": "Custom header flags (unsigned 16-bit integer, default `0`)."
+            },
+            {
+              "kind": "property",
+              "name": "meta",
+              "signature": "readonly meta?: BinaryFrameMeta",
+              "doc": "Optional JSON-serializable header metadata."
+            },
+            {
+              "kind": "property",
+              "name": "payload",
+              "signature": "readonly payload?: Uint8Array | ArrayBuffer | ArrayBufferView",
+              "doc": "Optional raw binary payload (never base64-encoded)."
+            }
+          ]
+        },
+        {
+          "name": "BinaryFrameMeta",
+          "slug": "BinaryFrameMeta",
+          "kind": "typeAlias",
+          "signature": "type BinaryFrameMeta = Readonly<Record<string, unknown>>",
+          "doc": "Optional structured header metadata attached to a binary frame.",
+          "docFull": "Optional structured header metadata attached to a binary frame.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "BinaryFrameTransport",
+          "slug": "BinaryFrameTransport",
+          "kind": "interface",
+          "signature": "interface BinaryFrameTransport",
+          "doc": "Low-level frame transport backing a Channel or multiplexer.",
+          "docFull": "Low-level frame transport backing a {@linkcode Channel} or multiplexer.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "zeroCopy",
+              "signature": "readonly zeroCopy?: boolean",
+              "doc": "Whether payloads cross this transport without copying (`Uint8Array` reference preserved)."
+            },
+            {
+              "kind": "method",
+              "name": "send",
+              "signature": "send(frame: BinaryFrame): void",
+              "doc": "Transmit a single frame to the peer."
+            },
+            {
+              "kind": "method",
+              "name": "onFrame",
+              "signature": "onFrame(listener: (frame: BinaryFrame) => void): () => void",
+              "doc": "Subscribe to incoming frames from the peer. Returns an unsubscribe function."
+            },
+            {
+              "kind": "method",
+              "name": "onClose",
+              "signature": "onClose?(listener: (reason?: Error) => void): () => void",
+              "doc": "Subscribe to transport closure or failure. Returns an unsubscribe function."
+            },
+            {
+              "kind": "method",
+              "name": "close",
+              "signature": "close?(): void",
+              "doc": "Close the underlying transport."
+            }
+          ]
+        },
+        {
+          "name": "BinaryFrameType",
+          "slug": "BinaryFrameType",
+          "kind": "typeAlias",
+          "signature": "type BinaryFrameType = typeof BINARY_FRAME_TYPES[number]",
+          "doc": "Discriminator for a binary IPC frame.",
+          "docFull": "Discriminator for a binary IPC frame.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "BinaryMessagePortLike",
+          "slug": "BinaryMessagePortLike",
+          "kind": "interface",
+          "signature": "interface BinaryMessagePortLike",
+          "doc": "Structural slice of a MessagePort used by createMessagePortBinaryTransport.",
+          "docFull": "Structural slice of a `MessagePort` used by {@linkcode createMessagePortBinaryTransport}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "method",
+              "name": "postMessage",
+              "signature": "postMessage(message: unknown, transfer?: Transferable[]): void",
+              "doc": "Post a message (with an optional Transferable list for zero-copy buffer handoff)."
+            },
+            {
+              "kind": "method",
+              "name": "start",
+              "signature": "start?(): void",
+              "doc": "Start delivering queued messages (present on `MessagePort`)."
+            },
+            {
+              "kind": "method",
+              "name": "close",
+              "signature": "close?(): void",
+              "doc": "Close the port."
+            },
+            {
+              "kind": "method",
+              "name": "addEventListener",
+              "signature": "addEventListener(type: string, listener: (event: unknown) => void): void",
+              "doc": "Register an event listener."
+            },
+            {
+              "kind": "method",
+              "name": "removeEventListener",
+              "signature": "removeEventListener(type: string, listener: (event: unknown) => void): void",
+              "doc": "Remove an event listener."
+            }
+          ]
+        },
+        {
+          "name": "BinaryRpcOptions",
+          "slug": "BinaryRpcOptions",
+          "kind": "interface",
+          "signature": "interface BinaryRpcOptions extends DesktopRpcOptions",
+          "doc": "Options for invokeBinary.",
+          "docFull": "Options for {@linkcode invokeBinary}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "cap",
+              "signature": "readonly cap?: string",
+              "doc": "Logical capability namespace (default `\"binary\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "meta",
+              "signature": "readonly meta?: BinaryFrameMeta",
+              "doc": "Optional header metadata serialized in the binary frame header (never base64)."
+            },
+            {
+              "kind": "property",
+              "name": "transport",
+              "signature": "readonly transport?: BinaryBridgeTransport",
+              "doc": "Optional override transport (zero-copy in-process, `MessagePort`, or test transport)."
+            },
+            {
+              "kind": "property",
+              "name": "maxPayloadBytes",
+              "signature": "readonly maxPayloadBytes?: number | false",
+              "doc": "Maximum raw payload size in bytes (default {@linkcode MAX_BINARY_RPC_BODY_BYTES}); `false`\ndisables the client-side cap."
+            }
+          ],
+          "extends": [
+            {
+              "type": "DesktopRpcOptions",
+              "ref": "denext-desktop-client/DesktopRpcOptions"
+            }
+          ]
+        },
+        {
+          "name": "BinaryWebSocketLike",
+          "slug": "BinaryWebSocketLike",
+          "kind": "interface",
+          "signature": "interface BinaryWebSocketLike",
+          "doc": "Structural slice of a browser or Deno WebSocket used by createWebSocketBinaryTransport.",
+          "docFull": "Structural slice of a browser or Deno `WebSocket` used by {@linkcode createWebSocketBinaryTransport}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "binaryType",
+              "signature": "binaryType: string",
+              "doc": "Binary frame mode (`\"arraybuffer\"` is set automatically)."
+            },
+            {
+              "kind": "property",
+              "name": "readyState",
+              "signature": "readonly readyState: number",
+              "doc": "Current WebSocket ready state (`1` = OPEN)."
+            },
+            {
+              "kind": "method",
+              "name": "send",
+              "signature": "send(data: Uint8Array | ArrayBuffer): void",
+              "doc": "Send binary data over the socket."
+            },
+            {
+              "kind": "method",
+              "name": "close",
+              "signature": "close(code?: number, reason?: string): void",
+              "doc": "Close the socket."
+            },
+            {
+              "kind": "method",
+              "name": "addEventListener",
+              "signature": "addEventListener(type: string, listener: (event: unknown) => void): void",
+              "doc": "Register an event listener."
+            },
+            {
+              "kind": "method",
+              "name": "removeEventListener",
+              "signature": "removeEventListener(type: string, listener: (event: unknown) => void): void",
+              "doc": "Remove an event listener."
+            }
+          ]
+        },
+        {
+          "name": "Channel",
+          "slug": "Channel",
+          "kind": "class",
+          "signature": "class Channel<T> implements AsyncIterable<T>",
+          "doc": "Bidirectional typed streaming binary IPC channel with credit-based backpressure, AsyncIterable consumption, callback listeners (onMessage), clean half/full close (close), error propagation (abort), and zero-copy Uint8Array pass-through.",
+          "docFull": "Bidirectional typed streaming binary IPC channel with credit-based backpressure,\n`AsyncIterable` consumption, callback listeners (`onMessage`), clean half/full close (`close`),\nerror propagation (`abort`), and zero-copy `Uint8Array` pass-through.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "constructor",
+              "name": "constructor",
+              "signature": "constructor(transport: BinaryFrameTransport, options?: ChannelOptions<T>)",
+              "doc": "Create a channel bound to `transport`.",
+              "params": [
+                {
+                  "name": "transport",
+                  "doc": "Underlying binary frame transport."
+                },
+                {
+                  "name": "options",
+                  "doc": "Channel id, topic, backpressure thresholds, and optional typed codec."
+                }
+              ]
+            },
+            {
+              "kind": "property",
+              "name": "id",
+              "signature": "readonly id: number",
+              "doc": "Logical channel id."
+            },
+            {
+              "kind": "property",
+              "name": "topic",
+              "signature": "readonly topic: string",
+              "doc": "Topic name."
+            },
+            {
+              "kind": "property",
+              "name": "highWaterMark",
+              "signature": "readonly highWaterMark: number",
+              "doc": "Maximum in-flight unacknowledged chunks."
+            },
+            {
+              "kind": "property",
+              "name": "meta",
+              "signature": "readonly meta?: BinaryFrameMeta",
+              "doc": "Optional channel metadata."
+            },
+            {
+              "kind": "getter",
+              "name": "sendCredits",
+              "signature": "get sendCredits(): number",
+              "doc": "Remaining send credits before `send()` suspends for backpressure."
+            },
+            {
+              "kind": "getter",
+              "name": "bufferedCount",
+              "signature": "get bufferedCount(): number",
+              "doc": "Number of received chunks currently queued waiting for a consumer."
+            },
+            {
+              "kind": "getter",
+              "name": "closed",
+              "signature": "get closed(): boolean",
+              "doc": "Whether the local send side has closed or the channel has been aborted."
+            },
+            {
+              "kind": "getter",
+              "name": "aborted",
+              "signature": "get aborted(): boolean",
+              "doc": "Whether the channel terminated due to an error or `abort()`."
+            },
+            {
+              "kind": "getter",
+              "name": "error",
+              "signature": "get error(): Error | null",
+              "doc": "The terminal error if aborted/errored, else `null`."
+            },
+            {
+              "kind": "method",
+              "name": "send",
+              "signature": "send(chunk: T, options?: ChannelSendOptions): Promise<void>",
+              "doc": "Send a chunk to the peer. If `sendCredits === 0`, awaits credit replenishment (`ACK`) from the\npeer before transmitting, applying end-to-end backpressure.",
+              "params": [
+                {
+                  "name": "chunk",
+                  "doc": "The chunk to transmit (Uint8Array passes through zero-copy by default)."
+                },
+                {
+                  "name": "options",
+                  "doc": "Optional abort signal for waiting on backpressure."
+                }
+              ]
+            },
+            {
+              "kind": "method",
+              "name": "close",
+              "signature": "close(): Promise<void>",
+              "doc": "Cleanly close the send side of the channel by transmitting an `END` frame. Pending incoming\nchunks remain readable until the peer also ends."
+            },
+            {
+              "kind": "method",
+              "name": "abort",
+              "signature": "abort(err?: unknown): void",
+              "doc": "Immediately abort the channel, transmitting an `ERROR` frame to the peer and rejecting all\npending sends and async iterators.",
+              "params": [
+                {
+                  "name": "err",
+                  "doc": "Reason for aborting."
+                }
+              ]
+            },
+            {
+              "kind": "method",
+              "name": "onMessage",
+              "signature": "onMessage(cb: (chunk: T) => void | Promise<void>): () => void",
+              "doc": "Subscribe to incoming chunks. Any chunks buffered prior to subscribing are delivered in order,\nreplenishing peer credits as each chunk is processed.",
+              "params": [
+                {
+                  "name": "cb",
+                  "doc": "Listener invoked for each incoming chunk."
+                }
+              ],
+              "returns": "An unsubscribe function."
+            },
+            {
+              "kind": "method",
+              "name": "onClose",
+              "signature": "onClose(cb: () => void): () => void",
+              "doc": "Subscribe to channel completion (fires once when both sides close or on abort).",
+              "params": [
+                {
+                  "name": "cb",
+                  "doc": "Listener invoked on close."
+                }
+              ],
+              "returns": "An unsubscribe function."
+            },
+            {
+              "kind": "method",
+              "name": "onError",
+              "signature": "onError(cb: (err: Error) => void): () => void",
+              "doc": "Subscribe to terminal channel errors (local `abort` or remote `ERROR` frame).",
+              "params": [
+                {
+                  "name": "cb",
+                  "doc": "Listener invoked with the error."
+                }
+              ],
+              "returns": "An unsubscribe function."
+            },
+            {
+              "kind": "method",
+              "name": "[Symbol.asyncIterator]",
+              "signature": "\"[Symbol.asyncIterator]\"(): AsyncIterableIterator<T>",
+              "doc": "Iterate over incoming chunks with automatic credit-based backpressure."
+            }
+          ],
+          "implements": [
+            {
+              "type": "AsyncIterable<T>"
+            }
+          ]
+        },
+        {
+          "name": "ChannelError",
+          "slug": "ChannelError",
+          "kind": "class",
+          "signature": "class ChannelError extends Error",
+          "doc": "Error raised by a failed or aborted Channel.",
+          "docFull": "Error raised by a failed or aborted {@linkcode Channel}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "constructor",
+              "name": "constructor",
+              "signature": "constructor(code: string, message: string, channelId?: number)",
+              "doc": "Create a channel error.",
+              "params": [
+                {
+                  "name": "code",
+                  "doc": "Machine-readable code."
+                },
+                {
+                  "name": "message",
+                  "doc": "Human-readable reason."
+                },
+                {
+                  "name": "channelId",
+                  "doc": "Channel id (default 0)."
+                }
+              ]
+            },
+            {
+              "kind": "property",
+              "name": "code",
+              "signature": "readonly code: string",
+              "doc": "Machine-readable error code (`\"aborted\"`, `\"closed\"`, `\"remote_error\"`, …)."
+            },
+            {
+              "kind": "property",
+              "name": "channelId",
+              "signature": "readonly channelId: number",
+              "doc": "Logical id of the channel that failed."
+            }
+          ],
+          "extends": [
+            {
+              "type": "Error"
+            }
+          ]
+        },
+        {
+          "name": "ChannelOptions",
+          "slug": "ChannelOptions",
+          "kind": "interface",
+          "signature": "interface ChannelOptions<T>",
+          "doc": "Configuration options for Channel.",
+          "docFull": "Configuration options for {@linkcode Channel}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "id",
+              "signature": "readonly id?: number",
+              "doc": "Logical channel id (default `1`)."
+            },
+            {
+              "kind": "property",
+              "name": "topic",
+              "signature": "readonly topic?: string",
+              "doc": "Topic name for diagnostics and host routing (default `\"\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "highWaterMark",
+              "signature": "readonly highWaterMark?: number",
+              "doc": "Maximum number of unacknowledged chunks allowed in flight before `send()` waits for `ACK`\ncredits from the peer (default {@linkcode DEFAULT_HIGH_WATER_MARK})."
+            },
+            {
+              "kind": "property",
+              "name": "ackThreshold",
+              "signature": "readonly ackThreshold?: number",
+              "doc": "Number of consumed chunks before sending a batched `ACK` credit replenishment frame (default\n`Math.max(1, Math.floor(highWaterMark / 2))`)."
+            },
+            {
+              "kind": "property",
+              "name": "encode",
+              "signature": "readonly encode?: (value: T) => Uint8Array",
+              "doc": "Optional serializer converting `T` into raw `Uint8Array` bytes. Omit when `T` is `Uint8Array`\nfor zero-copy pass-through."
+            },
+            {
+              "kind": "property",
+              "name": "decode",
+              "signature": "readonly decode?: (bytes: Uint8Array) => T",
+              "doc": "Optional deserializer converting incoming `Uint8Array` bytes into `T`. Omit when `T` is\n`Uint8Array` for zero-copy pass-through."
+            },
+            {
+              "kind": "property",
+              "name": "meta",
+              "signature": "readonly meta?: BinaryFrameMeta",
+              "doc": "Optional metadata attached to the channel."
+            }
+          ]
+        },
+        {
+          "name": "ChannelSendOptions",
+          "slug": "ChannelSendOptions",
+          "kind": "interface",
+          "signature": "interface ChannelSendOptions",
+          "doc": "Per-send options for Channel.send.",
+          "docFull": "Per-send options for {@linkcode Channel.send}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "signal",
+              "signature": "readonly signal?: AbortSignal",
+              "doc": "Aborts a backpressured `send()` while waiting for peer `ACK` credits."
+            }
+          ]
         },
         {
           "name": "claimDeepLinkScheme",
@@ -60556,6 +62037,124 @@
           ]
         },
         {
+          "name": "createChannelPair",
+          "slug": "createChannelPair",
+          "kind": "function",
+          "signature": "createChannelPair<T>(options?: ChannelOptions<T>): readonly [Channel<T>, Channel<T>]",
+          "doc": "Create a directly connected in-process pair of Channel endpoints with zero-copy Uint8Array transfer and credit-based backpressure.",
+          "docFull": "Create a directly connected in-process pair of {@linkcode Channel} endpoints with zero-copy\n`Uint8Array` transfer and credit-based backpressure.",
+          "params": [
+            {
+              "name": "options",
+              "doc": "Shared channel configuration."
+            }
+          ],
+          "returns": "A [client, server] pair of bidirectional channels.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "createInProcessBinaryTransportPair",
+          "slug": "createInProcessBinaryTransportPair",
+          "kind": "function",
+          "signature": "createInProcessBinaryTransportPair(): readonly [BinaryFrameTransport, BinaryFrameTransport]",
+          "doc": "Create a connected pair of in-process BinaryFrameTransport endpoints that pass BinaryFrame objects (and their Uint8Array payloads) directly by reference with zero copying.",
+          "docFull": "Create a connected pair of in-process {@linkcode BinaryFrameTransport} endpoints that pass\n`BinaryFrame` objects (and their `Uint8Array` payloads) directly by reference with zero copying.",
+          "params": [],
+          "returns": "A [left, right] transport pair.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "createMessagePortBinaryTransport",
+          "slug": "createMessagePortBinaryTransport",
+          "kind": "function",
+          "signature": "createMessagePortBinaryTransport(port: BinaryMessagePortLike, options?: MessagePortTransportOptions): BinaryFrameTransport",
+          "doc": "Wrap a MessagePort as a BinaryFrameTransport. Encodes frames as raw Uint8Array and optionally transfers the underlying ArrayBuffer zero-copy across threads/workers.",
+          "docFull": "Wrap a `MessagePort` as a {@linkcode BinaryFrameTransport}. Encodes frames as raw `Uint8Array`\nand optionally transfers the underlying `ArrayBuffer` zero-copy across threads/workers.",
+          "params": [
+            {
+              "name": "port",
+              "doc": "The MessagePort (or compatible endpoint)."
+            },
+            {
+              "name": "options",
+              "doc": "Transfer behavior."
+            }
+          ],
+          "returns": "The frame transport.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "createMockPowerMonitorBackend",
+          "slug": "createMockPowerMonitorBackend",
+          "kind": "function",
+          "signature": "createMockPowerMonitorBackend(initial?: MockPowerMonitorInitialState): MockPowerMonitorBackend",
+          "doc": "Create an injectable mock PowerMonitorBackend for deterministic testing of all powerMonitor events and state transitions without OS side effects.",
+          "docFull": "Create an injectable mock {@linkcode PowerMonitorBackend} for deterministic testing of all\n`powerMonitor` events and state transitions without OS side effects.",
+          "params": [
+            {
+              "name": "initial",
+              "doc": "Optional initial idle/lock/battery/thermal state."
+            }
+          ],
+          "returns": "The mock backend controller.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "createPowerMonitor",
+          "slug": "createPowerMonitor",
+          "kind": "function",
+          "signature": "createPowerMonitor(backend?: PowerMonitorBackend): PowerMonitor",
+          "doc": "Create an isolated PowerMonitor bound to backend (or the default environment backend when omitted).",
+          "docFull": "Create an isolated {@linkcode PowerMonitor} bound to `backend` (or the default environment\nbackend when omitted).",
+          "params": [
+            {
+              "name": "backend",
+              "doc": "Optional custom or mock PowerMonitorBackend."
+            }
+          ],
+          "returns": "A PowerMonitor instance.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "createWebSocketBinaryTransport",
+          "slug": "createWebSocketBinaryTransport",
+          "kind": "function",
+          "signature": "createWebSocketBinaryTransport(socket: BinaryWebSocketLike): BinaryFrameTransport",
+          "doc": "Wrap a binary WebSocket as a BinaryFrameTransport. Sets binaryType = \"arraybuffer\" and decodes incoming messages with zero-copy subarray views.",
+          "docFull": "Wrap a binary `WebSocket` as a {@linkcode BinaryFrameTransport}. Sets `binaryType =\n\"arraybuffer\"` and decodes incoming messages with zero-copy `subarray` views.",
+          "params": [
+            {
+              "name": "socket",
+              "doc": "The open (or connecting) WebSocket."
+            }
+          ],
+          "returns": "The frame transport.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "decodeBinaryFrame",
+          "slug": "decodeBinaryFrame",
+          "kind": "function",
+          "signature": "decodeBinaryFrame(raw: Uint8Array | ArrayBuffer): BinaryFrame",
+          "doc": "Decode a single binary IPC frame from raw. The returned payload is a zero-copy Uint8Array.subarray view over raw's underlying ArrayBuffer.",
+          "docFull": "Decode a single binary IPC frame from `raw`. The returned `payload` is a zero-copy\n`Uint8Array.subarray` view over `raw`'s underlying `ArrayBuffer`.",
+          "params": [
+            {
+              "name": "raw",
+              "doc": "Encoded frame bytes (Uint8Array or ArrayBuffer)."
+            }
+          ],
+          "returns": "The decoded BinaryFrame.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
           "name": "deepLinkSchemeOwner",
           "slug": "deepLinkSchemeOwner-fn",
           "kind": "function",
@@ -60597,6 +62196,18 @@
               "doc": "What the OS names as the handler (a bundle id, an executable path, a `.desktop` id), for\ndisplay only: any program of the user can write it."
             }
           ]
+        },
+        {
+          "name": "DEFAULT_HIGH_WATER_MARK",
+          "slug": "DEFAULT_HIGH_WATER_MARK",
+          "kind": "variable",
+          "signature": "DEFAULT_HIGH_WATER_MARK: 16",
+          "doc": "Default backpressure high-water mark (in-flight chunks before send() waits for ACK).",
+          "docFull": "Default backpressure high-water mark (in-flight chunks before `send()` waits for `ACK`).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
         },
         {
           "name": "DesktopBridgeError",
@@ -60876,6 +62487,101 @@
           "denextOnly": true
         },
         {
+          "name": "encodeBinaryFrame",
+          "slug": "encodeBinaryFrame",
+          "kind": "function",
+          "signature": "encodeBinaryFrame(input: BinaryFrameInput): Uint8Array",
+          "doc": "Encode a BinaryFrameInput into a raw binary wire frame (Uint8Array) without base64 encoding.",
+          "docFull": "Encode a {@linkcode BinaryFrameInput} into a raw binary wire frame (`Uint8Array`) without\nbase64 encoding.",
+          "params": [
+            {
+              "name": "input",
+              "doc": "Frame type, optional channel/sequence/metadata, and raw binary payload."
+            }
+          ],
+          "returns": "The encoded binary frame bytes.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "getBatteryState",
+          "slug": "getBatteryState",
+          "kind": "function",
+          "signature": "getBatteryState(): Promise<PowerBatteryState>",
+          "doc": "Current system power / battery state (\"ac\", \"battery\", or \"low-power\").",
+          "docFull": "Current system power / battery state (`\"ac\"`, `\"battery\"`, or `\"low-power\"`).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "getSystemIdleState",
+          "slug": "getSystemIdleState",
+          "kind": "function",
+          "signature": "getSystemIdleState(idleThresholdSeconds: number): Promise<SystemIdleState>",
+          "doc": "Classify system user activity against idleThresholdSeconds: \"active\", \"idle\", \"locked\", or \"unknown\".",
+          "docFull": "Classify system user activity against `idleThresholdSeconds`: `\"active\"`, `\"idle\"`, `\"locked\"`,\nor `\"unknown\"`.",
+          "params": [
+            {
+              "name": "idleThresholdSeconds",
+              "doc": "Threshold in seconds above which the system counts as \"idle\"."
+            }
+          ],
+          "returns": "The idle state.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "getSystemIdleTime",
+          "slug": "getSystemIdleTime",
+          "kind": "function",
+          "signature": "getSystemIdleTime(): Promise<number>",
+          "doc": "Seconds elapsed since the last user input.",
+          "docFull": "Seconds elapsed since the last user input.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "getThermalState",
+          "slug": "getThermalState",
+          "kind": "function",
+          "signature": "getThermalState(): Promise<PowerThermalState>",
+          "doc": "Current system thermal state (\"nominal\", \"fair\", \"serious\", or \"critical\").",
+          "docFull": "Current system thermal state (`\"nominal\"`, `\"fair\"`, `\"serious\"`, or `\"critical\"`).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "invokeBinary",
+          "slug": "invokeBinary",
+          "kind": "function",
+          "signature": "invokeBinary(method: string, payload: Uint8Array | ArrayBuffer, options?: BinaryRpcOptions): Promise<Uint8Array>",
+          "doc": "Invoke a desktop binary RPC method with a raw Uint8Array or ArrayBuffer payload (no base64 encoding) and receive the raw Uint8Array response.",
+          "docFull": "Invoke a desktop binary RPC `method` with a raw `Uint8Array` or `ArrayBuffer` payload (no base64\nencoding) and receive the raw `Uint8Array` response.",
+          "params": [
+            {
+              "name": "method",
+              "doc": "The registered binary method name."
+            },
+            {
+              "name": "payload",
+              "doc": "Raw binary payload (Uint8Array or ArrayBuffer)."
+            },
+            {
+              "name": "options",
+              "doc": "Optional timeout, abort signal, metadata, or custom transport."
+            }
+          ],
+          "returns": "The raw Uint8Array reply (zero-copy view over the response frame buffer).",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
           "name": "isDesktopBridgeError",
           "slug": "isDesktopBridgeError",
           "kind": "function",
@@ -60926,6 +62632,174 @@
           "denextOnly": true
         },
         {
+          "name": "MAX_BINARY_RPC_BODY_BYTES",
+          "slug": "MAX_BINARY_RPC_BODY_BYTES",
+          "kind": "variable",
+          "signature": "MAX_BINARY_RPC_BODY_BYTES: number",
+          "doc": "Default maximum payload size for a single binary RPC call (64 MiB).",
+          "docFull": "Default maximum payload size for a single binary RPC call (64 MiB).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "MessagePortTransportOptions",
+          "slug": "MessagePortTransportOptions",
+          "kind": "interface",
+          "signature": "interface MessagePortTransportOptions",
+          "doc": "Options for createMessagePortBinaryTransport.",
+          "docFull": "Options for {@linkcode createMessagePortBinaryTransport}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "transfer",
+              "signature": "readonly transfer?: boolean",
+              "doc": "When `true` (default), transfers owned `ArrayBuffer` instances in `postMessage`'s transfer\nlist for zero-copy cross-worker handoff."
+            }
+          ]
+        },
+        {
+          "name": "MockPowerMonitorBackend",
+          "slug": "MockPowerMonitorBackend",
+          "kind": "interface",
+          "signature": "interface MockPowerMonitorBackend extends PowerMonitorBackend",
+          "doc": "Deterministic PowerMonitorBackend controller for tests.",
+          "docFull": "Deterministic {@linkcode PowerMonitorBackend} controller for tests.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "subscriberCount",
+              "signature": "readonly subscriberCount: number",
+              "doc": "Number of currently active `subscribe()` attachments."
+            },
+            {
+              "kind": "method",
+              "name": "setIdleTime",
+              "signature": "setIdleTime(seconds: number): void",
+              "doc": "Update the reported system idle time (seconds)."
+            },
+            {
+              "kind": "method",
+              "name": "setScreenLocked",
+              "signature": "setScreenLocked(locked: boolean): void",
+              "doc": "Update the screen-locked state without emitting an event."
+            },
+            {
+              "kind": "method",
+              "name": "setBatteryState",
+              "signature": "setBatteryState(state: PowerBatteryState): void",
+              "doc": "Update battery state and emit `\"battery-state-change\"` if it changed."
+            },
+            {
+              "kind": "method",
+              "name": "setThermalState",
+              "signature": "setThermalState(state: PowerThermalState): void",
+              "doc": "Update thermal state and emit `\"thermal-state-change\"` if it changed."
+            },
+            {
+              "kind": "method",
+              "name": "emitSuspend",
+              "signature": "emitSuspend(): void",
+              "doc": "Emit a `\"suspend\"` event."
+            },
+            {
+              "kind": "method",
+              "name": "emitResume",
+              "signature": "emitResume(): void",
+              "doc": "Emit a `\"resume\"` event."
+            },
+            {
+              "kind": "method",
+              "name": "emitLockScreen",
+              "signature": "emitLockScreen(): void",
+              "doc": "Set screen locked to `true` and emit `\"lock-screen\"`."
+            },
+            {
+              "kind": "method",
+              "name": "emitUnlockScreen",
+              "signature": "emitUnlockScreen(): void",
+              "doc": "Set screen locked to `false` and emit `\"unlock-screen\"`."
+            },
+            {
+              "kind": "method",
+              "name": "emitBatteryStateChange",
+              "signature": "emitBatteryStateChange(state: PowerBatteryState): void",
+              "doc": "Emit `\"battery-state-change\"` unconditionally and update stored state."
+            },
+            {
+              "kind": "method",
+              "name": "emitThermalStateChange",
+              "signature": "emitThermalStateChange(state: PowerThermalState): void",
+              "doc": "Emit `\"thermal-state-change\"` unconditionally and update stored state."
+            }
+          ],
+          "extends": [
+            {
+              "type": "PowerMonitorBackend",
+              "ref": "denext-desktop-client/PowerMonitorBackend"
+            }
+          ]
+        },
+        {
+          "name": "MockPowerMonitorInitialState",
+          "slug": "MockPowerMonitorInitialState",
+          "kind": "interface",
+          "signature": "interface MockPowerMonitorInitialState",
+          "doc": "Initial state for createMockPowerMonitorBackend.",
+          "docFull": "Initial state for {@linkcode createMockPowerMonitorBackend}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "idleTime",
+              "signature": "readonly idleTime?: number",
+              "doc": "Initial system idle time in seconds (default `0`)."
+            },
+            {
+              "kind": "property",
+              "name": "locked",
+              "signature": "readonly locked?: boolean",
+              "doc": "Initial screen-locked flag (default `false`)."
+            },
+            {
+              "kind": "property",
+              "name": "batteryState",
+              "signature": "readonly batteryState?: PowerBatteryState",
+              "doc": "Initial battery state (default `\"ac\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "thermalState",
+              "signature": "readonly thermalState?: PowerThermalState",
+              "doc": "Initial thermal state (default `\"nominal\"`)."
+            }
+          ]
+        },
+        {
+          "name": "onBatteryStateChange",
+          "slug": "onBatteryStateChange",
+          "kind": "function",
+          "signature": "onBatteryStateChange(handler: (state: PowerBatteryState) => void): () => void",
+          "doc": "Subscribe to AC / battery / low-power transitions. Returns an unsubscribe function.",
+          "docFull": "Subscribe to AC / battery / low-power transitions. Returns an unsubscribe function.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
           "name": "onDesktopEvent",
           "slug": "onDesktopEvent",
           "kind": "function",
@@ -60950,6 +62824,18 @@
           "examples": [
             "```ts\nimport { onDesktopEvent } from \"denext/desktop/client\";\n\nconst stop = onDesktopEvent<{ id: string }>(\"scanner\", \"attached\", ({ id }) => {\n  console.log(\"scanner attached\", id);\n});\n```"
           ],
+          "denextOnly": true
+        },
+        {
+          "name": "onLockScreen",
+          "slug": "onLockScreen",
+          "kind": "function",
+          "signature": "onLockScreen(handler: () => void): () => void",
+          "doc": "Subscribe to screen-lock events. Returns an unsubscribe function.",
+          "docFull": "Subscribe to screen-lock events. Returns an unsubscribe function.",
+          "params": [],
+          "returns": "",
+          "examples": [],
           "denextOnly": true
         },
         {
@@ -60987,6 +62873,18 @@
           "denextOnly": true
         },
         {
+          "name": "onResume",
+          "slug": "onResume",
+          "kind": "function",
+          "signature": "onResume(handler: () => void): () => void",
+          "doc": "Subscribe to system resume / wake events. Returns an unsubscribe function.",
+          "docFull": "Subscribe to system resume / wake events. Returns an unsubscribe function.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
           "name": "onSidecarStatus",
           "slug": "onSidecarStatus",
           "kind": "function",
@@ -61007,6 +62905,341 @@
           "examples": [
             "```ts\nimport { onSidecarStatus } from \"denext/desktop/client\";\n\nconst stop = onSidecarStatus(\"server\", (s) => setBanner(s.state === \"ready\" ? null : s.state));\n```"
           ],
+          "denextOnly": true
+        },
+        {
+          "name": "onSuspend",
+          "slug": "onSuspend",
+          "kind": "function",
+          "signature": "onSuspend(handler: () => void): () => void",
+          "doc": "Subscribe to system suspend / sleep events. Returns an unsubscribe function.",
+          "docFull": "Subscribe to system suspend / sleep events. Returns an unsubscribe function.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "onThermalStateChange",
+          "slug": "onThermalStateChange",
+          "kind": "function",
+          "signature": "onThermalStateChange(handler: (state: PowerThermalState) => void): () => void",
+          "doc": "Subscribe to thermal state transitions. Returns an unsubscribe function.",
+          "docFull": "Subscribe to thermal state transitions. Returns an unsubscribe function.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "onUnlockScreen",
+          "slug": "onUnlockScreen",
+          "kind": "function",
+          "signature": "onUnlockScreen(handler: () => void): () => void",
+          "doc": "Subscribe to screen-unlock events. Returns an unsubscribe function.",
+          "docFull": "Subscribe to screen-unlock events. Returns an unsubscribe function.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "openBinaryChannel",
+          "slug": "openBinaryChannel",
+          "kind": "function",
+          "signature": "openBinaryChannel<T>(topic: string, options?: OpenBinaryChannelOptions<T>): Promise<Channel<T>>",
+          "doc": "Open a bidirectional zero-copy streaming Channel on topic with credit-based backpressure.",
+          "docFull": "Open a bidirectional zero-copy streaming {@linkcode Channel} on `topic` with credit-based\nbackpressure.",
+          "params": [
+            {
+              "name": "topic",
+              "doc": "The channel topic registered on the host via acceptBinaryChannel."
+            },
+            {
+              "name": "options",
+              "doc": "Backpressure watermarks, optional typed codec, or custom transport."
+            }
+          ],
+          "returns": "The connected Channel.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "OpenBinaryChannelOptions",
+          "slug": "OpenBinaryChannelOptions",
+          "kind": "interface",
+          "signature": "interface OpenBinaryChannelOptions<T> extends ChannelOptions<T>",
+          "doc": "Options for openBinaryChannel.",
+          "docFull": "Options for {@linkcode openBinaryChannel}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "signal",
+              "signature": "readonly signal?: AbortSignal",
+              "doc": "Optional abort signal cancelling channel open."
+            },
+            {
+              "kind": "property",
+              "name": "transport",
+              "signature": "readonly transport?: BinaryFrameTransport | BinaryBridgeTransport",
+              "doc": "Optional direct transport: either a low-level {@linkcode BinaryFrameTransport} (wrapped in a\n{@linkcode Channel} directly) or a {@linkcode BinaryBridgeTransport}."
+            },
+            {
+              "kind": "property",
+              "name": "wsUrl",
+              "signature": "readonly wsUrl?: string",
+              "doc": "Explicit WebSocket URL override for binary channel connections."
+            }
+          ],
+          "extends": [
+            {
+              "type": "ChannelOptions<T>",
+              "ref": "denext-desktop-client/ChannelOptions"
+            }
+          ]
+        },
+        {
+          "name": "PowerBatteryState",
+          "slug": "PowerBatteryState",
+          "kind": "typeAlias",
+          "signature": "type PowerBatteryState = \"ac\" | \"battery\" | \"low-power\"",
+          "doc": "Current system power / battery state.",
+          "docFull": "Current system power / battery state.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "powerMonitor",
+          "slug": "powerMonitor-var",
+          "kind": "variable",
+          "signature": "powerMonitor: Omit<PowerMonitor, \"dispose\">",
+          "doc": "Electron-parity powerMonitor namespace object delegating to the active backend.",
+          "docFull": "Electron-parity `powerMonitor` namespace object delegating to the active backend.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "PowerMonitor",
+          "slug": "PowerMonitor-iface",
+          "kind": "interface",
+          "signature": "interface PowerMonitor",
+          "doc": "Electron-parity desktop power monitor surface.",
+          "docFull": "Electron-parity desktop power monitor surface.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "method",
+              "name": "onSuspend",
+              "signature": "onSuspend(handler: () => void): () => void",
+              "doc": "Subscribe to system suspend / sleep events. Returns an unsubscribe function."
+            },
+            {
+              "kind": "method",
+              "name": "onResume",
+              "signature": "onResume(handler: () => void): () => void",
+              "doc": "Subscribe to system resume / wake events. Returns an unsubscribe function."
+            },
+            {
+              "kind": "method",
+              "name": "onLockScreen",
+              "signature": "onLockScreen(handler: () => void): () => void",
+              "doc": "Subscribe to screen-lock events. Returns an unsubscribe function."
+            },
+            {
+              "kind": "method",
+              "name": "onUnlockScreen",
+              "signature": "onUnlockScreen(handler: () => void): () => void",
+              "doc": "Subscribe to screen-unlock events. Returns an unsubscribe function."
+            },
+            {
+              "kind": "method",
+              "name": "onBatteryStateChange",
+              "signature": "onBatteryStateChange(handler: (state: PowerBatteryState) => void): () => void",
+              "doc": "Subscribe to AC / battery / low-power transitions. Returns an unsubscribe function."
+            },
+            {
+              "kind": "method",
+              "name": "onThermalStateChange",
+              "signature": "onThermalStateChange(handler: (state: PowerThermalState) => void): () => void",
+              "doc": "Subscribe to thermal state transitions. Returns an unsubscribe function."
+            },
+            {
+              "kind": "method",
+              "name": "getSystemIdleTime",
+              "signature": "getSystemIdleTime(): Promise<number>",
+              "doc": "Seconds elapsed since the last keyboard or pointer input."
+            },
+            {
+              "kind": "method",
+              "name": "getSystemIdleState",
+              "signature": "getSystemIdleState(idleThresholdSeconds: number): Promise<SystemIdleState>",
+              "doc": "Classify user activity against `idleThresholdSeconds`: `\"locked\"` when the screen is locked,\n`\"idle\"` when idle time is at least `idleThresholdSeconds`, `\"active\"` when below, or\n`\"unknown\"` when idle time cannot be determined."
+            },
+            {
+              "kind": "method",
+              "name": "getBatteryState",
+              "signature": "getBatteryState(): Promise<PowerBatteryState>",
+              "doc": "Current AC / battery / low-power state."
+            },
+            {
+              "kind": "method",
+              "name": "getThermalState",
+              "signature": "getThermalState(): Promise<PowerThermalState>",
+              "doc": "Current thermal pressure state."
+            },
+            {
+              "kind": "method",
+              "name": "dispose",
+              "signature": "dispose(): void",
+              "doc": "Detach all listeners and release any backend subscription."
+            }
+          ]
+        },
+        {
+          "name": "PowerMonitorBackend",
+          "slug": "PowerMonitorBackend",
+          "kind": "interface",
+          "signature": "interface PowerMonitorBackend",
+          "doc": "Pluggable backend driving a PowerMonitor instance. Inject one in tests via setPowerMonitorBackend or createPowerMonitor to deterministically drive every power event and state query without OS side effects.",
+          "docFull": "Pluggable backend driving a {@linkcode PowerMonitor} instance. Inject one in tests via\n{@linkcode setPowerMonitorBackend} or {@linkcode createPowerMonitor} to deterministically drive\nevery power event and state query without OS side effects.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "method",
+              "name": "getSystemIdleTime",
+              "signature": "getSystemIdleTime(): Promise<number> | number",
+              "doc": "Query seconds since the last user input (`>= 0`)."
+            },
+            {
+              "kind": "method",
+              "name": "getSystemIdleState",
+              "signature": "getSystemIdleState?(idleThresholdSeconds: number): Promise<SystemIdleState> | SystemIdleState",
+              "doc": "Optional direct idle-state query overriding the default `isScreenLocked` + idle-time logic."
+            },
+            {
+              "kind": "method",
+              "name": "isScreenLocked",
+              "signature": "isScreenLocked?(): Promise<boolean> | boolean",
+              "doc": "Optional direct screen-lock probe."
+            },
+            {
+              "kind": "method",
+              "name": "getBatteryState",
+              "signature": "getBatteryState(): Promise<PowerBatteryState> | PowerBatteryState",
+              "doc": "Query the current power / battery state."
+            },
+            {
+              "kind": "method",
+              "name": "getThermalState",
+              "signature": "getThermalState(): Promise<PowerThermalState> | PowerThermalState",
+              "doc": "Query the current thermal state."
+            },
+            {
+              "kind": "method",
+              "name": "subscribe",
+              "signature": "subscribe?(emit: PowerMonitorEmit): () => void",
+              "doc": "Begin emitting power events into `emit`. Called lazily on the first subscriber; the returned\nteardown function runs when the last subscriber unsubscribes or `dispose()` is called."
+            }
+          ]
+        },
+        {
+          "name": "PowerMonitorEmit",
+          "slug": "PowerMonitorEmit",
+          "kind": "typeAlias",
+          "signature": "type PowerMonitorEmit = <K>(event: K, ...args: PowerMonitorEventMap[K] extends void ? [] : [PowerMonitorEventMap[K]]) => void",
+          "doc": "Emitter callback handed to PowerMonitorBackend.subscribe.",
+          "docFull": "Emitter callback handed to {@linkcode PowerMonitorBackend.subscribe}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "PowerMonitorEventMap",
+          "slug": "PowerMonitorEventMap",
+          "kind": "interface",
+          "signature": "interface PowerMonitorEventMap",
+          "doc": "Payload types for each PowerMonitorEventName.",
+          "docFull": "Payload types for each {@linkcode PowerMonitorEventName}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "suspend",
+              "signature": "readonly suspend: void",
+              "doc": "The system is entering sleep / suspend."
+            },
+            {
+              "kind": "property",
+              "name": "resume",
+              "signature": "readonly resume: void",
+              "doc": "The system resumed from sleep / suspend."
+            },
+            {
+              "kind": "property",
+              "name": "lock-screen",
+              "signature": "readonly \"lock-screen\": void",
+              "doc": "The user's screen was locked."
+            },
+            {
+              "kind": "property",
+              "name": "unlock-screen",
+              "signature": "readonly \"unlock-screen\": void",
+              "doc": "The user's screen was unlocked."
+            },
+            {
+              "kind": "property",
+              "name": "battery-state-change",
+              "signature": "readonly \"battery-state-change\": PowerBatteryState",
+              "doc": "Power source or low-power mode changed."
+            },
+            {
+              "kind": "property",
+              "name": "thermal-state-change",
+              "signature": "readonly \"thermal-state-change\": PowerThermalState",
+              "doc": "Thermal pressure state changed."
+            }
+          ]
+        },
+        {
+          "name": "PowerMonitorEventName",
+          "slug": "PowerMonitorEventName",
+          "kind": "typeAlias",
+          "signature": "type PowerMonitorEventName = \"suspend\" | \"resume\" | \"lock-screen\" | \"unlock-screen\" | \"battery-state-change\" | \"thermal-state-change\"",
+          "doc": "Event names emitted by PowerMonitorBackend.",
+          "docFull": "Event names emitted by {@linkcode PowerMonitorBackend}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "PowerThermalState",
+          "slug": "PowerThermalState",
+          "kind": "typeAlias",
+          "signature": "type PowerThermalState = \"nominal\" | \"fair\" | \"serious\" | \"critical\"",
+          "doc": "Current thermal pressure state (mirrors macOS NSProcessInfoThermalState / Electron).",
+          "docFull": "Current thermal pressure state (mirrors macOS `NSProcessInfoThermalState` / Electron).",
+          "params": [],
+          "returns": "",
+          "examples": [],
           "denextOnly": true
         },
         {
@@ -61371,6 +63604,40 @@
           "denextOnly": true
         },
         {
+          "name": "setDesktopBinaryTransport",
+          "slug": "setDesktopBinaryTransport",
+          "kind": "function",
+          "signature": "setDesktopBinaryTransport(transport: BinaryBridgeTransport | null): () => void",
+          "doc": "Install (or clear) the process-wide BinaryBridgeTransport used by invokeBinary and openBinaryChannel. Returns a restore function.",
+          "docFull": "Install (or clear) the process-wide {@linkcode BinaryBridgeTransport} used by\n{@linkcode invokeBinary} and {@linkcode openBinaryChannel}. Returns a restore function.",
+          "params": [
+            {
+              "name": "transport",
+              "doc": "The transport to install, or null to clear."
+            }
+          ],
+          "returns": "A function that restores the previous transport.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "setPowerMonitorBackend",
+          "slug": "setPowerMonitorBackend",
+          "kind": "function",
+          "signature": "setPowerMonitorBackend(backend: PowerMonitorBackend | null): () => void",
+          "doc": "Override the backend used by the default powerMonitor singleton (primarily for tests or custom runtime integrations). Disposes any prior singleton subscriptions and returns a function that restores the previous backend.",
+          "docFull": "Override the backend used by the default {@linkcode powerMonitor} singleton (primarily for tests\nor custom runtime integrations). Disposes any prior singleton subscriptions and returns a\nfunction that restores the previous backend.",
+          "params": [
+            {
+              "name": "backend",
+              "doc": "The backend to install, or null to restore default environment detection."
+            }
+          ],
+          "returns": "A restore function.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
           "name": "SidecarExit",
           "slug": "SidecarExit",
           "kind": "interface",
@@ -61614,6 +63881,18 @@
           "denextOnly": true
         },
         {
+          "name": "SystemIdleState",
+          "slug": "SystemIdleState",
+          "kind": "typeAlias",
+          "signature": "type SystemIdleState = \"active\" | \"idle\" | \"locked\" | \"unknown\"",
+          "doc": "System user-idle classification (getSystemIdleState).",
+          "docFull": "System user-idle classification ({@linkcode getSystemIdleState}).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
           "name": "SystemStats",
           "slug": "SystemStats",
           "kind": "interface",
@@ -61766,6 +64045,23 @@
               "ref": "denext-desktop-client/SystemStatsSubscribeOptions"
             }
           ]
+        },
+        {
+          "name": "toUint8Array",
+          "slug": "toUint8Array",
+          "kind": "function",
+          "signature": "toUint8Array(data: Uint8Array | ArrayBuffer | ArrayBufferView): Uint8Array",
+          "doc": "View data as a Uint8Array without copying its underlying bytes.",
+          "docFull": "View `data` as a `Uint8Array` without copying its underlying bytes.",
+          "params": [
+            {
+              "name": "data",
+              "doc": "A Uint8Array, ArrayBuffer, or ArrayBufferView."
+            }
+          ],
+          "returns": "The same Uint8Array, or a zero-copy view over the same buffer.",
+          "examples": [],
+          "denextOnly": true
         },
         {
           "name": "writePty",
@@ -63553,9 +65849,86 @@
             },
             {
               "kind": "property",
+              "name": "persistState",
+              "signature": "readonly persistState?: boolean | string",
+              "doc": "Automatically save and restore this window's bounds and maximized state across launches:\n- `true`: persists using `key` if provided, else a stable key derived from `url`.\n- `\"custom-key\"`: persists under that explicit store key.\n\n**Precedence:** explicit `x` / `y` / `width` / `height` override the corresponding axis; on\nsubsequent launches a saved `persistState` frame wins over {@linkcode position} and\n{@linkcode defaultWidth} / {@linkcode defaultHeight}; on the first launch (no saved state)\n{@linkcode position} computes initial placement."
+            },
+            {
+              "kind": "property",
+              "name": "position",
+              "signature": "readonly position?: WindowPositionPreset",
+              "doc": "Declarative initial placement preset within the target monitor's work area (`\"center\"`,\n`\"top-left\"`, `\"top-right\"`, `\"bottom-left\"`, `\"bottom-right\"`, `\"tray-center\"`, `\"tray-left\"`,\n`\"tray-right\"`). Used when no explicit `x` / `y` and no restored saved bounds exist."
+            },
+            {
+              "kind": "property",
+              "name": "positionMargin",
+              "signature": "readonly positionMargin?: number",
+              "doc": "Optional edge margin / tray gap in CSS pixels used with {@linkcode position}."
+            },
+            {
+              "kind": "property",
+              "name": "trayBounds",
+              "signature": "readonly trayBounds?: WindowBounds",
+              "doc": "Optional tray icon bounds in screen coordinates used with `\"tray-*\"` {@linkcode position}."
+            },
+            {
+              "kind": "property",
               "name": "parent",
               "signature": "readonly parent?: string",
               "doc": "The id of an open app window (e.g. `\"main\"`, `\"window-1\"`) to attach this window to as a\nnative OS child / owned window, ordered immediately above the parent. Shares the parent's\nstacking level (so it stays above the parent and its embedded web views without `alwaysOnTop`,\nstays visible when the parent loses focus and is covered by other apps in front of the parent)\nand closes when the parent closes. Rejects `validation` if `parent` is unknown or already\nclosed, and `unsupported` when {@linkcode windowCapabilities}`().childWindow` is `false`."
+            }
+          ]
+        },
+        {
+          "name": "positionWindow",
+          "slug": "positionWindow",
+          "kind": "function",
+          "signature": "positionWindow(preset: WindowPositionPreset, options?: PositionWindowOptions): Promise<{ readonly x: number; readonly y: number } | null>",
+          "doc": "Move the current window to a WindowPositionPreset on its current (or specified) display, clamped within that display's work area.",
+          "docFull": "Move the current window to a {@linkcode WindowPositionPreset} on its current (or specified)\ndisplay, clamped within that display's work area.",
+          "params": [
+            {
+              "name": "preset",
+              "doc": "Placement preset."
+            },
+            {
+              "name": "options",
+              "doc": "Optional target screen, tray bounds, and margin."
+            }
+          ],
+          "returns": "The applied { x, y } coordinates, or null when screen/window bounds are unavailable.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "PositionWindowOptions",
+          "slug": "PositionWindowOptions",
+          "kind": "interface",
+          "signature": "interface PositionWindowOptions",
+          "doc": "Options for positionWindow.",
+          "docFull": "Options for {@linkcode positionWindow}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "screen",
+              "signature": "readonly screen?: WindowScreen",
+              "doc": "Explicit display to place the window on (defaults to the window's current or primary screen)."
+            },
+            {
+              "kind": "property",
+              "name": "trayRect",
+              "signature": "readonly trayRect?: WindowBounds | null",
+              "doc": "Tray icon bounds for `\"tray-*\"` presets."
+            },
+            {
+              "kind": "property",
+              "name": "margin",
+              "signature": "readonly margin?: number",
+              "doc": "Edge margin / tray gap in CSS pixels."
             }
           ]
         },
@@ -63638,6 +66011,39 @@
             }
           ],
           "returns": "The resolved platform layout.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "resolveWindowPositionPreset",
+          "slug": "resolveWindowPositionPreset",
+          "kind": "function",
+          "signature": "resolveWindowPositionPreset(preset: WindowPositionPreset, windowSize: { readonly width: number; readonly height: number }, monitorWorkArea: WindowWorkArea, trayRect?: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null, margin?: number): { readonly x: number; readonly y: number }",
+          "doc": "Compute screen coordinates { x, y } for a window of windowSize placed on monitorWorkArea according to preset, clamped inside monitorWorkArea so utility windows and tray popovers never clip off-screen across single-monitor, multi-monitor, or high-DPI setups.",
+          "docFull": "Compute screen coordinates `{ x, y }` for a window of `windowSize` placed on `monitorWorkArea`\naccording to `preset`, clamped inside `monitorWorkArea` so utility windows and tray popovers\nnever clip off-screen across single-monitor, multi-monitor, or high-DPI setups.\n\n- `\"center\"`: centered horizontally and vertically within `monitorWorkArea`.\n- `\"top-left\"` / `\"top-right\"` / `\"bottom-left\"` / `\"bottom-right\"`: anchored to the\n  corresponding corner of `monitorWorkArea`, inset by `margin` (default `0`).\n- `\"tray-center\"` / `\"tray-left\"` / `\"tray-right\"`: anchored horizontally to `trayRect` (center,\n  left edge, or right edge) and positioned below the tray when `trayRect` sits in the upper half\n  of the work area (macOS menu bar / Linux top panel) or above it when in the lower half\n  (Windows taskbar / bottom dock), separated by `margin ?? 6` px and clamped strictly within\n  `monitorWorkArea`. Falls back to the top edge of `monitorWorkArea` when `trayRect` is absent.",
+          "params": [
+            {
+              "name": "preset",
+              "doc": "Placement preset."
+            },
+            {
+              "name": "windowSize",
+              "doc": "Window outer { width, height }."
+            },
+            {
+              "name": "monitorWorkArea",
+              "doc": "Target monitor work area (excluding menu bar / taskbar / dock)."
+            },
+            {
+              "name": "trayRect",
+              "doc": "Optional tray icon rectangle in screen coordinates (for \"tray-*\" presets)."
+            },
+            {
+              "name": "margin",
+              "doc": "Optional edge inset / tray gap in CSS pixels."
+            }
+          ],
+          "returns": "Clamped integer { x, y } screen coordinates.",
           "examples": [],
           "denextOnly": true
         },
@@ -66872,6 +69278,18 @@
           "denextOnly": true
         },
         {
+          "name": "WINDOW_POSITION_PRESETS",
+          "slug": "WINDOW_POSITION_PRESETS",
+          "kind": "variable",
+          "signature": "WINDOW_POSITION_PRESETS: \"center\" | \"top-left\" | \"top-right\" | \"bottom-left\" | \"bottom-right\" | \"tray-center\" | \"tray-left\" | \"tray-right\"[]",
+          "doc": "Declarative multi-monitor window placement presets (resolveWindowPositionPreset).",
+          "docFull": "Declarative multi-monitor window placement presets ({@linkcode resolveWindowPositionPreset}).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
           "name": "WindowBackdrop",
           "slug": "WindowBackdrop",
           "kind": "typeAlias",
@@ -67279,6 +69697,18 @@
           "denextOnly": true
         },
         {
+          "name": "WindowPositionPreset",
+          "slug": "WindowPositionPreset",
+          "kind": "typeAlias",
+          "signature": "type WindowPositionPreset = typeof WINDOW_POSITION_PRESETS[number]",
+          "doc": "A declarative initial window placement preset.",
+          "docFull": "A declarative initial window placement preset.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
           "name": "WindowScreen",
           "slug": "WindowScreen",
           "kind": "interface",
@@ -67590,6 +70020,50 @@
               "name": "onMaximize",
               "signature": "readonly onMaximize?: () => void",
               "doc": "Custom handler invoked when the Maximize/Restore control is clicked or the bar is\ndouble-clicked (defaults to toggling desktop window maximize)."
+            }
+          ]
+        },
+        {
+          "name": "WindowWorkArea",
+          "slug": "WindowWorkArea",
+          "kind": "interface",
+          "signature": "interface WindowWorkArea",
+          "doc": "Monitor work area rectangle with optional DPI scale factor.",
+          "docFull": "Monitor work area rectangle with optional DPI scale factor.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "x",
+              "signature": "readonly x: number",
+              "doc": "Left coordinate in CSS pixels."
+            },
+            {
+              "kind": "property",
+              "name": "y",
+              "signature": "readonly y: number",
+              "doc": "Top coordinate in CSS pixels."
+            },
+            {
+              "kind": "property",
+              "name": "width",
+              "signature": "readonly width: number",
+              "doc": "Width in CSS pixels."
+            },
+            {
+              "kind": "property",
+              "name": "height",
+              "signature": "readonly height: number",
+              "doc": "Height in CSS pixels."
+            },
+            {
+              "kind": "property",
+              "name": "scaleFactor",
+              "signature": "readonly scaleFactor?: number",
+              "doc": "Optional display scale factor (physical pixels per CSS pixel)."
             }
           ]
         }
@@ -68218,6 +70692,23 @@
           ]
         },
         {
+          "name": "createPowerMonitor",
+          "slug": "createPowerMonitor",
+          "kind": "function",
+          "signature": "createPowerMonitor(backend?: PowerMonitorBackend): PowerMonitor",
+          "doc": "Create an isolated PowerMonitor bound to backend (or the default environment backend when omitted).",
+          "docFull": "Create an isolated {@linkcode PowerMonitor} bound to `backend` (or the default environment\nbackend when omitted).",
+          "params": [
+            {
+              "name": "backend",
+              "doc": "Optional custom or mock PowerMonitorBackend."
+            }
+          ],
+          "returns": "A PowerMonitor instance.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
           "name": "createTray",
           "slug": "createTray",
           "kind": "function",
@@ -68596,6 +71087,18 @@
           "denextOnly": true
         },
         {
+          "name": "getBatteryState",
+          "slug": "getBatteryState",
+          "kind": "function",
+          "signature": "getBatteryState(): Promise<PowerBatteryState>",
+          "doc": "Current system power / battery state (\"ac\", \"battery\", or \"low-power\").",
+          "docFull": "Current system power / battery state (`\"ac\"`, `\"battery\"`, or `\"low-power\"`).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
           "name": "getDockMenu",
           "slug": "getDockMenu",
           "kind": "function",
@@ -68616,6 +71119,47 @@
           "docFull": "Whether the app starts when the user logs in. Needs `denext desktop add launch-at-login` and\ndenext's pinned runtime.",
           "params": [],
           "returns": "The state.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "getSystemIdleState",
+          "slug": "getSystemIdleState",
+          "kind": "function",
+          "signature": "getSystemIdleState(idleThresholdSeconds: number): Promise<SystemIdleState>",
+          "doc": "Classify system user activity against idleThresholdSeconds: \"active\", \"idle\", \"locked\", or \"unknown\".",
+          "docFull": "Classify system user activity against `idleThresholdSeconds`: `\"active\"`, `\"idle\"`, `\"locked\"`,\nor `\"unknown\"`.",
+          "params": [
+            {
+              "name": "idleThresholdSeconds",
+              "doc": "Threshold in seconds above which the system counts as \"idle\"."
+            }
+          ],
+          "returns": "The idle state.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "getSystemIdleTime",
+          "slug": "getSystemIdleTime",
+          "kind": "function",
+          "signature": "getSystemIdleTime(): Promise<number>",
+          "doc": "Seconds elapsed since the last user input.",
+          "docFull": "Seconds elapsed since the last user input.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "getThermalState",
+          "slug": "getThermalState",
+          "kind": "function",
+          "signature": "getThermalState(): Promise<PowerThermalState>",
+          "doc": "Current system thermal state (\"nominal\", \"fair\", \"serious\", or \"critical\").",
+          "docFull": "Current system thermal state (`\"nominal\"`, `\"fair\"`, `\"serious\"`, or `\"critical\"`).",
+          "params": [],
+          "returns": "",
           "examples": [],
           "denextOnly": true
         },
@@ -68801,6 +71345,18 @@
           "denextOnly": true
         },
         {
+          "name": "onBatteryStateChange",
+          "slug": "onBatteryStateChange",
+          "kind": "function",
+          "signature": "onBatteryStateChange(handler: (state: PowerBatteryState) => void): () => void",
+          "doc": "Subscribe to AC / battery / low-power transitions. Returns an unsubscribe function.",
+          "docFull": "Subscribe to AC / battery / low-power transitions. Returns an unsubscribe function.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
           "name": "onDockReopen",
           "slug": "onDockReopen",
           "kind": "function",
@@ -68814,6 +71370,18 @@
             }
           ],
           "returns": "A function that unsubscribes.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "onLockScreen",
+          "slug": "onLockScreen",
+          "kind": "function",
+          "signature": "onLockScreen(handler: () => void): () => void",
+          "doc": "Subscribe to screen-lock events. Returns an unsubscribe function.",
+          "docFull": "Subscribe to screen-lock events. Returns an unsubscribe function.",
+          "params": [],
+          "returns": "",
           "examples": [],
           "denextOnly": true
         },
@@ -68834,6 +71402,54 @@
           "examples": [
             "```ts\nimport { onOpenUrl } from \"denext/desktop/app\";\n\nonOpenUrl(({ url }) => openTab(url));\n```"
           ],
+          "denextOnly": true
+        },
+        {
+          "name": "onResume",
+          "slug": "onResume",
+          "kind": "function",
+          "signature": "onResume(handler: () => void): () => void",
+          "doc": "Subscribe to system resume / wake events. Returns an unsubscribe function.",
+          "docFull": "Subscribe to system resume / wake events. Returns an unsubscribe function.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "onSuspend",
+          "slug": "onSuspend",
+          "kind": "function",
+          "signature": "onSuspend(handler: () => void): () => void",
+          "doc": "Subscribe to system suspend / sleep events. Returns an unsubscribe function.",
+          "docFull": "Subscribe to system suspend / sleep events. Returns an unsubscribe function.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "onThermalStateChange",
+          "slug": "onThermalStateChange",
+          "kind": "function",
+          "signature": "onThermalStateChange(handler: (state: PowerThermalState) => void): () => void",
+          "doc": "Subscribe to thermal state transitions. Returns an unsubscribe function.",
+          "docFull": "Subscribe to thermal state transitions. Returns an unsubscribe function.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "onUnlockScreen",
+          "slug": "onUnlockScreen",
+          "kind": "function",
+          "signature": "onUnlockScreen(handler: () => void): () => void",
+          "doc": "Subscribe to screen-unlock events. Returns an unsubscribe function.",
+          "docFull": "Subscribe to screen-unlock events. Returns an unsubscribe function.",
+          "params": [],
+          "returns": "",
+          "examples": [],
           "denextOnly": true
         },
         {
@@ -68886,6 +71502,246 @@
           "signature": "type PlatformUnknown = \"unknown\"",
           "doc": "A session fact the runtime could not report (a runtime without that probe, or no answer).",
           "docFull": "A session fact the runtime could not report (a runtime without that probe, or no answer).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "PowerBatteryState",
+          "slug": "PowerBatteryState",
+          "kind": "typeAlias",
+          "signature": "type PowerBatteryState = \"ac\" | \"battery\" | \"low-power\"",
+          "doc": "Current system power / battery state.",
+          "docFull": "Current system power / battery state.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "powerMonitor",
+          "slug": "powerMonitor-var",
+          "kind": "variable",
+          "signature": "powerMonitor: Omit<PowerMonitor, \"dispose\">",
+          "doc": "Electron-parity powerMonitor namespace object delegating to the active backend.",
+          "docFull": "Electron-parity `powerMonitor` namespace object delegating to the active backend.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "PowerMonitor",
+          "slug": "PowerMonitor-iface",
+          "kind": "interface",
+          "signature": "interface PowerMonitor",
+          "doc": "Electron-parity desktop power monitor surface.",
+          "docFull": "Electron-parity desktop power monitor surface.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "method",
+              "name": "onSuspend",
+              "signature": "onSuspend(handler: () => void): () => void",
+              "doc": "Subscribe to system suspend / sleep events. Returns an unsubscribe function."
+            },
+            {
+              "kind": "method",
+              "name": "onResume",
+              "signature": "onResume(handler: () => void): () => void",
+              "doc": "Subscribe to system resume / wake events. Returns an unsubscribe function."
+            },
+            {
+              "kind": "method",
+              "name": "onLockScreen",
+              "signature": "onLockScreen(handler: () => void): () => void",
+              "doc": "Subscribe to screen-lock events. Returns an unsubscribe function."
+            },
+            {
+              "kind": "method",
+              "name": "onUnlockScreen",
+              "signature": "onUnlockScreen(handler: () => void): () => void",
+              "doc": "Subscribe to screen-unlock events. Returns an unsubscribe function."
+            },
+            {
+              "kind": "method",
+              "name": "onBatteryStateChange",
+              "signature": "onBatteryStateChange(handler: (state: PowerBatteryState) => void): () => void",
+              "doc": "Subscribe to AC / battery / low-power transitions. Returns an unsubscribe function."
+            },
+            {
+              "kind": "method",
+              "name": "onThermalStateChange",
+              "signature": "onThermalStateChange(handler: (state: PowerThermalState) => void): () => void",
+              "doc": "Subscribe to thermal state transitions. Returns an unsubscribe function."
+            },
+            {
+              "kind": "method",
+              "name": "getSystemIdleTime",
+              "signature": "getSystemIdleTime(): Promise<number>",
+              "doc": "Seconds elapsed since the last keyboard or pointer input."
+            },
+            {
+              "kind": "method",
+              "name": "getSystemIdleState",
+              "signature": "getSystemIdleState(idleThresholdSeconds: number): Promise<SystemIdleState>",
+              "doc": "Classify user activity against `idleThresholdSeconds`: `\"locked\"` when the screen is locked,\n`\"idle\"` when idle time is at least `idleThresholdSeconds`, `\"active\"` when below, or\n`\"unknown\"` when idle time cannot be determined."
+            },
+            {
+              "kind": "method",
+              "name": "getBatteryState",
+              "signature": "getBatteryState(): Promise<PowerBatteryState>",
+              "doc": "Current AC / battery / low-power state."
+            },
+            {
+              "kind": "method",
+              "name": "getThermalState",
+              "signature": "getThermalState(): Promise<PowerThermalState>",
+              "doc": "Current thermal pressure state."
+            },
+            {
+              "kind": "method",
+              "name": "dispose",
+              "signature": "dispose(): void",
+              "doc": "Detach all listeners and release any backend subscription."
+            }
+          ]
+        },
+        {
+          "name": "PowerMonitorBackend",
+          "slug": "PowerMonitorBackend",
+          "kind": "interface",
+          "signature": "interface PowerMonitorBackend",
+          "doc": "Pluggable backend driving a PowerMonitor instance. Inject one in tests via setPowerMonitorBackend or createPowerMonitor to deterministically drive every power event and state query without OS side effects.",
+          "docFull": "Pluggable backend driving a {@linkcode PowerMonitor} instance. Inject one in tests via\n{@linkcode setPowerMonitorBackend} or {@linkcode createPowerMonitor} to deterministically drive\nevery power event and state query without OS side effects.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "method",
+              "name": "getSystemIdleTime",
+              "signature": "getSystemIdleTime(): Promise<number> | number",
+              "doc": "Query seconds since the last user input (`>= 0`)."
+            },
+            {
+              "kind": "method",
+              "name": "getSystemIdleState",
+              "signature": "getSystemIdleState?(idleThresholdSeconds: number): Promise<SystemIdleState> | SystemIdleState",
+              "doc": "Optional direct idle-state query overriding the default `isScreenLocked` + idle-time logic."
+            },
+            {
+              "kind": "method",
+              "name": "isScreenLocked",
+              "signature": "isScreenLocked?(): Promise<boolean> | boolean",
+              "doc": "Optional direct screen-lock probe."
+            },
+            {
+              "kind": "method",
+              "name": "getBatteryState",
+              "signature": "getBatteryState(): Promise<PowerBatteryState> | PowerBatteryState",
+              "doc": "Query the current power / battery state."
+            },
+            {
+              "kind": "method",
+              "name": "getThermalState",
+              "signature": "getThermalState(): Promise<PowerThermalState> | PowerThermalState",
+              "doc": "Query the current thermal state."
+            },
+            {
+              "kind": "method",
+              "name": "subscribe",
+              "signature": "subscribe?(emit: PowerMonitorEmit): () => void",
+              "doc": "Begin emitting power events into `emit`. Called lazily on the first subscriber; the returned\nteardown function runs when the last subscriber unsubscribes or `dispose()` is called."
+            }
+          ]
+        },
+        {
+          "name": "PowerMonitorEmit",
+          "slug": "PowerMonitorEmit",
+          "kind": "typeAlias",
+          "signature": "type PowerMonitorEmit = <K>(event: K, ...args: PowerMonitorEventMap[K] extends void ? [] : [PowerMonitorEventMap[K]]) => void",
+          "doc": "Emitter callback handed to PowerMonitorBackend.subscribe.",
+          "docFull": "Emitter callback handed to {@linkcode PowerMonitorBackend.subscribe}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "PowerMonitorEventMap",
+          "slug": "PowerMonitorEventMap",
+          "kind": "interface",
+          "signature": "interface PowerMonitorEventMap",
+          "doc": "Payload types for each PowerMonitorEventName.",
+          "docFull": "Payload types for each {@linkcode PowerMonitorEventName}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "suspend",
+              "signature": "readonly suspend: void",
+              "doc": "The system is entering sleep / suspend."
+            },
+            {
+              "kind": "property",
+              "name": "resume",
+              "signature": "readonly resume: void",
+              "doc": "The system resumed from sleep / suspend."
+            },
+            {
+              "kind": "property",
+              "name": "lock-screen",
+              "signature": "readonly \"lock-screen\": void",
+              "doc": "The user's screen was locked."
+            },
+            {
+              "kind": "property",
+              "name": "unlock-screen",
+              "signature": "readonly \"unlock-screen\": void",
+              "doc": "The user's screen was unlocked."
+            },
+            {
+              "kind": "property",
+              "name": "battery-state-change",
+              "signature": "readonly \"battery-state-change\": PowerBatteryState",
+              "doc": "Power source or low-power mode changed."
+            },
+            {
+              "kind": "property",
+              "name": "thermal-state-change",
+              "signature": "readonly \"thermal-state-change\": PowerThermalState",
+              "doc": "Thermal pressure state changed."
+            }
+          ]
+        },
+        {
+          "name": "PowerMonitorEventName",
+          "slug": "PowerMonitorEventName",
+          "kind": "typeAlias",
+          "signature": "type PowerMonitorEventName = \"suspend\" | \"resume\" | \"lock-screen\" | \"unlock-screen\" | \"battery-state-change\" | \"thermal-state-change\"",
+          "doc": "Event names emitted by PowerMonitorBackend.",
+          "docFull": "Event names emitted by {@linkcode PowerMonitorBackend}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "PowerThermalState",
+          "slug": "PowerThermalState",
+          "kind": "typeAlias",
+          "signature": "type PowerThermalState = \"nominal\" | \"fair\" | \"serious\" | \"critical\"",
+          "doc": "Current thermal pressure state (mirrors macOS NSProcessInfoThermalState / Electron).",
+          "docFull": "Current thermal pressure state (mirrors macOS `NSProcessInfoThermalState` / Electron).",
           "params": [],
           "returns": "",
           "examples": [],
@@ -69128,6 +71984,23 @@
           "denextOnly": true
         },
         {
+          "name": "setPowerMonitorBackend",
+          "slug": "setPowerMonitorBackend",
+          "kind": "function",
+          "signature": "setPowerMonitorBackend(backend: PowerMonitorBackend | null): () => void",
+          "doc": "Override the backend used by the default powerMonitor singleton (primarily for tests or custom runtime integrations). Disposes any prior singleton subscriptions and returns a function that restores the previous backend.",
+          "docFull": "Override the backend used by the default {@linkcode powerMonitor} singleton (primarily for tests\nor custom runtime integrations). Disposes any prior singleton subscriptions and returns a\nfunction that restores the previous backend.",
+          "params": [
+            {
+              "name": "backend",
+              "doc": "The backend to install, or null to restore default environment detection."
+            }
+          ],
+          "returns": "A restore function.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
           "name": "setUserActivity",
           "slug": "setUserActivity",
           "kind": "function",
@@ -69210,6 +72083,18 @@
           "docFull": "Show the backend tray's panel (`desktop.tray.panel`) at the tray icon, as a click on the icon\ndoes.",
           "params": [],
           "returns": "Whether it is showing. Rejects unsupported when the app's tray has no panel.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "SystemIdleState",
+          "slug": "SystemIdleState",
+          "kind": "typeAlias",
+          "signature": "type SystemIdleState = \"active\" | \"idle\" | \"locked\" | \"unknown\"",
+          "doc": "System user-idle classification (getSystemIdleState).",
+          "docFull": "System user-idle classification ({@linkcode getSystemIdleState}).",
+          "params": [],
+          "returns": "",
           "examples": [],
           "denextOnly": true
         },

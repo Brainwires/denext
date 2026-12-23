@@ -14,7 +14,7 @@
     },
     {
       "name": "denext_explain_error",
-      "description": "Explain a TypeScript / Deno / denext-lint diagnostic in plain language with a concrete fix and a codeframe: collapses long generic assignability chains (defineApi, useApi, createApiClient) to the one mismatching property path, says why a value may be null/undefined, lists a switch's missing union members, maps react / next/* imports to denext, and suggests the nearest route, param or module for a typo. Pass `output` (what `deno check`, `deno lint`, `denext build` or the dev overlay printed) or one `diagnostic`. The original diagnostic is always included.",
+      "description": "Explain a TypeScript / Deno / denext-lint diagnostic OR a Denext client reconciler runtime error (numeric `denext: error 2` or symbolic `DENEXT_UPDATE_DEPTH`) in plain language with a concrete fix, codeframe, docs URL, and agent skill pointer. Pass `output` or one `diagnostic`. The original diagnostic is always included.",
       "params": [
         {
           "name": "output",
@@ -428,6 +428,270 @@
           "name": "dir",
           "type": "string",
           "description": "Project directory (default: current directory).",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "denext_verify",
+      "description": "Audit rendered pages (or a serialized DOM snapshot) across light/dark modes, responsive widths, and text scales for 9 layout/a11y checks: clipped text, overlapping interactive controls, controls occluded under fixed/sticky bars, safe-area violations, undersized tap targets, horizontal overflow, WCAG AA contrast ratio, unnamed controls, and focusable elements inside aria-hidden subtrees.",
+      "params": [
+        {
+          "name": "url",
+          "type": "string",
+          "description": "Single URL to audit (e.g. http://localhost:3000/).",
+          "required": false
+        },
+        {
+          "name": "urls",
+          "type": "array",
+          "description": "Multiple URLs to audit across the matrix.",
+          "required": false
+        },
+        {
+          "name": "cdpUrl",
+          "type": "string",
+          "description": "Optional existing CDP endpoint (ws://... or http://127.0.0.1:9222).",
+          "required": false
+        },
+        {
+          "name": "snapshot",
+          "type": "object",
+          "description": "Optional pre-captured DomSnapshot JSON to audit offline without a browser.",
+          "required": false
+        },
+        {
+          "name": "widths",
+          "type": "array",
+          "description": "Viewport widths in px (default: [390, 768, 1280]).",
+          "required": false
+        },
+        {
+          "name": "colorSchemes",
+          "type": "array",
+          "description": "Color schemes to emulate (default: [\"light\", \"dark\"]).",
+          "required": false
+        },
+        {
+          "name": "textScales",
+          "type": "array",
+          "description": "Text scale multipliers (default: [1, 1.5]).",
+          "required": false
+        },
+        {
+          "name": "minTapTargetPx",
+          "type": "number",
+          "description": "Override minimum tap target size in px (default: 44 mobile / 24 desktop).",
+          "required": false
+        },
+        {
+          "name": "safeAreaInsets",
+          "type": "object",
+          "description": "Optional safe-area insets { top, right, bottom, left } in px.",
+          "required": false
+        },
+        {
+          "name": "checks",
+          "type": "array",
+          "description": "Optional subset of checks to run (default: all 9 checks).",
+          "required": false
+        },
+        {
+          "name": "format",
+          "type": "string",
+          "description": "Output format: \"text\" (default) or \"json\".",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "denext_drive",
+      "description": "Drive a running Denext app on web, desktop (--inspect-renderer), android (adb WebView CDP), or ios (WebKit inspector) with one unified CDP interface: tree, screenshot, tap, type, state, logs, or prefer. Refuses stale builds unless allowStale is true.",
+      "params": [
+        {
+          "name": "target",
+          "type": "string",
+          "description": "Target platform: web, desktop, android, or ios.",
+          "required": true
+        },
+        {
+          "name": "action",
+          "type": "string",
+          "description": "Action: tree, screenshot, tap, type, state, logs, or prefer.",
+          "required": true
+        },
+        {
+          "name": "dir",
+          "type": "string",
+          "description": "Project directory for the stale-build guard (omit to skip freshness check).",
+          "required": false
+        },
+        {
+          "name": "buildDir",
+          "type": "string",
+          "description": "Build directory override (default: .denext).",
+          "required": false
+        },
+        {
+          "name": "allowStale",
+          "type": "boolean",
+          "description": "Bypass the stale-build freshness guard when driving.",
+          "required": false
+        },
+        {
+          "name": "cdpUrl",
+          "type": "string",
+          "description": "Explicit ws:// or http:// DevTools endpoint.",
+          "required": false
+        },
+        {
+          "name": "port",
+          "type": "number",
+          "description": "Debugging port override.",
+          "required": false
+        },
+        {
+          "name": "serial",
+          "type": "string",
+          "description": "Android adb device serial.",
+          "required": false
+        },
+        {
+          "name": "package",
+          "type": "string",
+          "description": "Android application package id.",
+          "required": false
+        },
+        {
+          "name": "ref",
+          "type": "string",
+          "description": "Tree snapshot element ref (e.g. @e1) for tap/type.",
+          "required": false
+        },
+        {
+          "name": "selector",
+          "type": "string",
+          "description": "CSS selector for tap/type.",
+          "required": false
+        },
+        {
+          "name": "role",
+          "type": "string",
+          "description": "ARIA role for tap/type.",
+          "required": false
+        },
+        {
+          "name": "name",
+          "type": "string",
+          "description": "Accessible name for tap/type.",
+          "required": false
+        },
+        {
+          "name": "x",
+          "type": "number",
+          "description": "Viewport X coordinate for tap.",
+          "required": false
+        },
+        {
+          "name": "y",
+          "type": "number",
+          "description": "Viewport Y coordinate for tap.",
+          "required": false
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "description": "Text to insert for the type action.",
+          "required": false
+        },
+        {
+          "name": "clear",
+          "type": "boolean",
+          "description": "Clear the field before typing.",
+          "required": false
+        },
+        {
+          "name": "submit",
+          "type": "boolean",
+          "description": "Press Enter after typing.",
+          "required": false
+        },
+        {
+          "name": "component",
+          "type": "string",
+          "description": "Component name filter for state.",
+          "required": false
+        },
+        {
+          "name": "interactiveOnly",
+          "type": "boolean",
+          "description": "Only interactive nodes for tree.",
+          "required": false
+        },
+        {
+          "name": "outPath",
+          "type": "string",
+          "description": "File path to save screenshot binary.",
+          "required": false
+        },
+        {
+          "name": "format",
+          "type": "string",
+          "description": "Screenshot image format.",
+          "required": false
+        },
+        {
+          "name": "fullPage",
+          "type": "boolean",
+          "description": "Capture full scrollable page screenshot.",
+          "required": false
+        },
+        {
+          "name": "waitMs",
+          "type": "number",
+          "description": "Milliseconds to listen for logs.",
+          "required": false
+        },
+        {
+          "name": "limit",
+          "type": "number",
+          "description": "Max tree nodes or log entries.",
+          "required": false
+        },
+        {
+          "name": "colorScheme",
+          "type": "string",
+          "description": "Color scheme for prefer.",
+          "required": false
+        },
+        {
+          "name": "reducedMotion",
+          "type": "string",
+          "description": "Reduced motion preference for prefer.",
+          "required": false
+        },
+        {
+          "name": "width",
+          "type": "number",
+          "description": "Viewport width for prefer.",
+          "required": false
+        },
+        {
+          "name": "height",
+          "type": "number",
+          "description": "Viewport height for prefer.",
+          "required": false
+        },
+        {
+          "name": "mobile",
+          "type": "boolean",
+          "description": "Mobile viewport flag for prefer.",
+          "required": false
+        },
+        {
+          "name": "json",
+          "type": "boolean",
+          "description": "Return raw JSON result instead of formatted text.",
           "required": false
         }
       ]

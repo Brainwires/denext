@@ -156,6 +156,8 @@ entry = [
   # Build/codegen scripts run via `deno task`, not imported — declare them so they
   # aren't reported as unused files (e.g. scripts/gen-*.ts feed the docs site).
   "scripts/*.ts",
+  "scripts/bench/*.ts",
+  "scripts/parity/node-ecosystem-matrix.ts",
   # CI-only scripts run via `deno run` from a workflow (e.g. the desktop secureStore round-trip).
   "scripts/ci/*.ts",
   # An example's script run by its own `deno task` (the supabase-js walk-through).

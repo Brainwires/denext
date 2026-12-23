@@ -1,0 +1,310 @@
+{
+  "schema": 1,
+  "environment": {
+    "generatedAt": "2026-12-23T16:25:30.396Z",
+    "os": "darwin",
+    "arch": "aarch64",
+    "denoVersion": "3.0.0-denext.52",
+    "v8Version": "15.9.128.65-rusty",
+    "typescriptVersion": "6.0.3",
+    "denextRuntime": "denext 3.0.0-denext.52 (Brainwires)",
+    "cpuCount": 18
+  },
+  "workloads": [
+    {
+      "id": "jsx.createTree.50rows",
+      "label": "JSX tree creation (50 rows)",
+      "category": "jsx",
+      "stats": {
+        "samples": 40,
+        "opsPerSample": 25,
+        "opsPerSec": 70389.52153426576,
+        "meanMs": 0.01481703999999998,
+        "minMs": 0.012648320000000126,
+        "maxMs": 0.02103336000000013,
+        "p50Ms": 0.014206660000000114,
+        "p95Ms": 0.01993390400000001,
+        "p99Ms": 0.020942349600000017
+      },
+      "meta": {
+        "rows": 50
+      }
+    },
+    {
+      "id": "ssr.renderToString.50rows",
+      "label": "SSR renderToString (50 rows)",
+      "category": "ssr",
+      "stats": {
+        "samples": 40,
+        "opsPerSample": 15,
+        "opsPerSec": 14548.388911411961,
+        "meanMs": 0.07088833666666666,
+        "minMs": 0.06364726666666722,
+        "maxMs": 0.10582226666666657,
+        "p50Ms": 0.06873613333333328,
+        "p95Ms": 0.08024208333333385,
+        "p99Ms": 0.10282683266666637
+      },
+      "meta": {
+        "rows": 50,
+        "htmlBytes": 16930
+      }
+    },
+    {
+      "id": "router.match.100routes",
+      "label": "Router match (100+ routes)",
+      "category": "router",
+      "stats": {
+        "samples": 40,
+        "opsPerSample": 500,
+        "opsPerSec": 5577524.8060413785,
+        "meanMs": 0.00019936049999999458,
+        "minMs": 0.0001673319999999876,
+        "maxMs": 0.0005371679999999515,
+        "p50Ms": 0.0001792910000000063,
+        "p95Ms": 0.0003016992999999899,
+        "p99Ms": 0.0004566969599999651
+      },
+      "meta": {
+        "routes": 151
+      }
+    },
+    {
+      "id": "http.inProcessApi",
+      "label": "In-process API route handler",
+      "category": "http",
+      "stats": {
+        "samples": 40,
+        "opsPerSample": 25,
+        "opsPerSec": 48857.94552339135,
+        "meanMs": 0.020496998000000103,
+        "minMs": 0.010898320000000012,
+        "maxMs": 0.03734832000000097,
+        "p50Ms": 0.020467499999999746,
+        "p95Ms": 0.033581750000000216,
+        "p99Ms": 0.03685562520000034
+      }
+    },
+    {
+      "id": "http.inProcessPageSsr",
+      "label": "In-process SSR page route",
+      "category": "http",
+      "stats": {
+        "samples": 40,
+        "opsPerSample": 12,
+        "opsPerSec": 10064.648592794427,
+        "meanMs": 0.10225129999999968,
+        "minMs": 0.08289583333333184,
+        "maxMs": 0.18046524999999983,
+        "p50Ms": 0.09935766666666623,
+        "p95Ms": 0.12996982083333286,
+        "p99Ms": 0.1616030949999996
+      }
+    },
+    {
+      "id": "startup.runtimeColdStart",
+      "label": "Denext runtime cold start (boot + SSR)",
+      "category": "startup",
+      "stats": {
+        "samples": 7,
+        "opsPerSample": 1,
+        "opsPerSec": 19.67106710404892,
+        "meanMs": 50.48462499999999,
+        "minMs": 46.47737499999994,
+        "maxMs": 53.83170799999999,
+        "p50Ms": 50.836082999999974,
+        "p95Ms": 53.51637049999999,
+        "p99Ms": 53.76864049999999
+      },
+      "meta": {
+        "runs": 7
+      }
+    },
+    {
+      "id": "build.minimalApp",
+      "label": "Client bundle + app build (minimal fixture)",
+      "category": "build",
+      "stats": {
+        "samples": 3,
+        "opsPerSample": 1,
+        "opsPerSec": 1.8110953609605516,
+        "meanMs": 582.5594576666666,
+        "minMs": 491.33441600000015,
+        "maxMs": 704.191916,
+        "p50Ms": 552.1520409999998,
+        "p95Ms": 688.9879285,
+        "p99Ms": 701.1511184999999
+      },
+      "meta": {
+        "runs": 3,
+        "emittedJsBytes": 112289
+      }
+    }
+  ],
+  "ipcComparison": [
+    {
+      "payloadBytes": 1024,
+      "binary": {
+        "samples": 30,
+        "opsPerSample": 200,
+        "opsPerSec": 3292181.069965847,
+        "meanMs": 0.00034921466666719425,
+        "minMs": 0.0002897900000016307,
+        "maxMs": 0.0006772900000009941,
+        "p50Ms": 0.00030374999999935423,
+        "p95Ms": 0.0005535427499997921,
+        "p99Ms": 0.0006511914500007835,
+        "mbPerSec": 3215.0205761385223
+      },
+      "jsonBase64": {
+        "samples": 30,
+        "opsPerSample": 200,
+        "opsPerSec": 326430.4180921144,
+        "meanMs": 0.0035764511666664016,
+        "minMs": 0.0024866649999989933,
+        "maxMs": 0.011090624999999363,
+        "p50Ms": 0.0030634399999996727,
+        "p95Ms": 0.00559701975000064,
+        "p99Ms": 0.00954299069999959,
+        "mbPerSec": 318.77970516808045
+      },
+      "speedup": 10.085399176975097
+    },
+    {
+      "payloadBytes": 65536,
+      "binary": {
+        "samples": 30,
+        "opsPerSample": 20,
+        "opsPerSec": 191769.26322251512,
+        "meanMs": 0.005295213333332261,
+        "minMs": 0.004727099999990969,
+        "maxMs": 0.008083349999992606,
+        "p50Ms": 0.005214599999999336,
+        "p95Ms": 0.005760849999996935,
+        "p99Ms": 0.0074163499999951935,
+        "mbPerSec": 11985.578951407195
+      },
+      "jsonBase64": {
+        "samples": 30,
+        "opsPerSample": 20,
+        "opsPerSec": 9064.728506849187,
+        "meanMs": 0.11007528000000244,
+        "minMs": 0.1044396000000006,
+        "maxMs": 0.11768750000001091,
+        "p50Ms": 0.11031769999999597,
+        "p95Ms": 0.11434904749998849,
+        "p99Ms": 0.116812062500004,
+        "mbPerSec": 566.5455316780742
+      },
+      "speedup": 21.15554404940168
+    },
+    {
+      "payloadBytes": 262144,
+      "binary": {
+        "samples": 30,
+        "opsPerSample": 6,
+        "opsPerSec": 68571.42857135729,
+        "meanMs": 0.013580066666680875,
+        "minMs": 0.006743000000066483,
+        "maxMs": 0.019326333333310686,
+        "p50Ms": 0.014583333333348492,
+        "p95Ms": 0.01830344166666388,
+        "p99Ms": 0.01909674999997454,
+        "mbPerSec": 17142.857142839322
+      },
+      "jsonBase64": {
+        "samples": 30,
+        "opsPerSample": 6,
+        "opsPerSec": 2319.811986971126,
+        "meanMs": 0.4346315111111102,
+        "minMs": 0.4117639999999483,
+        "maxMs": 0.49284033333333355,
+        "p50Ms": 0.43106941666667353,
+        "p95Ms": 0.4650836750000128,
+        "p99Ms": 0.48819023166667574,
+        "mbPerSec": 579.9529967427815
+      },
+      "speedup": 29.559045714255454
+    }
+  ],
+  "adapters": [
+    {
+      "tool": "node",
+      "status": "measured",
+      "version": "v26.14.0",
+      "workloads": [
+        {
+          "id": "node.coldStart",
+          "label": "node cold start",
+          "category": "startup",
+          "stats": {
+            "samples": 5,
+            "opsPerSample": 1,
+            "opsPerSec": 13.54227565998176,
+            "meanMs": 82.76317499999996,
+            "minMs": 70.19754199999988,
+            "maxMs": 105.0980410000002,
+            "p50Ms": 73.84283300000016,
+            "p95Ms": 102.94992460000012,
+            "p99Ms": 104.66841772000018
+          },
+          "meta": {
+            "runs": 5
+          }
+        },
+        {
+          "id": "node.ipc.binary.64kb",
+          "label": "node binary IPC (64 KB)",
+          "category": "ipc",
+          "stats": {
+            "samples": 25,
+            "opsPerSample": 20,
+            "opsPerSec": 181955.47549514737,
+            "meanMs": 0.005524671999999995,
+            "minMs": 0.004391649999999992,
+            "maxMs": 0.008489599999999963,
+            "p50Ms": 0.005495849999999969,
+            "p95Ms": 0.006481660000000031,
+            "p99Ms": 0.00804359599999998
+          }
+        },
+        {
+          "id": "node.ipc.jsonBase64.64kb",
+          "label": "node base64-JSON IPC (64 KB)",
+          "category": "ipc",
+          "stats": {
+            "samples": 25,
+            "opsPerSample": 20,
+            "opsPerSec": 22346.36871508381,
+            "meanMs": 0.048357830000000025,
+            "minMs": 0.0399812500000003,
+            "maxMs": 0.0990354,
+            "p50Ms": 0.04474999999999998,
+            "p95Ms": 0.06806044,
+            "p99Ms": 0.09229441199999995
+          }
+        }
+      ]
+    },
+    {
+      "tool": "bun",
+      "status": "not installed",
+      "note": "bun not found on PATH"
+    },
+    {
+      "tool": "next",
+      "status": "not installed",
+      "note": "next CLI not found on PATH"
+    },
+    {
+      "tool": "tauri",
+      "status": "not installed",
+      "note": "cargo-tauri not found on PATH"
+    },
+    {
+      "tool": "electron",
+      "status": "not installed",
+      "note": "electron binary not found on PATH"
+    }
+  ]
+}

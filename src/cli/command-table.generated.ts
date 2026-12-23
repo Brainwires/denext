@@ -66,6 +66,9 @@ const LOADERS: readonly CommandLoader[] = [
   spec("./commands/dashboard.ts", "dashboardCommand"),
   spec("./commands/dashboard.ts", "dashboardLogsCommand"),
   spec("./commands/mcp.ts", "mcpCommand"),
+  spec("./commands/verify.ts", "verifyCommand"),
+  spec("./commands/drive.ts", "driveCommand"),
+  spec("./commands/skill.ts", "skillCommand"),
   factory("./commands/commands.ts", "makeCommandsCommand"),
   factory("./commands/completions.ts", "makeCompletionsCommand"),
 ];

@@ -1,0 +1,824 @@
+{
+  "schema": 1,
+  "targetNodeVersion": "26.15.1",
+  "categories": [
+    { "id": "web-frameworks", "label": "Web Frameworks & HTTP Middleware" },
+    { "id": "orm-and-databases", "label": "ORMs & Database Drivers" },
+    { "id": "queues-and-realtime", "label": "Queues, RPC & Realtime" },
+    { "id": "bundlers-and-build", "label": "Bundlers & Build Tooling" },
+    { "id": "test-runners", "label": "Test Runners & Assertions" },
+    { "id": "observability-and-logging", "label": "Observability, Metrics & Logging" },
+    { "id": "validation-and-utils", "label": "Validation, HTTP Clients & Utilities" },
+    { "id": "crypto-and-auth", "label": "Crypto, JWT & Authentication" },
+    { "id": "native-and-media", "label": "Native Addons, Media & Archives" }
+  ],
+  "packages": [
+    {
+      "name": "express",
+      "category": "web-frameworks",
+      "version": "^5.0.0",
+      "description": "Minimalist Node.js HTTP web framework",
+      "nativeAddon": false,
+      "smokeCode": "import express from 'npm:express@^5.0.0'; const app = express(); app.get('/ok', (_req, res) => res.send('ok')); if (typeof app.listen !== 'function') throw new Error('express app invalid');"
+    },
+    {
+      "name": "fastify",
+      "category": "web-frameworks",
+      "version": "^5.0.0",
+      "description": "High-throughput schema-driven Node.js web framework",
+      "nativeAddon": false,
+      "smokeCode": "import Fastify from 'npm:fastify@^5.0.0'; const app = Fastify(); app.get('/ping', async () => ({ ok: true })); const res = await app.inject({ method: 'GET', url: '/ping' }); if (res.statusCode !== 200) throw new Error('fastify inject failed'); await app.close();"
+    },
+    {
+      "name": "hono",
+      "category": "web-frameworks",
+      "version": "^4.0.0",
+      "description": "Ultrafast Web Standards router and framework",
+      "nativeAddon": false,
+      "smokeCode": "import { Hono } from 'npm:hono@^4.0.0'; const app = new Hono(); app.get('/hi', (c) => c.text('hi')); const res = await app.request('/hi'); if (await res.text() !== 'hi') throw new Error('hono failed');"
+    },
+    {
+      "name": "koa",
+      "category": "web-frameworks",
+      "version": "^2.15.0",
+      "description": "Expressive middleware-based HTTP framework",
+      "nativeAddon": false,
+      "smokeCode": "import Koa from 'npm:koa@^2.15.0'; const app = new Koa(); app.use(async (ctx) => { ctx.body = 'ok'; }); if (typeof app.callback !== 'function') throw new Error('koa failed');"
+    },
+    {
+      "name": "@nestjs/core",
+      "category": "web-frameworks",
+      "version": "^11.0.0",
+      "description": "Progressive TypeScript server framework core",
+      "nativeAddon": false,
+      "smokeCode": "import * as nest from 'npm:@nestjs/core@^11.0.0'; if (typeof nest.NestFactory?.create !== 'function') throw new Error('nestjs core failed');"
+    },
+    {
+      "name": "@trpc/server",
+      "category": "web-frameworks",
+      "version": "^11.0.0",
+      "description": "End-to-end typesafe RPC framework server",
+      "nativeAddon": false,
+      "smokeCode": "import { initTRPC } from 'npm:@trpc/server@^11.0.0'; const t = initTRPC.create(); const router = t.router({ ping: t.procedure.query(() => 'pong') }); const caller = router.createCaller({}); if (await caller.ping() !== 'pong') throw new Error('trpc failed');"
+    },
+    {
+      "name": "polka",
+      "category": "web-frameworks",
+      "version": "^0.5.2",
+      "description": "Micro web server alternative to Express",
+      "nativeAddon": false,
+      "smokeCode": "import polka from 'npm:polka@^0.5.2'; const app = polka(); app.get('/ok', (_req, res) => res.end('ok')); if (typeof app.handler !== 'function') throw new Error('polka failed');"
+    },
+    {
+      "name": "connect",
+      "category": "web-frameworks",
+      "version": "^3.7.0",
+      "description": "Extensible HTTP server middleware pipeline",
+      "nativeAddon": false,
+      "smokeCode": "import connect from 'npm:connect@^3.7.0'; const app = connect(); app.use((_req, res) => res.end('ok')); if (typeof app.handle !== 'function') throw new Error('connect failed');"
+    },
+    {
+      "name": "cors",
+      "category": "web-frameworks",
+      "version": "^2.8.5",
+      "description": "Node.js Connect/Express CORS middleware",
+      "nativeAddon": false,
+      "smokeCode": "import cors from 'npm:cors@^2.8.5'; const mw = cors({ origin: 'https://denext.dev' }); if (typeof mw !== 'function') throw new Error('cors failed');"
+    },
+    {
+      "name": "helmet",
+      "category": "web-frameworks",
+      "version": "^8.0.0",
+      "description": "Security HTTP headers middleware for Node.js",
+      "nativeAddon": false,
+      "smokeCode": "import helmet from 'npm:helmet@^8.0.0'; const mw = helmet(); if (typeof mw !== 'function') throw new Error('helmet failed');"
+    },
+    {
+      "name": "compression",
+      "category": "web-frameworks",
+      "version": "^1.7.5",
+      "description": "Node.js gzip/deflate HTTP compression middleware",
+      "nativeAddon": false,
+      "smokeCode": "import compression from 'npm:compression@^1.7.5'; const mw = compression(); if (typeof mw !== 'function') throw new Error('compression failed');"
+    },
+    {
+      "name": "body-parser",
+      "category": "web-frameworks",
+      "version": "^2.0.0",
+      "description": "Node.js request body parsing middleware",
+      "nativeAddon": false,
+      "smokeCode": "import bodyParser from 'npm:body-parser@^2.0.0'; const mw = bodyParser.json(); if (typeof mw !== 'function') throw new Error('body-parser failed');"
+    },
+    {
+      "name": "prisma",
+      "category": "orm-and-databases",
+      "version": "^6.0.0",
+      "description": "Next-generation ORM schema & migration toolkit",
+      "nativeAddon": false,
+      "notes": "Denext also ships a built-in driver adapter at denext/prisma-adapter",
+      "smokeCode": "import pkg from 'npm:prisma@^6.0.0/package.json' with { type: 'json' }; if (pkg.name !== 'prisma') throw new Error('prisma package invalid');"
+    },
+    {
+      "name": "drizzle-orm",
+      "category": "orm-and-databases",
+      "version": "^0.41.0",
+      "description": "TypeScript SQL ORM with zero runtime dependencies",
+      "nativeAddon": false,
+      "smokeCode": "import { sql } from 'npm:drizzle-orm@^0.41.0'; const q = sql`select 1`; if (!q || !q.queryChunks) throw new Error('drizzle-orm failed');"
+    },
+    {
+      "name": "mongoose",
+      "category": "orm-and-databases",
+      "version": "^8.0.0",
+      "description": "MongoDB object modeling for Node.js",
+      "nativeAddon": false,
+      "smokeCode": "import mongoose from 'npm:mongoose@^8.0.0'; const s = new mongoose.Schema({ name: String }); if (!s.path('name')) throw new Error('mongoose failed');"
+    },
+    {
+      "name": "pg",
+      "category": "orm-and-databases",
+      "version": "^8.13.0",
+      "description": "PostgreSQL client for Node.js (node-postgres)",
+      "nativeAddon": false,
+      "smokeCode": "import pg from 'npm:pg@^8.13.0'; if (typeof pg.Client !== 'function' || typeof pg.Pool !== 'function') throw new Error('pg failed');"
+    },
+    {
+      "name": "mysql2",
+      "category": "orm-and-databases",
+      "version": "^3.11.0",
+      "description": "Fast MySQL client for Node.js with prepared statements",
+      "nativeAddon": false,
+      "smokeCode": "import mysql from 'npm:mysql2@^3.11.0'; if (typeof mysql.createConnection !== 'function') throw new Error('mysql2 failed');"
+    },
+    {
+      "name": "ioredis",
+      "category": "orm-and-databases",
+      "version": "^5.4.0",
+      "description": "Full-featured Redis client for Node.js",
+      "nativeAddon": false,
+      "smokeCode": "import Redis from 'npm:ioredis@^5.4.0'; const r = new Redis({ lazyConnect: true }); r.disconnect(); if (typeof r.get !== 'function') throw new Error('ioredis failed');"
+    },
+    {
+      "name": "better-sqlite3",
+      "category": "orm-and-databases",
+      "version": "^11.0.0",
+      "description": "Synchronous SQLite3 driver (N-API / node:sqlite compat)",
+      "nativeAddon": true,
+      "notes": "Denext ships built-in drop-in compat via denext/better-sqlite3 on node:sqlite",
+      "smokeCode": "import { DatabaseSync } from 'node:sqlite'; const db = new DatabaseSync(':memory:'); db.exec('create table t(x int)'); db.prepare('insert into t values (42)').run(); const row = db.prepare('select x from t').get(); if (row?.x !== 42) throw new Error('sqlite compat failed'); db.close();"
+    },
+    {
+      "name": "knex",
+      "category": "orm-and-databases",
+      "version": "^3.1.0",
+      "description": "SQL query builder for Postgres, MySQL, and SQLite",
+      "nativeAddon": false,
+      "smokeCode": "import knex from 'npm:knex@^3.1.0'; const qb = knex({ client: 'pg' }); const q = qb('users').where('id', 1).toSQL(); if (!q.sql.includes('users')) throw new Error('knex failed');"
+    },
+    {
+      "name": "sequelize",
+      "category": "orm-and-databases",
+      "version": "^6.37.0",
+      "description": "Promise-based Node.js ORM for SQL databases",
+      "nativeAddon": false,
+      "smokeCode": "import { DataTypes, Sequelize } from 'npm:sequelize@^6.37.0'; if (typeof Sequelize !== 'function' || !DataTypes.STRING) throw new Error('sequelize failed');"
+    },
+    {
+      "name": "kysely",
+      "category": "orm-and-databases",
+      "version": "^0.27.0",
+      "description": "Type-safe TypeScript SQL query builder",
+      "nativeAddon": false,
+      "smokeCode": "import { DummyDriver, Kysely, PostgresAdapter, PostgresIntrospector, PostgresQueryCompiler } from 'npm:kysely@^0.27.0'; const db = new Kysely({ dialect: { createAdapter: () => new PostgresAdapter(), createDriver: () => new DummyDriver(), createIntrospector: (d) => new PostgresIntrospector(d), createQueryCompiler: () => new PostgresQueryCompiler() } }); const c = db.selectFrom('users').selectAll().compile(); if (!c.sql.includes('users')) throw new Error('kysely failed');"
+    },
+    {
+      "name": "mongodb",
+      "category": "orm-and-databases",
+      "version": "^6.10.0",
+      "description": "Official MongoDB Node.js driver",
+      "nativeAddon": false,
+      "smokeCode": "import { MongoClient, ObjectId } from 'npm:mongodb@^6.10.0'; const id = new ObjectId(); if (typeof MongoClient !== 'function' || id.toHexString().length !== 24) throw new Error('mongodb failed');"
+    },
+    {
+      "name": "redis",
+      "category": "orm-and-databases",
+      "version": "^4.7.0",
+      "description": "Official Node.js Redis client (node-redis)",
+      "nativeAddon": false,
+      "smokeCode": "import { createClient } from 'npm:redis@^4.7.0'; const client = createClient({ url: 'redis://127.0.0.1:6379' }); if (typeof client.connect !== 'function') throw new Error('redis failed');"
+    },
+    {
+      "name": "postgres",
+      "category": "orm-and-databases",
+      "version": "^3.4.5",
+      "description": "Fast full-featured PostgreSQL client (postgres.js)",
+      "nativeAddon": false,
+      "smokeCode": "import postgres from 'npm:postgres@^3.4.5'; if (typeof postgres !== 'function') throw new Error('postgres failed');"
+    },
+    {
+      "name": "bullmq",
+      "category": "queues-and-realtime",
+      "version": "^5.30.0",
+      "description": "Redis-backed message queue and batch processing",
+      "nativeAddon": false,
+      "smokeCode": "import { Queue, Worker } from 'npm:bullmq@^5.30.0'; if (typeof Queue !== 'function' || typeof Worker !== 'function') throw new Error('bullmq failed');"
+    },
+    {
+      "name": "socket.io",
+      "category": "queues-and-realtime",
+      "version": "^4.8.0",
+      "description": "Bidirectional event-based realtime server",
+      "nativeAddon": false,
+      "smokeCode": "import { Server } from 'npm:socket.io@^4.8.0'; const io = new Server(); if (typeof io.on !== 'function' || typeof io.emit !== 'function') throw new Error('socket.io failed');"
+    },
+    {
+      "name": "socket.io-client",
+      "category": "queues-and-realtime",
+      "version": "^4.8.0",
+      "description": "Socket.IO realtime client",
+      "nativeAddon": false,
+      "smokeCode": "import { io } from 'npm:socket.io-client@^4.8.0'; if (typeof io !== 'function') throw new Error('socket.io-client failed');"
+    },
+    {
+      "name": "ws",
+      "category": "queues-and-realtime",
+      "version": "^8.18.0",
+      "description": "Simple, fast WebSocket client and server for Node.js",
+      "nativeAddon": false,
+      "smokeCode": "import WebSocket, { WebSocketServer } from 'npm:ws@^8.18.0'; if (typeof WebSocket !== 'function' || typeof WebSocketServer !== 'function') throw new Error('ws failed');"
+    },
+    {
+      "name": "@grpc/grpc-js",
+      "category": "queues-and-realtime",
+      "version": "^1.12.0",
+      "description": "Pure-JavaScript gRPC client and server for Node.js",
+      "nativeAddon": false,
+      "smokeCode": "import * as grpc from 'npm:@grpc/grpc-js@^1.12.0'; const meta = new grpc.Metadata(); meta.set('x-test', '1'); if (meta.get('x-test')[0] !== '1') throw new Error('grpc-js failed');"
+    },
+    {
+      "name": "amqplib",
+      "category": "queues-and-realtime",
+      "version": "^0.10.5",
+      "description": "AMQP 0-9-1 client library for RabbitMQ",
+      "nativeAddon": false,
+      "smokeCode": "import amqp from 'npm:amqplib@^0.10.5'; if (typeof amqp.connect !== 'function') throw new Error('amqplib failed');"
+    },
+    {
+      "name": "kafkajs",
+      "category": "queues-and-realtime",
+      "version": "^2.2.4",
+      "description": "Modern Apache Kafka client for Node.js",
+      "nativeAddon": false,
+      "smokeCode": "import { Kafka } from 'npm:kafkajs@^2.2.4'; const k = new Kafka({ clientId: 'smoke', brokers: ['127.0.0.1:9092'] }); if (typeof k.producer !== 'function') throw new Error('kafkajs failed');"
+    },
+    {
+      "name": "mqtt",
+      "category": "queues-and-realtime",
+      "version": "^5.10.0",
+      "description": "MQTT protocol client for Node.js and browsers",
+      "nativeAddon": false,
+      "smokeCode": "import mqtt from 'npm:mqtt@^5.10.0'; if (typeof mqtt.connect !== 'function') throw new Error('mqtt failed');"
+    },
+    {
+      "name": "vite",
+      "category": "bundlers-and-build",
+      "version": "^6.0.0",
+      "description": "Frontend build tool and dev server",
+      "nativeAddon": false,
+      "smokeCode": "import * as vite from 'npm:vite@^6.0.0'; if (typeof vite.createServer !== 'function' || typeof vite.build !== 'function') throw new Error('vite failed');"
+    },
+    {
+      "name": "esbuild",
+      "category": "bundlers-and-build",
+      "version": "^0.25.0",
+      "description": "Extremely fast JavaScript/TypeScript bundler and minifier",
+      "nativeAddon": true,
+      "notes": "Denext also ships a pinned esbuild binary inside its toolchain",
+      "smokeCode": "import * as esbuild from 'npm:esbuild@^0.25.0'; const out = await esbuild.transform('const x: number = 1;', { loader: 'ts' }); if (!out.code.includes('const x = 1')) throw new Error('esbuild failed'); await esbuild.stop();"
+    },
+    {
+      "name": "rollup",
+      "category": "bundlers-and-build",
+      "version": "^4.30.0",
+      "description": "ES module bundler for JavaScript libraries and apps",
+      "nativeAddon": true,
+      "smokeCode": "import { rollup } from 'npm:rollup@^4.30.0'; if (typeof rollup !== 'function') throw new Error('rollup failed');"
+    },
+    {
+      "name": "webpack",
+      "category": "bundlers-and-build",
+      "version": "^5.97.0",
+      "description": "Static module bundler for JavaScript applications",
+      "nativeAddon": false,
+      "smokeCode": "import webpack from 'npm:webpack@^5.97.0'; if (typeof webpack !== 'function') throw new Error('webpack failed');"
+    },
+    {
+      "name": "postcss",
+      "category": "bundlers-and-build",
+      "version": "^8.4.49",
+      "description": "CSS AST parser and transformation pipeline",
+      "nativeAddon": false,
+      "smokeCode": "import postcss from 'npm:postcss@^8.4.49'; const r = await postcss([]).process('a { color: red; }', { from: undefined }); if (!r.css.includes('color: red')) throw new Error('postcss failed');"
+    },
+    {
+      "name": "tailwindcss",
+      "category": "bundlers-and-build",
+      "version": "^4.0.0",
+      "description": "Utility-first CSS framework compiler",
+      "nativeAddon": false,
+      "smokeCode": "import * as tw from 'npm:tailwindcss@^4.0.0'; if (typeof tw.compile !== 'function') throw new Error('tailwindcss failed');"
+    },
+    {
+      "name": "autoprefixer",
+      "category": "bundlers-and-build",
+      "version": "^10.4.20",
+      "description": "PostCSS plugin to add vendor prefixes",
+      "nativeAddon": false,
+      "smokeCode": "import autoprefixer from 'npm:autoprefixer@^10.4.20'; const p = autoprefixer(); if (!p || p.postcssPlugin !== 'autoprefixer') throw new Error('autoprefixer failed');"
+    },
+    {
+      "name": "tsup",
+      "category": "bundlers-and-build",
+      "version": "^8.3.0",
+      "description": "Zero-config TypeScript library bundler powered by esbuild",
+      "nativeAddon": false,
+      "smokeCode": "import * as tsup from 'npm:tsup@^8.3.0'; if (typeof tsup.build !== 'function') throw new Error('tsup failed');"
+    },
+    {
+      "name": "unbuild",
+      "category": "bundlers-and-build",
+      "version": "^3.3.0",
+      "description": "Unified JavaScript build system",
+      "nativeAddon": false,
+      "smokeCode": "import * as unbuild from 'npm:unbuild@^3.3.0'; if (typeof unbuild.build !== 'function') throw new Error('unbuild failed');"
+    },
+    {
+      "name": "lightningcss",
+      "category": "bundlers-and-build",
+      "version": "^1.29.0",
+      "description": "Rust-based CSS parser, transformer, and minifier",
+      "nativeAddon": true,
+      "notes": "Denext also ships @denext/lightningcss as a zero-N-API WASM package",
+      "smokeCode": "import { transform } from 'npm:lightningcss@^1.29.0'; const res = transform({ filename: 'a.css', code: new TextEncoder().encode('.a { color: red; }'), minify: true }); if (!new TextDecoder().decode(res.code).includes('.a{color:red}')) throw new Error('lightningcss failed');"
+    },
+    {
+      "name": "vitest",
+      "category": "test-runners",
+      "version": "^3.0.0",
+      "description": "Vite-native unit test framework",
+      "nativeAddon": false,
+      "notes": "Denext's Deno runtime also provides built-in Vitest/Jest API compatibility in deno test",
+      "smokeCode": "import * as vitestNode from 'npm:vitest@^3.0.0/node'; if (typeof vitestNode.createVitest !== 'function') throw new Error('vitest/node failed');"
+    },
+    {
+      "name": "jest",
+      "category": "test-runners",
+      "version": "^29.7.0",
+      "description": "Delightful JavaScript testing framework",
+      "nativeAddon": false,
+      "smokeCode": "import jest from 'npm:jest@^29.7.0'; if (typeof jest.run !== 'function') throw new Error('jest failed');"
+    },
+    {
+      "name": "mocha",
+      "category": "test-runners",
+      "version": "^11.0.0",
+      "description": "Feature-rich Node.js test runner",
+      "nativeAddon": false,
+      "smokeCode": "import Mocha from 'npm:mocha@^11.0.0'; const m = new Mocha(); if (typeof m.run !== 'function') throw new Error('mocha failed');"
+    },
+    {
+      "name": "playwright-core",
+      "category": "test-runners",
+      "version": "^1.50.0",
+      "description": "Cross-browser automation and end-to-end testing engine",
+      "nativeAddon": false,
+      "smokeCode": "import * as pw from 'npm:playwright-core@^1.50.0'; if (!pw.chromium || !pw.firefox) throw new Error('playwright-core failed');"
+    },
+    {
+      "name": "supertest",
+      "category": "test-runners",
+      "version": "^7.0.0",
+      "description": "HTTP assertions library for testing Node.js servers",
+      "nativeAddon": false,
+      "smokeCode": "import request from 'npm:supertest@^7.0.0'; if (typeof request !== 'function') throw new Error('supertest failed');"
+    },
+    {
+      "name": "chai",
+      "category": "test-runners",
+      "version": "^5.1.0",
+      "description": "BDD/TDD assertion library for Node.js",
+      "nativeAddon": false,
+      "smokeCode": "import { expect } from 'npm:chai@^5.1.0'; expect({ a: 1 }).to.deep.equal({ a: 1 });"
+    },
+    {
+      "name": "sinon",
+      "category": "test-runners",
+      "version": "^19.0.0",
+      "description": "Standalone test spies, stubs, and mocks",
+      "nativeAddon": false,
+      "smokeCode": "import sinon from 'npm:sinon@^19.0.0'; const spy = sinon.spy(); spy(1); if (!spy.calledOnceWith(1)) throw new Error('sinon failed');"
+    },
+    {
+      "name": "nock",
+      "category": "test-runners",
+      "version": "^14.0.0",
+      "description": "HTTP server mocking and expectations library for Node.js",
+      "nativeAddon": false,
+      "smokeCode": "import nock from 'npm:nock@^14.0.0'; if (typeof nock !== 'function') throw new Error('nock failed');"
+    },
+    {
+      "name": "pino",
+      "category": "observability-and-logging",
+      "version": "^9.6.0",
+      "description": "Super-fast, low-overhead JSON logger for Node.js",
+      "nativeAddon": false,
+      "smokeCode": "import pino from 'npm:pino@^9.6.0'; const log = pino({ enabled: false }); log.info({ ok: true }, 'hi'); if (typeof log.child !== 'function') throw new Error('pino failed');"
+    },
+    {
+      "name": "winston",
+      "category": "observability-and-logging",
+      "version": "^3.17.0",
+      "description": "Multi-transport async logging library",
+      "nativeAddon": false,
+      "smokeCode": "import winston from 'npm:winston@^3.17.0'; const log = winston.createLogger({ silent: true }); log.info('ok'); if (typeof log.error !== 'function') throw new Error('winston failed');"
+    },
+    {
+      "name": "@opentelemetry/api",
+      "category": "observability-and-logging",
+      "version": "^1.9.0",
+      "description": "OpenTelemetry tracing, metrics, and context API",
+      "nativeAddon": false,
+      "smokeCode": "import { trace } from 'npm:@opentelemetry/api@^1.9.0'; const tracer = trace.getTracer('smoke'); const span = tracer.startSpan('op'); span.end();"
+    },
+    {
+      "name": "@opentelemetry/sdk-trace-base",
+      "category": "observability-and-logging",
+      "version": "^1.30.0",
+      "description": "OpenTelemetry trace SDK base implementation",
+      "nativeAddon": false,
+      "smokeCode": "import { BasicTracerProvider } from 'npm:@opentelemetry/sdk-trace-base@^1.30.0'; const p = new BasicTracerProvider(); if (typeof p.getTracer !== 'function') throw new Error('otel sdk failed');"
+    },
+    {
+      "name": "@sentry/node",
+      "category": "observability-and-logging",
+      "version": "^9.0.0",
+      "description": "Sentry error monitoring and tracing SDK for Node.js",
+      "nativeAddon": false,
+      "smokeCode": "import * as Sentry from 'npm:@sentry/node@^9.0.0'; if (typeof Sentry.captureException !== 'function') throw new Error('sentry failed');"
+    },
+    {
+      "name": "debug",
+      "category": "observability-and-logging",
+      "version": "^4.4.0",
+      "description": "Tiny JavaScript debugging utility",
+      "nativeAddon": false,
+      "smokeCode": "import createDebug from 'npm:debug@^4.4.0'; const d = createDebug('denext:smoke'); d('ok'); if (d.namespace !== 'denext:smoke') throw new Error('debug failed');"
+    },
+    {
+      "name": "consola",
+      "category": "observability-and-logging",
+      "version": "^3.4.0",
+      "description": "Elegant console logger for Node.js and browser",
+      "nativeAddon": false,
+      "smokeCode": "import { createConsola } from 'npm:consola@^3.4.0'; const c = createConsola({ level: 0 }); c.info('ok');"
+    },
+    {
+      "name": "prom-client",
+      "category": "observability-and-logging",
+      "version": "^15.1.0",
+      "description": "Prometheus metrics client for Node.js",
+      "nativeAddon": false,
+      "smokeCode": "import client from 'npm:prom-client@^15.1.0'; const reg = new client.Registry(); const c = new client.Counter({ name: 'test_total', help: 'h', registers: [reg] }); c.inc(); const txt = await reg.metrics(); if (!txt.includes('test_total 1')) throw new Error('prom-client failed');"
+    },
+    {
+      "name": "morgan",
+      "category": "observability-and-logging",
+      "version": "^1.10.0",
+      "description": "HTTP request logger middleware for Node.js",
+      "nativeAddon": false,
+      "smokeCode": "import morgan from 'npm:morgan@^1.10.0'; const mw = morgan('tiny'); if (typeof mw !== 'function') throw new Error('morgan failed');"
+    },
+    {
+      "name": "zod",
+      "category": "validation-and-utils",
+      "version": "^3.24.0",
+      "description": "TypeScript-first schema declaration and validation",
+      "nativeAddon": false,
+      "smokeCode": "import { z } from 'npm:zod@^3.24.0'; const s = z.object({ id: z.number(), name: z.string() }); const v = s.parse({ id: 1, name: 'denext' }); if (v.id !== 1) throw new Error('zod failed');"
+    },
+    {
+      "name": "valibot",
+      "category": "validation-and-utils",
+      "version": "^1.0.0",
+      "description": "Modular, tree-shakeable TypeScript schema library",
+      "nativeAddon": false,
+      "smokeCode": "import * as v from 'npm:valibot@^1.0.0'; const s = v.object({ ok: v.boolean() }); const out = v.parse(s, { ok: true }); if (!out.ok) throw new Error('valibot failed');"
+    },
+    {
+      "name": "yup",
+      "category": "validation-and-utils",
+      "version": "^1.6.0",
+      "description": "Dead-simple object schema validation",
+      "nativeAddon": false,
+      "smokeCode": "import * as yup from 'npm:yup@^1.6.0'; const s = yup.object({ n: yup.number().required() }); const v = await s.validate({ n: 7 }); if (v.n !== 7) throw new Error('yup failed');"
+    },
+    {
+      "name": "ajv",
+      "category": "validation-and-utils",
+      "version": "^8.17.0",
+      "description": "Fast JSON Schema validator",
+      "nativeAddon": false,
+      "smokeCode": "import Ajv from 'npm:ajv@^8.17.0'; const ajv = new Ajv(); const validate = ajv.compile({ type: 'object', properties: { a: { type: 'integer' } }, required: ['a'] }); if (!validate({ a: 1 }) || validate({ a: 'x' })) throw new Error('ajv failed');"
+    },
+    {
+      "name": "lodash",
+      "category": "validation-and-utils",
+      "version": "^4.17.21",
+      "description": "Modular JavaScript utility library",
+      "nativeAddon": false,
+      "smokeCode": "import _ from 'npm:lodash@^4.17.21'; const out = _.chunk([1, 2, 3, 4], 2); if (out.length !== 2 || out[1][1] !== 4) throw new Error('lodash failed');"
+    },
+    {
+      "name": "ramda",
+      "category": "validation-and-utils",
+      "version": "^0.30.0",
+      "description": "Practical functional library for JavaScript",
+      "nativeAddon": false,
+      "smokeCode": "import * as R from 'npm:ramda@^0.30.0'; const out = R.pipe(R.map((x) => x * 2), R.sum)([1, 2, 3]); if (out !== 12) throw new Error('ramda failed');"
+    },
+    {
+      "name": "dayjs",
+      "category": "validation-and-utils",
+      "version": "^1.11.13",
+      "description": "Fast 2KB immutable date library",
+      "nativeAddon": false,
+      "smokeCode": "import dayjs from 'npm:dayjs@^1.11.13'; const s = dayjs('2026-12-23').add(1, 'day').format('YYYY-MM-DD'); if (s !== '2026-12-24') throw new Error('dayjs failed');"
+    },
+    {
+      "name": "date-fns",
+      "category": "validation-and-utils",
+      "version": "^4.1.0",
+      "description": "Modern modular JavaScript date utility library",
+      "nativeAddon": false,
+      "smokeCode": "import { addDays, format } from 'npm:date-fns@^4.1.0'; const s = format(addDays(new Date(2026, 0, 1), 2), 'yyyy-MM-dd'); if (s !== '2026-01-03') throw new Error('date-fns failed');"
+    },
+    {
+      "name": "luxon",
+      "category": "validation-and-utils",
+      "version": "^3.5.0",
+      "description": "Immutable date-time and timezone library",
+      "nativeAddon": false,
+      "smokeCode": "import { DateTime } from 'npm:luxon@^3.5.0'; const dt = DateTime.fromISO('2026-12-23T00:00:00Z', { zone: 'utc' }); if (dt.year !== 2026) throw new Error('luxon failed');"
+    },
+    {
+      "name": "axios",
+      "category": "validation-and-utils",
+      "version": "^1.7.9",
+      "description": "Promise-based HTTP client for browser and Node.js",
+      "nativeAddon": false,
+      "smokeCode": "import axios from 'npm:axios@^1.7.9'; const client = axios.create({ baseURL: 'https://example.invalid' }); if (typeof client.get !== 'function') throw new Error('axios failed');"
+    },
+    {
+      "name": "undici",
+      "category": "validation-and-utils",
+      "version": "^7.0.0",
+      "description": "HTTP/1.1 client written from scratch for Node.js",
+      "nativeAddon": false,
+      "smokeCode": "import * as undici from 'npm:undici@^7.0.0'; if (typeof undici.request !== 'function' || typeof undici.Agent !== 'function') throw new Error('undici failed');"
+    },
+    {
+      "name": "got",
+      "category": "validation-and-utils",
+      "version": "^14.4.0",
+      "description": "Human-friendly HTTP request library for Node.js",
+      "nativeAddon": false,
+      "smokeCode": "import got from 'npm:got@^14.4.0'; const client = got.extend({ prefixUrl: 'https://example.invalid' }); if (typeof client.get !== 'function') throw new Error('got failed');"
+    },
+    {
+      "name": "ky",
+      "category": "validation-and-utils",
+      "version": "^1.7.0",
+      "description": "Tiny Fetch-based HTTP client",
+      "nativeAddon": false,
+      "smokeCode": "import ky from 'npm:ky@^1.7.0'; const api = ky.create({ prefixUrl: 'https://example.invalid' }); if (typeof api.get !== 'function') throw new Error('ky failed');"
+    },
+    {
+      "name": "chalk",
+      "category": "validation-and-utils",
+      "version": "^5.4.0",
+      "description": "Terminal string styling done right",
+      "nativeAddon": false,
+      "smokeCode": "import { Chalk } from 'npm:chalk@^5.4.0'; const c = new Chalk({ level: 3 }); if (!c.green('ok').includes('ok')) throw new Error('chalk failed');"
+    },
+    {
+      "name": "picocolors",
+      "category": "validation-and-utils",
+      "version": "^1.1.1",
+      "description": "Tiny terminal color formatter",
+      "nativeAddon": false,
+      "smokeCode": "import pc from 'npm:picocolors@^1.1.1'; if (!pc.bold('ok').includes('ok')) throw new Error('picocolors failed');"
+    },
+    {
+      "name": "commander",
+      "category": "validation-and-utils",
+      "version": "^13.0.0",
+      "description": "Complete solution for Node.js command-line interfaces",
+      "nativeAddon": false,
+      "smokeCode": "import { Command } from 'npm:commander@^13.0.0'; const prog = new Command(); prog.option('-p, --port <n>', 'port', '3000').parse(['node', 'cli', '-p', '8080']); if (prog.opts().port !== '8080') throw new Error('commander failed');"
+    },
+    {
+      "name": "yargs",
+      "category": "validation-and-utils",
+      "version": "^17.7.2",
+      "description": "Interactive command-line argument parser",
+      "nativeAddon": false,
+      "smokeCode": "import yargs from 'npm:yargs@^17.7.2'; const argv = yargs(['--port', '8080']).parseSync(); if (argv.port !== 8080) throw new Error('yargs failed');"
+    },
+    {
+      "name": "dotenv",
+      "category": "validation-and-utils",
+      "version": "^16.4.7",
+      "description": "Loads environment variables from .env files",
+      "nativeAddon": false,
+      "smokeCode": "import dotenv from 'npm:dotenv@^16.4.7'; const parsed = dotenv.parse('FOO=bar\\nNUM=42'); if (parsed.FOO !== 'bar' || parsed.NUM !== '42') throw new Error('dotenv failed');"
+    },
+    {
+      "name": "uuid",
+      "category": "validation-and-utils",
+      "version": "^11.0.0",
+      "description": "RFC4122/9562 UUID generator and validator",
+      "nativeAddon": false,
+      "smokeCode": "import { v4, validate } from 'npm:uuid@^11.0.0'; const id = v4(); if (!validate(id)) throw new Error('uuid failed');"
+    },
+    {
+      "name": "nanoid",
+      "category": "validation-and-utils",
+      "version": "^5.0.9",
+      "description": "Tiny, URL-friendly unique string ID generator",
+      "nativeAddon": false,
+      "smokeCode": "import { nanoid } from 'npm:nanoid@^5.0.9'; const id = nanoid(16); if (id.length !== 16) throw new Error('nanoid failed');"
+    },
+    {
+      "name": "yaml",
+      "category": "validation-and-utils",
+      "version": "^2.7.0",
+      "description": "YAML 1.2 parser and stringifier",
+      "nativeAddon": false,
+      "smokeCode": "import YAML from 'npm:yaml@^2.7.0'; const obj = YAML.parse('a: 1\\nb: [2, 3]'); if (obj.a !== 1 || obj.b.length !== 2) throw new Error('yaml failed');"
+    },
+    {
+      "name": "marked",
+      "category": "validation-and-utils",
+      "version": "^15.0.0",
+      "description": "Fast Markdown parser and HTML compiler",
+      "nativeAddon": false,
+      "smokeCode": "import { marked } from 'npm:marked@^15.0.0'; const html = await marked.parse('# Hello'); if (!html.includes('<h1>Hello</h1>')) throw new Error('marked failed');"
+    },
+    {
+      "name": "cheerio",
+      "category": "validation-and-utils",
+      "version": "^1.0.0",
+      "description": "Fast, flexible HTML parser with jQuery-like selectors",
+      "nativeAddon": false,
+      "smokeCode": "import * as cheerio from 'npm:cheerio@^1.0.0'; const $ = cheerio.load('<h1 class=\"t\">Hi</h1>'); if ($('h1.t').text() !== 'Hi') throw new Error('cheerio failed');"
+    },
+    {
+      "name": "semver",
+      "category": "validation-and-utils",
+      "version": "^7.6.3",
+      "description": "Semantic versioner for npm",
+      "nativeAddon": false,
+      "smokeCode": "import semver from 'npm:semver@^7.6.3'; if (!semver.satisfies('5.0.1', '^5.0.0')) throw new Error('semver failed');"
+    },
+    {
+      "name": "jsonwebtoken",
+      "category": "crypto-and-auth",
+      "version": "^9.0.2",
+      "description": "JSON Web Token signing and verification for Node.js",
+      "nativeAddon": false,
+      "smokeCode": "import jwt from 'npm:jsonwebtoken@^9.0.2'; const tok = jwt.sign({ sub: 'u1' }, 'secret'); const dec = jwt.verify(tok, 'secret'); if (dec.sub !== 'u1') throw new Error('jsonwebtoken failed');"
+    },
+    {
+      "name": "jose",
+      "category": "crypto-and-auth",
+      "version": "^5.9.6",
+      "description": "Universal WebCrypto JWS/JWE/JWT/JWK implementation",
+      "nativeAddon": false,
+      "smokeCode": "import { jwtVerify, SignJWT } from 'npm:jose@^5.9.6'; const key = new TextEncoder().encode('super-secret-key-32-bytes-long!!'); const tok = await new SignJWT({ ok: true }).setProtectedHeader({ alg: 'HS256' }).sign(key); const { payload } = await jwtVerify(tok, key); if (!payload.ok) throw new Error('jose failed');"
+    },
+    {
+      "name": "bcryptjs",
+      "category": "crypto-and-auth",
+      "version": "^2.4.3",
+      "description": "Pure-JS bcrypt password hashing library",
+      "nativeAddon": false,
+      "smokeCode": "import bcrypt from 'npm:bcryptjs@^2.4.3'; const hash = bcrypt.hashSync('pass', 4); if (!bcrypt.compareSync('pass', hash)) throw new Error('bcryptjs failed');"
+    },
+    {
+      "name": "argon2",
+      "category": "crypto-and-auth",
+      "version": "^0.41.1",
+      "description": "Argon2 password hashing bindings (N-API)",
+      "nativeAddon": true,
+      "smokeCode": "import argon2 from 'npm:argon2@^0.41.1'; const h = await argon2.hash('secret', { timeCost: 2, memoryCost: 4096 }); if (!(await argon2.verify(h, 'secret'))) throw new Error('argon2 failed');"
+    },
+    {
+      "name": "passport",
+      "category": "crypto-and-auth",
+      "version": "^0.7.0",
+      "description": "Express-compatible authentication middleware",
+      "nativeAddon": false,
+      "smokeCode": "import passport from 'npm:passport@^0.7.0'; if (typeof passport.authenticate !== 'function') throw new Error('passport failed');"
+    },
+    {
+      "name": "oauth4webapi",
+      "category": "crypto-and-auth",
+      "version": "^3.1.0",
+      "description": "OpenID Connect and OAuth 2.0 client built on Web Crypto",
+      "nativeAddon": false,
+      "smokeCode": "import * as oauth from 'npm:oauth4webapi@^3.1.0'; const v = oauth.generateRandomCodeVerifier(); if (v.length < 32) throw new Error('oauth4webapi failed');"
+    },
+    {
+      "name": "otplib",
+      "category": "crypto-and-auth",
+      "version": "^12.0.1",
+      "description": "One-Time Password (TOTP/HOTP) library",
+      "nativeAddon": false,
+      "smokeCode": "import { authenticator } from 'npm:otplib@^12.0.1'; const sec = authenticator.generateSecret(); const tok = authenticator.generate(sec); if (!authenticator.verify({ token: tok, secret: sec })) throw new Error('otplib failed');"
+    },
+    {
+      "name": "tweetnacl",
+      "category": "crypto-and-auth",
+      "version": "^1.0.3",
+      "description": "Port of TweetNaCl cryptographic library to JavaScript",
+      "nativeAddon": false,
+      "smokeCode": "import nacl from 'npm:tweetnacl@^1.0.3'; const kp = nacl.sign.keyPair(); const msg = new Uint8Array([1, 2, 3]); const sig = nacl.sign.detached(msg, kp.secretKey); if (!nacl.sign.detached.verify(msg, sig, kp.publicKey)) throw new Error('tweetnacl failed');"
+    },
+    {
+      "name": "sharp",
+      "category": "native-and-media",
+      "version": "^0.33.5",
+      "description": "High-performance libvips image processing (N-API)",
+      "nativeAddon": true,
+      "notes": "Denext also ships @denext/photon and @denext/avif as zero-N-API WASM image packages",
+      "smokeCode": "import sharp from 'npm:sharp@^0.33.5'; const buf = await sharp({ create: { width: 4, height: 4, channels: 4, background: { r: 255, g: 0, b: 0, alpha: 1 } } }).png().toBuffer(); if (buf.byteLength < 10) throw new Error('sharp failed');"
+    },
+    {
+      "name": "canvas",
+      "category": "native-and-media",
+      "version": "^3.0.0",
+      "description": "Cairo-backed HTML5 Canvas implementation for Node.js (N-API)",
+      "nativeAddon": true,
+      "notes": "Denext also ships @denext/skia for cross-platform GPU/CPU 2D canvas & charts",
+      "smokeCode": "import { createCanvas } from 'npm:canvas@^3.0.0'; const c = createCanvas(16, 16); const ctx = c.getContext('2d'); ctx.fillRect(0, 0, 16, 16); if (c.toBuffer('image/png').byteLength < 10) throw new Error('canvas failed');"
+    },
+    {
+      "name": "pdf-lib",
+      "category": "native-and-media",
+      "version": "^1.17.1",
+      "description": "Create and modify PDF documents in pure TypeScript",
+      "nativeAddon": false,
+      "smokeCode": "import { PDFDocument } from 'npm:pdf-lib@^1.17.1'; const doc = await PDFDocument.create(); doc.addPage(); const bytes = await doc.save(); if (bytes.byteLength < 100) throw new Error('pdf-lib failed');"
+    },
+    {
+      "name": "exceljs",
+      "category": "native-and-media",
+      "version": "^4.4.0",
+      "description": "Excel workbook reader and writer",
+      "nativeAddon": false,
+      "smokeCode": "import ExcelJS from 'npm:exceljs@^4.4.0'; const wb = new ExcelJS.Workbook(); const ws = wb.addWorksheet('Data'); ws.addRow([1, 'denext']); if (ws.rowCount !== 1) throw new Error('exceljs failed');"
+    },
+    {
+      "name": "archiver",
+      "category": "native-and-media",
+      "version": "^7.0.1",
+      "description": "Streaming interface for ZIP and TAR archive generation",
+      "nativeAddon": false,
+      "smokeCode": "import archiver from 'npm:archiver@^7.0.1'; const a = archiver('zip'); if (typeof a.append !== 'function') throw new Error('archiver failed');"
+    },
+    {
+      "name": "tar",
+      "category": "native-and-media",
+      "version": "^7.4.3",
+      "description": "Full-featured tar archive pack and unpack for Node.js",
+      "nativeAddon": false,
+      "smokeCode": "import * as tar from 'npm:tar@^7.4.3'; if (typeof tar.c !== 'function' || typeof tar.x !== 'function') throw new Error('tar failed');"
+    },
+    {
+      "name": "fflate",
+      "category": "native-and-media",
+      "version": "^0.8.2",
+      "description": "High-performance pure-JS compression & ZIP library",
+      "nativeAddon": false,
+      "smokeCode": "import { gunzipSync, gzipSync } from 'npm:fflate@^0.8.2'; const raw = new TextEncoder().encode('hello denext'); const back = new TextDecoder().decode(gunzipSync(gzipSync(raw))); if (back !== 'hello denext') throw new Error('fflate failed');"
+    },
+    {
+      "name": "mime-types",
+      "category": "native-and-media",
+      "version": "^2.1.35",
+      "description": "MIME content-type lookup and extension resolver",
+      "nativeAddon": false,
+      "smokeCode": "import mime from 'npm:mime-types@^2.1.35'; if (mime.lookup('page.html') !== 'text/html') throw new Error('mime-types failed');"
+    }
+  ]
+}

@@ -660,6 +660,7 @@ function migrateOptions(ctx: CommandContext): MigrateOptions {
   const proxyCsv = ctx.flags.proxy as string | undefined;
   return {
     desktop: ctx.flags.desktop === true,
+    codemod: ctx.flags.codemod === true,
     backend: ctx.flags.backend as string | undefined,
     from: ctx.flags.from as string | undefined,
     proxyPrefixes: proxyCsv ? proxyCsv.split(",").map((s) => s.trim()).filter(Boolean) : undefined,

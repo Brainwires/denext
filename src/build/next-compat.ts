@@ -374,6 +374,8 @@ function platformRuntimeEntries(u: EntryUrl): Record<string, string> {
     // the unbundled dev loop can serve them like the other `denext/*` client modules).
     "desktop-client": u("src/desktop/client.ts"),
     "desktop-window": u("src/desktop/window.ts"),
+    "desktop-binary-channel": u("src/desktop/binary-channel.ts"),
+    "desktop-power-monitor": u("src/desktop/power-monitor.ts"),
     "desktop-app": u("src/desktop/app.ts"),
     // `denext/desktop/clerk` — `@clerk/electron`'s bridge over the desktop client RPC.
     "desktop-clerk": u("src/desktop/clerk.ts"),
@@ -988,6 +990,8 @@ export const DENEXT_RUNTIME_FILES: Readonly<Record<string, string>> = {
   // The Deno Desktop page APIs (deep-link scheme ownership, the window, the app menu / tray).
   "denext/desktop/client": "desktop-client.js",
   "denext/desktop/window": "desktop-window.js",
+  "denext/desktop/binary-channel": "desktop-binary-channel.js",
+  "denext/desktop/power-monitor": "desktop-power-monitor.js",
   "denext/desktop/app": "desktop-app.js",
   "denext/desktop/clerk": "desktop-clerk.js",
   "denext/updates": "updates.js",
@@ -1093,6 +1097,7 @@ export const DENEXT_SERVER_SUBPATHS: ReadonlySet<string> = new Set([
   "denext/desktop",
   "denext/desktop/sidecar-worker",
   "denext/desktop/updater",
+  "denext/desktop/updater-delta",
   // `denext build --compile`'s entry: the compiled binary's server, jobs and migrations.
   "denext/standalone",
   // Deploy adapters and presets: imported by denext.config.ts, run by `denext build` / `deploy`.

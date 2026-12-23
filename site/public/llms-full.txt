@@ -1844,7 +1844,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `useWindowSize(): WindowSize` — Track the viewport size, re-rendering on resize.
 - `type ValueResult<R> = [Exclude<R, Response | Err<unknown, unknown>>] extends [never] ? unknown : Exclude<R, Response | Err<unknown, unknown>>` — A defineApi handler's returned VALUE type: a returned Response carries no body type, and a returned err(...) is an error envelope, not a body.
 - `class Variable<T>` — A value scoped to an async control flow. Set it for the duration of a callback with run, read the innermost enclosing value with get.
-- `VERSION: "5.0.1"` — The denext framework version.
+- `VERSION: "5.1.0"` — The denext framework version.
 - `interface ViewabilityConfig` — React Native's ViewabilityConfig.
 - `interface ViewabilityConfigCallbackPair<T>` — A viewabilityConfigCallbackPairs entry.
 - `interface ViewableItemsChanged<T>` — What onViewableItemsChanged receives.
@@ -3537,6 +3537,8 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 
 ### `denext/desktop/updater`
 
+- `applyBlockDelta(oldBytes: Uint8Array, deltaBytes: Uint8Array, opts?: ApplyBlockDeltaOptions): Promise<Uint8Array>` — Apply a DNXD v1 binary delta patch to oldBytes, reconstructing the target bytes.
+- `interface ApplyBlockDeltaOptions` — Options for applyBlockDelta.
 - `applyDesktopUpdate(version: string, config: DesktopUpdaterConfig): Promise<void>` — Promote the staged version to the active overlay and flip the "current" pointer atomically. Re-verifies the staged manifest (version + signature, the downgrade floor and the expiry) and re-hashes every staged file BEFORE the swap. The previous version dir is kept for rollback, the accepted sequence is recorded, every other staging folder is deleted, and the new version starts PENDING — desktopBooted must confirm it or the next resolveDesktopUiDir rolls it back.
 - `interface AppUpdateCheck` — The result of checkForAppUpdate.
 - `class AppUpdateError extends Error` — A refusal from the full-app updater, with a machine-readable AppUpdateErrorCode.
@@ -3549,7 +3551,17 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `checkForAppUpdate(config: AppUpdaterConfig): Promise<AppUpdateCheck>` — Fetch and verify the signed manifest. Resolves available: false when it offers the running version; throws on anything that does not verify (see the module's invariants).
 - `checkForDesktopUpdate(config: DesktopUpdaterConfig): Promise<DesktopUpdateCheck>` — Check the feed for a newer, fully-verified UI. Fetches ${feedUrl}/_denext/ota.json, validates its shape, RECOMPUTES the version and refuses a mismatch, VERIFIES the ECDSA signature, and refuses a non-monotonic sequence — all BEFORE reporting anything as available. A version equal to the active overlay resolves { available: false }.
 - `confirmAppUpdate(): boolean` — Confirm the running version after an update, once the app has shown it is healthy (its window loaded, its backend answered): the update is final, and the previous app is moved aside and deleted in the background (the call does not wait for the deletion). An update not confirmed by its next launch is rolled back and that version is refused from then on. A no-op (false) when no update is pending, so it is safe to call on every launch. runDesktop calls it once the window has loaded unless desktop.update.autoConfirm is false.
+- `createBlockDelta(oldBytes: Uint8Array, newBytes: Uint8Array, opts?: CreateBlockDeltaOptions): Promise<Uint8Array>` — Create a self-contained DNXD v1 binary delta patch transforming oldBytes into newBytes.
+- `interface CreateBlockDeltaOptions` — Options for createBlockDelta.
+- `DELTA_FORMAT_VERSION: 1` — Current binary delta format version.
+- `DELTA_MAGIC: "DNXD"` — Four-byte ASCII magic header for Denext binary delta patches.
+- `interface DeltaManifestLike` — Minimal manifest shape accepted by selectDeltaPatch.
+- `interface DeltaPatchEntry` — A signed delta patch entry advertised in a release manifest.
+- `class DeltaPatchError extends Error` — An error thrown when creating, validating, verifying, or applying a delta patch.
+- `type DeltaPatchErrorCode = "invalid_format" | "unsupported_version" | "size_exceeded" | "bounds_exceeded" | "base_mismatch" | "target_mismatch" | "signature" | "integrity"` — Machine-readable reason why a delta patch operation failed.
+- `deltaSignaturePayload(entry: Pick<DeltaPatchEntry, "fromVersion" | "sha256" | "size" | "baseSha256" | "targetSha256" | "platform">, targetVersion?: string): Uint8Array` — Canonical UTF-8 payload signed by DeltaPatchEntry.signature.
 - `desktopBooted(config: DesktopUpdaterConfig): Promise<void>` — Confirm that the active overlay booted. Call it once the app has served and rendered (the desktop runtime calls it behind a short delay after Deno.serve is up). It flips a PENDING pointer to confirmed and clears the watchdog marker, so a crash BEFORE this call leaves the version pending and the next resolveDesktopUiDir rolls it back. Best effort: it never throws.
+- `interface DesktopOtaManifestWithDeltas extends OtaManifest, DeltaManifestLike` — An OTA manifest optionally advertising signed delta patches for changed files.
 - `interface DesktopUi` — The UI a launch serves: the verified overlay, or the bundled export alone.
 - `interface DesktopUiOverlay` — The verified UI overlay a launch serves (see openDesktopUi).
 - `type DesktopUiRead = { readonly status: "ok"; readonly bytes: Uint8Array } | { readonly status: "missing" } | { readonly status: "withdrawn" }` — What reading one file of the served overlay gives (DesktopUiOverlay.read).
@@ -3561,21 +3573,64 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `desktopUpdateReset(config: DesktopUpdaterConfig): Promise<void>` — Return to the bundled export: delete every overlay version, every staging dir, and all state (pointer, sequence, rejected, marker). A no-op when nothing is installed.
 - `desktopUpdateStatus(config: DesktopUpdaterConfig): Promise<DesktopUpdateStatus>` — A snapshot of the overlay state (mirrors otaStatus).
 - `interface DesktopUpdateStatus` — A snapshot of the overlay state, mirroring OtaStatus on mobile.
+- `interface DownloadAppArchiveResult` — Result of downloadAppArchiveWithDelta.
+- `downloadAppArchiveWithDelta(options: DownloadAppArchiveWithDeltaOptions): Promise<DownloadAppArchiveResult>` — Download and verify a full-app update archive, preferring an eligible signed DNXD delta patch from manifest.deltas (or manifest.platforms[platform].deltas) when updating from a matching currentVersion + installed base image, and **falling back seamlessly to the full archive** on any delta download, signature, hash, or patch-apply mismatch.
+- `interface DownloadAppArchiveWithDeltaOptions` — Options for downloadAppArchiveWithDelta.
 - `downloadAppUpdate(config: AppUpdaterConfig, options: { onProgress?: (progress: AppUpdateProgress) => void; signal?: AbortSignal }): Promise<AppUpdateStaged>` — Download the update checkForAppUpdate found (size-capped, SHA-256 checked) next to the install, extract it safely and run the OS code-signature check. When this resolves, the update is verified and staged; nothing at the install path has changed yet.
+- `interface FullAppPlatformArtifact` — Per-platform full-app release artifact entry, optionally carrying signed delta patches.
+- `interface FullAppReleaseManifest extends DeltaManifestLike` — A full-app release manifest supporting optional signed delta patches with full-archive fallback.
+- `generateEd25519KeyPair(): Promise<{ privateKey: CryptoKey; publicKey: string }>` — Return the raw 32-byte base64 or SPKI base64 public key from an Ed25519 key pair (test/CLI aid).
+- `importDeltaVerifyKey(publicKey: string): Promise<CryptoKey>` — Import a verifying public key (Ed25519, ECDSA P-256, ML-DSA-*, or SLH-DSA-*) from base64 SPKI, PUBLIC KEY PEM, or raw 32-byte base64 Ed25519 public key.
+- `inspectBlockDeltaHeader(deltaBytes: Uint8Array): { version: number; blockSize: number; targetSize: number; baseSha256: string; targetSha256: string }` — Inspect header metadata of a DNXD binary delta without applying it.
 - `installAppUpdateAndRelaunch(options: { force?: boolean }): Promise<{ quitting: boolean }>` — Install the staged update: stop the app's sidecars, then start the swap helper and quit the app (Electron's quitAndInstall). The helper waits for this process to exit, swaps the install, and relaunches the new version, which runDesktop confirms once its window has loaded (or, with desktop.update.autoConfirm: false, the app's own confirmAppUpdate call).
+- `isDeltaPatchEntry(value: unknown): value is DeltaPatchEntry` — Type guard validating the shape of a DeltaPatchEntry.
 - `openDesktopUi(bundledOut: string, config: DesktopUpdaterConfig): Promise<DesktopUi>` — The UI the desktop runtime should serve this launch: the active overlay, re-verified, or only the bundled export (overlay: null). Serve the overlay's files through DesktopUiOverlay.read, which checks each one against the signed manifest when it is served, never straight from its folder; runDesktop({ updater }) does.
 - `interface OtaManifest` — The _denext/ota.json document: a version stamped over the sorted file list.
 - `interface OtaManifestFile` — One file of an OTA UI.
 - `prepareDesktopUpdate(config: DesktopUpdaterConfig): Promise<DesktopUpdatePrepared>` — Download and verify a newer UI into a STAGING directory WITHOUT switching to it. Files whose SHA-256 already matches the active overlay are copied (reused) instead of re-downloaded; every staged file is then re-hashed and refused if it does not match its manifest entry. The manifest version and signature are re-verified. Any failure discards the staging dir — nothing is ever partially applied. Switch with applyDesktopUpdate.
 - `resolveDesktopUiDir(bundledOut: string, config: DesktopUpdaterConfig): Promise<string>` — The directory of the UI openDesktopUi resolves: the active overlay's, re-verified at launch, or bundledOut. A server that serves it must check each file as it serves it (an overlay file can change after launch): prefer openDesktopUi and DesktopUiOverlay.read.
+- `selectDeltaPatch(manifest: DeltaManifestLike | null | undefined, currentVersion: string, currentBaseSha256: string, platform?: string): DeltaPatchEntry | null` — Select the smallest eligible delta patch from manifest matching currentVersion and currentBaseSha256 (and optional platform), or null if none matches.
+- `signDeltaPatch(entry: Omit<DeltaPatchEntry, "signature">, privateKey: CryptoKey, targetVersion?: string): Promise<DeltaPatchEntry>` — Sign a DeltaPatchEntry (excluding signature) with an Ed25519, ECDSA P-256, or PQC private CryptoKey.
+- `signDeltaPayloadBytes(privateKey: CryptoKey, payload: Uint8Array): Promise<string>` — Sign payload using either an Ed25519 key or any Denext signing key (ECDSA P-256 / PQC).
+- `verifyArchiveSignature(archiveBytes: Uint8Array, signature: string, publicKey: string): Promise<boolean>` — Verify a detached archive signature over the raw archiveBytes (accepting signatures over either the raw archive bytes directly or over the UTF-8 lowercase hex SHA-256 of the archive).
+- `verifyDeltaPatchSignature(entry: DeltaPatchEntry, publicKey: string, targetVersion?: string): Promise<boolean>` — Verify DeltaPatchEntry.signature against publicKey (Ed25519, ECDSA P-256, or PQC as base64 SPKI, PUBLIC KEY PEM, or raw 32-byte base64 Ed25519 key).
+- `verifyDeltaPayloadBytes(publicKey: CryptoKey, signature: string, payload: Uint8Array): Promise<boolean>` — Verify a base64 signature over payload with an imported verifying key.
 
 ### `denext/desktop/client`
 
 - `attachPty(id: string): Promise<PtyAttachment>` — Take a terminal over: one this window owns (after a reload) or a detached one. Its later events come to this window. Drop a replayed data whose seq an onPtyData handler has already seen. An ended terminal is forgotten once its replay is returned.
+- `BINARY_CHANNEL_PATH: "/_denext/desktop/binary/channel"` — The runtime's binary streaming channel WebSocket endpoint.
+- `BINARY_FRAME_HEADER_BYTES: 24` — Fixed header size in bytes.
+- `BINARY_FRAME_MAGIC: 1146634822` — Magic 4-byte header identifying a denext binary IPC frame ("DXBF").
+- `BINARY_FRAME_TYPES: "DATA" | "ACK" | "END" | "ERROR" | "RPC_REQ" | "RPC_RES"[]` — All supported binary IPC frame types.
+- `BINARY_FRAME_VERSION: 1` — Current binary framing protocol version.
+- `BINARY_RPC_PATH: "/_denext/desktop/binary/rpc"` — The runtime's raw binary RPC endpoint (application/octet-stream, no base64).
+- `interface BinaryBridgeTransport` — Custom or in-process transport backing invokeBinary and openBinaryChannel (for zero-copy in-process bridges, MessagePort, custom schemes, or tests).
+- `interface BinaryFrame` — A decoded binary IPC frame whose payload is a zero-copy Uint8Array view.
+- `class BinaryFrameDecoder` — Streaming binary frame decoder that handles arbitrarily chunked or coalesced byte streams while preserving zero-copy subarray slices whenever a pushed chunk contains complete frames.
+- `interface BinaryFrameInput` — Input accepted by encodeBinaryFrame.
+- `type BinaryFrameMeta = Readonly<Record<string, unknown>>` — Optional structured header metadata attached to a binary frame.
+- `interface BinaryFrameTransport` — Low-level frame transport backing a Channel or multiplexer.
+- `type BinaryFrameType = typeof BINARY_FRAME_TYPES[number]` — Discriminator for a binary IPC frame.
+- `interface BinaryMessagePortLike` — Structural slice of a MessagePort used by createMessagePortBinaryTransport.
+- `interface BinaryRpcOptions extends DesktopRpcOptions` — Options for invokeBinary.
+- `interface BinaryWebSocketLike` — Structural slice of a browser or Deno WebSocket used by createWebSocketBinaryTransport.
+- `class Channel<T> implements AsyncIterable<T>` — Bidirectional typed streaming binary IPC channel with credit-based backpressure, AsyncIterable consumption, callback listeners (onMessage), clean half/full close (close), error propagation (abort), and zero-copy Uint8Array pass-through.
+- `class ChannelError extends Error` — Error raised by a failed or aborted Channel.
+- `interface ChannelOptions<T>` — Configuration options for Channel.
+- `interface ChannelSendOptions` — Per-send options for Channel.send.
 - `claimDeepLinkScheme(scheme: string): Promise<ClaimDeepLinkSchemeResult>` — Make this app the handler of scheme (one of its desktop.app.deepLinks), taking it over from another app. **Only on an explicit user action** — a "Make this app the handler of myapp: links" button after openAuthSession rejected scheme_owned_by_other_app — because the other app loses the scheme. On macOS the OS may confirm it with the user; a Windows "UserChoice" cannot be overridden (registered: false). It must run inside that click: where the webview reports user activation (navigator.userActivation) and there is none, it rejects user_activation_required without calling the runtime. The runtime also takes a scheme over only from ANOTHER app (this app's own or an unclaimed scheme is registered without force), and only once per scheme per launch.
 - `interface ClaimDeepLinkSchemeResult extends DeepLinkSchemeOwner` — What claimDeepLinkScheme reports.
+- `createChannelPair<T>(options?: ChannelOptions<T>): readonly [Channel<T>, Channel<T>]` — Create a directly connected in-process pair of Channel endpoints with zero-copy Uint8Array transfer and credit-based backpressure.
+- `createInProcessBinaryTransportPair(): readonly [BinaryFrameTransport, BinaryFrameTransport]` — Create a connected pair of in-process BinaryFrameTransport endpoints that pass BinaryFrame objects (and their Uint8Array payloads) directly by reference with zero copying.
+- `createMessagePortBinaryTransport(port: BinaryMessagePortLike, options?: MessagePortTransportOptions): BinaryFrameTransport` — Wrap a MessagePort as a BinaryFrameTransport. Encodes frames as raw Uint8Array and optionally transfers the underlying ArrayBuffer zero-copy across threads/workers.
+- `createMockPowerMonitorBackend(initial?: MockPowerMonitorInitialState): MockPowerMonitorBackend` — Create an injectable mock PowerMonitorBackend for deterministic testing of all powerMonitor events and state transitions without OS side effects.
+- `createPowerMonitor(backend?: PowerMonitorBackend): PowerMonitor` — Create an isolated PowerMonitor bound to backend (or the default environment backend when omitted).
+- `createWebSocketBinaryTransport(socket: BinaryWebSocketLike): BinaryFrameTransport` — Wrap a binary WebSocket as a BinaryFrameTransport. Sets binaryType = "arraybuffer" and decodes incoming messages with zero-copy subarray views.
+- `decodeBinaryFrame(raw: Uint8Array | ArrayBuffer): BinaryFrame` — Decode a single binary IPC frame from raw. The returned payload is a zero-copy Uint8Array.subarray view over raw's underlying ArrayBuffer.
 - `deepLinkSchemeOwner(scheme: string): Promise<DeepLinkSchemeOwner>` — Which app handles scheme, one of the app's desktop.app.deepLinks (denext's pinned Deno Desktop runtime). A snapshot, and advisory: any program of the same user can register itself for a scheme at any time, so keep PKCE and state on every sign-in.
 - `interface DeepLinkSchemeOwner` — Who handles one of the app's deep-link schemes (deepLinkSchemeOwner).
+- `DEFAULT_HIGH_WATER_MARK: 16` — Default backpressure high-water mark (in-flight chunks before send() waits for ACK).
 - `interface DesktopBridgeError extends Error` — A failed desktop bridge call. Narrow with isDesktopBridgeError.
 - `type DesktopErrorCode = "unavailable" | "forbidden" | "validation" | "timeout" | "too_large" | "bridge_error" | (string & Record<never, never>)` — Why a desktop call failed:
 - `desktopExtension<M>(name: string): DesktopExtensionClient<M>` — A typed client for the desktop extension name. Each property is an async function that calls that method in the Deno process through the bridge.
@@ -3591,13 +3646,39 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface DesktopSchemaTypes<In, Out>` — The slice of a Standard Schema (https://standardschema.dev) the extension typing reads: its input and output types.
 - `desktopWebSocketUrl(path: string): string` — The URL for a WebSocket from this page to its own server at path ("/api/socket", or a bare query "?room=1" for /): the runtime's relay under denext's pinned Deno Desktop runtime (desktopWsUrl; the server then sees GET <path>), else wss:// / ws:// on the page's own host. Off a page (no location) it returns the absolute path as is.
 - `desktopWsUrl(): string | undefined` — The pinned runtime's WebSocket relay URL (ws://127.0.0.1:<port>/.deno-desktop-relay/<token>) when this page runs in a Deno Desktop window at a custom app origin, else undefined (the web, mobile, the stock desktop runtime, SSR). It carries the relay's per-launch token: append a path to it (desktopWebSocketUrl does), and don't hand it to other code.
+- `encodeBinaryFrame(input: BinaryFrameInput): Uint8Array` — Encode a BinaryFrameInput into a raw binary wire frame (Uint8Array) without base64 encoding.
+- `getBatteryState(): Promise<PowerBatteryState>` — Current system power / battery state ("ac", "battery", or "low-power").
+- `getSystemIdleState(idleThresholdSeconds: number): Promise<SystemIdleState>` — Classify system user activity against idleThresholdSeconds: "active", "idle", "locked", or "unknown".
+- `getSystemIdleTime(): Promise<number>` — Seconds elapsed since the last user input.
+- `getThermalState(): Promise<PowerThermalState>` — Current system thermal state ("nominal", "fair", "serious", or "critical").
+- `invokeBinary(method: string, payload: Uint8Array | ArrayBuffer, options?: BinaryRpcOptions): Promise<Uint8Array>` — Invoke a desktop binary RPC method with a raw Uint8Array or ArrayBuffer payload (no base64 encoding) and receive the raw Uint8Array response.
 - `isDesktopBridgeError(value: unknown): value is DesktopBridgeError` — Whether value is a DesktopBridgeError.
 - `killPty(id: string, signal?: PtySignal): Promise<void>` — Send a signal to a terminal's program (default SIGHUP, as closing a terminal does); its onPtyExit follows. An ended terminal is forgotten.
 - `listPtys(): Promise<PtySession[]>` — The terminals this window owns, and the detached ones (which any window may attach).
+- `MAX_BINARY_RPC_BODY_BYTES: number` — Default maximum payload size for a single binary RPC call (64 MiB).
+- `interface MessagePortTransportOptions` — Options for createMessagePortBinaryTransport.
+- `interface MockPowerMonitorBackend extends PowerMonitorBackend` — Deterministic PowerMonitorBackend controller for tests.
+- `interface MockPowerMonitorInitialState` — Initial state for createMockPowerMonitorBackend.
+- `onBatteryStateChange(handler: (state: PowerBatteryState) => void): () => void` — Subscribe to AC / battery / low-power transitions. Returns an unsubscribe function.
 - `onDesktopEvent<T>(cap: string, event: string, handler: (data: T) => void): () => void` — Call handler for each event the desktop runtime emits for cap: an extension's name (its handlers emit the events it declares with ctx.emit), or a built-in capability that emits events (today only the echo diagnostic's pong). The first subscription opens the event stream and the last unsubscribe closes it; frames that arrived before a handler for that event subscribed are delivered to it once it does. Off desktop it does nothing.
+- `onLockScreen(handler: () => void): () => void` — Subscribe to screen-lock events. Returns an unsubscribe function.
 - `onPtyData(handler: (event: PtyDataEvent) => void): () => void` — Call handler with each chunk of output of this window's terminals. A chunk delivered twice (the event stream reconnected) is dropped by its seq. Off desktop it does nothing.
 - `onPtyExit(handler: (event: PtyExitEvent) => void): () => void` — Call handler once for each of this window's terminals that ends (its program exited or was killed). Off desktop it does nothing.
+- `onResume(handler: () => void): () => void` — Subscribe to system resume / wake events. Returns an unsubscribe function.
 - `onSidecarStatus(name: string, handler: (status: SidecarStatus) => void): () => void` — Call handler with the sidecar's status on every change (a status emitted before the page subscribed is delivered once it does). Off desktop it does nothing.
+- `onSuspend(handler: () => void): () => void` — Subscribe to system suspend / sleep events. Returns an unsubscribe function.
+- `onThermalStateChange(handler: (state: PowerThermalState) => void): () => void` — Subscribe to thermal state transitions. Returns an unsubscribe function.
+- `onUnlockScreen(handler: () => void): () => void` — Subscribe to screen-unlock events. Returns an unsubscribe function.
+- `openBinaryChannel<T>(topic: string, options?: OpenBinaryChannelOptions<T>): Promise<Channel<T>>` — Open a bidirectional zero-copy streaming Channel on topic with credit-based backpressure.
+- `interface OpenBinaryChannelOptions<T> extends ChannelOptions<T>` — Options for openBinaryChannel.
+- `type PowerBatteryState = "ac" | "battery" | "low-power"` — Current system power / battery state.
+- `powerMonitor: Omit<PowerMonitor, "dispose">` — Electron-parity powerMonitor namespace object delegating to the active backend.
+- `interface PowerMonitor` — Electron-parity desktop power monitor surface.
+- `interface PowerMonitorBackend` — Pluggable backend driving a PowerMonitor instance. Inject one in tests via setPowerMonitorBackend or createPowerMonitor to deterministically drive every power event and state query without OS side effects.
+- `type PowerMonitorEmit = <K>(event: K, ...args: PowerMonitorEventMap[K] extends void ? [] : [PowerMonitorEventMap[K]]) => void` — Emitter callback handed to PowerMonitorBackend.subscribe.
+- `interface PowerMonitorEventMap` — Payload types for each PowerMonitorEventName.
+- `type PowerMonitorEventName = "suspend" | "resume" | "lock-screen" | "unlock-screen" | "battery-state-change" | "thermal-state-change"` — Event names emitted by PowerMonitorBackend.
+- `type PowerThermalState = "nominal" | "fair" | "serious" | "critical"` — Current thermal pressure state (mirrors macOS NSProcessInfoThermalState / Electron).
 - `interface PtyAttachment` — What attachPty resolves to.
 - `interface PtyDataEvent` — A chunk of a terminal's output (onPtyData).
 - `interface PtyExitEvent` — A terminal's end (onPtyExit).
@@ -3610,6 +3691,8 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface PtySpawnOptions` — Options for spawnPty.
 - `resizePty(id: string, cols: number, rows: number): Promise<void>` — Change a terminal's size (the program gets SIGWINCH).
 - `restartSidecar(name: string): Promise<SidecarStatus>` — Restart one of the app's sidecars (stop it gracefully, start it again with a fresh attempt count), e.g. from a "Restart backend" button after it failed.
+- `setDesktopBinaryTransport(transport: BinaryBridgeTransport | null): () => void` — Install (or clear) the process-wide BinaryBridgeTransport used by invokeBinary and openBinaryChannel. Returns a restore function.
+- `setPowerMonitorBackend(backend: PowerMonitorBackend | null): () => void` — Override the backend used by the default powerMonitor singleton (primarily for tests or custom runtime integrations). Disposes any prior singleton subscriptions and returns a function that restores the previous backend.
 - `interface SidecarExit` — How one run of a sidecar ended.
 - `type SidecarExposedValue = string | number | boolean | null` — A value a sidecar shares with the page (SidecarDefinition.expose).
 - `sidecarInfo(name: string): Promise<SidecarInfo>` — What the page may know about a sidecar: its state, loopback port and url, and the values its definition exposes (expose, e.g. a per-launch token the page presents to it).
@@ -3619,11 +3702,13 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface SidecarStatus` — A sidecar's status: what sidecar(name).status, sidecarStatus and onSidecarStatus report.
 - `spawnPty(options: PtySpawnOptions): Promise<PtySpawned>` — Start a terminal running an allowed shell.
 - `system: SystemStatsClient` — The machine's aggregate CPU, GPU and memory load, for the page (denext desktop add system-stats, a Deno Desktop runtime with Deno.desktop.systemStats; unsupported without it).
+- `type SystemIdleState = "active" | "idle" | "locked" | "unknown"` — System user-idle classification (getSystemIdleState).
 - `interface SystemStats` — One aggregate sample of the machine's load. Every percentage is 0–100; a figure the OS does not report here is null (an optional field is left out).
 - `interface SystemStatsClient` — What system is.
 - `interface SystemStatsOptions` — Options for system.stats().
 - `interface SystemStatsSubscribeOptions extends SystemStatsOptions` — Options for system.onStats().
 - `interface SystemStatsWatchOptions extends SystemStatsSubscribeOptions` — Options for SystemStatsClient.onStats.
+- `toUint8Array(data: Uint8Array | ArrayBuffer | ArrayBufferView): Uint8Array` — View data as a Uint8Array without copying its underlying bytes.
 - `writePty(id: string, data: string, options: { readonly binary?: boolean }): Promise<void>` — Send input to a terminal, in order with the previous writes.
 
 ### `denext/desktop/window`
@@ -3696,12 +3781,15 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `openWebViewExtensionPopup(partition: string, id: string, viewId: string): Promise<void>` — Open a browser extension's action popup anchored to viewId.
 - `openWindow(options: OpenWindowOptions): Promise<DesktopWindowHandle>` — Open another window of the app on one of its pages (Electron's new BrowserWindow() + loadURL, Tauri's WebviewWindow): a settings window, a document, a frameless overlay. Its page is a page of the same app, with the same desktop capabilities (or the capabilities subset), and its denext/desktop/window calls act on itself. The app stays up while any window is open. At most 8 windows at once besides the main one and the tray panel.
 - `interface OpenWindowOptions` — The options of a window to open (openWindow).
+- `positionWindow(preset: WindowPositionPreset, options?: PositionWindowOptions): Promise<{ readonly x: number; readonly y: number } | null>` — Move the current window to a WindowPositionPreset on its current (or specified) display, clamped within that display's work area.
+- `interface PositionWindowOptions` — Options for positionWindow.
 - `quitApp(): Promise<boolean>` — Quit the app, like Electron's app.quit(): the onBeforeQuit handlers and then the onCloseRequested ones (with reason: "quit") of every guarded window are asked first, so a handler that answers false keeps it running.
 - `type ReactNode = VNode | string | number | bigint | boolean | null | undefined | Iterable<ReactNode> | Promise<ReactNode>` — Anything renderable as a child (React's ReactNode). Accepts denext VNode.
 - `removeContentRules(identifier: string): Promise<void>` — Remove the list installed as identifier from every view and partition.
 - `removeWebViewExtension(partition: string, id: string): Promise<void>` — Remove a loaded browser extension from partition.
 - `type ResolvedTitleBarPlatform = "macos" | "windows" | "linux"` — Resolved desktop platform layout used by WindowTitleBar.
 - `resolveTitleBarPlatform(platform?: WindowTitleBarPlatform): ResolvedTitleBarPlatform` — Resolve WindowTitleBarPlatform into a concrete platform ("macos", "windows", or "linux"). Uses desktopOs() when running inside Deno Desktop, falls back to navigator.platform / navigator.userAgent in browsers, and defaults to "macos" during SSR.
+- `resolveWindowPositionPreset(preset: WindowPositionPreset, windowSize: { readonly width: number; readonly height: number }, monitorWorkArea: WindowWorkArea, trayRect?: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null, margin?: number): { readonly x: number; readonly y: number }` — Compute screen coordinates { x, y } for a window of windowSize placed on monitorWorkArea according to preset, clamped inside monitorWorkArea so utility windows and tray popovers never clip off-screen across single-monitor, multi-monitor, or high-DPI setups.
 - `respondWebViewExtensionPermission(requestId: number, allow: boolean): Promise<void>` — Answer a pending browser extension permission prompt (requestId from "extension-event").
 - `restoreWindow(): Promise<void>` — Bring the window back from minimized. @returns Once requested.
 - `setAlwaysOnTop(alwaysOnTop: boolean, level?: WindowLevel): Promise<void>` — Keep the window above other windows.
@@ -3800,6 +3888,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `type WebViewSecurityState = "secure" | "insecure" | "mixed" | "unknown"` — Security state of a web view's current document.
 - `interface WebViewState` — What WebViewHandle.state answers.
 - `type WebViewTarget = WebViewHandle | string | number` — A web view a content rules call applies to: its handle (from createWebView, or a popup's on new-window) or its id (WebViewHandle.id, or the runtime's number).
+- `WINDOW_POSITION_PRESETS: "center" | "top-left" | "top-right" | "bottom-left" | "bottom-right" | "tray-center" | "tray-left" | "tray-right"[]` — Declarative multi-monitor window placement presets (resolveWindowPositionPreset).
 - `type WindowBackdrop = "none" | "mica" | "acrylic" | "tabbed" | "vibrancy"` — A backdrop behind the page, showing where the page's background is transparent: Windows 11's "mica", "acrylic", "tabbed", or macOS "vibrancy"; "none" removes it.
 - `interface WindowBackdropOptions` — The options of setWindowBackdrop.
 - `interface WindowBounds` — A rectangle in screen coordinates (see the module docs for the units).
@@ -3807,6 +3896,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface WindowCapabilities` — What this OS and backend support (Deno.desktop.windowCapabilities() plus closeGuard). A call for a feature reported false changes nothing (or rejects unsupported).
 - `windowHandle(id: string): DesktopWindowHandle` — The handle of one of the app's windows by id ("main", "panel", or an id openWindow or getWindows gave). Nothing is checked until a call: a closed window's calls reject not_found.
 - `type WindowLevel = "floating" | "status" | "pop-up-menu" | "screen-saver"` — How far above other windows an always-on-top window floats (Electron's level names).
+- `type WindowPositionPreset = typeof WINDOW_POSITION_PRESETS[number]` — A declarative initial window placement preset.
 - `interface WindowScreen` — A display.
 - `interface WindowShareData` — What shareFromWindow shares: at least one of text, url or files.
 - `interface WindowShareResult` — How a share sheet ended: "completed" (a target was chosen; target names it where the OS says), "shown" (the sheet opened and this OS reports nothing more: Windows), "cancelled", "not_supported" (Linux has no share sheet) or "failed" (reason).
@@ -3814,6 +3904,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `WindowTitleBar(props?: WindowTitleBarProps): VNode` — Opt-in custom-drawn title bar for Deno Desktop windows.
 - `type WindowTitleBarPlatform = "macos" | "windows" | "linux" | "auto"` — Platform mode accepted by WindowTitleBarProps.platform.
 - `interface WindowTitleBarProps` — Props for WindowTitleBar.
+- `interface WindowWorkArea` — Monitor work area rectangle with optional DPI scale factor.
 
 ### `denext/desktop/app`
 
@@ -3831,6 +3922,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `bounce(options: { readonly critical?: boolean }): Promise<void>` — Ask for the user's attention: bounce the Dock icon (macOS), flash the taskbar button (Windows), or mark the window urgent (Linux). Nothing happens while the app is focused.
 - `clearUserActivity(): Promise<boolean>` — End the current user activity (the user left what it described).
 - `interface ContinuedUserActivity` — An activity the user continued (onUserActivityContinued). Untrusted input.
+- `createPowerMonitor(backend?: PowerMonitorBackend): PowerMonitor` — Create an isolated PowerMonitor bound to backend (or the default environment backend when omitted).
 - `createTray(options: TrayOptions): Promise<AppTray>` — Add an icon to the system tray (the macOS menu bar's status items, the Windows notification area, Linux's AppIndicator area).
 - `type DefaultBrowserResult = "ok" | "declined" | "settings-opened" | "not-supported" | "failed"` — How asking to become the default ended:
 - `defaultBrowserStatus(): Promise<DefaultBrowserStatus>` — Whether the app is the OS's default web browser, and whether setAsDefaultBrowser can make it so (reason says why not). Needs desktop.app.webBrowser and denext's pinned runtime.
@@ -3845,8 +3937,12 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface DesktopWindowMenuAppItem` — One of a window's own items in the Window menu (setWindowMenuAppItems): shown below the window list while that window is key.
 - `getActivationPolicy(): Promise<ActivationPolicy | null>` — The app's macOS activation policy.
 - `getAppMenu(): Promise<MenuSnapshotItem[] | null>` — This window's application menu as the OS holds it now, read back from the native menu objects (for self-tests): what setAppMenu and the managed menus ended up as, with the items the OS or the runtime added (on macOS the menu bar this window shows while it is key). null with no menu, or where the runtime has no read-back (appCapabilities().menuSnapshot).
+- `getBatteryState(): Promise<PowerBatteryState>` — Current system power / battery state ("ac", "battery", or "low-power").
 - `getDockMenu(): Promise<MenuSnapshotItem[] | null>` — The Dock menu (macOS) as the OS holds it now, read back (for self-tests): the app's own items, then the pages' quick actions. null with none, off macOS, or where the runtime has no read-back.
 - `getLaunchAtLogin(): Promise<LaunchAtLoginState>` — Whether the app starts when the user logs in. Needs denext desktop add launch-at-login and denext's pinned runtime.
+- `getSystemIdleState(idleThresholdSeconds: number): Promise<SystemIdleState>` — Classify system user activity against idleThresholdSeconds: "active", "idle", "locked", or "unknown".
+- `getSystemIdleTime(): Promise<number>` — Seconds elapsed since the last user input.
+- `getThermalState(): Promise<PowerThermalState>` — Current system thermal state ("nominal", "fair", "serious", or "critical").
 - `getTray(): Promise<AppTray | null>` — The tray icon the app's backend owns (desktop.tray in denext.config.ts, or runDesktop({ tray })): every window's page gets the same one, and a page load never removes it (its destroy rejects validation). Clicks reach every window's page — while that page runs: a window that does not show may have its page suspended (WKWebView on macOS) until it shows again, so the clicks a tray-first app must always answer (its menu items, a double click) go in desktop.ts instead (app.tray.onMenuItem, runDesktop({ tray: { onMenuItem } })).
 - `hideTrayPanel(): Promise<boolean>` — Hide the backend tray's panel.
 - `isDefaultBrowser(): Promise<boolean>` — Whether the app is the OS's default web browser (it handles both http and https).
@@ -3856,11 +3952,25 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface MenuSnapshotItem` — One item of a menu read back from the OS (getApplicationMenu, getDockMenu; for self-tests): what the native menu holds now, the items the OS or the runtime added included.
 - `onAppCapabilitiesChanged(handler: (capabilities: AppCapabilities) => void): () => void` — Call handler with fresh appCapabilities whenever the runtime says what the session provides may have changed (Linux: a tray host started or went away, as when the GNOME AppIndicator extension is enabled while the app runs). Create the tray icon again when tray turns true. A runtime without Deno.desktop.platformFeatures() never calls it.
 - `onAppMenuItem(handler: (id: string, info: AppMenuClickInfo) => void): () => void` — Call handler with the id of each application-menu item the user chooses (by click or accelerator): the page's own items (setAppMenu), the custom menus' items (desktop.menu.menus, setMenu) and this window's own Window-menu items (setWindowMenuAppItems; only this window's page hears those). info says which (kind), the key window when it was chosen, a custom item's menu and a checkbox's or radio item's state after the click (the menu shows it already).
+- `onBatteryStateChange(handler: (state: PowerBatteryState) => void): () => void` — Subscribe to AC / battery / low-power transitions. Returns an unsubscribe function.
 - `onDockReopen(handler: (event: { readonly hasVisibleWindows: boolean }) => void): () => void` — Call handler when the user clicks the app's macOS Dock icon (Electron's activate). With no window showing, the click first reopens the most recently closed keyed window (its key, path and frame), else shows the main window, unless runDesktop({ onDockReopen }) in desktop.ts decides what opens; hasVisibleWindows says whether a window was showing.
+- `onLockScreen(handler: () => void): () => void` — Subscribe to screen-lock events. Returns an unsubscribe function.
 - `onOpenUrl(handler: (event: OpenedWebUrl) => void): () => void` — Call handler with each http / https link the OS hands the app — it is the default web browser, or a link was opened with it — when desktop.app.webBrowser is on: the link that started the app (launch: true, waiting for the first handler), one opened while it runs (macOS) and one a later launch forwards (desktop.app.singleInstance, Windows and Linux). Each link is delivered once, to the handlers present when it is taken (never replayed after a reload). Web links never reach onDeepLink or an openAuthSession callback, and an HTML file opened with the app arrives at onOpenFile (denext/mobile) as a read-only handle. The backend gets the same links (runDesktop({ onOpenUrl })): handle each in one place. Treat the URL as untrusted input. Needs denext's pinned runtime; never called elsewhere.
+- `onResume(handler: () => void): () => void` — Subscribe to system resume / wake events. Returns an unsubscribe function.
+- `onSuspend(handler: () => void): () => void` — Subscribe to system suspend / sleep events. Returns an unsubscribe function.
+- `onThermalStateChange(handler: (state: PowerThermalState) => void): () => void` — Subscribe to thermal state transitions. Returns an unsubscribe function.
+- `onUnlockScreen(handler: () => void): () => void` — Subscribe to screen-unlock events. Returns an unsubscribe function.
 - `onUserActivityContinued(handler: (activity: ContinuedUserActivity) => void): () => void` — Call handler with each user activity the user continues: Handoff from another device, or a Spotlight result (macOS, on a runtime with user activities; never called elsewhere). The one that launched the app is delivered to the first handler. Treat its fields as untrusted input, as a deep link's.
 - `interface OpenedWebUrl` — An http / https link the OS handed the app (onOpenUrl).
 - `type PlatformUnknown = "unknown"` — A session fact the runtime could not report (a runtime without that probe, or no answer).
+- `type PowerBatteryState = "ac" | "battery" | "low-power"` — Current system power / battery state.
+- `powerMonitor: Omit<PowerMonitor, "dispose">` — Electron-parity powerMonitor namespace object delegating to the active backend.
+- `interface PowerMonitor` — Electron-parity desktop power monitor surface.
+- `interface PowerMonitorBackend` — Pluggable backend driving a PowerMonitor instance. Inject one in tests via setPowerMonitorBackend or createPowerMonitor to deterministically drive every power event and state query without OS side effects.
+- `type PowerMonitorEmit = <K>(event: K, ...args: PowerMonitorEventMap[K] extends void ? [] : [PowerMonitorEventMap[K]]) => void` — Emitter callback handed to PowerMonitorBackend.subscribe.
+- `interface PowerMonitorEventMap` — Payload types for each PowerMonitorEventName.
+- `type PowerMonitorEventName = "suspend" | "resume" | "lock-screen" | "unlock-screen" | "battery-state-change" | "thermal-state-change"` — Event names emitted by PowerMonitorBackend.
+- `type PowerThermalState = "nominal" | "fair" | "serious" | "critical"` — Current thermal pressure state (mirrors macOS NSProcessInfoThermalState / Electron).
 - `interface RegisteredShortcut` — A registered shortcut (registerShortcut).
 - `registerShortcut(accelerator: string, handler: () => void): Promise<RegisteredShortcut>` — Bind a key combination system-wide: handler runs whichever app has the keyboard focus. Needs denext desktop add global-shortcuts and denext's pinned runtime.
 - `type SecretServiceState = "available" | "locked" | "activatable" | "absent" | "no-session-bus" | "os"` — The Secret Service's state, as the runtime reads it without starting or unlocking it: "os" on macOS and Windows (Keychain, DPAPI); on Linux "locked" also covers a missing default keyring and "activatable" is installed but not running.
@@ -3873,11 +3983,13 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `setLaunchAtLogin(enabled: boolean): Promise<LaunchAtLoginState>` — Start the app when the user logs in (or stop): a macOS login item, a Windows Run value, a Linux XDG autostart entry. Turn it on only when the user asks.
 - `setMenu(menuId: string, menu: DesktopMenuUpdate | null): Promise<void>` — Replace one of the app's own top-level menus (desktop.menu.menus), add one (menu.label required then), or remove one with null. Unlike setAppMenu, the managed menus stay (on macOS the app menu, Edit and Window) and the menu goes after its after anchor (default "view"). Items are { id, label, accelerator?, enabled?, checked?, type?, group?, icon? } (type "checkbox" toggles on a click, "radio" checks itself and unchecks the rest of its group), submenus { label, items }, separators { type: "separator" } and roles { role }. Clicks reach onAppMenuItem (every window's page) and the backend's onAppMenuItem.
 - `setMenuItemState(itemId: string, state: DesktopMenuItemState, options: { readonly windowId?: string }): Promise<void>` — Change a custom menu item's checked, enabled or label: app-wide, or with { windowId } (currentWindowId in denext/desktop/window for this page's) for that window only, shown while it is key (on Windows and Linux in its own menu bar) over the app-wide state. Checking a radio item unchecks the rest of its group at the same level.
+- `setPowerMonitorBackend(backend: PowerMonitorBackend | null): () => void` — Override the backend used by the default powerMonitor singleton (primarily for tests or custom runtime integrations). Disposes any prior singleton subscriptions and returns a function that restores the previous backend.
 - `setUserActivity(activity: UserActivity): Promise<boolean>` — Make activity the app's current user activity, for Handoff (the user's other devices offer to continue it) and Spotlight (searchable: true indexes it). macOS only, under a denext Deno Desktop runtime with user activities; elsewhere (Windows, Linux, an older runtime) it resolves false and nothing happens.
 - `setWindowMenuAppItems(items: readonly DesktopWindowMenuAppItem[] | null): Promise<void>` — This window's own items in the Window menu, below the window list after a separator, shown while this window is key: one per document with a checkmark on the active one, Cascade / Tile with enabled following the documents. Each call replaces the list; null or [] clears it, and it goes when the window closes. Clicks reach this page's onAppMenuItem (kind: "windowMenu") and the backend's onAppMenuItem.
 - `shortcutCapabilities(): Promise<ShortcutCapabilities>` — What global shortcuts can do on this OS and runtime.
 - `interface ShortcutCapabilities` — What global shortcuts can do here (shortcutCapabilities).
 - `showTrayPanel(): Promise<boolean>` — Show the backend tray's panel (desktop.tray.panel) at the tray icon, as a click on the icon does.
+- `type SystemIdleState = "active" | "idle" | "locked" | "unknown"` — System user-idle classification (getSystemIdleState).
 - `toggleTrayPanel(): Promise<boolean>` — Show the backend tray's panel when hidden, hide it when shown.
 - `interface TrayBounds` — Where a tray icon is on screen.
 - `type TrayEventType = "click" | "dblclick" | "contextmenu" | "auxclick" | "mouseenter" | "mouseleave"` — A tray icon event, by its DOM name.
