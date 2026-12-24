@@ -320,6 +320,8 @@ interface Pending {
   stream?: ReadableStreamDefaultController<Uint8Array>;
   timer: ReturnType<typeof setTimeout>;
   settled: boolean;
+  /** Detach the request's abort listener once the call completes or fails. */
+  cleanup?: () => void;
   /** Fail this request (no response yet) or end its stream with an error. */
   fail(status: number, code: string, message: string): void;
 }
@@ -436,6 +438,7 @@ export class FunctionHost {
     this.#unacked.clear();
     for (const pending of this.#pending.values()) {
       clearTimeout(pending.timer);
+      pending.cleanup?.();
       pending.fail(...failure);
     }
     this.#pending.clear();
@@ -491,6 +494,7 @@ export class FunctionHost {
     const pending = this.#pending.get(id);
     if (!pending) return;
     clearTimeout(pending.timer);
+    pending.cleanup?.();
     this.#pending.delete(id);
     this.#stopIfRetired();
   }
@@ -601,6 +605,7 @@ export class FunctionHost {
         pending.fail(499, "CLIENT_CLOSED", "the client closed the request");
         this.#abort(id);
       };
+      pending.cleanup = () => call.signal?.removeEventListener("abort", onAbort);
       call.signal?.addEventListener("abort", onAbort, { once: true });
       const message: HostMessage = {
         t: "req",
@@ -614,7 +619,6 @@ export class FunctionHost {
       try {
         worker.postMessage(message, call.body ? [call.body] : []);
       } catch (error) {
-        call.signal?.removeEventListener("abort", onAbort);
         this.#finish(id);
         console.error(`[@denext/backend] function ${this.name} postMessage failed:`, error);
         pending.fail(503, "WORKER_CRASHED", WORKER_ERROR_MESSAGE);

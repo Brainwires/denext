@@ -149,18 +149,24 @@ type SignalKind = "notFound" | "forbidden" | "unauthorized" | "redirect";
  * bundle too) consults it. `src/server/next-signals.ts` installs it; the browser never does, so
  * client bundles carry only this lookup.
  */
-const FOREIGN_SIGNALS = Symbol.for("denext.foreignSignals");
+const FOREIGN_SIGNALS: symbol = /* @__PURE__ */ Symbol.for("denext.foreignSignals");
+
+/** Server-only recognizer for a library's own Next-format signal errors (`next-signals.ts`). */
+function foreignRecognizer(): ((value: object, kind: SignalKind) => boolean) | undefined {
+  if (typeof Deno === "undefined") return undefined;
+  return (globalThis as {
+    [FOREIGN_SIGNALS]?: (value: object, kind: SignalKind) => boolean;
+  })[FOREIGN_SIGNALS];
+}
 
 /**
- * Whether `value` is denext's `kind` signal: an object carrying its `brand`, or a library's
- * Next-format error for `kind` (adopted as denext's signal).
+ * Whether `value` is denext's `kind` signal: an object carrying its `brand`, or (on the server)
+ * a library's Next-format error for `kind` (adopted as denext's signal).
  */
 function isSignal(value: unknown, brand: symbol, kind: SignalKind): boolean {
   if (typeof value !== "object" || value === null) return false;
   if ((value as Record<symbol, unknown>)[brand] === true) return true;
-  const recognize = (globalThis as {
-    [FOREIGN_SIGNALS]?: (value: object, kind: SignalKind) => boolean;
-  })[FOREIGN_SIGNALS];
+  const recognize = foreignRecognizer();
   return recognize ? recognize(value, kind) : false;
 }
 
@@ -317,8 +323,16 @@ export function isRedirect(value: unknown): value is RedirectError {
  * `redirect`) that error boundaries must re-throw rather than catch.
  */
 export function isControlSignal(value: unknown): boolean {
-  return isNotFound(value) || isForbidden(value) || isUnauthorized(value) ||
-    isRedirect(value);
+  if (typeof value !== "object" || value === null) return false;
+  const v = value as Record<symbol, unknown>;
+  if (
+    v[NOT_FOUND] === true || v[FORBIDDEN] === true || v[UNAUTHORIZED] === true ||
+    v[REDIRECT] === true
+  ) return true;
+  const r = foreignRecognizer();
+  return r !== undefined &&
+    (r(value, "notFound") || r(value, "forbidden") || r(value, "unauthorized") ||
+      r(value, "redirect"));
 }
 
 /**

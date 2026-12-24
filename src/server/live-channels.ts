@@ -368,7 +368,7 @@ export function createChannelHub<C extends ChannelConn>(deps: ChannelHubDeps<C>)
     sub.reauth = deps.withRenderSlot(() => authorizeSub(conn, sub))
       .then(({ decision, grant }) => {
         sub.reauth = undefined;
-        if (!conn.channelSubs.has(subId)) return;
+        if (conn.channelSubs.get(subId) !== sub) return;
         if (decision !== "allow") {
           deps.sendError(conn, "denied", "channel access revoked", { subId });
           remove(conn, subId);
@@ -379,6 +379,7 @@ export function createChannelHub<C extends ChannelConn>(deps: ChannelHubDeps<C>)
       })
       .catch(() => {
         sub.reauth = undefined;
+        if (conn.channelSubs.get(subId) !== sub) return;
         deps.sendError(conn, "denied", "channel access revoked", { subId });
         remove(conn, subId);
       });

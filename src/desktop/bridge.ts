@@ -126,6 +126,11 @@ export interface DesktopBridgeOptions {
    */
   readonly resolveWindow?: (windowToken: string) => string | undefined;
   /**
+   * When returning `true`, every bridge request MUST carry a valid per-window token header;
+   * missing or empty headers fail closed with 403 instead of falling back to `"main"`.
+   */
+  readonly requireWindowToken?: () => boolean;
+  /**
    * Whether `window` may call capability `cap` (a window opened with a capability subset). A
    * refused call answers `unavailable`, the page's web fallback. Default: every window, every cap.
    */
@@ -725,10 +730,16 @@ export function createDesktopBridge(
     },
   }), dev);
 
-  /** The calling window's id, or the 403 for a window token that names no open window. */
+  /** The calling window's id, or the 403 for a missing/unknown window token. */
   const callerWindow = (request: Request): string | Response => {
     const presented = request.headers.get(WINDOW_HEADER);
-    if (presented === null || presented === "" || !options.resolveWindow) return "main";
+    const required = options.requireWindowToken?.() === true;
+    if (presented === null || presented === "") {
+      return required ? fail(403, "forbidden", "missing window token") : "main";
+    }
+    if (!options.resolveWindow) {
+      return required ? fail(403, "forbidden", "unknown window") : "main";
+    }
     return options.resolveWindow(presented) ?? fail(403, "forbidden", "unknown window");
   };
 

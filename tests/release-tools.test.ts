@@ -8,6 +8,7 @@ import { publishedFiles } from "./_published-files.ts";
 import {
   copyStrippedTree,
   measurePublishSet,
+  publicApiFiles,
   PUBLISH_GUARD_BYTES,
   publishSizeProblem,
   stripForPublish,
@@ -552,11 +553,13 @@ Deno.test("the local publish dry-run sees the stripped set, in a copy that leave
     const copied = await copyStrippedTree(dest);
     assert(copied !== null && copied > 100, `copied the tree (${copied})`);
     // A published module that carries a stripped-away comment is smaller in the copy ...
+    const files = (await publishedFiles())!;
+    const publicFiles = await publicApiFiles(root, files);
     let path = "";
-    for (const file of (await publishedFiles())!.keys()) {
+    for (const file of files.keys()) {
       if (!/\.ts$/.test(file) || file.endsWith(".d.ts")) continue;
       const text = await Deno.readTextFile(new URL(file, root));
-      if (stripForPublish(file, text) !== text) {
+      if (stripForPublish(file, text, publicFiles.has(file)) !== text) {
         path = file;
         break;
       }
@@ -564,7 +567,7 @@ Deno.test("the local publish dry-run sees the stripped set, in a copy that leave
     assert(path, "a published module has comments to strip");
     const original = await Deno.readTextFile(new URL(path, root));
     const copy = await Deno.readTextFile(join(dest, path));
-    assertEquals(copy, stripForPublish(path, original));
+    assertEquals(copy, stripForPublish(path, original, publicFiles.has(path)));
     assert(copy.length < original.length, "internal comments are blanked in the copy");
     assertEquals(copy.split("\n").length, original.split("\n").length, "line numbers kept");
     // ... while the working tree file is untouched, and non-modules arrive byte for byte.

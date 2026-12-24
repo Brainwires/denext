@@ -1,7 +1,7 @@
 // Match a request pathname against a scanned manifest.
 
 import type { ApiRoute, PageRoute, RouteManifest, SlotRoutes } from "./manifest.ts";
-import { matchParts, type RouteParams, type Segment, splitPath } from "./segments.ts";
+import { type RouteParams, type Segment, splitPath } from "./segments.ts";
 
 /** A page route matched against a pathname, with its extracted params. */
 export interface PageMatch {
@@ -29,7 +29,7 @@ export interface MatchOptions {
   soft?: boolean;
 }
 
-// ---- Compiled O(1) static + static-prefix trie router index ----------------
+// ---- Compiled O(1) static + full segment trie router index -----------------
 //
 // Preserves exact priority order of the source route array (even if unsorted
 // in a hand-built manifest) by recording each route's original index `idx` and
@@ -40,20 +40,27 @@ interface PatternRoute {
   pattern: Segment[];
 }
 
-interface DynamicEntry<T extends PatternRoute> {
+interface TerminalEntry<T extends PatternRoute> {
   route: T;
   idx: number;
-  /** Leading static segment count already verified by the trie node. */
-  prefixLen: number;
-  /** Exact required segment count, or -1 if the pattern ends in a catch-all. */
-  exactLen: number;
-  /** Minimum segment count required for a match. */
-  minLen: number;
+  paramNames: string[];
+  paramPositions: number[];
+  catchAllName: string | null;
+  catchAllPos: number;
 }
 
 interface TrieNode<T extends PatternRoute> {
-  children: Map<string, TrieNode<T>> | null;
-  dynamic: DynamicEntry<T>[] | null;
+  staticChildren: Map<string, TrieNode<T>> | null;
+  dynamicChild: TrieNode<T> | null;
+  terminal: TerminalEntry<T> | null;
+  catchAll: TerminalEntry<T> | null;
+  optionalCatchAll: TerminalEntry<T> | null;
+  minIdx: number;
+}
+
+interface BestMatch<T extends PatternRoute> {
+  idx: number;
+  entry: TerminalEntry<T> | null;
 }
 
 interface RouteIndex<T extends PatternRoute> {
@@ -83,7 +90,14 @@ const pageIndexCache = new WeakMap<readonly PageRoute[], CachedPageIndex>();
 const apiIndexCache = new WeakMap<readonly ApiRoute[], CachedApiIndex>();
 
 function createNode<T extends PatternRoute>(): TrieNode<T> {
-  return { children: null, dynamic: null };
+  return {
+    staticChildren: null,
+    dynamicChild: null,
+    terminal: null,
+    catchAll: null,
+    optionalCatchAll: null,
+    minIdx: Infinity,
+  };
 }
 
 function staticKeyOf(pat: readonly Segment[]): string {
@@ -93,35 +107,77 @@ function staticKeyOf(pat: readonly Segment[]): string {
   return key;
 }
 
-function patternBounds(
-  pat: readonly Segment[],
-  prefixLen: number,
-): { exactLen: number; minLen: number } {
-  for (let k = prefixLen; k < pat.length; k++) {
-    const kind = pat[k].kind;
-    if (kind === "catchAll") return { exactLen: -1, minLen: k + 1 };
-    if (kind === "optionalCatchAll") return { exactLen: -1, minLen: k };
+function isAllStatic(pat: readonly Segment[]): boolean {
+  for (let k = 0; k < pat.length; k++) {
+    if (pat[k].kind !== "static") return false;
   }
-  return { exactLen: pat.length, minLen: pat.length };
+  return true;
 }
 
-function ensurePrefixNode<T extends PatternRoute>(
-  root: TrieNode<T>,
-  pat: readonly Segment[],
-  prefixLen: number,
+function getOrCreateStaticChild<T extends PatternRoute>(
+  node: TrieNode<T>,
+  segVal: string,
 ): TrieNode<T> {
-  let node = root;
-  for (let k = 0; k < prefixLen; k++) {
-    const segVal = pat[k].value;
-    let next = node.children?.get(segVal);
-    if (!next) {
-      if (!node.children) node.children = new Map();
-      next = createNode<T>();
-      node.children.set(segVal, next);
-    }
-    node = next;
+  let next = node.staticChildren?.get(segVal);
+  if (!next) {
+    if (!node.staticChildren) node.staticChildren = new Map();
+    next = createNode<T>();
+    node.staticChildren.set(segVal, next);
   }
-  return node;
+  return next;
+}
+
+function makeTerminal<T extends PatternRoute>(
+  route: T,
+  idx: number,
+  paramNames: string[],
+  paramPositions: number[],
+  catchAllName: string | null,
+  catchAllPos: number,
+): TerminalEntry<T> {
+  return { route, idx, paramNames, paramPositions, catchAllName, catchAllPos };
+}
+
+function attachCatchAll<T extends PatternRoute>(
+  node: TrieNode<T>,
+  seg: Segment,
+  entry: TerminalEntry<T>,
+): void {
+  if (seg.kind === "catchAll") {
+    node.catchAll ??= entry;
+  } else {
+    node.optionalCatchAll ??= entry;
+  }
+}
+
+function insertDynamicRoute<T extends PatternRoute>(
+  root: TrieNode<T>,
+  route: T,
+  idx: number,
+): void {
+  const pat = route.pattern;
+  const paramNames: string[] = [];
+  const paramPositions: number[] = [];
+  let node = root;
+  if (idx < node.minIdx) node.minIdx = idx;
+
+  for (let k = 0; k < pat.length; k++) {
+    const seg = pat[k];
+    if (seg.kind === "catchAll" || seg.kind === "optionalCatchAll") {
+      attachCatchAll(node, seg, makeTerminal(route, idx, paramNames, paramPositions, seg.value, k));
+      return;
+    }
+    if (seg.kind === "static") {
+      node = getOrCreateStaticChild(node, seg.value);
+    } else {
+      paramNames.push(seg.value);
+      paramPositions.push(k);
+      node = node.dynamicChild ??= createNode<T>();
+    }
+    if (idx < node.minIdx) node.minIdx = idx;
+  }
+
+  node.terminal ??= makeTerminal(route, idx, paramNames, paramPositions, null, -1);
 }
 
 function buildRouteIndex<T extends PatternRoute>(
@@ -136,19 +192,15 @@ function buildRouteIndex<T extends PatternRoute>(
     const route = routes[idx];
     if (filter && !filter(route)) continue;
     const pat = route.pattern;
-    let prefixLen = 0;
-    while (prefixLen < pat.length && pat[prefixLen].kind === "static") prefixLen++;
 
-    if (prefixLen === pat.length) {
+    if (isAllStatic(pat)) {
       const key = staticKeyOf(pat);
       if (!staticMap.has(key)) staticMap.set(key, { route, idx });
       continue;
     }
 
     if (idx < minDynamicIdx) minDynamicIdx = idx;
-    const node = ensurePrefixNode(root, pat, prefixLen);
-    const { exactLen, minLen } = patternBounds(pat, prefixLen);
-    (node.dynamic ??= []).push({ route, idx, prefixLen, exactLen, minLen });
+    insertDynamicRoute(root, route, idx);
   }
 
   return {
@@ -156,7 +208,9 @@ function buildRouteIndex<T extends PatternRoute>(
     root,
     minDynamicIdx,
     hasDynamic: minDynamicIdx !== Infinity,
-    hasRootDynamic: root.dynamic !== null,
+    hasRootDynamic: root.dynamicChild !== null ||
+      root.catchAll !== null ||
+      root.optionalCatchAll !== null,
   };
 }
 
@@ -187,21 +241,60 @@ function firstSegmentOf(pathname: string): string | null {
   return end === -1 ? pathname.slice(i) : pathname.slice(i, end);
 }
 
-function matchDynamicList<T extends PatternRoute>(
-  dyn: readonly DynamicEntry<T>[],
-  parts: readonly string[],
-  bestIdx: number,
-): { route: T; params: RouteParams; idx: number } | null {
-  const partsLen = parts.length;
-  for (let i = 0; i < dyn.length; i++) {
-    const entry = dyn[i];
-    if (entry.idx >= bestIdx) break;
-    const fits = entry.exactLen !== -1 ? partsLen === entry.exactLen : partsLen >= entry.minLen;
-    if (!fits) continue;
-    const params = matchParts(entry.route.pattern, parts, entry.prefixLen);
-    if (params !== null) return { route: entry.route, params, idx: entry.idx };
+function decodeSegment(part: string): string {
+  if (part.indexOf("%") === -1) return part;
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return part;
   }
-  return null;
+}
+
+function extractParams<T extends PatternRoute>(
+  entry: TerminalEntry<T>,
+  parts: readonly string[],
+): RouteParams {
+  const params: RouteParams = {};
+  const { paramNames, paramPositions, catchAllName, catchAllPos } = entry;
+  for (let i = 0; i < paramNames.length; i++) {
+    params[paramNames[i]] = decodeSegment(parts[paramPositions[i]]);
+  }
+  if (catchAllName !== null && catchAllPos < parts.length) {
+    const remaining = parts.length - catchAllPos;
+    const out = new Array<string>(remaining);
+    for (let k = 0; k < remaining; k++) out[k] = decodeSegment(parts[catchAllPos + k]);
+    params[catchAllName] = out;
+  }
+  return params;
+}
+
+function consider<T extends PatternRoute>(
+  candidate: TerminalEntry<T> | null,
+  best: BestMatch<T>,
+): void {
+  if (candidate !== null && candidate.idx < best.idx) {
+    best.idx = candidate.idx;
+    best.entry = candidate;
+  }
+}
+
+function searchTrie<T extends PatternRoute>(
+  node: TrieNode<T>,
+  parts: readonly string[],
+  depth: number,
+  best: BestMatch<T>,
+): void {
+  if (node.minIdx >= best.idx) return;
+  if (depth === parts.length) {
+    consider(node.terminal, best);
+    consider(node.optionalCatchAll, best);
+    return;
+  }
+  const staticChild = node.staticChildren?.get(parts[depth]);
+  if (staticChild !== undefined) searchTrie(staticChild, parts, depth + 1, best);
+  if (node.dynamicChild !== null) searchTrie(node.dynamicChild, parts, depth + 1, best);
+  consider(node.catchAll, best);
+  consider(node.optionalCatchAll, best);
 }
 
 function canSkipDynamic<T extends PatternRoute>(
@@ -211,28 +304,7 @@ function canSkipDynamic<T extends PatternRoute>(
   if (!index.hasDynamic) return true;
   if (index.hasRootDynamic) return false;
   const firstSeg = firstSegmentOf(canon);
-  return firstSeg === null || !index.root.children?.has(firstSeg);
-}
-
-function walkDynamicTrie<T extends PatternRoute>(
-  root: TrieNode<T>,
-  parts: readonly string[],
-  initialIdx: number,
-  initial: { route: T; params: RouteParams } | null,
-): { route: T; params: RouteParams } | null {
-  let bestIdx = initialIdx;
-  let best = initial;
-  let node: TrieNode<T> | undefined = root;
-  for (let depth = 0; node !== undefined; depth++) {
-    const hit = node.dynamic !== null ? matchDynamicList(node.dynamic, parts, bestIdx) : null;
-    if (hit !== null) {
-      bestIdx = hit.idx;
-      best = { route: hit.route, params: hit.params };
-    }
-    if (depth >= parts.length || node.children === null) break;
-    node = node.children.get(parts[depth]);
-  }
-  return best;
+  return firstSeg === null || !index.root.staticChildren?.has(firstSeg);
 }
 
 function matchIndex<T extends PatternRoute>(
@@ -244,7 +316,13 @@ function matchIndex<T extends PatternRoute>(
   const staticMatch = staticHit ? { route: staticHit.route, params: {} } : null;
   if (staticHit && staticHit.idx < index.minDynamicIdx) return staticMatch;
   if (canSkipDynamic(index, canon)) return staticMatch;
-  return walkDynamicTrie(index.root, splitPath(canon), staticHit?.idx ?? Infinity, staticMatch);
+  const parts = splitPath(canon);
+  const best: BestMatch<T> = { idx: staticHit?.idx ?? Infinity, entry: null };
+  searchTrie(index.root, parts, 0, best);
+  if (best.entry !== null) {
+    return { route: best.entry.route, params: extractParams(best.entry, parts) };
+  }
+  return staticMatch;
 }
 
 function getPageIndex(routes: readonly PageRoute[]): CachedPageIndex {

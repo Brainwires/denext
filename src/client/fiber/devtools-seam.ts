@@ -13,6 +13,8 @@
 import type { RootHandle } from "./state.ts";
 import type { Fiber } from "./fiber.ts";
 
+declare const __DENEXT_DEV__: boolean | undefined;
+
 export interface DevtoolsHooks {
   /** Report a root commit to the first-party inspector + React-DevTools bridge. */
   reportCommit(handle: RootHandle): void;
@@ -32,5 +34,7 @@ export function setDevtoolsHooks(hooks: DevtoolsHooks | null): void {
 
 /** Fire the per-commit DevTools report if the bridge is installed (dev only). */
 export function runCommitReport(handle: RootHandle): void {
-  devtoolsHooks?.reportCommit(handle);
+  if (typeof __DENEXT_DEV__ === "undefined" || __DENEXT_DEV__) {
+    devtoolsHooks?.reportCommit(handle);
+  }
 }

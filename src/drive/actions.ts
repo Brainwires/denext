@@ -277,6 +277,10 @@ export async function driveScreenshot(
   const base64 = typeof res.data === "string" ? res.data : "";
   const bytes = base64 ? decodeBase64(base64) : new Uint8Array(0);
   if (opts.outPath) {
+    const stat = await Deno.lstat(opts.outPath).catch(() => null);
+    if (stat?.isSymlink) {
+      throw new Error(`denext drive screenshot: refusing to write through symlink ${opts.outPath}`);
+    }
     await Deno.writeFile(opts.outPath, bytes);
   }
   return {

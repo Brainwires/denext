@@ -35,6 +35,14 @@ export const COMPRESS_THRESHOLD = 1024;
 /** Coalesce same-tick chunks up to this many bytes before one compress-and-flush. */
 const COALESCE_MAX_BYTES = 64 * 1024;
 
+/** Payloads up to this size use synchronous one-shot zlib (faster, no libuv dispatch). */
+const ONE_SHOT_SYNC_MAX_BYTES = 256 * 1024;
+
+/** Buffered payloads up to this size compress in one shot instead of streaming through zlib. */
+const ONE_SHOT_MAX_BYTES = 4 * 1024 * 1024;
+
+const utf8Encoder = new TextEncoder();
+
 /**
  * Brotli quality for dynamic bodies. zlib's default (11) is an offline setting, far too slow
  * per request; 5 is in the range CDNs use for on-the-fly brotli.
@@ -238,15 +246,72 @@ export interface CompressOptions {
   encodings?: readonly ContentCoding[];
 }
 
+/** Convert a `node:zlib` output Buffer into a plain `Uint8Array<ArrayBuffer>` without pinning a slab. */
+function bufferToBytes(buf: Uint8Array): Bytes {
+  if (buf.byteOffset === 0 && buf.byteLength === buf.buffer.byteLength) {
+    return new Uint8Array(buf.buffer as ArrayBuffer);
+  }
+  return new Uint8Array(buf);
+}
+
+const BROTLI_OPTS = {
+  params: { [zlib.constants.BROTLI_PARAM_QUALITY]: BROTLI_QUALITY },
+};
+
+/**
+ * Compress a buffered payload in one shot (`gzip` or `br`). Payloads up to
+ * {@link ONE_SHOT_SYNC_MAX_BYTES} compress synchronously (no libuv threadpool dispatch);
+ * larger payloads compress asynchronously.
+ *
+ * @param bytes The uncompressed payload bytes.
+ * @param coding The target content coding.
+ * @returns The compressed bytes (synchronously when small/medium, else a Promise).
+ */
+export function compressBytes(
+  bytes: Uint8Array,
+  coding: ContentCoding,
+): Bytes | Promise<Bytes> {
+  if (bytes.byteLength <= ONE_SHOT_SYNC_MAX_BYTES) {
+    const out = coding === "gzip"
+      ? zlib.gzipSync(bytes)
+      : zlib.brotliCompressSync(bytes, BROTLI_OPTS);
+    return bufferToBytes(out);
+  }
+  return new Promise<Bytes>((resolve, reject) => {
+    const done = (err: Error | null, out: Uint8Array) =>
+      err ? reject(err) : resolve(bufferToBytes(out));
+    if (coding === "gzip") zlib.gzip(bytes, done);
+    else zlib.brotliCompress(bytes, BROTLI_OPTS, done);
+  });
+}
+
+/** Build the compressed response headers (setting `Content-Length` when known, else dropping it). */
+function compressedHeaders(
+  source: Headers,
+  coding: ContentCoding,
+  byteLength?: number,
+): Headers {
+  const headers = new Headers(source);
+  headers.set("content-encoding", coding);
+  if (byteLength !== undefined) headers.set("content-length", String(byteLength));
+  else headers.delete("content-length");
+  headers.delete("accept-ranges");
+  appendVary(headers);
+  const etag = headers.get("etag");
+  if (etag && !etag.startsWith("W/")) headers.set("etag", `W/${etag}`);
+  return headers;
+}
+
 /**
  * Compress `response` for `request` when the client accepts one of `options.encodings` (gzip
- * by default) and nothing
- * rules it out (see the module header and {@link skipReason}): the body is piped through a
- * flushing encoder ({@link encoderStream}), `Content-Encoding` is set, `Content-Length` and `Accept-Ranges`
- * are dropped, a strong `ETag` is weakened (the bytes changed), and `Vary: Accept-Encoding`
- * is added whenever the representation depends on the header. Anything else returns the
- * response untouched (a body of unknown length that turns out to be tiny is re-wrapped
- * with the bytes it already read).
+ * by default) and nothing rules it out (see the module header and {@link skipReason}): buffered
+ * responses (known-length or single-chunk) compress in one shot directly to a `Uint8Array` with
+ * `Content-Length`; streaming bodies pipe through a flushing encoder ({@link encoderStream}) with
+ * `Content-Length` dropped so chunks remain progressive. `Content-Encoding` is set,
+ * `Accept-Ranges` is dropped, a strong `ETag` is weakened (the bytes changed), and
+ * `Vary: Accept-Encoding` is added whenever the representation depends on the header. Anything
+ * else returns the response untouched (a body of unknown length that turns out to be tiny is
+ * re-wrapped with the bytes it already read).
  *
  * @param request The request the response answers (method + `Accept-Encoding`).
  * @param response The response to encode.
@@ -264,30 +329,28 @@ export async function compressResponse(
   const accept = request.headers.get("accept-encoding");
   const mustEncode = identityForbidden(accept);
   const declared = response.headers.get("content-length");
-  if (declared !== null && Number(declared) < threshold && !mustEncode) return response;
+  const knownLength = declared !== null;
+  if (knownLength && Number(declared) < threshold && !mustEncode) return response;
   // From here the representation depends on Accept-Encoding, compressed or not.
   const coding = negotiateEncoding(accept, encodings);
   if (!coding) return withVary(response);
-  let body = response.body!;
-  if (declared === null && !mustEncode) {
-    const sniffed = await sniffSmallBody(body, threshold);
-    if (sniffed.small) return rewrap(response, sniffed.small);
-    body = sniffed.stream;
+  const sniffed = await sniffSmallBody(response.body!, threshold, knownLength, mustEncode);
+  if (sniffed.kind === "small") return rewrap(response, sniffed.bytes);
+  if (sniffed.kind === "whole") {
+    const encoded = await compressBytes(sniffed.bytes, coding);
+    return new Response(encoded, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: compressedHeaders(response.headers, coding, encoded.byteLength),
+    });
   }
-  const headers = new Headers(response.headers);
-  headers.set("content-encoding", coding);
-  headers.delete("content-length");
-  headers.delete("accept-ranges");
-  appendVary(headers);
-  const etag = headers.get("etag");
-  if (etag && !etag.startsWith("W/")) headers.set("etag", `W/${etag}`);
-  const encoded = body
+  const encoded = sniffed.stream
     .pipeThrough(coalesceChunks())
     .pipeThrough(encoderStream(coding));
   return new Response(encoded, {
     status: response.status,
     statusText: response.statusText,
-    headers,
+    headers: compressedHeaders(response.headers, coding),
   });
 }
 
@@ -352,43 +415,22 @@ function rewrap(response: Response, bytes: Bytes): Response {
 
 /** The outcome of {@link sniffSmallBody}. */
 type Sniffed =
-  | { small: Bytes; stream?: undefined }
-  | { small?: undefined; stream: ReadableStream<Bytes> };
+  | { kind: "small"; bytes: Bytes }
+  | { kind: "whole"; bytes: Bytes }
+  | { kind: "stream"; stream: ReadableStream<Bytes> };
 
-/** Settles on the next macrotask — "whatever the body has ready right now". */
+/** Settles when a read is not ready immediately — "more is coming later". */
 const TICK = Symbol("tick");
 
-/**
- * Read what a body of unknown length has ready — chunks only while each arrives within the
- * current tick (the response is never held back waiting on its body) — until `threshold`
- * bytes. A body that
- * ends below the threshold comes back whole (`small`: not worth compressing, e.g. a
- * `Response.json({ ok: true })`); otherwise a stream that replays the bytes read and
- * continues the source.
- */
-async function sniffSmallBody(
-  body: ReadableStream<Bytes>,
-  threshold: number,
-): Promise<Sniffed> {
-  const reader = body.getReader();
-  const head: Bytes[] = [];
-  let total = 0;
-  let pending: Promise<ReadableStreamReadResult<Bytes>> = reader.read();
-  while (total < threshold) {
-    // Never wait on the body: headers go out now, even when the first byte is still coming.
-    // A source that errors is handled like one still pending: the replay stream below re-awaits
-    // `pending` and errors with it, exactly as the identity body would have. (Throwing here
-    // instead would hand the caller back a response whose body this reader has locked.)
-    const result = await raceTick(pending).catch((): typeof TICK => TICK);
-    if (result === TICK) break; // more is coming, just not yet: compress the stream
-    if (result.done) return { small: concat(head, total) };
-    head.push(toBytes(result.value));
-    total += result.value.byteLength;
-    pending = reader.read();
-  }
+/** Replay already-read `head` chunks, then `pending`, then the rest of `reader`. */
+function replayStream(
+  reader: ReadableStreamDefaultReader<Bytes>,
+  head: Bytes[],
+  pending: Promise<ReadableStreamReadResult<Bytes>>,
+): ReadableStream<Bytes> {
   let next: Promise<ReadableStreamReadResult<Bytes>> | null = pending;
   let i = 0;
-  const stream = new ReadableStream<Bytes>({
+  return new ReadableStream<Bytes>({
     async pull(controller) {
       if (i < head.length) {
         controller.enqueue(head[i++]);
@@ -403,21 +445,88 @@ async function sniffSmallBody(
       return reader.cancel(reason);
     },
   });
-  return { stream };
 }
 
-/** `promise`, or {@link TICK} if it has not settled by the next macrotask. */
-function raceTick<T>(promise: Promise<T>): Promise<T | typeof TICK> {
+/**
+ * Inspect what `body` already has ready without blocking progressive streams:
+ * - Unknown length + `!mustEncode`: read up to `threshold` within the current tick; if EOF arrives
+ *   below `threshold`, return `{ kind: "small" }` (not worth compressing).
+ * - Once at/above `threshold` (or length already known / `mustEncode`), drain any chunks already
+ *   settled in microtasks up to {@link ONE_SHOT_MAX_BYTES}: if EOF arrives immediately (buffered
+ *   `Response(string/Uint8Array)` or `Response.json`), return `{ kind: "whole" }` for fast
+ *   one-shot compression; otherwise return a replay `{ kind: "stream" }` immediately.
+ */
+async function sniffSmallBody(
+  body: ReadableStream<Bytes>,
+  threshold: number,
+  knownLength: boolean,
+  mustEncode: boolean,
+): Promise<Sniffed> {
+  const reader = body.getReader();
+  const head: Bytes[] = [];
+  let total = 0;
+  let pending: Promise<ReadableStreamReadResult<Bytes>> = reader.read();
+  if (!knownLength && !mustEncode) {
+    while (total < threshold) {
+      const result = await raceTick(pending).catch((): typeof TICK => TICK);
+      if (result === TICK) return { kind: "stream", stream: replayStream(reader, head, pending) };
+      if (result.done) return { kind: "small", bytes: concat(head, total) };
+      head.push(toBytes(result.value));
+      total += result.value.byteLength;
+      pending = reader.read();
+    }
+  }
+  while (total <= ONE_SHOT_MAX_BYTES) {
+    const result = await tryMicrotask(pending).catch((): typeof TICK => TICK);
+    if (result === TICK) break;
+    if (result.done) return { kind: "whole", bytes: concat(head, total) };
+    head.push(toBytes(result.value));
+    total += result.value.byteLength;
+    pending = reader.read();
+  }
+  return { kind: "stream", stream: replayStream(reader, head, pending) };
+}
+
+/** `promise` if it settles within the current microtask turn, else {@link TICK}. */
+function tryMicrotask<T>(promise: Promise<T>): Promise<T | typeof TICK> {
+  let state = 0; // 0 = pending, 1 = fulfilled, 2 = rejected
+  let value!: T;
+  let error: unknown;
+  promise.then(
+    (v) => {
+      state = 1;
+      value = v;
+    },
+    (e) => {
+      state = 2;
+      error = e;
+    },
+  );
+  return Promise.resolve().then(() => {
+    if (state === 1) return value;
+    if (state === 2) return Promise.reject(error);
+    return Promise.resolve().then(() => {
+      if (state === 1) return value;
+      if (state === 2) return Promise.reject(error);
+      return TICK;
+    });
+  });
+}
+
+/** `promise`, or {@link TICK} if it has not settled by the next macrotask (microtask-first). */
+async function raceTick<T>(promise: Promise<T>): Promise<T | typeof TICK> {
+  const fast = await tryMicrotask(promise);
+  if (fast !== TICK) return fast;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const tick = new Promise<typeof TICK>((resolve) => {
     timer = setTimeout(() => resolve(TICK), 0);
   });
-  return Promise.race([promise, tick]).finally(() => clearTimeout(timer));
+  return await Promise.race([promise, tick]).finally(() => clearTimeout(timer));
 }
 
 /** A body chunk as bytes (a hand-built stream may enqueue strings). */
 function toBytes(chunk: Bytes | string): Bytes {
-  return typeof chunk === "string" ? new TextEncoder().encode(chunk) : chunk;
+  return typeof chunk === "string" ? utf8Encoder.encode(chunk) : chunk;
 }
 
 /** Concatenate `chunks` (`total` bytes) into one array. */

@@ -172,6 +172,8 @@ interface ResolvedItem extends BatchItem {
   url: URL;
 }
 
+const utf8Decoder = new TextDecoder();
+
 /** Checks 6–7: the envelope and every item (any failure fails the whole batch with a 400). */
 function parseBatch(
   text: string,
@@ -189,10 +191,11 @@ function parseBatch(
   if (parsed.items.length < 1 || parsed.items.length > maxItems) {
     return batchError(400, `a batch carries 1 to ${maxItems} items`);
   }
+  const trustedOrigin = new URL(origin).origin;
   const seen = new Set<number>();
   const out: ResolvedItem[] = [];
   for (const raw of parsed.items) {
-    const item = resolveItem(raw, origin, seen, policy);
+    const item = resolveItem(raw, trustedOrigin, seen, policy);
     if (!item) return batchError(400, "malformed batch item");
     out.push(item);
   }
@@ -257,16 +260,15 @@ function isRelativePath(p: unknown): p is string {
 }
 
 /** The item's URL on the trusted origin: a relative, non-reserved path, or `null`. */
-function itemUrl(p: unknown, origin: string): URL | null {
+function itemUrl(p: unknown, trustedOrigin: string): URL | null {
   if (!isRelativePath(p)) return null;
   let url: URL;
   try {
-    url = new URL(p, origin);
+    url = new URL(p, trustedOrigin);
   } catch {
     return null;
   }
-  const sameOrigin = url.origin === new URL(origin).origin;
-  return sameOrigin && !url.pathname.startsWith("/_denext") ? url : null;
+  return url.origin === trustedOrigin && !url.pathname.startsWith("/_denext") ? url : null;
 }
 
 /**
@@ -407,13 +409,13 @@ async function runItem(
     if (v !== null) h[name] = v;
   }
   const cap = Math.min(maxBytes, Math.max(0, budget.left));
-  const text = await readResponseText(res, cap);
-  // Items run concurrently: charge the shared budget on completion and let it decide — the
-  // item that overdraws it is the one that is too large, whichever finished first.
-  if (text !== null) budget.left -= new TextEncoder().encode(text).byteLength;
-  if (text === null || budget.left < 0) return tooLarge(item, res.status, h);
+  const body = await readResponseText(res, cap);
+  // Items run concurrently: check the shared budget before subtracting so a rejected oversize
+  // item never drives `budget.left` negative and poisons subsequent items.
+  if (body === null || body.byteLength > budget.left) return tooLarge(item, res.status, h);
+  budget.left -= body.byteLength;
   const result: BatchResult = { id: item.id, s: res.status, h };
-  if (text.length > 0) result.t = text;
+  if (body.text.length > 0) result.t = body.text;
   if (res.headers.get("x-denext-wire") === "1") result.enc = 1;
   return result;
 }
@@ -436,11 +438,14 @@ const BATCH_DROPPED_HEADER = "x-denext-batch-dropped";
  * Read a response body under `maxBytes`, STREAMING — the cap is enforced as chunks arrive, so a
  * chunked (no content-length) or endless body never sits in memory past the cap. `null` = over.
  */
-async function readResponseText(res: Response, maxBytes: number): Promise<string | null> {
+async function readResponseText(
+  res: Response,
+  maxBytes: number,
+): Promise<{ text: string; byteLength: number } | null> {
   const declared = Number(res.headers.get("content-length") ?? "0");
   if (declared > maxBytes || !res.body) {
     await res.body?.cancel();
-    return declared > maxBytes ? null : "";
+    return declared > maxBytes ? null : { text: "", byteLength: 0 };
   }
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -455,13 +460,19 @@ async function readResponseText(res: Response, maxBytes: number): Promise<string
     }
     chunks.push(value);
   }
+  if (total === 0) return { text: "", byteLength: 0 };
+  const bytes = chunks.length === 1 ? chunks[0] : concatChunks(chunks, total);
+  return { text: utf8Decoder.decode(bytes), byteLength: total };
+}
+
+function concatChunks(chunks: readonly Uint8Array[], total: number): Uint8Array {
   const bytes = new Uint8Array(total);
   let offset = 0;
   for (const c of chunks) {
     bytes.set(c, offset);
     offset += c.byteLength;
   }
-  return new TextDecoder().decode(bytes);
+  return bytes;
 }
 
 /** An item that threw: an abort fails the whole batch; overload is a 503 item; else a 500 item. */

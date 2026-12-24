@@ -183,6 +183,12 @@ export interface DesktopUpdaterConfig {
    * the app runs on (`macos`, `windows`, `linux`).
    */
   readonly platform?: "macos" | "windows" | "linux";
+  /**
+   * Optional explicit allowlist of additional origins (e.g. `["https://cdn.example.com"]`) that
+   * delta downloads or redirects may reach beyond `feedUrl`'s own origin. Protocol downgrades
+   * (`https:` → `http:`) remain forbidden even for allowlisted origins.
+   */
+  readonly allowedOrigins?: readonly string[];
 }
 
 /** The atomic "current" pointer (`current.json`) naming the active overlay version. */
@@ -845,34 +851,190 @@ function proxyUrlFor(target: URL): string | undefined {
   return proxy && proxy.trim() ? proxy.trim() : undefined;
 }
 
+/** Maximum number of HTTP redirects followed by {@link fetchWith}. */
+const MAX_REDIRECTS = 5;
+
+/** HTTP redirect status codes handled manually by {@link fetchWith}. */
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+/** Origin and protocol policy enforced by {@link fetchWith} across initial requests and redirects. */
+interface FetchPolicy {
+  readonly baseOrigin: string;
+  readonly requireHttps: boolean;
+  readonly allowedOrigins?: readonly string[];
+}
+
+/** Whether `origin` appears in the caller's explicit `allowedOrigins` list. */
+function isOriginAllowed(origin: string, allowedOrigins?: readonly string[]): boolean {
+  if (!allowedOrigins || allowedOrigins.length === 0) return false;
+  for (const raw of allowedOrigins) {
+    try {
+      if (new URL(raw).origin === origin) return true;
+    } catch { /* ignore malformed allowlist entry */ }
+  }
+  return false;
+}
+
+/** Copy `headers` without credential headers (`Authorization`, `Cookie`, `Proxy-Authorization`). */
+function stripSensitiveHeaders(headers: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(headers)) {
+    const lower = k.toLowerCase();
+    if (lower === "authorization" || lower === "cookie" || lower === "proxy-authorization") {
+      continue;
+    }
+    out[k] = v;
+  }
+  return out;
+}
+
+/** Validate that `target` uses http(s), does not downgrade https:, and stays within allowed origins. */
+function assertAllowedUpdateUrl(
+  target: URL,
+  policy: FetchPolicy,
+  context: string,
+): void {
+  if (target.protocol !== "http:" && target.protocol !== "https:") {
+    throw new DesktopUpdateError("invalid", `${context}: unsupported protocol ${target.protocol}`);
+  }
+  if (policy.requireHttps && target.protocol !== "https:") {
+    throw new DesktopUpdateError(
+      "invalid",
+      `${context}: refusing protocol downgrade from https: to ${target.protocol}`,
+    );
+  }
+  if (
+    target.origin !== policy.baseOrigin && !isOriginAllowed(target.origin, policy.allowedOrigins)
+  ) {
+    throw new DesktopUpdateError(
+      "invalid",
+      `${context}: refusing cross-origin URL ${target.origin} (expected ${policy.baseOrigin})`,
+    );
+  }
+}
+
+/** Build a {@link FetchPolicy} anchored to `anchorUrl`. */
+function fetchPolicyFromUrl(
+  anchorUrl: string,
+  allowedOrigins?: readonly string[],
+): FetchPolicy {
+  let parsed: URL;
+  try {
+    parsed = new URL(anchorUrl);
+  } catch {
+    throw new DesktopUpdateError("invalid", `invalid update base URL ${JSON.stringify(anchorUrl)}`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new DesktopUpdateError("invalid", `unsupported update URL protocol ${parsed.protocol}`);
+  }
+  return {
+    baseOrigin: parsed.origin,
+    requireHttps: parsed.protocol === "https:",
+    allowedOrigins,
+  };
+}
+
+/** Resolve and validate a redirect hop, stripping credentials whenever the hop crosses origins. */
+function resolveRedirectHop(
+  response: Response,
+  currentUrl: URL,
+  activePolicy: FetchPolicy,
+  reqHeaders: Record<string, string>,
+  redirects: number,
+  initialUrl: string,
+): { readonly nextUrl: URL; readonly nextHeaders: Record<string, string> } {
+  const location = response.headers.get("location");
+  if (!location) {
+    throw new DesktopUpdateError("network", `HTTP ${response.status} without Location`);
+  }
+  if (redirects >= MAX_REDIRECTS) {
+    throw new DesktopUpdateError("network", `too many redirects for ${initialUrl}`);
+  }
+  const nextUrl = new URL(location, currentUrl);
+  const hopPolicy: FetchPolicy = {
+    baseOrigin: activePolicy.baseOrigin,
+    requireHttps: activePolicy.requireHttps || currentUrl.protocol === "https:",
+    allowedOrigins: activePolicy.allowedOrigins,
+  };
+  assertAllowedUpdateUrl(nextUrl, hopPolicy, "update redirect");
+  const crossOrigin = nextUrl.origin !== currentUrl.origin ||
+    nextUrl.origin !== activePolicy.baseOrigin;
+  return {
+    nextUrl,
+    nextHeaders: crossOrigin ? stripSensitiveHeaders(reqHeaders) : reqHeaders,
+  };
+}
+
+/** Lazily swap the proxy `Deno.HttpClient` only when `target`'s proxy URL changes. */
+function syncProxyClient(
+  state: { client?: Deno.HttpClient; proxy?: string },
+  target: URL,
+): Deno.HttpClient | undefined {
+  const nextProxy = proxyUrlFor(target);
+  if (nextProxy === state.proxy) return state.client;
+  state.client?.close();
+  state.client = nextProxy && typeof Deno.createHttpClient === "function"
+    ? Deno.createHttpClient({ proxy: { url: nextProxy } })
+    : undefined;
+  state.proxy = nextProxy;
+  return state.client;
+}
+
 /**
- * Fetch `url` with the configured headers, a timeout, and — behind a TLS-inspecting proxy — a
- * `Deno.createHttpClient({ proxy })`. The body is fully consumed by `consume` before the client
- * is closed (closing it mid-stream would break the read). A clear {@linkcode DesktopUpdateError}
- * (`network`) is thrown rather than hanging forever.
+ * Fetch `url` with the configured headers, a timeout, manual redirect validation (no `https:` →
+ * `http:` downgrade, no unallowlisted cross-origin redirect, credential headers stripped off-origin),
+ * and — behind a TLS-inspecting proxy — a `Deno.createHttpClient({ proxy })`. The body is fully
+ * consumed by `consume` before the client is closed (closing it mid-stream would break the read).
+ * A clear {@linkcode DesktopUpdateError} (`network` / `invalid`) is thrown rather than hanging.
  */
 async function fetchWith<T>(
   url: string,
   headers: Record<string, string>,
   timeoutMs: number,
   consume: (response: Response) => Promise<T>,
+  policy: FetchPolicy,
 ): Promise<T> {
-  const proxy = proxyUrlFor(new URL(url));
+  let currentUrl = new URL(url);
+  assertAllowedUpdateUrl(currentUrl, policy, "update request");
+
+  let reqHeaders = currentUrl.origin === policy.baseOrigin
+    ? { ...headers }
+    : stripSensitiveHeaders(headers);
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  let client: Deno.HttpClient | undefined;
+  const proxyState: { client?: Deno.HttpClient; proxy?: string } = {};
   try {
-    if (proxy && typeof Deno.createHttpClient === "function") {
-      client = Deno.createHttpClient({ proxy: { url: proxy } });
+    for (let redirects = 0;; redirects++) {
+      const client = syncProxyClient(proxyState, currentUrl);
+      const init: RequestInit = {
+        headers: reqHeaders,
+        cache: "no-store",
+        redirect: "manual",
+        signal: controller.signal,
+      };
+      if (client) (init as { client?: unknown }).client = client;
+      const response = await fetch(currentUrl.href, init);
+      if (REDIRECT_STATUSES.has(response.status)) {
+        await response.body?.cancel();
+        const hop = resolveRedirectHop(
+          response,
+          currentUrl,
+          policy,
+          reqHeaders,
+          redirects,
+          url,
+        );
+        currentUrl = hop.nextUrl;
+        reqHeaders = hop.nextHeaders;
+        continue;
+      }
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new DesktopUpdateError("network", `HTTP ${response.status} for ${currentUrl.href}`);
+      }
+      return await consume(response);
     }
-    const init: RequestInit = { headers, cache: "no-store", signal: controller.signal };
-    if (client) (init as { client?: unknown }).client = client;
-    const response = await fetch(url, init);
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw new DesktopUpdateError("network", `HTTP ${response.status} for ${url}`);
-    }
-    return await consume(response);
   } catch (err) {
     if (err instanceof DesktopUpdateError) throw err;
     throw new DesktopUpdateError(
@@ -883,7 +1045,7 @@ async function fetchWith<T>(
     );
   } finally {
     clearTimeout(timer);
-    client?.close();
+    proxyState.client?.close();
   }
 }
 
@@ -962,6 +1124,7 @@ async function fetchManifest(config: DesktopUpdaterConfig): Promise<OtaManifest>
   const base = config.feedUrl.replace(/\/+$/, "");
   const timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const url = `${base}/${OTA_MANIFEST_PATH}`;
+  const policy = fetchPolicyFromUrl(config.feedUrl, config.allowedOrigins);
   const body = await fetchWith(url, feedHeaders(config), timeoutMs, async (r) => {
     const bytes = await readBounded(
       r,
@@ -973,7 +1136,7 @@ async function fetchManifest(config: DesktopUpdaterConfig): Promise<OtaManifest>
     } catch {
       throw new DesktopUpdateError("network", "the manifest is not valid JSON");
     }
-  });
+  }, policy);
   if (!isOtaManifest(body)) throw new DesktopUpdateError("invalid", "the manifest is malformed");
   return body;
 }
@@ -988,6 +1151,7 @@ function fetchFile(
   const segments = safeSegments(relPath) ?? [relPath];
   const url = `${base}/${segments.map(encodeURIComponent).join("/")}`;
   const timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const policy = fetchPolicyFromUrl(config.feedUrl, config.allowedOrigins);
   return fetchWith(
     url,
     feedHeaders(config),
@@ -998,6 +1162,7 @@ function fetchFile(
         size,
         () => new DesktopUpdateError("integrity", `${relPath} is larger than the manifest lists`),
       ),
+    policy,
   );
 }
 
@@ -1161,6 +1326,12 @@ export interface DownloadAppArchiveWithDeltaOptions {
   readonly maxTargetBytes?: number;
   /** Extra HTTP headers for delta and archive downloads. */
   readonly headers?: Record<string, string>;
+  /**
+   * Optional explicit allowlist of additional origins (e.g. `["https://cdn.example.com"]`) that
+   * archive/delta URLs or redirects may target beyond `baseUrl` (or the full archive's origin).
+   * Protocol downgrades (`https:` → `http:`) remain forbidden.
+   */
+  readonly allowedOrigins?: readonly string[];
   /** Invoked whenever an eligible delta patch fails and the updater falls back to the full archive. */
   readonly onDeltaFallback?: (reason: string) => void;
 }
@@ -1181,15 +1352,50 @@ export interface DownloadAppArchiveResult {
   readonly stagedPath?: string;
 }
 
-function resolveDownloadUrl(url: string, baseUrl?: string): string {
-  if (/^https?:\/\//i.test(url)) return url;
-  if (!baseUrl) {
-    throw new DesktopUpdateError(
-      "invalid",
-      `relative update URL ${JSON.stringify(url)} requires a baseUrl`,
-    );
+function resolveDownloadUrl(
+  url: string,
+  baseUrl?: string,
+  allowedOrigins?: readonly string[],
+): string {
+  if (/[\r\n\0]/.test(url) || url.startsWith("//")) {
+    throw new DesktopUpdateError("invalid", `unsafe update URL ${JSON.stringify(url)}`);
   }
-  return `${baseUrl.replace(/\/+$/, "")}/${url.replace(/^\/+/, "")}`;
+  const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(url);
+  let resolved: URL;
+  if (hasScheme) {
+    try {
+      resolved = new URL(url);
+    } catch {
+      throw new DesktopUpdateError("invalid", `invalid update URL ${JSON.stringify(url)}`);
+    }
+    if (resolved.protocol !== "http:" && resolved.protocol !== "https:") {
+      throw new DesktopUpdateError(
+        "invalid",
+        `unsupported update URL protocol ${resolved.protocol}`,
+      );
+    }
+  } else {
+    if (!baseUrl) {
+      throw new DesktopUpdateError(
+        "invalid",
+        `relative update URL ${JSON.stringify(url)} requires a baseUrl`,
+      );
+    }
+    const joined = `${baseUrl.replace(/\/+$/, "")}/${url.replace(/^\/+/, "")}`;
+    try {
+      resolved = new URL(joined);
+    } catch {
+      throw new DesktopUpdateError(
+        "invalid",
+        `invalid resolved update URL ${JSON.stringify(joined)}`,
+      );
+    }
+  }
+  if (baseUrl) {
+    const policy = fetchPolicyFromUrl(baseUrl, allowedOrigins);
+    assertAllowedUpdateUrl(resolved, policy, "update URL");
+  }
+  return resolved.href;
 }
 
 async function writeBytesAtomic(path: string, bytes: Uint8Array): Promise<void> {
@@ -1203,7 +1409,29 @@ interface ResolvedTargetArchive {
   url: string;
   sha256: string;
   size: number;
-  signature: string | undefined;
+  signature: string;
+}
+
+function validateTargetArchiveFields(
+  url: unknown,
+  sha256: unknown,
+  size: unknown,
+  signature: unknown,
+): ResolvedTargetArchive {
+  if (
+    typeof url !== "string" || !url ||
+    typeof sha256 !== "string" || !/^[0-9a-f]{64}$/.test(sha256) ||
+    typeof size !== "number" || !Number.isSafeInteger(size) || size < 0
+  ) {
+    throw new DesktopUpdateError("invalid", "release manifest is missing target archive metadata");
+  }
+  if (typeof signature !== "string" || signature.trim() === "") {
+    throw new DesktopUpdateError(
+      "unsigned",
+      "release manifest target archive carries no signature",
+    );
+  }
+  return { url, sha256, size, signature };
 }
 
 function resolveTargetArchive(
@@ -1214,19 +1442,12 @@ function resolveTargetArchive(
     platform && manifest.platforms && Object.hasOwn(manifest.platforms, platform)
       ? manifest.platforms[platform]
       : undefined;
-  const url = platformArtifact?.url ?? manifest.url;
-  const sha256 = (platformArtifact?.sha256 ?? manifest.sha256)?.toLowerCase();
-  const size = platformArtifact?.size ?? manifest.size;
-  const signature = platformArtifact?.signature ?? manifest.signature;
-
-  if (
-    typeof url !== "string" || !url ||
-    typeof sha256 !== "string" || !/^[0-9a-f]{64}$/.test(sha256) ||
-    typeof size !== "number" || !Number.isSafeInteger(size) || size < 0
-  ) {
-    throw new DesktopUpdateError("invalid", "release manifest is missing target archive metadata");
-  }
-  return { url, sha256, size, signature };
+  return validateTargetArchiveFields(
+    platformArtifact?.url ?? manifest.url,
+    (platformArtifact?.sha256 ?? manifest.sha256)?.toLowerCase(),
+    platformArtifact?.size ?? manifest.size,
+    platformArtifact?.signature ?? manifest.signature,
+  );
 }
 
 async function loadInstalledBaseArchive(
@@ -1254,14 +1475,9 @@ async function verifyReconstructedArchive(
       `reconstructed archive size ${reconstructed.length} does not match expected ${target.size}`,
     );
   }
-  if (await sha256Hex(reconstructed) !== target.sha256) {
-    throw new Error("reconstructed archive SHA-256 mismatch");
-  }
-  if (target.signature !== undefined) {
-    const archiveSigOk = await verifyArchiveSignature(reconstructed, target.signature, publicKey);
-    if (!archiveSigOk) {
-      throw new Error("reconstructed archive signature verification failed");
-    }
+  const archiveSigOk = await verifyArchiveSignature(reconstructed, target.signature, publicKey);
+  if (!archiveSigOk) {
+    throw new Error("reconstructed archive signature verification failed");
   }
 }
 
@@ -1271,6 +1487,7 @@ async function applyVerifiedDeltaArchive(
   baseSha256: string,
   delta: DeltaPatchEntry,
   target: ResolvedTargetArchive,
+  anchorUrl: string,
   headers: Record<string, string>,
   timeoutMs: number,
 ): Promise<DownloadAppArchiveResult> {
@@ -1280,7 +1497,8 @@ async function applyVerifiedDeltaArchive(
   if (!await verifyDeltaPatchSignature(delta, options.publicKey, options.manifest.version)) {
     throw new Error("delta patch signature verification failed");
   }
-  const deltaUrl = resolveDownloadUrl(delta.url, options.baseUrl);
+  const deltaUrl = resolveDownloadUrl(delta.url, anchorUrl, options.allowedOrigins);
+  const policy = fetchPolicyFromUrl(anchorUrl, options.allowedOrigins);
   const deltaBytes = await fetchWith(
     deltaUrl,
     headers,
@@ -1291,6 +1509,7 @@ async function applyVerifiedDeltaArchive(
         delta.size,
         () => new DesktopUpdateError("integrity", "delta patch exceeds declared size"),
       ),
+    policy,
   );
   if (deltaBytes.length !== delta.size) {
     throw new Error(`delta size ${deltaBytes.length} does not match declared ${delta.size}`);
@@ -1319,6 +1538,7 @@ async function applyVerifiedDeltaArchive(
 async function attemptDeltaArchivePath(
   options: DownloadAppArchiveWithDeltaOptions,
   target: ResolvedTargetArchive,
+  anchorUrl: string,
   headers: Record<string, string>,
   timeoutMs: number,
 ): Promise<{ result?: DownloadAppArchiveResult; fallbackReason?: string }> {
@@ -1341,6 +1561,7 @@ async function attemptDeltaArchivePath(
       baseSha256,
       delta,
       target,
+      anchorUrl,
       headers,
       timeoutMs,
     );
@@ -1359,11 +1580,11 @@ async function attemptDeltaArchivePath(
  * any delta download, signature, hash, or patch-apply mismatch.
  *
  * Security invariants:
- * 1. Delta signature (`publicKey`) and SHA-256 are verified before applying the patch.
- * 2. Both the base image and reconstructed target bytes are SHA-256 verified against the manifest.
- * 3. When the target artifact carries a `signature`, the reconstructed (or full) archive is
- *    verified against `publicKey` before staging or returning.
- * 4. Staging writes atomically (`<stagingPath>.tmp` → rename) only after all verifications pass.
+ * 1. The target artifact MUST carry a detached `signature`; unsigned manifests fail closed (`unsigned`).
+ * 2. Delta signature (`publicKey`, covering `url`) and SHA-256 are verified before applying the patch.
+ * 3. Both the base image and reconstructed target bytes are SHA-256 verified against the manifest.
+ * 4. The reconstructed (or full) archive signature is verified against `publicKey` before staging.
+ * 5. Staging writes atomically (`<stagingPath>.tmp` → rename) only after all verifications pass.
  */
 export async function downloadAppArchiveWithDelta(
   options: DownloadAppArchiveWithDeltaOptions,
@@ -1371,12 +1592,20 @@ export async function downloadAppArchiveWithDelta(
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const headers = options.headers ?? {};
   const target = resolveTargetArchive(options.manifest, options.platform);
+  const fullUrl = resolveDownloadUrl(target.url, options.baseUrl, options.allowedOrigins);
+  const anchorUrl = options.baseUrl ?? fullUrl;
+  const policy = fetchPolicyFromUrl(anchorUrl, options.allowedOrigins);
 
-  const deltaAttempt = await attemptDeltaArchivePath(options, target, headers, timeoutMs);
+  const deltaAttempt = await attemptDeltaArchivePath(
+    options,
+    target,
+    anchorUrl,
+    headers,
+    timeoutMs,
+  );
   if (deltaAttempt.result) return deltaAttempt.result;
 
   // Seamless full-archive fallback (or primary path when no eligible delta exists).
-  const fullUrl = resolveDownloadUrl(target.url, options.baseUrl);
   const fullBytes = await fetchWith(
     fullUrl,
     headers,
@@ -1387,15 +1616,14 @@ export async function downloadAppArchiveWithDelta(
         target.size,
         () => new DesktopUpdateError("integrity", "full archive exceeds declared size"),
       ),
+    policy,
   );
   if (fullBytes.length !== target.size || await sha256Hex(fullBytes) !== target.sha256) {
     throw new DesktopUpdateError("integrity", "full archive SHA-256 or size mismatch");
   }
-  if (target.signature !== undefined) {
-    const sigOk = await verifyArchiveSignature(fullBytes, target.signature, options.publicKey);
-    if (!sigOk) {
-      throw new DesktopUpdateError("signature", "full archive signature does not verify");
-    }
+  const sigOk = await verifyArchiveSignature(fullBytes, target.signature, options.publicKey);
+  if (!sigOk) {
+    throw new DesktopUpdateError("signature", "full archive signature does not verify");
   }
   if (options.stagingPath) {
     await writeBytesAtomic(options.stagingPath, fullBytes);
@@ -1431,7 +1659,8 @@ async function tryPrepareOverlayFileDelta(
   try {
     if (!await verifyDeltaPatchSignature(delta, config.publicKey, manifest.version)) return null;
     const oldBytes = await Deno.readFile(oldFilePath);
-    const deltaUrl = resolveDownloadUrl(delta.url, config.feedUrl);
+    const deltaUrl = resolveDownloadUrl(delta.url, config.feedUrl, config.allowedOrigins);
+    const policy = fetchPolicyFromUrl(config.feedUrl, config.allowedOrigins);
     const deltaBytes = await fetchWith(
       deltaUrl,
       feedHeaders(config),
@@ -1442,6 +1671,7 @@ async function tryPrepareOverlayFileDelta(
           delta.size,
           () => new DesktopUpdateError("integrity", "overlay delta exceeds declared size"),
         ),
+      policy,
     );
     if (deltaBytes.length !== delta.size) return null;
     if (await sha256Hex(deltaBytes) !== delta.sha256.toLowerCase()) return null;

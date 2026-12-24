@@ -780,6 +780,7 @@ Deno.test("updater: downloadAppArchiveWithDelta covers relative URLs, basePath r
           url: "rel/full.tar.gz",
           sha256: newSha,
           size: newArchive.length,
+          signature: archiveSig,
         },
         publicKey: ed.publicKey,
       }),
@@ -787,9 +788,25 @@ Deno.test("updater: downloadAppArchiveWithDelta covers relative URLs, basePath r
   );
   assertEquals(errRel.code, "invalid");
 
+  // 2b. Unsigned target archive fails closed with DesktopUpdateError("unsigned").
+  const errUnsigned = await assertRejects(
+    () =>
+      downloadAppArchiveWithDelta({
+        manifest: {
+          version: "1.1.0",
+          url: "https://updates.test/full.tar.gz",
+          sha256: newSha,
+          size: newArchive.length,
+        },
+        publicKey: ed.publicKey,
+      }),
+    DesktopUpdateError,
+  );
+  assertEquals(errUnsigned.code, "unsigned");
+
   const tmp = await Deno.makeTempDir({ prefix: "denext_delta_cov_" });
   try {
-    // 3. Relative URL + currentBasePath from disk + no stagingPath + no target signature -> delta succeeds.
+    // 3. Relative URL + currentBasePath from disk + no stagingPath + signed target -> delta succeeds.
     const basePath = join(tmp, "base.tar.gz");
     await Deno.writeFile(basePath, oldArchive);
     {
@@ -805,6 +822,7 @@ Deno.test("updater: downloadAppArchiveWithDelta covers relative URLs, basePath r
             url: "/releases/full.tar.gz",
             sha256: newSha,
             size: newArchive.length,
+            signature: archiveSig,
             deltas: [deltaEntry],
           },
           publicKey: ed.publicKey,
@@ -861,6 +879,7 @@ Deno.test("updater: downloadAppArchiveWithDelta covers relative URLs, basePath r
             url: "https://updates.test/full.tar.gz",
             sha256: newSha,
             size: newArchive.length,
+            signature: archiveSig,
           },
           publicKey: ed.publicKey,
           currentVersion: "1.0.0",
@@ -874,6 +893,7 @@ Deno.test("updater: downloadAppArchiveWithDelta covers relative URLs, basePath r
             url: "https://updates.test/full.tar.gz",
             sha256: newSha,
             size: newArchive.length,
+            signature: archiveSig,
           },
           publicKey: ed.publicKey,
           currentVersion: "1.0.0",
@@ -908,6 +928,7 @@ Deno.test("updater: downloadAppArchiveWithDelta covers relative URLs, basePath r
             url: "https://updates.test/full.tar.gz",
             sha256: newSha,
             size: newArchive.length,
+            signature: archiveSig,
             deltas: [wrongTargetDelta],
           },
           publicKey: ed.publicKey,
@@ -939,6 +960,7 @@ Deno.test("updater: downloadAppArchiveWithDelta covers relative URLs, basePath r
             url: "https://updates.test/full.tar.gz",
             sha256: newSha,
             size: newArchive.length,
+            signature: archiveSig,
             deltas: [deltaEntry],
           },
           publicKey: ed.publicKey,
@@ -969,6 +991,7 @@ Deno.test("updater: downloadAppArchiveWithDelta covers relative URLs, basePath r
                 url: "https://updates.test/full.tar.gz",
                 sha256: newSha,
                 size: newArchive.length + 16,
+                signature: archiveSig,
                 deltas: [deltaEntry],
               },
               publicKey: ed.publicKey,
@@ -1032,6 +1055,7 @@ Deno.test("updater: downloadAppArchiveWithDelta covers relative URLs, basePath r
                 url: "https://updates.test/full.tar.gz",
                 sha256: newSha,
                 size: newArchive.length,
+                signature: archiveSig,
               },
               publicKey: ed.publicKey,
             }),
@@ -1054,6 +1078,7 @@ Deno.test("updater: downloadAppArchiveWithDelta covers relative URLs, basePath r
                 url: "https://updates.test/full.tar.gz",
                 sha256: newSha,
                 size: newArchive.length,
+                signature: archiveSig,
               },
               publicKey: ed.publicKey,
             }),

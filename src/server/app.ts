@@ -23,6 +23,7 @@ import { resolveCors } from "./cors.ts";
 import { resolveLimitPolicy, responseCompletionOf } from "./remote-addr.ts";
 import { createAppLinksHandler } from "./app-links.ts";
 import { compressEncodings, compressOrPassThrough, type ContentCoding } from "./compress.ts";
+import { pathnameOf } from "./middleware.ts";
 import type { RequestContext } from "./request-context.ts";
 
 export type {
@@ -69,6 +70,8 @@ export function createApp(config: AppConfig): RequestHandler {
     limitPolicy: resolveLimitPolicy(config),
     appLinks: config.appLinks ? createAppLinksHandler(config.appLinks) : undefined,
   };
+  // Hoist response compression encodings once per app instead of resolving per request.
+  const encodings = compressEncodings(config.compress);
   // The typed API client's server-side calls run in-process through this app's pipeline
   // (no loopback HTTP) — see src/server/api-dispatcher.ts.
   installApiDispatcher(app);
@@ -86,7 +89,13 @@ export function createApp(config: AppConfig): RequestHandler {
     // request's context to the next request it dispatches, and this request's own wrappers (its
     // timeout, `onRequest` log, compression) run outside `runWithContext` below.
     return withoutRequestContext(() =>
-      dispatch(app, originalRequest, isBackgroundRegen, counted ? () => inFlight-- : null)
+      dispatch(
+        app,
+        originalRequest,
+        isBackgroundRegen,
+        encodings,
+        counted ? () => inFlight-- : null,
+      )
     );
   };
   app.handle = handle;
@@ -102,6 +111,7 @@ function dispatch(
   app: AppRuntime,
   originalRequest: Request,
   isBackgroundRegen: boolean,
+  encodings: readonly ContentCoding[],
   release: (() => void) | null,
 ): Promise<Response> {
   const { config } = app;
@@ -145,7 +155,6 @@ function dispatch(
   pipeline = pipeline.then((res) => applyDefaultSecurityHeaders(res, secure, config.hsts));
   // Response compression (config `compress`, default on). A background regen serves no
   // client (its body is discarded), so it is never encoded.
-  const encodings = compressEncodings(config.compress);
   if (encodings.length > 0 && !isBackgroundRegen) {
     pipeline = pipeline.then((res) => maybeCompress(originalRequest, res, requestCtx, encodings));
   }
@@ -188,7 +197,7 @@ function shedRequest(config: AppConfig, request: Request): Response {
     try {
       log({
         method: request.method,
-        path: new URL(request.url).pathname,
+        path: pathnameOf(request.url),
         status: 503,
         durationMs: 0,
         requestId: "shed",
@@ -224,7 +233,7 @@ function isSecureRequest(config: AppConfig, request: Request): boolean {
   const forwardedProto = config.trustForwardedHeaders
     ? request.headers.get("x-forwarded-proto")?.split(",")[0].trim().toLowerCase()
     : undefined;
-  return forwardedProto === "https" || new URL(request.url).protocol === "https:";
+  return forwardedProto === "https" || request.url.startsWith("https:");
 }
 
 /** Observability: emit timing + final status after the response resolves. */
@@ -241,7 +250,7 @@ function withRequestLog(
     try {
       logRequest({
         method: request.method,
-        path: new URL(request.url).pathname,
+        path: pathnameOf(request.url),
         status: res.status,
         durationMs: performance.now() - startedAt,
         requestId,

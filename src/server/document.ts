@@ -22,7 +22,7 @@ import { PUBLIC_ENV_ID } from "../runtime/public-env.ts";
 import { CLASS_MARKER_ID, takeClassRendered } from "../runtime/render-scope.ts";
 import { getImageRuntimeConfig, IMAGE_CONFIG_ID, imageConfigNeedsEmbed } from "../runtime/image.ts";
 import type { PendingHole, ShellRender } from "../jsx/render-to-stream.ts";
-import { takeSettled } from "../jsx/renderer-base.ts";
+import { HoleQueue } from "../jsx/renderer-base.ts";
 import { reportHoleError } from "../jsx/render-shared.ts";
 import type { FlightShellRender } from "../jsx/render-to-flight-stream.ts";
 import { SWAP_RUNTIME } from "./swap-runtime.ts";
@@ -517,12 +517,13 @@ async function streamHoles<H extends Awaited<PendingHole>>(
 ): Promise<void> {
   const timings: Array<{ id: string; ms: number }> = [];
   const aborted = abortedPromise(signal); // ONE listener for the stream, not one per hole
-  while (active.size > 0) {
+  const queue = new HoleQueue(active);
+  while (queue.hasMore) {
     if (signal?.aborted) break;
     // A hole that never settles (an upstream that never answers) must not pin the stream:
     // the request deadline aborts `signal`, which wins this race and ends the stream with
     // the shell fallbacks in place.
-    const hole = await Promise.race([takeSettled(active), aborted]);
+    const hole = await Promise.race([queue.take(), aborted]);
     if (hole === undefined) break;
     const ms = devTiming(hole, timings);
     if (!hole.ok) continue; // leave the shell fallback for this hole
@@ -564,17 +565,46 @@ function streamedBody(
 ): ReadableStream<Uint8Array> {
   const ctx = currentContext();
   const endStreaming = ctx ? beginStreamedBody(ctx) : () => {};
+  let closed = false;
+  let ended = false;
   const end = () => {
+    closed = true;
+    if (ended) return;
+    ended = true;
     onEnd?.();
     endStreaming();
   };
   return new ReadableStream<Uint8Array>({
     async start(controller) {
+      const guarded = {
+        enqueue(chunk: Uint8Array) {
+          if (closed) return;
+          try {
+            controller.enqueue(chunk);
+          } catch {
+            end();
+          }
+        },
+        close() {
+          if (closed) return;
+          closed = true;
+          try {
+            controller.close();
+          } catch { /* already closed or cancelled */ }
+        },
+        error(reason?: unknown) {
+          if (closed) return;
+          closed = true;
+          try {
+            controller.error(reason);
+          } catch { /* already closed or errored */ }
+        },
+      } as ReadableStreamDefaultController<Uint8Array>;
       try {
-        await produce(controller);
-        controller.close();
+        await produce(guarded);
+        guarded.close();
       } catch (err) {
-        controller.error(err);
+        guarded.error(err);
       } finally {
         end();
       }

@@ -33,6 +33,59 @@ export type ScalarResult =
 const SKIP_RESULT: ScalarResult = { kind: "skip" };
 const COMPOUND_RESULT: ScalarResult = { kind: "compound" };
 
+/** Sentinel returned by {@linkcode serializeScalarFast} when a leaf value is dropped. */
+export const SCALAR_SKIP: unique symbol = /* @__PURE__ */ Symbol("scalar.skip");
+
+/** Sentinel returned by {@linkcode serializeScalarFast} when a value is compound (array/object/VNode). */
+export const SCALAR_COMPOUND: unique symbol = /* @__PURE__ */ Symbol("scalar.compound");
+
+/** Box returned by {@linkcode serializeScalarFast} only for deferred thenable prop values. */
+export class ScalarThenable {
+  constructor(readonly promise: PromiseLike<unknown>) {}
+}
+
+/** Allocation-free return of {@linkcode serializeScalarFast}: the raw `FlightValue` or a sentinel. */
+export type FastScalarResult =
+  | FlightValue
+  | typeof SCALAR_SKIP
+  | typeof SCALAR_COMPOUND
+  | ScalarThenable;
+
+/**
+ * Allocation-free fast path for leaf-value Flight serialization: returns a raw `FlightValue`
+ * directly for scalars/refs, {@linkcode SCALAR_SKIP} for dropped values,
+ * {@linkcode SCALAR_COMPOUND} for compound values, or a {@linkcode ScalarThenable} for deferred
+ * promises.
+ */
+export function serializeScalarFast(value: unknown): FastScalarResult {
+  // `taintObjectReference` / `taintUniqueValue`: a tainted value must never cross to the
+  // client, whichever serializer (streaming Flight, HTML-flight, PPR) is encoding it. Two
+  // empty-map lookups when nothing is tainted.
+  const tainted = taintMessageFor(value);
+  if (tainted !== undefined) throw new Error(tainted);
+  if (value === undefined) return SCALAR_SKIP;
+  if (value === null) return null;
+  const t = typeof value;
+  if (t === "string" || t === "boolean") return value as FlightValue;
+  if (t === "number") return serializeNumber(value as number);
+  if (t === "bigint") return { $: "n", v: (value as bigint).toString() };
+  const ref = serializeRefFast(value);
+  if (ref !== undefined) return ref;
+  if (t === "function") return SCALAR_SKIP;
+  if (value instanceof Date) return { $: "D", v: value.toISOString() };
+  if (value instanceof URL) {
+    assertNotTaintedValue(value.href);
+    return { $: "U", v: value.href };
+  }
+  // A thenable (a Remix `defer()` field / promise data): the caller resolves it and
+  // re-serializes the result, so deferred data crosses the boundary as its value.
+  // `params`/`searchParams` are awaitable-to-themselves (Next 15 shape); they are DATA, not
+  // deferred values — resolving them as a thenable would recurse forever.
+  if (isAsyncProps(value)) return SCALAR_COMPOUND;
+  if (isThenable(value)) return new ScalarThenable(value);
+  return SCALAR_COMPOUND;
+}
+
 /**
  * Serialize the leaf-value cases every Flight serializer shares. Returns `skip`
  * (`undefined` or a function — dropped), a serialized `value` (null, a primitive, a
@@ -42,52 +95,31 @@ const COMPOUND_RESULT: ScalarResult = { kind: "compound" };
  * itself.
  */
 export function serializeScalar(value: unknown): ScalarResult {
-  // `taintObjectReference` / `taintUniqueValue`: a tainted value must never cross to the
-  // client, whichever serializer (streaming Flight, HTML-flight, PPR) is encoding it. Two
-  // empty-map lookups when nothing is tainted.
-  const tainted = taintMessageFor(value);
-  if (tainted !== undefined) throw new Error(tainted);
-  if (value === undefined) return SKIP_RESULT;
-  if (value === null) return { kind: "value", value: null };
-  const t = typeof value;
-  if (t === "number") return { kind: "value", value: serializeNumber(value as number) };
-  if (t === "string" || t === "boolean") return { kind: "value", value: value as FlightValue };
-  if (t === "bigint") return { kind: "value", value: { $: "n", v: (value as bigint).toString() } };
-  const ref = serializeRef(value);
-  if (ref) return ref;
-  if (t === "function") return SKIP_RESULT;
-  if (value instanceof Date) return { kind: "value", value: { $: "D", v: value.toISOString() } };
-  if (value instanceof URL) {
-    assertNotTaintedValue(value.href);
-    return { kind: "value", value: { $: "U", v: value.href } };
-  }
-  // A thenable (a Remix `defer()` field / promise data): the caller resolves it and
-  // re-serializes the result, so deferred data crosses the boundary as its value.
-  // `params`/`searchParams` are awaitable-to-themselves (Next 15 shape); they are DATA, not
-  // deferred values — resolving them as a thenable would recurse forever.
-  if (isAsyncProps(value)) return COMPOUND_RESULT;
-  if (isThenable(value)) return { kind: "thenable", promise: value };
-  return COMPOUND_RESULT;
+  const r = serializeScalarFast(value);
+  if (r === SCALAR_SKIP) return SKIP_RESULT;
+  if (r === SCALAR_COMPOUND) return COMPOUND_RESULT;
+  if (r instanceof ScalarThenable) return { kind: "thenable", promise: r.promise };
+  return { kind: "value", value: r };
 }
 
 /**
  * The cross-boundary references: a server action (`a`), a qrl (`e`), a channel (`ch`) — each
- * crosses as its stable id. `null` for anything else.
+ * crosses as its stable id. `undefined` for anything else.
  */
-function serializeRef(value: unknown): ScalarResult | null {
-  if (isServerAction(value)) return { kind: "value", value: { $: "a", i: value.denextActionId } };
+function serializeRefFast(value: unknown): FlightValue | undefined {
+  if (isServerAction(value)) return { $: "a", i: value.denextActionId };
   // Only the id crosses: a Flight-serialized qrl is captureless by contract (its captures,
   // if any, travel via hydrate-and-replay, not the wire), so the client resolves it by id
   // and dispatches it scopeless — see `handlerMark` in render-to-string.ts.
-  if (isQrl(value)) return { kind: "value", value: { $: "e", i: value.denextQrlId } };
-  if (!isChannel(value)) return null;
+  if (isQrl(value)) return { $: "e", i: value.denextQrlId };
+  if (!isChannel(value)) return undefined;
   if (!value.denextChannelId) {
     throw new Error(
       'denext: a channel passed to a client component must be exported from a "use server" ' +
         "module (or created with an explicit `id`) so the client can subscribe to it",
     );
   }
-  return { kind: "value", value: { $: "ch", i: value.denextChannelId } };
+  return { $: "ch", i: value.denextChannelId };
 }
 
 // ---- Dropped function props (dev warning) ---------------------------------------------------
@@ -97,10 +129,10 @@ const warnedDroppedFns = new Set<string>();
 
 /**
  * A callable that cannot cross the server→client boundary: any function that is not a
- * server action or a qrl (those cross as references — see {@link serializeRef}).
+ * server action or a qrl (those cross as references — see {@link serializeRefFast}).
  */
 function isDroppedFunction(value: unknown): boolean {
-  return typeof value === "function" && serializeRef(value) === null;
+  return typeof value === "function" && serializeRefFast(value) === undefined;
 }
 
 /**

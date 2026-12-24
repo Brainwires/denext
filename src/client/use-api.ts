@@ -102,6 +102,8 @@ interface Entry {
   version: number;
   refs: number;
   listeners: Set<() => void>;
+  /** Referentially stable `useSyncExternalStore` subscriber created once per entry. */
+  subscribe: (onChange: () => void) => () => void;
   snapshot: Snapshot | null;
   /** The store key (so a fetch that settles after the last hook unmounted can drop the entry). */
   key: string;
@@ -139,6 +141,7 @@ function storeFor(): Map<string, Entry> {
 function entryFor(store: Map<string, Entry>, key: string): Entry {
   let e = store.get(key);
   if (!e) {
+    const listeners = new Set<() => void>();
     e = {
       status: "idle",
       promise: null,
@@ -146,7 +149,13 @@ function entryFor(store: Map<string, Entry>, key: string): Entry {
       error: undefined,
       version: 0,
       refs: 0,
-      listeners: new Set(),
+      listeners,
+      subscribe: (onChange: () => void) => {
+        listeners.add(onChange);
+        return () => {
+          listeners.delete(onChange);
+        };
+      },
       snapshot: null,
       key,
       orphan: false,
@@ -305,10 +314,7 @@ export function useApi<
   }, [entry, enabled, options.suspense]);
 
   const snap = useSyncExternalStore(
-    (onChange) => {
-      entry.listeners.add(onChange);
-      return () => entry.listeners.delete(onChange);
-    },
+    entry.subscribe,
     () => snapshotOf(entry),
     () => snapshotOf(entry),
   );

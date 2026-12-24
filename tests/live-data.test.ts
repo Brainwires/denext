@@ -731,30 +731,35 @@ Deno.test("back-pressure: a shed <Live> patch is replayed as one refresh on drai
 });
 
 Deno.test("back-pressure: a shed useLive data frame re-runs the fetcher on drain", async () => {
-  const { makeConn, send, drainRecover, MAX_BUFFERED } = __backpressureTestSeam;
+  const { makeConn, registerConn, send, drainRecover, MAX_BUFFERED } = __backpressureTestSeam;
   let n = 0;
   liveReadable(registerServerReference("bp#data", () => ++n));
   const sock = new FakeWS("ws://localhost/_denext/live");
   sock.readyState = FakeWS.OPEN;
   const conn = makeConn(sock as unknown as WebSocket);
-  conn.dataSubs.set("s1", { actionId: "bp#data", args: [], tags: ["t"] });
+  const detach = registerConn(conn);
+  try {
+    conn.dataSubs.set("s1", { actionId: "bp#data", args: [], tags: ["t"] });
 
-  sock.bufferedAmount = MAX_BUFFERED + 1;
-  send(conn, { type: "data", subId: "s1", value: 41 }); // value irrelevant — it's shed
-  assertEquals(sock.sent.length, 0);
-  assertEquals([...(conn.recoverSubs ?? [])], ["s1"]);
+    sock.bufferedAmount = MAX_BUFFERED + 1;
+    send(conn, { type: "data", subId: "s1", value: 41 }); // value irrelevant — it's shed
+    assertEquals(sock.sent.length, 0);
+    assertEquals([...(conn.recoverSubs ?? [])], ["s1"]);
 
-  clearTimeout(conn.recoverTimer!);
-  conn.recoverTimer = null;
-  sock.bufferedAmount = 0;
-  drainRecover(conn); // fires recomputeData (async) — re-runs the fetcher
+    clearTimeout(conn.recoverTimer!);
+    conn.recoverTimer = null;
+    sock.bufferedAmount = 0;
+    drainRecover(conn); // fires recomputeData (async) — re-runs the fetcher
 
-  await waitFor(() => sock.sent.length >= 1, {
-    timeoutMs: 3_000,
-    label: "recovery re-pushed the sub's value",
-  });
-  assertEquals(JSON.parse(sock.sent[0]), { type: "data", subId: "s1", value: 1 });
-  assertEquals(conn.recoverSubs, undefined, "intent cleared");
+    await waitFor(() => sock.sent.length >= 1, {
+      timeoutMs: 3_000,
+      label: "recovery re-pushed the sub's value",
+    });
+    assertEquals(JSON.parse(sock.sent[0]), { type: "data", subId: "s1", value: 1 });
+    assertEquals(conn.recoverSubs, undefined, "intent cleared");
+  } finally {
+    detach();
+  }
 });
 
 Deno.test("back-pressure: recovery is dropped (no send) if the socket closed before draining", () => {

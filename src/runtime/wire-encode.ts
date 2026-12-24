@@ -53,35 +53,23 @@ export function prepareWire(value: unknown): PreparedWire {
   return { value: prepare(value, 0, ctx), tagged: ctx.tagged };
 }
 
-/** A rewriter for one non-object `typeof` (`null` is handled before the table is consulted). */
-type PrimitiveRewrite = (value: never, ctx: EncodeCtx) => unknown;
-
-const same = <T>(value: T): T => value;
-const refuse = (value: unknown): never => {
-  throw new TypeError(`wire codec: cannot encode a ${typeof value}`);
-};
-
-/** The wire shape of each primitive `typeof`; an object (`"object"`) is not listed. */
-const PRIMITIVES: Record<string, PrimitiveRewrite> = {
-  string: same,
-  boolean: same,
-  number: (n: number, ctx) => prepareNumber(n, ctx),
-  undefined: (_: undefined, ctx) => tag(ctx, { $: "u" }),
-  bigint: (n: bigint, ctx) => tag(ctx, { $: "n", v: n.toString() }),
-  function: refuse,
-  symbol: refuse,
-};
+const hasOwn = Object.prototype.hasOwnProperty;
 
 /** Rewrite one value into its wire shape (copy-on-write: unchanged subtrees keep their identity). */
 function prepare(value: unknown, depth: number, ctx: EncodeCtx): unknown {
   if (depth > MAX_ENCODE_DEPTH) throw new TypeError("wire codec: value too deep (cycle?)");
   if (value === null) return null;
-  const primitive = PRIMITIVES[typeof value];
-  return primitive ? primitive(value as never, ctx) : prepareObject(value as object, depth, ctx);
+  const t = typeof value;
+  if (t === "string" || t === "boolean") return value;
+  if (t === "number") return prepareNumber(value as number, ctx);
+  if (t === "object") return prepareObject(value as object, depth, ctx);
+  if (t === "undefined") return tag(ctx, { $: "u" });
+  if (t === "bigint") return tag(ctx, { $: "n", v: (value as bigint).toString() });
+  throw new TypeError(`wire codec: cannot encode a ${t}`);
 }
 
 function prepareNumber(n: number, ctx: EncodeCtx): unknown {
-  if (Number.isFinite(n) && !Object.is(n, -0)) return n;
+  if (Number.isFinite(n) && (n !== 0 || 1 / n > 0)) return n;
   return tag(ctx, { $: "N", v: Object.is(n, -0) ? "-0" : String(n) });
 }
 
@@ -90,24 +78,28 @@ function tag(ctx: EncodeCtx, tagged: Record<string, unknown>): unknown {
   return tagged;
 }
 
-/** Objects: the built-ins the codec knows, then arrays, then plain-object walking. */
+/** Objects: arrays first, then known built-ins, then plain-object walking. */
 function prepareObject(value: object, depth: number, ctx: EncodeCtx): unknown {
-  if (value instanceof Date) return tag(ctx, { $: "D", v: value.toISOString() });
-  if (value instanceof Map) {
-    const entries: unknown[] = [];
-    for (const [k, v] of value) {
-      entries.push([prepare(k, depth + 1, ctx), prepare(v, depth + 1, ctx)]);
-    }
-    return tag(ctx, { $: "M", v: entries });
-  }
-  if (value instanceof Set) {
-    const items: unknown[] = [];
-    for (const v of value) items.push(prepare(v, depth + 1, ctx));
-    return tag(ctx, { $: "S", v: items });
-  }
-  if (value instanceof URL) return tag(ctx, { $: "U", v: value.href });
   if (Array.isArray(value)) return prepareArray(value, depth, ctx);
+  if (value instanceof Date) return tag(ctx, { $: "D", v: value.toISOString() });
+  if (value instanceof Map) return prepareMap(value, depth, ctx);
+  if (value instanceof Set) return prepareSet(value, depth, ctx);
+  if (value instanceof URL) return tag(ctx, { $: "U", v: value.href });
   return preparePlain(value as Record<string, unknown>, depth, ctx);
+}
+
+function prepareMap(value: Map<unknown, unknown>, depth: number, ctx: EncodeCtx): unknown {
+  const entries: unknown[] = [];
+  for (const [k, v] of value) {
+    entries.push([prepare(k, depth + 1, ctx), prepare(v, depth + 1, ctx)]);
+  }
+  return tag(ctx, { $: "M", v: entries });
+}
+
+function prepareSet(value: Set<unknown>, depth: number, ctx: EncodeCtx): unknown {
+  const items: unknown[] = [];
+  for (const v of value) items.push(prepare(v, depth + 1, ctx));
+  return tag(ctx, { $: "S", v: items });
 }
 
 function prepareArray(value: unknown[], depth: number, ctx: EncodeCtx): unknown[] {
@@ -122,48 +114,32 @@ function prepareArray(value: unknown[], depth: number, ctx: EncodeCtx): unknown[
 
 /** A plain object: escape a leading `$` in keys, rewrite values, copy only when something changed. */
 function preparePlain(value: Record<string, unknown>, depth: number, ctx: EncodeCtx): unknown {
-  const keys = Object.keys(value);
   let out: Record<string, unknown> | null = null;
-  for (let i = 0; i < keys.length; i++) out = prepareEntry(value, keys, i, out, depth, ctx);
+  for (const k in value) {
+    if (!hasOwn.call(value, k)) continue;
+    const orig = value[k];
+    const escaped = k.charCodeAt(0) === 36 ? (ctx.tagged = true, "$" + k) : k;
+    const v = prepare(orig, depth + 1, ctx);
+    if (out === null) {
+      if (v === orig && escaped === k) continue;
+      out = copyPrefixBefore(value, k);
+    }
+    out[escaped] = v;
+  }
   return out ?? value;
 }
 
-/**
- * Rewrite `value[keys[i]]` into `out`, the copy made once an entry first changes (a `$` key
- * escaped or a value rewritten); `null` while every entry so far is unchanged.
- */
-function prepareEntry(
+/** Copy all own enumerable properties of `value` preceding `stopKey`, in iteration order. */
+function copyPrefixBefore(
   value: Record<string, unknown>,
-  keys: string[],
-  i: number,
-  out: Record<string, unknown> | null,
-  depth: number,
-  ctx: EncodeCtx,
-): Record<string, unknown> | null {
-  const k = keys[i];
-  const escaped = escapeKey(k, ctx);
-  const v = prepare(value[k], depth + 1, ctx);
-  if (out === null && v === value[k] && escaped === k) return null;
-  out ??= copyPrefix(value, keys, i);
-  out[escaped] = v;
-  return out;
-}
-
-/** `$` + a key that starts with `$` (and flag the payload for decoding); others as they are. */
-function escapeKey(k: string, ctx: EncodeCtx): string {
-  if (!k.startsWith("$")) return k;
-  ctx.tagged = true;
-  return "$" + k;
-}
-
-/** A copy of the first `n` entries of `value`, in key order. */
-function copyPrefix(
-  value: Record<string, unknown>,
-  keys: string[],
-  n: number,
+  stopKey: string,
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  for (let j = 0; j < n; j++) out[keys[j]] = value[keys[j]];
+  for (const k in value) {
+    if (!hasOwn.call(value, k)) continue;
+    if (k === stopKey) break;
+    out[k] = value[k];
+  }
   return out;
 }
 

@@ -467,7 +467,7 @@ export function createLiveViewHub<C extends ViewConn>(deps: ViewHubDeps<C>): Vie
       inst.needsFull = true; // rendered on resume
       return;
     }
-    if (inst.rendering) {
+    if (inst.rendering || inst.inbox > 1) {
       inst.dirty = true;
       return;
     }
@@ -667,17 +667,21 @@ export function createLiveViewHub<C extends ViewConn>(deps: ViewHubDeps<C>): Vie
     index: number,
     rawPayload: unknown,
   ): Promise<void> => {
-    const source = handlerFor(inst, rev, index);
-    if (source === undefined) return;
-    const payload = await validPayload(inst, rawPayload);
-    if (payload === null || !(await stillAuthorized(inst)) || inst.stopped) return;
-    let msg: unknown;
     try {
-      msg = resolveMsg(source, payload);
-    } catch (err) {
-      return fail(inst, err);
+      const source = handlerFor(inst, rev, index);
+      if (source === undefined) return;
+      const payload = await validPayload(inst, rawPayload);
+      if (payload === null || !(await stillAuthorized(inst)) || inst.stopped) return;
+      let msg: unknown;
+      try {
+        msg = resolveMsg(source, payload);
+      } catch (err) {
+        return fail(inst, err);
+      }
+      if (msg !== null) inst.engine.dispatch(msg);
+    } finally {
+      if (inst.inbox <= 1 && inst.dirty && !inst.rendering) scheduleRender(inst);
     }
-    if (msg !== null) inst.engine.dispatch(msg);
   };
 
   /** The mount checks (view-hub-common.ts `admitView`), with this half's registry. */
@@ -751,8 +755,12 @@ export function createLiveViewHub<C extends ViewConn>(deps: ViewHubDeps<C>): Vie
     const identity = await viewerIdentity(deps, conn);
     if (!live()) return;
     const { parked, restored } = await resumeOf(shape, signed, identity);
-    if (restored && !live()) return;
-    if (restored && atCap(conn, vid)) {
+    if (!live()) {
+      if (parked) stop(parked);
+      return;
+    }
+    if (atCap(conn, vid)) {
+      if (parked) stop(parked);
       return deps.sendError(conn, "limit", "too many views", { subId: vid });
     }
     const replaced = own(conn, vid);

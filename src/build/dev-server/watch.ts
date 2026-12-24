@@ -264,6 +264,11 @@ async function watchWorkspaceMembers(
  * live-reload streams don't outlive the server.
  */
 export async function watch(st: DevState): Promise<void> {
+  if (st.options.signal?.aborted) {
+    closeReloadClients(st);
+    if (st.unbundled) trackBackground(st, st.unbundled.stop());
+    return;
+  }
   const configFiles = configFilesOf(st);
   const configBasenames = new Set([...configFiles].map((p) => basename(p)));
   const watched = watchedPaths(st, configFiles);
@@ -271,20 +276,39 @@ export async function watch(st: DevState): Promise<void> {
   const startedAt = Date.now();
   const watcher = Deno.watchFs(watched, { recursive: true });
   let debounce: ReturnType<typeof setTimeout> | undefined;
+  let closed = false;
   // Accumulate the paths changed during a debounce window so the refresh-vs-reload
   // decision sees the whole burst.
   let changed: string[] = [];
+  const shutdown = () => {
+    if (closed) return;
+    closed = true;
+    if (debounce !== undefined) {
+      clearTimeout(debounce);
+      debounce = undefined;
+    }
+    try {
+      watcher.close();
+    } catch { /* already closed */ }
+    closeReloadClients(st);
+    // Release the unbundled dev loop's esbuild service (no-op if it never started), once its
+    // background graph crawl has settled; the server's `finished` waits for it.
+    if (st.unbundled) trackBackground(st, st.unbundled.stop());
+  };
   const queue = (events: readonly string[]) => {
+    if (closed) return;
     const now = Date.now();
     // Not denext's own writes either: the CSS graph crawl rewrites the app's `deno.json` (a
     // watched config file) for each `deno info` run and puts it back (see ../self-writes.ts).
     const paths = events.filter((p) => !startupReplay(p, startedAt, now) && !isSelfWrite(p));
     if (paths.length === 0) return;
     changed.push(...paths);
-    if (debounce) clearTimeout(debounce);
+    if (debounce !== undefined) clearTimeout(debounce);
     // Outside every lock task: a batch is its own rebuild, never part of one whose `import()`
     // left its context behind (stock Deno).
-    debounce = setTimeout(() =>
+    debounce = setTimeout(() => {
+      debounce = undefined;
+      if (closed) return;
       outsideLockTasks(() => {
         const changedPaths = changed;
         changed = [];
@@ -297,7 +321,8 @@ export async function watch(st: DevState): Promise<void> {
         )
           .catch(() => false)
           .finally(() => handleChangeSet(st, configBasenames, changedPaths));
-      }), 60);
+      });
+    }, 60);
   };
   // The project-wide watch (one walk's skip rules: dot-folders, node_modules, build output) also
   // delivers content edits outside the watched folders — `components/X.tsx` — as the same
@@ -305,16 +330,17 @@ export async function watch(st: DevState): Promise<void> {
   const outside = outsideEdits(st.paths.projectDir, watched);
   watchPlatformFiles(st, () => applyPlatformFilesChange(st), (paths) => queue(outside(paths)));
   await watchWorkspaceMembers(st, (paths) => queue(outside(paths)));
-  st.options.signal?.addEventListener("abort", () => {
-    try {
-      watcher.close();
-    } catch { /* already closed */ }
-    closeReloadClients(st);
-    // Release the unbundled dev loop's esbuild service (no-op if it never started), once its
-    // background graph crawl has settled; the server's `finished` waits for it.
-    if (st.unbundled) trackBackground(st, st.unbundled.stop());
-  });
+  if (st.options.signal?.aborted) {
+    shutdown();
+    return;
+  }
+  st.options.signal?.addEventListener("abort", shutdown, { once: true });
   try {
     for await (const event of watcher) queue(event.paths);
-  } catch { /* watcher closed on shutdown */ }
+  } catch {
+    /* watcher closed on shutdown */
+  } finally {
+    st.options.signal?.removeEventListener("abort", shutdown);
+    shutdown();
+  }
 }

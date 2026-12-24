@@ -283,7 +283,15 @@ export async function createServerClient(
   const ssrOpts: SsrClientOptions = options.ssr ??
     (isLocalHttpRequest(options.request) ? { devLocalhost: true } : {});
   const ssr = new wasm.WasmSsrClient(url, key, cookieHeader, ssrOpts);
-  const client = ssr.client();
+  let client: SupabaseWasmClient;
+  try {
+    client = ssr.client();
+  } catch (err) {
+    try {
+      ssr.free?.();
+    } catch { /* preserve original error */ }
+    throw err;
+  }
 
   return {
     client,
@@ -303,8 +311,11 @@ export async function createServerClient(
       return appendCookiesToResponse(response, ssr.setCookieHeaders());
     },
     dispose() {
-      client.free?.();
-      ssr.free?.();
+      try {
+        client.free?.();
+      } finally {
+        ssr.free?.();
+      }
     },
   };
 }

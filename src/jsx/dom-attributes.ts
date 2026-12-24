@@ -227,19 +227,28 @@ export function omitsAttrValue(prop: string, value: unknown, tag?: string): bool
  */
 const UNITLESS_STYLE = /* @__PURE__ */ new Set(
   // One space-separated string: a fraction of an array literal's bytes in every bundle.
-  ("animationIterationCount aspectRatio borderImageOutset borderImageSlice borderImageWidth " +
+  /* @__PURE__ */ (
+    "animationIterationCount aspectRatio borderImageOutset borderImageSlice borderImageWidth " +
     "boxFlex boxFlexGroup boxOrdinalGroup columnCount columns flex flexGrow flexPositive " +
     "flexShrink flexNegative flexOrder gridArea gridRow gridRowEnd gridRowSpan gridRowStart " +
     "gridColumn gridColumnEnd gridColumnSpan gridColumnStart fontWeight lineClamp lineHeight " +
     "opacity order orphans scale tabSize widows zIndex zoom fillOpacity floodOpacity " +
-    "stopOpacity strokeDasharray strokeDashoffset strokeMiterlimit strokeOpacity strokeWidth " +
-    "MozAnimationIterationCount MozBoxFlex MozBoxFlexGroup MozLineClamp " +
-    "msAnimationIterationCount msFlex msZoom msFlexGrow msFlexNegative msFlexOrder " +
-    "msFlexPositive msFlexShrink msGridColumn msGridColumnSpan msGridRow msGridRowSpan " +
-    "WebkitAnimationIterationCount WebkitBoxFlex WebKitBoxFlexGroup WebkitBoxOrdinalGroup " +
-    "WebkitColumnCount WebkitColumns WebkitFlex WebkitFlexGrow WebkitFlexPositive " +
-    "WebkitFlexShrink WebkitLineClamp").split(" "),
+    "stopOpacity strokeDasharray strokeDashoffset strokeMiterlimit strokeOpacity strokeWidth"
+  ).split(" "),
 );
+
+const VENDOR_STYLE_PREFIX = /^(?:Web[kK]it|Moz|ms)([A-Z])/;
+
+/** Whether `prop` (including `Webkit*`/`WebKit*`/`Moz*`/`ms*` vendor variants) is unitless. */
+export function isUnitlessStyle(prop: string): boolean {
+  if (UNITLESS_STYLE.has(prop)) return true;
+  const m = VENDOR_STYLE_PREFIX.exec(prop);
+  return m !== null && UNITLESS_STYLE.has(m[1].toLowerCase() + prop.slice(m[0].length));
+}
+
+const CSS_PROP_CACHE_MAX = 2048;
+/** Lazy cache (avoids pinning a module-level `Map` in client bundles that skip styles). */
+let cssPropCache: Map<string, string> | undefined;
 
 /**
  * A style-object key as its CSS property name (React's `hyphenateStyleName`): custom
@@ -248,7 +257,13 @@ const UNITLESS_STYLE = /* @__PURE__ */ new Set(
  */
 export function cssPropertyName(prop: string): string {
   if (prop.startsWith("--")) return prop;
-  return prop.replace(/([A-Z])/g, "-$1").toLowerCase().replace(/^ms-/, "-ms-");
+  const cached = cssPropCache?.get(prop);
+  if (cached !== undefined) return cached;
+  const name = prop.replace(/([A-Z])/g, "-$1").toLowerCase().replace(/^ms-/, "-ms-");
+  cssPropCache ??= new Map();
+  if (cssPropCache.size >= CSS_PROP_CACHE_MAX) cssPropCache.clear();
+  cssPropCache.set(prop, name);
+  return name;
 }
 
 /**
@@ -259,7 +274,7 @@ export function cssPropertyName(prop: string): string {
 export function cssPropertyValue(prop: string, value: unknown): string | null {
   if (value == null || typeof value === "boolean" || value === "") return null;
   if (typeof value === "number" && value !== 0 && !prop.startsWith("--")) {
-    return UNITLESS_STYLE.has(prop) ? String(value) : `${value}px`;
+    return isUnitlessStyle(prop) ? String(value) : `${value}px`;
   }
   return String(value).trim();
 }
@@ -270,12 +285,12 @@ export function cssPropertyValue(prop: string, value: unknown): string | null {
  */
 export function serializeStyle(style: Record<string, unknown>): string {
   let css = "";
-  const keys = Object.keys(style);
-  for (let i = 0; i < keys.length; i++) {
-    const prop = keys[i];
+  for (const prop in style) {
+    if (!Object.hasOwn(style, prop)) continue;
     const value = cssPropertyValue(prop, style[prop]);
     if (value === null) continue;
-    css += `${css === "" ? "" : ";"}${cssPropertyName(prop)}:${value}`;
+    if (css !== "") css += ";";
+    css += cssPropertyName(prop) + ":" + value;
   }
   return css;
 }

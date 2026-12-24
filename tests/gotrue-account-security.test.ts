@@ -274,12 +274,13 @@ Deno.test("AUTH-2: a password-only session of an MFA user can't change the passw
         JSON.stringify(body),
       );
     }
-    // Metadata is not a credential: GoTrue lets an aal1 session write it.
-    assertEquals(
-      (await api(app, "/user", { method: "PUT", token: attacker, body: { data: { a: 1 } } }))
-        .status,
-      200,
-    );
+    // A pending MFA session cannot mutate user_metadata either.
+    const meta = await api(app, "/user", {
+      method: "PUT",
+      token: attacker,
+      body: { data: { a: 1 } },
+    });
+    assertEquals([meta.status, meta.json.error_code], [401, "insufficient_aal"]);
     // Nothing changed: the owner's aal2 session lives, the password and email are the owner's.
     const refreshed = await api(app, "/token?grant_type=refresh_token", {
       body: { refresh_token: owner.refresh },

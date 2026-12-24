@@ -495,29 +495,29 @@ function two(name: string, f: (a: unknown, b: unknown) => boolean) {
 }
 
 /** The builtin functions, `and` / `or` aside (they short-circuit; see {@linkcode Exec}). */
-const FUNCS: Record<string, (...args: unknown[]) => unknown> = {
-  not: (...a) => {
+const FUNCS: Record<string, (...args: unknown[]) => unknown> = Object.assign(Object.create(null), {
+  not: (...a: unknown[]) => {
     if (a.length !== 1) throw new GoTemplateError("wrong number of args for not");
     return !truth(a[0]);
   },
-  len: (...a) => {
+  len: (...a: unknown[]) => {
     if (a.length !== 1) throw new GoTemplateError("wrong number of args for len");
     return len(a[0]);
   },
-  index: (v, ...k) => index(v, ...k),
+  index: (v: unknown, ...k: unknown[]) => index(v, ...k),
   eq,
   ne: two("ne", (a, b) => !eq(a, b)),
   lt: two("lt", lt),
   le: two("le", (a, b) => lt(a, b) || eq(a, b)),
   gt: two("gt", (a, b) => !lt(a, b) && !eq(a, b)),
   ge: two("ge", (a, b) => !lt(a, b)),
-  print: (...a) => sprint(a),
-  println: (...a) => `${a.map(show).join(" ")}\n`,
+  print: (...a: unknown[]) => sprint(a),
+  println: (...a: unknown[]) => `${a.map(show).join(" ")}\n`,
   printf: sprintf,
   // The output is HTML-escaped once anyway: html/template drops a redundant `html`.
-  html: (...a) => sprint(a),
+  html: (...a: unknown[]) => sprint(a),
   urlquery,
-};
+});
 
 // ---- Execution ------------------------------------------------------------------------------
 
@@ -586,7 +586,7 @@ class Exec {
       }
       return v;
     }
-    const fn = FUNCS[name];
+    const fn = Object.hasOwn(FUNCS, name) ? FUNCS[name] : undefined;
     if (!fn) throw new GoTemplateError(`function "${name}" not defined`);
     return fn(...args.map((a) => this.arg(a, dot)), ...piped);
   }

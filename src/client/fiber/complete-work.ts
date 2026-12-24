@@ -5,7 +5,7 @@ import { bubbleLanes, hostNamespace, rawHtmlOf } from "./fiber-utils.ts";
 import { claimText, isHydrating, popHydrationCursor, suspenseHydrationStep } from "./hydration.ts";
 import { onErrorFor } from "./boundaries.ts";
 
-import { applyProps, initSelect, NO_PROPS } from "../dom-props.ts";
+import { applyProps, hasSvgRuntime, initSelect, loadSvgRuntime, NO_PROPS } from "../dom-props.ts";
 import { stampFiber } from "../dom-fiber-map.ts";
 import { FOREIGN_PROP } from "../../runtime/lazy-directive.ts";
 import { documentForFiber } from "./state.ts";
@@ -23,6 +23,8 @@ import {
   Update,
 } from "./fiber.ts";
 
+declare const __DENEXT_DEV__: boolean | undefined;
+
 /**
  * Create the DOM node for a fresh host fiber. SVG/MathML elements must be created in
  * their own namespace (createElementNS) — a plain createElement puts `<svg>`/`<path>`/…
@@ -33,6 +35,12 @@ import {
 function createHostInstance(wip: Fiber): Element {
   const hType = wip.vnode.type as string;
   const ns = hostNamespace(wip, hType);
+  if (
+    typeof __DENEXT_DEV__ !== "undefined" && !__DENEXT_DEV__ &&
+    ns !== null && !hasSvgRuntime()
+  ) {
+    throw loadSvgRuntime();
+  }
   const doc = documentForFiber(wip);
   return ns !== null ? doc.createElementNS(ns, hType) : doc.createElement(hType);
 }
@@ -86,6 +94,10 @@ function completeHydratedHost(
   manageChildren: boolean,
   dirtyHydration: boolean,
 ): void {
+  if (typeof __DENEXT_DEV__ !== "undefined" && !__DENEXT_DEV__ && !hasSvgRuntime()) {
+    const ns = (wip.stateNode as Element).namespaceURI;
+    if (ns != null && ns !== "http://www.w3.org/1999/xhtml") throw loadSvgRuntime();
+  }
   // Hydrated (adopted) live server DOM: defer fiber stamping, listener wiring, and any
   // mismatched attribute patching to commitMutation (via hydrateProps) so an aborted
   // `SUSPENDED_ROOT` hydration never mutates live server DOM or leaks listeners.

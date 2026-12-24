@@ -241,6 +241,31 @@ Deno.test("generateRouteEntry: the host-singleton install is on unless a scan cl
   assert(!generateRouteEntry(route, { usesSingletons: false }).includes("installSingletonSupport"));
 });
 
+Deno.test("generateRouteEntry: provideLayoutSegments is omitted when usesLayoutSegments is false", () => {
+  const route: PageRoute = {
+    kind: "page",
+    pattern: parsePattern("x"),
+    routePath: "/x",
+    filePath: "/app/x/page.tsx",
+    layoutChain: ["/app/layout.tsx"],
+    layoutDepths: [0],
+    loading: null,
+    error: null,
+    notFound: null,
+    forbidden: null,
+    unauthorized: null,
+    templateChain: [],
+  };
+  assertStringIncludes(generateRouteEntry(route), "provideLayoutSegments");
+  assertStringIncludes(
+    generateRouteEntry(route, { usesLayoutSegments: true }),
+    "provideLayoutSegments",
+  );
+  const off = generateRouteEntry(route, { usesLayoutSegments: false });
+  assert(!off.includes("provideLayoutSegments"), "omitted when usesLayoutSegments is false");
+  assertStringIncludes(off, 'import { startClient } from "denext/client-runtime";');
+});
+
 Deno.test("appUsesImageBlur: a blur placeholder or blurDataURL in code, not an input's placeholder", async () => {
   const { appUsesImageBlur } = await import("../src/build/bundle.ts");
   const dir = await Deno.makeTempDir({ prefix: "denext-scan-blur-" });

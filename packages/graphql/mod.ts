@@ -233,6 +233,18 @@ export interface GraphqlOptions {
    */
   maxDepth?: number | false;
   /**
+   * Reject a document whose fragment-expanded field selections exceed this count, checked at
+   * parse time before validation rules run (defends against fragment-DAG amplification DoS in
+   * `OverlappingFieldsCanBeMergedRule`). Default `5000`; `false` disables it.
+   */
+  maxSelections?: number | false;
+  /**
+   * Reject a document whose fragment-expanded aliased fields exceed this count, checked at parse
+   * time before validation rules run (defends against alias-amplification DoS). Default `500`;
+   * `false` disables it.
+   */
+  maxAliases?: number | false;
+  /**
    * Reject a query whose estimated **cost** exceeds this budget — the guard against the
    * *multiplicative* DoS a depth limit misses: `users(first: 1000) { posts(first: 1000) { … } }`
    * is shallow but fans out to a million resolver calls. Cost is estimated over the AST (no
@@ -309,6 +321,8 @@ export function graphql(options: GraphqlOptions): DenextPlugin {
         maxBodyBytes,
         sameOrigin,
         maxDepth,
+        maxSelections,
+        maxAliases,
         maxCost,
       } = settingsOf(options, ctx);
       const devOrigins = dev ? ctx.config.allowedDevOrigins ?? [] : [];
@@ -345,7 +359,7 @@ export function graphql(options: GraphqlOptions): DenextPlugin {
             ...options.yoga,
             plugins: [
               endSubscriptionsOn(end),
-              limitDocumentTokensAndOps(),
+              limitDocumentTokensAndOps(maxSelections, maxAliases),
               ...(maxDepth === false ? [] : [limitDepth(maxDepth)]),
               ...(maxCost === false ? [] : [
                 limitCost(maxCost, options.costOptions),
@@ -499,6 +513,8 @@ function settingsOf(options: GraphqlOptions, ctx: PluginContext) {
     maxBodyBytes: options.maxBodyBytes ?? 1024 * 1024,
     sameOrigin: options.requireSameOrigin ?? true,
     maxDepth: options.maxDepth ?? 12,
+    maxSelections: options.maxSelections ?? MAX_GRAPHQL_SELECTIONS,
+    maxAliases: options.maxAliases ?? MAX_GRAPHQL_ALIASES,
     maxCost: options.maxCost ?? false,
   };
 }
@@ -1053,13 +1069,134 @@ interface BatchParams {
 const MAX_GRAPHQL_TOKENS = 10_000;
 /** Hard default cap on definitions (operations + fragments) in one GraphQL document. */
 const MAX_GRAPHQL_DEFINITIONS = 64;
+/** Hard default cap on fragment-expanded field selections in one GraphQL document. */
+const MAX_GRAPHQL_SELECTIONS = 5_000;
+/** Hard default cap on fragment-expanded aliased fields in one GraphQL document. */
+const MAX_GRAPHQL_ALIASES = 500;
+
+interface SelectionCounts {
+  selections: number;
+  aliases: number;
+}
+
+const ZERO_COUNTS: SelectionCounts = { selections: 0, aliases: 0 };
+
+function addCounts(
+  a: SelectionCounts,
+  b: SelectionCounts,
+  selSat: number,
+  aliasSat: number,
+): SelectionCounts {
+  return {
+    selections: Math.min(selSat, a.selections + b.selections),
+    aliases: Math.min(aliasSat, a.aliases + b.aliases),
+  };
+}
+
+interface CountWalk {
+  fragments: Map<string, FragmentDefinitionNode>;
+  cache: Map<string, SelectionCounts>;
+  onPath: Set<string>;
+  selSat: number;
+  aliasSat: number;
+}
+
+function memoFragmentCounts(name: string, walk: CountWalk): SelectionCounts {
+  const cached = walk.cache.get(name);
+  if (cached !== undefined) return cached;
+  if (walk.onPath.has(name)) return ZERO_COUNTS;
+  const frag = walk.fragments.get(name);
+  if (!frag) return ZERO_COUNTS;
+  walk.onPath.add(name);
+  const value = selectionSetCounts(frag.selectionSet, walk);
+  walk.onPath.delete(name);
+  walk.cache.set(name, value);
+  return value;
+}
+
+function singleSelectionCounts(
+  sel: SelectionSetNode["selections"][number],
+  walk: CountWalk,
+): SelectionCounts {
+  if (sel.kind === "FragmentSpread") return memoFragmentCounts(sel.name.value, walk);
+  if (sel.kind === "InlineFragment") {
+    return sel.selectionSet ? selectionSetCounts(sel.selectionSet, walk) : ZERO_COUNTS;
+  }
+  const own: SelectionCounts = { selections: 1, aliases: sel.alias ? 1 : 0 };
+  if (!sel.selectionSet) return own;
+  return addCounts(own, selectionSetCounts(sel.selectionSet, walk), walk.selSat, walk.aliasSat);
+}
+
+function selectionSetCounts(selectionSet: SelectionSetNode, walk: CountWalk): SelectionCounts {
+  let counts = ZERO_COUNTS;
+  for (const sel of selectionSet.selections) {
+    counts = addCounts(counts, singleSelectionCounts(sel, walk), walk.selSat, walk.aliasSat);
+    if (counts.selections >= walk.selSat && counts.aliases >= walk.aliasSat) break;
+  }
+  return counts;
+}
+
+function assertCountsWithinCap(
+  counts: SelectionCounts,
+  maxSelections: number | false,
+  maxAliases: number | false,
+): void {
+  if (maxSelections !== false && counts.selections > maxSelections) {
+    throw createGraphQLError(
+      `Query has too many expanded selections (max ${maxSelections})`,
+      { extensions: { http: { status: 400 }, code: "TOO_MANY_SELECTIONS" } },
+    );
+  }
+  if (maxAliases !== false && counts.aliases > maxAliases) {
+    throw createGraphQLError(
+      `Query has too many aliases (max ${maxAliases})`,
+      { extensions: { http: { status: 400 }, code: "TOO_MANY_ALIASES" } },
+    );
+  }
+}
 
 /**
- * Bound parser token count and definition count on every incoming GraphQL document so a
- * single request packed with thousands of tiny operations/aliases cannot exhaust the heap
- * (graphql-yoga GHSA-c3v6-8rgv-m77h).
+ * Memoized DAG fold over every operation and fragment definition in `doc`: rejects fragment-DAG
+ * and alias amplification before validation rules (`OverlappingFieldsCanBeMergedRule`) run.
  */
-function limitDocumentTokensAndOps(): NonNullable<YogaPassthrough["plugins"]>[number] {
+function checkExpandedSelections(
+  doc: DocumentNode,
+  maxSelections: number | false,
+  maxAliases: number | false,
+): void {
+  if (maxSelections === false && maxAliases === false) return;
+  const walk: CountWalk = {
+    fragments: collectFragments(doc),
+    cache: new Map(),
+    onPath: new Set(),
+    selSat: maxSelections === false ? Number.MAX_SAFE_INTEGER : maxSelections + 1,
+    aliasSat: maxAliases === false ? Number.MAX_SAFE_INTEGER : maxAliases + 1,
+  };
+  let total = ZERO_COUNTS;
+  for (const def of doc.definitions) {
+    if (def.kind === "OperationDefinition") {
+      total = addCounts(
+        total,
+        selectionSetCounts(def.selectionSet, walk),
+        walk.selSat,
+        walk.aliasSat,
+      );
+      assertCountsWithinCap(total, maxSelections, maxAliases);
+    } else if (def.kind === "FragmentDefinition") {
+      assertCountsWithinCap(memoFragmentCounts(def.name.value, walk), maxSelections, maxAliases);
+    }
+  }
+}
+
+/**
+ * Bound parser token count, definition count, and fragment-expanded selection/alias counts on
+ * every incoming GraphQL document so a single request packed with thousands of tiny operations,
+ * aliases, or fragment-DAG spreads cannot exhaust CPU or heap (graphql-yoga GHSA-c3v6-8rgv-m77h).
+ */
+function limitDocumentTokensAndOps(
+  maxSelections: number | false,
+  maxAliases: number | false,
+): NonNullable<YogaPassthrough["plugins"]>[number] {
   return {
     onParse({ setParseFn }: { setParseFn: (fn: typeof parse) => void }) {
       setParseFn((source, opts) => {
@@ -1070,6 +1207,7 @@ function limitDocumentTokensAndOps(): NonNullable<YogaPassthrough["plugins"]>[nu
             { extensions: { http: { status: 400 }, code: "TOO_MANY_DEFINITIONS" } },
           );
         }
+        checkExpandedSelections(doc, maxSelections, maxAliases);
         return doc;
       });
     },

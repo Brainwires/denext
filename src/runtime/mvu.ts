@@ -395,6 +395,7 @@ export function createMvuEngine<Model, Msg>(
     ok: ((v: never) => Msg) | undefined,
     err: ((e: never) => Msg) | undefined,
   ): void => {
+    if (!running) return;
     if (host.maxPending !== undefined && pending >= host.maxPending) {
       return settle(err, new Error("too many pending effects"), true);
     }
@@ -429,6 +430,7 @@ export function createMvuEngine<Model, Msg>(
   };
 
   const runDelay = (e: DelayEffect<Msg>): void => {
+    if (!running) return;
     if (host.maxPending !== undefined && timers.size >= host.maxPending) {
       return fail(new Error("too many pending effects"));
     }
@@ -459,7 +461,11 @@ export function createMvuEngine<Model, Msg>(
   };
 
   const runEffects = (effects: ReadonlyArray<Effect<Msg>>): void => {
-    for (const e of effects) runEffect(e);
+    if (!running) return;
+    for (const e of effects) {
+      if (!running) return;
+      runEffect(e);
+    }
   };
 
   const startSub = (s: Subscription<Msg>, entry: ActiveSub<Msg>): () => void => {

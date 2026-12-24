@@ -165,9 +165,15 @@ Deno.test("compressResponse: gzip — headers rewritten, body round-trips", asyn
   );
   assertEquals(res.headers.get("content-encoding"), "gzip");
   assertEquals(res.headers.get("vary"), "Accept-Encoding");
-  assertEquals(res.headers.get("content-length"), null);
+  const cl = Number(res.headers.get("content-length"));
+  assert(
+    cl > 0 && cl < BIG.length,
+    `expected compressed content-length < ${BIG.length}, got ${cl}`,
+  );
   assertEquals(res.headers.get("accept-ranges"), null);
   assertEquals(res.headers.get("etag"), 'W/"abc"', "a strong ETag is weakened");
+  const raw = new Uint8Array(await res.clone().arrayBuffer());
+  assertEquals(raw.byteLength, cl, "content-length matches compressed byte length");
   assertEquals(await decoded(res), BIG);
 });
 

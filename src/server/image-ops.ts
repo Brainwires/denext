@@ -460,6 +460,11 @@ async function materializeSource(source: PipelineSource, maxPixels: number): Pro
     : await decodeBytes(source.bytes, maxPixels);
 }
 
+/** Create a null-prototype lookup table so prototype keys like `"toString"` are rejected. */
+function nullLookup<T extends Record<string, unknown>>(entries: T): Readonly<T> {
+  return Object.assign(Object.create(null), entries);
+}
+
 async function resampleRaster(
   src: Raster,
   width: number,
@@ -472,13 +477,16 @@ async function resampleRaster(
     return { width: src.width, height: src.height, px: src.px.slice() };
   }
   const { PhotonImage, resize, SamplingFilter } = await loadPhoton();
-  const filterMap: Record<ResizeKernel, number> = {
+  const filterMap: Readonly<Record<ResizeKernel, number>> = nullLookup({
     nearest: SamplingFilter.Nearest,
     triangle: SamplingFilter.Triangle,
     catmullRom: SamplingFilter.CatmullRom,
     gaussian: SamplingFilter.Gaussian,
     lanczos3: SamplingFilter.Lanczos3,
-  };
+  });
+  if (!Object.hasOwn(filterMap, kernel)) {
+    throw new RangeError(`image-ops: unsupported resize kernel "${String(kernel)}"`);
+  }
   let inputImg: PhotonImageT | undefined;
   let outputImg: PhotonImageT | undefined;
   try {
@@ -510,25 +518,32 @@ async function encodeRaster(
 
 // ── Pixel operations ──────────────────────────────────────────────────────────
 
-function copyPixel(src: Uint8Array, si: number, dst: Uint8Array, di: number): void {
-  dst[di] = src[si];
-  dst[di + 1] = src[si + 1];
-  dst[di + 2] = src[si + 2];
-  dst[di + 3] = src[si + 3];
-}
-
 const POSITION_OFFSETS: Readonly<
   Record<
     ResizePosition,
     (ow: number, oh: number, iw: number, ih: number) => { x: number; y: number }
   >
-> = {
+> = nullLookup({
   center: (ow, oh, iw, ih) => ({ x: Math.floor((ow - iw) / 2), y: Math.floor((oh - ih) / 2) }),
   top: (ow, _oh, iw) => ({ x: Math.floor((ow - iw) / 2), y: 0 }),
   bottom: (ow, oh, iw, ih) => ({ x: Math.floor((ow - iw) / 2), y: oh - ih }),
   left: (_ow, oh, _iw, ih) => ({ x: 0, y: Math.floor((oh - ih) / 2) }),
   right: (ow, oh, iw, ih) => ({ x: ow - iw, y: Math.floor((oh - ih) / 2) }),
-};
+});
+
+function resolvePositionOffset(
+  position: ResizePosition | undefined,
+  ow: number,
+  oh: number,
+  iw: number,
+  ih: number,
+): { x: number; y: number } {
+  const key = position ?? "center";
+  if (!Object.hasOwn(POSITION_OFFSETS, key)) {
+    throw new RangeError(`image-ops: unsupported resize position "${String(key)}"`);
+  }
+  return POSITION_OFFSETS[key](ow, oh, iw, ih);
+}
 
 function applyExtract(src: Raster, region: ExtractRegion): Raster {
   const { left, top, width, height } = region;
@@ -636,7 +651,7 @@ async function applyContainResize(
   const resized = await resampleRaster(src, sw, sh, kernel, maxPixels);
   const bg = options.background ?? { r: 0, g: 0, b: 0, alpha: 0 };
   const canvas = createSolidRaster({ width: w, height: h, channels: 4, background: bg }, maxPixels);
-  const { x, y } = POSITION_OFFSETS[options.position ?? "center"](w, h, sw, sh);
+  const { x, y } = resolvePositionOffset(options.position, w, h, sw, sh);
   blendOver(canvas, resized, x, y);
   return canvas;
 }
@@ -656,11 +671,28 @@ async function applyCoverResize(
   const minH = noEnlarge ? 1 : h;
   const scaledW = Math.max(minW, Math.round(src.width * scale));
   const scaledH = Math.max(minH, Math.round(src.height * scale));
-  const resized = await resampleRaster(src, scaledW, scaledH, kernel, maxPixels);
   const cropW = Math.min(w, scaledW);
   const cropH = Math.min(h, scaledH);
+  // When downscaling and cropping, extract the target aspect-ratio region from the source BEFORE
+  // resampling so Photon never resamples pixels that would immediately be discarded.
+  if (scale < 1 && (cropW < scaledW || cropH < scaledH)) {
+    const srcCropW = Math.max(1, Math.min(src.width, Math.round(cropW / scale)));
+    const srcCropH = Math.max(1, Math.min(src.height, Math.round(cropH / scale)));
+    const { x, y } = resolvePositionOffset(
+      options.position,
+      src.width,
+      src.height,
+      srcCropW,
+      srcCropH,
+    );
+    const cropped = srcCropW === src.width && srcCropH === src.height
+      ? src
+      : applyExtract(src, { left: x, top: y, width: srcCropW, height: srcCropH });
+    return await resampleRaster(cropped, cropW, cropH, kernel, maxPixels);
+  }
+  const resized = await resampleRaster(src, scaledW, scaledH, kernel, maxPixels);
   if (cropW === scaledW && cropH === scaledH) return resized;
-  const { x, y } = POSITION_OFFSETS[options.position ?? "center"](scaledW, scaledH, cropW, cropH);
+  const { x, y } = resolvePositionOffset(options.position, scaledW, scaledH, cropW, cropH);
   return applyExtract(resized, { left: x, top: y, width: cropW, height: cropH });
 }
 
@@ -673,7 +705,7 @@ type FitHandler = (
   maxPixels: number,
 ) => Promise<Raster>;
 
-const FIT_HANDLERS: Readonly<Record<ResizeFit, FitHandler>> = {
+const FIT_HANDLERS: Readonly<Record<ResizeFit, FitHandler>> = nullLookup({
   fill: applyFillResize,
   inside: (src, w, h, opts, k, max) =>
     applyAspectResize(src, Math.min(w / src.width, h / src.height), opts, k, max),
@@ -681,7 +713,7 @@ const FIT_HANDLERS: Readonly<Record<ResizeFit, FitHandler>> = {
     applyAspectResize(src, Math.max(w / src.width, h / src.height), opts, k, max),
   contain: applyContainResize,
   cover: applyCoverResize,
-};
+});
 
 async function applyResize(
   src: Raster,
@@ -692,31 +724,59 @@ async function applyResize(
   if (options.width === undefined || options.height === undefined) {
     return await applySingleAxisResize(src, options, kernel, maxPixels);
   }
-  const handler = FIT_HANDLERS[options.fit ?? "cover"];
-  return await handler(src, options.width, options.height, options, kernel, maxPixels);
+  const fit = options.fit ?? "cover";
+  if (!Object.hasOwn(FIT_HANDLERS, fit)) {
+    throw new RangeError(`image-ops: unsupported resize fit "${String(fit)}"`);
+  }
+  return await FIT_HANDLERS[fit](src, options.width, options.height, options, kernel, maxPixels);
 }
 
-type CoordMapper = (x: number, y: number, w: number, h: number) => readonly [number, number];
+/** View a tightly packed RGBA Uint8Array as packed 32-bit pixels (copying only if unaligned). */
+function asPixels32(px: Uint8Array): Uint32Array {
+  if ((px.byteOffset & 3) === 0) {
+    return new Uint32Array(px.buffer, px.byteOffset, px.byteLength >>> 2);
+  }
+  const aligned = px.slice();
+  return new Uint32Array(aligned.buffer, 0, aligned.byteLength >>> 2);
+}
 
-const ROTATE_MAPPERS: Readonly<Record<90 | 180 | 270, CoordMapper>> = {
-  90: (x, y, _w, h) => [h - 1 - y, x],
-  180: (x, y, w, h) => [w - 1 - x, h - 1 - y],
-  270: (x, y, w) => [y, w - 1 - x],
-};
+function rotate90(src32: Uint32Array, dst32: Uint32Array, w: number, h: number): void {
+  for (let y = 0; y < h; y++) {
+    const dstCol = h - 1 - y;
+    const rowOff = y * w;
+    for (let x = 0; x < w; x++) {
+      dst32[x * h + dstCol] = src32[rowOff + x];
+    }
+  }
+}
+
+function rotate180(src32: Uint32Array, dst32: Uint32Array): void {
+  const last = src32.length - 1;
+  for (let i = 0; i <= last; i++) {
+    dst32[last - i] = src32[i];
+  }
+}
+
+function rotate270(src32: Uint32Array, dst32: Uint32Array, w: number, h: number): void {
+  for (let y = 0; y < h; y++) {
+    const rowOff = y * w;
+    for (let x = 0; x < w; x++) {
+      dst32[(w - 1 - x) * h + y] = src32[rowOff + x];
+    }
+  }
+}
 
 function applyRotate(src: Raster, angle: RotationAngle): Raster {
   if (angle === 0) return src;
   const { width: w, height: h, px } = src;
-  const mapper = ROTATE_MAPPERS[angle];
   const outW = angle === 180 ? w : h;
   const outH = angle === 180 ? h : w;
   const out = new Uint8Array(outW * outH * 4);
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const [dx, dy] = mapper(x, y, w, h);
-      copyPixel(px, (y * w + x) * 4, out, (dy * outW + dx) * 4);
-    }
-  }
+  const src32 = asPixels32(px);
+  const dst32 = new Uint32Array(out.buffer, 0, outW * outH);
+  if (angle === 90) rotate90(src32, dst32, w, h);
+  else if (angle === 180) rotate180(src32, dst32);
+  else rotate270(src32, dst32, w, h);
   return { width: outW, height: outH, px: out };
 }
 
@@ -734,178 +794,452 @@ function applyFlip(src: Raster): Raster {
 function applyFlop(src: Raster): Raster {
   const { width, height, px } = src;
   const out = new Uint8Array(px.length);
+  const src32 = asPixels32(px);
+  const dst32 = new Uint32Array(out.buffer, 0, width * height);
+  const lastX = width - 1;
   for (let y = 0; y < height; y++) {
     const row = y * width;
     for (let x = 0; x < width; x++) {
-      copyPixel(px, (row + x) * 4, out, (row + (width - 1 - x)) * 4);
+      dst32[row + (lastX - x)] = src32[row + x];
     }
   }
   return { width, height, px: out };
 }
 
 function applyGrayscale(src: Raster): Raster {
-  const out = new Uint8Array(src.px.length);
-  for (let i = 0; i < src.px.length; i += 4) {
-    const y = Math.round(0.2126 * src.px[i] + 0.7152 * src.px[i + 1] + 0.0722 * src.px[i + 2]);
-    out[i] = y;
-    out[i + 1] = y;
-    out[i + 2] = y;
-    out[i + 3] = src.px[i + 3];
+  const px = src.px;
+  for (let i = 0; i < px.length; i += 4) {
+    const y = Math.round(0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2]);
+    px[i] = y;
+    px[i + 1] = y;
+    px[i + 2] = y;
   }
-  return { width: src.width, height: src.height, px: out };
+  return src;
 }
 
 function applyNegate(src: Raster): Raster {
-  const out = new Uint8Array(src.px.length);
-  for (let i = 0; i < src.px.length; i += 4) {
-    out[i] = 255 - src.px[i];
-    out[i + 1] = 255 - src.px[i + 1];
-    out[i + 2] = 255 - src.px[i + 2];
-    out[i + 3] = src.px[i + 3];
+  const px = src.px;
+  for (let i = 0; i < px.length; i += 4) {
+    px[i] = 255 - px[i];
+    px[i + 1] = 255 - px[i + 1];
+    px[i + 2] = 255 - px[i + 2];
   }
-  return { width: src.width, height: src.height, px: out };
-}
-
-function modulateChannel(
-  r0: number,
-  g0: number,
-  b0: number,
-  brightness: number,
-  contrast: number,
-  saturation: number,
-): readonly [number, number, number] {
-  let r = (r0 * brightness - 128) * contrast + 128;
-  let g = (g0 * brightness - 128) * contrast + 128;
-  let b = (b0 * brightness - 128) * contrast + 128;
-  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  r = lum + (r - lum) * saturation;
-  g = lum + (g - lum) * saturation;
-  b = lum + (b - lum) * saturation;
-  return [clampByte(r), clampByte(g), clampByte(b)];
+  return src;
 }
 
 function applyModulate(src: Raster, options: ModulateOptions): Raster {
   const brightness = options.brightness ?? 1;
   const contrast = options.contrast ?? 1;
   const saturation = options.saturation ?? 1;
-  const out = new Uint8Array(src.px.length);
-  for (let i = 0; i < src.px.length; i += 4) {
-    const [r, g, b] = modulateChannel(
-      src.px[i],
-      src.px[i + 1],
-      src.px[i + 2],
-      brightness,
-      contrast,
-      saturation,
-    );
-    out[i] = r;
-    out[i + 1] = g;
-    out[i + 2] = b;
-    out[i + 3] = src.px[i + 3];
+  const px = src.px;
+  for (let i = 0; i < px.length; i += 4) {
+    let r = (px[i] * brightness - 128) * contrast + 128;
+    let g = (px[i + 1] * brightness - 128) * contrast + 128;
+    let b = (px[i + 2] * brightness - 128) * contrast + 128;
+    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    r = lum + (r - lum) * saturation;
+    g = lum + (g - lum) * saturation;
+    b = lum + (b - lum) * saturation;
+    px[i] = clampByte(r);
+    px[i + 1] = clampByte(g);
+    px[i + 2] = clampByte(b);
   }
-  return { width: src.width, height: src.height, px: out };
+  return src;
 }
 
 function applyTint(src: Raster, color: NormalizedRgba): Raster {
   const strength = color.a / 255;
   const keep = 1 - strength;
-  const out = new Uint8Array(src.px.length);
-  for (let i = 0; i < src.px.length; i += 4) {
-    const r = src.px[i];
-    const g = src.px[i + 1];
-    const b = src.px[i + 2];
+  const cr = color.r * strength;
+  const cg = color.g * strength;
+  const cb = color.b * strength;
+  const px = src.px;
+  for (let i = 0; i < px.length; i += 4) {
+    const r = px[i];
+    const g = px[i + 1];
+    const b = px[i + 2];
     const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
-    out[i] = clampByte(r * keep + lum * color.r * strength);
-    out[i + 1] = clampByte(g * keep + lum * color.g * strength);
-    out[i + 2] = clampByte(b * keep + lum * color.b * strength);
-    out[i + 3] = src.px[i + 3];
+    px[i] = clampByte(r * keep + lum * cr);
+    px[i + 1] = clampByte(g * keep + lum * cg);
+    px[i + 2] = clampByte(b * keep + lum * cb);
   }
-  return { width: src.width, height: src.height, px: out };
+  return src;
 }
 
+/** Upper bound on `pixels * radius` for {@linkcode applyBlur} to prevent CPU DoS. */
+const MAX_BLUR_WORK = 250_000_000;
+
 function buildGaussianKernel(sigma: number): Float64Array {
+  const denom = 2 * sigma * sigma;
+  if (denom === 0 || !Number.isFinite(denom)) return Float64Array.of(1);
   const radius = Math.min(100, Math.max(1, Math.ceil(sigma * 3)));
   const kernel = new Float64Array(radius * 2 + 1);
-  const denom = 2 * sigma * sigma;
   let sum = 0;
   for (let k = -radius; k <= radius; k++) {
     const w = Math.exp(-(k * k) / denom);
     kernel[k + radius] = w;
     sum += w;
   }
+  if (!(sum > 0) || !Number.isFinite(sum)) return Float64Array.of(1);
   for (let i = 0; i < kernel.length; i++) kernel[i] /= sum;
   return kernel;
 }
 
-function convolvePixel(
+function isRasterOpaque(px: Uint8Array): boolean {
+  for (let i = 3; i < px.length; i += 4) {
+    if (px[i] !== 255) return false;
+  }
+  return true;
+}
+
+function blurHorizOpaqueClamped(
+  src: Uint8Array,
+  out: Uint8Array,
+  rowStart: number,
+  lastX: number,
+  x: number,
+  kernel: Float64Array,
+  radius: number,
+): void {
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  for (let k = -radius; k <= radius; k++) {
+    const cx = x + k;
+    const clamped = cx < 0 ? 0 : cx > lastX ? lastX : cx;
+    const idx = rowStart + clamped * 4;
+    const w = kernel[k + radius];
+    r += src[idx] * w;
+    g += src[idx + 1] * w;
+    b += src[idx + 2] * w;
+  }
+  const di = rowStart + x * 4;
+  out[di] = clampByte(r);
+  out[di + 1] = clampByte(g);
+  out[di + 2] = clampByte(b);
+  out[di + 3] = 255;
+}
+
+function blurHorizontalOpaque(
   src: Uint8Array,
   out: Uint8Array,
   width: number,
   height: number,
-  x: number,
+  kernel: Float64Array,
+  radius: number,
+): void {
+  const lastX = width - 1;
+  const kLen = kernel.length;
+  const leftEnd = Math.min(width, radius);
+  const rightStart = Math.max(leftEnd, width - radius);
+  const rowStride = width * 4;
+  for (let y = 0; y < height; y++) {
+    const rowStart = y * rowStride;
+    for (let x = 0; x < leftEnd; x++) {
+      blurHorizOpaqueClamped(src, out, rowStart, lastX, x, kernel, radius);
+    }
+    for (let x = leftEnd; x < rightStart; x++) {
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let idx = rowStart + (x - radius) * 4;
+      for (let ki = 0; ki < kLen; ki++, idx += 4) {
+        const w = kernel[ki];
+        r += src[idx] * w;
+        g += src[idx + 1] * w;
+        b += src[idx + 2] * w;
+      }
+      const di = rowStart + x * 4;
+      out[di] = clampByte(r);
+      out[di + 1] = clampByte(g);
+      out[di + 2] = clampByte(b);
+      out[di + 3] = 255;
+    }
+    for (let x = rightStart; x < width; x++) {
+      blurHorizOpaqueClamped(src, out, rowStart, lastX, x, kernel, radius);
+    }
+  }
+}
+
+function blurVertOpaqueClamped(
+  src: Uint8Array,
+  out: Uint8Array,
+  rowStride: number,
+  lastY: number,
+  xOff: number,
   y: number,
   kernel: Float64Array,
-  horizontal: boolean,
+  radius: number,
 ): void {
-  const radius = (kernel.length - 1) >> 1;
-  const limit = horizontal ? width - 1 : height - 1;
-  const center = horizontal ? x : y;
   let r = 0;
   let g = 0;
   let b = 0;
-  let a = 0;
   for (let k = -radius; k <= radius; k++) {
-    const coord = Math.max(0, Math.min(limit, center + k));
-    const idx = (horizontal ? y * width + coord : coord * width + x) * 4;
-    const pa = src[idx + 3] * kernel[k + radius];
-    r += src[idx] * pa;
-    g += src[idx + 1] * pa;
-    b += src[idx + 2] * pa;
-    a += pa;
+    const cy = y + k;
+    const clamped = cy < 0 ? 0 : cy > lastY ? lastY : cy;
+    const idx = clamped * rowStride + xOff;
+    const w = kernel[k + radius];
+    r += src[idx] * w;
+    g += src[idx + 1] * w;
+    b += src[idx + 2] * w;
   }
-  if (a <= 0) return;
-  const di = (y * width + x) * 4;
+  const di = y * rowStride + xOff;
+  out[di] = clampByte(r);
+  out[di + 1] = clampByte(g);
+  out[di + 2] = clampByte(b);
+  out[di + 3] = 255;
+}
+
+function blurVerticalOpaque(
+  src: Uint8Array,
+  out: Uint8Array,
+  width: number,
+  height: number,
+  kernel: Float64Array,
+  radius: number,
+): void {
+  const lastY = height - 1;
+  const kLen = kernel.length;
+  const topEnd = Math.min(height, radius);
+  const bottomStart = Math.max(topEnd, height - radius);
+  const rowStride = width * 4;
+  for (let y = 0; y < topEnd; y++) {
+    for (let x = 0; x < width; x++) {
+      blurVertOpaqueClamped(src, out, rowStride, lastY, x * 4, y, kernel, radius);
+    }
+  }
+  for (let y = topEnd; y < bottomStart; y++) {
+    const baseRow = (y - radius) * rowStride;
+    const dstRow = y * rowStride;
+    for (let x = 0; x < width; x++) {
+      const xOff = x * 4;
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let idx = baseRow + xOff;
+      for (let ki = 0; ki < kLen; ki++, idx += rowStride) {
+        const w = kernel[ki];
+        r += src[idx] * w;
+        g += src[idx + 1] * w;
+        b += src[idx + 2] * w;
+      }
+      const di = dstRow + xOff;
+      out[di] = clampByte(r);
+      out[di + 1] = clampByte(g);
+      out[di + 2] = clampByte(b);
+      out[di + 3] = 255;
+    }
+  }
+  for (let y = bottomStart; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      blurVertOpaqueClamped(src, out, rowStride, lastY, x * 4, y, kernel, radius);
+    }
+  }
+}
+
+function writeAlphaBlurred(
+  out: Uint8Array,
+  di: number,
+  r: number,
+  g: number,
+  b: number,
+  a: number,
+): void {
+  if (a <= 0) {
+    out[di] = 0;
+    out[di + 1] = 0;
+    out[di + 2] = 0;
+    out[di + 3] = 0;
+    return;
+  }
   out[di] = clampByte(r / a);
   out[di + 1] = clampByte(g / a);
   out[di + 2] = clampByte(b / a);
   out[di + 3] = clampByte(a);
 }
 
-function convolveAxis(
+function blurHorizAlphaClamped(
   src: Uint8Array,
+  out: Uint8Array,
+  rowStart: number,
+  lastX: number,
+  x: number,
+  kernel: Float64Array,
+  radius: number,
+): void {
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  let a = 0;
+  for (let k = -radius; k <= radius; k++) {
+    const cx = x + k;
+    const clamped = cx < 0 ? 0 : cx > lastX ? lastX : cx;
+    const idx = rowStart + clamped * 4;
+    const pa = src[idx + 3] * kernel[k + radius];
+    r += src[idx] * pa;
+    g += src[idx + 1] * pa;
+    b += src[idx + 2] * pa;
+    a += pa;
+  }
+  writeAlphaBlurred(out, rowStart + x * 4, r, g, b, a);
+}
+
+function blurHorizontalAlpha(
+  src: Uint8Array,
+  out: Uint8Array,
   width: number,
   height: number,
   kernel: Float64Array,
-  horizontal: boolean,
-): Uint8Array {
-  const out = new Uint8Array(src.length);
+  radius: number,
+): void {
+  const lastX = width - 1;
+  const kLen = kernel.length;
+  const leftEnd = Math.min(width, radius);
+  const rightStart = Math.max(leftEnd, width - radius);
+  const rowStride = width * 4;
   for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      convolvePixel(src, out, width, height, x, y, kernel, horizontal);
+    const rowStart = y * rowStride;
+    for (let x = 0; x < leftEnd; x++) {
+      blurHorizAlphaClamped(src, out, rowStart, lastX, x, kernel, radius);
+    }
+    for (let x = leftEnd; x < rightStart; x++) {
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let a = 0;
+      let idx = rowStart + (x - radius) * 4;
+      for (let ki = 0; ki < kLen; ki++, idx += 4) {
+        const pa = src[idx + 3] * kernel[ki];
+        r += src[idx] * pa;
+        g += src[idx + 1] * pa;
+        b += src[idx + 2] * pa;
+        a += pa;
+      }
+      writeAlphaBlurred(out, rowStart + x * 4, r, g, b, a);
+    }
+    for (let x = rightStart; x < width; x++) {
+      blurHorizAlphaClamped(src, out, rowStart, lastX, x, kernel, radius);
     }
   }
-  return out;
+}
+
+function blurVertAlphaClamped(
+  src: Uint8Array,
+  out: Uint8Array,
+  rowStride: number,
+  lastY: number,
+  xOff: number,
+  y: number,
+  kernel: Float64Array,
+  radius: number,
+): void {
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  let a = 0;
+  for (let k = -radius; k <= radius; k++) {
+    const cy = y + k;
+    const clamped = cy < 0 ? 0 : cy > lastY ? lastY : cy;
+    const idx = clamped * rowStride + xOff;
+    const pa = src[idx + 3] * kernel[k + radius];
+    r += src[idx] * pa;
+    g += src[idx + 1] * pa;
+    b += src[idx + 2] * pa;
+    a += pa;
+  }
+  writeAlphaBlurred(out, y * rowStride + xOff, r, g, b, a);
+}
+
+function blurVerticalAlpha(
+  src: Uint8Array,
+  out: Uint8Array,
+  width: number,
+  height: number,
+  kernel: Float64Array,
+  radius: number,
+): void {
+  const lastY = height - 1;
+  const kLen = kernel.length;
+  const topEnd = Math.min(height, radius);
+  const bottomStart = Math.max(topEnd, height - radius);
+  const rowStride = width * 4;
+  for (let y = 0; y < topEnd; y++) {
+    for (let x = 0; x < width; x++) {
+      blurVertAlphaClamped(src, out, rowStride, lastY, x * 4, y, kernel, radius);
+    }
+  }
+  for (let y = topEnd; y < bottomStart; y++) {
+    const baseRow = (y - radius) * rowStride;
+    const dstRow = y * rowStride;
+    for (let x = 0; x < width; x++) {
+      const xOff = x * 4;
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let a = 0;
+      let idx = baseRow + xOff;
+      for (let ki = 0; ki < kLen; ki++, idx += rowStride) {
+        const pa = src[idx + 3] * kernel[ki];
+        r += src[idx] * pa;
+        g += src[idx + 1] * pa;
+        b += src[idx + 2] * pa;
+        a += pa;
+      }
+      writeAlphaBlurred(out, dstRow + xOff, r, g, b, a);
+    }
+  }
+  for (let y = bottomStart; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      blurVertAlphaClamped(src, out, rowStride, lastY, x * 4, y, kernel, radius);
+    }
+  }
 }
 
 function applyBlur(src: Raster, sigma: number): Raster {
   if (sigma === 0) return src;
   const kernel = buildGaussianKernel(sigma);
-  const horiz = convolveAxis(src.px, src.width, src.height, kernel, true);
-  const vert = convolveAxis(horiz, src.width, src.height, kernel, false);
-  return { width: src.width, height: src.height, px: vert };
+  const radius = (kernel.length - 1) >> 1;
+  if (radius === 0) return src;
+  const work = src.width * src.height * radius;
+  if (work > MAX_BLUR_WORK) {
+    throw new RangeError(
+      `image-ops: blur work ${work} (${src.width}x${src.height}, radius ${radius}) exceeds maximum (${MAX_BLUR_WORK})`,
+    );
+  }
+  const horiz = new Uint8Array(src.px.length);
+  if (isRasterOpaque(src.px)) {
+    blurHorizontalOpaque(src.px, horiz, src.width, src.height, kernel, radius);
+    blurVerticalOpaque(horiz, src.px, src.width, src.height, kernel, radius);
+  } else {
+    blurHorizontalAlpha(src.px, horiz, src.width, src.height, kernel, radius);
+    blurVerticalAlpha(horiz, src.px, src.width, src.height, kernel, radius);
+  }
+  return src;
 }
 
 function applyFlatten(src: Raster, bg: NormalizedRgba): Raster {
-  const out = new Uint8Array(src.px.length);
-  for (let i = 0; i < src.px.length; i += 4) {
-    const sa = src.px[i + 3] / 255;
+  const px = src.px;
+  const br = bg.r;
+  const bgG = bg.g;
+  const bb = bg.b;
+  for (let i = 0; i < px.length; i += 4) {
+    const a = px[i + 3];
+    if (a === 255) continue;
+    if (a === 0) {
+      px[i] = br;
+      px[i + 1] = bgG;
+      px[i + 2] = bb;
+      px[i + 3] = 255;
+      continue;
+    }
+    const sa = a / 255;
     const inv = 1 - sa;
-    out[i] = Math.round(src.px[i] * sa + bg.r * inv);
-    out[i + 1] = Math.round(src.px[i + 1] * sa + bg.g * inv);
-    out[i + 2] = Math.round(src.px[i + 2] * sa + bg.b * inv);
-    out[i + 3] = 255;
+    px[i] = Math.round(px[i] * sa + br * inv);
+    px[i + 1] = Math.round(px[i + 1] * sa + bgG * inv);
+    px[i + 2] = Math.round(px[i + 2] * sa + bb * inv);
+    px[i + 3] = 255;
   }
-  return { width: src.width, height: src.height, px: out };
+  return src;
 }
 
 const GRAVITY_OFFSETS: Readonly<
@@ -913,7 +1247,7 @@ const GRAVITY_OFFSETS: Readonly<
     CompositeGravity,
     (bw: number, bh: number, ow: number, oh: number) => { left: number; top: number }
   >
-> = {
+> = nullLookup({
   northwest: () => ({ left: 0, top: 0 }),
   northeast: (bw, _bh, ow) => ({ left: bw - ow, top: 0 }),
   southwest: (_bw, bh, _ow, oh) => ({ left: 0, top: bh - oh }),
@@ -922,7 +1256,7 @@ const GRAVITY_OFFSETS: Readonly<
     left: Math.floor((bw - ow) / 2),
     top: Math.floor((bh - oh) / 2),
   }),
-};
+});
 
 function resolveLayerOffset(
   layer: CompositeLayer,
@@ -932,17 +1266,23 @@ function resolveLayerOffset(
   if (layer.left !== undefined || layer.top !== undefined) {
     return { left: Math.trunc(layer.left ?? 0), top: Math.trunc(layer.top ?? 0) };
   }
-  const fn = GRAVITY_OFFSETS[layer.gravity ?? "northwest"];
-  return fn(base.width, base.height, overlay.width, overlay.height);
+  const gravity = layer.gravity ?? "northwest";
+  if (!Object.hasOwn(GRAVITY_OFFSETS, gravity)) {
+    throw new RangeError(`image-ops: unsupported composite gravity "${String(gravity)}"`);
+  }
+  return GRAVITY_OFFSETS[gravity](base.width, base.height, overlay.width, overlay.height);
 }
 
 async function resolveLayerRaster(
   input: ImageInput | ImagePipeline,
   maxPixels: number,
 ): Promise<Raster> {
-  return input instanceof ImagePipeline
-    ? await executePipeline(input)
-    : await materializeSource(normalizeSource(input), maxPixels);
+  if (input instanceof ImagePipeline) {
+    const raster = await executePipeline(input, maxPixels);
+    assertMaxPixels(raster.width, raster.height, maxPixels);
+    return raster;
+  }
+  return await materializeSource(normalizeSource(input), maxPixels);
 }
 
 async function applyComposite(
@@ -1068,7 +1408,7 @@ let makePipeline!: (
   maxInputPixels: number,
 ) => ImagePipeline;
 
-let executePipeline!: (pipeline: ImagePipeline) => Promise<Raster>;
+let executePipeline!: (pipeline: ImagePipeline, maxPixelsCap?: number) => Promise<Raster>;
 
 /**
  * Immutable, chainable image processing pipeline backed by `@denext/photon` WASM.
@@ -1100,7 +1440,7 @@ export class ImagePipeline {
   static {
     makePipeline = (source, ops, outputFormat, jpegQuality, maxInputPixels) =>
       new ImagePipeline(source, ops, outputFormat, jpegQuality, maxInputPixels);
-    executePipeline = (pipeline) => pipeline.#execute();
+    executePipeline = (pipeline, maxPixelsCap) => pipeline.#execute(maxPixelsCap);
   }
 
   #withOp(op: PipelineOp): ImagePipeline {
@@ -1124,10 +1464,13 @@ export class ImagePipeline {
     return "png";
   }
 
-  async #execute(): Promise<Raster> {
-    let raster = await materializeSource(this.#source, this.#maxInputPixels);
+  async #execute(maxPixelsCap?: number): Promise<Raster> {
+    const maxPixels = maxPixelsCap !== undefined
+      ? Math.min(this.#maxInputPixels, maxPixelsCap)
+      : this.#maxInputPixels;
+    let raster = await materializeSource(this.#source, maxPixels);
     for (const op of this.#ops) {
-      raster = await applyOp(raster, op, this.#maxInputPixels);
+      raster = await applyOp(raster, op, maxPixels);
     }
     return raster;
   }

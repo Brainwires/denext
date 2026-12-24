@@ -130,6 +130,27 @@ function preflight<State>(opts: CORSOptions<State>, origin: string | null, ctx: 
   return new Response(null, { status: 204, headers });
 }
 
+/** Append a token to `Vary` without overwriting existing values or duplicating it. */
+function appendVary(headers: Headers, token: string): void {
+  const existing = headers.get("vary");
+  if (!existing) {
+    headers.set("vary", token);
+    return;
+  }
+  const lower = token.toLowerCase();
+  if (existing.split(",").some((p) => p.trim().toLowerCase() === lower)) return;
+  headers.append("vary", token);
+}
+
+/** Rebuild a response with cloned mutable headers (safe on immutable `Response.redirect()`). */
+function cloneResponse(res: Response, headers: Headers): Response {
+  return new Response(res.body, {
+    status: res.status,
+    statusText: res.statusText,
+    headers,
+  });
+}
+
 /**
  * Answer CORS preflights and add the CORS headers to every response.
  *
@@ -146,8 +167,15 @@ export function cors<State>(options?: CORSOptions<State>): Mw<State> {
     const origin = corsOrigin(opts, ctx);
     if (ctx.req.method === "OPTIONS") return preflight(opts, origin, ctx);
     const res = await ctx.next();
-    for (const [k, v] of corsHeaders(opts, origin)) res.headers.set(k, v);
-    return res;
+    const extra = corsHeaders(opts, origin);
+    const headers = new Headers(res.headers);
+    let mutated = false;
+    for (const [k, v] of extra) {
+      mutated = true;
+      if (k === "vary") appendVary(headers, v);
+      else headers.set(k, v);
+    }
+    return mutated ? cloneResponse(res, headers) : res;
   };
 }
 
@@ -330,21 +358,23 @@ export function csp<State>(options: CSPOptions = {}): Mw<State> {
     const nonce = directives.useNonce && before ? mintNonce() : undefined;
     if (nonce) NONCES.set(before!, nonce);
     const res = await ctx.next();
-    if (reportTo) res.headers.set("reporting-endpoints", `csp-endpoint="${reportTo}"`);
     const rc = requestContext();
-    if (!res.headers.has(CONTINUE_HEADER) || !rc) {
-      res.headers.set(header, mergeDirectives(undefined, directives, nonce));
-      return res;
+    const attachDirectly = !res.headers.has(CONTINUE_HEADER) || !rc;
+    if (!attachDirectly) {
+      // The page renders after this middleware: adjust the policy denext computes for it.
+      rc.cspTransform = (policy) => {
+        const merged = mergeDirectives(policy, directives, nonce);
+        if (!reportOnly) return merged;
+        // Report-only: denext's own policy stays enforced; the merged one is only reported.
+        rc.outgoingHeaders.set(header, merged);
+        return policy;
+      };
+      if (!reportTo) return res;
     }
-    // The page renders after this middleware: adjust the policy denext computes for it.
-    rc.cspTransform = (policy) => {
-      const merged = mergeDirectives(policy, directives, nonce);
-      if (!reportOnly) return merged;
-      // Report-only: denext's own policy stays enforced; the merged one is only reported.
-      rc.outgoingHeaders.set(header, merged);
-      return policy;
-    };
-    return res;
+    const headers = new Headers(res.headers);
+    if (reportTo) headers.set("reporting-endpoints", `csp-endpoint="${reportTo}"`);
+    if (attachDirectly) headers.set(header, mergeDirectives(undefined, directives, nonce));
+    return cloneResponse(res, headers);
   };
 }
 

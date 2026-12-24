@@ -57,6 +57,39 @@ export function isDriveTarget(value: string): value is DriveTarget {
   return (DRIVE_TARGETS as readonly string[]).includes(value);
 }
 
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "[::1]", "::1", "localhost"]);
+const CDP_INPUT_PROTOCOLS = new Set(["http:", "ws:", "wss:"]);
+const CDP_WS_PROTOCOLS = new Set(["ws:", "wss:"]);
+
+/** Validate that a debugger URL uses an allowed protocol and targets a loopback host. */
+function assertLoopbackDebuggerUrl(
+  raw: string,
+  allowedProtocols: ReadonlySet<string>,
+  label: string,
+): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error(`denext drive: invalid ${label} URL ${JSON.stringify(raw)}`);
+  }
+  if (!allowedProtocols.has(parsed.protocol)) {
+    throw new Error(
+      `denext drive: ${label} must use ${
+        [...allowedProtocols].join(" / ")
+      } (got ${parsed.protocol})`,
+    );
+  }
+  if (!LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())) {
+    throw new Error(
+      `denext drive: ${label} must target a loopback host (127.0.0.1, ::1, or localhost), got ${
+        JSON.stringify(parsed.hostname)
+      }`,
+    );
+  }
+  return parsed;
+}
+
 async function resolveHttpTargets(
   baseUrl: string,
   fetchFn: typeof fetch,
@@ -93,20 +126,17 @@ async function resolveWebTarget(
   fetchFn: typeof fetch,
   timeoutMs: number,
 ): Promise<ResolvedDriveTarget> {
-  if (opts.cdpUrl && (opts.cdpUrl.startsWith("ws://") || opts.cdpUrl.startsWith("wss://"))) {
-    return { target: "web", wsUrl: opts.cdpUrl, protocol: "cdp", label: `web (${opts.cdpUrl})` };
+  if (opts.cdpUrl) {
+    const parsed = assertLoopbackDebuggerUrl(opts.cdpUrl, CDP_INPUT_PROTOCOLS, "cdpUrl");
+    if (parsed.protocol === "ws:" || parsed.protocol === "wss:") {
+      return { target: "web", wsUrl: opts.cdpUrl, protocol: "cdp", label: `web (${opts.cdpUrl})` };
+    }
   }
   const base = opts.cdpUrl ?? `http://127.0.0.1:${opts.port ?? 9222}`;
+  let page: DevtoolsTarget;
   try {
     const targets = await resolveHttpTargets(base, fetchFn, timeoutMs);
-    const page = pickPage(targets);
-    return {
-      target: "web",
-      wsUrl: page.webSocketDebuggerUrl!,
-      protocol: "cdp",
-      label: `web (${page.url || base})`,
-      pageUrl: page.url,
-    };
+    page = pickPage(targets);
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
     throw new Error(
@@ -114,6 +144,14 @@ async function resolveWebTarget(
         "Start Chromium with `--remote-debugging-port=9222` or pass `--cdp-url <ws://...|http://...>`.",
     );
   }
+  assertLoopbackDebuggerUrl(page.webSocketDebuggerUrl!, CDP_WS_PROTOCOLS, "webSocketDebuggerUrl");
+  return {
+    target: "web",
+    wsUrl: page.webSocketDebuggerUrl!,
+    protocol: "cdp",
+    label: `web (${page.url || base})`,
+    pageUrl: page.url,
+  };
 }
 
 async function resolveDesktopTarget(
@@ -123,20 +161,17 @@ async function resolveDesktopTarget(
   timeoutMs: number,
 ): Promise<ResolvedDriveTarget> {
   const raw = opts.cdpUrl ?? envFn("DENEXT_DESKTOP_CDP_URL");
-  if (raw && (raw.startsWith("ws://") || raw.startsWith("wss://"))) {
-    return { target: "desktop", wsUrl: raw, protocol: "cdp", label: `desktop (${raw})` };
+  if (raw) {
+    const parsed = assertLoopbackDebuggerUrl(raw, CDP_INPUT_PROTOCOLS, "cdpUrl");
+    if (parsed.protocol === "ws:" || parsed.protocol === "wss:") {
+      return { target: "desktop", wsUrl: raw, protocol: "cdp", label: `desktop (${raw})` };
+    }
   }
   const base = raw ?? `http://127.0.0.1:${opts.port ?? 9223}`;
+  let page: DevtoolsTarget;
   try {
     const targets = await resolveHttpTargets(base, fetchFn, timeoutMs);
-    const page = pickPage(targets);
-    return {
-      target: "desktop",
-      wsUrl: page.webSocketDebuggerUrl!,
-      protocol: "cdp",
-      label: `desktop (${page.url || base})`,
-      pageUrl: page.url,
-    };
+    page = pickPage(targets);
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
     throw new Error(
@@ -144,6 +179,14 @@ async function resolveDesktopTarget(
         "Launch your desktop app with `denext desktop dev --inspect-renderer=9223` or pass `--cdp-url`.",
     );
   }
+  assertLoopbackDebuggerUrl(page.webSocketDebuggerUrl!, CDP_WS_PROTOCOLS, "webSocketDebuggerUrl");
+  return {
+    target: "desktop",
+    wsUrl: page.webSocketDebuggerUrl!,
+    protocol: "cdp",
+    label: `desktop (${page.url || base})`,
+    pageUrl: page.url,
+  };
 }
 
 type CheckedAdbRun = (args: readonly string[]) => Promise<string>;
@@ -235,13 +278,16 @@ async function resolveAndroidTarget(
   runAdb: AdbRunner,
   timeoutMs: number,
 ): Promise<ResolvedDriveTarget> {
-  if (opts.cdpUrl && (opts.cdpUrl.startsWith("ws://") || opts.cdpUrl.startsWith("wss://"))) {
-    return {
-      target: "android",
-      wsUrl: opts.cdpUrl,
-      protocol: "cdp",
-      label: `android (${opts.cdpUrl})`,
-    };
+  if (opts.cdpUrl) {
+    const parsed = assertLoopbackDebuggerUrl(opts.cdpUrl, CDP_INPUT_PROTOCOLS, "cdpUrl");
+    if (parsed.protocol === "ws:" || parsed.protocol === "wss:") {
+      return {
+        target: "android",
+        wsUrl: opts.cdpUrl,
+        protocol: "cdp",
+        label: `android (${opts.cdpUrl})`,
+      };
+    }
   }
   if (opts.package !== undefined) assertAndroidPackage(opts.package);
 
@@ -258,6 +304,7 @@ async function resolveAndroidTarget(
       "/json/list",
     ]);
     const page = pickPage(targets);
+    assertLoopbackDebuggerUrl(page.webSocketDebuggerUrl!, CDP_WS_PROTOCOLS, "webSocketDebuggerUrl");
     return {
       target: "android",
       wsUrl: rewriteWsHostPort(page.webSocketDebuggerUrl!, "127.0.0.1", port),
@@ -279,24 +326,21 @@ async function resolveIosTarget(
   timeoutMs: number,
 ): Promise<ResolvedDriveTarget> {
   const raw = opts.cdpUrl ?? envFn("DENEXT_IOS_INSPECTOR_URL");
-  if (raw && (raw.startsWith("ws://") || raw.startsWith("wss://"))) {
-    return { target: "ios", wsUrl: raw, protocol: "webkit", label: `ios (${raw})` };
+  if (raw) {
+    const parsed = assertLoopbackDebuggerUrl(raw, CDP_INPUT_PROTOCOLS, "cdpUrl");
+    if (parsed.protocol === "ws:" || parsed.protocol === "wss:") {
+      return { target: "ios", wsUrl: raw, protocol: "webkit", label: `ios (${raw})` };
+    }
   }
   const base = raw ?? `http://127.0.0.1:${opts.port ?? 9221}`;
+  let first: DevtoolsTarget | undefined;
   try {
     const targets = await resolveHttpTargets(base, fetchFn, timeoutMs, ["/json", "/json/list"]);
-    const first = targets.find((t) => typeof t.webSocketDebuggerUrl === "string") ??
+    first = targets.find((t) => typeof t.webSocketDebuggerUrl === "string") ??
       targets.find((t) => typeof (t as { url?: string }).url === "string");
     if (!first?.webSocketDebuggerUrl) {
       throw new Error("no inspectable iOS WebKit page with webSocketDebuggerUrl found");
     }
-    return {
-      target: "ios",
-      wsUrl: first.webSocketDebuggerUrl,
-      protocol: "webkit",
-      label: `ios (${first.url || base})`,
-      pageUrl: first.url,
-    };
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
     throw new Error(
@@ -305,6 +349,14 @@ async function resolveIosTarget(
         "iOS Simulator/device) or pass `--cdp-url <ws://...>`.",
     );
   }
+  assertLoopbackDebuggerUrl(first.webSocketDebuggerUrl, CDP_WS_PROTOCOLS, "webSocketDebuggerUrl");
+  return {
+    target: "ios",
+    wsUrl: first.webSocketDebuggerUrl,
+    protocol: "webkit",
+    label: `ios (${first.url || base})`,
+    pageUrl: first.url,
+  };
 }
 
 /** Resolve any `denext drive` target (`web`, `desktop`, `android`, `ios`) to its debugger endpoint. */

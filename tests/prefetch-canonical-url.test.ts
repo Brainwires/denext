@@ -8,6 +8,7 @@
 
 import { assertEquals } from "@std/assert";
 import { prefetch } from "../src/client/navigation.ts";
+import "../src/client/nav-document.ts"; // warm the dynamic chunk so microtasks settle before setTimeout(0)
 import { navData, type PageRequest } from "../src/server/page-document.ts";
 
 // deno-lint-ignore no-explicit-any

@@ -156,12 +156,21 @@ function parseDriveToolOptions(
   projectDir: (dir?: unknown) => string,
 ): DriveOptions {
   const dir = typeof args.dir === "string" && args.dir.trim() ? projectDir(args.dir) : undefined;
+  const rawBuildDir = optStr(args.buildDir);
+  const rawOutPath = optStr(args.outPath);
+  const base = dir ?? toolRoot ?? undefined;
+  const buildDir = rawBuildDir !== undefined && toolRoot !== null
+    ? confineToToolRoot(rawBuildDir, "buildDir", base)
+    : rawBuildDir;
+  const outPath = rawOutPath !== undefined && toolRoot !== null
+    ? confineToToolRoot(rawOutPath, "outPath", base)
+    : rawOutPath;
   const limit = optNum(args.limit);
   return {
     target,
     action,
     projectDir: dir,
-    buildDir: optStr(args.buildDir),
+    buildDir,
     allowStale: args.allowStale === true,
     cdpUrl: optStr(args.cdpUrl),
     port: optNum(args.port),
@@ -169,7 +178,7 @@ function parseDriveToolOptions(
     package: optStr(args.package),
     interactiveOnly: args.interactiveOnly === true,
     maxNodes: limit,
-    outPath: optStr(args.outPath),
+    outPath,
     format: optEnum(args.format, ["png", "jpeg", "webp"] as const),
     fullPage: args.fullPage === true,
     locator: {
@@ -273,19 +282,26 @@ export function setToolRoot(root: string | null): void {
   toolRoot = root === null ? null : resolve(root);
 }
 
-/** A tool's `dir` argument resolved against — and, when armed, confined to — {@link toolRoot}. */
-function projectDir(raw: unknown): string {
-  const base = toolRoot ?? Deno.cwd();
-  const abs = resolve(base, str(raw, "."));
+/** Resolve `raw` against `baseDir` (default `toolRoot ?? cwd`) and confine it to {@link toolRoot}. */
+function confineToToolRoot(raw: string, fieldName: string, baseDir?: string): string {
+  const base = baseDir ?? toolRoot ?? Deno.cwd();
+  const abs = resolve(base, raw);
   if (toolRoot === null) return abs;
   const rel = relative(toolRoot, abs);
   const lexicallyOut = rel === ".." || rel.startsWith("../") || rel.startsWith("..\\") ||
     isAbsolute(rel);
-  // A symlinked directory inside the project can point anywhere: the real paths decide.
+  // A symlinked directory or file inside the project can point anywhere: the real paths decide.
   if (lexicallyOut || !within(realPathOfNearestSync(abs), realPathOfNearestSync(toolRoot))) {
-    throw new Error(`dir must be inside the project denext mcp was started in (${toolRoot})`);
+    throw new Error(
+      `${fieldName} must be inside the project denext mcp was started in (${toolRoot})`,
+    );
   }
   return abs;
+}
+
+/** A tool's `dir` argument resolved against — and, when armed, confined to — {@link toolRoot}. */
+function projectDir(raw: unknown): string {
+  return confineToToolRoot(str(raw, "."), "dir");
 }
 
 /**

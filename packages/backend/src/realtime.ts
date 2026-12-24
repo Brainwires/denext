@@ -607,15 +607,18 @@ export class RealtimeEngine {
       await this.#migrate(sql);
       await this.#discover(sql);
       await this.#toggleTriggers(sql);
-      this.#armDiscovery();
-      if (this.config.source === "logical") return await this.#startLogical(sql);
-      const listener = await sql.listen!(
-        REALTIME_NOTIFY_CHANNEL,
-        (payload) => inRoot(() => this.receive(payload)),
-        () => inRoot(() => this.#onListen()),
-      );
-      if (this.#stopped) return void await listener.unlisten().catch(() => {});
-      this.#listener = listener;
+      if (this.config.source === "logical") {
+        await this.#startLogical(sql);
+      } else {
+        const listener = await sql.listen!(
+          REALTIME_NOTIFY_CHANNEL,
+          (payload) => inRoot(() => this.receive(payload)),
+          () => inRoot(() => this.#onListen()),
+        );
+        if (this.#stopped) return void await listener.unlisten().catch(() => {});
+        this.#listener = listener;
+      }
+      if (!this.#stopped) this.#armDiscovery();
     }).catch((error) => {
       this.#listening = null;
       throw error;

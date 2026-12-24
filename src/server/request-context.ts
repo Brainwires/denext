@@ -264,6 +264,12 @@ export interface RequestContext {
   routing?: { basePath: string; locale?: string; locales?: readonly string[] };
   /** Memoized read-only view handed out by {@linkcode headers}. */
   readonlyHeaders?: Headers;
+  /** Memoized cookie store handed out by {@linkcode cookies}, invalidated on request/outgoing changes. */
+  cookieCache?: {
+    request: Request;
+    setCookieSig: string;
+    store: AwaitableCookieStore;
+  };
   /**
    * An explicit response status a loader/action requested for this request (e.g. Remix
    * `data(value, { status })`). Applied by the request handler's `finalize` over the
@@ -1276,6 +1282,11 @@ function cookieWriteAllowed(ctx: RequestContext, op: "set" | "delete", name: str
   return false;
 }
 
+/** Compact signature of queued `Set-Cookie` headers (zero-alloc `""` when none are set). */
+function outgoingCookieSignature(headers: Headers): string {
+  return headers.has("set-cookie") ? headers.getSetCookie().join("\0") : "";
+}
+
 /** Access the current request's cookies (reads incoming, writes Set-Cookie). */
 export function cookies(): AwaitableCookieStore {
   const ctx = requireContext("cookies");
@@ -1287,13 +1298,23 @@ export function cookies(): AwaitableCookieStore {
   // the enclosing Suspense boundary becomes a per-request dynamic hole.
   if (shouldPostpone()) postponeRequestRead(ctx, "cookies");
   ctx.usedDynamicApi = true; // reading/writing cookies makes the render dynamic
+  const sig = outgoingCookieSignature(ctx.outgoingHeaders);
+  const cached = ctx.cookieCache;
+  if (cached && cached.request === ctx.request && cached.setCookieSig === sig) {
+    return cached.store;
+  }
   const incoming = effectiveCookies(ctx);
   // Secure-by-default: over HTTPS (directly or behind a trusted TLS-terminating proxy
   // that sets x-forwarded-proto), new cookies are marked `Secure` unless overridden.
-  const requestIsHttps = new URL(ctx.request.url).protocol === "https:" ||
+  const requestIsHttps = ctx.request.url.startsWith("https:") ||
     (ctx.trustForwardedHeaders === true &&
       ctx.request.headers.get("x-forwarded-proto")?.split(",")[0].trim().toLowerCase() === "https");
-  return awaitable(cookieStoreOver(
+  const entry = {
+    request: ctx.request,
+    setCookieSig: sig,
+    store: null! as AwaitableCookieStore,
+  };
+  entry.store = awaitable(cookieStoreOver(
     incoming,
     (name, value, options = {}) => {
       if (!cookieWriteAllowed(ctx, "set", name)) return;
@@ -1312,6 +1333,7 @@ export function cookies(): AwaitableCookieStore {
         secure: options.secure ?? requestIsHttps,
         sameSite: options.sameSite ?? "Lax",
       });
+      entry.setCookieSig = outgoingCookieSignature(ctx.outgoingHeaders);
     },
     (name, options = {}) => {
       if (!cookieWriteAllowed(ctx, "delete", name)) return;
@@ -1320,6 +1342,9 @@ export function cookies(): AwaitableCookieStore {
         path: options.path ?? "/",
         domain: options.domain,
       });
+      entry.setCookieSig = outgoingCookieSignature(ctx.outgoingHeaders);
     },
   ));
+  ctx.cookieCache = entry;
+  return entry.store;
 }

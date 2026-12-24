@@ -322,18 +322,20 @@ Deno.test("graphql plugin: a fragment bomb is analyzed in linear time (memoized 
   for (let i = 1; i <= N; i++) frags += `fragment f${i} on Query { ...f${i - 1} ...f${i - 1} }\n`;
   const bomb = `query { ...f${N} }\n${frags}`;
   try {
-    // Default guards (maxDepth 12 on, maxCost off): the depth walk must terminate. The query
-    // is depth 1 and its duplicate selections merge, so it executes.
+    // Default guards (maxDepth 12 + always-on maxSelections 5000): the fragment bomb is rejected
+    // linearly at parse time before OverlappingFieldsCanBeMergedRule runs.
     const def = await setup();
     const res = await def(post("https://x/graphql", bomb));
-    assertEquals(res!.status, 200);
-    assertEquals((await res!.json()).data.hello, "world");
+    const body = await res!.json();
+    assertEquals(body.data, undefined);
+    assertStringIncludes(JSON.stringify(body.errors), "TOO_MANY_SELECTIONS");
   } finally {
     resetPlugins();
   }
   try {
-    // With a cost budget the (correctly huge) cost is computed linearly and refused.
-    const capped = await setup({ maxCost: 1000 });
+    // With maxSelections off and a cost budget, the (correctly huge) cost is computed linearly
+    // and refused.
+    const capped = await setup({ maxCost: 1000, maxSelections: false });
     const body = await (await capped(post("https://x/graphql", bomb)))!.json();
     assertEquals(body.data, undefined);
     assertStringIncludes(JSON.stringify(body.errors), "too expensive");

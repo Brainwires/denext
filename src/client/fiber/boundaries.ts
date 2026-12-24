@@ -25,6 +25,8 @@ import {
 } from "./fiber.ts";
 import { currentFiber } from "./hooks-dispatcher.ts";
 
+declare const __DENEXT_DEV__: boolean | undefined;
+
 /**
  * What renders a Server Action's access signal (`notFound()` / `forbidden()` / `unauthorized()`,
  * re-raised by the browser dispatch) that reached the client tree — from an event handler, a form
@@ -36,8 +38,18 @@ import { currentFiber } from "./hooks-dispatcher.ts";
  */
 let accessSignalHandler: ((status: string) => void) | null = null;
 
-/** The mark the browser dispatch (action-dispatch.ts) sets on a Server Action's signal. */
-const ACTION_SIGNAL: unique symbol = Symbol.for("denext.actionSignal") as never;
+/**
+ * Global slot where `action-dispatch.ts` registers its access-signal matcher on first Server
+ * Action signal (zero static imports in `action-dispatch.ts`, 0 B in apps without Server Actions).
+ */
+const ACCESS_MATCHER: symbol = /* @__PURE__ */ Symbol.for("denext.actionSignalMatcher");
+
+/** Dev/test fallback matcher (DCE'd in production; `action-dispatch.ts` installs the real one). */
+function matchActionSignalDev(signal: unknown): string | false {
+  const s = signal as { digest?: unknown; [k: symbol]: unknown };
+  return s[Symbol.for("denext.actionSignal")] === true &&
+      /;(40[134])$/.exec(String(s.digest))?.[1] || false;
+}
 
 /** Register the {@linkcode accessSignalHandler} (`null` clears it). */
 export function setAccessSignalHandler(fn: ((status: string) => void) | null): void {
@@ -51,9 +63,14 @@ export function setAccessSignalHandler(fn: ((status: string) => void) | null): v
  * handler) — the caller then rethrows, as before.
  */
 export function raiseAccessSignal(signal: unknown): boolean {
-  const s = signal as { digest?: unknown; [ACTION_SIGNAL]?: unknown };
-  const status = s[ACTION_SIGNAL] === true && /;(40[134])$/.exec(String(s.digest))?.[1];
-  if (!status || !accessSignalHandler) return false;
+  if (!accessSignalHandler) return false;
+  const match = (globalThis as { [ACCESS_MATCHER]?: (s: unknown) => string | false })[
+    ACCESS_MATCHER
+  ];
+  const status = match
+    ? match(signal)
+    : (typeof __DENEXT_DEV__ === "undefined" || __DENEXT_DEV__) && matchActionSignalDev(signal);
+  if (!status) return false;
   accessSignalHandler(status);
   return true;
 }

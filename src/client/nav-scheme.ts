@@ -6,7 +6,7 @@
 // often the request's (`router.push(searchParams.get("next"))`, a client `redirect(next)`, a
 // `<Link href={next}>` whose click handler navigates even though its attribute was dropped).
 
-import { refusesUrlAttr } from "../jsx/render-to-string.ts";
+import { refusesUrlAttr } from "../jsx/attr-security.ts";
 
 /**
  * Whether navigating to `url` would run script (`javascript:`, `vbscript:`, an executable

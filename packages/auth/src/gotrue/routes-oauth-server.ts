@@ -31,6 +31,7 @@ import type {
 import { constantTimeEqualHex, sha256Hex } from "@denext/denext/auth-kit";
 import { snapshotAllowed } from "../sso-user.ts";
 import { base64UrlEncode, randomToken } from "../oauth.ts";
+import { signinStartLimiter } from "../rate-limit.ts";
 import {
   type CallerUser,
   type GoTrueContext,
@@ -38,6 +39,7 @@ import {
   ok,
   readJson,
   requireUser,
+  spendIp,
 } from "./context.ts";
 import { GoTrueError } from "./errors.ts";
 import { signSupabaseJwt } from "@denext/denext/auth-kit";
@@ -198,6 +200,7 @@ function requestProblem(
 /** `GET /oauth/authorize` — the client's authorization request. */
 export async function oauthAuthorize(ctx: GoTrueContext): Promise<Response> {
   const store = oauthStore(ctx);
+  await spendIp(ctx, signinStartLimiter(ctx.config), "oauth-authorize");
   const { client, redirectUri } = await requestClient(ctx, store);
   const params = ctx.url.searchParams;
   const state = params.get("state") ?? undefined;

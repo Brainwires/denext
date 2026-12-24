@@ -28,10 +28,13 @@ import { beginEventDispatch, endEventDispatch } from "../event-priority.ts";
 import { type Fiber, hasBit, UnmountedBit } from "./fiber.ts";
 import { handleEventError } from "./boundaries.ts";
 import { isPassiveEvent } from "../../runtime/passive-events.ts";
+import type { EnterLeaveHost } from "./events-enter-leave.ts";
+
+declare const __DENEXT_DEV__: boolean | undefined;
 
 /** The bubbling event types dispatched from the containers. */
 const DELEGATED = /* @__PURE__ */ new Set(
-  ("click contextmenu copy cut paste dblclick auxclick drag dragend dragenter dragleave " +
+  /* @__PURE__ */ ("click contextmenu copy cut paste dblclick auxclick drag dragend dragenter dragleave " +
     "dragover dragstart drop input beforeinput keydown keypress keyup mousedown " +
     "mousemove mouseout mouseover mouseup pointercancel pointerdown pointermove pointerout " +
     "pointerover pointerup gotpointercapture lostpointercapture submit reset focusin focusout " +
@@ -49,14 +52,60 @@ const listening = new WeakSet<object>();
 
 type Handler = (event: unknown) => unknown;
 
+let enterLeaveDispatcher: ((event: Event) => void) | null = null;
+let enterLeaveLoad: Promise<void> | undefined;
+
+function enterLeaveHost(): EnterLeaveHost {
+  return {
+    nearestFiber,
+    ownerOf,
+    startFiber,
+    hostPath,
+    collect,
+    run,
+    syntheticMembers: SYNTHETIC_MEMBERS,
+  };
+}
+
+/** Install (or clear, with `null`) the enter/leave event dispatcher. */
+export function setEnterLeaveDispatcher(fn: ((event: Event) => void) | null): void {
+  enterLeaveDispatcher = fn;
+  if (!fn) enterLeaveLoad = undefined;
+}
+
+/**
+ * Load and install the on-demand enter/leave event dispatcher (`events-enter-leave-*` chunk).
+ * Coalesced into one import; a failed load clears the pending promise so a later mount retries.
+ */
+export function loadEnterLeave(): Promise<void> {
+  enterLeaveLoad ??= import("./events-enter-leave.ts").then((m) => {
+    enterLeaveDispatcher = m.createEnterLeaveDispatcher(enterLeaveHost());
+  }, () => {
+    enterLeaveLoad = undefined;
+  });
+  return enterLeaveLoad;
+}
+
+function enableEnterLeave(bit: number): boolean {
+  enterLeave |= bit;
+  if (!enterLeaveDispatcher) {
+    if (typeof __DENEXT_DEV__ === "undefined" || __DENEXT_DEV__) {
+      enterLeaveDispatcher = devDispatchEnterLeave;
+    } else {
+      loadEnterLeave();
+    }
+  }
+  return true;
+}
+
 /**
  * Note an event prop: true when the delegation dispatches it (the element gets no listener of
  * its own), false when the element must listen itself.
  */
 export function delegates(type: string, capture: boolean, prop: string): boolean {
-  if (!capture && (type === "mouseenter" || type === "mouseleave")) return !!(enterLeave |= 1);
+  if (!capture && (type === "mouseenter" || type === "mouseleave")) return enableEnterLeave(1);
   if (!capture && (type === "pointerenter" || type === "pointerleave")) {
-    return !!(enterLeave |= 2);
+    return enableEnterLeave(2);
   }
   if (!DELEGATED.has(type)) return false;
   const key = capture ? type + "!" : type;
@@ -92,7 +141,7 @@ const OVER_OUT: Record<string, number> = {
 function onBubble(event: Event): void {
   dispatch(event, false);
   // After the event's own `on*Over` / `on*Out` handlers, as React orders its plugins.
-  if ((enterLeave & OVER_OUT[event.type]) !== 0) dispatchEnterLeave(event);
+  if ((enterLeave & OVER_OUT[event.type]) !== 0) enterLeaveDispatcher?.(event);
 }
 
 /** The root or portal fiber `f` renders under, or null for a detached (unmounted) fiber. */
@@ -231,11 +280,8 @@ function restore(e: Record<string, unknown>, key: string, own?: PropertyDescript
   else delete e[key];
 }
 
-/**
- * The fibers an over/out event leaves and enters, or null when this container does not own it.
- * An over from an element this runtime renders was already handled by that element's out.
- */
-function enterLeaveEnds(event: Event): [Fiber | null, Fiber | null] | null {
+/** Dev/test-only sync enter/leave derivation (dead-code-eliminated when `__DENEXT_DEV__ === false`). */
+function devEnterLeaveEnds(event: Event): [Fiber | null, Fiber | null] | null {
   const over = event.type.endsWith("over");
   const related = (event as MouseEvent).relatedTarget;
   let other = related ? nearestFiber(related, null) ?? null : null;
@@ -246,8 +292,7 @@ function enterLeaveEnds(event: Event): [Fiber | null, Fiber | null] | null {
   return over ? [null, here] : [here, other];
 }
 
-/** How many path entries of `leave` and of `enter` lie below the first element they share. */
-function belowCommon(leave: unknown[], enter: unknown[]): [number, number] {
+function devBelowCommon(leave: unknown[], enter: unknown[]): [number, number] {
   let cut = 0;
   while (cut < leave.length && !enter.includes(leave[cut + 1])) cut += 3;
   const common = leave[cut + 1];
@@ -256,37 +301,28 @@ function belowCommon(leave: unknown[], enter: unknown[]): [number, number] {
   return [cut, enterCut];
 }
 
-/**
- * Derive enter/leave from an out (or, entering from outside the document, an over) event, as
- * React does: leave every element from the one left up to the common ancestor (innermost
- * first), then enter every element from below that ancestor down to the one entered.
- */
-function dispatchEnterLeave(event: Event): void {
-  const ends = enterLeaveEnds(event);
+function devDispatchEnterLeave(event: Event): void {
+  const ends = devEnterLeaveEnds(event);
   if (ends === null) return;
   const [from, to] = ends;
   const leave = hostPath(from);
   const enter = hostPath(to);
-  const [cut, enterCut] = belowCommon(leave, enter);
+  const [cut, enterCut] = devBelowCommon(leave, enter);
   const fromEl = from?.stateNode ?? null;
   const toEl = to?.stateNode ?? null;
   const kind = event.type[0] === "p" ? "Pointer" : "Mouse";
   const lower = kind.toLowerCase();
   run(
-    derived(event, lower + "leave", fromEl, toEl),
+    devDerived(event, lower + "leave", fromEl, toEl),
     collect(leave.slice(0, cut), [`on${kind}Leave`], false),
   );
   run(
-    derived(event, lower + "enter", toEl, fromEl),
+    devDerived(event, lower + "enter", toEl, fromEl),
     collect(enter.slice(0, enterCut), [`on${kind}Enter`], true),
   );
 }
 
-/**
- * An enter/leave event: the over/out event it derives from (every pointer field, read through)
- * with its own `type`, `target` and `relatedTarget`; it does not bubble.
- */
-function derived(native: Event, type: string, target: unknown, relatedTarget: unknown): Event {
+function devDerived(native: Event, type: string, target: unknown, relatedTarget: unknown): Event {
   const own: Record<PropertyKey, unknown> = {
     ...SYNTHETIC_MEMBERS,
     type,

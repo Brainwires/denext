@@ -15,6 +15,7 @@ export const SERIAL_TESTS: readonly string[] = [
   "tests/action-bound.test.ts",
   "tests/action-ids-exposure.test.ts",
   "tests/audit-501-runtime-plugins.test.ts",
+  "tests/audit-server-core-sec-perf-bugs.test.ts",
   "tests/auth-example.test.ts",
   // Sets and restores DENEXT_BOOT_DDL around each case (the revocation-list boot check).
   "tests/auth-revocation-boot.test.ts",

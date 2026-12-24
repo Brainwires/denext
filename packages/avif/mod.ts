@@ -96,28 +96,25 @@ const DEFAULT_OPTIONS: Required<AvifEncodeOptions> = {
   lossless: false,
 };
 
-type AvifModule = {
-  // deno-lint-ignore no-explicit-any -- emscripten module surface is dynamic.
-  encode(data: Uint8Array, w: number, h: number, opts: any): Uint8Array | null;
-};
+/** Maximum WASM linear memory (64 MiB) kept cached between encode/decode calls. */
+const MAX_CACHED_WASM_MEMORY = 64 * 1024 * 1024;
 
-let encoderWasm: Promise<WebAssembly.Module> | undefined;
+interface CachedCodec<T> {
+  readonly module: T;
+  readonly memory: WebAssembly.Memory;
+}
 
 /**
- * The encoder: the wasm is compiled once (evicting rejected promises so transient load errors
- * recover), and every call gets a fresh instance so grown WASM linear memory is released with it
- * instead of staying pinned in the process.
+ * Instantiate an Emscripten WASM module factory from a compiled `WebAssembly.Module`,
+ * capturing its linear memory handle so callers can evict oversized instances.
  */
-async function newEncoder(): Promise<AvifModule> {
-  encoderWasm ??= WebAssembly.compileStreaming(
-    fetch(new URL("./lib/avif_enc.wasm", import.meta.url)),
-  ).catch((error) => {
-    encoderWasm = undefined;
-    throw error;
-  });
-  const wasmModule = await encoderWasm;
-  // deno-lint-ignore no-explicit-any
-  return await (moduleFactory as any)({
+async function instantiateCodec<T>(
+  // deno-lint-ignore no-explicit-any -- emscripten module factory surface is untyped.
+  factory: any,
+  wasmModule: WebAssembly.Module,
+): Promise<CachedCodec<T>> {
+  let memory!: WebAssembly.Memory;
+  const module = await factory({
     noInitialRun: true,
     instantiateWasm: (
       // deno-lint-ignore no-explicit-any
@@ -125,11 +122,71 @@ async function newEncoder(): Promise<AvifModule> {
       callback: (i: WebAssembly.Instance) => void,
     ) => {
       const instance = new WebAssembly.Instance(wasmModule, imports);
+      memory = Object.values(instance.exports).find(
+        (v): v is WebAssembly.Memory => v instanceof WebAssembly.Memory,
+      )!;
       callback(instance);
       return instance.exports;
     },
-  }) as AvifModule;
+  }) as T;
+  return { module, memory };
 }
+
+/**
+ * Reusable single-slot WASM codec holder: reuses the cached Emscripten instance while its linear
+ * memory stays `<= 64 MiB`, recreates it if memory grew past the cap or a call threw, and
+ * serializes concurrent calls on the slot so two calls never stomp shared Emscripten state.
+ */
+function createCodecSlot<T>(factory: () => Promise<CachedCodec<T>>) {
+  let cached: CachedCodec<T> | undefined;
+  let tail: Promise<void> = Promise.resolve();
+
+  return function run<R>(fn: (mod: T) => R): Promise<R> {
+    const result = tail.then(async () => {
+      const entry = cached ?? await factory();
+      try {
+        const out = fn(entry.module);
+        const bytes = entry.memory.buffer.byteLength;
+        cached = bytes <= MAX_CACHED_WASM_MEMORY ? entry : undefined;
+        return out;
+      } catch (err) {
+        cached = undefined;
+        throw err;
+      }
+    });
+    tail = result.then(() => {}, () => {});
+    return result;
+  };
+}
+
+type AvifModule = {
+  // deno-lint-ignore no-explicit-any -- emscripten module surface is dynamic.
+  encode(data: Uint8Array, w: number, h: number, opts: any): Uint8Array | null;
+};
+
+/** Compile a wasm module once, evicting rejected promises so transient load errors recover. */
+function compileWasmOnce(relPath: string): () => Promise<WebAssembly.Module> {
+  let compiled: Promise<WebAssembly.Module> | undefined;
+  return async () => {
+    if (!compiled) {
+      compiled = WebAssembly.compileStreaming(fetch(new URL(relPath, import.meta.url)));
+    }
+    try {
+      return await compiled;
+    } catch (error) {
+      compiled = undefined;
+      throw error;
+    }
+  };
+}
+
+const getEncoderWasm = compileWasmOnce("./lib/avif_enc.wasm");
+
+async function newEncoder(): Promise<CachedCodec<AvifModule>> {
+  return await instantiateCodec<AvifModule>(moduleFactory, await getEncoderWasm());
+}
+
+const runEncoder = createCodecSlot(newEncoder);
 
 /**
  * Encode raw RGBA pixels to AVIF. Returns the encoded file as an `ArrayBuffer`.
@@ -141,17 +198,18 @@ export async function encode(
   image: AvifImageData,
   options: AvifEncodeOptions = {},
 ): Promise<ArrayBuffer> {
-  const module = await newEncoder();
   const opts = { ...DEFAULT_OPTIONS, ...options };
   const bytes = image.data instanceof Uint8Array ? image.data : new Uint8Array(
     image.data.buffer,
     image.data.byteOffset,
     image.data.byteLength,
   );
-  const output = module.encode(bytes, image.width, image.height, opts);
-  if (!output) throw new Error("@denext/avif: AVIF encoding failed");
-  // Copy out of the instance so its WASM linear memory can be reclaimed after encode().
-  return output.slice().buffer;
+  return await runEncoder((module) => {
+    const output = module.encode(bytes, image.width, image.height, opts);
+    if (!output) throw new Error("@denext/avif: AVIF encoding failed");
+    // Copy out of the WASM heap so callers own an independent ArrayBuffer.
+    return output.slice().buffer;
+  });
 }
 
 /** A decoded AVIF image: 8-bit RGBA pixels plus dimensions (the DOM `ImageData` shape). */
@@ -168,34 +226,13 @@ type AvifDecoderModule = {
   decode(data: Uint8Array, bitDepth: 8): AvifDecodedImage | null;
 };
 
-let decoderWasm: Promise<WebAssembly.Module> | undefined;
+const getDecoderWasm = compileWasmOnce("./lib/avif_dec.wasm");
 
-/**
- * The decoder: the wasm is compiled once, but every call gets a fresh instance, so the memory a
- * large image grew is released with it instead of staying with the process.
- */
-async function newDecoder(): Promise<AvifDecoderModule> {
-  decoderWasm ??= WebAssembly.compileStreaming(
-    fetch(new URL("./lib/avif_dec.wasm", import.meta.url)),
-  ).catch((error) => {
-    decoderWasm = undefined;
-    throw error;
-  });
-  const wasmModule = await decoderWasm;
-  // deno-lint-ignore no-explicit-any
-  return await (decoderFactory as any)({
-    noInitialRun: true,
-    instantiateWasm: (
-      // deno-lint-ignore no-explicit-any
-      imports: any,
-      callback: (i: WebAssembly.Instance) => void,
-    ) => {
-      const instance = new WebAssembly.Instance(wasmModule, imports);
-      callback(instance);
-      return instance.exports;
-    },
-  }) as AvifDecoderModule;
+async function newDecoder(): Promise<CachedCodec<AvifDecoderModule>> {
+  return await instantiateCodec<AvifDecoderModule>(decoderFactory, await getDecoderWasm());
 }
+
+const runDecoder = createCodecSlot(newDecoder);
 
 /**
  * Decode an AVIF file (still image, or the first frame of an image sequence) to 8-bit RGBA.
@@ -213,14 +250,15 @@ async function newDecoder(): Promise<AvifDecoderModule> {
  * @throws {Error} When the bytes are not an AVIF image libavif can decode.
  */
 export async function decode(bytes: Uint8Array | ArrayBuffer): Promise<AvifDecodedImage> {
-  const module = await newDecoder();
   const input = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-  const image = module.decode(input, 8);
-  if (!image) throw new Error("@denext/avif: AVIF decoding failed");
-  // Copied out of the instance (and plain RGBA whatever ImageData class the glue used).
-  return {
-    data: new Uint8ClampedArray(image.data),
-    width: image.width,
-    height: image.height,
-  };
+  return await runDecoder((module) => {
+    const image = module.decode(input, 8);
+    if (!image) throw new Error("@denext/avif: AVIF decoding failed");
+    // Copied out of the instance (and plain RGBA whatever ImageData class the glue used).
+    return {
+      data: new Uint8ClampedArray(image.data),
+      width: image.width,
+      height: image.height,
+    };
+  });
 }

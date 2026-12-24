@@ -123,8 +123,18 @@ const SIGNAL_STATUS: Record<string, number> = { notFound: 404, forbidden: 403, u
  * @param signal The reply's `signal` field.
  * @returns The branded error, or `undefined` for no (or an unknown) signal.
  */
+/** Match a Server Action access signal and return its HTTP status (`401`/`403`/`404`) or false. */
+function matchActionSignal(signal: unknown): string | false {
+  const s = signal as { digest?: unknown; [k: symbol]: unknown };
+  return s[Symbol.for("denext.actionSignal")] === true &&
+      /;(40[134])$/.exec(String(s.digest))?.[1] || false;
+}
+
 function accessSignal(signal: string | undefined): Error | undefined {
   if (!signal || !Object.hasOwn(SIGNAL_STATUS, signal)) return undefined;
+  // Install the signal matcher into `boundaries.ts`'s global slot (zero static imports).
+  (globalThis as Record<symbol, unknown>)[Symbol.for("denext.actionSignalMatcher")] =
+    matchActionSignal;
   const err = new Error(
     "NEXT_" + signal.replace(/[A-Z]/g, (c) => "_" + c).toUpperCase(),
   ) as Error & { digest: string };

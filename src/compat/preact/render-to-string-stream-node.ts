@@ -81,8 +81,11 @@ export function renderToPipeableStream(
         }
         passThrough.write(value);
       }
-    } catch {
+    } catch (err) {
       reader.cancel().catch(() => {});
+      if (!aborted && !passThrough.destroyed) {
+        passThrough.destroy(err instanceof Error ? err : new Error(String(err)));
+      }
     }
   };
 

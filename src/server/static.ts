@@ -3,6 +3,67 @@
 import { contentType } from "@std/media-types";
 import { basename, extname, join, normalize, resolve } from "@std/path";
 
+const GZIP_ACCEPT_RE = /(^|,)\s*gzip\b/i;
+const REAL_ROOT_TTL_MS = 5_000;
+const REAL_ROOT_MAX = 64;
+const realRootCache = new Map<string, { realRoot: string; expiresAt: number }>();
+
+/** Cached `Deno.realPath(rootAbs)` with a short TTL to avoid repeating it per request. */
+async function cachedRealRoot(rootAbs: string): Promise<string | null> {
+  const now = Date.now();
+  const cached = realRootCache.get(rootAbs);
+  if (cached && cached.expiresAt > now) return cached.realRoot;
+  try {
+    const realRoot = await Deno.realPath(rootAbs);
+    if (realRootCache.size >= REAL_ROOT_MAX) realRootCache.clear();
+    realRootCache.set(rootAbs, { realRoot, expiresAt: now + REAL_ROOT_TTL_MS });
+    return realRoot;
+  } catch {
+    realRootCache.delete(rootAbs);
+    return null;
+  }
+}
+
+/** Try the `.gz` sibling (or 304) via `stat` alone, without opening the identity file. */
+async function tryServeGzipFirst(
+  rootAbs: string,
+  realRoot: string,
+  target: string,
+  type: string,
+  request: Request | undefined,
+): Promise<{ handled: true; response: Response | null } | { handled: false }> {
+  const info = await statFile(target);
+  if (!info) return { handled: true, response: null };
+  const validators = validatorHeaders(info);
+  if (request && notModified(request.headers, info, validators.get("etag")!)) {
+    return { handled: true, response: new Response(null, { status: 304, headers: validators }) };
+  }
+  const gz = await serveGzipSibling(rootAbs, realRoot, target, type, info, validators);
+  return gz ? { handled: true, response: gz } : { handled: false };
+}
+
+/** Open and serve the identity file (full 200, 304, or byte ranges). */
+async function serveIdentityFile(
+  target: string,
+  type: string,
+  request: Request | undefined,
+): Promise<Response | null> {
+  const file = await openFile(target);
+  if (!file) return null;
+  // stat the OPEN handle so the declared length always matches the bytes streamed.
+  const info = await file.stat();
+  if (!info.isFile) {
+    file.close();
+    return null;
+  }
+  const validators = validatorHeaders(info);
+  if (request && notModified(request.headers, info, validators.get("etag")!)) {
+    file.close();
+    return new Response(null, { status: 304, headers: validators });
+  }
+  return rangeOrFull(file, info, type, validators, request);
+}
+
 /**
  * Try to serve `pathname` from `publicDir`. Returns a Response, or null if no
  * matching file exists (so the caller can fall through to routing).
@@ -26,37 +87,21 @@ export async function serveStatic(
   const rootAbs = resolve(publicDir);
   const target = resolveWithin(rootAbs, decoded);
   if (target === null) return null;
+  const realRoot = await cachedRealRoot(rootAbs);
+  if (!realRoot) return null;
   // Defense in depth: the lexical check blocks `../` traversal, but a symlink *inside*
   // publicDir can still point outside it (stat/open follow symlinks). Resolve the real
   // path and re-check it stays within publicDir.
-  const real = await realPathWithin(rootAbs, target);
-  if (!real) return null;
-  // The file must be named exactly as requested. A case-insensitive file system (macOS,
-  // Windows) opens `private/a.txt` for `/PRIVATE/a.txt`, and Windows also for `/private./a.txt`
-  // or an 8.3 short name — spellings a matcher on `/private/:path*` does not cover.
-  if (!(await spelledAsRequested(rootAbs, target, real))) return null;
-  const file = await openFile(target);
-  if (!file) return null;
-  // stat the OPEN handle so the declared length always matches the bytes streamed.
-  const info = await file.stat();
-  if (!info.isFile) {
-    file.close();
-    return null;
-  }
+  const real = await realPathWithin(realRoot, target);
+  if (!real || !(await spelledAsRequested(rootAbs, target, real))) return null;
   const type = contentType(extname(target)) ?? "application/octet-stream";
-  const validators = validatorHeaders(info);
-  if (request && notModified(request.headers, info, validators.get("etag")!)) {
-    file.close();
-    return new Response(null, { status: 304, headers: validators });
+  const wantsGzip = acceptEncoding !== undefined && GZIP_ACCEPT_RE.test(acceptEncoding) &&
+    !request?.headers.has("range");
+  if (wantsGzip) {
+    const pre = await tryServeGzipFirst(rootAbs, realRoot, target, type, request);
+    if (pre.handled) return pre.response;
   }
-  if (acceptEncoding && /(^|,)\s*gzip\b/i.test(acceptEncoding)) {
-    const gz = await serveGzipSibling(rootAbs, target, type, info, validators);
-    if (gz) {
-      file.close();
-      return gz;
-    }
-  }
-  return rangeOrFull(file, info, type, validators, request);
+  return serveIdentityFile(target, type, request);
 }
 
 /** Open `path` for reading, or null when it vanished. */
@@ -321,12 +366,10 @@ interface RealPaths {
 }
 
 /**
- * `target`'s REAL path (symlinks followed) when it stays under `rootAbs`'s real path, else
- * null.
+ * `target`'s REAL path (symlinks followed) when it stays under `realRoot`, else null.
  */
-async function realPathWithin(rootAbs: string, target: string): Promise<RealPaths | null> {
+async function realPathWithin(realRoot: string, target: string): Promise<RealPaths | null> {
   try {
-    const realRoot = await Deno.realPath(rootAbs);
     const realTarget = await Deno.realPath(target);
     const within = realTarget === realRoot || realTarget.startsWith(realRoot + separator());
     return within ? { root: realRoot, target: realTarget } : null;
@@ -402,20 +445,20 @@ async function hasEntry(dir: string, name: string): Promise<boolean> {
  */
 async function serveGzipSibling(
   rootAbs: string,
+  realRoot: string,
   target: string,
   type: string,
   info: Deno.FileInfo,
   validators: Headers,
 ): Promise<Response | null> {
   const gzPath = target + ".gz";
-  const gzInfo = await statFile(gzPath);
-  if (!gzInfo) return null;
-  const gzReal = await realPathWithin(rootAbs, gzPath);
+  const gzReal = await realPathWithin(realRoot, gzPath);
   if (!gzReal || !(await spelledAsRequested(rootAbs, gzPath, gzReal))) return null;
-  let gzFile: Deno.FsFile;
-  try {
-    gzFile = await Deno.open(gzPath, { read: true });
-  } catch {
+  const gzFile = await openFile(gzPath);
+  if (!gzFile) return null;
+  const gzInfo = await gzFile.stat();
+  if (!gzInfo.isFile) {
+    gzFile.close();
     return null;
   }
   const headers = new Headers(validators);

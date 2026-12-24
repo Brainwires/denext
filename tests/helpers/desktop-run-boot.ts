@@ -116,6 +116,7 @@ export function pageRpc(
   served: Served,
   token: string,
   origin = "http://127.0.0.1:1",
+  extraHeaders: Record<string, string> = {},
 ): (cap: string, method: string, args?: unknown) => Promise<
   { ok: boolean; data?: unknown; error?: { code: string } }
 > {
@@ -128,6 +129,7 @@ export function pageRpc(
           origin,
           "content-type": "application/json",
           "sec-fetch-dest": "empty",
+          ...extraHeaders,
         },
         body: JSON.stringify({ cap, method, args }),
       }),

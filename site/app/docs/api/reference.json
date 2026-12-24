@@ -7805,7 +7805,7 @@
           "name": "VERSION",
           "slug": "VERSION",
           "kind": "variable",
-          "signature": "VERSION: \"5.2.0\"",
+          "signature": "VERSION: \"5.2.1\"",
           "doc": "The denext framework version.",
           "docFull": "The denext framework version.",
           "params": [],
@@ -24639,6 +24639,12 @@
             },
             {
               "kind": "property",
+              "name": "cookieCache",
+              "signature": "cookieCache?: { request: Request; setCookieSig: string; store: AwaitableCookieStore }",
+              "doc": "Memoized cookie store handed out by {@linkcode cookies}, invalidated on request/outgoing changes."
+            },
+            {
+              "kind": "property",
               "name": "responseStatus",
               "signature": "responseStatus?: number",
               "doc": "An explicit response status a loader/action requested for this request (e.g. Remix\n`data(value, { status })`). Applied by the request handler's `finalize` over the\nrender's own status. Absent on a normal render (keeps the render's status)."
@@ -27944,6 +27950,12 @@
               "name": "query",
               "signature": "query<T>(sql: string, params?: SqlValue[]): T[]",
               "doc": "Run a query, binding `params`, and return the rows."
+            },
+            {
+              "kind": "method",
+              "name": "queryOne",
+              "signature": "queryOne?<T>(sql: string, params?: SqlValue[]): T | undefined",
+              "doc": "Optional: run a query, binding `params`, and return only the first row."
             },
             {
               "kind": "method",
@@ -46506,7 +46518,7 @@
           "name": "createDesktopHandler",
           "slug": "createDesktopHandler",
           "kind": "function",
-          "signature": "createDesktopHandler(options: RunDesktopOptions, outDir: string | DesktopUiFiles, proxy: ProxyModule | undefined, token?: string, onBooted?: () => void | Promise<void>, devProxy?: DesktopProxyFn, devInjectToken?: boolean, bridge?: DesktopBridge, onQuit?: (windowToken: string | null) => void, trust?: DesktopTrust, preload?: string, preloadKey?: string, wsUrl?: string, windowBindings?: boolean): (request: Request, url: URL, info?: DesktopServeInfo) => Promise<Response>",
+          "signature": "createDesktopHandler(options: RunDesktopOptions, outDir: string | DesktopUiFiles, proxy: ProxyModule | undefined, token?: string, onBooted?: () => void | Promise<void>, devProxy?: DesktopProxyFn, devInjectToken?: boolean, bridge?: DesktopBridge, onQuit?: (windowToken: string | null) => void, trust?: DesktopTrust, preload?: string, preloadKey?: string, wsUrl?: string, windowBindings?: boolean, resolveWindowToken?: (token: string) => string | undefined): (request: Request, url: URL, info?: DesktopServeInfo) => Promise<Response>",
           "doc": "The desktop request handler: the onRequest escape hatch, the token-gated local endpoints, then — when devProxy is set (denext desktop dev only) — the reverse proxy to denext dev for EVERYTHING else; otherwise the backend proxy, the export's static assets (no-store), the index.html shell for navigations, else 404. Exported for tests; runDesktop wires it to Deno.serve.",
           "docFull": "The desktop request handler: the `onRequest` escape hatch, the token-gated local endpoints,\nthen — when `devProxy` is set (`denext desktop dev` only) — the reverse proxy to `denext dev`\nfor EVERYTHING else; otherwise the backend proxy, the export's static assets (`no-store`), the\n`index.html` shell for navigations, else 404. Exported for tests; {@linkcode runDesktop} wires\nit to `Deno.serve`.\n\nRequest order is load-bearing: the token-gated `/_denext/desktop/*` endpoints ({@link\nhandleLocalEndpoint}) run BEFORE the dev proxy, so they are always served LOCALLY and never\nforwarded to the dev server, even in live-reload mode.",
           "params": [],
@@ -52448,6 +52460,12 @@
               "name": "platform",
               "signature": "readonly platform?: \"macos\" | \"windows\" | \"linux\"",
               "doc": "This app's target, which a manifest naming another one is refused against (code\n`platform_mismatch`) and which is sent as the `x-denext-ota-platform` header (a\n`createOtaHandler({ platforms })` feed serves each target its own export). Default: the OS\nthe app runs on (`macos`, `windows`, `linux`)."
+            },
+            {
+              "kind": "property",
+              "name": "allowedOrigins",
+              "signature": "readonly allowedOrigins?: readonly string[]",
+              "doc": "Optional explicit allowlist of additional origins (e.g. `[\"https://cdn.example.com\"]`) that\ndelta downloads or redirects may reach beyond `feedUrl`'s own origin. Protocol downgrades\n(`https:` → `http:`) remain forbidden even for allowlisted origins."
             }
           ]
         },
@@ -60439,9 +60457,9 @@
           "name": "deltaSignaturePayload",
           "slug": "deltaSignaturePayload",
           "kind": "function",
-          "signature": "deltaSignaturePayload(entry: Pick<DeltaPatchEntry, \"fromVersion\" | \"sha256\" | \"size\" | \"baseSha256\" | \"targetSha256\" | \"platform\">, targetVersion?: string): Uint8Array",
+          "signature": "deltaSignaturePayload(entry: Pick<DeltaPatchEntry, \"fromVersion\" | \"url\" | \"sha256\" | \"size\" | \"baseSha256\" | \"targetSha256\" | \"platform\">, targetVersion?: string): Uint8Array",
           "doc": "Canonical UTF-8 payload signed by DeltaPatchEntry.signature.",
-          "docFull": "Canonical UTF-8 payload signed by {@linkcode DeltaPatchEntry.signature}.\n\nBinds `fromVersion`, optional `targetVersion`, `sha256`, `size`, `baseSha256`, `targetSha256`,\nand optional `platform` so a delta patch cannot be substituted across versions, bases, or targets.",
+          "docFull": "Canonical UTF-8 payload signed by {@linkcode DeltaPatchEntry.signature}.\n\nBinds `fromVersion`, optional `targetVersion`, `url`, `sha256`, `size`, `baseSha256`,\n`targetSha256`, and optional `platform` so a delta patch cannot be substituted across versions,\nURLs, bases, or targets.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -60746,6 +60764,12 @@
               "name": "platform",
               "signature": "readonly platform?: \"macos\" | \"windows\" | \"linux\"",
               "doc": "This app's target, which a manifest naming another one is refused against (code\n`platform_mismatch`) and which is sent as the `x-denext-ota-platform` header (a\n`createOtaHandler({ platforms })` feed serves each target its own export). Default: the OS\nthe app runs on (`macos`, `windows`, `linux`)."
+            },
+            {
+              "kind": "property",
+              "name": "allowedOrigins",
+              "signature": "readonly allowedOrigins?: readonly string[]",
+              "doc": "Optional explicit allowlist of additional origins (e.g. `[\"https://cdn.example.com\"]`) that\ndelta downloads or redirects may reach beyond `feedUrl`'s own origin. Protocol downgrades\n(`https:` → `http:`) remain forbidden even for allowlisted origins."
             }
           ]
         },
@@ -60873,7 +60897,7 @@
           "kind": "function",
           "signature": "downloadAppArchiveWithDelta(options: DownloadAppArchiveWithDeltaOptions): Promise<DownloadAppArchiveResult>",
           "doc": "Download and verify a full-app update archive, preferring an eligible signed DNXD delta patch from manifest.deltas (or manifest.platforms[platform].deltas) when updating from a matching currentVersion + installed base image, and **falling back seamlessly to the full archive** on any delta download, signature, hash, or patch-apply mismatch.",
-          "docFull": "Download and verify a full-app update archive, preferring an eligible signed `DNXD` delta patch\nfrom `manifest.deltas` (or `manifest.platforms[platform].deltas`) when updating from a matching\n`currentVersion` + installed base image, and **falling back seamlessly to the full archive** on\nany delta download, signature, hash, or patch-apply mismatch.\n\nSecurity invariants:\n1. Delta signature (`publicKey`) and SHA-256 are verified before applying the patch.\n2. Both the base image and reconstructed target bytes are SHA-256 verified against the manifest.\n3. When the target artifact carries a `signature`, the reconstructed (or full) archive is\n   verified against `publicKey` before staging or returning.\n4. Staging writes atomically (`<stagingPath>.tmp` → rename) only after all verifications pass.",
+          "docFull": "Download and verify a full-app update archive, preferring an eligible signed `DNXD` delta patch\nfrom `manifest.deltas` (or `manifest.platforms[platform].deltas`) when updating from a matching\n`currentVersion` + installed base image, and **falling back seamlessly to the full archive** on\nany delta download, signature, hash, or patch-apply mismatch.\n\nSecurity invariants:\n1. The target artifact MUST carry a detached `signature`; unsigned manifests fail closed (`unsigned`).\n2. Delta signature (`publicKey`, covering `url`) and SHA-256 are verified before applying the patch.\n3. Both the base image and reconstructed target bytes are SHA-256 verified against the manifest.\n4. The reconstructed (or full) archive signature is verified against `publicKey` before staging.\n5. Staging writes atomically (`<stagingPath>.tmp` → rename) only after all verifications pass.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -60956,6 +60980,12 @@
               "name": "headers",
               "signature": "readonly headers?: Record<string, string>",
               "doc": "Extra HTTP headers for delta and archive downloads."
+            },
+            {
+              "kind": "property",
+              "name": "allowedOrigins",
+              "signature": "readonly allowedOrigins?: readonly string[]",
+              "doc": "Optional explicit allowlist of additional origins (e.g. `[\"https://cdn.example.com\"]`) that\narchive/delta URLs or redirects may target beyond `baseUrl` (or the full archive's origin).\nProtocol downgrades (`https:` → `http:`) remain forbidden."
             },
             {
               "kind": "property",
@@ -61588,13 +61618,25 @@
           "slug": "BinaryFrameDecoder",
           "kind": "class",
           "signature": "class BinaryFrameDecoder",
-          "doc": "Streaming binary frame decoder that handles arbitrarily chunked or coalesced byte streams while preserving zero-copy subarray slices whenever a pushed chunk contains complete frames.",
-          "docFull": "Streaming binary frame decoder that handles arbitrarily chunked or coalesced byte streams while\npreserving zero-copy `subarray` slices whenever a pushed chunk contains complete frames.",
+          "doc": "Streaming binary frame decoder that handles arbitrarily chunked or coalesced byte streams while preserving zero-copy subarray slices whenever a pushed chunk contains complete frames. Uses geometric buffer growth so incremental chunks remain amortized O(N).",
+          "docFull": "Streaming binary frame decoder that handles arbitrarily chunked or coalesced byte streams while\npreserving zero-copy `subarray` slices whenever a pushed chunk contains complete frames. Uses\ngeometric buffer growth so incremental chunks remain amortized O(N).",
           "params": [],
           "returns": "",
           "examples": [],
           "denextOnly": true,
           "members": [
+            {
+              "kind": "constructor",
+              "name": "constructor",
+              "signature": "constructor(options: { readonly maxPayloadBytes?: number })",
+              "doc": "Create a streaming binary frame decoder.",
+              "params": [
+                {
+                  "name": "options",
+                  "doc": "Optional payload size limit (maxPayloadBytes, default 64 MiB)."
+                }
+              ]
+            },
             {
               "kind": "getter",
               "name": "bufferedBytes",
@@ -62265,7 +62307,7 @@
             },
             {
               "name": "options",
-              "doc": "Transfer behavior."
+              "doc": "Transfer behavior and payload size cap."
             }
           ],
           "returns": "The frame transport.",
@@ -62327,13 +62369,17 @@
           "name": "decodeBinaryFrame",
           "slug": "decodeBinaryFrame",
           "kind": "function",
-          "signature": "decodeBinaryFrame(raw: Uint8Array | ArrayBuffer): BinaryFrame",
+          "signature": "decodeBinaryFrame(raw: Uint8Array | ArrayBuffer, maxPayloadBytes?: number): BinaryFrame",
           "doc": "Decode a single binary IPC frame from raw. The returned payload is a zero-copy Uint8Array.subarray view over raw's underlying ArrayBuffer.",
           "docFull": "Decode a single binary IPC frame from `raw`. The returned `payload` is a zero-copy\n`Uint8Array.subarray` view over `raw`'s underlying `ArrayBuffer`.",
           "params": [
             {
               "name": "raw",
               "doc": "Encoded frame bytes (Uint8Array or ArrayBuffer)."
+            },
+            {
+              "name": "maxPayloadBytes",
+              "doc": "Maximum permitted payload length in bytes (default 64 MiB)."
             }
           ],
           "returns": "The decoded BinaryFrame.",
@@ -62846,6 +62892,12 @@
               "name": "transfer",
               "signature": "readonly transfer?: boolean",
               "doc": "When `true` (default), transfers owned `ArrayBuffer` instances in `postMessage`'s transfer\nlist for zero-copy cross-worker handoff."
+            },
+            {
+              "kind": "property",
+              "name": "maxPayloadBytes",
+              "signature": "readonly maxPayloadBytes?: number",
+              "doc": "Maximum permitted payload length in bytes (default 64 MiB)."
             }
           ]
         },
@@ -92147,7 +92199,12 @@
             {
               "kind": "property",
               "name": "_renders",
-              "signature": "_renders: Set<Fiber> | undefined"
+              "signature": "_renders: Set<object> | undefined"
+            },
+            {
+              "kind": "property",
+              "name": "_props",
+              "signature": "_props: VProps | undefined"
             },
             {
               "kind": "property",
@@ -92245,8 +92302,18 @@
             },
             {
               "kind": "method",
+              "name": "_trackComputation",
+              "signature": "_trackComputation(comp: Computation): void"
+            },
+            {
+              "kind": "method",
+              "name": "_trackFiber",
+              "signature": "_trackFiber(fiber: Fiber): void"
+            },
+            {
+              "kind": "method",
               "name": "_unrender",
-              "signature": "_unrender(fiber: Fiber): void"
+              "signature": "_unrender(sub: object): void"
             },
             {
               "kind": "method",

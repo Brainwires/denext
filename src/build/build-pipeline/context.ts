@@ -148,6 +148,12 @@ export interface BuildContext {
   usesHrefParams: boolean;
   /** Whether the app may use Preact's `useErrorBoundary` (scan; `__DENEXT_HOOK_BOUNDARIES__`). */
   usesHookBoundaries: boolean;
+  /** Whether the app calls `useLinkStatus` (scan; `__DENEXT_LINK_STATUS__`). */
+  usesLinkStatus: boolean;
+  /** Whether the app uses Next 12 `<Link legacyBehavior>` (scan; `__DENEXT_LEGACY_LINK__`). */
+  usesLegacyLink: boolean;
+  /** Whether the app calls `useSelectedLayoutSegment(s)` (scan; omits `provideLayoutSegments` wrappers). */
+  usesLayoutSegments: boolean;
   /** next-compat: source module (project-relative) → server bundle (outDir-relative). */
   readonly compatServerModules: Record<string, string>;
 }

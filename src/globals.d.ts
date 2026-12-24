@@ -39,3 +39,9 @@ declare const __DENEXT_FORM_ACTIONS__: boolean | undefined;
 declare const __DENEXT_HREF_PARAMS__: boolean | undefined;
 /** Preact's `useErrorBoundary`: a function component that is an error boundary (the reconciler). */
 declare const __DENEXT_HOOK_BOUNDARIES__: boolean | undefined;
+/** Production build flag (`false` in prod bundles via `nativeBundleDefines`, undefined in dev/tests). */
+declare const __DENEXT_DEV__: boolean | undefined;
+/** Per-`<Link>` `useLinkStatus()` context/state (off when the build scan saw no `useLinkStatus`). */
+declare const __DENEXT_LINK_STATUS__: boolean | undefined;
+/** `<Link legacyBehavior>` child-`<a>` cloning (off when the build scan saw no `legacyBehavior`). */
+declare const __DENEXT_LEGACY_LINK__: boolean | undefined;

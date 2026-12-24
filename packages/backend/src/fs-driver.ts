@@ -181,19 +181,24 @@ function fileStream(file: Deno.FsFile, start: number, length: number): ReadableS
   };
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
-      if (!seeked) {
-        await file.seek(start, Deno.SeekMode.Start);
-        seeked = true;
-      }
-      const buf = new Uint8Array(Math.min(64 * 1024, left));
-      const n = left > 0 ? await file.read(buf) : null;
-      if (n === null || n === 0) {
+      try {
+        if (!seeked) {
+          await file.seek(start, Deno.SeekMode.Start);
+          seeked = true;
+        }
+        const buf = new Uint8Array(Math.min(64 * 1024, left));
+        const n = left > 0 ? await file.read(buf) : null;
+        if (n === null || n === 0) {
+          close();
+          controller.close();
+          return;
+        }
+        left -= n;
+        controller.enqueue(buf.subarray(0, n));
+      } catch (err) {
         close();
-        controller.close();
-        return;
+        throw err;
       }
-      left -= n;
-      controller.enqueue(buf.subarray(0, n));
     },
     cancel: close,
   });
@@ -205,8 +210,17 @@ async function readObject(
   key: string,
   range?: ByteRange,
 ): Promise<StoredObject> {
-  const stat = await file.stat();
-  const meta = await readMeta(metaPath);
+  let stat: Deno.FileInfo;
+  let meta: Meta | null;
+  try {
+    stat = await file.stat();
+    meta = await readMeta(metaPath);
+  } catch (err) {
+    try {
+      file.close();
+    } catch { /* already closed */ }
+    throw err;
+  }
   const start = range?.start ?? 0;
   const end = Math.min(range?.end ?? stat.size - 1, stat.size - 1);
   return {

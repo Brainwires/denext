@@ -123,10 +123,11 @@ Deno.test("the latest navigation owns the pending signal (overlapping navs)", as
   try {
     const first = navigate("/a");
     assertEquals(getNavigatingHref(), "/a");
-    const second = navigate("/b"); // starts before /a settles
+    void navigate("/b"); // starts before /a settles
     assertEquals(getNavigatingHref(), "/b", "the newer nav's href wins");
-    // Neither settles (fetch hangs); the signal must still reflect the latest target.
-    await Promise.race([first, second, flush()]);
+    // The superseded first nav resolves without clearing the signal; second stays in flight.
+    await first;
+    await flush();
     assertEquals(getNavigatingHref(), "/b");
   } finally {
     if (origLocation === undefined) delete g.location;

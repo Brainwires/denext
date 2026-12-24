@@ -138,18 +138,20 @@ export interface HtmlStreamHandlers {
   end?(): string | void;
 }
 
-/** The elements whose content the HTML parser reads as text, to their end tag. */
-const RAW_TEXT = new Set([
-  "script",
-  "style",
-  "textarea",
-  "title",
-  "xmp",
-  "iframe",
-  "noembed",
-  "noframes",
-  "noscript",
-]);
+/** Precompiled end-tag regexes for elements whose content the HTML parser reads as raw text. */
+const RAW_TEXT_END: ReadonlyMap<string, RegExp> = new Map(
+  [
+    "script",
+    "style",
+    "textarea",
+    "title",
+    "xmp",
+    "iframe",
+    "noembed",
+    "noframes",
+    "noscript",
+  ].map((name) => [name, new RegExp(`</${name}[\\t\\n\\f\\r />]`, "gi")]),
+);
 
 /** Whether `c` is an ASCII letter (a tag name's first character). */
 function isAlpha(c: string): boolean {
@@ -202,27 +204,36 @@ function tagName(s: string, from: number, end: number): { name: string; nameEnd:
   return { name: s.slice(from, k).toLowerCase(), nameEnd: k };
 }
 
-/** A start tag handler argument over the tag `raw` (`<name …>`), recording what it is asked. */
+/** A start tag handler argument over the tag `raw` (`<name …>`), parsing attributes lazily. */
 class StartTag implements HtmlStartTag {
   readonly name: string;
-  readonly selfClosing: boolean;
-  #rawName: string;
-  #attributes: RawAttribute[];
+  #raw: string;
+  #nameLength: number;
+  #parsed: { attributes: RawAttribute[]; selfClosing: boolean } | null = null;
   #changed = false;
   #before = "";
   #after = "";
 
   constructor(raw: string, name: string, nameLength: number) {
     this.name = name;
-    this.#rawName = raw.slice(1, 1 + nameLength);
-    const parsed = parseAttributes(raw.slice(1 + nameLength, -1));
-    this.#attributes = parsed.attributes;
-    this.selfClosing = parsed.selfClosing;
+    this.#raw = raw;
+    this.#nameLength = nameLength;
+  }
+
+  #ensureParsed(): { attributes: RawAttribute[]; selfClosing: boolean } {
+    return (this.#parsed ??= parseAttributes(this.#raw.slice(1 + this.#nameLength, -1)));
+  }
+
+  get selfClosing(): boolean {
+    if (this.#parsed !== null) return this.#parsed.selfClosing;
+    const len = this.#raw.length;
+    if (len < 3 || this.#raw.charCodeAt(len - 2) !== 47) return false;
+    return this.#ensureParsed().selfClosing;
   }
 
   #find(name: string): RawAttribute | undefined {
     const lower = name.toLowerCase();
-    return this.#attributes.find((a) => a.name === lower);
+    return this.#ensureParsed().attributes.find((a) => a.name === lower);
   }
 
   hasAttribute(name: string): boolean {
@@ -235,12 +246,14 @@ class StartTag implements HtmlStartTag {
   }
 
   setAttribute(name: string, value: string): void {
+    const parsed = this.#ensureParsed();
     const raw = `${name}="${value.replace(/"/g, "&quot;")}"`;
-    const a = this.#find(name);
+    const lower = name.toLowerCase();
+    const a = parsed.attributes.find((attr) => attr.name === lower);
     if (a) {
       a.raw = raw;
       a.value = value;
-    } else this.#attributes.push({ name: name.toLowerCase(), raw, value });
+    } else parsed.attributes.push({ name: lower, raw, value });
     this.#changed = true;
   }
 
@@ -254,12 +267,12 @@ class StartTag implements HtmlStartTag {
 
   /** The tag as it goes out: `raw` unless an attribute changed, with the added markup. */
   write(raw: string): string {
-    const tag = this.#changed
-      ? `<${this.#rawName}${this.#attributes.map((a) => " " + a.raw).join("")}${
-        this.selfClosing ? " /" : ""
-      }>`
-      : raw;
-    return this.#before + tag + this.#after;
+    if (!this.#changed) return this.#before + raw + this.#after;
+    const { attributes, selfClosing } = this.#parsed!;
+    const rawName = raw.slice(1, 1 + this.#nameLength);
+    let attrs = "";
+    for (let i = 0; i < attributes.length; i++) attrs += " " + attributes[i].raw;
+    return `${this.#before}<${rawName}${attrs}${selfClosing ? " /" : ""}>${this.#after}`;
   }
 }
 
@@ -454,9 +467,10 @@ class HtmlStreamTokenizer {
       this.#out += tag.write(raw);
     } else this.#out += raw;
     // A raw-text element's content is text to its end tag, `<script/>` included.
-    if (this.#mode === "data" && RAW_TEXT.has(name)) {
+    const rawEnd = this.#mode === "data" ? RAW_TEXT_END.get(name) : undefined;
+    if (rawEnd !== undefined) {
       this.#mode = "raw";
-      this.#rawEnd = new RegExp(`</${name}[\\t\\n\\f\\r />]`, "gi");
+      this.#rawEnd = rawEnd;
       this.#rawTail = name.length + 2;
     }
     return gt + 1;

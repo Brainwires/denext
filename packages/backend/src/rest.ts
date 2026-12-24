@@ -989,7 +989,8 @@ function writeApplied(ctx: Ctx, returning: WriteReturn): void {
     if (p.startsWith("resolution=") || p.startsWith("missing=")) {
       return ctx.request.method === "POST";
     }
-    return !p.startsWith("params=");
+    return p.startsWith("return=") || p.startsWith("tx=") || p.startsWith("handling=") ||
+      p.startsWith("max-affected=");
   });
 }
 

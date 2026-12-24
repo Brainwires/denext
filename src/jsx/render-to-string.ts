@@ -44,6 +44,13 @@ export { serializeStyle } from "./dom-attributes.ts";
 import { enterScope, type IdHolder, type IdScope, nextId, rootScope } from "./tree-id.ts";
 import { isoIsland, IsoIslandServer } from "./iso-island-server.ts";
 import { hostTagOf } from "./host-tag.ts";
+import { isOnAttr, isValidAttrName, sanitizeUrlAttr, warnDangerousHtml } from "./attr-security.ts";
+export {
+  isValidAttrName,
+  refusesUrlAttr,
+  sanitizeUrlAttr,
+  warnDangerousHtml,
+} from "./attr-security.ts";
 export type { IdHolder } from "./tree-id.ts";
 
 /** HTML void elements that must not have a closing tag. */
@@ -92,132 +99,12 @@ export function escapeHtml(value: string): string {
   return last < len ? out + value.slice(last) : out;
 }
 
-/** Fast case-insensitive `on*` prefix test without regex overhead (`NaN | 32 === 32`). */
-function isOnAttr(name: string): boolean {
-  return (name.charCodeAt(0) | 32) === 111 && (name.charCodeAt(1) | 32) === 110;
-}
-
 const hasOwn = Object.prototype.hasOwnProperty;
 
 // The prop key providers stash their context payload under (the PROVIDER symbol
 // coerced to a string). Hoisted so serializeAttributes doesn't recompute
 // `PROVIDER.toString()` on every attribute.
 const PROVIDER_KEY = /* @__PURE__ */ PROVIDER.toString();
-
-// Characters that must never appear in an HTML attribute name. An attacker who
-// controls a prop name (e.g. a component spreading untrusted keys) could
-// otherwise inject `foo><script>` and break out of the tag. Mirrors the set
-// React rejects.
-// deno-lint-ignore no-control-regex
-const ILLEGAL_ATTR_NAME = /[\s"'>/=<\u0000-\u001F\u007F]/;
-
-/**
- * Is `name` a safe HTML attribute name to emit or set from (possibly untrusted)
- * props? Rejects names that could break out of the tag/attribute context, and any
- * `on*` name (case-insensitive): event handlers are wired up as real listeners,
- * never as raw attributes, so an `on*` attribute reaching the DOM — e.g. a
- * lowercase `onmouseover` from `<div {...untrusted}>` — is only ever an injection
- * sink. This is the shared chokepoint for both SSR serialization and the client
- * reconciler's `setAttribute`.
- */
-export function isValidAttrName(name: string): boolean {
-  return name.length > 0 && !isOnAttr(name) && !ILLEGAL_ATTR_NAME.test(name);
-}
-
-// URL-bearing attributes: the browser navigates to or loads a resource from the
-// value, so a `javascript:`/`vbscript:` (or executable `data:`) scheme here is a
-// script-execution sink. React only warns in dev; denext neutralizes the value.
-const URL_ATTRS = new Set([
-  "href",
-  "src",
-  "action",
-  "formaction",
-  "poster",
-  "xlink:href",
-  "cite",
-  "background",
-  "ping",
-  "data",
-]);
-
-// Attributes the browser treats as a navigation/submission target, where a
-// `data:` URL executes (a `data:text/html` document runs its own scripts).
-const NAV_URL_ATTRS = new Set(["href", "xlink:href", "action", "formaction", "cite", "ping"]);
-
-// Tags that execute or embed a `src`/`data` URL as a document or script.
-const SCRIPTY_TAGS = new Set(["script", "iframe", "frame", "embed", "object"]);
-
-// Schemes that run script when the URL is navigated to or loaded.
-const SCRIPT_URL_SCHEME = /^(?:javascript|vbscript|livescript|mocha|data):/;
-
-/**
- * Neutralize a dangerous URL scheme in a URL-bearing attribute value. Returns the
- * value unchanged when safe, or `null` when it must be dropped (warning in dev).
- *
- * `javascript:`, `vbscript:`, `livescript:` and `mocha:` are refused in any URL
- * attribute; `data:` is refused only where it executes — a navigation/submission
- * target (`href`, `action`, …) or the `src`/`data` of a
- * `<script>`/`<iframe>`/`<embed>`/`<object>` — so a `data:image/*` in `<img src>`
- * keeps working. See {@linkcode refusesUrlAttr}, the check itself, which the client
- * reconciler's `setAttribute` shares.
- */
-export function sanitizeUrlAttr(
-  tag: string | undefined,
-  attr: string,
-  value: string,
-): string | null {
-  if (!refusesUrlAttr(tag, attr, value)) return value;
-  warnRefusedUrl(attr, value);
-  return null;
-}
-
-/**
- * Whether a URL-bearing attribute value carries a script-executing scheme that must be
- * dropped (the rules of {@linkcode sanitizeUrlAttr}). Leading ASCII control/whitespace chars
- * are stripped before the scheme test because browsers ignore them inside a scheme
- * (`java\tscript:` still runs). Shared by SSR serialization and the client reconciler's
- * `setAttribute`, which reports the refusal through its dev-only warning seam instead.
- */
-export function refusesUrlAttr(tag: string | undefined, attr: string, value: string): boolean {
-  // HTML attribute names are case-insensitive; the React prop may be camelCase
-  // (`formAction` -> `formaction`), so compare on a lowercased name.
-  const a = attr.toLowerCase();
-  if (!URL_ATTRS.has(a)) return false;
-  // Strip ASCII control chars + whitespace before the scheme test; browsers
-  // ignore them inside a scheme, so `java\tscript:` would otherwise slip through.
-  // deno-lint-ignore no-control-regex
-  const scheme = value.replace(/[\u0000-\u0020\u007F-\u009F]+/g, "").toLowerCase();
-  if (!SCRIPT_URL_SCHEME.test(scheme)) return false;
-  if (scheme.startsWith("data:")) {
-    // e.g. data:image/* in <img src> — safe
-    return NAV_URL_ATTRS.has(a) ||
-      (tag !== undefined && SCRIPTY_TAGS.has(tag) && (a === "src" || a === "data"));
-  }
-  return true;
-}
-
-/** Warn (dev only) that a dangerous URL in `attr` was refused (see {@linkcode sanitizeUrlAttr}). */
-export function warnRefusedUrl(attr: string, value: string): void {
-  if ((globalThis as { __denextDev?: boolean }).__denextDev !== true) return;
-  console.warn(
-    `denext: refused a dangerous URL in ${attr}="${value.slice(0, 40)}" — ` +
-      `javascript:/vbscript:/executable data: URLs are dropped to prevent XSS.`,
-  );
-}
-
-/**
- * Warn (dev only) that `dangerouslySetInnerHTML` was used — the most common React
- * XSS sink. denext emits the HTML raw for React parity, so untrusted input must be
- * sanitized (e.g. with DOMPurify) before it reaches this prop. Gated on
- * `globalThis.__denextDev`, so production SSR and client bundles pay nothing.
- */
-export function warnDangerousHtml(tag: string): void {
-  if ((globalThis as { __denextDev?: boolean }).__denextDev !== true) return;
-  console.warn(
-    `denext: dangerouslySetInnerHTML on <${tag}> emits raw HTML — sanitize ` +
-      `untrusted input (e.g. with DOMPurify) to avoid XSS. (dev-only warning)`,
-  );
-}
 
 /**
  * Warn (dev only) that an `<iframe srcdoc>` was rendered. `escapeHtml` makes the

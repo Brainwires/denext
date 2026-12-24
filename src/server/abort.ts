@@ -18,10 +18,12 @@ export function raceAbort<T>(
   if (!signal || signal.aborted) {
     return signal?.aborted ? Promise.resolve() : promise;
   }
-  return Promise.race([
-    promise,
-    new Promise<void>((resolve) =>
-      signal.addEventListener("abort", () => resolve(), { once: true })
-    ),
-  ]);
+  let onAbort: (() => void) | undefined;
+  const aborted = new Promise<void>((resolve) => {
+    onAbort = () => resolve();
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  return Promise.race([promise, aborted]).finally(() => {
+    if (onAbort) signal.removeEventListener("abort", onAbort);
+  });
 }

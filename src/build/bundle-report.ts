@@ -220,6 +220,9 @@ const ON_DEMAND_PREFIXES = [
   "fragment-instance-",
   "form-action-",
   "child-unwrap-",
+  "offscreen-runtime-",
+  "svg-runtime-",
+  "events-enter-leave-",
 ];
 
 /**

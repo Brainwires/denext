@@ -178,7 +178,8 @@ export interface DebugValueEntry {
 /** A cursor over a parent's server-rendered child nodes, used during hydration. */
 export interface Cursor {
   parent: Node;
-  index: number;
+  /** The next server child node to inspect (`null` past the end). */
+  node: Node | null;
   /** True when hydration skipped a comment node or unwrapped a placeholder under `parent`. */
   dirty?: boolean;
 }
@@ -218,6 +219,13 @@ export const HasEffect = 64;
  * flags at all has nothing to reset and no hook baselines to promote.
  */
 export const Rendered = 128;
+/**
+ * This host/root/portal/singleton's own direct DOM children changed (a direct or wrapper-nested
+ * child mounted, deleted, or reordered) and must be synced at commit. Unlike `subtreeFlags`,
+ * this bit stops at host/portal boundaries so a leaf change deep inside a list does not trigger
+ * ancestor `syncChildren` scans.
+ */
+export const DirectChildSync = 256;
 
 // ---- Priority lanes --------------------------------------------------------
 
@@ -601,15 +609,30 @@ function carryExt(wip: Fiber, current: Fiber): void {
   }
 }
 
-/** Merge a completed fiber's flags into its own `subtreeFlags` accumulator. */
+/** Flags on a transparent wrapper child that mean its enclosing host's direct DOM children changed. */
+const SYNC_TRIGGERS = Placement | ChildDeletion | ChildrenChanged | DirectChildSync;
+
+/** Whether `child` changed a direct DOM child belonging to `child`'s parent fiber. */
+function childTriggersParentSync(child: Fiber): boolean {
+  const tag = child.tag;
+  if (tag === "portal") return false;
+  if (tag === "host" || tag === "text") return (child.flags & Placement) !== 0;
+  return (child.flags & SYNC_TRIGGERS) !== 0;
+}
+
+/** Merge a completed fiber's flags into its `subtreeFlags` and propagate `DirectChildSync` up to its host. */
 export function bubbleFlags(completed: Fiber): void {
   let subtree = NoFlags;
+  let sync = (completed.flags & (ChildDeletion | ChildrenChanged | DirectChildSync)) !== 0 ||
+    (completed.tag === "portal" && completed.alternate !== null &&
+      completed.alternate.stateNode !== completed.stateNode);
   let child = completed.child;
   while (child !== null) {
-    subtree |= child.subtreeFlags;
-    subtree |= child.flags;
+    subtree |= child.subtreeFlags | child.flags;
+    if (!sync && childTriggersParentSync(child)) sync = true;
     child = child.sibling;
   }
+  if (sync) completed.flags |= DirectChildSync;
   completed.subtreeFlags |= subtree;
 }
 

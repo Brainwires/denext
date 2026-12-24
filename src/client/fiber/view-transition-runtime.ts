@@ -317,8 +317,15 @@ interface Plan {
   rootAffected: boolean;
 }
 
-const MUTATION = Placement | Update | ChildDeletion | ChildrenChanged;
-const CHILD_LIST = ChildDeletion | ChildrenChanged;
+/** Whether `flags` includes any mutation bit (inline helper avoids top-level bitwise side effect). */
+function hasMutation(flags: number): boolean {
+  return (flags & (Placement | Update | ChildDeletion | ChildrenChanged)) !== 0;
+}
+
+/** Whether `flags` includes a child-list mutation bit. */
+function hasChildListChange(flags: number): boolean {
+  return (flags & (ChildDeletion | ChildrenChanged)) !== 0;
+}
 
 /** A fiber's `<ViewTransition>` callbacks, when its boundary has any. */
 function eventsOf(f: Fiber | null | undefined): VTEvents | undefined {
@@ -439,9 +446,9 @@ function scanChild(c: Fiber, plan: Plan, insideVT: boolean, changed: boolean): v
   descend(
     c,
     plan,
-    (flags & MUTATION) !== 0,
+    hasMutation(flags),
     insideVT || m !== null,
-    (c.flags & CHILD_LIST) !== 0 || (m === null && changed),
+    hasChildListChange(c.flags) || (m === null && changed),
   );
 }
 
@@ -492,7 +499,7 @@ function classify(
 ): Boundary[] | null {
   const m = boundariesOfFiber(c);
   if (m !== null) {
-    if ((flags & MUTATION) !== 0) plan.updates.push(...m);
+    if (hasMutation(flags)) plan.updates.push(...m);
     else if (changed) plan.layout.push(...m);
   } else if (!insideVT && (c.flags & Update) !== 0 && (c.tag === "host" || c.tag === "text")) {
     plan.rootAffected = true;
@@ -511,7 +518,7 @@ function planTransition(wipRoot: Fiber): Plan | null {
     layout: [],
     rootAffected: false,
   };
-  scan(wipRoot, plan, false, (wipRoot.flags & CHILD_LIST) !== 0);
+  scan(wipRoot, plan, false, hasChildListChange(wipRoot.flags));
   const any = plan.enters.length + plan.exits.length + plan.updates.length + plan.layout.length;
   return any > 0 ? plan : null;
 }
@@ -546,7 +553,7 @@ function classFor(
 }
 
 let autoNames = 0;
-const autoNameOf = new WeakMap<Element, string>();
+const autoNameOf = /* @__PURE__ */ new WeakMap<Element, string>();
 
 /** The boundary's `view-transition-name`: its own, else a stable automatic one per element. */
 function nameOf(b: Boundary): string {
@@ -965,8 +972,8 @@ function mountedNames(wipRoot: Fiber): Boundary[] {
   return out;
 }
 
-const liveNames = new Map<string, Element>();
-const warnedNames = new Set<string>();
+const liveNames = /* @__PURE__ */ new Map<string, Element>();
+const warnedNames = /* @__PURE__ */ new Set<string>();
 
 /** React's dev warning: a `<ViewTransition name>` must be unique among mounted ones. */
 function warnDuplicateNames(mounted: Boundary[]): void {

@@ -20,22 +20,32 @@ const ROOT = new URL("../", import.meta.url).href;
 
 const SEED = "globalThis.__DENEXT_FEATURES__ =";
 
-Deno.test("nativeBundleDefines: the class gate is on unless classRuntime is off", () => {
-  assertEquals(nativeBundleDefines({}), { __DENEXT_CLASS_COMPONENTS__: "true" });
+Deno.test("nativeBundleDefines: the class gate is on unless classRuntime is off, and __DENEXT_DEV__ is false in prod", () => {
+  assertEquals(nativeBundleDefines({}), {
+    __DENEXT_CLASS_COMPONENTS__: "true",
+    __DENEXT_DEV__: "false",
+  });
+  assertEquals(nativeBundleDefines({ dev: true }), {
+    __DENEXT_CLASS_COMPONENTS__: "true",
+  });
   assertEquals(nativeBundleDefines({ classRuntime: "lazy" }), {
     __DENEXT_CLASS_COMPONENTS__: "true",
+    __DENEXT_DEV__: "false",
   });
   assertEquals(nativeBundleDefines({ classRuntime: "eager" }), {
     __DENEXT_CLASS_COMPONENTS__: "true",
+    __DENEXT_DEV__: "false",
   });
   assertEquals(nativeBundleDefines({ classRuntime: "off" }), {
     __DENEXT_CLASS_COMPONENTS__: "false",
+    __DENEXT_DEV__: "false",
   });
 });
 
 Deno.test("nativeBundleDefines: features become the __DENEXT_FEATURES__ JSON, absent when unset", () => {
   assertEquals(nativeBundleDefines({ features: { NEW_UI: true, OLD: false } }), {
     __DENEXT_CLASS_COMPONENTS__: "true",
+    __DENEXT_DEV__: "false",
     __DENEXT_FEATURES__: `{"NEW_UI":true,"OLD":false}`,
   });
   assertEquals(nativeBundleDefines({ features: {} }).__DENEXT_FEATURES__, "{}");
@@ -49,19 +59,26 @@ Deno.test("nativeBundleDefines: the build-scan gates are defined only when a sca
       usesFormActions: true,
       usesHrefParams: false,
       usesHookBoundaries: false,
+      usesLinkStatus: false,
+      usesLegacyLink: false,
     }),
     {
       __DENEXT_CLASS_COMPONENTS__: "true",
+      __DENEXT_DEV__: "false",
       __DENEXT_IMAGE_BLUR__: "false",
       __DENEXT_FORM_ACTIONS__: "true",
       __DENEXT_HREF_PARAMS__: "false",
       __DENEXT_HOOK_BOUNDARIES__: "false",
+      __DENEXT_LINK_STATUS__: "false",
+      __DENEXT_LEGACY_LINK__: "false",
     },
   );
   const unscanned = nativeBundleDefines({});
   assert(!("__DENEXT_IMAGE_BLUR__" in unscanned) && !("__DENEXT_FORM_ACTIONS__" in unscanned));
   assert(!("__DENEXT_HREF_PARAMS__" in unscanned));
   assert(!("__DENEXT_HOOK_BOUNDARIES__" in unscanned));
+  assert(!("__DENEXT_LINK_STATUS__" in unscanned));
+  assert(!("__DENEXT_LEGACY_LINK__" in unscanned));
 });
 
 /** `ensureBundleSupport()` in a fresh process whose `DENO_BIN` is a fake `deno` (POSIX only). */
@@ -398,6 +415,65 @@ Deno.test(`native route bundle (--define): a page's module-level feature() reads
       stdout,
       "READS:[true,false]",
       `stdout: ${stdout}\nstderr: ${new TextDecoder().decode(run.stderr)}`,
+    );
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("native bundle (--define): __DENEXT_LINK_STATUS__, __DENEXT_LEGACY_LINK__, and __DENEXT_DEV__ fold unused branches", async () => {
+  const dir = await project({});
+  try {
+    const entry = `import { Link } from ${JSON.stringify(`${ROOT}src/client/navigation.ts`)};\n` +
+      `import { revealStreamedHoles } from ${
+        JSON.stringify(`${ROOT}src/client/reveal-holes.ts`)
+      };\n` +
+      `(globalThis as Record<string, unknown>).x = [Link, revealStreamedHoles];\n`;
+    const bundle = async (
+      opts: { dev?: boolean; usesLinkStatus?: boolean; usesLegacyLink?: boolean },
+    ) => {
+      const out = await bundleSourceFiles(entry, {
+        configPath: join(dir, "deno.json"),
+        minify: true,
+        ...opts,
+      });
+      return out.files;
+    };
+    const offFiles = await bundle({ usesLinkStatus: false, usesLegacyLink: false });
+    const onFiles = await bundle({ dev: true, usesLinkStatus: true, usesLegacyLink: true });
+    const offCode = offFiles.get("entry.js")!;
+    const onCode = onFiles.get("entry.js")!;
+    // In prod (__DENEXT_DEV__=false), revealStreamedHoles delegates to __dnxScan and drops its template sweep.
+    assertStringIncludes(offCode, "__dnxScan");
+    assert(!offCode.includes("template[data-dnx-r]"), "dev reveal fallback folded in prod");
+    assertStringIncludes(onCode, "template[data-dnx-r]", "dev keeps reveal fallback");
+    // Link status + legacyBehavior fold out when scanned off.
+    assert(offCode.length < onCode.length, `off ${offCode.length} B < on ${onCode.length} B`);
+    assert(!offCode.includes("__DENEXT_LINK_STATUS__"));
+    assert(!offCode.includes("__DENEXT_LEGACY_LINK__"));
+    assert(!offCode.includes("__DENEXT_DEV__"));
+    // Both nav-document and class-runtime chunks have zero static imports (no split chunk).
+    const navChunk = [...offFiles.entries()].find(([n]) => n.startsWith("nav-document-"));
+    assert(navChunk, "nav-document chunk emitted");
+    assert(!/\bfrom\s*["']\.\/chunk-/.test(navChunk[1]), "nav-document must not import chunk-*");
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("native bundle: class-runtime chunk has zero static imports (no split chunk)", async () => {
+  const dir = await project({});
+  try {
+    const out = await bundleFlightEntry({ client: new Map(), server: new Map() }, {
+      configPath: join(dir, "deno.json"),
+      classRuntime: "lazy",
+      minify: true,
+    });
+    const classChunk = [...out.files.entries()].find(([n]) => n.startsWith("class-runtime-"));
+    assert(classChunk, "class-runtime chunk emitted");
+    assert(
+      !/\bimport\b/.test(classChunk[1]),
+      `class-runtime must have zero static imports: ${classChunk[1].slice(0, 120)}`,
     );
   } finally {
     await Deno.remove(dir, { recursive: true });

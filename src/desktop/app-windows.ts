@@ -437,8 +437,8 @@ export interface DesktopWindowsSetup {
   interceptMainClose(event: Event): boolean;
   /** The main window closed (by the user): drop it, then quit unless kept alive. */
   mainClosed(): void;
-  /** A page's `window.close()` (its window token, if it has one): close that window. */
-  closeFromPage(windowToken: string | null | undefined): void;
+  /** A page's `window.close()` (its window token, if it has one): close that window; `false` if refused. */
+  closeFromPage(windowToken: string | null | undefined): boolean;
   /** Subscribe to the runtime's events (once the bridge exists). */
   install(): void;
   /**
@@ -1157,10 +1157,26 @@ export function setUpDesktopWindows(given: DesktopWindowsOptions): DesktopWindow
       if (st.registry) st.registry.closed("main");
       else (options.exit ?? Deno.exit)(0);
     },
-    closeFromPage: (token) => {
-      const id = (token ? st.registry?.resolveToken(token) : undefined) ?? "main";
-      if (!st.registry) return (options.exit ?? Deno.exit)(0);
-      st.registry.close(id);
+    closeFromPage: (token): boolean => {
+      if (!st.registry) {
+        (options.exit ?? Deno.exit)(0);
+        return true;
+      }
+      if (st.registry.bound()) {
+        if (!token) return false;
+        const id = st.registry.resolveToken(token);
+        if (!id) return false;
+        st.registry.close(id);
+        return true;
+      }
+      if (token) {
+        const id = st.registry.resolveToken(token);
+        if (!id) return false;
+        st.registry.close(id);
+        return true;
+      }
+      st.registry.close("main");
+      return true;
     },
     install: () => {
       st.app?.install();

@@ -58,7 +58,7 @@ export function cache<A extends unknown[], R>(fn: (...args: A) => R): (...args: 
       ctx.memo.set(fn, perFn);
     }
     if (!isJsonSafe(args)) return fn(...args);
-    const key = safeKey(args);
+    const key = JSON.stringify(args);
     if (perFn.has(key)) return perFn.get(key)!;
     const value = fn(...args);
     perFn.set(key, value);
@@ -195,51 +195,90 @@ interface Expirable {
 
 const expired = (e: Expirable, t: number): boolean => e.expiresAt !== Infinity && e.expiresAt <= t;
 
+interface LruSlot<E> {
+  entry: E;
+  bytes: number;
+}
+
 /**
  * One table of the in-memory store: insertion-ordered (LRU via re-insert on read) and
- * bounded by both an entry count and a byte budget, with the running byte total kept
- * in sync on every mutation.
+ * bounded by both an entry count and a byte budget, with the running byte total and an
+ * inverted tag index kept in sync on every mutation.
  */
 class LruTable<E extends Expirable> {
-  readonly entries = new Map<string, E>();
+  readonly entries = new Map<string, LruSlot<E>>();
+  readonly #tagIndex = new Map<string, Set<string>>();
   #bytes = 0;
   readonly #size: (e: E) => number;
   readonly #maxCount: number;
   readonly #maxBytes: number;
+  readonly #onDelete?: (key: string, entry: E) => void;
 
-  constructor(size: (e: E) => number, maxCount: number, maxBytes: number) {
+  constructor(
+    size: (e: E) => number,
+    maxCount: number,
+    maxBytes: number,
+    onDelete?: (key: string, entry: E) => void,
+  ) {
     this.#size = size;
     this.#maxCount = maxCount;
     this.#maxBytes = maxBytes;
+    this.#onDelete = onDelete;
   }
 
-  // Delete an entry, keeping the running byte total in sync.
-  delete(key: string): void {
-    const e = this.entries.get(key);
-    if (e) {
-      this.#bytes -= this.#size(e);
-      this.entries.delete(key);
+  #indexTags(key: string, tags: readonly string[]): void {
+    for (let i = 0; i < tags.length; i++) {
+      const tag = tags[i];
+      let set = this.#tagIndex.get(tag);
+      if (!set) {
+        set = new Set();
+        this.#tagIndex.set(tag, set);
+      }
+      set.add(key);
     }
+  }
+
+  #unindexTags(key: string, tags: readonly string[]): void {
+    for (let i = 0; i < tags.length; i++) {
+      const tag = tags[i];
+      const set = this.#tagIndex.get(tag);
+      if (!set) continue;
+      set.delete(key);
+      if (set.size === 0) this.#tagIndex.delete(tag);
+    }
+  }
+
+  // Delete an entry, keeping the running byte total and tag index in sync.
+  delete(key: string): void {
+    const slot = this.entries.get(key);
+    if (!slot) return;
+    this.#bytes -= slot.bytes;
+    this.entries.delete(key);
+    this.#unindexTags(key, slot.entry.tags);
+    this.#onDelete?.(key, slot.entry);
   }
 
   // Return a fresh entry (touching it for LRU) or undefined, evicting stale.
   fresh(key: string): E | undefined {
-    const e = this.entries.get(key);
-    if (!e) return undefined;
-    if (expired(e, now())) {
+    const slot = this.entries.get(key);
+    if (!slot) return undefined;
+    if (expired(slot.entry, now())) {
       this.delete(key);
       return undefined;
     }
     this.entries.delete(key); // re-insert to mark most-recently-used
-    this.entries.set(key, e);
-    return e;
+    this.entries.set(key, slot);
+    return slot.entry;
   }
 
   set(key: string, entry: E): void {
-    const prev = this.entries.get(key);
-    if (prev) this.#bytes -= this.#size(prev);
-    this.entries.set(key, entry);
-    this.#bytes += this.#size(entry);
+    // Delete any existing entry first so overwrite moves the key to MRU (and cannot be
+    // immediately evicted as the oldest entry) while keeping bytes and tagIndex exact.
+    this.delete(key);
+    const bytes = this.#size(entry);
+    this.entries.set(key, { entry, bytes });
+    this.#bytes += bytes;
+    this.#indexTags(key, entry.tags);
     // Evict oldest until within both the count and byte budgets. Never evict the
     // sole remaining entry (a single oversize value is still served).
     while (
@@ -254,20 +293,25 @@ class LruTable<E extends Expirable> {
 
   // Drop every entry hard-expired at `t`.
   sweep(t: number): void {
-    for (const [k, e] of this.entries) if (expired(e, t)) this.delete(k);
+    for (const [k, slot] of this.entries) if (expired(slot.entry, t)) this.delete(k);
   }
 
   deleteByTag(tag: string): void {
-    for (const [k, e] of this.entries) if (e.tags.includes(tag)) this.delete(k);
+    const keys = this.#tagIndex.get(tag);
+    if (!keys) return;
+    for (const k of [...keys]) this.delete(k);
   }
 
   // Soft-expire: mark matching entries stale (still served) and reset hard expiry,
   // in place. Byte totals are unchanged since the value is untouched.
   expireByTag(tag: string, timing: CacheEntryTiming): void {
-    for (const [, e] of this.entries) {
-      if (e.tags.includes(tag)) {
-        e.staleAt = timing.staleAt;
-        e.expiresAt = timing.expiresAt;
+    const keys = this.#tagIndex.get(tag);
+    if (!keys) return;
+    for (const k of keys) {
+      const slot = this.entries.get(k);
+      if (slot) {
+        slot.entry.staleAt = timing.staleAt;
+        slot.entry.expiresAt = timing.expiresAt;
       }
     }
   }
@@ -276,8 +320,30 @@ class LruTable<E extends Expirable> {
 /** The {@link CacheStore} behind {@linkcode inMemoryCacheStore}. */
 class InMemoryCache implements CacheStore {
   readonly #data = new LruTable<DataEntry>(dataBytes, DATA_CACHE_MAX, DATA_CACHE_MAX_BYTES);
-  readonly #pages = new LruTable<CachedPage>(pageBytes, PAGE_CACHE_MAX, PAGE_CACHE_MAX_BYTES);
+  readonly #pathIndex = new Map<string, Set<string>>();
+  readonly #pages = new LruTable<CachedPage>(
+    pageBytes,
+    PAGE_CACHE_MAX,
+    PAGE_CACHE_MAX_BYTES,
+    (key, page) => this.#unindexPath(key, page.path),
+  );
   #lastSweep = now();
+
+  #indexPath(key: string, path: string): void {
+    let set = this.#pathIndex.get(path);
+    if (!set) {
+      set = new Set();
+      this.#pathIndex.set(path, set);
+    }
+    set.add(key);
+  }
+
+  #unindexPath(key: string, path: string): void {
+    const set = this.#pathIndex.get(path);
+    if (!set) return;
+    set.delete(key);
+    if (set.size === 0) this.#pathIndex.delete(path);
+  }
 
   // Drop hard-expired entries in bulk, but only occasionally (bounds the cost).
   #maybeSweep(): void {
@@ -303,6 +369,7 @@ class InMemoryCache implements CacheStore {
 
   setPage(key: string, page: CachedPage): void {
     this.#pages.set(key, page);
+    if (this.#pages.entries.has(key)) this.#indexPath(key, page.path);
     this.#maybeSweep();
   }
 
@@ -312,7 +379,9 @@ class InMemoryCache implements CacheStore {
   }
 
   deleteByPath(path: string): void {
-    for (const [k, e] of this.#pages.entries) if (e.path === path) this.#pages.delete(k);
+    const keys = this.#pathIndex.get(path);
+    if (!keys) return;
+    for (const k of [...keys]) this.#pages.delete(k);
   }
 
   expireByTag(tag: string, timing: CacheEntryTiming): void {
@@ -748,7 +817,7 @@ function unstableRevalidate(value: unknown, fn: (...args: never[]) => unknown): 
     );
   }
   if (value === undefined || value === false || value === Infinity) return false;
-  if (typeof value === "number" && !Number.isNaN(value) && value > -1) return value;
+  if (typeof value === "number" && !Number.isNaN(value) && value > 0) return value;
   throw new Error(
     `Invalid revalidate value "${value}" on "unstable_cache ${name}", must be a non-negative number or false`,
   );
@@ -935,7 +1004,7 @@ export function unstable_cache<A extends unknown[], R>(
       collectTags(tags);
       return (await withCacheScope(() => fn(...args), "unstable")).value;
     }
-    const key = safeKey([loader, keyParts, args]);
+    const key = JSON.stringify([loader, keyParts, args]);
     // Tag the enclosing render whether or not the data itself is a cache hit.
     collectTags(tags);
     const outer = cacheScopeStorage.getStore();
@@ -952,7 +1021,7 @@ export function unstable_cache<A extends unknown[], R>(
       if (isStaleHit(hit)) {
         const fresh = reviveStaleData(
           key,
-          () => withCacheScope(() => fn(...args), "unstable").then((r) => r.value),
+          () => fn(...args),
           revalidate,
           tags,
         );
@@ -1078,7 +1147,12 @@ function reviveStaleData(
   tags: string[],
 ): Promise<DataEntry | undefined> {
   return revive(key, async () => {
-    const entry: DataEntry = { value: await compute(), expiresAt: ttlToExpiry(revalidate), tags };
+    const { value, scope } = await withCacheScope(compute, "unstable");
+    const entry: DataEntry = {
+      value,
+      expiresAt: ttlToExpiry(revalidate),
+      tags: scope.tags.length ? dedupeTags([...tags, ...scope.tags]) : tags,
+    };
     await setDataEntry(currentCacheStore, key, entry);
     return entry;
   });
@@ -1251,7 +1325,7 @@ async function sharedCacheEntry<A extends unknown[], R>(
     collectTags(entry.tags);
     return entry;
   }
-  const key = safeKey([id, ...keyArgs]);
+  const key = JSON.stringify([id, ...keyArgs]);
   collectTags(staticTags);
   const hit = lookupLive(key) ?? await lookupData(key);
   if (debugCache()) {
@@ -1353,7 +1427,7 @@ function privateCache<A extends unknown[], R>(
     const run = () => withCacheScope(() => fn(...args), "private").then((r) => r.value);
     const keyArgs = cachedCallKeyArgs(args, bound);
     if (!isJsonSafe(keyArgs)) return await run();
-    return await memoInRequest(ctx, safeKey([id, ...keyArgs]), run);
+    return await memoInRequest(ctx, JSON.stringify([id, ...keyArgs]), run);
   };
 }
 
@@ -1412,6 +1486,16 @@ function purgeLiveByTag(tag: string): void {
   for (const [key, entry] of liveResults) if (entry.tags.includes(tag)) liveResults.delete(key);
 }
 
+/** Soft-expire live entries carrying `tag` (the in-process half of `revalidateTag(tag, profile)`). */
+function expireLiveByTag(tag: string, timing: CacheEntryTiming): void {
+  for (const entry of liveResults.values()) {
+    if (entry.tags.includes(tag)) {
+      entry.staleAt = timing.staleAt;
+      entry.expiresAt = timing.expiresAt;
+    }
+  }
+}
+
 /** Drop every in-process `"use cache"` component result (tests; a full cache reset). */
 export function clearLiveCacheResults(): void {
   liveResults.clear();
@@ -1428,15 +1512,28 @@ export function isJsonSafe(value: unknown, depth = 0): boolean {
   const t = typeof value;
   if (t === "string" || t === "boolean") return true;
   if (t === "number") return Number.isFinite(value as number);
-  if (t === "function" || t === "symbol" || t === "bigint") return false;
-  if (Array.isArray(value)) return value.every((v) => v !== undefined && isJsonSafe(v, depth + 1));
-  if (t === "object") {
-    const proto = Object.getPrototypeOf(value);
-    if (proto !== Object.prototype && proto !== null) return false; // Map, Date, class, thenable…
-    if (Object.getOwnPropertySymbols(value as object).length > 0) return false;
-    return Object.values(value as Record<string, unknown>).every((v) => isJsonSafe(v, depth + 1));
+  if (t !== "object") return false;
+  if (Array.isArray(value)) return isJsonSafeArray(value, depth + 1);
+  return isJsonSafeObject(value as Record<string, unknown>, depth + 1);
+}
+
+function isJsonSafeArray(arr: readonly unknown[], nextDepth: number): boolean {
+  for (let i = 0; i < arr.length; i++) {
+    const v = arr[i];
+    if (v === undefined || !isJsonSafe(v, nextDepth)) return false;
   }
-  return false;
+  return true;
+}
+
+function isJsonSafeObject(obj: Record<string, unknown>, nextDepth: number): boolean {
+  const proto = Object.getPrototypeOf(obj);
+  if (proto !== Object.prototype && proto !== null) return false; // Map, Date, class, thenable…
+  if (Object.getOwnPropertySymbols(obj).length > 0) return false;
+  for (const k in obj) {
+    if (!Object.hasOwn(obj, k)) continue;
+    if (!isJsonSafe(obj[k], nextDepth)) return false;
+  }
+  return true;
 }
 
 /** The loader behind {@link cachedFetch}: the response body as text (the global fetch, at call time). */
@@ -1714,6 +1811,8 @@ export function revalidateTag(tag: string, profile?: string | CacheLifeProfile):
     staleAt: now(),
     expiresAt: expireSecs == null || expireSecs === Infinity ? Infinity : now() + expireSecs * 1000,
   };
+  recordInvalidation("tag", tag);
+  expireLiveByTag(tag, timing);
   const store = currentCacheStore;
   const raw = store.expireByTag ? store.expireByTag(tag, timing) : store.deleteByTag(tag);
   const p = Promise.resolve(raw).catch((err) => logCacheError("expireByTag", err));

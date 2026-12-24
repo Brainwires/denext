@@ -12,7 +12,7 @@
 // rows. Single-node: a local file suits a single instance; for multi-replica, point every
 // instance at one shared store via setCacheStore.
 
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { CachedPage, CacheEntryTiming, CacheStore, DataEntry } from "./cache.ts";
@@ -27,6 +27,8 @@ export interface SqliteDb {
   exec(sql: string, params?: SqlValue[]): void;
   /** Run a query, binding `params`, and return the rows. */
   query<T = Record<string, unknown>>(sql: string, params?: SqlValue[]): T[];
+  /** Optional: run a query, binding `params`, and return only the first row. */
+  queryOne?<T = Record<string, unknown>>(sql: string, params?: SqlValue[]): T | undefined;
   /** Close the underlying database handle. */
   close(): void;
 }
@@ -103,15 +105,29 @@ export function openSqliteFile(
   const raw = options.readOnly
     ? new DatabaseSync(path, { readOnly: true })
     : new DatabaseSync(path);
+  const stmts = new Map<string, StatementSync>();
+  const prep = (sql: string): StatementSync => {
+    let stmt = stmts.get(sql);
+    if (!stmt) {
+      if (stmts.size >= 256) stmts.clear();
+      stmt = raw.prepare(sql);
+      stmts.set(sql, stmt);
+    }
+    return stmt;
+  };
   return {
     exec(sql, params) {
-      if (params && params.length) raw.prepare(sql).run(...params);
+      if (params && params.length) prep(sql).run(...params);
       else raw.exec(sql);
     },
     query<T>(sql: string, params?: SqlValue[]): T[] {
-      return raw.prepare(sql).all(...(params ?? [])) as T[];
+      return prep(sql).all(...(params ?? [])) as T[];
+    },
+    queryOne<T>(sql: string, params?: SqlValue[]): T | undefined {
+      return prep(sql).get(...(params ?? [])) as T | undefined;
     },
     close() {
+      stmts.clear();
       raw.close();
     },
   };
@@ -201,11 +217,16 @@ function reindexTags(d: SqliteDb, ns: TagNs, key: string, tags: string[]): void 
   }
 }
 
+/** Fetch the first row from `d`, preferring `.queryOne()` when available. */
+function queryOneRow<T>(d: SqliteDb, sql: string, params?: SqlValue[]): T | undefined {
+  return d.queryOne ? d.queryOne<T>(sql, params) : d.query<T>(sql, params)[0];
+}
+
 // FIFO eviction: drop the oldest-inserted rows past `max` (rowid = insertion order),
 // cleaning their tag rows first. This bounds non-expiring entries the on-read stale
 // eviction never sees. The just-inserted row is newest, so never a victim.
 function evict(d: SqliteDb, ns: TagNs, table: Table, max: number): void {
-  const n = d.query<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`)[0]?.n ?? 0;
+  const n = queryOneRow<{ n: number }>(d, `SELECT COUNT(*) AS n FROM ${table}`)?.n ?? 0;
   if (n <= max) return;
   const excess = n - max;
   d.exec(
@@ -218,17 +239,21 @@ function evict(d: SqliteDb, ns: TagNs, table: Table, max: number): void {
   );
 }
 
-// Read one row by key, deleting (and missing) it when hard-expired.
+// Read one row by key, deleting it (and its tag rows) when hard-expired.
 function liveRow<T extends { expires_at: number | null }>(
   d: SqliteDb,
+  ns: TagNs,
   table: Table,
   columns: string,
   key: string,
 ): T | undefined {
-  const row = d.query<T>(`SELECT ${columns} FROM ${table} WHERE key = ?`, [key])[0];
+  const row = queryOneRow<T>(d, `SELECT ${columns} FROM ${table} WHERE key = ?`, [key]);
   if (!row) return undefined;
   if (isStale(row.expires_at)) {
-    d.exec(`DELETE FROM ${table} WHERE key = ?`, [key]);
+    tx(d, () => {
+      d.exec("DELETE FROM tags WHERE ns = ? AND key = ?", [ns, key]);
+      d.exec(`DELETE FROM ${table} WHERE key = ?`, [key]);
+    });
     return undefined;
   }
   return row;
@@ -307,7 +332,6 @@ class SqliteCache implements CacheStore {
   ): void {
     const d = this.#getDb();
     tx(d, () => {
-      d.exec(`DELETE FROM ${table} WHERE key = ?`, [key]);
       d.exec(insert, params);
       reindexTags(d, ns, key, tags);
       evict(d, ns, table, ns === "data" ? this.#maxData : this.#maxPage);
@@ -316,7 +340,13 @@ class SqliteCache implements CacheStore {
   }
 
   getData(key: string): DataEntry | undefined {
-    const row = liveRow<DataRow>(this.#getDb(), "data", "value, expires_at, stale_at, tags", key);
+    const row = liveRow<DataRow>(
+      this.#getDb(),
+      "data",
+      "data",
+      "value, expires_at, stale_at, tags",
+      key,
+    );
     return row && dataEntryOf(row);
   }
 
@@ -325,10 +355,11 @@ class SqliteCache implements CacheStore {
     let row: DataRow | undefined;
     // DELETE … RETURNING: one statement, so of two racing takers exactly one gets the row.
     tx(d, () => {
-      row = d.query<DataRow>(
+      row = queryOneRow<DataRow>(
+        d,
         "DELETE FROM data WHERE key = ? RETURNING value, expires_at, stale_at, tags",
         [key],
-      )[0];
+      );
       if (row) d.exec("DELETE FROM tags WHERE ns = 'data' AND key = ?", [key]);
     });
     if (!row || isStale(row.expires_at)) return undefined;
@@ -340,7 +371,7 @@ class SqliteCache implements CacheStore {
       "data",
       "data",
       key,
-      "INSERT INTO data (key, value, expires_at, stale_at, tags) VALUES (?, ?, ?, ?, ?)",
+      "INSERT OR REPLACE INTO data (key, value, expires_at, stale_at, tags) VALUES (?, ?, ?, ?, ?)",
       [
         key,
         JSON.stringify(entry.value),
@@ -355,6 +386,7 @@ class SqliteCache implements CacheStore {
   getPage(key: string): CachedPage | undefined {
     const row = liveRow<PageRow>(
       this.#getDb(),
+      "page",
       "pages",
       "body, status, path, expires_at, stale_at, tags, csp, ppr",
       key,
@@ -378,7 +410,7 @@ class SqliteCache implements CacheStore {
       "page",
       "pages",
       key,
-      "INSERT INTO pages (key, body, status, path, expires_at, stale_at, tags, csp, ppr) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT OR REPLACE INTO pages (key, body, status, path, expires_at, stale_at, tags, csp, ppr) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
       [
         key,
         page.body,
@@ -414,8 +446,9 @@ class SqliteCache implements CacheStore {
     // A prefix compare, not LIKE: no wildcard in the kept prefix can widen the match.
     const other = "substr(key, 1, ?) <> ?";
     const params: SqlValue[] = [keep.length, keep];
-    const n = d.query<{ n: number }>(`SELECT COUNT(*) AS n FROM pages WHERE ${other}`, params)[0]
-      ?.n ?? 0;
+    const n =
+      queryOneRow<{ n: number }>(d, `SELECT COUNT(*) AS n FROM pages WHERE ${other}`, params)
+        ?.n ?? 0;
     if (n === 0) return 0;
     // The swept pages' tag rows go with them (the tags table has no cap of its own); the data
     // table and the kept pages' tags are untouched.

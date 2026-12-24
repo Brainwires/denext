@@ -54,7 +54,14 @@ import type {
   FlightProps,
   FlightValue,
 } from "./render-to-flight.ts";
-import { serializeScalar, serializeThenable, warnDroppedFunctionProps } from "./flight-scalar.ts";
+import {
+  SCALAR_COMPOUND,
+  SCALAR_SKIP,
+  ScalarThenable,
+  serializeScalarFast,
+  serializeThenable,
+  warnDroppedFunctionProps,
+} from "./flight-scalar.ts";
 import { assertNotTaintedValue } from "../runtime/taint.ts";
 import { type BrandedSignal, isSignal, signalWireId } from "../runtime/signal-brand.ts";
 import { hostTagOf, isRenderableElement } from "./host-tag.ts";
@@ -574,7 +581,7 @@ export interface IslandRenderer {
  * @param children An element's children.
  * @returns The children to render, in order.
  */
-export function childList(children: VNodeChildren): VNodeChild[] {
+function childList(children: VNodeChildren): VNodeChild[] {
   if (Array.isArray(children)) return children as VNodeChild[];
   if (children == null) return [];
   return (iterableChildren(children) ?? [children]) as VNodeChild[];
@@ -669,16 +676,60 @@ export interface FlightWalker {
   ): FlightProps | Promise<FlightProps>;
 }
 
+/** Sync-first Flight-only walk for `children` under `scopes` without invoking client components. */
+export function flightOnlyChildrenSync(
+  children: VNodeChildren,
+  w: FlightWalker,
+  scopes: ProviderScope[],
+): FlightNode[] | Promise<FlightNode[]> {
+  if (children == null) return [];
+  if (Array.isArray(children)) return flightOnlyArray(children as VNodeChild[], w, scopes);
+  const items = iterableChildren(children);
+  if (items) return flightOnlyArray(items as VNodeChild[], w, scopes);
+  const single = flightOnlyChild(children as VNodeChild, w, scopes);
+  return isThenable(single) ? (single as Promise<FlightNode>).then((v) => [v]) : [single];
+}
+
+function flightOnlyArray(
+  arr: VNodeChild[],
+  w: FlightWalker,
+  scopes: ProviderScope[],
+): FlightNode[] | Promise<FlightNode[]> {
+  const len = arr.length;
+  if (len === 0) return [];
+  const out = new Array<FlightNode>(len);
+  for (let i = 0; i < len; i++) {
+    const r = flightOnlyChild(arr[i], w, scopes);
+    if (isThenable(r)) {
+      return finishFlightOnlyArray(arr, i, out, r as Promise<FlightNode>, w, scopes);
+    }
+    out[i] = r;
+  }
+  return out;
+}
+
+async function finishFlightOnlyArray(
+  arr: VNodeChild[],
+  start: number,
+  out: FlightNode[],
+  first: Promise<FlightNode>,
+  w: FlightWalker,
+  scopes: ProviderScope[],
+): Promise<FlightNode[]> {
+  out[start] = await first;
+  for (let i = start + 1; i < arr.length; i++) {
+    out[i] = await flightOnlyChild(arr[i], w, scopes);
+  }
+  return out;
+}
+
 /** Flight nodes for `children`, walked under `scopes` without invoking client components. */
-export async function flightOnlyChildren(
+export function flightOnlyChildren(
   children: VNodeChildren,
   w: FlightWalker,
   scopes: ProviderScope[],
 ): Promise<FlightNode[]> {
-  const arr = childList(children);
-  const out: FlightNode[] = [];
-  for (const c of arr) out.push(await flightOnlyChild(c, w, scopes));
-  return out;
+  return Promise.resolve(flightOnlyChildrenSync(children, w, scopes));
 }
 
 /** Serialize a primitive Flight child (checking taint on strings/bigints), or `undefined` for non-primitives. */
@@ -703,25 +754,25 @@ export function flightOnlyChild(
 ): FlightNode | Promise<FlightNode> {
   const prim = flightPrimitiveChild(child);
   if (prim !== undefined) return prim;
-  if (Array.isArray(child)) return flightOnlyChildren(child, w, scopes);
+  if (Array.isArray(child)) return flightOnlyArray(child as VNodeChild[], w, scopes);
   // An iterable's items (read once) are a nested list, as an array's are; a promise is awaited.
   const items = iterableChildren(child);
-  if (items) return flightOnlyChildren(items as VNodeChild[], w, scopes);
+  if (items) return flightOnlyArray(items as VNodeChild[], w, scopes);
   if (isThenable(child)) {
     return (child as Promise<VNodeChild>).then((resolved) => flightOnlyChild(resolved, w, scopes));
   }
   return flightOnlyVNode(child as VNode, w, scopes);
 }
 
-async function flightOnlyVNode(
+function flightOnlyVNode(
   node: VNode,
   w: FlightWalker,
   scopes: ProviderScope[],
-): Promise<FlightNode> {
+): FlightNode | Promise<FlightNode> {
   const { type } = node;
   const props = node.props ?? {};
   if (type === FRAGMENT) {
-    return flightOnlyChildren(
+    return flightOnlyChildrenSync(
       props.children as VNodeChildren,
       w,
       scopesWithProvider(scopes, props),
@@ -730,45 +781,92 @@ async function flightOnlyVNode(
   if ((type as unknown) === SUSPENSE) {
     return resolveInBoundaryScope(
       w.ids,
-      () => flightOnlyChildren(props.children as VNodeChildren, w, scopes),
+      () => flightOnlyChildrenSync(props.children as VNodeChildren, w, scopes),
     );
   }
   // Activity is id-transparent (like a Fragment). Visible → render children; hidden →
   // render nothing (the client pre-renders it offscreen after hydration — no mismatch).
   if ((type as unknown) === ACTIVITY) {
-    return flightOnlyChildren(
+    return flightOnlyChildrenSync(
       (props.mode === "hidden" ? undefined : props.children) as VNodeChildren,
       w,
       scopes,
     );
   }
   if ((type as unknown) === ERROR_BOUNDARY) {
-    const rendered = await renderErrorBoundaryWith(props, w.ids, {
-      render: (children) => flightOnlyChildren(children, w, scopes),
-      renderFallback: (child) => flightOnlyChild(child, w, scopes),
-      activate: () => w.activate(scopes),
-    });
-    return flightBoundary(props, rendered);
+    return flightOnlyErrorBoundary(props, w, scopes);
   }
   if (!isComponentType(type)) {
     const tag = hostTagOf(node);
-    const p = await w.serializeProps(props, scopes);
-    return flightHost(
-      tag,
-      p,
-      await flightOnlyChildren(props.children as VNodeChildren, w, scopes),
-      node.key,
-    );
+    const p = w.serializeProps(props, scopes);
+    if (isThenable(p)) {
+      return (p as Promise<FlightProps>).then((rp) =>
+        finishFlightOnlyHost(tag, rp, props.children as VNodeChildren, node.key, w, scopes)
+      );
+    }
+    return finishFlightOnlyHost(tag, p, props.children as VNodeChildren, node.key, w, scopes);
   }
+  return flightOnlyComponent(node, type, props, w, scopes);
+}
+
+async function flightOnlyErrorBoundary(
+  props: Record<string, unknown>,
+  w: FlightWalker,
+  scopes: ProviderScope[],
+): Promise<FlightNode> {
+  const rendered = await renderErrorBoundaryWith(props, w.ids, {
+    render: (children) => flightOnlyChildrenSync(children, w, scopes),
+    renderFallback: (child) => flightOnlyChild(child, w, scopes),
+    activate: () => w.activate(scopes),
+  });
+  return flightBoundary(props, rendered);
+}
+
+function finishFlightOnlyHost(
+  tag: string,
+  p: FlightProps,
+  children: VNodeChildren,
+  key: unknown,
+  w: FlightWalker,
+  scopes: ProviderScope[],
+): FlightNode | Promise<FlightNode> {
+  const c = flightOnlyChildrenSync(children, w, scopes);
+  return isThenable(c)
+    ? (c as Promise<FlightNode[]>).then((rc) => flightHost(tag, p, rc, key))
+    : flightHost(tag, p, c, key);
+}
+
+function flightOnlyComponent(
+  node: VNode,
+  type: unknown,
+  props: Record<string, unknown>,
+  w: FlightWalker,
+  scopes: ProviderScope[],
+): FlightNode | Promise<FlightNode> {
   const { parent, scope } = pushScope(w.ids);
+  let res: FlightNode | Promise<FlightNode>;
   try {
     const ref = clientRefOf(type);
-    if (ref) return await flightOnlyIsland(node, ref, props, scopePrefix(scope), w, scopes);
-    w.activate(scopes);
-    return await flightOnlyChild(await invokeServerComponent(type, props, scopes), w, scopes);
-  } finally {
+    if (ref) {
+      res = flightOnlyIsland(node, ref, props, scopePrefix(scope), w, scopes);
+    } else {
+      w.activate(scopes);
+      const invoked = invokeServerComponent(type, props, scopes);
+      res = isThenable(invoked)
+        ? (invoked as Promise<VNodeChild>).then((v) => flightOnlyChild(v, w, scopes))
+        : flightOnlyChild(invoked as VNodeChild, w, scopes);
+    }
+  } catch (err) {
     w.ids.scope = parent;
+    throw err;
   }
+  if (isThenable(res)) {
+    return (res as Promise<FlightNode>).finally(() => {
+      w.ids.scope = parent;
+    });
+  }
+  w.ids.scope = parent;
+  return res;
 }
 
 /**
@@ -776,20 +874,55 @@ async function flightOnlyVNode(
  * emits a matching FOREIGN HOST (see `islandWrapper`) so the enclosing island's hydrateRoot
  * adopts the wrapper without reconciling into it; otherwise a plain client ref.
  */
-async function flightOnlyIsland(
+function flightOnlyIsland(
   node: VNode,
   ref: ClientRefInfo,
   props: Record<string, unknown>,
   prefix: string,
   w: FlightWalker,
   scopes: ProviderScope[],
-): Promise<FlightNode> {
+): FlightNode | Promise<FlightNode> {
   const carved = w.carvedNested?.get(node);
   if (carved) return islandWrapper(carved.id, carved.strategy, carved.param, "").flight;
   const { rest } = parseStrategy(props, ref.moduleHydrate);
-  const p = await w.serializeProps(rest, scopes);
-  const children = await flightOnlyChildren(rest.children as VNodeChildren, w, scopes);
-  return flightClientRef(ref.id, p, prefix, children, rest.key);
+  const p = w.serializeProps(rest, scopes);
+  if (isThenable(p)) {
+    return (p as Promise<FlightProps>).then((rp) =>
+      finishFlightOnlyIsland(
+        ref.id,
+        rp,
+        prefix,
+        rest.children as VNodeChildren,
+        rest.key,
+        w,
+        scopes,
+      )
+    );
+  }
+  return finishFlightOnlyIsland(
+    ref.id,
+    p,
+    prefix,
+    rest.children as VNodeChildren,
+    rest.key,
+    w,
+    scopes,
+  );
+}
+
+function finishFlightOnlyIsland(
+  id: string,
+  p: FlightProps,
+  prefix: string,
+  children: VNodeChildren,
+  key: unknown,
+  w: FlightWalker,
+  scopes: ProviderScope[],
+): FlightNode | Promise<FlightNode> {
+  const c = flightOnlyChildrenSync(children, w, scopes);
+  return isThenable(c)
+    ? (c as Promise<FlightNode[]>).then((rc) => flightClientRef(id, p, prefix, rc, key))
+    : flightClientRef(id, p, prefix, c, key);
 }
 
 /** Each child's Flight from a dual render (the HTML side is discarded). */
@@ -1078,13 +1211,13 @@ export function serializeFlightValue(
   value: unknown,
   s: ValueSerializer,
 ): Serialized | Promise<Serialized> {
-  const scalar = serializeScalar(value);
-  if (scalar.kind === "value") return scalar.value;
-  if (scalar.kind === "skip") return SKIP;
-  if (scalar.kind === "thenable") {
+  const scalar = serializeScalarFast(value);
+  if (scalar === SCALAR_SKIP) return SKIP;
+  if (scalar === SCALAR_COMPOUND) return serializeCompound(value, s);
+  if (scalar instanceof ScalarThenable) {
     return serializeThenable(scalar.promise, (v) => Promise.resolve(s.value(v)));
   }
-  return serializeCompound(value, s);
+  return scalar;
 }
 
 /** The compound half of {@link serializeFlightValue}: arrays, Maps, Sets, VNodes, plain objects. */

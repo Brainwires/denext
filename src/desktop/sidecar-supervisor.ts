@@ -209,25 +209,76 @@ function deferred<T>(): { promise: Promise<T>; resolve: (v: T) => void } {
   return { promise, resolve };
 }
 
-/** Run `check` every `interval` until it passes; resolve `true` then, `false` once `cancelled`. */
+/** Per-attempt cancellation signal shared across readiness poll loops and timers. */
+interface AttemptCancel {
+  isCancelled(): boolean;
+  onCancel(fn: () => void): () => void;
+  cancel(): void;
+}
+
+/** Create a per-attempt cancellation controller bound to `isLive`. */
+function createAttemptCancel(isLive: () => boolean): AttemptCancel {
+  let stopped = false;
+  const callbacks = new Set<() => void>();
+  return {
+    isCancelled: () => stopped || !isLive(),
+    onCancel: (fn) => {
+      if (stopped || !isLive()) {
+        fn();
+        return () => {};
+      }
+      callbacks.add(fn);
+      return () => void callbacks.delete(fn);
+    },
+    cancel: () => {
+      if (stopped) return;
+      stopped = true;
+      for (const fn of [...callbacks]) {
+        callbacks.delete(fn);
+        fn();
+      }
+    },
+  };
+}
+
+/** Run `check` every `interval` until it passes; resolve `true` then, `false` once cancelled. */
 function poll(
   check: () => Promise<boolean>,
   interval: number,
   clock: SidecarClock,
-  cancelled: () => boolean,
+  cancel: AttemptCancel,
 ): Promise<boolean> {
   return new Promise((resolve) => {
+    let timer: SidecarTimer | undefined;
+    let settled = false;
+    const clearPending = () => {
+      if (timer !== undefined) {
+        clock.clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const finish = (value: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearPending();
+      offCancel();
+      resolve(value);
+    };
+    const offCancel = cancel.onCancel(() => finish(false));
     const tick = async () => {
-      if (cancelled()) return resolve(false);
+      if (settled || cancel.isCancelled()) return finish(false);
       let ok = false;
       try {
         ok = await check();
       } catch {
         ok = false;
       }
-      if (cancelled()) return resolve(false);
-      if (ok) return resolve(true);
-      clock.setTimeout(tick, interval);
+      if (settled || cancel.isCancelled()) return finish(false);
+      if (ok) return finish(true);
+      timer = clock.setTimeout(() => {
+        timer = undefined;
+        void tick();
+      }, interval);
     };
     void tick();
   });
@@ -296,10 +347,13 @@ export function createSidecarSupervisor(options: SidecarSupervisorOptions): Side
   let retryTimer: SidecarTimer | undefined;
   let resetTimer: SidecarTimer | undefined;
   let watchdogTimer: SidecarTimer | undefined;
+  let cancelReadiness: (() => void) | undefined;
   let started = 0;
   let stopping: Promise<void> | undefined;
+  let restarting: Promise<void> | undefined;
   let launching: Promise<void> | undefined;
   let released = false;
+  let warnedNoPidLimits = false;
 
   const notifyListeners = (): void => {
     for (const l of [...listeners]) {
@@ -344,6 +398,9 @@ export function createSidecarSupervisor(options: SidecarSupervisorOptions): Side
     if (retryTimer !== undefined) clock.clearTimeout(retryTimer);
     if (resetTimer !== undefined) clock.clearTimeout(resetTimer);
     clearWatchdog();
+    const cancel = cancelReadiness;
+    cancelReadiness = undefined;
+    cancel?.();
     retryTimer = resetTimer = undefined;
   };
 
@@ -362,11 +419,10 @@ export function createSidecarSupervisor(options: SidecarSupervisorOptions): Side
 
   /** Wait for every configured ready check; resolves `true` when all passed, `false` if cancelled. */
   const readiness = (
-    gen: number,
     signal: Promise<void>,
     line: Promise<void>,
+    cancel: AttemptCancel,
   ): Promise<boolean> => {
-    const live = () => gen === generation;
     const checks: Promise<boolean>[] = [];
     if (ready.signal === true) checks.push(signal.then(() => true));
     if (stdoutRe) checks.push(line.then(() => true));
@@ -374,20 +430,26 @@ export function createSidecarSupervisor(options: SidecarSupervisorOptions): Side
       const url = `http://127.0.0.1:${port}${ready.http}`;
       checks.push(poll(
         async () => {
-          const res = await fetchFn(url, {
-            signal: AbortSignal.timeout(Math.max(1000, intervalMs)),
-          });
-          await res.body?.cancel();
-          return res.status >= 200 && res.status < 300;
+          const ac = new AbortController();
+          const off = cancel.onCancel(() => ac.abort());
+          try {
+            const res = await fetchFn(url, {
+              signal: AbortSignal.any([ac.signal, AbortSignal.timeout(Math.max(1000, intervalMs))]),
+            });
+            await res.body?.cancel();
+            return res.status >= 200 && res.status < 300;
+          } finally {
+            off();
+          }
         },
         intervalMs,
         clock,
-        () => !live(),
+        cancel,
       ));
     }
     if (ready.probe) {
       const probe = ready.probe;
-      checks.push(poll(async () => await probe(info()), intervalMs, clock, () => !live()));
+      checks.push(poll(async () => await probe(info()), intervalMs, clock, cancel));
     }
     return Promise.all(checks).then((all) => all.every(Boolean));
   };
@@ -478,7 +540,8 @@ export function createSidecarSupervisor(options: SidecarSupervisorOptions): Side
 
   /**
    * How a start ends first: ready (at once for an instance that is already, a reattach), the
-   * instance's end, or the ready timeout.
+   * instance's end, or the ready timeout. Cancels all readiness poll loops and timers as soon as
+   * any outcome settles or the generation changes.
    */
   const firstOutcome = async (
     inst: SidecarInstance,
@@ -486,17 +549,29 @@ export function createSidecarSupervisor(options: SidecarSupervisorOptions): Side
     signal: Promise<void>,
     line: Promise<void>,
   ): Promise<Outcome> => {
+    const cancel = createAttemptCancel(() => gen === generation);
+    const cancelFn = () => cancel.cancel();
+    cancelReadiness?.();
+    cancelReadiness = cancelFn;
     const exited = inst.exited.then((exit): Outcome => ({ kind: "exit", exit }));
     const timeout = deferred<Outcome>();
     const timer = clock.setTimeout(() => timeout.resolve({ kind: "timeout" }), readyTimeoutMs);
-    const checks = inst.ready ? Promise.resolve(true) : readiness(gen, signal, line);
-    const outcome = await Promise.race([
-      checks.then((ok): Outcome => ok ? { kind: "ready" } : { kind: "timeout" }),
-      exited,
-      timeout.promise,
-    ]);
-    clock.clearTimeout(timer);
-    return outcome;
+    cancel.onCancel(() => {
+      clock.clearTimeout(timer);
+      timeout.resolve({ kind: "timeout" });
+    });
+    const checks = inst.ready ? Promise.resolve(true) : readiness(signal, line, cancel);
+    try {
+      return await Promise.race([
+        checks.then((ok): Outcome => ok ? { kind: "ready" } : { kind: "timeout" }),
+        exited,
+        timeout.promise,
+      ]);
+    } finally {
+      clock.clearTimeout(timer);
+      cancel.cancel();
+      if (cancelReadiness === cancelFn) cancelReadiness = undefined;
+    }
   };
 
   /** Dispose an instance whose launch settled after a newer generation or stop/release. */
@@ -540,7 +615,16 @@ export function createSidecarSupervisor(options: SidecarSupervisorOptions): Side
   ): void => {
     const limits = def.limits;
     if (!hasActiveResourceLimits(limits)) return;
-    if (options.sampleUsage === undefined && inst.pid === undefined) return;
+    if (options.sampleUsage === undefined && inst.pid === undefined) {
+      if (!warnedNoPidLimits) {
+        warnedNoPidLimits = true;
+        console.warn(
+          `sidecar ${def.name}: resource limits are configured, but this sidecar has no OS pid ` +
+            "(e.g. an in-process worker) and no custom sampleUsage sampler; watchdog monitoring is inactive",
+        );
+      }
+      return;
+    }
     const sampler: SidecarResourceSampler = options.sampleUsage ??
       ((pid) => sampleProcessUsage(pid));
     const checkIntervalMs = limits!.checkIntervalMs ?? SIDECAR_LIMIT_DEFAULTS.checkIntervalMs;
@@ -765,6 +849,19 @@ export function createSidecarSupervisor(options: SidecarSupervisorOptions): Side
     launchOnce(started > 0);
   };
 
+  const restart = (): Promise<void> => {
+    if (restarting) return restarting;
+    const run = (async () => {
+      await stop();
+      set({ state: "stopped", attempts: 0 });
+      launchOnce(true);
+    })().finally(() => {
+      if (restarting === run) restarting = undefined;
+    });
+    restarting = run;
+    return run;
+  };
+
   return {
     name: def.name,
     detached,
@@ -777,11 +874,7 @@ export function createSidecarSupervisor(options: SidecarSupervisorOptions): Side
     },
     onStatus,
     start,
-    async restart() {
-      await stop();
-      set({ state: "stopped", attempts: 0 });
-      launchOnce(true);
-    },
+    restart,
     stop,
     whenReady(timeoutMs = readyTimeoutMs) {
       const settled = (s: SidecarStatus) =>

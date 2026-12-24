@@ -486,9 +486,10 @@ Deno.test("quit endpoint: a page's window.close() names its window", async () =>
       return handle(req, new URL(req.url));
     };
     assertEquals((await quit({ "x-denext-desktop-window": "w-tok" })).status, 204);
-    assertEquals((await quit({})).status, 204);
+    // With window bindings active, a missing window token fails closed with 403.
+    assertEquals((await quit({})).status, 403);
     await new Promise((r) => setTimeout(r, 0));
-    assertEquals(closed, ["w-tok", null]);
+    assertEquals(closed, ["w-tok"]);
     const page = await handle(
       new Request(`${ORIGIN}/`, { headers: { "sec-fetch-dest": "document" } }),
       new URL(`${ORIGIN}/`),

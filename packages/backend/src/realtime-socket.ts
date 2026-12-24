@@ -728,8 +728,14 @@ export class RealtimeHub {
     const presence = record(config.presence);
     const sub = topic.slice("realtime:".length);
     const resolved = await tokenIdentity(payload.access_token, conn.identity);
+    if (conn.closed) return;
     if ("expired" in resolved) {
       return fail(`InvalidJWTToken: ${resolved.reason}`);
+    }
+    const concurrent = conn.channels.get(topic);
+    if (concurrent) this.#close(concurrent, true);
+    if (conn.channels.size >= this.limits.maxChannelsPerConnection) {
+      return fail(`Too many channels: at most ${this.limits.maxChannelsPerConnection} per socket`);
     }
     const isPrivate = config.private === true;
     const channel: Channel = {
@@ -864,10 +870,18 @@ export class RealtimeHub {
     return echoed;
   }
 
-  /** Create a binding's engine audiences under `scope`. */
-  async #attachBinding(channel: Channel, binding: Binding, scope: RlsScope): Promise<void> {
+  /** Create a binding's engine audiences under `scope`. Returns `false` if superseded or closed. */
+  async #attachBinding(
+    channel: Channel,
+    binding: Binding,
+    scope: RlsScope,
+    expectedIdentity?: SocketIdentity,
+  ): Promise<boolean> {
+    const stale = () =>
+      channel.closed || (expectedIdentity !== undefined && channel.identity !== expectedIdentity);
     for (const table of binding.tables) {
       binding.columns.set(table.name, await this.#engine.columns(table).catch(() => []));
+      if (stale()) return false;
       const handle = await this.#engine.bind({
         table,
         filter: binding.filter,
@@ -877,8 +891,13 @@ export class RealtimeHub {
         onFrame: (frame) => this.#deliverChanges(channel, binding, table, frame),
       });
       if (!handle) throw new Error("Too many postgres_changes subscriptions");
+      if (stale()) {
+        handle.stop();
+        return false;
+      }
       binding.handles.push(handle);
     }
+    return true;
   }
 
   #unbind(channel: Channel): void {
@@ -1056,44 +1075,33 @@ export class RealtimeHub {
     );
     if (channel.closed) return;
     if ("expired" in resolved) {
-      this.#system(
-        channel,
-        "system",
-        "error",
-        resolved.reason,
-      );
+      this.#system(channel, "system", "error", resolved.reason);
       this.#close(channel, true);
       return;
     }
     const changed = subjectOf(resolved) !== subjectOf(channel.identity);
+    const needsRebind = changed || channel.bindings.some((b) => b.handles.length === 0);
     channel.fromSession = resolved === channel.conn.identity;
-    if (!changed) {
+    if (!needsRebind) {
       await this.rescope(channel, resolved);
       if (!channel.closed && channel.identity === resolved) this.#armExpiry(channel);
       return;
     }
     channel.identity = resolved;
+    await this.#rebindChannel(channel, resolved);
+  }
+
+  /** Re-authorize (when private) and re-attach all `postgres_changes` bindings for `resolved`. */
+  async #rebindChannel(channel: Channel, resolved: SocketIdentity): Promise<void> {
+    if (channel.private) channel.perms = NO_PERMISSIONS;
+    this.#unbind(channel);
     try {
-      if (channel.private) {
-        channel.perms = await this.#permissions(resolved.scope, channel.sub);
-        if (!channel.perms.readBroadcast && !channel.perms.readPresence) {
-          this.#system(
-            channel,
-            "system",
-            "error",
-            "Unauthorized: You do not have permissions to read from this Channel topic: " +
-              channel.sub,
-          );
-          this.#close(channel, true);
-          return;
-        }
-      }
-      this.#unbind(channel);
-      for (const binding of channel.bindings) {
-        await this.#attachBinding(channel, binding, resolved.scope);
-      }
+      if (!(await this.#reauthorizePrivate(channel, resolved))) return;
+      if (!(await this.#reattachBindings(channel, resolved))) return;
+      if (this.#rebindStale(channel, resolved)) return;
       this.#armExpiry(channel);
     } catch (error) {
+      if (this.#rebindStale(channel, resolved)) return;
       this.#system(
         channel,
         "system",
@@ -1102,6 +1110,39 @@ export class RealtimeHub {
       );
       this.#close(channel, true);
     }
+  }
+
+  /** Whether a rebind for `resolved` was superseded or its channel closed (cleaning up if closed). */
+  #rebindStale(channel: Channel, resolved: SocketIdentity): boolean {
+    if (!channel.closed && channel.identity === resolved) return false;
+    if (channel.closed) this.#unbind(channel);
+    return true;
+  }
+
+  /** Re-check private-channel permissions for `resolved`; returns `false` if stopped/closed. */
+  async #reauthorizePrivate(channel: Channel, resolved: SocketIdentity): Promise<boolean> {
+    if (!channel.private) return true;
+    const perms = await this.#permissions(resolved.scope, channel.sub);
+    if (this.#rebindStale(channel, resolved)) return false;
+    channel.perms = perms;
+    if (perms.readBroadcast || perms.readPresence) return true;
+    this.#system(
+      channel,
+      "system",
+      "error",
+      "Unauthorized: You do not have permissions to read from this Channel topic: " + channel.sub,
+    );
+    this.#close(channel, true);
+    return false;
+  }
+
+  /** Re-attach every `postgres_changes` binding for `resolved`; returns `false` if stale. */
+  async #reattachBindings(channel: Channel, resolved: SocketIdentity): Promise<boolean> {
+    for (const binding of channel.bindings) {
+      const attached = await this.#attachBinding(channel, binding, resolved.scope, resolved);
+      if (!attached || this.#rebindStale(channel, resolved)) return false;
+    }
+    return true;
   }
 
   /** A client broadcast: authorize, size, publish (to every instance), ack. */
@@ -1273,16 +1314,63 @@ export class RealtimeHub {
 
 // ── HTTP ─────────────────────────────────────────────────────────────────────
 
+/** Origin-verification options for same-origin Realtime handshakes and broadcasts. */
+export interface RealtimeOriginOptions {
+  /** The app's canonical public origin (e.g. `https://app.example.com`). */
+  canonicalOrigin?: string;
+  /** Trust `X-Forwarded-Proto` / `X-Forwarded-Host` behind a reverse proxy. */
+  trustForwardedHeaders?: boolean;
+  /** The app's configured Deno Desktop origin, if any. */
+  desktopAppOrigin?: string;
+}
+
+function readEnv(key: string): string | undefined {
+  try {
+    return Deno.env.get(key) || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function resolveOriginOptions(options?: RealtimeOriginOptions): RealtimeOriginOptions {
+  return {
+    canonicalOrigin: options?.canonicalOrigin ?? readEnv("DENEXT_CANONICAL_ORIGIN"),
+    trustForwardedHeaders: options?.trustForwardedHeaders ??
+      readEnv("DENEXT_TRUST_PROXY") === "1",
+    desktopAppOrigin: options?.desktopAppOrigin,
+  };
+}
+
+function expectedNoHostOrigin(request: Request, opts: RealtimeOriginOptions): string {
+  if (opts.canonicalOrigin) {
+    try {
+      return new URL(opts.canonicalOrigin).origin;
+    } catch { /* fall back to request URL */ }
+  }
+  const url = new URL(request.url);
+  if (
+    opts.trustForwardedHeaders &&
+    request.headers.get("x-forwarded-proto")?.split(",")[0].trim().toLowerCase() === "https"
+  ) {
+    url.protocol = "https:";
+  }
+  return url.origin;
+}
+
 /**
  * Whether a request comes from the app's own origin (or from no browser at all: no `Origin`).
  * Compared with the `Host` header, as denext's own same-origin check does, so a TLS-terminating
  * proxy in front of the app does not make every visitor cross-origin.
  */
-function sameOrigin(request: Request): boolean {
+function sameOrigin(request: Request, originOptions?: RealtimeOriginOptions): boolean {
   const origin = request.headers.get("origin");
   if (origin === null) return true;
-  if (!request.headers.has("host")) return origin === new URL(request.url).origin;
-  return verifyOrigin(request, {});
+  const opts = resolveOriginOptions(originOptions);
+  if (!request.headers.has("host")) {
+    if (opts.desktopAppOrigin && origin === opts.desktopAppOrigin) return true;
+    return origin === expectedNoHostOrigin(request, opts);
+  }
+  return verifyOrigin(request, opts);
 }
 
 /** The client's limit bucket, where per-address limits apply (inside the request). */
@@ -1299,9 +1387,14 @@ function limitBucket(): string | undefined {
  *
  * @param hub The hub.
  * @param request The upgrade request (inside its request context).
+ * @param originOptions Optional origin-verification settings from the app config.
  * @returns The 101, or the refusal.
  */
-export async function upgradeSocket(hub: RealtimeHub, request: Request): Promise<Response> {
+export async function upgradeSocket(
+  hub: RealtimeHub,
+  request: Request,
+  originOptions?: RealtimeOriginOptions,
+): Promise<Response> {
   if ((request.headers.get("upgrade") ?? "").toLowerCase() !== "websocket") {
     return new Response("expected a WebSocket upgrade", { status: 426 });
   }
@@ -1311,7 +1404,7 @@ export async function upgradeSocket(hub: RealtimeHub, request: Request): Promise
   const limitIp = limitBucket();
   const refused = hub.full(limitIp) ?? await notReady(hub);
   if (refused) return refused;
-  const who = await socketIdentity(request, url);
+  const who = await socketIdentity(request, url, originOptions);
   if (who instanceof Response) return who;
   const stillFull = hub.full(limitIp);
   if (stillFull) return stillFull;
@@ -1338,12 +1431,13 @@ async function notReady(hub: RealtimeHub): Promise<Response | null> {
 async function socketIdentity(
   request: Request,
   url: URL,
+  originOptions?: RealtimeOriginOptions,
 ): Promise<{ identity: SocketIdentity; reauth: (<T>(fn: () => T) => T) | null } | Response> {
   const unauthorized = (error: string) => new Response(JSON.stringify({ error }), { status: 401 });
   // A same-origin socket (denext's own hooks) may omit the key: it is the visitor's session,
   // and the publishable key adds nothing a same-origin page does not already have.
   const apikey = url.searchParams.get("apikey");
-  const trusted = sameOrigin(request);
+  const trusted = sameOrigin(request, originOptions);
   const refusal = apikey === null && trusted ? null : await apiKeyRefusal(apikey);
   if (refusal) return unauthorized(refusal);
   if (!trusted) return { identity: ANON_SOCKET_IDENTITY, reauth: null };
@@ -1405,12 +1499,15 @@ function json(status: number, body: unknown): Response {
 }
 
 /** The REST caller's identity: a bearer token, else (same-origin) the session, else anon. */
-async function restIdentity(request: Request): Promise<SocketIdentity | ExpiredToken> {
+async function restIdentity(
+  request: Request,
+  originOptions?: RealtimeOriginOptions,
+): Promise<SocketIdentity | ExpiredToken> {
   const refusal = await apiKeyRefusal(request.headers.get("apikey"));
   if (refusal) return { expired: true, agoSeconds: 0, reason: refusal };
   let fallback: SocketIdentity;
   try {
-    fallback = sameOrigin(request) ? await sessionIdentity() : ANON_SOCKET_IDENTITY;
+    fallback = sameOrigin(request, originOptions) ? await sessionIdentity() : ANON_SOCKET_IDENTITY;
   } catch (error) {
     if (!isIdentityError(error)) throw error;
     return { expired: true, agoSeconds: 0, reason: error.message };
@@ -1435,17 +1532,19 @@ async function readBody(request: Request): Promise<Uint8Array | null> {
  * @param hub The hub.
  * @param request The request (inside its request context).
  * @param rest The path after `/realtime/v1/api/broadcast`.
+ * @param originOptions Optional origin-verification settings from the app config.
  * @returns The response.
  */
 async function restBroadcast(
   hub: RealtimeHub,
   request: Request,
   rest: string,
+  originOptions?: RealtimeOriginOptions,
 ): Promise<Response> {
   if (request.method === "OPTIONS") return json(204, null);
   if (request.method !== "POST") return json(405, { error: "Method Not Allowed" });
   if (!hub.admitRest(limitBucket())) return json(429, { error: "Too many requests" });
-  const identity = await restIdentity(request);
+  const identity = await restIdentity(request, originOptions);
   if ("expired" in identity) {
     return json(401, { error: identity.reason });
   }
@@ -1577,13 +1676,23 @@ export function installedRealtimeHub(): RealtimeHub | undefined {
   return (globalThis as Holder)[SLOT];
 }
 
-export function handleRealtimeRequest(request: Request): Promise<Response> | null {
+/**
+ * The request handler for `/realtime/v1/*` (registered by the plugin when realtime is on).
+ *
+ * @param request The request (app-relative).
+ * @param originOptions Optional origin-verification settings from the app config.
+ * @returns The response, or `null` for any other path.
+ */
+export function handleRealtimeRequest(
+  request: Request,
+  originOptions?: RealtimeOriginOptions,
+): Promise<Response> | null {
   const { pathname } = new URL(request.url);
   const hub = (globalThis as Holder)[SLOT];
   if (!hub) return null;
-  if (pathname === SOCKET_PATH) return upgradeSocket(hub, request);
+  if (pathname === SOCKET_PATH) return upgradeSocket(hub, request, originOptions);
   if (pathname === BROADCAST_PATH || pathname.startsWith(BROADCAST_PATH + "/")) {
-    return restBroadcast(hub, request, pathname.slice(BROADCAST_PATH.length));
+    return restBroadcast(hub, request, pathname.slice(BROADCAST_PATH.length), originOptions);
   }
   return null;
 }

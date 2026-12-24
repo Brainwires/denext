@@ -1235,6 +1235,12 @@ function open(st: RegistryState, args: unknown): RegisteredWindow {
     }
     throw err;
   }
+  if (typeof window.navigate !== "function") {
+    try {
+      window.close?.();
+    } catch { /* best-effort cleanup */ }
+    throw unsupported("open a window", "this runtime has no BrowserWindow.navigate");
+  }
   const id = `window-${st.nextId++}`;
   // Open again: no longer one to bring back.
   if (settings.key !== undefined) dropRecent(st, settings.key);
@@ -1252,23 +1258,27 @@ function open(st: RegistryState, args: unknown): RegisteredWindow {
     settings.frameless === true,
     parent?.id,
   );
-  window.addEventListener("close", (event) => {
-    if (interceptClose(st, id, event)) return;
-    closed(st, id);
-  });
-  // The limits first: the OS fits the window into them, and the frame follows from there.
-  applySizeLimits(window, limits, st.warn);
-  followFrame(st, entry, settings.url);
-  applyChrome(st, window, settings);
-  applyWindowOverlaySettings(window, afterCreation(settings));
-  if (settings.ignoreMouseEvents === true) {
-    window.setIgnoreMouseEvents?.(true, { forward: true });
+  try {
+    window.addEventListener("close", (event) => {
+      if (interceptClose(st, id, event)) return;
+      closed(st, id);
+    });
+    // The limits first: the OS fits the window into them, and the frame follows from there.
+    applySizeLimits(window, limits, st.warn);
+    followFrame(st, entry, settings.url);
+    applyChrome(st, window, settings);
+    applyWindowOverlaySettings(window, afterCreation(settings));
+    if (settings.ignoreMouseEvents === true) {
+      window.setIgnoreMouseEvents?.(true, { forward: true });
+    }
+    if (!settings.show) window.hide?.();
+    window.navigate(st.options.appUrl(settings.url));
+  } catch (err) {
+    try {
+      closeWindow(st, id);
+    } catch { /* preserve original error */ }
+    throw err;
   }
-  if (!settings.show) window.hide?.();
-  if (typeof window.navigate !== "function") {
-    throw unsupported("open a window", "this runtime has no BrowserWindow.navigate");
-  }
-  window.navigate(st.options.appUrl(settings.url));
   return entry;
 }
 
