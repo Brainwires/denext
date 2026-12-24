@@ -4,6 +4,7 @@
 // per-launch token is injected, the live-reload proxy decision, and — under a fake pinned runtime —
 // the adopted window, its guarded close and the capabilities registered with it.
 
+import { waitFor } from "./helpers/wait-for.ts";
 import {
   assert,
   assertEquals,
@@ -344,13 +345,9 @@ function quittingDesktop(windows: () => readonly EventTarget[]) {
   return { desktop, quits, cancels };
 }
 
-/** Wait for `cond`, up to `ms`. */
-async function until(cond: () => boolean, ms = 5_000): Promise<void> {
-  const end = Date.now() + ms;
-  while (!cond()) {
-    if (Date.now() > end) throw new Error("timed out waiting");
-    await new Promise((r) => setTimeout(r, 2));
-  }
+/** Wait for `cond`, up to CI/coverage-scaled `ms`. */
+function until(cond: () => boolean, ms = 5_000): Promise<void> {
+  return waitFor(cond, { timeoutMs: ms, intervalMs: 2, label: "desktop run condition" });
 }
 
 Deno.test("runDesktop (pinned runtime): the window lifecycle, the quit guard, the window menu and the restored session are wired", async () => {

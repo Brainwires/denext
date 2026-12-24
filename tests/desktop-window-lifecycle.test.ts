@@ -7,6 +7,7 @@
 
 import { assert, assertEquals, assertStringIncludes, assertThrows } from "@std/assert";
 import { join } from "@std/path";
+import { waitFor } from "./helpers/wait-for.ts";
 import {
   type DesktopCapability,
   DesktopCapError,
@@ -136,13 +137,9 @@ function quittingApi(windows: () => readonly EventTarget[]) {
   return { api, quits, cancels };
 }
 
-/** Wait for `cond`, up to `ms`. */
-async function until(cond: () => boolean, ms = 5_000): Promise<void> {
-  const end = Date.now() + ms;
-  while (!cond()) {
-    if (Date.now() > end) throw new Error("timed out waiting");
-    await new Promise((r) => setTimeout(r, 2));
-  }
+/** Wait for `cond`, up to CI/coverage-scaled `ms`. */
+function until(cond: () => boolean, ms = 5_000): Promise<void> {
+  return waitFor(cond, { timeoutMs: ms, intervalMs: 2, label: "window lifecycle condition" });
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 5));

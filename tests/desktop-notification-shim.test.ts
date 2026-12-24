@@ -7,6 +7,7 @@
 
 import { assert, assertEquals, assertStringIncludes, assertThrows } from "@std/assert";
 import { join } from "@std/path";
+import { waitFor as sharedWaitFor } from "./helpers/wait-for.ts";
 import {
   DESKTOP_NOTIFICATION_SHIM_JS,
   installDesktopNotificationShim,
@@ -151,13 +152,9 @@ async function settle(ms = 50): Promise<void> {
   await new Promise((r) => setTimeout(r, ms));
 }
 
-/** Poll until `check()` is true, avoiding fixed-sleep flakes under parallel / Windows CI load. */
-async function waitFor(check: () => boolean, what: string, timeoutMs = 5_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what} (${timeoutMs} ms)`);
-    await new Promise((r) => setTimeout(r, 5));
-  }
+/** Poll until `check()` is true, using the CI/coverage-scaled shared helper. */
+function waitFor(check: () => boolean, what: string, timeoutMs = 5_000): Promise<void> {
+  return sharedWaitFor(check, { timeoutMs, intervalMs: 5, label: what });
 }
 
 Deno.test("Notification shim: permission starts default; requestPermission asks the OS", async () => {

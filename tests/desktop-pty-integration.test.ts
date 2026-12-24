@@ -7,6 +7,7 @@
 // `Deno.desktop` and a fake `Deno.openPty`.
 
 import { assert, assertEquals } from "@std/assert";
+import { waitFor } from "./helpers/wait-for.ts";
 import type { DesktopCapCtx } from "../src/desktop/extension.ts";
 import type { DesktopAppApi } from "../src/desktop/launch-events.ts";
 import { createWindowController } from "../src/desktop/caps/window.ts";
@@ -171,13 +172,9 @@ function setup(onWindowClose: "kill" | "detach") {
   return { reg, main, api, quits, terms: fake.terms, call };
 }
 
-/** Wait for `cond`, up to `ms`. */
-async function until(cond: () => boolean, ms = 5_000): Promise<void> {
-  const end = Date.now() + ms;
-  while (!cond()) {
-    if (Date.now() > end) throw new Error("timed out waiting");
-    await new Promise((r) => setTimeout(r, 2));
-  }
+/** Wait for `cond`, up to CI/coverage-scaled `ms`. */
+function until(cond: () => boolean, ms = 5_000): Promise<void> {
+  return waitFor(cond, { timeoutMs: ms, intervalMs: 2, label: "pty integration condition" });
 }
 
 Deno.test('pty over the lifecycle: closing a window kills its terminals under "kill"; a quit kills them all', async () => {

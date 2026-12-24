@@ -10,6 +10,8 @@
 // would: relative URLs resolve against the window origin, and a POST carries `Origin` (a
 // same-origin GET does not).
 
+import { waitFor } from "./wait-for.ts";
+
 export const FAKE_ORIGIN = "http://127.0.0.1:65304";
 export const FAKE_TOKEN = "tok-launch-1";
 const MAX_BODY = 4 * 1024 * 1024;
@@ -283,13 +285,9 @@ export function createFakeDesktopRuntime(
   };
 }
 
-/** Wait until `check()` is true (polling microtasks / short timers), or throw. */
-export async function until(check: () => boolean, ms = 2000): Promise<void> {
-  const end = Date.now() + ms;
-  while (!check()) {
-    if (Date.now() > end) throw new Error("until: timed out");
-    await new Promise((r) => setTimeout(r, 5));
-  }
+/** Wait until `check()` is true (CI/coverage-scaled), or throw. */
+export function until(check: () => boolean, ms = 2000): Promise<void> {
+  return waitFor(check, { timeoutMs: ms, intervalMs: 5, label: "desktop fake runtime condition" });
 }
 
 // --- picked handles (the "picked handle" file-access contract) --------------------------------

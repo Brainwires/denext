@@ -2,6 +2,7 @@
 // Handlers are called directly with a fake DesktopCapCtx; the security-critical fs path-scoping
 // gets dedicated `..` / absolute / symlink-escape cases (the peer's e2e proves the wire).
 
+import { waitFor } from "./helpers/wait-for.ts";
 import {
   assert,
   assertEquals,
@@ -2748,13 +2749,9 @@ async function listAll(dir: string): Promise<string[]> {
   return out.sort();
 }
 
-/** Wait until `check()` resolves true, or throw. */
-async function until(check: () => Promise<boolean>, ms = 3000): Promise<void> {
-  const end = Date.now() + ms;
-  while (!(await check())) {
-    if (Date.now() > end) throw new Error("until: timed out");
-    await new Promise((r) => setTimeout(r, 5));
-  }
+/** Wait until `check()` resolves true (CI/coverage-scaled), or throw. */
+function until(check: () => Promise<boolean>, ms = 3000): Promise<void> {
+  return waitFor(check, { timeoutMs: ms, intervalMs: 5, label: "desktop capability condition" });
 }
 
 Deno.test("fs.download: no custom headers to a private-network host; error bodies only with read scope", async () => {
