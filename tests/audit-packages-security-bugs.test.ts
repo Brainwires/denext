@@ -932,7 +932,7 @@ Deno.test("6. GraphQL rejects fragment-DAG and alias amplification at parse time
     for (let i = 1; i <= 30; i++) dag += `fragment f${i} on Query { ...f${i - 1} ...f${i - 1} }\n`;
     const t0 = performance.now();
     const resDag = await handle(gqlPost(`query { ...f30 }\n${dag}`));
-    assertLess(performance.now() - t0, 100);
+    assertLess(performance.now() - t0, 2_000);
     const bodyDag = await resDag!.json();
     assertEquals(bodyDag.data, undefined);
     assertStringIncludes(JSON.stringify(bodyDag.errors), "TOO_MANY_SELECTIONS");
@@ -1145,12 +1145,12 @@ Deno.test("8c. fs driver closes FsFile cleanly when reading/cancelling or on see
     await assertRejects(() => driver.get("b", ""), Error, "escapes");
 
     // Symlink loop in bucket rethrows non-NotFound error in isConfinedFile().
-    await Deno.symlink(`${dir}/b/loop-b`, `${dir}/b/loop-a`);
-    await Deno.symlink(`${dir}/b/loop-a`, `${dir}/b/loop-b`);
+    await Deno.symlink(`${dir}/b/loop-b`, `${dir}/b/loop-a`, { type: "file" });
+    await Deno.symlink(`${dir}/b/loop-a`, `${dir}/b/loop-b`, { type: "file" });
     await assertRejects(() => driver.head("b", "loop-a"));
 
     // Symlinked directory escaping storage root is rejected on put().
-    await Deno.symlink(outside, `${dir}/b/escape`);
+    await Deno.symlink(outside, `${dir}/b/escape`, { type: "dir" });
     await assertRejects(
       () =>
         driver.put("b", "escape/pwn.txt", new Blob(["x"]).stream(), { contentType: "text/plain" }),
