@@ -8,6 +8,12 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [5.2.1] - 2026-12-24
+
+### Fixed
+
+- **Races, Leaks & Lifecycle Bugs**: Fixed sidecar readiness-poll timeout leaks and concurrent `restart()` races, `window.navigate` pre-check and close-on-throw cleanup, backend FS file handle leaks, Functions/Server abort listener leaks, GraphQL WebSocket `stopAll()`/`stopOperation` teardown, Supabase WASM `.free()` cleanup, Live/LiveView/MVU post-await identity/liveness and inbox burst races, `withinMacrotask` timer/rejection cleanup, `InMemoryCache` MRU-on-overwrite and 2-arg `revalidateTag` invalidation, `sqlite-cache` orphan tag cleanup, `api-batch-handler` budget underflow, Fresh `cors()`/`csp()` header mutation and `Vary` preservation, Preact stream teardown and cancel guards, `HookEffect` double-cleanup, stable `useApi` subscriptions, and dev watcher debounce/abort races.
+
 ### Security
 
 - **Desktop Bridge, Updater, Binary IPC & MCP Drive Hardening**: Enforce authenticated window tokens fail-closed on `/_denext/desktop/quit` and the desktop bridge (with `safeInlineJson` inline script escaping), enforce `toolRoot` confinement and refuse symlink writes in `denext_drive` / MCP tools while restricting CDP targets to loopback, require fail-closed archive signature verification and bind `entry.url` in `deltaSignaturePayload` (refusing HTTPS downgrades and stripping auth headers across origins/redirects) in the desktop updater, cap binary IPC payloads at 64 MiB with bounded receive queues / clamped send credits / strict `MessagePort` frame validation, and tighten sidecar `DENO_V8_FLAGS` (`Math.min`) against caller-raised heap ceilings.
@@ -19,10 +25,6 @@ and this project adheres to
 - **Client Bundle Size Diet (`−12.3 KB` Raw / `−17.7%`, `SHARED_BUDGET` Lowered `68.5 KB → 59 KB`)**: Slashed `examples/hello` shared client runtime chunks from `69,794 B` down to `57,447 B` raw (`21.3 KB` gzip) by moving navigation fetch/prefetch into zero-static-import `nav-document.ts`, adding AST barrel expansion for `denext`/`denext/client`/`denext/client-runtime`, module-gating the concurrent/transition work loop (`concurrent-runtime.ts`), lazy-loading `offscreen-runtime.ts`, `svg-runtime.ts`, and `events-enter-leave.ts`, extracting `attr-security.ts`, deduplicating 27 vendor-prefixed unitless style names, and adding `__DENEXT_DEV__` plus `LinkStatus`/`LegacyLink`/`LayoutSegments` build defines.
 - **Router, Cache, SSR, Flight & Compression Speedups**: Compiled a full dynamic-prefix segment trie in `src/router/match.ts` (**81.6× faster** on dynamic-prefix routes), added inverted `#tagIndex`/`#pathIndex` (38–135×) and single-walk `isJsonSafe` (3.5×) in `InMemoryCache`, cached prepared `StatementSync` handles in `sqlite-cache.ts` (3×), added sync-first RSC Flight serialization (7–10×) and direct `jsx()` Flight parsing (2.6–4.4×), memoized `cssPropertyName()` (9.4×) and CSP `<style>` SHA-256 hashes (5.8×), switched Suspense draining to O(M) `HoleQueue`, added one-shot buffered compression and `WeakMap` pre-compressed ISR bytes, and eliminated redundant per-request URL parsing and cookie re-parsing.
 - **Client Reconciler, Virtualization, Signals, Build & Image Speedups**: Added `DirectChildSync` in Fiber commit to eliminate false ancestor `syncChildren` cascades (0 `childNodes` scans on 2,000-row leaf toggles), incremental `SizeTree` edge updates and per-column `SizeTree` `MasonryLayout` / `VirtualMasonry.sync()`, spare-Set flush and epoch dep tracking in `denext/signals`, keyed list common-suffix trimming, sibling-pointer hydration cursors, single-pass concurrent `scanAppFeatures` and memoized `classifyHydrationRoutes` in the build pipeline, pooled WASM reuse in `@denext/avif`, and crop-before-resize / `Uint32Array` rotate / in-place point ops in `denext/image-ops`.
-
-### Fixed
-
-- **Races, Leaks & Lifecycle Bugs**: Fixed sidecar readiness-poll timeout leaks and concurrent `restart()` races, `window.navigate` pre-check and close-on-throw cleanup, backend FS file handle leaks, Functions/Server abort listener leaks, GraphQL WebSocket `stopAll()`/`stopOperation` teardown, Supabase WASM `.free()` cleanup, Live/LiveView/MVU post-await identity/liveness and inbox burst races, `withinMacrotask` timer/rejection cleanup, `InMemoryCache` MRU-on-overwrite and 2-arg `revalidateTag` invalidation, `sqlite-cache` orphan tag cleanup, `api-batch-handler` budget underflow, Fresh `cors()`/`csp()` header mutation and `Vary` preservation, Preact stream teardown and cancel guards, `HookEffect` double-cleanup, stable `useApi` subscriptions, and dev watcher debounce/abort races.
 
 ## [5.2.0] - 2026-12-24
 
@@ -24168,7 +24170,8 @@ reconciler, the router, the middleware runner, **and** the linter together.
   `notFound()`, middleware, client navigation, and the lint plugin — 75 passing.
   Ships a tiny in-memory DOM shim so reconciler tests need no third-party DOM.
 
-[Unreleased]: https://github.com/Brainwires/denext/compare/v5.2.0...development
+[Unreleased]: https://github.com/Brainwires/denext/compare/v5.2.1...development
+[5.2.1]: https://jsr.io/@denext/denext@5.2.1
 [5.2.0]: https://jsr.io/@denext/denext@5.2.0
 [5.1.1]: https://jsr.io/@denext/denext@5.1.1
 [5.1.0]: https://jsr.io/@denext/denext@5.1.0

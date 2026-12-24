@@ -1844,7 +1844,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `useWindowSize(): WindowSize` — Track the viewport size, re-rendering on resize.
 - `type ValueResult<R> = [Exclude<R, Response | Err<unknown, unknown>>] extends [never] ? unknown : Exclude<R, Response | Err<unknown, unknown>>` — A defineApi handler's returned VALUE type: a returned Response carries no body type, and a returned err(...) is an error envelope, not a body.
 - `class Variable<T>` — A value scoped to an async control flow. Set it for the duration of a callback with run, read the innermost enclosing value with get.
-- `VERSION: "5.2.0"` — The denext framework version.
+- `VERSION: "5.2.1"` — The denext framework version.
 - `interface ViewabilityConfig` — React Native's ViewabilityConfig.
 - `interface ViewabilityConfigCallbackPair<T>` — A viewabilityConfigCallbackPairs entry.
 - `interface ViewableItemsChanged<T>` — What onViewableItemsChanged receives.
@@ -3141,7 +3141,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `connectLocalIpc(path: string, options?: LocalIpcConnectOptions): Promise<LocalIpcConnection>` — Connect to the local IPC channel at path (from localIpcPath).
 - `type ContentRuleAction = "block" | "block-cookies" | "css-display-none" | "ignore-previous-rules" | "make-https"` — A content rule action ("action": { "type": … } in a rule list): "block" (the request is not made), "block-cookies" (it is made without cookies, and sets none), "css-display-none" (the rule's selector is hidden), "ignore-previous-rules" (the list's earlier matching rules don't act) and "make-https" (an http: URL is loaded over https:).
 - `interface ContentRulesCompileResult` — What compileContentRules resolves.
-- `createDesktopHandler(options: RunDesktopOptions, outDir: string | DesktopUiFiles, proxy: ProxyModule | undefined, token?: string, onBooted?: () => void | Promise<void>, devProxy?: DesktopProxyFn, devInjectToken?: boolean, bridge?: DesktopBridge, onQuit?: (windowToken: string | null) => void, trust?: DesktopTrust, preload?: string, preloadKey?: string, wsUrl?: string, windowBindings?: boolean): (request: Request, url: URL, info?: DesktopServeInfo) => Promise<Response>` — The desktop request handler: the onRequest escape hatch, the token-gated local endpoints, then — when devProxy is set (denext desktop dev only) — the reverse proxy to denext dev for EVERYTHING else; otherwise the backend proxy, the export's static assets (no-store), the index.html shell for navigations, else 404. Exported for tests; runDesktop wires it to Deno.serve.
+- `createDesktopHandler(options: RunDesktopOptions, outDir: string | DesktopUiFiles, proxy: ProxyModule | undefined, token?: string, onBooted?: () => void | Promise<void>, devProxy?: DesktopProxyFn, devInjectToken?: boolean, bridge?: DesktopBridge, onQuit?: (windowToken: string | null) => void, trust?: DesktopTrust, preload?: string, preloadKey?: string, wsUrl?: string, windowBindings?: boolean, resolveWindowToken?: (token: string) => string | undefined): (request: Request, url: URL, info?: DesktopServeInfo) => Promise<Response>` — The desktop request handler: the onRequest escape hatch, the token-gated local endpoints, then — when devProxy is set (denext desktop dev only) — the reverse proxy to denext dev for EVERYTHING else; otherwise the backend proxy, the export's static assets (no-store), the index.html shell for navigations, else 404. Exported for tests; runDesktop wires it to Deno.serve.
 - `createOwnedResources<T>(options: OwnedResourcesOptions<T>): OwnedResources<T>` — Build a registry of per-window resources for a desktop extension.
 - `interface CreateWebViewOptions` — What createWebView opens.
 - `DEFAULT_DESKTOP_INSTALLERS: Readonly<Record<DesktopOs, readonly DesktopInstallerFormat[]>>` — The formats built when neither --format nor desktop.installers.<os> names any.
@@ -3564,7 +3564,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface DeltaPatchEntry` — A signed delta patch entry advertised in a release manifest.
 - `class DeltaPatchError extends Error` — An error thrown when creating, validating, verifying, or applying a delta patch.
 - `type DeltaPatchErrorCode = "invalid_format" | "unsupported_version" | "size_exceeded" | "bounds_exceeded" | "base_mismatch" | "target_mismatch" | "signature" | "integrity"` — Machine-readable reason why a delta patch operation failed.
-- `deltaSignaturePayload(entry: Pick<DeltaPatchEntry, "fromVersion" | "sha256" | "size" | "baseSha256" | "targetSha256" | "platform">, targetVersion?: string): Uint8Array` — Canonical UTF-8 payload signed by DeltaPatchEntry.signature.
+- `deltaSignaturePayload(entry: Pick<DeltaPatchEntry, "fromVersion" | "url" | "sha256" | "size" | "baseSha256" | "targetSha256" | "platform">, targetVersion?: string): Uint8Array` — Canonical UTF-8 payload signed by DeltaPatchEntry.signature.
 - `desktopBooted(config: DesktopUpdaterConfig): Promise<void>` — Confirm that the active overlay booted. Call it once the app has served and rendered (the desktop runtime calls it behind a short delay after Deno.serve is up). It flips a PENDING pointer to confirmed and clears the watchdog marker, so a crash BEFORE this call leaves the version pending and the next resolveDesktopUiDir rolls it back. Best effort: it never throws.
 - `interface DesktopOtaManifestWithDeltas extends OtaManifest, DeltaManifestLike` — An OTA manifest optionally advertising signed delta patches for changed files.
 - `interface DesktopUi` — The UI a launch serves: the verified overlay, or the bundled export alone.
@@ -3612,7 +3612,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `BINARY_RPC_PATH: "/_denext/desktop/binary/rpc"` — The runtime's raw binary RPC endpoint (application/octet-stream, no base64).
 - `interface BinaryBridgeTransport` — Custom or in-process transport backing invokeBinary and openBinaryChannel (for zero-copy in-process bridges, MessagePort, custom schemes, or tests).
 - `interface BinaryFrame` — A decoded binary IPC frame whose payload is a zero-copy Uint8Array view.
-- `class BinaryFrameDecoder` — Streaming binary frame decoder that handles arbitrarily chunked or coalesced byte streams while preserving zero-copy subarray slices whenever a pushed chunk contains complete frames.
+- `class BinaryFrameDecoder` — Streaming binary frame decoder that handles arbitrarily chunked or coalesced byte streams while preserving zero-copy subarray slices whenever a pushed chunk contains complete frames. Uses geometric buffer growth so incremental chunks remain amortized O(N).
 - `interface BinaryFrameInput` — Input accepted by encodeBinaryFrame.
 - `type BinaryFrameMeta = Readonly<Record<string, unknown>>` — Optional structured header metadata attached to a binary frame.
 - `interface BinaryFrameTransport` — Low-level frame transport backing a Channel or multiplexer.
@@ -3632,7 +3632,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `createMockPowerMonitorBackend(initial?: MockPowerMonitorInitialState): MockPowerMonitorBackend` — Create an injectable mock PowerMonitorBackend for deterministic testing of all powerMonitor events and state transitions without OS side effects.
 - `createPowerMonitor(backend?: PowerMonitorBackend): PowerMonitor` — Create an isolated PowerMonitor bound to backend (or the default environment backend when omitted).
 - `createWebSocketBinaryTransport(socket: BinaryWebSocketLike): BinaryFrameTransport` — Wrap a binary WebSocket as a BinaryFrameTransport. Sets binaryType = "arraybuffer" and decodes incoming messages with zero-copy subarray views.
-- `decodeBinaryFrame(raw: Uint8Array | ArrayBuffer): BinaryFrame` — Decode a single binary IPC frame from raw. The returned payload is a zero-copy Uint8Array.subarray view over raw's underlying ArrayBuffer.
+- `decodeBinaryFrame(raw: Uint8Array | ArrayBuffer, maxPayloadBytes?: number): BinaryFrame` — Decode a single binary IPC frame from raw. The returned payload is a zero-copy Uint8Array.subarray view over raw's underlying ArrayBuffer.
 - `deepLinkSchemeOwner(scheme: string): Promise<DeepLinkSchemeOwner>` — Which app handles scheme, one of the app's desktop.app.deepLinks (denext's pinned Deno Desktop runtime). A snapshot, and advisory: any program of the same user can register itself for a scheme at any time, so keep PKCE and state on every sign-in.
 - `interface DeepLinkSchemeOwner` — Who handles one of the app's deep-link schemes (deepLinkSchemeOwner).
 - `DEFAULT_HIGH_WATER_MARK: 16` — Default backpressure high-water mark (in-flight chunks before send() waits for ACK).
