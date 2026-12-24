@@ -7805,7 +7805,7 @@
           "name": "VERSION",
           "slug": "VERSION",
           "kind": "variable",
-          "signature": "VERSION: \"5.1.0\"",
+          "signature": "VERSION: \"5.1.1\"",
           "doc": "The denext framework version.",
           "docFull": "The denext framework version.",
           "params": [],

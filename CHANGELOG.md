@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [5.1.1] - 2026-12-24
+
 ### Added
 
 - **Preact `render-to-string` Progressive Suspense Streaming (`denext/preact/render-to-string` & `/stream-node`)**: `renderToReadableStream` and `renderToPipeableStream` now flush shell fallbacks immediately, stream out-of-order and nested `<template>` chunks progressively with `nonce` / `signal` / `onError` support, and hold `</body></html>` until all Suspense boundaries settle.
@@ -24137,7 +24139,8 @@ reconciler, the router, the middleware runner, **and** the linter together.
   `notFound()`, middleware, client navigation, and the lint plugin — 75 passing.
   Ships a tiny in-memory DOM shim so reconciler tests need no third-party DOM.
 
-[Unreleased]: https://github.com/Brainwires/denext/compare/v5.1.0...development
+[Unreleased]: https://github.com/Brainwires/denext/compare/v5.1.1...development
+[5.1.1]: https://jsr.io/@denext/denext@5.1.1
 [5.1.0]: https://jsr.io/@denext/denext@5.1.0
 [5.0.1]: https://jsr.io/@denext/denext@5.0.1
 [5.0.0]: https://jsr.io/@denext/denext@5.0.0

@@ -5,7 +5,7 @@
 > [KNOWN-LIMITATIONS.md](./KNOWN-LIMITATIONS.md); the standing guardrails and the security
 > policy are in [POLICIES.md](./POLICIES.md). A shipped item is deleted, not annotated.
 >
-> The current release is denext **5.1.0** (on runtime `3.0.0-denext.52`); 5.x patch and minor
+> The current release is denext **5.1.1** (on runtime `3.0.0-denext.52`); 5.x patch and minor
 > releases are cut from `development`, and what each one added is in the changelog.
 >
 > Two parts: **Post-5.1: hardware, device, and credentials checks** lists manual verification work
