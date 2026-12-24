@@ -484,9 +484,17 @@ const MAX_ACTION_ARGS = 1024;
 
 const UNSAFE_JSON_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
-/** Strip prototype-pollution keys from plain JSON action payloads (React Router GHSA-qhgm-jj2j-75wj). */
-function stripUnsafeKeys(value: unknown, depth = 0): unknown {
-  if (depth > 256 || value === null || typeof value !== "object") return value;
+/**
+ * Strip prototype-pollution keys from plain JSON action payloads (React Router GHSA-qhgm-jj2j-75wj).
+ * Throws {@link WireCodecError} when nesting exceeds 256 levels instead of failing open.
+ *
+ * @param value The decoded JSON payload to sanitize.
+ * @param depth Current recursion depth (internal).
+ * @returns A clean copy with unsafe keys removed.
+ */
+export function stripUnsafeKeys(value: unknown, depth = 0): unknown {
+  if (depth > 256) throw new WireCodecError("server action payload too deep");
+  if (value === null || typeof value !== "object") return value;
   if (Array.isArray(value)) return value.map((item) => stripUnsafeKeys(item, depth + 1));
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(value)) {

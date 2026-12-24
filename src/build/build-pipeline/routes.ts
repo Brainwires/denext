@@ -6,18 +6,17 @@ import { featureFlags, momentumSafeScrollEnabled } from "../../server/config.ts"
 import { prodMinify } from "../minify.ts";
 import { localModulesOutside } from "../module-graph.ts";
 import {
-  appImportsLive,
-  appUsesLiveView,
-  appUsesNextIntl,
   bundleFlightEntry,
   bundleRoutes,
   generateGlobalErrorEntry,
   generateRouteEntry,
   routeSourceFiles,
+  scanAppFeatures,
   writeBundleOutput,
 } from "../bundle.ts";
 import { extractRouteCss, primeCssGraph } from "../css.ts";
-import { routeNeedsHydration } from "../hydration.ts";
+import { hydratedRoutesForManifest } from "../hydration.ts";
+import { hasPrecomputedFlightFeatures } from "./prepare.ts";
 import { routeId } from "../paths.ts";
 import { appBoundaryManifest } from "../pipeline-shared.ts";
 import { writeFlightBoot } from "../flight-boot.ts";
@@ -51,9 +50,10 @@ export async function emitRouteCss(ctx: BuildContext): Promise<void> {
  * Boundary (Flight) routes are handled by the Flight stages.
  */
 export async function partitionRoutes(ctx: BuildContext): Promise<void> {
+  const hydrated = await hydratedRoutesForManifest(ctx.manifest, ctx.flightRoutes);
   for (const route of ctx.manifest.pages) {
     if (ctx.flightRoutes.has(route.routePath)) continue;
-    if (await routeNeedsHydration(route)) ctx.clientRoutes.push(route);
+    if (hydrated.has(route)) ctx.clientRoutes.push(route);
     else ctx.staticRoutes.push(route.routePath);
   }
   const n = ctx.staticRoutes.length;
@@ -88,6 +88,7 @@ export async function bundleNativeRoutes(ctx: BuildContext): Promise<void> {
       usesViewTransition: ctx.usesViewTransition,
       usesIsoIslands: ctx.usesIsoIslands,
       usesSingletons: ctx.usesSingletons,
+      usesLayoutSegments: ctx.usesLayoutSegments,
     }),
   }));
   assertNoReservedRouteIds(clientRoutes.map((r) => r.routePath), routeId);
@@ -110,6 +111,8 @@ export async function bundleNativeRoutes(ctx: BuildContext): Promise<void> {
     usesFormActions: ctx.usesFormActions,
     usesHrefParams: ctx.usesHrefParams,
     usesHookBoundaries: ctx.usesHookBoundaries,
+    usesLinkStatus: ctx.usesLinkStatus,
+    usesLegacyLink: ctx.usesLegacyLink,
   });
   // Write shared + island chunks under their own (content-hashed) basenames; identical
   // chunks across routes collapse to one file.
@@ -169,10 +172,15 @@ export async function computeBoundary(ctx: BuildContext): Promise<void> {
   logUnreferencedActions(ctx.projectDir, boundary.server);
   if (!ctx.hasFlight) return;
   ctx.boundary = boundary;
+  if (hasPrecomputedFlightFeatures(ctx.manifest)) return;
   const outside = await localModulesOutside(ctx.projectDir, ctx.manifest.pages);
-  ctx.usesLive = await appImportsLive(ctx.projectDir, outside);
-  ctx.usesLiveView = ctx.usesLive && await appUsesLiveView(ctx.projectDir, outside);
-  ctx.usesNextIntl = await appUsesNextIntl(ctx.projectDir, outside);
+  const found = await scanAppFeatures(ctx.projectDir, {
+    extraFiles: outside,
+    flags: ["usesLive", "usesLiveView", "usesNextIntl"],
+  });
+  ctx.usesLive = found.usesLive;
+  ctx.usesLiveView = found.usesLive && found.usesLiveView;
+  ctx.usesNextIntl = found.usesNextIntl;
 }
 
 /**
@@ -221,6 +229,8 @@ export async function bundleNativeFlight(ctx: BuildContext): Promise<void> {
     usesFormActions: ctx.usesFormActions,
     usesHrefParams: ctx.usesHrefParams,
     usesHookBoundaries: ctx.usesHookBoundaries,
+    usesLinkStatus: ctx.usesLinkStatus,
+    usesLegacyLink: ctx.usesLegacyLink,
     instrumentationClient: ctx.paths.instrumentationClientPath,
   });
   await writeBundleOutput(ctx.clientDir, flightBundle, FLIGHT_BUNDLE_FILE);

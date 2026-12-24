@@ -366,14 +366,33 @@ export function v8HeapFlagForMemoryLimit(memoryMb: number): string {
   return `--v8-flags=--max-old-space-size=${normalizeHeapMb(memoryMb)}`;
 }
 
-/** Whether a comma-separated V8 flag string already specifies `--max-old-space-size`. */
-function hasMaxOldSpaceFlag(v8Flags: string): boolean {
-  return /(?:^|,)--max-old-space-size(?:=|$)/.test(v8Flags);
+/**
+ * Tighten any existing `--max-old-space-size=<existing>` entries in a comma-separated V8 flag
+ * string to `Math.min(existing, mb)`. Returns the updated flag string and whether any entry was
+ * matched.
+ */
+function tightenMaxOldSpaceFlags(
+  v8Flags: string,
+  mb: number,
+): { readonly result: string; readonly found: boolean } {
+  const parts = v8Flags.split(",").map((p) => p.trim()).filter((p) => p !== "");
+  let found = false;
+  const next = parts.map((part) => {
+    const match = /^--max-old-space-size(?:=(.*))?$/.exec(part);
+    if (!match) return part;
+    found = true;
+    const raw = match[1];
+    const parsed = raw !== undefined && raw !== "" ? Number(raw) : Number.NaN;
+    const clamped = Number.isFinite(parsed) && parsed > 0 ? Math.min(Math.floor(parsed), mb) : mb;
+    return `--max-old-space-size=${clamped}`;
+  });
+  return { result: next.join(","), found };
 }
 
 /**
- * Return `denoFlags` with `--v8-flags=--max-old-space-size=<mb>` added (or merged into an existing
- * `--v8-flags=...` entry unless `--max-old-space-size` is already set).
+ * Return `denoFlags` with `--v8-flags=--max-old-space-size=<mb>` added, merged into an existing
+ * `--v8-flags=...` entry, or tightening any existing `--max-old-space-size=<existing>` to
+ * `Math.min(existing, mb)` so ambient flags cannot override a tighter `memoryMb`.
  *
  * @param denoFlags Existing Deno CLI flags, if any.
  * @param memoryMb Optional memory limit in MiB.
@@ -386,11 +405,22 @@ export function denoFlagsWithMemoryLimit(
   if (memoryMb === undefined) return denoFlags;
   const mb = normalizeHeapMb(memoryMb);
   const existing = denoFlags ? [...denoFlags] : [];
-  const idx = existing.findIndex((f) => f.startsWith("--v8-flags="));
-  if (idx >= 0) {
-    const raw = existing[idx].slice("--v8-flags=".length);
-    if (hasMaxOldSpaceFlag(raw)) return existing;
-    existing[idx] = raw === ""
+  let firstV8Idx = -1;
+  let tightenedAny = false;
+  for (let i = 0; i < existing.length; i++) {
+    if (!existing[i].startsWith("--v8-flags=")) continue;
+    if (firstV8Idx < 0) firstV8Idx = i;
+    const raw = existing[i].slice("--v8-flags=".length);
+    const { result, found } = tightenMaxOldSpaceFlags(raw, mb);
+    if (found) {
+      existing[i] = `--v8-flags=${result}`;
+      tightenedAny = true;
+    }
+  }
+  if (tightenedAny) return existing;
+  if (firstV8Idx >= 0) {
+    const raw = existing[firstV8Idx].slice("--v8-flags=".length);
+    existing[firstV8Idx] = raw.trim() === ""
       ? `--v8-flags=--max-old-space-size=${mb}`
       : `--v8-flags=${raw},--max-old-space-size=${mb}`;
     return existing;
@@ -400,8 +430,9 @@ export function denoFlagsWithMemoryLimit(
 }
 
 /**
- * Merge `--max-old-space-size=<mb>` into a `DENO_V8_FLAGS` environment variable string unless it
- * already specifies `--max-old-space-size`.
+ * Merge `--max-old-space-size=<mb>` into a `DENO_V8_FLAGS` environment variable string, tightening
+ * any existing `--max-old-space-size=<existing>` to `Math.min(existing, mb)` so an ambient
+ * `DENO_V8_FLAGS` cannot silently override a tighter `memoryMb`.
  *
  * @param existing Existing `DENO_V8_FLAGS` value, if any.
  * @param memoryMb Optional memory limit in MiB.
@@ -413,9 +444,11 @@ export function mergeDenoV8FlagsEnv(
 ): string | undefined {
   if (memoryMb === undefined) return existing;
   const mb = normalizeHeapMb(memoryMb);
-  if (existing && hasMaxOldSpaceFlag(existing)) return existing;
   const heapFlag = `--max-old-space-size=${mb}`;
-  return existing && existing.trim() !== "" ? `${existing},${heapFlag}` : heapFlag;
+  if (!existing || existing.trim() === "") return heapFlag;
+  const { result, found } = tightenMaxOldSpaceFlags(existing, mb);
+  if (found) return result;
+  return `${existing},${heapFlag}`;
 }
 
 /**

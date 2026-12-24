@@ -30,6 +30,9 @@ import { revealOffscreenChildren } from "./begin-work.ts";
 import { setActivitySupport } from "./activity-support.ts";
 import { runCommitEffects } from "./commit.ts";
 import { setParkingEffects } from "./hooks-dispatcher.ts";
+import { installConcurrentRuntime } from "./concurrent-runtime.ts";
+import { createOffscreenRuntime } from "./offscreen-runtime.ts";
+import { installOffscreenRuntime } from "./work-loop.ts";
 
 function activityChildren(wip: Fiber): VNodeChildren {
   return (wip.vnode.props?.children ?? null) as VNodeChildren;
@@ -123,5 +126,7 @@ function park(fibers: Fiber[]): void {
  * server and tests install it directly. Idempotent.
  */
 export function installActivitySupport(): void {
+  installConcurrentRuntime();
+  installOffscreenRuntime(createOffscreenRuntime);
   setActivitySupport({ begin: beginActivity, park });
 }

@@ -324,10 +324,50 @@ function bySpecificity(
   return a.routePath < b.routePath ? -1 : a.routePath > b.routePath ? 1 : 0;
 }
 
-/** Mutable collection the walk appends discovered routes into. */
-interface WalkOut {
+/** Bounded concurrency for parallel `Deno.readDir` calls during {@linkcode scanRoutes}. */
+const WALK_READ_CONCURRENCY = 24;
+
+/** FIFO concurrency limiter for leaf filesystem operations (never held across recursion). */
+function createReadGate(limit: number): <T>(fn: () => Promise<T>) => Promise<T> {
+  let active = 0;
+  const waiters: Array<() => void> = [];
+  return async <T>(fn: () => Promise<T>): Promise<T> => {
+    if (active >= limit) await new Promise<void>((r) => waiters.push(r));
+    active++;
+    try {
+      return await fn();
+    } finally {
+      active--;
+      waiters.shift()?.();
+    }
+  };
+}
+
+/** Read a directory's entries sorted by basename for deterministic traversal and tie-breaking. */
+async function readDirSorted(dir: string): Promise<Deno.DirEntry[]> {
+  const entries: Deno.DirEntry[] = [];
+  for await (const entry of Deno.readDir(dir)) entries.push(entry);
+  entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+  return entries;
+}
+
+/** Find a directory's `default.*` file among its already-read entries, if any. */
+function defaultFileIn(dir: string, entries: readonly Deno.DirEntry[]): string | null {
+  const re = conv("default");
+  const found = entries.find((e) => e.isFile && re.test(e.name));
+  return found ? join(dir, found.name) : null;
+}
+
+/** Mutable branch output produced by walking one subtree; merged in deterministic order. */
+interface WalkBranch {
   pages: PageRoute[];
   api: ApiRoute[];
+  imageRoutes: Array<[string, string]>;
+}
+
+/** Shared bounded-concurrency state for one {@linkcode scanRoutes} run. */
+interface WalkState {
+  readonly readGate: <T>(fn: () => Promise<T>) => Promise<T>;
 }
 
 /** Everything a directory inherits from its ancestors during the walk. */
@@ -342,11 +382,6 @@ interface WalkFrame {
   boundaries: Boundaries;
   metaImages: MetaImages;
   intercept: Intercept | undefined;
-}
-
-/** Per-scan state: URL path → file for nested (non-root) metadata images. */
-interface ScanCtx {
-  imageRoutes: Map<string, string>;
 }
 
 /** A fresh frame rooted at `segments` (the app root, or a parallel slot's subtree). */
@@ -392,24 +427,26 @@ export async function scanRoutes(
   appDir: string,
   options: ScanRoutesOptions = {},
 ): Promise<RouteManifest> {
-  const out: WalkOut = { pages: [], api: [] };
   // No `app/` tree → no App Router routes. A Pages Router app (served by the
   // `@denext/pages-router` plugin) has only `pages/`, so return an empty manifest
   // rather than throwing on the missing directory — the plugin's request handler
   // (wired as the app's `matchExternal`) serves every route.
   if (!(await isDirectory(appDir))) {
-    return { ...out, rootLayout: null, rootNotFound: null, rootGlobalError: null };
+    return { pages: [], api: [], rootLayout: null, rootNotFound: null, rootGlobalError: null };
   }
-  const ctx: ScanCtx = { imageRoutes: new Map() };
-  await walk(ctx, appDir, rootFrame([]), out);
+  const state: WalkState = { readGate: createReadGate(WALK_READ_CONCURRENCY) };
+  const rootEntries = await state.readGate(() => readDirSorted(appDir));
+  const branch = await walk(state, appDir, rootFrame([]), rootEntries);
+  const imageRoutes = new Map<string, string>(branch.imageRoutes);
   // Most-specific routes first so the matcher can return on first hit.
-  out.pages.sort(bySpecificity);
-  out.api.sort(bySpecificity);
+  branch.pages.sort(bySpecificity);
+  branch.api.sort(bySpecificity);
   const manifest: RouteManifest = {
-    ...out,
-    rootLayout: out.pages.find((p) => p.layoutChain.length > 0)?.layoutChain[0] ?? null,
-    ...(await rootFiles(appDir)),
-    imageRoutes: ctx.imageRoutes.size > 0 ? ctx.imageRoutes : undefined,
+    pages: branch.pages,
+    api: branch.api,
+    rootLayout: branch.pages.find((p) => p.layoutChain.length > 0)?.layoutChain[0] ?? null,
+    ...extractRootFiles(appDir, rootEntries),
+    imageRoutes: imageRoutes.size > 0 ? imageRoutes : undefined,
   };
   // Route-synthesis hooks may add or adjust routes; re-sort afterward. With no
   // hooks registered this is a no-op on already-sorted arrays. Hooks may be async
@@ -421,20 +458,33 @@ export async function scanRoutes(
   return manifest;
 }
 
-/** Walk one directory: its slots, its own routes, then its child directories. */
-async function walk(ctx: ScanCtx, dir: string, frame: WalkFrame, out: WalkOut): Promise<void> {
-  const entries: Deno.DirEntry[] = [];
-  for await (const entry of Deno.readDir(dir)) entries.push(entry);
-  const slots = await scanSlots(ctx, dir, entries, frame.segments);
-  const here = levelFrame(ctx, dir, entries, frame, slots);
-  collectRoutes(dir, entries, here, slots, out);
-  await synthesizeSlotRoutes(dir, here, slots, out);
-  for (const entry of entries) {
-    // Parallel slots are scanned above, not walked as standalone routes; a `_private`
-    // folder (Next.js convention) is colocated code that is never routable.
-    if (!entry.isDirectory || parseSlot(entry.name) || isPrivateFolder(entry.name)) continue;
-    await walk(ctx, join(dir, entry.name), childFrame(here, entry.name), out);
+/** Walk one directory: its slots, its own routes, then its child directories in parallel. */
+async function walk(
+  state: WalkState,
+  dir: string,
+  frame: WalkFrame,
+  preReadEntries?: Deno.DirEntry[],
+): Promise<WalkBranch> {
+  const entries = preReadEntries ?? await state.readGate(() => readDirSorted(dir));
+  const branch: WalkBranch = { pages: [], api: [], imageRoutes: [] };
+  const slots = await scanSlots(state, dir, entries, frame.segments, branch.imageRoutes);
+  const here = levelFrame(branch.imageRoutes, dir, entries, frame, slots);
+  collectRoutes(dir, entries, here, slots, branch);
+  synthesizeSlotRoutes(dir, entries, here, slots, branch);
+  const childDirs = entries.filter(
+    (e) => e.isDirectory && !parseSlot(e.name) && !isPrivateFolder(e.name),
+  );
+  if (childDirs.length > 0) {
+    const children = await Promise.all(
+      childDirs.map((entry) => walk(state, join(dir, entry.name), childFrame(here, entry.name))),
+    );
+    for (const child of children) {
+      branch.pages.push(...child.pages);
+      branch.api.push(...child.api);
+      branch.imageRoutes.push(...child.imageRoutes);
+    }
   }
+  return branch;
 }
 
 /**
@@ -444,31 +494,38 @@ async function walk(ctx: ScanCtx, dir: string, frame: WalkFrame, out: WalkOut): 
  * layout wraps the slot as a named prop).
  */
 async function scanSlots(
-  ctx: ScanCtx,
+  state: WalkState,
   dir: string,
   entries: Deno.DirEntry[],
   segments: Segment[],
+  imageRoutes: Array<[string, string]>,
 ): Promise<Record<string, SlotRoutes> | undefined> {
-  const slots: Record<string, SlotRoutes> = {};
+  const slotEntries: Array<{ slot: string; slotDir: string }> = [];
   for (const entry of entries) {
     if (!entry.isDirectory) continue;
     const slot = parseSlot(entry.name);
     if (!slot || slot === "children") continue;
-    const slotDir = join(dir, entry.name);
-    const slotOut: WalkOut = { pages: [], api: [] };
-    await walk(ctx, slotDir, rootFrame(segments), slotOut);
-    slotOut.pages.sort(bySpecificity);
-    slots[slot] = { pages: slotOut.pages, default: await slotDefault(slotDir) };
+    slotEntries.push({ slot, slotDir: join(dir, entry.name) });
   }
-  return Object.keys(slots).length > 0 ? slots : undefined;
-}
-
-/** A slot's `default.*` fallback file, if any. */
-async function slotDefault(slotDir: string): Promise<string | null> {
-  for await (const e of Deno.readDir(slotDir)) {
-    if (e.isFile && conv("default").test(e.name)) return join(slotDir, e.name);
+  if (slotEntries.length === 0) return undefined;
+  const scanned = await Promise.all(
+    slotEntries.map(async ({ slot, slotDir }) => {
+      const slotDirEntries = await state.readGate(() => readDirSorted(slotDir));
+      const slotOut = await walk(state, slotDir, rootFrame(segments), slotDirEntries);
+      slotOut.pages.sort(bySpecificity);
+      return {
+        slot,
+        routes: { pages: slotOut.pages, default: defaultFileIn(slotDir, slotDirEntries) },
+        imageRoutes: slotOut.imageRoutes,
+      };
+    }),
+  );
+  const slots: Record<string, SlotRoutes> = {};
+  for (const { slot, routes, imageRoutes: slotImages } of scanned) {
+    slots[slot] = routes;
+    imageRoutes.push(...slotImages);
   }
-  return null;
+  return slots;
 }
 
 /**
@@ -477,7 +534,7 @@ async function slotDefault(slotDir: string): Promise<string | null> {
  * beneath that layout.
  */
 function levelFrame(
-  ctx: ScanCtx,
+  imageRoutes: Array<[string, string]>,
   dir: string,
   entries: Deno.DirEntry[],
   frame: WalkFrame,
@@ -489,19 +546,18 @@ function levelFrame(
   };
   const layoutFile = fileHere(conv("layout"));
   const templateFile = fileHere(conv("template"));
+  const ownBoundaries: Boundaries = { ...EMPTY_BOUNDARIES };
   const boundaries: Boundaries = { ...frame.boundaries };
   for (const [key, name] of BOUNDARY_CONVENTIONS) {
-    boundaries[key] = fileHere(conv(name)) ?? frame.boundaries[key];
+    const own = fileHere(conv(name));
+    ownBoundaries[key] = own;
+    boundaries[key] = own ?? frame.boundaries[key];
   }
   const level: SegmentLevel = {
     depth: frame.segments.length,
     layout: layoutFile,
     template: templateFile,
-    loading: fileHere(conv("loading")),
-    error: fileHere(conv("error")),
-    notFound: fileHere(conv("not-found")),
-    forbidden: fileHere(conv("forbidden")),
-    unauthorized: fileHere(conv("unauthorized")),
+    ...ownBoundaries,
   };
   const hasLevel = level.layout || level.template || level.loading || level.error ||
     level.notFound || level.forbidden || level.unauthorized;
@@ -513,7 +569,7 @@ function levelFrame(
     templateChain: templateFile ? [...frame.templateChain, templateFile] : frame.templateChain,
     levels: hasLevel ? [...frame.levels, level] : frame.levels,
     boundaries,
-    metaImages: nestedMetaImages(ctx, fileHere, frame),
+    metaImages: nestedMetaImages(imageRoutes, fileHere, frame),
   };
 }
 
@@ -525,7 +581,7 @@ function levelFrame(
  * + manifest.openGraphImage.
  */
 function nestedMetaImages(
-  ctx: ScanCtx,
+  imageRoutes: Array<[string, string]>,
   fileHere: (re: RegExp) => string | null,
   frame: WalkFrame,
 ): MetaImages {
@@ -538,12 +594,12 @@ function nestedMetaImages(
   const ogFile = fileHere(conv("opengraph-image"));
   if (ogFile) {
     next.openGraphImage = segPath + OPENGRAPH_IMAGE_SUFFIX;
-    ctx.imageRoutes.set(next.openGraphImage, ogFile);
+    imageRoutes.push([next.openGraphImage, ogFile]);
   }
   const twFile = fileHere(conv("twitter-image"));
   if (twFile) {
     next.twitterImage = segPath + TWITTER_IMAGE_SUFFIX;
-    ctx.imageRoutes.set(next.twitterImage, twFile);
+    imageRoutes.push([next.twitterImage, twFile]);
   }
   return next;
 }
@@ -554,13 +610,15 @@ function collectRoutes(
   entries: Deno.DirEntry[],
   here: WalkFrame,
   slots: Record<string, SlotRoutes> | undefined,
-  out: WalkOut,
+  out: WalkBranch,
 ): void {
+  const pageRe = conv("page");
+  const routeRe = conv("route");
   for (const entry of entries) {
     if (!entry.isFile) continue;
-    if (conv("page").test(entry.name)) {
+    if (pageRe.test(entry.name)) {
       out.pages.push(pageRoute(join(dir, entry.name), here, slots));
-    } else if (conv("route").test(entry.name)) {
+    } else if (routeRe.test(entry.name)) {
       out.api.push({
         kind: "api",
         pattern: here.segments,
@@ -578,14 +636,15 @@ function collectRoutes(
  * 404, as in Next). Synthesize the page route with the default as its component so the URL
  * matches; the slot content itself is picked per URL by the layout's `layoutSlots`.
  */
-async function synthesizeSlotRoutes(
+function synthesizeSlotRoutes(
   dir: string,
+  entries: readonly Deno.DirEntry[],
   here: WalkFrame,
   slots: Record<string, SlotRoutes> | undefined,
-  out: WalkOut,
-): Promise<void> {
+  out: WalkBranch,
+): void {
   if (!slots) return;
-  const fallback = await slotDefault(dir);
+  const fallback = defaultFileIn(dir, entries);
   if (!fallback) return;
   const seen = new Set(out.pages.map((p) => p.routePath));
   for (const slot of Object.values(slots)) {
@@ -658,10 +717,10 @@ type RootFiles = Pick<
 
 /**
  * Root-level files applying to otherwise-unmatched routes / the whole tree, plus the
- * metadata-file conventions served at well-known URLs. First match wins per slot; an
- * unreadable `appDir` leaves every slot null.
+ * metadata-file conventions served at well-known URLs, extracted directly from the root
+ * directory entries already read by {@linkcode scanRoutes}. First match wins per slot.
  */
-async function rootFiles(appDir: string): Promise<RootFiles> {
+function extractRootFiles(appDir: string, entries: readonly Deno.DirEntry[]): RootFiles {
   const found: RootFiles = {
     rootNotFound: null,
     rootGlobalError: null,
@@ -674,12 +733,8 @@ async function rootFiles(appDir: string): Promise<RootFiles> {
     appleIcon: null,
     twitterImage: null,
   };
-  try {
-    for await (const entry of Deno.readDir(appDir)) {
-      if (entry.isFile) claimRootFile(found, entry.name, join(appDir, entry.name));
-    }
-  } catch {
-    // appDir unreadable — leave null.
+  for (const entry of entries) {
+    if (entry.isFile) claimRootFile(found, entry.name, join(appDir, entry.name));
   }
   return found;
 }

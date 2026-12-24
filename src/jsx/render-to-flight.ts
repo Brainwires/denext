@@ -19,7 +19,6 @@ import { ERROR_BOUNDARY } from "../runtime/error-boundary.ts";
 import { clientRefOf } from "../runtime/client-reference.ts";
 import { rootScope, scopePrefix } from "./tree-id.ts";
 import {
-  childList,
   flightBoundary,
   flightClientRef,
   flightHost,
@@ -32,6 +31,7 @@ import {
   type Serialized,
   serializeFlightProps,
   serializeFlightValue,
+  type ValueSerializer,
 } from "./render-shared.ts";
 import type { IdHolder } from "./render-to-string.ts";
 import { hostTagOf } from "./host-tag.ts";
@@ -198,6 +198,10 @@ interface FlightCtx {
   dispatcher: Dispatcher;
   /** The current id scope (shared with the dispatcher's `useId`). */
   ids: IdHolder;
+  /** Cached value serializer adapter (allocated once per render pass). */
+  valueSerializer: ValueSerializer;
+  /** Bound prop-value serializer callback (avoids per-element closure allocation). */
+  serializeVal: (value: unknown) => Serialized | Promise<Serialized>;
 }
 
 /**
@@ -211,7 +215,18 @@ export async function renderToFlight(node: VNodeChildren): Promise<FlightNode> {
   const scopes: ProviderScope[] = [];
   const ids: IdHolder = { scope: rootScope() };
   const dispatcher = createSSRDispatcher(scopes, ids);
-  const ctx: FlightCtx = { scopes, dispatcher, ids };
+  const ctx: FlightCtx = {
+    scopes,
+    dispatcher,
+    ids,
+    valueSerializer: null!,
+    serializeVal: null!,
+  };
+  ctx.valueSerializer = {
+    value: (v) => serializeFlightValue(v, ctx.valueSerializer),
+    vnode: (n) => flightVNode(n, ctx) as FlightValue | Promise<FlightValue>,
+  };
+  ctx.serializeVal = ctx.valueSerializer.value;
   const prev = setDispatcher(dispatcher);
   try {
     return await flightChild(node as VNodeChild, ctx);
@@ -221,19 +236,55 @@ export async function renderToFlight(node: VNodeChildren): Promise<FlightNode> {
 }
 
 // Children render **sequentially** (not Promise.all): each component consumes its
-// slot in depth-first order, so its path-based useId matches the client's DFS. This
-// matches renderToString, which already awaits siblings in order.
-async function flightChildren(children: VNodeChildren, ctx: FlightCtx): Promise<FlightNode[]> {
-  const arr = childList(children);
-  const out: FlightNode[] = [];
-  for (const c of arr) out.push(await flightChild(c, ctx));
+// slot in depth-first order, so its path-based useId matches the client's DFS. Stays
+// synchronous until a child returns a Promise, matching renderToString.
+function flightChildren(
+  children: VNodeChildren,
+  ctx: FlightCtx,
+): FlightNode[] | Promise<FlightNode[]> {
+  if (children == null) return [];
+  if (Array.isArray(children)) return flightChildrenArray(children as VNodeChild[], ctx);
+  const items = iterableChildren(children);
+  if (items) return flightChildrenArray(items as VNodeChild[], ctx);
+  const single = flightChild(children as VNodeChild, ctx);
+  return isThenable(single) ? (single as Promise<FlightNode>).then((v) => [v]) : [single];
+}
+
+function flightChildrenArray(
+  arr: VNodeChild[],
+  ctx: FlightCtx,
+): FlightNode[] | Promise<FlightNode[]> {
+  const len = arr.length;
+  if (len === 0) return [];
+  const out = new Array<FlightNode>(len);
+  for (let i = 0; i < len; i++) {
+    const r = flightChild(arr[i], ctx);
+    if (isThenable(r)) {
+      return finishFlightChildren(arr, i, out, r as Promise<FlightNode>, ctx);
+    }
+    out[i] = r;
+  }
+  return out;
+}
+
+async function finishFlightChildren(
+  arr: VNodeChild[],
+  start: number,
+  out: FlightNode[],
+  first: Promise<FlightNode>,
+  ctx: FlightCtx,
+): Promise<FlightNode[]> {
+  out[start] = await first;
+  for (let i = start + 1; i < arr.length; i++) {
+    out[i] = await flightChild(arr[i], ctx);
+  }
   return out;
 }
 
 function flightChild(child: VNodeChild, ctx: FlightCtx): FlightNode | Promise<FlightNode> {
   const prim = flightPrimitiveChild(child);
   if (prim !== undefined) return prim;
-  if (Array.isArray(child)) return flightChildren(child, ctx);
+  if (Array.isArray(child)) return flightChildrenArray(child as VNodeChild[], ctx);
   return flightObject(child as object, ctx);
 }
 
@@ -243,14 +294,14 @@ function flightChild(child: VNodeChild, ctx: FlightCtx): FlightNode | Promise<Fl
  */
 function flightObject(child: object, ctx: FlightCtx): FlightNode | Promise<FlightNode> {
   const items = iterableChildren(child);
-  if (items) return flightChildren(items as VNodeChild[], ctx);
+  if (items) return flightChildrenArray(items as VNodeChild[], ctx);
   if (isThenable(child)) {
     return (child as Promise<VNodeChild>).then((resolved) => flightChild(resolved, ctx));
   }
   return flightVNode(child as VNode, ctx);
 }
 
-async function flightVNode(node: VNode, ctx: FlightCtx): Promise<FlightNode> {
+function flightVNode(node: VNode, ctx: FlightCtx): FlightNode | Promise<FlightNode> {
   const { type } = node;
   // Null `props` (some npm libs) is treated as {} — parity with render-to-string.
   const props = node.props ?? {};
@@ -271,23 +322,50 @@ async function flightVNode(node: VNode, ctx: FlightCtx): Promise<FlightNode> {
   if (isComponentType(type)) return flightComponent(type, props, ctx);
   // Intrinsic host element.
   const tag = hostTagOf(node);
-  const p = await serializeProps(props, ctx);
-  return flightHost(tag, p, await flightChildren(props.children, ctx), node.key);
+  const p = serializeFlightProps(props, ctx.serializeVal);
+  if (isThenable(p)) {
+    return (p as Promise<FlightProps>).then((rp) =>
+      finishFlightHost(tag, rp, props.children, node.key, ctx)
+    );
+  }
+  return finishFlightHost(tag, p, props.children, node.key, ctx);
+}
+
+function finishFlightHost(
+  tag: string,
+  p: FlightProps,
+  children: VNodeChildren,
+  key: unknown,
+  ctx: FlightCtx,
+): FlightNode | Promise<FlightNode> {
+  const c = flightChildren(children, ctx);
+  return isThenable(c)
+    ? (c as Promise<FlightNode[]>).then((rc) => flightHost(tag, p, rc, key))
+    : flightHost(tag, p, c, key);
 }
 
 /** A fragment, or a context provider whose scope wraps its children. */
-async function flightFragment(
+function flightFragment(
   props: Record<string, unknown>,
   ctx: FlightCtx,
-): Promise<FlightNode> {
+): FlightNode | Promise<FlightNode> {
   const scope = providerScopeOf(props);
   if (!scope) return flightChildren(props.children as VNodeChildren, ctx);
   ctx.scopes.push(scope);
+  let res: FlightNode | Promise<FlightNode>;
   try {
-    return await flightChildren(props.children as VNodeChildren, ctx);
-  } finally {
+    res = flightChildren(props.children as VNodeChildren, ctx);
+  } catch (err) {
     ctx.scopes.pop();
+    throw err;
   }
+  if (isThenable(res)) {
+    return (res as Promise<FlightNode>).finally(() => {
+      ctx.scopes.pop();
+    });
+  }
+  ctx.scopes.pop();
+  return res;
 }
 
 /** Error boundary (see {@link renderErrorBoundaryWith}). */
@@ -308,42 +386,64 @@ async function flightErrorBoundary(
  * consuming a slot in its parent's scope, so ids derive from tree position. A `"use client"`
  * component is NOT invoked: it emits a reference tagged with its path prefix (so the island
  * seeds the same scope on the client), and its props/children render in the island's scope.
- * A server component is invoked and expanded.
+ * A server component is invoked and expanded. Stays synchronous on sync components.
  */
-async function flightComponent(
+function flightComponent(
   type: unknown,
   props: Record<string, unknown>,
   ctx: FlightCtx,
-): Promise<FlightNode> {
+): FlightNode | Promise<FlightNode> {
   const { parent, scope } = pushScope(ctx.ids);
+  let res: FlightNode | Promise<FlightNode>;
   try {
     const ref = clientRefOf(type);
     if (ref) {
-      const p = await serializeProps(props, ctx);
-      const children = await flightChildren(props.children as VNodeChildren, ctx);
-      return flightClientRef(ref.id, p, scopePrefix(scope), children, props.key);
+      res = flightClientComponent(ref.id, props, scopePrefix(scope), ctx);
+    } else {
+      setDispatcher(ctx.dispatcher);
+      const invoked = invokeServerComponent(type, props, ctx.scopes);
+      res = isThenable(invoked)
+        ? (invoked as Promise<VNodeChild>).then((v) => flightChild(v, ctx))
+        : flightChild(invoked as VNodeChild, ctx);
     }
-    setDispatcher(ctx.dispatcher);
-    return await flightChild(await invokeServerComponent(type, props, ctx.scopes), ctx);
-  } finally {
+  } catch (err) {
     ctx.ids.scope = parent;
+    throw err;
   }
+  if (isThenable(res)) {
+    return (res as Promise<FlightNode>).finally(() => {
+      ctx.ids.scope = parent;
+    });
+  }
+  ctx.ids.scope = parent;
+  return res;
 }
 
-function serializeProps(
+function flightClientComponent(
+  id: string,
   props: Record<string, unknown>,
+  prefix: string,
   ctx: FlightCtx,
-): FlightProps | Promise<FlightProps> {
-  return serializeFlightProps(props, (v) => serializeValue(v, ctx));
+): FlightNode | Promise<FlightNode> {
+  const p = serializeFlightProps(props, ctx.serializeVal);
+  if (isThenable(p)) {
+    return (p as Promise<FlightProps>).then((rp) =>
+      finishFlightClient(id, rp, prefix, props.children as VNodeChildren, props.key, ctx)
+    );
+  }
+  return finishFlightClient(id, p, prefix, props.children as VNodeChildren, props.key, ctx);
 }
 
-/**
- * Leaf cases (primitives, action/qrl refs, dropped functions, Date, thenables) are shared
- * across every Flight serializer; a VNode-valued prop (`icon={<Icon/>}`) is a Flight node.
- */
-function serializeValue(value: unknown, ctx: FlightCtx): Serialized | Promise<Serialized> {
-  return serializeFlightValue(value, {
-    value: (v) => serializeValue(v, ctx),
-    vnode: (n) => flightVNode(n, ctx) as FlightValue | Promise<FlightValue>,
-  });
+function finishFlightClient(
+  id: string,
+  p: FlightProps,
+  prefix: string,
+  children: VNodeChildren,
+  key: unknown,
+  ctx: FlightCtx,
+): FlightNode | Promise<FlightNode> {
+  const c = flightChildren(children, ctx);
+  return isThenable(c)
+    ? (c as Promise<FlightNode[]>).then((rc) => flightClientRef(id, p, prefix, rc, key))
+    : flightClientRef(id, p, prefix, c, key);
 }

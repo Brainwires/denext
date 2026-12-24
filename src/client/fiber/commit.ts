@@ -1,7 +1,7 @@
 // Commit phase: the ordered mutation / placement / effect phases of commitRoot,
 // deletion, Offscreen visibility, profilers and the passive-effect queue.
 
-import { preactCommitHook, preactOptions } from "./preact-options-seam.ts";
+import { preactCommitHook, preactLifecycle, preactOptions } from "./preact-options-seam.ts";
 import { postTask } from "./post-task.ts";
 import type { RootHandle } from "./state.ts";
 import {
@@ -30,22 +30,44 @@ import {
   collectDom,
   type CommitEffect,
   DidRenderBit,
+  DirectChildSync,
   type Fiber,
-  fiberExt,
   hasBit,
   type HookCell,
   NoFlags,
   NoLane,
   OffscreenBit,
-  Placement,
   placePortalChildren,
   RefAttach,
-  ShowingFallbackBit,
   Snapshot,
   syncChildren,
   UnmountedBit,
   Update,
 } from "./fiber.ts";
+
+declare const __DENEXT_DEV__: boolean | undefined;
+
+/** Commit-time offscreen visibility visitor, installed by `work-loop.ts` from `offscreen-runtime.ts`. */
+let offscreenApply: ((f: Fiber) => void) | null = null;
+
+/** Install the offscreen visibility commit visitor from `offscreen-runtime.ts`. */
+export function setOffscreenCommit(fn: ((f: Fiber) => void) | null): void {
+  offscreenApply = fn;
+}
+
+/** Helpers `work-loop.ts` injects into `createOffscreenRuntime`. */
+export const offscreenCommitDeps = {
+  collectDom,
+  onEffectError: scheduleEffectError,
+  setClassVisible: (fiber: Fiber, reveal: boolean) => {
+    if (__DENEXT_CLASS_COMPONENTS__) getClassSupport()!.setClassVisible(fiber as never, reveal);
+  },
+  detachRef,
+  updateRef,
+  fragmentRef: (fiber: Fiber, reveal: boolean) => {
+    fragmentRefs?.(fiber, reveal);
+  },
+};
 
 /** 1. Before mutation: class getSnapshotBeforeUpdate. */
 function commitBeforeMutation(wipRoot: Fiber): void {
@@ -135,9 +157,11 @@ function commitPlacement(handle: RootHandle, wipRoot: Fiber): void {
   // A document root (global-error hydration) shares the container with the doctype — a node the
   // reconciler didn't insert — so PLACE its children (never prune foreign siblings) rather than
   // sync, which would strip the doctype. Every other root exclusively owns its container.
-  if (handle.documentRoot) placePortalChildren(handle.container, childrenDom(wipRoot));
-  else syncChildren(handle.container, childrenDom(wipRoot));
-  walkFlagged(wipRoot, Placement | ChildDeletion | ChildrenChanged, (f) => {
+  if (wipRoot.alternate === null || needsSync(wipRoot)) {
+    if (handle.documentRoot) placePortalChildren(handle.container, childrenDom(wipRoot));
+    else syncChildren(handle.container, childrenDom(wipRoot));
+  }
+  walkFlagged(wipRoot, DirectChildSync, (f) => {
     if (
       f.tag === "host" &&
       (f.alternate !== null || (f.flags & ChildrenChanged) !== 0) &&
@@ -255,23 +279,6 @@ function commitLayoutEffects(effects: Fiber[]): void {
   if (pendingPassive.length > 0) schedulePassiveFlush();
 }
 
-/** A fiber Preact has a vnode for: a component, an element or a text node. */
-function isPreactVNodeFiber(f: Fiber): boolean {
-  return f.tag === "component" || f.tag === "host" || f.tag === "text";
-}
-
-/**
- * Call `diffed` for each fiber of the commit that rendered or changed, post-order (a vnode's
- * children before it, as Preact's diff finishes them), descending only into touched subtrees.
- */
-function reportDiffed(f: Fiber, diffed: (vnode: unknown) => void): void {
-  if (f.subtreeFlags !== NoFlags) {
-    for (let c = f.child; c !== null; c = c.sibling) reportDiffed(c, diffed);
-  }
-  const touched = (f.bits & DidRenderBit) !== 0 || f.flags !== NoFlags;
-  if (touched && isPreactVNodeFiber(f)) diffed(f.vnode);
-}
-
 let commits = 0;
 
 /**
@@ -299,13 +306,12 @@ export function commitRoot(handle: RootHandle, wipRoot: Fiber): void {
   const parked: Fiber[] = [];
   collectEffects(wipRoot, layoutFibers, parked);
   // Preact's `options.diffed`: each vnode this commit rendered or changed, child before parent.
-  const diffed = preactOptions?.diffed;
-  if (diffed) reportDiffed(wipRoot, diffed);
+  preactLifecycle?.diffed(wipRoot);
   clearCommittedFlags(wipRoot);
   // 4c. Offscreen visibility: hide the primary portion of a boundary that re-suspended
   //     urgently (display:none, kept mounted so its state survives), and restore it on
   //     reveal. Skipped entirely unless a boundary changed Offscreen state this commit.
-  if (takeOffscreen()) walk(wipRoot, applyOffscreenVisibility);
+  if (takeOffscreen() && offscreenApply) walk(wipRoot, offscreenApply);
   // Effects under a hidden <Activity> are parked (mounted on reveal) by its gated runtime.
   if (parked.length > 0) getActivitySupport()!.park(parked);
   commitLayoutEffects(layoutFibers);
@@ -314,7 +320,7 @@ export function commitRoot(handle: RootHandle, wipRoot: Fiber): void {
   // 5b. Profiler onRender.
   profilerCommit?.(wipRoot);
   // 6. DevTools.
-  runCommitReport(handle);
+  if (typeof __DENEXT_DEV__ === "undefined" || __DENEXT_DEV__) runCommitReport(handle);
   // 7. A store-driven commit runs its passive effects now, as React does for a SyncLane
   //    commit: a store that reclaims an unsubscribed entry on its next task (an atom
   //    registry) must see the re-subscription first, or the rebuilt entry reads as a
@@ -322,177 +328,6 @@ export function commitRoot(handle: RootHandle, wipRoot: Fiber): void {
   if (handle.syncPassive) {
     handle.syncPassive = false;
     flushPassiveEffects();
-  }
-}
-
-/**
- * Prior `style` attribute of each element hidden by Offscreen, so reveal restores it
- * exactly (an element may carry its own inline `style`, e.g. `display:flex`). `null`
- * means the element had no `style` attribute before it was hidden.
- */
-const offscreenPrevStyle = new WeakMap<Element, string | null>();
-
-/**
- * Commit-time visibility for an Offscreen Suspense boundary. On its first Offscreen
- * commit, hide the DOM of its primary portion (the first `primaryCount` children) with
- * an inline `display:none !important` (matching React, which overrides author CSS —
- * unlike the `hidden` attribute, which `[hidden]{display:…}` rules can defeat); on
- * reveal, restore each element's prior inline style. The subtree stays mounted
- * throughout, so its state lives.
- */
-/**
- * Hide one element with inline `display:none !important`, remembering its prior style.
- * Appended at the end so the declaration wins over any prior `display` in the element's
- * own inline style (later + `!important` declaration wins).
- */
-function hideElement(el: Element): void {
-  const prev = el.getAttribute("style");
-  offscreenPrevStyle.set(el, prev);
-  const trimmed = prev?.trim() ?? "";
-  const base = trimmed === "" ? "" : (trimmed.endsWith(";") ? trimmed : trimmed + ";");
-  el.setAttribute("style", base + "display:none !important");
-}
-
-/** Undo {@linkcode hideElement}: restore the prior inline style (or remove it). */
-function restoreElement(el: Element): void {
-  const prev = offscreenPrevStyle.get(el);
-  if (prev == null) el.removeAttribute("style");
-  else el.setAttribute("style", prev);
-  offscreenPrevStyle.delete(el);
-}
-
-/** The hidden elements still in `dom`; one removed while hidden is forgotten. */
-function stillHidden(hidden: Element[] | undefined, dom: (Element | Text)[]): Element[] {
-  const live = new Set<Node>(dom);
-  const els: Element[] = [];
-  for (const el of hidden ?? []) {
-    if (live.has(el)) els.push(el);
-    else offscreenPrevStyle.delete(el);
-  }
-  return els;
-}
-
-/**
- * Hide the primary DOM. The first hide also disconnects its effects — a timer or
- * subscription registered in the hidden subtree must stop while it's offscreen (state in
- * useState/useRef cells is untouched, so it survives the reveal). A later commit while
- * still hidden (a hidden `<Activity>` gained a child) hides only the elements it added, and
- * forgets the ones it removed: a long-hidden list would otherwise keep every element it ever had.
- */
-function hideOffscreenPrimary(f: Fiber): void {
-  const x = fiberExt(f);
-  const first = x.hiddenEls == null;
-  const dom: (Element | Text)[] = [];
-  let c = f.child;
-  for (let i = 0; c !== null && i < x.primaryCount!; c = c.sibling, i++) {
-    collectDom(c, dom);
-    if (first) setSubtreeVisible(c, false);
-  }
-  const els = stillHidden(x.hiddenEls, dom);
-  for (const n of dom) {
-    if (n.nodeType !== 1 || offscreenPrevStyle.has(n as Element)) continue;
-    hideElement(n as Element);
-    els.push(n as Element);
-  }
-  x.hiddenEls = els;
-}
-
-/**
- * Reveal: restore the DOM and reconnect the effects torn down on hide. By now beginWork
- * has cleared primaryCount and reconciled just the primary content, so every child of
- * `f` is a revealed primary fiber.
- */
-function revealOffscreenPrimary(f: Fiber): void {
-  const x = f.ext!;
-  for (const el of x.hiddenEls!) restoreElement(el);
-  x.hiddenEls = undefined;
-  for (let c = f.child; c !== null; c = c.sibling) setSubtreeVisible(c, true);
-}
-
-function applyOffscreenVisibility(f: Fiber): void {
-  // Both a re-suspended <Suspense> (primary kept mounted behind its fallback) and a hidden
-  // <Activity> hide their primary children the same way. A Suspense hides only while it is
-  // actually showing the fallback; an Activity hides whenever it is offscreen.
-  if (f.tag !== "suspense" && f.tag !== "activity") return;
-  const shouldHide = hasBit(f, OffscreenBit) && f.ext?.primaryCount != null &&
-    (f.tag !== "suspense" || hasBit(f, ShowingFallbackBit));
-  if (shouldHide) hideOffscreenPrimary(f);
-  else if (f.ext?.hiddenEls != null) revealOffscreenPrimary(f);
-}
-
-/**
- * Hide or show again every fiber of an Offscreen subtree ({@linkcode setFiberVisible}), children
- * before parents (unmount order), leaving state cells intact: each effect cell keeps a
- * `reconnect` thunk to rebuild it on reveal. A nested boundary that is itself offscreen owns its
- * own effect state — it (and its subtree) is left alone so an outer hide/reveal doesn't fight
- * its lifecycle.
- */
-function setSubtreeVisible(fiber: Fiber, reveal: boolean): void {
-  if ((fiber.tag === "suspense" || fiber.tag === "activity") && fiber.ext?.hiddenEls != null) {
-    return;
-  }
-  for (let c = fiber.child; c !== null; c = c.sibling) setSubtreeVisible(c, reveal);
-  setFiberVisible(fiber, reveal);
-}
-
-/** Run an effect cell's cleanup and mark it disconnected; a throwing cleanup is routed to a boundary. */
-function disconnectCell(fiber: Fiber, cell: HookCell): void {
-  if (!cell.reconnect || cell.disconnected === true) return;
-  if (typeof cell.cleanup === "function") {
-    try {
-      cell.cleanup();
-    } catch (err) {
-      scheduleEffectError(fiber, err);
-    }
-  }
-  cell.cleanup = undefined;
-  cell.disconnected = true;
-}
-
-/** Re-run a disconnected effect cell's setup. */
-function reconnectCell(fiber: Fiber, cell: HookCell): void {
-  if (cell.disconnected !== true) return;
-  cell.disconnected = false;
-  try {
-    cell.reconnect!(cell);
-  } catch (err) {
-    scheduleEffectError(fiber, err);
-  }
-}
-
-/**
- * Hide (React's `disappearLayoutEffects`) or show again (`reappearLayoutEffects`) one fiber's
- * layout presence: its effects, a class's `componentWillUnmount` / `componentDidMount`, and a
- * host's ref.
- */
-function setFiberVisible(fiber: Fiber, reveal: boolean): void {
-  const hooks = fiber.hooks;
-  if (fiber.tag === "component" && hooks) {
-    const each = reveal ? reconnectCell : disconnectCell;
-    for (let i = 0; i < hooks.length; i++) each(fiber, hooks[i]);
-  }
-  if (__DENEXT_CLASS_COMPONENTS__ && fiber.ext?.classInstance != null) {
-    setClassVisible(fiber, reveal);
-  }
-  if (fiber.tag === "host") setRefVisible(fiber, reveal);
-  else if (fiber.tag === "fragment") fragmentRefs?.(fiber, reveal);
-}
-
-/** A class's `componentWillUnmount` (hide) / `componentDidMount` (reveal); a throw is routed. */
-function setClassVisible(fiber: Fiber, reveal: boolean): void {
-  try {
-    getClassSupport()!.setClassVisible(fiber as never, reveal);
-  } catch (err) {
-    scheduleEffectError(fiber, err);
-  }
-}
-
-/** Detach a host's ref on hide; attach it on reveal (a host that mounted hidden: its first). */
-function setRefVisible(fiber: Fiber, reveal: boolean): void {
-  if (!reveal) return detachRef(fiber);
-  const ref = fiber.vnode.props?.ref;
-  if (ref != null && fiber.attachedRef == null) {
-    updateRef(fiber, undefined, ref, fiber.stateNode as Element);
   }
 }
 
@@ -612,9 +447,11 @@ function runUnmountCleanups(fiber: Fiber): void {
   if (!hooks) return;
   for (let i = 0; i < hooks.length; i++) {
     const cell = hooks[i];
-    if (typeof cell.cleanup !== "function") continue;
+    const teardown = cell.cleanup;
+    cell.cleanup = undefined;
+    if (typeof teardown !== "function") continue;
     try {
-      cell.cleanup();
+      teardown();
     } catch (err) {
       console.error("denext: a cleanup threw during unmount", err);
     }
@@ -673,8 +510,7 @@ function detachFiber(f: Fiber): void {
 
 export function commitDeletion(fiber: Fiber): void {
   // Preact's `options.unmount`: each removed vnode, before its children.
-  const unmount = preactOptions?.unmount;
-  if (unmount && isPreactVNodeFiber(fiber)) unmount(fiber.vnode);
+  preactLifecycle?.unmount(fiber);
   fiber.lanes = NoLane;
   if (fiber.alternate) fiber.alternate.lanes = NoLane;
   // Drop any not-yet-run passive effects so the scheduled flush never runs an

@@ -86,18 +86,60 @@ function keepsRevealedContent(suspense: Fiber): boolean {
  * beginWork reconciles [primary…, fallback…] against it (primary preserved + hidden);
  * the plain path reconciles the fallback against it (remount).
  */
-function prepareFallbackRender(suspense: Fiber): void {
-  setBit(suspense, ShowingFallbackBit, true);
+/** Whether the offscreen runtime has been installed (eager in dev/Activity, lazy in prod). */
+let offscreenReady = false;
+/** Set once the lazy offscreen chunk failed to load so retries fall back to plain unmount. */
+let offscreenFailed = false;
+let offscreenLoading: Promise<void> | null = null;
+let offscreenLoader: (() => Promise<void>) | null = null;
+
+/** Mark whether the offscreen runtime is installed. */
+export function setOffscreenReady(on: boolean): void {
+  offscreenReady = on;
+}
+
+/** Whether the offscreen runtime is currently installed. */
+export function isOffscreenReady(): boolean {
+  return offscreenReady;
+}
+
+/** Register the lazy loader for `./offscreen-runtime.ts` (wired by `work-loop.ts`). */
+export function setOffscreenLoader(fn: () => Promise<void>): void {
+  offscreenLoader = fn;
+}
+
+/** Load the offscreen runtime on first urgent re-suspend; null when ready or unavailable. */
+function ensureOffscreenRuntime(): Promise<void> | null {
+  if (offscreenReady || offscreenFailed || !offscreenLoader) return null;
+  return offscreenLoading ??= offscreenLoader().then(
+    () => {
+      offscreenLoading = null;
+    },
+    () => {
+      offscreenLoading = null;
+      offscreenFailed = true;
+    },
+  );
+}
+
+function prepareFallbackRender(suspense: Fiber): Promise<void> | null {
   const ext = suspense.ext;
   const inList = ext?.listState?.revealOrder != null;
   const alt = suspense.alternate;
   const hasCommittedPrimary = alt != null &&
     (!hasBit(alt, ShowingFallbackBit) || hasBit(alt, OffscreenBit));
-  setBit(suspense, OffscreenBit, hasCommittedPrimary && !inList && !isHydrating);
+  const wantsOffscreen = hasCommittedPrimary && !inList && !isHydrating;
+  if (wantsOffscreen) {
+    const load = ensureOffscreenRuntime();
+    if (load) return load;
+  }
+  setBit(suspense, ShowingFallbackBit, true);
+  setBit(suspense, OffscreenBit, wantsOffscreen && offscreenReady);
   // Suspended → not ready, for SuspenseList ordering (indexed on the shared state).
   if (ext?.listState && ext.listIndex != null) ext.listState.ready[ext.listIndex] = false;
   reseedBoundary(suspense);
   if (isHydrating) dropHydrationCursor();
+  return null;
 }
 
 /**
@@ -144,8 +186,18 @@ function handleSuspend(sourceFiber: Fiber, thenable: Promise<unknown>): Fiber {
     );
     throw SUSPENDED_TRANSITION;
   }
-  prepareFallbackRender(suspense);
+  const offscreenLoad = prepareFallbackRender(suspense);
   thenable.then(() => retrySuspense(suspense), () => retrySuspense(suspense));
+  if (offscreenLoad) {
+    const handle = rootHandleOf(suspense);
+    const retry = () => {
+      if (!handle) return;
+      handle.pendingLanes |= SyncLane;
+      scheduleSyncFlush();
+    };
+    offscreenLoad.then(retry, retry);
+    throw SUSPENDED_ROOT;
+  }
   return suspense;
 }
 

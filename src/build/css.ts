@@ -16,6 +16,7 @@ import { carryLinks } from "./config-links.ts";
 import {
   denoInfoGraph,
   importOrderedModules,
+  peekDenoInfoGraph,
   reachableModules,
   withModuleGraphRedirects,
 } from "./module-graph.ts";
@@ -216,6 +217,17 @@ async function crawlCssFiles(
       appConfigPath,
       graph,
       () => crawlCssFiles(entryFiles, appConfigPath, undefined, order),
+    );
+  }
+  // Check the graph cache BEFORE touching deno.json: after primeCssGraph(), every per-route
+  // extractRouteCss() hits the cache and avoids 2×R redundant stripCssShims + restore writes.
+  const cached = peekDenoInfoGraph(entryFiles, CSS_GRAPH_CACHE);
+  if (cached) {
+    return styleFilesOf(
+      order === "import"
+        ? importOrderedModules(cached.info, cached.roots)
+        : reachableModules(cached.info, cached.roots).map((m) => m.specifier),
+      order,
     );
   }
   // `deno info` resolves each module's imports via the `deno.json` nearest to it —

@@ -318,35 +318,64 @@ function isSofMarker(marker: number): boolean {
   return marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
 }
 
-/** Standalone markers with no length payload (SOI/EOI/RSTn). */
+/** Standalone or byte-stuffed 2-byte markers with no length payload (0x00/TEM/SOI/EOI/RSTn). */
 function isStandaloneMarker(marker: number): boolean {
-  return marker === 0xd8 || marker === 0xd9 || (marker >= 0xd0 && marker <= 0xd7);
+  return marker === 0x00 || marker === 0x01 || marker === 0xd8 || marker === 0xd9 ||
+    (marker >= 0xd0 && marker <= 0xd7);
 }
 
-/** JPEG: FFD8, then walk marker segments to the first SOF (frame dims, BE u16). */
+/** Skip non-0xFF bytes and 0xFF fill bytes to locate the next marker at `off`, or `-1`. */
+function nextJpegMarker(b: Uint8Array, off: number): number {
+  while (off + 1 < b.length) {
+    if (b[off] === 0xff && b[off + 1] !== 0xff) return off;
+    off++;
+  }
+  return -1;
+}
+
+/** Extract SOF dimensions from a valid segment at `off`, or `null` for non-SOF / short segments. */
+function readJpegSofDims(
+  b: Uint8Array,
+  dv: DataView,
+  marker: number,
+  off: number,
+  len: number,
+): Dims {
+  if (!isSofMarker(marker) || len < 8 || off + 8 >= b.length) return null;
+  return { height: dv.getUint16(off + 5), width: dv.getUint16(off + 7) };
+}
+
+/**
+ * JPEG: FFD8, then walk marker segments up to SOS (`0xDA`) or EOI (`0xD9`), returning the
+ * maximum width and height across all valid SOF markers (BE u16). Treats `0x01` (TEM) as a
+ * standalone 2-byte marker and skips byte-stuffed `0x00` cleanly so crafted marker streams
+ * cannot desync past a decompression-bomb SOF.
+ */
 function probeJpeg(b: Uint8Array, dv: DataView): Dims {
   if (b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8) return null;
   let off = 2;
-  while (off + 9 < b.length) {
-    if (b[off] !== 0xff) {
-      off++;
-      continue;
-    }
+  let maxW = 0;
+  let maxH = 0;
+  let found = false;
+  while ((off = nextJpegMarker(b, off)) !== -1) {
     const marker = b[off + 1];
-    if (marker === 0xff) {
-      off++; // fill byte before a marker
-      continue;
-    }
-    if (isSofMarker(marker)) return { height: dv.getUint16(off + 5), width: dv.getUint16(off + 7) };
+    if (marker === 0xda || marker === 0xd9) break; // SOS or EOI
     if (isStandaloneMarker(marker)) {
       off += 2;
       continue;
     }
+    if (off + 3 >= b.length) break;
     const len = dv.getUint16(off + 2);
     if (len < 2) return null;
+    const dims = readJpegSofDims(b, dv, marker, off, len);
+    if (dims) {
+      maxW = Math.max(maxW, dims.width);
+      maxH = Math.max(maxH, dims.height);
+      found = true;
+    }
     off += 2 + len;
   }
-  return null;
+  return found ? { width: maxW, height: maxH } : null;
 }
 
 /** WebP: "RIFF"…"WEBP" then a VP8 / VP8L / VP8X chunk. */
@@ -543,7 +572,10 @@ export async function fetchRemoteImage(
       url = next; // re-validated at the top of the next iteration
       continue;
     }
-    if (!res.ok) return null;
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      return null;
+    }
     return await readCapped(res, MAX_SOURCE_BYTES);
   }
   return null; // too many redirects
@@ -573,7 +605,10 @@ async function redirectTarget(res: Response, from: URL): Promise<URL | null> {
 /** Read a response body into memory, refusing anything over `max` bytes. */
 async function readCapped(res: Response, max: number): Promise<Uint8Array | null> {
   const declared = Number(res.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > max) return null;
+  if (Number.isFinite(declared) && declared > max) {
+    await res.body?.cancel().catch(() => {});
+    return null;
+  }
   if (!res.body) {
     const b = new Uint8Array(await res.arrayBuffer());
     return b.byteLength > max ? null : b;

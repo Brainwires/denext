@@ -61,6 +61,8 @@ interface StripState {
   readonly src: string;
   readonly n: number;
   i: number;
+  /** Start of the current verbatim span `[codeStart, i)`, or -1 when not in a verbatim span. */
+  codeStart: number;
   readonly out: string[];
   /** Whether `<` at an expression position can open a JSX element. */
   readonly jsx: boolean;
@@ -68,9 +70,11 @@ interface StripState {
   readonly stack: Frame[];
   /** The last significant (non-space) code char emitted (or {@link ARROW}). */
   prevSig: string;
-  /** The identifier token that ended at `prevSig` (for keyword checks). */
-  lastWord: string;
-  curWord: string;
+  /** Start index of the identifier currently being scanned, or -1. */
+  wordStart: number;
+  /** Span `[lastWordStart, lastWordEnd)` of the most recent identifier token (for keyword checks). */
+  lastWordStart: number;
+  lastWordEnd: number;
 }
 
 function isIdentChar(ch: string): boolean {
@@ -86,16 +90,41 @@ function isSpace(ch: string | undefined): boolean {
   return ch === " " || ch === "\t" || ch === "\n" || ch === "\r";
 }
 
-/** Blank `[from, to)` to spaces, keeping newlines so line numbers survive. */
+/** Flush any active verbatim span `[codeStart, i)` into `out` as one contiguous slice. */
+function flushCode(st: StripState): void {
+  if (st.codeStart !== -1) {
+    if (st.i > st.codeStart) st.out.push(st.src.slice(st.codeStart, st.i));
+    st.codeStart = -1;
+  }
+}
+
+/** Include `[st.i, st.i + len)` in the active verbatim span and advance `st.i`. */
+function keepSpan(st: StripState, len: number): void {
+  if (st.codeStart === -1) st.codeStart = st.i;
+  st.i += len;
+}
+
+/** Blank `[from, to)` to spaces, keeping newlines so line numbers survive (span-batched). */
 function blank(st: StripState, from: number, to: number): void {
-  for (let k = from; k < to; k++) st.out.push(st.src[k] === "\n" ? "\n" : " ");
+  let pos = from;
+  while (pos < to) {
+    const nl = st.src.indexOf("\n", pos);
+    if (nl === -1 || nl >= to) {
+      st.out.push(" ".repeat(to - pos));
+      break;
+    }
+    if (nl > pos) st.out.push(" ".repeat(nl - pos));
+    st.out.push("\n");
+    pos = nl + 1;
+  }
 }
 
 /** Reset token state after a value (a literal, a closed JSX element): `/` is division. */
 function afterValue(st: StripState, sig: string): void {
   st.prevSig = sig;
-  st.lastWord = "";
-  st.curWord = "";
+  st.wordStart = -1;
+  st.lastWordStart = -1;
+  st.lastWordEnd = -1;
 }
 
 /**
@@ -103,20 +132,21 @@ function afterValue(st: StripState, sig: string): void {
  * ends the current word but keeps prevSig/lastWord.
  */
 function stripLineComment(st: StripState): void {
+  flushCode(st);
   const start = st.i;
-  st.i += 2;
-  while (st.i < st.n && st.src[st.i] !== "\n") st.i++;
+  const nl = st.src.indexOf("\n", st.i + 2);
+  st.i = nl === -1 ? st.n : nl;
   blank(st, start, st.i);
-  st.curWord = "";
+  st.wordStart = -1;
 }
 
 function stripBlockComment(st: StripState): void {
+  flushCode(st);
   const start = st.i;
-  st.i += 2;
-  while (st.i < st.n && !(st.src[st.i] === "*" && st.src[st.i + 1] === "/")) st.i++;
-  st.i = Math.min(st.n, st.i + 2);
+  const close = st.src.indexOf("*/", st.i + 2);
+  st.i = close === -1 ? st.n : close + 2;
   blank(st, start, st.i);
-  st.curWord = "";
+  st.wordStart = -1;
 }
 
 /**
@@ -151,9 +181,12 @@ function skipRegexFlags(src: string, j: number): number {
 
 /** Whether the previous token puts the cursor at the start of an expression. */
 function atExpressionStart(st: StripState): boolean {
-  const { prevSig, lastWord } = st;
-  return prevSig === "" || prevSig === ARROW || REGEX_PREV_CHARS.has(prevSig) ||
-    (isIdentChar(prevSig) && REGEX_PREV_KEYWORDS.has(lastWord));
+  const { prevSig } = st;
+  if (prevSig === "" || prevSig === ARROW || REGEX_PREV_CHARS.has(prevSig)) return true;
+  if (!isIdentChar(prevSig) || st.lastWordStart === -1) return false;
+  const len = st.lastWordEnd - st.lastWordStart;
+  return len >= 2 && len <= 10 &&
+    REGEX_PREV_KEYWORDS.has(st.src.slice(st.lastWordStart, st.lastWordEnd));
 }
 
 /**
@@ -166,6 +199,7 @@ function tryStripRegex(st: StripState): boolean {
   if (!atExpressionStart(st)) return false;
   const end = regexEnd(st.src, st.i);
   if (end === -1) return false;
+  flushCode(st);
   blank(st, st.i, end);
   afterValue(st, ")"); // a regex is a value → a following `/` is division
   st.i = end;
@@ -174,49 +208,51 @@ function tryStripRegex(st: StripState): boolean {
 
 /** A `'`/`"` string literal: keep the quotes, blank the interior (escape pairs too). */
 function stripStringLiteral(st: StripState): void {
-  const { src, n, out } = st;
+  const { src, n } = st;
   const quote = src[st.i];
-  out.push(quote);
-  st.i++;
+  keepSpan(st, 1); // keep opening quote with any preceding code span
+  flushCode(st);
+  const innerStart = st.i;
+  let closed = false;
   while (st.i < n) {
-    if (src[st.i] === "\\") {
-      blank(st, st.i, Math.min(n, st.i + 2));
-      st.i += 2;
-      continue;
-    }
-    if (src[st.i] === quote) {
-      out.push(quote);
-      st.i++;
+    const ch = src[st.i];
+    if (ch === "\\") {
+      st.i = Math.min(n, st.i + 2);
+    } else if (ch === quote) {
+      closed = true;
       break;
+    } else {
+      st.i++;
     }
-    out.push(src[st.i] === "\n" ? "\n" : " ");
-    st.i++;
   }
+  blank(st, innerStart, st.i);
+  if (closed) keepSpan(st, 1);
   afterValue(st, quote); // the string is a value → a following `/` is division
 }
 
 /** Emit one code char, tracking token state for the regex / JSX checks. */
 function emitCodeChar(st: StripState, c: string): void {
-  st.out.push(c);
+  if (st.codeStart === -1) st.codeStart = st.i;
   if (isSpace(c)) {
-    st.curWord = ""; // whitespace ends the current word; prevSig/lastWord persist
+    st.wordStart = -1; // whitespace ends the current word; prevSig/lastWord persist
   } else if (isIdentChar(c)) {
-    st.curWord += c;
-    st.lastWord = st.curWord;
+    if (st.wordStart === -1) st.wordStart = st.i;
+    st.lastWordStart = st.wordStart;
+    st.lastWordEnd = st.i + 1;
     st.prevSig = c;
   } else {
     // `=>` (adjacent) is an arrow: what follows it starts an expression.
     st.prevSig = c === ">" && st.prevSig === "=" && st.src[st.i - 1] === "=" ? ARROW : c;
-    st.lastWord = "";
-    st.curWord = "";
+    st.wordStart = -1;
+    st.lastWordStart = -1;
+    st.lastWordEnd = -1;
   }
   st.i++;
 }
 
 /** Enter a frame whose content is code (`{`, `${`): push the opener, reset token state. */
 function openCodeFrame(st: StripState, k: FrameKind, opener: string): void {
-  st.out.push(opener);
-  st.i += opener.length;
+  keepSpan(st, opener.length);
   st.stack.push({ k, depth: 0 });
   afterValue(st, "{");
 }
@@ -230,8 +266,7 @@ function closeBrace(st: StripState): void {
     return;
   }
   st.stack.pop(); // a tplExpr / attrExpr / childExpr: its owner frame is on top again
-  st.out.push("}");
-  st.i++;
+  keepSpan(st, 1);
 }
 
 /**
@@ -278,26 +313,24 @@ function tagToken(st: StripState): boolean {
   else if (c === "/" && next === "*") stripBlockComment(st);
   else if (c === "/" && next === "/") stripLineComment(st);
   else if (c === "/" && next === ">") {
-    endTag(st, "/>");
+    endTag(st, 2);
     closeElementValue(st);
     return true;
   } else if (c === ">") {
-    endTag(st, ">");
+    endTag(st, 1);
     const parent = st.stack[st.stack.length - 1];
     if (parent?.k === "children") parent.depth++;
     else st.stack.push({ k: "children", depth: 1 });
     return true;
   } else {
-    st.out.push(c);
-    st.i++;
+    keepSpan(st, 1);
   }
   return false;
 }
 
 /** Emit a tag's closer and pop the `tag` frame. */
-function endTag(st: StripState, closer: string): void {
-  st.out.push(closer);
-  st.i += closer.length;
+function endTag(st: StripState, closerLen: number): void {
+  keepSpan(st, closerLen);
   st.stack.pop();
 }
 
@@ -306,10 +339,15 @@ function stripJsxAttrString(st: StripState): void {
   const quote = st.src[st.i];
   const close = st.src.indexOf(quote, st.i + 1);
   const end = close === -1 ? st.n : close;
-  st.out.push(quote);
-  blank(st, st.i + 1, end);
-  if (close !== -1) st.out.push(quote);
-  st.i = close === -1 ? st.n : close + 1;
+  keepSpan(st, 1);
+  flushCode(st);
+  blank(st, st.i, end);
+  if (close !== -1) {
+    st.i = close;
+    keepSpan(st, 1);
+  } else {
+    st.i = st.n;
+  }
 }
 
 /** A self-closed / closed element: inside children it is a sibling; at the top, a value. */
@@ -322,14 +360,22 @@ function closeElementValue(st: StripState): void {
  * is blanked; `{…}` re-enters code, `<` opens a nested element and `</…>` closes one.
  */
 function stepChildren(st: StripState, frame: Frame): void {
-  const { src, n, out } = st;
+  flushCode(st);
+  const { src, n } = st;
+  const textStart = st.i;
   while (st.i < n) {
     const c = src[st.i];
-    if (c === "{") return openCodeFrame(st, "childExpr", "{");
-    if (c === "<") return childTag(st, frame);
-    out.push(c === "\n" ? "\n" : " ");
+    if (c === "{") {
+      blank(st, textStart, st.i);
+      return openCodeFrame(st, "childExpr", "{");
+    }
+    if (c === "<") {
+      blank(st, textStart, st.i);
+      return childTag(st, frame);
+    }
     st.i++;
   }
+  blank(st, textStart, st.i);
 }
 
 /** A `<` among JSX children: a nested element's opening tag, or a closing `</…>`. */
@@ -338,15 +384,13 @@ function childTag(st: StripState, frame: Frame): void {
   let j = st.i + 1;
   while (isSpace(src[j])) j++;
   if (src[j] !== "/") {
-    st.out.push("<");
-    st.i++;
+    keepSpan(st, 1);
     st.stack.push({ k: "tag", depth: 0 });
     return;
   }
   const close = src.indexOf(">", j);
   const end = close === -1 ? n : close + 1;
-  st.out.push(src.slice(st.i, end));
-  st.i = end;
+  keepSpan(st, end - st.i);
   if (--frame.depth === 0) {
     st.stack.pop();
     closeElementValue(st);
@@ -355,24 +399,26 @@ function childTag(st: StripState, frame: Frame): void {
 
 /** Template text: blanked; `${…}` is code (it may nest templates, strings and JSX). */
 function stepTemplate(st: StripState): void {
-  const { src, n, out } = st;
+  flushCode(st);
+  const { src, n } = st;
+  const textStart = st.i;
   while (st.i < n) {
     const c = src[st.i];
     if (c === "\\") {
-      blank(st, st.i, Math.min(n, st.i + 2));
-      st.i += 2;
+      st.i = Math.min(n, st.i + 2);
     } else if (c === "`") {
-      out.push("`");
-      st.i++;
+      blank(st, textStart, st.i);
+      keepSpan(st, 1);
       st.stack.pop();
       return afterValue(st, "`");
     } else if (c === "$" && src[st.i + 1] === "{") {
+      blank(st, textStart, st.i);
       return openCodeFrame(st, "tplExpr", "${");
     } else {
-      out.push(c === "\n" ? "\n" : " ");
       st.i++;
     }
   }
+  blank(st, textStart, st.i);
 }
 
 /** One code token: a comment, a literal, a brace, a JSX element's `<`, or a plain char. */
@@ -384,8 +430,7 @@ function stepCode(st: StripState): void {
   else if (c === "/" && tryStripRegex(st)) return;
   else if (c === '"' || c === "'") stripStringLiteral(st);
   else if (c === "`") {
-    st.out.push("`");
-    st.i++;
+    keepSpan(st, 1);
     st.stack.push({ k: "tpl", depth: 0 });
   } else if (c === "{") {
     st.stack.push({ k: "brace", depth: 0 });
@@ -394,8 +439,7 @@ function stepCode(st: StripState): void {
   else if (
     c === "<" && st.jsx && atExpressionStart(st) && opensJsxElement(st.src, st.i)
   ) {
-    st.out.push("<");
-    st.i++;
+    keepSpan(st, 1);
     st.stack.push({ k: "tag", depth: 0 });
   } else emitCodeChar(st, c);
 }
@@ -448,12 +492,14 @@ export function stripLiteralsAndComments(src: string, options: StripOptions = {}
     src,
     n: src.length,
     i: 0,
+    codeStart: -1,
     out: [],
     jsx: options.jsx ?? true,
     stack: [],
     prevSig: "",
-    lastWord: "",
-    curWord: "",
+    wordStart: -1,
+    lastWordStart: -1,
+    lastWordEnd: -1,
   };
   while (st.i < st.n) {
     const top = st.stack[st.stack.length - 1];
@@ -462,7 +508,8 @@ export function stripLiteralsAndComments(src: string, options: StripOptions = {}
     else if (top?.k === "children") stepChildren(st, top);
     else stepCode(st);
   }
-  return st.out.join("");
+  flushCode(st);
+  return st.out.length === 1 ? st.out[0] : st.out.join("");
 }
 
 // ---- Server-only signals --------------------------------------------------------------------

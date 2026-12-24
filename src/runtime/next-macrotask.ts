@@ -37,24 +37,60 @@ export function nextMacrotask(): Promise<void> {
  * handle outlives the race.
  */
 export function withinMacrotask<T>(promise: Promise<T>): Promise<T | undefined> {
-  if (typeof MessageChannel !== "function") {
-    return Promise.race([promise, new Promise<undefined>((r) => setTimeout(r, 0))]);
-  }
+  if (typeof MessageChannel !== "function") return withinTimeoutMacrotask(promise);
   const channel = new MessageChannel();
+  let settled = false;
   const close = () => {
     channel.port1.close();
     channel.port2.close();
   };
   // Settle before closing: closing a port can deliver its queued message synchronously.
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     channel.port1.onmessage = () => {
+      if (settled) return;
+      settled = true;
       resolve(undefined);
       close();
     };
     channel.port2.postMessage(null);
-    promise.then((value) => {
-      resolve(value);
-      close();
-    });
+    promise.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        resolve(value);
+        close();
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        reject(err);
+        close();
+      },
+    );
+  });
+}
+
+function withinTimeoutMacrotask<T>(promise: Promise<T>): Promise<T | undefined> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      resolve(undefined);
+    }, 0);
+    promise.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
   });
 }

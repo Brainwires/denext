@@ -13,9 +13,14 @@
 
 // Types only — and from the EAGER base module: a type edge to class-component.ts would make the
 // bundler treat the on-demand runtime as shared by the main graph and hoist it out of its chunk.
-import type { ClassRenderResult, ReconcilerInstance } from "../../compat/class-base.ts";
+import type {
+  ClassInstanceFields,
+  ClassRenderResult,
+  ReconcilerInstance,
+} from "../../compat/class-base.ts";
+import { type Fiber, fiberExt } from "./fiber.ts";
 
-/** The class-runtime functions the client reconciler calls. Supplied by class-component.ts. */
+/** The class-runtime functions the client reconciler calls. Supplied by class-runtime.ts. */
 export interface ClassSupport {
   handleClassError(
     inst: ReconcilerInstance,
@@ -28,6 +33,18 @@ export interface ClassSupport {
   unmountClassInstance(inst: ReconcilerInstance): void;
   /** A hidden boundary hides (`componentWillUnmount`) or shows again (`componentDidMount`) it. */
   setClassVisible(inst: ReconcilerInstance, visible: boolean): void;
+}
+
+/**
+ * Reconciler helpers handed to the on-demand `denext/class-runtime` chunk so it has zero
+ * static runtime imports (matching fragment-ref-support.ts's injection pattern and avoiding
+ * a split chunk for shared fiber/class-support modules).
+ */
+export interface ClassRuntimeHost {
+  setClassSupport(s: ClassSupport | null): void;
+  // deno-lint-ignore no-explicit-any -- matches the reconciler's Fiber/Instance type.
+  getClassScheduleUpdate(): (inst: any) => void;
+  fiberExt(f: Fiber): ClassInstanceFields;
 }
 
 let support: ClassSupport | null = null;
@@ -43,19 +60,41 @@ export function getClassSupport(): ClassSupport | null {
 }
 
 // Reverse dependency: class `setState`/`forceUpdate` re-render via the reconciler's
-// scheduler. The reconciler injects it here at init; class-component.ts reads it. Kept in
+// scheduler. The reconciler injects it here at init; class-runtime.ts reads it. Kept in
 // the seam so neither side statically imports the other. No-op default (safe on the SSR
 // render path, which never schedules a client update).
 // deno-lint-ignore no-explicit-any -- matches the reconciler's Fiber/Instance type.
 let classScheduleUpdate: (inst: any) => void = () => {};
 
+/** Reconciler host object passed to `denext/class-runtime`'s `installClassSupport(host)`. */
+const CLASS_RUNTIME_HOST: ClassRuntimeHost = {
+  setClassSupport,
+  getClassScheduleUpdate,
+  fiberExt,
+};
+
+/** Return the reconciler host helpers for the on-demand `denext/class-runtime` chunk. */
+export function getClassRuntimeHost(): ClassRuntimeHost {
+  return CLASS_RUNTIME_HOST;
+}
+
 /** Register the reconciler's `scheduleUpdate` for class setState/forceUpdate (at init). */
 // deno-lint-ignore no-explicit-any -- matches the reconciler's Fiber/Instance type.
 export function setClassScheduleUpdate(fn: (inst: any) => void): void {
   classScheduleUpdate = fn;
+  const g = globalThis as {
+    __dnxClassHost?: ClassRuntimeHost;
+    __dnxClassInstall?: (host: ClassRuntimeHost) => void;
+  };
+  g.__dnxClassHost = CLASS_RUNTIME_HOST;
+  if (g.__dnxClassInstall) {
+    const install = g.__dnxClassInstall;
+    g.__dnxClassInstall = undefined;
+    install(CLASS_RUNTIME_HOST);
+  }
 }
 
-/** The reconciler's `scheduleUpdate`, for class-component.ts's setState/forceUpdate. */
+/** The reconciler's `scheduleUpdate`, for class-runtime.ts's setState/forceUpdate. */
 // deno-lint-ignore no-explicit-any -- matches the reconciler's Fiber/Instance type.
 export function getClassScheduleUpdate(): (inst: any) => void {
   return classScheduleUpdate;

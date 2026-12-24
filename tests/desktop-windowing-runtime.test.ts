@@ -1012,9 +1012,13 @@ Deno.test("setup: closing the main window quits without keepAlive, not with it; 
   const w = kept.windows.open({ url: "/w" });
   assertEquals(kept.windows.get(w.id)?.kind, "window");
   const token = kept.registry!.get(w.id)!.token;
-  kept.closeFromPage(token);
+  assertEquals(kept.closeFromPage(token), true);
   assertEquals(kept.windows.get(w.id), undefined);
-  kept.closeFromPage(null); // the main window
+  // With bound window tokens, missing/unknown tokens fail closed instead of closing main.
+  assertEquals(kept.closeFromPage(null), false);
+  assertEquals(kept.closeFromPage("unknown-token"), false);
+  assertEquals(kept.windows.list().map((r) => r.id), ["main"]);
+  assertEquals(kept.closeFromPage(kept.registry!.get("main")!.token), true);
   assertEquals(kept.windows.list(), []);
   assertEquals(exits, [0], "kept alive");
   const headless = setUpDesktopWindows({

@@ -133,26 +133,33 @@ function serve(
   let acknowledged = false;
   let closed = false;
 
-  const send = (msg: Record<string, unknown>) => {
-    if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(msg));
-  };
-  const close = (code: number, reason: string) => {
-    if (closed) return;
-    closed = true;
-    release(); // the server is done with it; the slot need not wait for the closing handshake
-    try {
-      socket.close(code, reason);
-    } catch { /* already closing */ }
-  };
-  const initTimer = setTimeout(() => {
-    if (!initReceived) close(4408, "Connection initialisation timeout");
-  }, deps.connectionInitTimeoutMs);
-
   const stopAll = () => {
     clearTimeout(initTimer);
     for (const op of ops.values()) stopOperation(op);
     ops.clear();
   };
+  const close = (code: number, reason: string) => {
+    if (closed) return;
+    closed = true;
+    release(); // the server is done with it; the slot need not wait for the closing handshake
+    stopAll();
+    try {
+      socket.close(code, reason);
+    } catch { /* already closing */ }
+  };
+  const send = (msg: Record<string, unknown>) => {
+    if (closed || socket.readyState !== WebSocket.OPEN) return;
+    try {
+      socket.send(JSON.stringify(msg));
+    } catch {
+      stopAll();
+      close(1011, "Send failed");
+    }
+  };
+  const initTimer = setTimeout(() => {
+    if (!initReceived) close(4408, "Connection initialisation timeout");
+  }, deps.connectionInitTimeoutMs);
+
   socket.onclose = () => {
     closed = true;
     release();
@@ -358,7 +365,7 @@ async function runOperation(
       : enveloped.execute(args));
     if (op.stopped) {
       if (isAsyncIterable(result)) {
-        void result[Symbol.asyncIterator]().return?.();
+        void Promise.resolve(result[Symbol.asyncIterator]().return?.()).catch(() => {});
       }
       return;
     }
@@ -379,5 +386,7 @@ async function runOperation(
     emit({ type: "complete", id });
   } catch {
     emit({ type: "error", id, payload: [{ message: "Unexpected error." }] });
+  } finally {
+    stopOperation(op);
   }
 }

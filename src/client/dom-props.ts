@@ -10,7 +10,7 @@ import {
   refusesUrlAttr,
   warnDangerousHtml,
   warnRefusedUrl,
-} from "../jsx/render-to-string.ts";
+} from "../jsx/attr-security.ts";
 import {
   cssPropertyName,
   cssPropertyValue,
@@ -21,8 +21,10 @@ import {
 import type { FormStatusSignal } from "../runtime/form-status.ts";
 import { beginEventDispatch, endEventDispatch } from "./event-priority.ts";
 import { addSyntheticEventMembers, delegates } from "./fiber/events.ts";
-import { SVG_NAMESPACE } from "./fiber/fiber-utils.ts";
 import { ERR_FORM_ACTIONS_OFF, reconcilerError } from "./fiber/errors.ts";
+import type { SvgRuntime } from "./svg-runtime.ts";
+
+declare const __DENEXT_DEV__: boolean | undefined;
 
 /** The mutable host bookkeeping both reconcilers' node types satisfy. */
 export interface HostState {
@@ -104,7 +106,9 @@ let devWarnings: {
 
 /** Install (or, with `false`, remove) the dev-only prop warnings. Called from the dev path. */
 export function installDomPropWarnings(on = true): void {
-  devWarnings = on ? { html: warnDangerousHtml, url: warnRefusedUrl } : null;
+  if (typeof __DENEXT_DEV__ === "undefined" || __DENEXT_DEV__) {
+    devWarnings = on ? { html: warnDangerousHtml, url: warnRefusedUrl } : null;
+  }
 }
 
 /** The `__html` of a `dangerouslySetInnerHTML` value (undefined when there is none). */
@@ -120,7 +124,9 @@ function applyDangerousHtml(el: Element, value: unknown): void {
     return;
   }
   if (typeof html !== "string") return;
-  devWarnings?.html(el.tagName.toLowerCase());
+  if (typeof __DENEXT_DEV__ === "undefined" || __DENEXT_DEV__) {
+    devWarnings?.html(el.tagName.toLowerCase());
+  }
   el.innerHTML = html;
 }
 
@@ -520,52 +526,114 @@ function removeListener(el: Element, state: HostState, prop: string): void {
   }
 }
 
-const NS_URIS: Record<string, string> = {
-  xlink: "http://www.w3.org/1999/xlink",
-  xml: "http://www.w3.org/XML/1998/namespace",
-  xmlns: "http://www.w3.org/2000/xmlns/",
-};
-const NS_ALIAS = /^(xlink|xmlns|xml)([A-Z][a-z]+)$/;
+/**
+ * On-demand SVG/MathML attribute runtime (`svg-runtime.ts`). In production builds
+ * (`__DENEXT_DEV__ === false`), null until the first `<svg>` or `<math>` triggers
+ * {@linkcode loadSvgRuntime}; in dev/test, initialized synchronously on first use without
+ * statically importing `svg-runtime.ts` (which would hoist the chunk into the startup graph).
+ */
+let svgRuntime: SvgRuntime | null = null;
+let svgRuntimeLoad: Promise<void> | undefined;
 
-/** Set or remove a DOM attribute, using `*AttributeNS` for `xlink:`/`xml:`/`xmlns:` namespaced attrs. */
+const FALLBACK_SVG: SvgRuntime = {
+  attrName: (_el, name) => name,
+  writeAttr: (el, attr, value) => el.setAttribute(attr, value),
+  removeAttr: (el, attr) => el.removeAttribute(attr),
+};
+
+/** Install (or clear, with `null`) the SVG/MathML attribute runtime. */
+export function setSvgRuntime(rt: SvgRuntime | null): void {
+  svgRuntime = rt;
+  if (!rt) svgRuntimeLoad = undefined;
+}
+
+/** Whether the SVG/MathML attribute runtime is currently installed. */
+export function hasSvgRuntime(): boolean {
+  return svgRuntime !== null;
+}
+
+/**
+ * Load and install the on-demand SVG/MathML attribute runtime (`svg-runtime-*` chunk).
+ * Coalesced into one import; a failed load installs a plain-attribute fallback so the
+ * suspended render retries instead of suspending forever.
+ */
+export function loadSvgRuntime(): Promise<void> {
+  svgRuntimeLoad ??= import("./svg-runtime.ts").then((m) => {
+    svgRuntime = m.svgRuntime;
+  }, () => {
+    svgRuntime = FALLBACK_SVG;
+  });
+  return svgRuntimeLoad;
+}
+
+/** Dev/test-only eager SVG runtime (dead-code-eliminated when `__DENEXT_DEV__ === false`). */
+function createDevSvgRuntime(): SvgRuntime {
+  const svgNs = "http://www.w3.org/2000/svg";
+  const nsUris: Record<string, string> = {
+    xlink: "http://www.w3.org/1999/xlink",
+    xml: "http://www.w3.org/XML/1998/namespace",
+    xmlns: "http://www.w3.org/2000/xmlns/",
+  };
+  const nsAlias = /^(xlink|xmlns|xml)([A-Z][a-z]+)$/;
+  const keepCamel = new Set(
+    ("viewBox preserveAspectRatio attributeName attributeType baseFrequency baseProfile " +
+      "calcMode clipPathUnits diffuseConstant edgeMode filterUnits gradientTransform " +
+      "gradientUnits kernelMatrix kernelUnitLength keyPoints keySplines keyTimes lengthAdjust " +
+      "limitingConeAngle markerHeight markerUnits markerWidth maskContentUnits maskUnits " +
+      "numOctaves pathLength patternContentUnits patternTransform patternUnits pointsAtX " +
+      "pointsAtY pointsAtZ primitiveUnits refX refY repeatCount repeatDur requiredExtensions " +
+      "specularConstant specularExponent spreadMethod startOffset stdDeviation stitchTiles " +
+      "surfaceScale systemLanguage tableValues targetX targetY textLength viewTarget " +
+      "xChannelSelector yChannelSelector zoomAndPan").split(" "),
+  );
+  return {
+    attrName(el, name) {
+      const m = nsAlias.exec(name);
+      if (m) return `${m[1]}:${m[2].toLowerCase()}`;
+      if (name.includes(":")) return name;
+      if (
+        el.namespaceURI === svgNs && /[a-z][A-Z]/.test(name) &&
+        !keepCamel.has(name) && !name.startsWith("data") && !name.startsWith("aria")
+      ) {
+        return name.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
+      }
+      return name;
+    },
+    writeAttr(el, attr, value) {
+      const i = attr.indexOf(":");
+      const ns = i > 0 ? nsUris[attr.slice(0, i)] : undefined;
+      if (ns && el.setAttributeNS) el.setAttributeNS(ns, attr, value);
+      else el.setAttribute(attr, value);
+    },
+    removeAttr(el, attr) {
+      const i = attr.indexOf(":");
+      const ns = i > 0 ? nsUris[attr.slice(0, i)] : undefined;
+      if (ns && el.removeAttributeNS) el.removeAttributeNS(ns, attr.slice(i + 1));
+      else el.removeAttribute(attr);
+    },
+  };
+}
+
+function activeSvgRuntime(): SvgRuntime | null {
+  if (svgRuntime) return svgRuntime;
+  if (typeof __DENEXT_DEV__ === "undefined" || __DENEXT_DEV__) {
+    return (svgRuntime = createDevSvgRuntime());
+  }
+  return null;
+}
+
+/** Set a DOM attribute, using `*AttributeNS` when the SVG runtime is installed. */
 function writeDomAttribute(el: Element, attr: string, value: string): void {
-  const i = attr.indexOf(":");
-  const ns = i > 0 ? NS_URIS[attr.slice(0, i)] : undefined;
-  if (ns && el.setAttributeNS) el.setAttributeNS(ns, attr, value);
+  const rt = activeSvgRuntime();
+  if (rt) rt.writeAttr(el, attr, value);
   else el.setAttribute(attr, value);
 }
 
 function removeDomAttribute(el: Element, attr: string): void {
-  const i = attr.indexOf(":");
-  const ns = i > 0 ? NS_URIS[attr.slice(0, i)] : undefined;
-  if (ns && el.removeAttributeNS) el.removeAttributeNS(ns, attr.slice(i + 1));
+  const rt = activeSvgRuntime();
+  if (rt) rt.removeAttr(el, attr);
   else el.removeAttribute(attr);
 }
-
-function normalizeAttr(name: string): string {
-  if (name === "className") return "class";
-  if (name === "htmlFor") return "for";
-  const m = NS_ALIAS.exec(name);
-  return m ? `${m[1]}:${m[2].toLowerCase()}` : name;
-}
-
-// SVG attributes that are genuinely camelCase in the DOM and must NOT be kebab-cased.
-// Everything else camelCase on an SVG element is a React-style presentation attribute
-// (strokeWidth → stroke-width, strokeLinecap → stroke-linecap, …) that SVG spells with
-// hyphens; without the conversion the attribute is ignored and the graphic renders with
-// the wrong (default) stroke/fill/etc — e.g. lucide icons come out hairline-thin.
-const SVG_KEEP_CAMELCASE = /* @__PURE__ */ new Set(
-  // One space-separated string: a fraction of an array literal's bytes in every bundle.
-  ("viewBox preserveAspectRatio attributeName attributeType baseFrequency baseProfile " +
-    "calcMode clipPathUnits diffuseConstant edgeMode filterUnits gradientTransform " +
-    "gradientUnits kernelMatrix kernelUnitLength keyPoints keySplines keyTimes lengthAdjust " +
-    "limitingConeAngle markerHeight markerUnits markerWidth maskContentUnits maskUnits " +
-    "numOctaves pathLength patternContentUnits patternTransform patternUnits pointsAtX " +
-    "pointsAtY pointsAtZ primitiveUnits refX refY repeatCount repeatDur requiredExtensions " +
-    "specularConstant specularExponent spreadMethod startOffset stdDeviation stitchTiles " +
-    "surfaceScale systemLanguage tableValues targetX targetY textLength viewTarget " +
-    "xChannelSelector yChannelSelector zoomAndPan").split(" "),
-);
 
 /**
  * Map a React prop name to the actual DOM attribute name for `el`. Handles
@@ -574,15 +642,10 @@ const SVG_KEEP_CAMELCASE = /* @__PURE__ */ new Set(
  * camelCase attributes like `viewBox` as-is).
  */
 export function domAttrName(el: Element, name: string): string {
-  const base = normalizeAttr(name);
-  if (base.includes(":")) return base;
-  if (
-    el.namespaceURI === SVG_NAMESPACE && /[a-z][A-Z]/.test(base) &&
-    !SVG_KEEP_CAMELCASE.has(base) && !base.startsWith("data") && !base.startsWith("aria")
-  ) {
-    return base.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
-  }
-  return base;
+  if (name === "className") return "class";
+  if (name === "htmlFor") return "for";
+  const rt = activeSvgRuntime();
+  return rt ? rt.attrName(el, name) : name;
 }
 
 function shouldDropAttr(name: string, value: unknown, tag: string): boolean {
@@ -633,7 +696,7 @@ function setStringAttr(
   const str = String(value);
   if (attr === "value" && setValueAttr(el, tag, value, str, hydrating)) return;
   if (refusesUrlAttr(tag, attr, str)) {
-    devWarnings?.url(attr, str);
+    if (typeof __DENEXT_DEV__ === "undefined" || __DENEXT_DEV__) devWarnings?.url(attr, str);
     return removeDomAttribute(el, attr);
   }
   if (!hydrating || el.getAttribute(attr) !== str) writeDomAttribute(el, attr, str);

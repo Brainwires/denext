@@ -365,7 +365,13 @@ function setupRealtime(
         }),
     });
     installRealtimeHub(hub);
-    ctx.addRequestHandler(handleRealtimeRequest);
+    const originOptions = {
+      canonicalOrigin: ctx.config.canonicalOrigin ?? env("DENEXT_CANONICAL_ORIGIN"),
+      trustForwardedHeaders: ctx.config.trustForwardedHeaders ??
+        env("DENEXT_TRUST_PROXY") === "1",
+      desktopAppOrigin: ctx.config.desktop?.app?.origin,
+    };
+    ctx.addRequestHandler((request) => handleRealtimeRequest(request, originOptions));
     ctx.addTeardown(async () => {
       await hub.stop();
       installRealtimeHub(undefined);

@@ -6,6 +6,7 @@
 
 import { HK_DEFERRED } from "../hook-kinds.ts";
 import type { ClientHookHost } from "../hooks-dispatcher.ts";
+import { installConcurrentRuntime } from "../concurrent-runtime.ts";
 
 /**
  * `useDeferredValue` for the component the client reconciler is rendering: a render-phase
@@ -17,6 +18,7 @@ import type { ClientHookHost } from "../hooks-dispatcher.ts";
  * @returns The value this render shows.
  */
 export function clientUseDeferredValue<T>(host: ClientHookHost, value: T, initialValue?: T): T {
+  installConcurrentRuntime();
   const inst = host.fiber();
   const cell = host.cell(HK_DEFERRED);
   if (!cell.inited) {

@@ -98,6 +98,7 @@ class MasonryController<T> {
   keys: VirtualListKey[] = [];
   readonly known = new Map<VirtualListKey, number>();
   data: readonly T[] | undefined;
+  keyExtractor: VirtualMasonryProps<T>["keyExtractor"];
   cols = 0;
   gap = -1;
   scroll = 0;
@@ -129,25 +130,60 @@ class MasonryController<T> {
     return p.getEstimatedItemSize?.(item, i) ?? p.estimatedItemSize ?? 200;
   }
 
+  keyOf(p: VirtualMasonryProps<T>, i: number): VirtualListKey {
+    return p.keyExtractor ? p.keyExtractor(p.data[i], i) : defaultKey(p.data[i], i);
+  }
+
+  /** Whether `p.data` keeps `this.keys` as an unchanged prefix under the same layout. */
+  isAppend(p: VirtualMasonryProps<T>, cols: number, gap: number): boolean {
+    const old = this.keys;
+    if (cols !== this.cols || gap !== this.gap || old.length === 0 || p.data.length < old.length) {
+      return false;
+    }
+    const prevData = this.data;
+    const sameExtractor = p.keyExtractor === this.keyExtractor;
+    for (let i = 0; i < old.length; i++) {
+      if (sameExtractor && prevData !== undefined && p.data[i] === prevData[i]) continue;
+      if (this.keyOf(p, i) !== old[i]) return false;
+    }
+    return true;
+  }
+
+  appendItems(p: VirtualMasonryProps<T>): void {
+    for (let i = this.keys.length; i < p.data.length; i++) {
+      const k = this.keyOf(p, i);
+      this.keys.push(k);
+      this.keyIdx.set(k, i);
+    }
+    this.layout.append(this.keys.length, (i) => this.sizeHint(i));
+  }
+
+  rebuildItems(p: VirtualMasonryProps<T>, cols: number, gap: number): void {
+    const keys = new Array<VirtualListKey>(p.data.length);
+    const keyIdx = new Map<VirtualListKey, number>();
+    for (let i = 0; i < p.data.length; i++) {
+      const k = this.keyOf(p, i);
+      keys[i] = k;
+      keyIdx.set(k, i);
+    }
+    this.keys = keys;
+    this.keyIdx = keyIdx;
+    this.layout.rebuild(keys.length, (i) => this.sizeHint(i), cols, gap);
+  }
+
   sync(p: VirtualMasonryProps<T>): void {
     this.props = p;
     const cols = Math.max(1, Math.floor(p.numColumns ?? 2));
     const gap = Math.max(0, p.rowGap ?? p.gap ?? 0);
     if (!this.vp) this.vp = p.viewportSize ?? 800;
     if (p.data === this.data && cols === this.cols && gap === this.gap) return;
-    const old = this.keys;
-    const keys = p.data.map((item, i) =>
-      p.keyExtractor ? p.keyExtractor(item, i) : defaultKey(item, i)
-    );
-    this.keys = keys;
-    this.keyIdx = new Map(keys.map((k, i) => [k, i]));
-    const append = cols === this.cols && gap === this.gap && old.length > 0 &&
-      keys.length >= old.length && old.every((k, i) => keys[i] === k);
-    if (append) this.layout.append(keys.length, (i) => this.sizeHint(i));
-    else this.layout.rebuild(keys.length, (i) => this.sizeHint(i), cols, gap);
+    if (this.isAppend(p, cols, gap)) this.appendItems(p);
+    else this.rebuildItems(p, cols, gap);
     this.data = p.data;
+    this.keyExtractor = p.keyExtractor;
     this.cols = cols;
     this.gap = gap;
+    const keys = this.keys;
     this.edges.data(`${keys.length}\u0000${keys[0] ?? ""}\u0000${keys[keys.length - 1] ?? ""}`);
     this.range();
   }

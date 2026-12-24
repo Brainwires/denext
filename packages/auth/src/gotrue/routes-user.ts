@@ -90,6 +90,13 @@ async function requireAalForCredentials(ctx: GoTrueContext, caller: CallerUser):
 /** `PUT /user`. */
 export async function putUser(ctx: GoTrueContext): Promise<Response> {
   const caller = await requireUser(ctx, { allowPending: true });
+  if (caller.pending) {
+    throw new GoTrueError(
+      401,
+      "insufficient_aal",
+      "AAL2 session is required to update user when MFA is enabled.",
+    );
+  }
   const body = await readJson(ctx);
   let user = caller.user;
   if (changesCredentials(user, body)) await requireAalForCredentials(ctx, caller);

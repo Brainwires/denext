@@ -175,7 +175,23 @@ Deno.test("swap runtime: the authorized CSP hash is exactly sha256 of the emitte
   // (getAttribute), so the body carries no per-hole literal — it stays a fixed constant.
   assertStringIncludes(SWAP_RUNTIME_BODY, "window.__denextDev");
   assertStringIncludes(SWAP_RUNTIME_BODY, "__denextBoundaries");
+  assertStringIncludes(SWAP_RUNTIME_BODY, "window.__dnxScan=scan");
   assert(!/data-dnx-r="dnx/.test(SWAP_RUNTIME_BODY), "no per-hole id baked into the constant");
+});
+
+Deno.test("revealStreamedHoles delegates to globalThis.__dnxScan when present", async () => {
+  const { revealStreamedHoles } = await import("../src/client/reveal-holes.ts");
+  const g = globalThis as { __dnxScan?: () => void };
+  const prev = g.__dnxScan;
+  let calls = 0;
+  g.__dnxScan = () => calls++;
+  try {
+    revealStreamedHoles();
+    assertEquals(calls, 1);
+  } finally {
+    if (prev === undefined) delete g.__dnxScan;
+    else g.__dnxScan = prev;
+  }
 });
 
 // ---- the streaming CSP -----------------------------------------------------

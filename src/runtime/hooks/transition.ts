@@ -6,6 +6,7 @@
 // time-sliced render stay in every app (Suspense reveals and `useDeferredValue` use them too).
 
 import { getTransitionHost, type TransitionHost, useCallback, useRef, useState } from "../hooks.ts";
+import { installConcurrentRuntime } from "../../client/fiber/concurrent-runtime.ts";
 
 /** Callbacks waiting for the transition in flight to settle (`useOptimistic`'s reverts). */
 let settledCallbacks: Array<() => void> = [];
@@ -103,6 +104,7 @@ function runTransition(host: TransitionHost, cb: () => unknown, onComplete: () =
  * KNOWN-LIMITATIONS).
  */
 export function startTransition(callback: () => void): void {
+  installConcurrentRuntime();
   const host = getTransitionHost();
   if (host) runTransition(host, callback, noop);
   else callback();
@@ -123,6 +125,7 @@ export function useTransition(): [boolean, (callback: () => void) => void] {
   const [isPending, setPending] = useState(false);
   const pendingCount = useRef(0);
   const start = useCallback((callback: () => void) => {
+    installConcurrentRuntime();
     const host = getTransitionHost();
     if (host) {
       pendingCount.current++;
@@ -172,6 +175,7 @@ export function useOptimistic<S, A = S>(
     // Inside a transition/action the value reverts when it settles. Outside one React warns and
     // it simply persists until the base state changes (reverting on the next tick would make
     // `addOptimistic` outside a transition a no-op).
+    installConcurrentRuntime();
     const host = getTransitionHost();
     if (!host) queueMicrotask(revert);
     else if (host.active()) settledCallbacks.push(revert);

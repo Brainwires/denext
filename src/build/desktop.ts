@@ -1604,6 +1604,11 @@ function tokenScripts(beacon: boolean, page: DesktopPageGlobals): string {
     (beacon ? BOOT_BEACON_JS : "");
 }
 
+/** Serialize a value as JSON safe inside an inline `<script>` (escapes `<` as `\u003c`). */
+function safeInlineJson(value: unknown): string {
+  return inlineSafeScript(JSON.stringify(value).replace(/</g, "\\u003c"));
+}
+
 /** The inline scripts {@linkcode injectDesktopGlobal} injects, in order. */
 function desktopInlineScripts(
   token: string | null,
@@ -1616,7 +1621,7 @@ function desktopInlineScripts(
   // a --lan live-reload target whose dev server is not token-gated): runtimePlatform() reads
   // "desktop", but the token-gated endpoints stay unreachable, and the boot beacon (which needs
   // the token) is not injected.
-  const body = `globalThis.__denext=${JSON.stringify(desktopGlobals(token, page))}` +
+  const body = `globalThis.__denext=${safeInlineJson(desktopGlobals(token, page))}` +
     (token !== null ? tokenScripts(beacon, page) : "");
   const withPreload = token !== null && preload !== undefined;
   if (!withPreload) return [body];
@@ -1625,7 +1630,7 @@ function desktopInlineScripts(
     body,
     // The element removes itself as it runs: its text would otherwise sit in `document.scripts`
     // for any page script to read the key back out of.
-    `globalThis.${PRELOAD_KEY_GLOBAL}=${JSON.stringify(preloadKey)};${REMOVE_CURRENT_SCRIPT}`,
+    `globalThis.${PRELOAD_KEY_GLOBAL}=${safeInlineJson(preloadKey)};${REMOVE_CURRENT_SCRIPT}`,
     preload,
     `delete globalThis.${PRELOAD_KEY_GLOBAL}`,
   ];
@@ -1710,6 +1715,22 @@ export function installWindowCloseHandler(
   return undefined;
 }
 
+/** Whether a `/quit` request's window token is valid (fail-closed when window bindings are active). */
+function quitWindowAllowed(
+  windowToken: string | null,
+  windowBindings: boolean,
+  resolveWindowToken?: (token: string) => string | undefined,
+): boolean {
+  if (windowBindings) {
+    if (!windowToken) return false;
+    return resolveWindowToken ? resolveWindowToken(windowToken) !== undefined : true;
+  }
+  if (windowToken && resolveWindowToken) {
+    return resolveWindowToken(windowToken) !== undefined;
+  }
+  return true;
+}
+
 /**
  * The token-gated local endpoints: the loopback OAuth sheet ({@link AUTH_SESSION_PATH}) and, with
  * the updater on, the boot-confirm beacon ({@link BOOTED_PATH}) — a real "the UI rendered" signal
@@ -1725,6 +1746,8 @@ async function handleLocalEndpoint(
   access: DesktopRequestAccess,
   onBooted?: () => void | Promise<void>,
   onQuit?: (windowToken: string | null) => void,
+  windowBindings = false,
+  resolveWindowToken?: (token: string) => string | undefined,
 ): Promise<Response | null> {
   if (url.pathname === AUTH_SESSION_PATH) {
     // Default-deny: without the `auth-session` capability the endpoint answers `unavailable` and
@@ -1745,6 +1768,9 @@ async function handleLocalEndpoint(
     const reject = requireTokenedPost(request, token, access);
     if (reject) return reject;
     const windowToken = request.headers.get("x-denext-desktop-window");
+    if (!quitWindowAllowed(windowToken, windowBindings, resolveWindowToken)) {
+      return new Response(null, { status: 403 });
+    }
     queueMicrotask(() => onQuit?.(windowToken));
     return new Response(null, { status: 204 });
   }
@@ -1867,6 +1893,7 @@ export function createDesktopHandler(
   preloadKey?: string,
   wsUrl?: string,
   windowBindings = false,
+  resolveWindowToken?: (token: string) => string | undefined,
 ): (request: Request, url: URL, info?: DesktopServeInfo) => Promise<Response> {
   // `desktop.preload` runs only in the memory world (the pinned runtime at its stable origin), and
   // only where the token goes (a top-level document over the memory transport): never into an
@@ -1887,7 +1914,16 @@ export function createDesktopHandler(
   });
   const serveBackendOrExport = backendOrExportServer(options.proxy, proxy, files, serveShell);
 
-  const serveLocal = localDesktopStage({ options, token, onBooted, bridge, onQuit, trust });
+  const serveLocal = localDesktopStage({
+    options,
+    token,
+    onBooted,
+    bridge,
+    onQuit,
+    trust,
+    windowBindings,
+    resolveWindowToken,
+  });
   const serveDev = devProxy
     ? devProxyServer(devProxy, token, devInjectToken, memoryPreload, preloadKey, page)
     : undefined;
@@ -1925,9 +1961,12 @@ function localDesktopStage(ctx: {
   bridge: DesktopBridge | undefined;
   onQuit: ((windowToken: string | null) => void) | undefined;
   trust: DesktopTrust;
+  windowBindings: boolean;
+  resolveWindowToken: ((token: string) => string | undefined) | undefined;
 }): (request: Request, url: URL, info?: DesktopServeInfo) => Promise<Response | null> {
   // Unpacked once: the per-request path reads closure locals, as it did inline.
-  const { options, token, onBooted, bridge, onQuit, trust } = ctx;
+  const { options, token, onBooted, bridge, onQuit, trust, windowBindings, resolveWindowToken } =
+    ctx;
   return async (request, url, info) => {
     // A desktop endpoint request marked cross-origin is refused, and in the memory world a
     // WebSocket upgrade must carry the exact app origin (the relay checked it too) — before even
@@ -1950,6 +1989,8 @@ function localDesktopStage(ctx: {
       { trust, info },
       onBooted,
       onQuit,
+      windowBindings,
+      resolveWindowToken,
     );
     if (endpoint) return endpoint;
     // The capability bridge (RPC + events) — gated, and like the local endpoints it runs BEFORE any
@@ -2401,6 +2442,7 @@ export async function runDesktop(options: RunDesktopOptions = {}): Promise<Deskt
       ...(registry
         ? {
           resolveWindow: (t: string) => registry.resolveToken(t),
+          requireWindowToken: () => registry.bound(),
           allowed: (id: string, cap: string) => registry.allowed(id, cap),
           windowCount: () => registry.count(),
         }
@@ -2443,6 +2485,7 @@ export async function runDesktop(options: RunDesktopOptions = {}): Promise<Deskt
     // published by the pinned runtime next to the app origin.
     resolveDesktopWsUrl(Deno.env.get(DESKTOP_WS_URL_ENV)),
     registry?.bound() === true,
+    registry ? (t: string) => registry.resolveToken(t) : undefined,
   );
   // Under the pinned runtime `DENO_SERVE_ADDRESS=memory:…` overrides this port/hostname, so the
   // server listens on the in-process memory transport; under the stock runtime it is loopback.

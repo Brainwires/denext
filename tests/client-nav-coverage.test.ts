@@ -227,13 +227,13 @@ Deno.test("prefetch: same-origin dedupes concurrent triggers; cross-origin and n
     // Two triggers for the same URL: the in-flight marker dedupes to one fetch.
     prefetch("/pf-dedupe");
     prefetch("/pf-dedupe");
+    await new Promise((r) => setTimeout(r, 0)); // let the on-demand nav-document chunk & fetch settle
     assertEquals(fetches, 1);
 
     // Cross-origin is skipped entirely.
     prefetch("http://other.example/x");
+    await new Promise((r) => setTimeout(r, 0));
     assertEquals(fetches, 1);
-
-    await new Promise((r) => setTimeout(r, 0)); // let the fetch settle (store the body)
   } finally {
     if (origLoc === undefined) delete g.location;
     else g.location = origLoc;

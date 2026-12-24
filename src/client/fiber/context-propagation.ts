@@ -1,8 +1,55 @@
-// Context propagation: when a provider's value changes, mark every consumer in its
-// committed subtree so the memo bailout can't leave one stale.
+// Context provider scope & consumer propagation — marker-driven runtime carried by
+// `createContext()`'s provider VNodes (`PROVIDER` marker's `apply`). Zero runtime imports
+// from reconciler startup files (types only), so apps that never call `createContext()`
+// drop both `ContextScope` and consumer propagation (~1.3 KB raw), and a lazy chunk calling
+// `createContext()` never splits the startup chunk.
 
-import { readsContext, reprovidesContext } from "./fiber-utils.ts";
-import type { Fiber } from "./fiber.ts";
+import type { ContextMap, Fiber } from "./fiber.ts";
+
+/** Global symbol matching `src/runtime/context.ts`'s `PROVIDER` (no runtime import cycle). */
+const PROVIDER: symbol = /* @__PURE__ */ Symbol.for("denext.provider");
+
+/**
+ * The contexts visible below a provider: its parent's, with context `id` set to `value`.
+ * A link in a chain rather than a copy of the parent's map — a provider that mounts or
+ * changes value costs one small object however many contexts sit above it. A lookup asks
+ * each provider up the chain until one supplies the id (so a nested provider of the same
+ * context shadows the outer one, as `Map#set` on a copy did).
+ */
+export class ContextScope implements ContextMap {
+  /** Create a linked context scope shadowing `id` with `value` over `parent`. */
+  constructor(
+    /** The contexts visible above this provider. */
+    readonly parent: ContextMap,
+    /** The context this provider supplies. */
+    readonly id: symbol,
+    /** The value it supplies. */
+    readonly value: unknown,
+  ) {}
+
+  /** Whether `id` is provided by this scope or any ancestor scope. */
+  has(id: symbol): boolean {
+    return this.id === id || this.parent.has(id);
+  }
+
+  /** Value provided for `id` by the nearest enclosing scope, or `undefined`. */
+  get(id: symbol): unknown {
+    return this.id === id ? this.value : this.parent.get(id);
+  }
+}
+
+/** Whether `fiber` (a provider fragment) re-provides `contextId`, shadowing it below. */
+function reprovidesContext(fiber: Fiber, contextId: symbol): boolean {
+  const info = (fiber.vnode.props as Record<string, unknown> | null)
+    ?.[PROVIDER as unknown as string] as { id: symbol } | undefined;
+  return info !== undefined && info.id === contextId;
+}
+
+/** Whether `node` is a component that read `contextId` during its last render. */
+function readsContext(node: Fiber, contextId: symbol): boolean {
+  return node.tag === "component" && node.readContexts !== undefined &&
+    node.readContexts.has(contextId);
+}
 
 /**
  * Mark a consumer for re-render on `lane` and thread `childLanes` from it up to (and
@@ -33,7 +80,7 @@ function climb(node: Fiber, provider: Fiber): Fiber {
  * then marked consumers outside its subtree. A nested provider of the same context shadows
  * the value below it.
  */
-export function propagateContextChange(provider: Fiber, contextId: symbol, lane: number): void {
+function propagateContextChange(provider: Fiber, contextId: symbol, lane: number): void {
   for (let node = provider, next = provider.child;;) {
     if (next === null) {
       if ((next = climb(node, provider)) === provider) return;
@@ -46,4 +93,42 @@ export function propagateContextChange(provider: Fiber, contextId: symbol, lane:
     if (readsContext(node, contextId)) markConsumer(node, provider, lane);
     else if (node.tag === "fragment" && reprovidesContext(node, contextId)) next = null;
   }
+}
+
+/**
+ * Derive the child context map for a provider fragment fiber — reusing the previous map
+ * reference when neither the parent map nor the provided value changed — and propagate
+ * changes to descendant consumers when an existing provider's value changed.
+ *
+ * @param wip The provider fragment fiber.
+ * @param id The context's unique symbol id.
+ * @param value The provided value.
+ * @param lane The active render lanes.
+ * @returns The context map visible to `wip`'s children.
+ */
+export function applyContextProvider(
+  wip: Fiber,
+  id: symbol,
+  value: unknown,
+  lane: number,
+): ContextMap {
+  const parent = wip.inherited;
+  const memo = wip.ext;
+  const prevValue = memo?.provValue;
+  let exposed: ContextMap;
+  if (
+    memo !== undefined && memo.provParent === parent && Object.is(prevValue, value) &&
+    wip.contexts.get(id) === value
+  ) {
+    exposed = wip.contexts;
+  } else {
+    exposed = new ContextScope(parent, id, value);
+    const x = wip.ext ??= {} as NonNullable<Fiber["ext"]>;
+    x.provParent = parent;
+    x.provValue = value;
+  }
+  if (wip.alternate !== null && !Object.is(prevValue, value)) {
+    propagateContextChange(wip, id, lane);
+  }
+  return exposed;
 }

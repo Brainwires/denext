@@ -737,18 +737,25 @@ export async function applyBlockDelta(
 // ---------------------------------------------------------------------------------------------
 // Manifest helpers & cryptographic signing / verification (Ed25519 + ECDSA P-256 + PQC).
 
+function isNonEmptySingleLine(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && !/[\r\n\0]/.test(value);
+}
+
+function isSha256Hex(value: unknown): value is string {
+  return typeof value === "string" && SHA256_HEX_RE.test(value);
+}
+
 /** Type guard validating the shape of a {@linkcode DeltaPatchEntry}. */
 export function isDeltaPatchEntry(value: unknown): value is DeltaPatchEntry {
   if (typeof value !== "object" || value === null) return false;
   const e = value as Record<string, unknown>;
-  return typeof e.fromVersion === "string" && e.fromVersion.length > 0 &&
-    typeof e.url === "string" && e.url.length > 0 &&
-    typeof e.sha256 === "string" && SHA256_HEX_RE.test(e.sha256) &&
-    typeof e.signature === "string" && e.signature.length > 0 &&
-    typeof e.size === "number" && Number.isSafeInteger(e.size) && e.size > 0 &&
-    typeof e.baseSha256 === "string" && SHA256_HEX_RE.test(e.baseSha256) &&
-    typeof e.targetSha256 === "string" && SHA256_HEX_RE.test(e.targetSha256) &&
-    (e.platform === undefined || (typeof e.platform === "string" && e.platform.length > 0));
+  const hashesOk = isSha256Hex(e.sha256) && isSha256Hex(e.baseSha256) &&
+    isSha256Hex(e.targetSha256);
+  const sizeOk = typeof e.size === "number" && Number.isSafeInteger(e.size) && e.size > 0;
+  const platformOk = e.platform === undefined ||
+    (typeof e.platform === "string" && e.platform.length > 0);
+  return isNonEmptySingleLine(e.fromVersion) && isNonEmptySingleLine(e.url) &&
+    typeof e.signature === "string" && e.signature.length > 0 && hashesOk && sizeOk && platformOk;
 }
 
 function collectDeltaCandidates(manifest: DeltaManifestLike, platform?: string): unknown[] {
@@ -802,13 +809,14 @@ export function selectDeltaPatch(
 /**
  * Canonical UTF-8 payload signed by {@linkcode DeltaPatchEntry.signature}.
  *
- * Binds `fromVersion`, optional `targetVersion`, `sha256`, `size`, `baseSha256`, `targetSha256`,
- * and optional `platform` so a delta patch cannot be substituted across versions, bases, or targets.
+ * Binds `fromVersion`, optional `targetVersion`, `url`, `sha256`, `size`, `baseSha256`,
+ * `targetSha256`, and optional `platform` so a delta patch cannot be substituted across versions,
+ * URLs, bases, or targets.
  */
 export function deltaSignaturePayload(
   entry: Pick<
     DeltaPatchEntry,
-    "fromVersion" | "sha256" | "size" | "baseSha256" | "targetSha256" | "platform"
+    "fromVersion" | "url" | "sha256" | "size" | "baseSha256" | "targetSha256" | "platform"
   >,
   targetVersion = "",
 ): Uint8Array {
@@ -816,6 +824,7 @@ export function deltaSignaturePayload(
     "denext-delta-v1",
     entry.fromVersion,
     targetVersion,
+    entry.url,
     entry.sha256,
     String(entry.size),
     entry.baseSha256,

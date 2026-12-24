@@ -6,6 +6,8 @@
 
 import type { Fiber } from "./fiber.ts";
 
+declare const __DENEXT_DEV__: boolean | undefined;
+
 /** A component rendered more hooks than in its previous render (Rules of Hooks). */
 export const ERR_MORE_HOOKS = 1;
 /** A component keeps scheduling an update during render ("Maximum update depth exceeded"). */
@@ -59,7 +61,7 @@ export function setErrorTexts(table: Record<number, ErrorText> | null): void {
  */
 export function reconcilerError(code: number, name = "", fiber?: Fiber | null): Error {
   return new Error(
-    texts
+    (typeof __DENEXT_DEV__ === "undefined" || __DENEXT_DEV__) && texts
       ? texts[code](name, fiber)
       : `denext: error ${code}${name && ` in <${name}>`} (a dev build has the full message)`,
   );

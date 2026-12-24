@@ -36,7 +36,12 @@ import {
 } from "./sourcemap-attribution.ts";
 import { holdRequestDeadline } from "../server/request-context.ts";
 import { canonicalPath } from "./canonical-path.ts";
-import { clientImportMap, type ClientImports, type ServerModules } from "./client-imports.ts";
+import {
+  clientImportMap,
+  type ClientImports,
+  expandEntryBarrelImports,
+  type ServerModules,
+} from "./client-imports.ts";
 import { findInlineServerActions, inlineServerActionError } from "./inline-server-action.ts";
 import {
   findShippedServerModules,
@@ -229,21 +234,27 @@ export function classDefine(classComponents?: boolean): Record<string, string> {
 export function nativeBundleDefines(
   opts: Pick<
     BundleOptions,
+    | "dev"
     | "classRuntime"
     | "features"
     | "usesImageBlur"
     | "usesFormActions"
     | "usesHrefParams"
     | "usesHookBoundaries"
+    | "usesLinkStatus"
+    | "usesLegacyLink"
   >,
 ): Record<string, string> {
   return {
     ...classDefine(opts.classRuntime !== "off"),
+    ...(!opts.dev ? { __DENEXT_DEV__: "false" } : {}),
     ...(opts.features ? { __DENEXT_FEATURES__: JSON.stringify(opts.features) } : {}),
     ...scanGateDefine("__DENEXT_IMAGE_BLUR__", opts.usesImageBlur),
     ...scanGateDefine("__DENEXT_FORM_ACTIONS__", opts.usesFormActions),
     ...scanGateDefine("__DENEXT_HREF_PARAMS__", opts.usesHrefParams),
     ...scanGateDefine("__DENEXT_HOOK_BOUNDARIES__", opts.usesHookBoundaries),
+    ...scanGateDefine("__DENEXT_LINK_STATUS__", opts.usesLinkStatus),
+    ...scanGateDefine("__DENEXT_LEGACY_LINK__", opts.usesLegacyLink),
   };
 }
 
@@ -315,7 +326,11 @@ function routeEntryImports(route: PageRoute, slots: SlotEntry[]): string {
 }
 
 /** Wrap the page innermost → outermost, mirroring the server's composition. */
-function routeEntryTree(route: PageRoute, slots: SlotEntry[]): string {
+function routeEntryTree(
+  route: PageRoute,
+  slots: SlotEntry[],
+  usesLayoutSegments: boolean,
+): string {
   const slotProps = slots
     .map(([name], i) => `${JSON.stringify(name)}: h(Slot${i}, { params: data.params })`)
     .join(", ");
@@ -335,10 +350,12 @@ function routeEntryTree(route: PageRoute, slots: SlotEntry[]): string {
     const extra = i === innermostLayout && slotProps ? `, ${slotProps}` : "";
     const depth = route.layoutDepths?.[i] ?? 0;
     wrap += `  tree = h(Layout${i}, { children: tree, params: data.params${extra} });\n`;
-    // Provide the layout's segment depth so useSelectedLayoutSegment(s) resolves
-    // relative to its level (mirrors the server's wrapLayouts).
-    wrap +=
-      `  tree = provideLayoutSegments({ pathname: location.pathname, depth: ${depth} }, tree);\n`;
+    if (usesLayoutSegments) {
+      // Provide the layout's segment depth so useSelectedLayoutSegment(s) resolves
+      // relative to its level (mirrors the server's wrapLayouts).
+      wrap +=
+        `  tree = provideLayoutSegments({ pathname: location.pathname, depth: ${depth} }, tree);\n`;
+    }
   }
   return wrap;
 }
@@ -430,6 +447,8 @@ export interface GenerateRouteEntryOptions {
   usesIsoIslands?: boolean;
   /** Install host-singleton support (a client root layout's document tags). Default `true`. */
   usesSingletons?: boolean;
+  /** Wrap layouts in `provideLayoutSegments` (`useSelectedLayoutSegment(s)`). Default `true`. */
+  usesLayoutSegments?: boolean;
   /**
    * The route files' DevTools metadata (`__dnxMeta(…)` calls plus their import, from
    * `routeDevMeta`), appended after the `registerFamily` calls. Honoured ONLY for a bundled
@@ -495,6 +514,8 @@ export function generateRouteEntry(
   const { activityImport, activityInstall } = activitySupportBlock(opts.usesActivity ?? false);
   const { vtImport, vtInstall } = viewTransitionSupportBlock(opts.usesViewTransition ?? false);
   const { singletonImport, singletonInstall } = singletonSupportBlock(opts.usesSingletons ?? true);
+  const usesLayoutSegments = opts.usesLayoutSegments ?? true;
+  const runtimeImports = usesLayoutSegments ? "startClient, provideLayoutSegments" : "startClient";
   // A `client:*` island hydrates on its own (iso-island.ts): installed before hydration.
   const isoImport = opts.usesIsoIslands
     ? `import { installIsoIslands } from "denext/iso-island";\n`
@@ -503,7 +524,7 @@ export function generateRouteEntry(
   return `// denext generated route entry — do not edit.
 ${
     clientInstrumentationImport(opts.instrumentationClient)
-  }import { startClient, provideLayoutSegments } from "denext/client-runtime";
+  }import { ${runtimeImports} } from "denext/client-runtime";
 import { Suspense, ErrorBoundary } from "denext/client";
 import { h } from "denext/jsx-runtime";
 ${classImport}${activityImport}${vtImport}${isoImport}${singletonImport}${refreshImport}${
@@ -518,7 +539,7 @@ async function main() {
     ? JSON.parse(dataEl.textContent || "{}")
     : { params: {}, searchParams: "" };
   const sp = new URLSearchParams(data.searchParams || "");
-${SIGNAL_STATE_ADOPTION}  ${routeEntryTree(route, slots)}
+${SIGNAL_STATE_ADOPTION}  ${routeEntryTree(route, slots, usesLayoutSegments)}
 ${classBoot}  try {
     startClient(el, tree);
   } catch (err) {
@@ -561,29 +582,8 @@ startGlobalErrorClient(GlobalError);
  * @param dev When true, emit Fast Refresh registration for client islands (dev only).
  * @returns The generated entry module source.
  */
-/**
- * Whether any source file under `rootDir` (or in `extraFiles` — sibling-package modules
- * the routes import) satisfies `test` when its text is read. The shared machinery behind
- * the build-time feature scans ({@linkcode appImportsLive}, {@linkcode appUsesClassComponents},
- * {@linkcode appUsesActivity}): each is a deliberate over-approximation that keeps a runtime
- * whenever its token appears and only drops it when the app never mentions it — so a scan can
- * never false-DROP a feature. Early-returns on the first match. Reads only the app's own
- * sources ({@linkcode appScanFiles}): never a previous build's output, which would keep a feature
- * the app has since dropped. A file that can't be read counts as no match.
- */
-async function scanAppSources(
-  rootDir: string,
-  test: (content: string) => boolean,
-  extraFiles: string[] = [],
-): Promise<boolean> {
-  for (const file of extraFiles) {
-    if (test(await Deno.readTextFile(file).catch(() => ""))) return true;
-  }
-  for await (const file of appScanFiles(rootDir)) {
-    if (test(await Deno.readTextFile(file).catch(() => ""))) return true;
-  }
-  return false;
-}
+/** Bounded concurrency for build-time feature scans (directory reads + file reads). */
+const SCAN_CONCURRENCY = 32;
 
 /** Folders a feature scan never reads: tooling state and dependencies. */
 const SCAN_SKIP = new Set([".denext", ".git", "node_modules"]);
@@ -592,77 +592,107 @@ const SCAN_SKIP_ROOT = new Set(["out", "dist"]);
 /** The source extensions a feature scan reads. */
 const SCAN_SOURCE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 
-/**
- * The app's source files under `dir`, for the feature scans. Build output is left out: the
- * root's `out/` and `dist/`, and any folder holding an export (`_denext/`, so a custom
- * `denext export --out`, its `.staging`/`.prev` siblings and the copies Capacitor keeps under
- * `ios/` / `android/` are all skipped). A stale export's bundles name every feature its
- * last build had, so reading them would keep a runtime the app no longer uses.
- */
-async function* appScanFiles(dir: string, root = dir): AsyncGenerator<string> {
-  for await (const entry of Deno.readDir(dir)) {
-    const path = join(dir, entry.name);
-    if (entry.isFile) {
-      if (SCAN_SOURCE.test(entry.name)) yield path;
-    } else if (
-      entry.isDirectory && !SCAN_SKIP.has(entry.name) &&
-      !(dir === root && SCAN_SKIP_ROOT.has(entry.name)) && !(await isExportDir(path))
-    ) {
-      yield* appScanFiles(path, root);
-    }
-  }
-}
-
 /** Whether `dir` is a static export (it holds the `_denext/` asset folder every export writes). */
 function isExportDir(dir: string): Promise<boolean> {
   return Deno.stat(join(dir, "_denext")).then((s) => s.isDirectory, () => false);
 }
 
-/**
- * Whether any source file under `rootDir` imports `denext/live` — the build-time signal
- * that decides if the Flight entry bundles the Live WebSocket transport (see
- * {@linkcode generateFlightEntry}'s `usesLive`). The substring also matches the full
- * `@denext/denext/live` JSR form. `extraFiles` are sibling-package modules the routes import.
- */
-export function appImportsLive(rootDir: string, extraFiles: string[] = []): Promise<boolean> {
-  return scanAppSources(rootDir, (c) => c.includes("denext/live"), extraFiles);
+/** Run `fn` over `items` with at most `limit` concurrent invocations, stopping early on `isDone`. */
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+  isDone: () => boolean = () => false,
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const results: R[] = [];
+  let cursor = 0;
+  const worker = async () => {
+    while (!isDone()) {
+      const idx = cursor++;
+      if (idx >= items.length) return;
+      results.push(await fn(items[idx]));
+    }
+  };
+  const count = Math.min(limit, items.length);
+  await Promise.all(Array.from({ length: count }, worker));
+  return results;
 }
 
 /**
- * Whether any source file under `rootDir` defines a live view (`defineLiveView`) — the build-time
- * signal that makes the Flight entry register the live-view island (see
- * {@linkcode generateFlightEntry}'s `usesLiveView`).
+ * Read one directory for the feature scan: source files directly inside `dir`, and non-export
+ * subdirectories to descend into next (checked in parallel). Build output is skipped: root `out/`
+ * and `dist/`, and any folder holding an export (`_denext/`).
  */
-export function appUsesLiveView(rootDir: string, extraFiles: string[] = []): Promise<boolean> {
-  return scanAppSources(rootDir, (c) => c.includes("defineLiveView"), extraFiles);
+async function readScanDir(
+  dir: string,
+  root: string,
+): Promise<{ files: string[]; dirs: string[] }> {
+  const files: string[] = [];
+  const candidates: string[] = [];
+  try {
+    for await (const entry of Deno.readDir(dir)) {
+      const path = join(dir, entry.name);
+      if (entry.isFile) {
+        if (SCAN_SOURCE.test(entry.name)) files.push(path);
+      } else if (
+        entry.isDirectory && !SCAN_SKIP.has(entry.name) &&
+        !(dir === root && SCAN_SKIP_ROOT.has(entry.name))
+      ) {
+        candidates.push(path);
+      }
+    }
+  } catch {
+    return { files, dirs: [] };
+  }
+  if (candidates.length === 0) return { files, dirs: [] };
+  const exports = await Promise.all(candidates.map(isExportDir));
+  return { files, dirs: candidates.filter((_, i) => !exports[i]) };
 }
 
-/**
- * Whether any source file under `rootDir` renders next-intl's provider (`NextIntlClientProvider`
- * or `IntlProvider`) — the build-time signal that makes the Flight entry register the provider's
- * client boundary (see {@linkcode generateFlightEntry}'s `usesNextIntl`).
- */
-export function appUsesNextIntl(rootDir: string, extraFiles: string[] = []): Promise<boolean> {
-  return scanAppSources(rootDir, (c) => /IntlProvider|IntlClientProvider/.test(c), extraFiles);
+/** The boolean feature flags {@linkcode scanAppFeatures} detects in a single pass. */
+export interface AppFeatureFlags {
+  /** Any source imports `denext/live`. */
+  usesLive: boolean;
+  /** Any source calls `defineLiveView`. */
+  usesLiveView: boolean;
+  /** Any source renders next-intl's `NextIntlClientProvider` / `IntlProvider`. */
+  usesNextIntl: boolean;
+  /** Any source uses class components (`Component` / `PureComponent`). */
+  usesClassComponents: boolean;
+  /** Any source uses `<Activity>` or navigation layouts backed by it. */
+  usesActivity: boolean;
+  /** Any source uses `<ViewTransition>`. */
+  usesViewTransition: boolean;
+  /** Any source writes a `client:*` directive. */
+  usesIsoIslands: boolean;
+  /** Any source renders a document tag (`<html>`, `<head>`, `<body>`). */
+  rendersDocumentTags: boolean;
+  /** Any source uses a blur image placeholder. */
+  usesImageBlur: boolean;
+  /** Any source uses a form action (`action` / `formAction`). */
+  usesFormActions: boolean;
+  /** Any source writes a dynamic route-pattern href. */
+  usesHrefParams: boolean;
+  /** Any source uses `useErrorBoundary` or `preact-iso`. */
+  usesHookBoundaries: boolean;
+  /** Any source uses `useLinkStatus`. */
+  usesLinkStatus: boolean;
+  /** Any source uses `<Link legacyBehavior>`. */
+  usesLegacyLink: boolean;
+  /** Any source uses `useSelectedLayoutSegment` or `useSelectedLayoutSegments`. */
+  usesLayoutSegments: boolean;
 }
 
-/**
- * Whether any source file under `rootDir` (or in `extraFiles`, e.g. sibling workspace
- * modules) uses class components — the build-time PRELOAD HINT that makes the generated
- * entry install the class runtime eagerly instead of on demand (see
- * {@linkcode classSupportBlock}: a miss is not a crash, the runtime still loads lazily when
- * a page's server render produced a class). A class component in these sources MUST name
- * `Component`/`PureComponent` in code: its `extends` clause, an import or destructuring
- * list, or a member read (`React.Component`). Comments are not code: "a Server Component"
- * in one made every Flight app install the 3.2 KB class runtime at startup. Whole-word
- * (`\b`) so `MyComponent` / `componentDidMount` don't trip it. npm packages are not scanned —
- * the word appears in nearly every React package, so the hint would be always-on for no gain.
- */
-export function appUsesClassComponents(
-  rootDir: string,
-  extraFiles: string[] = [],
-): Promise<boolean> {
-  return scanAppSources(rootDir, (c) => CLASS_COMPONENT_USE.test(withoutComments(c)), extraFiles);
+/** Feature flag names accepted by {@linkcode scanAppFeatures}. */
+export type AppFeatureFlag = keyof AppFeatureFlags;
+
+/** Options for {@linkcode scanAppFeatures}. */
+export interface ScanAppFeaturesOptions {
+  /** Sibling-package modules the routes import outside `rootDir`. */
+  extraFiles?: readonly string[];
+  /** Subset of flags to scan for (defaults to all 12). Unrequested flags remain `false`. */
+  flags?: readonly AppFeatureFlag[];
 }
 
 /**
@@ -687,6 +717,212 @@ function withoutComments(source: string): string {
   return source.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/(^|[^:"'`\\])\/\/.*$/gm, "$1");
 }
 
+const NEXT_INTL_USE = /IntlProvider|IntlClientProvider/;
+const ACTIVITY_USE = /\b(?:Activity|StackLayout|TabsLayout|StackView|TabsView)\b/;
+const VIEW_TRANSITION_USE = /\bViewTransition\b/;
+const ISO_ISLAND_USE = /\bclient:(?:load|idle|visible|interaction|media|only)\b/;
+
+/** `blurDataURL`, or a `placeholder` set to anything but a plain non-blur, non-`data:` string. */
+const IMAGE_BLUR_USE =
+  /\bblurDataURL\b|\bplaceholder["']?\s*[=:](?!=)\s*(?!\s)(?!(["'])(?!blur\1|data:)[^"'\n]*\1)/;
+
+/**
+ * `action` / `formAction` as a JSX prop, an object key or a binding (`=` / `:`, not `==`), or as
+ * a shorthand property (`{ action }`, `h("form", { formAction, … })`).
+ */
+const FORM_ACTION_USE =
+  /\b(?:formAction|action)["']?\s*[=:](?!=)|[{,]\s*(?:formAction|action)\s*[,}]/;
+
+/** Preact's `useErrorBoundary`, or a preact-iso import (its `ErrorBoundary` uses the hook). */
+const HOOK_BOUNDARY_USE = /\buseErrorBoundary\b|["'](?:denext\/)?preact-iso(?:\/[\w-]+)?["']/;
+
+/** Per-`<Link>` `useLinkStatus()` hook. */
+const LINK_STATUS_USE = /\buseLinkStatus\b/;
+
+/** `<Link legacyBehavior>` prop. */
+const LEGACY_LINK_USE = /\blegacyBehavior\b/;
+
+/** `useSelectedLayoutSegment` / `useSelectedLayoutSegments` hooks. */
+const LAYOUT_SEGMENTS_USE = /\buseSelectedLayoutSegments?\b/;
+
+/** A string or template literal holding a dynamic route segment (`/[id]`, `/[...p]`, `/[[...p]]`). */
+const HREF_PATTERN_USE = /["'`][^"'`\n]*\/\[\[?(?:\.\.\.)?[A-Za-z_$][\w$-]*\]/;
+
+/** Document tags (`<html>`, `<head>`, `<body>`) in JSX or `h()` / `createElement()` calls. */
+const DOCUMENT_TAG_USE = /<(?:html|head|body)[\s>]|\(\s*["'](?:html|head|body)["']/;
+
+interface FeatureDetector {
+  readonly key: AppFeatureFlag;
+  readonly stripped: boolean;
+  readonly test: (content: string) => boolean;
+}
+
+const FEATURE_DETECTORS: readonly FeatureDetector[] = [
+  { key: "usesLive", stripped: false, test: (c) => c.includes("denext/live") },
+  { key: "usesLiveView", stripped: false, test: (c) => c.includes("defineLiveView") },
+  { key: "usesNextIntl", stripped: false, test: (c) => NEXT_INTL_USE.test(c) },
+  { key: "usesActivity", stripped: false, test: (c) => ACTIVITY_USE.test(c) },
+  { key: "usesViewTransition", stripped: false, test: (c) => VIEW_TRANSITION_USE.test(c) },
+  { key: "usesIsoIslands", stripped: false, test: (c) => ISO_ISLAND_USE.test(c) },
+  { key: "usesClassComponents", stripped: true, test: (c) => CLASS_COMPONENT_USE.test(c) },
+  { key: "rendersDocumentTags", stripped: true, test: (c) => DOCUMENT_TAG_USE.test(c) },
+  { key: "usesImageBlur", stripped: true, test: (c) => IMAGE_BLUR_USE.test(c) },
+  { key: "usesFormActions", stripped: true, test: (c) => FORM_ACTION_USE.test(c) },
+  { key: "usesHrefParams", stripped: true, test: (c) => HREF_PATTERN_USE.test(c) },
+  { key: "usesHookBoundaries", stripped: true, test: (c) => HOOK_BOUNDARY_USE.test(c) },
+  { key: "usesLinkStatus", stripped: true, test: (c) => LINK_STATUS_USE.test(c) },
+  { key: "usesLegacyLink", stripped: true, test: (c) => LEGACY_LINK_USE.test(c) },
+  { key: "usesLayoutSegments", stripped: true, test: (c) => LAYOUT_SEGMENTS_USE.test(c) },
+];
+
+/** Remove detectors that matched `text`, setting their flags in `result`. */
+function matchDetectors(
+  pending: FeatureDetector[],
+  text: string,
+  result: AppFeatureFlags,
+): void {
+  for (let i = pending.length - 1; i >= 0; i--) {
+    const d = pending[i];
+    if (d.test(text)) {
+      result[d.key] = true;
+      pending[i] = pending[pending.length - 1];
+      pending.pop();
+    }
+  }
+}
+
+/** Default all-false {@linkcode AppFeatureFlags} record. */
+function emptyFeatureFlags(): AppFeatureFlags {
+  return {
+    usesLive: false,
+    usesLiveView: false,
+    usesNextIntl: false,
+    usesClassComponents: false,
+    usesActivity: false,
+    usesViewTransition: false,
+    usesIsoIslands: false,
+    rendersDocumentTags: false,
+    usesImageBlur: false,
+    usesFormActions: false,
+    usesHrefParams: false,
+    usesHookBoundaries: false,
+    usesLinkStatus: false,
+    usesLegacyLink: false,
+    usesLayoutSegments: false,
+  };
+}
+
+/** Split the requested feature detectors into raw vs comment-stripped lists. */
+function selectDetectors(
+  flags: readonly AppFeatureFlag[] | undefined,
+): { raw: FeatureDetector[]; stripped: FeatureDetector[] } {
+  const wanted = flags ? new Set(flags) : null;
+  const raw: FeatureDetector[] = [];
+  const stripped: FeatureDetector[] = [];
+  for (const d of FEATURE_DETECTORS) {
+    if (wanted && !wanted.has(d.key)) continue;
+    (d.stripped ? stripped : raw).push(d);
+  }
+  return { raw, stripped };
+}
+
+/** Breadth-first concurrent walk of `rootDir`, scanning each level's files until `isDone`. */
+async function walkAndScanFeatures(
+  rootDir: string,
+  inspectFile: (file: string) => Promise<void>,
+  isDone: () => boolean,
+): Promise<void> {
+  let dirs: string[] = [rootDir];
+  while (dirs.length > 0 && !isDone()) {
+    const level = await mapWithConcurrency(
+      dirs,
+      SCAN_CONCURRENCY,
+      (d) => readScanDir(d, rootDir),
+      isDone,
+    );
+    const files: string[] = [];
+    const nextDirs: string[] = [];
+    for (const entry of level) {
+      files.push(...entry.files);
+      nextDirs.push(...entry.dirs);
+    }
+    if (files.length > 0 && !isDone()) {
+      await mapWithConcurrency(files, SCAN_CONCURRENCY, inspectFile, isDone);
+    }
+    dirs = nextDirs;
+  }
+}
+
+/**
+ * Scan the app's source files under `rootDir` (and any `extraFiles` from sibling workspace
+ * packages) in a **single** concurrent directory walk and file-read pass, evaluating all requested
+ * feature detectors together. Runs {@link withoutComments} at most once per file (only while any
+ * comment-stripped detector is still false) and early-terminates as soon as every requested flag
+ * is true. Never reads build output (`out/`, `dist/`, `.denext/`, or any export dir holding
+ * `_denext/`).
+ *
+ * @param rootDir The project root directory to walk.
+ * @param opts Optional sibling `extraFiles` and subset of `flags` to scan for.
+ * @returns The detected feature flags (unrequested flags are `false`).
+ */
+export async function scanAppFeatures(
+  rootDir: string,
+  opts: ScanAppFeaturesOptions = {},
+): Promise<AppFeatureFlags> {
+  const result = emptyFeatureFlags();
+  const { raw: pendingRaw, stripped: pendingStripped } = selectDetectors(opts.flags);
+  const isDone = () => pendingRaw.length === 0 && pendingStripped.length === 0;
+  if (isDone()) return result;
+
+  const inspectFile = async (file: string): Promise<void> => {
+    const content = await Deno.readTextFile(file).catch(() => "");
+    if (!content || isDone()) return;
+    if (pendingRaw.length > 0) matchDetectors(pendingRaw, content, result);
+    if (pendingStripped.length > 0) {
+      matchDetectors(pendingStripped, withoutComments(content), result);
+    }
+  };
+
+  const extra = opts.extraFiles ?? [];
+  if (extra.length > 0) {
+    await mapWithConcurrency(extra, SCAN_CONCURRENCY, inspectFile, isDone);
+  }
+  await walkAndScanFeatures(rootDir, inspectFile, isDone);
+  return result;
+}
+
+/**
+ * Whether any source file under `rootDir` renders next-intl's provider (`NextIntlClientProvider`
+ * or `IntlProvider`) — the build-time signal that makes the Flight entry register the provider's
+ * client boundary (see {@linkcode generateFlightEntry}'s `usesNextIntl`).
+ */
+export async function appUsesNextIntl(
+  rootDir: string,
+  extraFiles: string[] = [],
+): Promise<boolean> {
+  return (await scanAppFeatures(rootDir, { extraFiles, flags: ["usesNextIntl"] })).usesNextIntl;
+}
+
+/**
+ * Whether any source file under `rootDir` (or in `extraFiles`, e.g. sibling workspace
+ * modules) uses class components — the build-time PRELOAD HINT that makes the generated
+ * entry install the class runtime eagerly instead of on demand (see
+ * {@linkcode classSupportBlock}: a miss is not a crash, the runtime still loads lazily when
+ * a page's server render produced a class). A class component in these sources MUST name
+ * `Component`/`PureComponent` in code: its `extends` clause, an import or destructuring
+ * list, or a member read (`React.Component`). Comments are not code: "a Server Component"
+ * in one made every Flight app install the 3.2 KB class runtime at startup. Whole-word
+ * (`\b`) so `MyComponent` / `componentDidMount` don't trip it. npm packages are not scanned —
+ * the word appears in nearly every React package, so the hint would be always-on for no gain.
+ */
+export async function appUsesClassComponents(
+  rootDir: string,
+  extraFiles: string[] = [],
+): Promise<boolean> {
+  return (await scanAppFeatures(rootDir, { extraFiles, flags: ["usesClassComponents"] }))
+    .usesClassComponents;
+}
+
 /**
  * Whether any source file under `rootDir` uses `<Activity>` — the build-time signal that
  * decides if the generated entry installs the offscreen scheduler (see
@@ -695,12 +931,11 @@ function withoutComments(source: string): string {
  * `myActivity` don't trip it. `denext/navigation`'s `StackLayout` / `TabsLayout` / `StackView` /
  * `TabsView` keep their hidden screens with `<Activity>`, so naming one of them counts too.
  */
-export function appUsesActivity(rootDir: string, extraFiles: string[] = []): Promise<boolean> {
-  return scanAppSources(
-    rootDir,
-    (c) => /\b(?:Activity|StackLayout|TabsLayout|StackView|TabsView)\b/.test(c),
-    extraFiles,
-  );
+export async function appUsesActivity(
+  rootDir: string,
+  extraFiles: string[] = [],
+): Promise<boolean> {
+  return (await scanAppFeatures(rootDir, { extraFiles, flags: ["usesActivity"] })).usesActivity;
 }
 
 /**
@@ -709,11 +944,12 @@ export function appUsesActivity(rootDir: string, extraFiles: string[] = []): Pro
  * {@linkcode viewTransitionSupportBlock}). An app can't render one without naming
  * `ViewTransition`; whole-word (`\b`) so a longer identifier doesn't trip it.
  */
-export function appUsesViewTransition(
+export async function appUsesViewTransition(
   rootDir: string,
   extraFiles: string[] = [],
 ): Promise<boolean> {
-  return scanAppSources(rootDir, (c) => /\bViewTransition\b/.test(c), extraFiles);
+  return (await scanAppFeatures(rootDir, { extraFiles, flags: ["usesViewTransition"] }))
+    .usesViewTransition;
 }
 
 /**
@@ -721,12 +957,11 @@ export function appUsesViewTransition(
  * that makes a route entry install the isomorphic island runtime (iso-island.ts). An island
  * can't be marked without writing the directive, so the scan can't false-drop one.
  */
-export function appUsesIsoIslands(rootDir: string, extraFiles: string[] = []): Promise<boolean> {
-  return scanAppSources(
-    rootDir,
-    (c) => /\bclient:(?:load|idle|visible|interaction|media|only)\b/.test(c),
-    extraFiles,
-  );
+export async function appUsesIsoIslands(
+  rootDir: string,
+  extraFiles: string[] = [],
+): Promise<boolean> {
+  return (await scanAppFeatures(rootDir, { extraFiles, flags: ["usesIsoIslands"] })).usesIsoIslands;
 }
 
 /**
@@ -739,13 +974,12 @@ export function appUsesIsoIslands(rootDir: string, extraFiles: string[] = []): P
  * are not code. npm packages are not scanned (as for every gate): a library that renders a blur
  * placeholder from a server-only tree leaves it painted behind the loaded image.
  */
-export function appUsesImageBlur(rootDir: string, extraFiles: string[] = []): Promise<boolean> {
-  return scanAppSources(rootDir, (c) => IMAGE_BLUR_USE.test(withoutComments(c)), extraFiles);
+export async function appUsesImageBlur(
+  rootDir: string,
+  extraFiles: string[] = [],
+): Promise<boolean> {
+  return (await scanAppFeatures(rootDir, { extraFiles, flags: ["usesImageBlur"] })).usesImageBlur;
 }
-
-/** `blurDataURL`, or a `placeholder` set to anything but a plain non-blur, non-`data:` string. */
-const IMAGE_BLUR_USE =
-  /\bblurDataURL\b|\bplaceholder["']?\s*[=:](?!=)\s*(?!\s)(?!(["'])(?!blur\1|data:)[^"'\n]*\1)/;
 
 /**
  * Whether any source file under `rootDir` (or in `extraFiles`) may hand an element a
@@ -758,16 +992,13 @@ const IMAGE_BLUR_USE =
  * npm packages are not scanned (as for every gate): a library that renders its own `<form>` with
  * a function action from props it builds needs the app to name `action` once.
  */
-export function appUsesFormActions(rootDir: string, extraFiles: string[] = []): Promise<boolean> {
-  return scanAppSources(rootDir, (c) => FORM_ACTION_USE.test(withoutComments(c)), extraFiles);
+export async function appUsesFormActions(
+  rootDir: string,
+  extraFiles: string[] = [],
+): Promise<boolean> {
+  return (await scanAppFeatures(rootDir, { extraFiles, flags: ["usesFormActions"] }))
+    .usesFormActions;
 }
-
-/**
- * `action` / `formAction` as a JSX prop, an object key or a binding (`=` / `:`, not `==`), or as
- * a shorthand property (`{ action }`, `h("form", { formAction, … })`).
- */
-const FORM_ACTION_USE =
-  /\b(?:formAction|action)["']?\s*[=:](?!=)|[{,]\s*(?:formAction|action)\s*[,}]/;
 
 /**
  * Whether any source file under `rootDir` (or in `extraFiles`) may navigate with a route-pattern
@@ -778,15 +1009,11 @@ const FORM_ACTION_USE =
  * code. npm packages are not scanned (as for every gate): a library that builds such a pattern
  * itself needs the app to write the pattern once.
  */
-export function appUsesHrefParams(
+export async function appUsesHrefParams(
   rootDir: string,
   extraFiles: string[] = [],
 ): Promise<boolean> {
-  return scanAppSources(
-    rootDir,
-    (c) => HREF_PATTERN_USE.test(withoutComments(c)),
-    extraFiles,
-  );
+  return (await scanAppFeatures(rootDir, { extraFiles, flags: ["usesHrefParams"] })).usesHrefParams;
 }
 
 /**
@@ -797,18 +1024,13 @@ export function appUsesHrefParams(
  * are not scanned (as for every gate): a Preact library that calls `useErrorBoundary` itself needs
  * the app to name it once.
  */
-export function appUsesHookBoundaries(
+export async function appUsesHookBoundaries(
   rootDir: string,
   extraFiles: string[] = [],
 ): Promise<boolean> {
-  return scanAppSources(rootDir, (c) => HOOK_BOUNDARY_USE.test(withoutComments(c)), extraFiles);
+  return (await scanAppFeatures(rootDir, { extraFiles, flags: ["usesHookBoundaries"] }))
+    .usesHookBoundaries;
 }
-
-/** Preact's `useErrorBoundary`, or a preact-iso import (its `ErrorBoundary` uses the hook). */
-const HOOK_BOUNDARY_USE = /\buseErrorBoundary\b|["'](?:denext\/)?preact-iso(?:\/[\w-]+)?["']/;
-
-/** A string or template literal holding a dynamic route segment (`/[id]`, `/[...p]`, `/[[...p]]`). */
-const HREF_PATTERN_USE = /["'`][^"'`\n]*\/\[\[?(?:\.\.\.)?[A-Za-z_$][\w$-]*\]/;
 
 /**
  * Whether any source file under `rootDir` renders a document tag (`<html>`, `<head>`, `<body>`)
@@ -819,16 +1041,12 @@ const HREF_PATTERN_USE = /["'`][^"'`\n]*\/\[\[?(?:\.\.\.)?[A-Za-z_$][\w$-]*\]/;
  * like "denext supplies <html>/<body>" doesn't count. A server root layout trips it too (the scan
  * can't tell); that only keeps a runtime the app may not need, never drops one it does.
  */
-export function appRendersDocumentTags(
+export async function appRendersDocumentTags(
   rootDir: string,
   extraFiles: string[] = [],
 ): Promise<boolean> {
-  const tag = /<(?:html|head|body)[\s>]|\(\s*["'](?:html|head|body)["']/;
-  return scanAppSources(
-    rootDir,
-    (c) => tag.test(c.split("\n").filter((l) => !/^\s*(?:\/\/|\/?\*)/.test(l)).join("\n")),
-    extraFiles,
-  );
+  return (await scanAppFeatures(rootDir, { extraFiles, flags: ["rendersDocumentTags"] }))
+    .rendersDocumentTags;
 }
 
 /**
@@ -1255,14 +1473,14 @@ export interface BundleOptions {
   dev?: boolean;
   /**
    * Whether the app uses any Live Server Components feature (from an
-   * {@linkcode appImportsLive} scan). When false, the generated Flight entry omits
+   * {@linkcode scanAppFeatures} `usesLive` scan). When false, the generated Flight entry omits
    * the `denext/live` import and its WebSocket transport — so a Flight app that
    * never renders `<Live>`/`useLiveData` bundles none of it. Defaults to `true`
    * (safe: keep Live) when unset — dev and callers that don't scan.
    */
   usesLive?: boolean;
   /**
-   * Whether the app defines a live view (from an {@linkcode appUsesLiveView} scan). When false,
+   * Whether the app defines a live view (from a {@linkcode scanAppFeatures} `usesLiveView` scan). When false,
    * the generated Flight entry does not register the live-view island, so its client code is
    * tree-shaken out. Defaults to `true` when unset (dev and callers that don't scan).
    */
@@ -1331,6 +1549,21 @@ export interface BundleOptions {
    */
   usesHookBoundaries?: boolean;
   /**
+   * Whether the app calls `useLinkStatus` (scan). `false` defines `__DENEXT_LINK_STATUS__` off
+   * on the `--define` path, so `<Link>` skips per-link pending state & context wrapping.
+   */
+  usesLinkStatus?: boolean;
+  /**
+   * Whether the app uses `<Link legacyBehavior>` (scan). `false` defines `__DENEXT_LEGACY_LINK__`
+   * off on the `--define` path, so `legacyAnchor` tree-shakes out.
+   */
+  usesLegacyLink?: boolean;
+  /**
+   * Whether the app calls `useSelectedLayoutSegment(s)` (scan). `false` omits
+   * `provideLayoutSegments(...)` wrappers from generated route entries. Default `true`.
+   */
+  usesLayoutSegments?: boolean;
+  /**
    * The project's `instrumentation-client.{ts,tsx,js}` (absolute path), imported first by
    * every generated browser entry so it runs before the app's client code. Null/unset: none.
    */
@@ -1376,12 +1609,15 @@ export async function bundleFlightEntry(
       redirects: opts.redirects,
       rewritten: opts.rewritten,
       server: opts.server ?? boundary.server,
+      dev: opts.dev,
       classRuntime: opts.classRuntime,
       features: opts.features,
       usesImageBlur: opts.usesImageBlur,
       usesFormActions: opts.usesFormActions,
       usesHrefParams: opts.usesHrefParams,
       usesHookBoundaries: opts.usesHookBoundaries,
+      usesLinkStatus: opts.usesLinkStatus,
+      usesLegacyLink: opts.usesLegacyLink,
     },
   );
 }
@@ -2164,6 +2400,8 @@ async function bundleResolution(tmpDir: string, opts: BundleOptions): Promise<Bu
   const client = await clientImportMap({
     projectDir: opts.projectDir ??
       (opts.configPath.startsWith("file:") ? null : dirname(opts.configPath)),
+    configPath: opts.configPath,
+    expandBarrels: !opts.dev,
     redirects: opts.redirects,
     rewritten: opts.rewritten,
     server: opts.server,
@@ -2206,12 +2444,13 @@ export function bundleSourceFiles(
 async function bundleEntry(entrySource: string, opts: BundleOptions): Promise<BundleOutput> {
   const { tmpDir, srcDir, outDir } = await bundleWorkspace();
   const entryPath = join(srcDir, "entry.tsx");
+  let resolution: BundleResolution | undefined;
   try {
     await Deno.writeTextFile(
       entryPath,
       momentumScrollSeed(opts.momentumSafeScroll) + entrySource,
     );
-    const resolution = await bundleResolution(tmpDir, opts);
+    resolution = await bundleResolution(tmpDir, opts);
     const run = await runDenoBundle(
       [entryPath],
       resolution.configPath,
@@ -2238,7 +2477,7 @@ async function bundleEntry(entrySource: string, opts: BundleOptions): Promise<Bu
       ? { entry, files, maps: run.maps, sources }
       : { entry, files, sources };
   } finally {
-    await Deno.remove(tmpDir, { recursive: true });
+    await cleanupBundleDirs(tmpDir, resolution);
   }
 }
 
@@ -2281,15 +2520,22 @@ async function bundleRoutesNow(
   opts: BundleOptions,
 ): Promise<MultiBundleOutput> {
   const { tmpDir, srcDir, outDir } = await bundleWorkspace();
+  let resolution: BundleResolution | undefined;
   try {
     // Distinct per-entry basenames so esbuild's outputs map back unambiguously.
     const bases = routeEntries.map((_, i) => `entry_${i}`);
     const entryPaths = bases.map((b) => join(srcDir, `${b}.tsx`));
     const prelude = momentumScrollSeed(opts.momentumSafeScroll);
     await Promise.all(
-      routeEntries.map((re, i) => Deno.writeTextFile(entryPaths[i], prelude + re.source)),
+      routeEntries.map(async (re, i) => {
+        const raw = prelude + re.source;
+        const text = opts.dev
+          ? raw
+          : await expandEntryBarrelImports(raw, entryPaths[i], opts.configPath);
+        await Deno.writeTextFile(entryPaths[i], text);
+      }),
     );
-    const resolution = await bundleResolution(tmpDir, opts);
+    resolution = await bundleResolution(tmpDir, opts);
     const run = await runDenoBundle(
       entryPaths,
       resolution.configPath,
@@ -2323,7 +2569,18 @@ async function bundleRoutesNow(
     );
     return { entries, files };
   } finally {
-    await Deno.remove(tmpDir, { recursive: true });
+    await cleanupBundleDirs(tmpDir, resolution);
+  }
+}
+
+/** Remove the bundle's temp dir and any extra scratch dirs (e.g. deterministic barrel copies). */
+async function cleanupBundleDirs(
+  tmpDir: string,
+  resolution: BundleResolution | undefined,
+): Promise<void> {
+  await Deno.remove(tmpDir, { recursive: true }).catch(() => {});
+  for (const dir of resolution?.client.cleanupDirs ?? []) {
+    await Deno.remove(dir, { recursive: true }).catch(() => {});
   }
 }
 
@@ -2348,6 +2605,7 @@ export async function bundleRoute(
       usesViewTransition: opts.usesViewTransition,
       usesIsoIslands: opts.usesIsoIslands,
       usesSingletons: opts.usesSingletons,
+      usesLayoutSegments: opts.usesLayoutSegments,
       devMetaFooter: opts.devMetaFooter,
     }),
     opts,

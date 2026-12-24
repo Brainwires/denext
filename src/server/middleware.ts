@@ -618,14 +618,42 @@ async function callHandler(
   }
 }
 
+/** Extract the pathname from a Fetch-canonicalized absolute URL without allocating a `URL`. */
+function pathnameOf(url: string): string {
+  const schemeEnd = url.indexOf("://");
+  if (schemeEnd === -1) return new URL(url).pathname;
+  const pathStart = url.indexOf("/", schemeEnd + 3);
+  if (pathStart === -1) return "/";
+  const q = url.indexOf("?", pathStart);
+  const h = url.indexOf("#", pathStart);
+  const end = q === -1 ? h : h === -1 ? q : Math.min(q, h);
+  return end === -1 ? url.slice(pathStart) : url.slice(pathStart, end);
+}
+
+/** Lazy `MatchContext` that parses `new URL(...)` only if a matcher condition reads it. */
+function lazyMatchContext(request: Request, getUrl: () => URL): MatchContext {
+  return {
+    request,
+    get url() {
+      return getUrl();
+    },
+  };
+}
+
 /** Run one entry against the current request/url and classify its result. */
 async function runEntry(
   entry: MiddlewareEntry,
   request: Request,
-  url: URL,
+  getUrl: () => URL,
   matchPath: string,
 ): Promise<MiddlewareOutcome> {
-  if (!matches(entry.config, matchPath, { request, url })) return { type: "next", matched: false };
+  if (
+    entry.config?.matcher &&
+    !matches(entry.config, matchPath, lazyMatchContext(request, getUrl))
+  ) {
+    return { type: "next", matched: false };
+  }
+  const url = getUrl();
   const result = await callHandler(entry, request, url);
 
   if (result instanceof Response) {
@@ -709,12 +737,16 @@ export function composeMiddleware(
 
   return async function run(request: Request, matchPath?: string): Promise<MiddlewareOutcome> {
     let currentRequest = request;
-    let url = new URL(request.url);
-    const origin = url.origin;
-    let path = matchPath ?? url.pathname;
+    let url: URL | undefined;
+    const getUrl = () => (url ??= new URL(currentRequest.url));
+    let origin: string | undefined;
+    let path = matchPath ?? pathnameOf(request.url);
 
-    // A module-level matcher gates the entire chain.
-    if (!matches(moduleConfig, path, { request, url })) {
+    // A module-level matcher gates the entire chain without allocating URL unless needed.
+    if (
+      moduleConfig?.matcher &&
+      !matches(moduleConfig, path, lazyMatchContext(request, getUrl))
+    ) {
       return { type: "next", request, matched: false };
     }
 
@@ -725,7 +757,7 @@ export function composeMiddleware(
     const steps: MiddlewareOutcome[] = [];
 
     for (const entry of entries) {
-      const step = await runEntry(entry, currentRequest, url, path);
+      const step = await runEntry(entry, currentRequest, getUrl, path);
       if (step.type === "response") return step; // short-circuit
       steps.push(step);
       if (step.headers) {
@@ -740,6 +772,7 @@ export function composeMiddleware(
         currentRequest = new Request(currentRequest, { headers: requestHeaders });
       }
       if (step.type === "rewrite") {
+        origin ??= getUrl().origin;
         rewritten = true;
         currentRequest = new Request(step.url, currentRequest);
         url = new URL(step.url);
@@ -750,10 +783,11 @@ export function composeMiddleware(
     const headers = hasHeaders ? accumulated : undefined;
     const outcomeRequest = currentRequest;
     if (rewritten) {
-      const external = url.origin !== origin;
+      const finalUrl = getUrl();
+      const external = finalUrl.origin !== origin;
       return {
         type: "rewrite",
-        url: url.href,
+        url: finalUrl.href,
         headers,
         requestHeaders,
         request: outcomeRequest,

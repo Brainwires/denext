@@ -1,37 +1,452 @@
-// The soft-navigation commit: the view-transition wrapper, history, scroll and data-island writes
-// every navigation shares, and the document paths — an isomorphic route's compact JSON payload
-// and a full-HTML page, both of which re-run the incoming route's client entry (it reconciles the
-// retained root in place).
+// The on-demand soft-navigation engine and commit: URL canonicalization, LRU prefetch
+// queue, route fetching, navigation orchestration, view-transition wrapper, history,
+// scroll, data-island writes, and the isomorphic / full-HTML document paths.
 //
-// Kept OFF the shared runtime chunk: navigation.ts imports this module dynamically, once a
-// navigation (or a prefetch) gets a response that is not a Flight payload, and the Flight
-// soft-nav runtime (flight-nav.ts, which only the Flight entry reaches) imports it statically —
-// so an app's first page carries none of it until it navigates.
+// Kept OFF the shared runtime chunk: navigation.ts imports this module dynamically on first
+// prefetch or navigation and injects its shared state/helpers through `configureNavHost`, so
+// this module has ZERO static runtime imports (types only) — eliminating both navigation
+// engine bytes from first paint and any extra split chunk for shared nav helpers.
 
 import type { HydrationData, IsoNavPayload } from "../server/document.ts";
-// ROOT_ID comes from its own leaf module — importing it from document.ts would drag
-// document.ts's server-only deps (which import node:async_hooks) into the client bundle
-// and break it under the strict CSP.
-import { ROOT_ID } from "../server/root-id.ts";
-import { getViewTransitionSupport, takeTransitionTypes } from "./fiber/view-transition-support.ts";
-import {
-  globalWin,
-  type NavigateOptions,
-  nextNavStamp,
-  resumabilityReboot,
-  retainedRoot,
-  retainRoot,
-  rootlessPrepare,
-} from "./nav-state.ts";
+import type { IslandPayload } from "../jsx/render-to-html-flight.ts";
+import type { Root } from "./reconciler.ts";
+import type { NavigateOptions } from "./nav-state.ts";
+import type { ViewTransitionSupport } from "./fiber/view-transition-support.ts";
+
+/** Subset of the hydration payload read by navigation helpers. */
+export interface NavClientData {
+  params?: Record<string, string>;
+  basePath?: string;
+  trailingSlash?: boolean;
+  slotState?: HydrationData["slotState"];
+}
+
+/** Flight soft-nav handler type (installed by `flight-nav.ts`'s `setFlightParser`). */
+export type FlightNavHandler = (
+  body: string,
+  url: URL,
+  href: string,
+  options: NavigateOptions,
+  // deno-lint-ignore no-explicit-any -- the loaded nav-document module object.
+  nav: any,
+  res?: Response,
+  isCurrent?: () => boolean,
+) => Promise<void>;
+
+/** Helpers and state injected by `navigation.ts` when `loadDocumentNav()` resolves. */
+export interface NavHost {
+  readData: () => NavClientData;
+  withBase: (path: string) => string;
+  emit: () => void;
+  isScriptUrl: (url: string) => boolean;
+  setNavigatingHref: (href: string | null) => void;
+  getSoftNavBlocker: () => ((href: string) => boolean) | null;
+  getNavRequestProvider: () => (() => { headers?: Record<string, string>; body?: string }) | null;
+  getFlightNav: () => FlightNavHandler | null;
+  setCommittedHref: (href: string) => void;
+  getViewTransitionSupport: () => ViewTransitionSupport | null;
+  takeTransitionTypes: () => string[];
+  nextNavStamp: () => string;
+  getRetainedRoot: () => Root | null;
+  retainRoot: (root: Root | null) => void;
+  getResumabilityReboot: () =>
+    | ((islands?: IslandPayload[], signalState?: Record<string, unknown>) => void)
+    | null;
+  getRootlessPrepare: () => (() => void) | null;
+}
+
+type GlobalWin = {
+  __dnxRoot?: Root | null;
+  __dnxRootless?: boolean;
+  __dnxEntries?: Record<string, () => unknown>;
+  __denextDev?: boolean;
+};
+
+const ROOT_ID = "__denext";
+const globalWin = globalThis as GlobalWin;
+let fallbackNavStamp = 0;
+
+let host: Partial<NavHost> = {};
+let selfModule: unknown = null;
+
+/**
+ * Inject (or partially update) the runtime helpers from `navigation.ts`. Called once by
+ * `loadDocumentNav()` when this chunk resolves (and available for direct unit tests).
+ */
+export function configureNavHost(next: Partial<NavHost>, mod?: unknown): void {
+  host = { ...host, ...next };
+  if (mod !== undefined) selfModule = mod;
+}
+
+function getRetainedRoot(): Root | null {
+  return host.getRetainedRoot ? host.getRetainedRoot() : (globalWin.__dnxRoot ?? null);
+}
+
+function setRetainedRoot(root: Root | null): void {
+  if (host.retainRoot) host.retainRoot(root);
+  else globalWin.__dnxRoot = root;
+}
+
+function nextStamp(): string {
+  return host.nextNavStamp ? host.nextNavStamp() : String(fallbackNavStamp++);
+}
+
+// ---- URL canonicalization --------------------------------------------------
+
+/** The document {@linkcode trailingSlashRule} last read, and what it said. */
+let slashRead: { doc: unknown; on: boolean | null } | undefined;
+
+/**
+ * Whether the app enforces trailing slashes (`trailingSlash` in the hydration data), or `null`
+ * on a page with no hydration data — one no denext server rendered (a SPA on a static host),
+ * whose URLs are left as written.
+ */
+function trailingSlashRule(): boolean | null {
+  if (typeof document === "undefined") return null;
+  if (slashRead?.doc !== document) {
+    const rendered = !!document.getElementById?.("__denext_data");
+    slashRead = { doc: document, on: rendered ? host.readData?.().trailingSlash === true : null };
+  }
+  return slashRead.on;
+}
+
+/**
+ * `url` with its path spelled the way the server serves the page: the server 308s a page URL to
+ * its `trailingSlash` form (src/server/request-pipeline.ts `canonicalizePath`), so a route fetch
+ * for the other spelling was answered twice. The same exemptions: the root, `/_denext` paths, a
+ * file (a last segment with an extension) and a path with `//` (which the server collapses).
+ */
+function canonicalRoute(url: URL): URL {
+  const slash = trailingSlashRule();
+  const path = url.pathname;
+  if (slash === null) return url;
+  if (path === "/" || path.startsWith("/_denext") || /\.[^/]+$/.test(path) || path.includes("//")) {
+    return url;
+  }
+  const canonical = slash ? (path.endsWith("/") ? path : `${path}/`) : path.replace(/\/+$/, "");
+  if (canonical === path) return url;
+  const out = new URL(url.href);
+  out.pathname = canonical;
+  return out;
+}
+
+/** The URL a route fetch asks for: the canonical path, without the hash (never sent anyway). */
+function routeHref(url: URL): string {
+  const out = new URL(url.href);
+  out.hash = "";
+  return out.href;
+}
+
+// ---- Prefetching -----------------------------------------------------------
+
+// Cache of prefetched page HTML keyed by absolute URL. `body === ""` marks an
+// in-flight prefetch (so concurrent triggers dedupe). Bounded by both an entry
+// count (LRU) and a TTL so hovering/scrolling across a large site can't grow it
+// without limit or serve a long-stale prefetch. Map insertion order is the LRU.
+const PREFETCH_CACHE_MAX = 50;
+const PREFETCH_TTL_MS = 300_000;
+
+interface PrefetchEntry {
+  /** Prefetched body (HTML, or a Flight/iso JSON payload), "" while in flight. */
+  body: string;
+  /** Whether `body` is a Flight JSON payload (vs a full HTML document). */
+  flight: boolean;
+  /** Whether `body` is an isomorphic-nav JSON payload (title/data/entry/styles). */
+  iso: boolean;
+  /** Completion time (epoch ms); 0 while in flight (never TTL-expired). */
+  at: number;
+}
+
+/** A completed prefetch/fetch result: the response body and which kind of payload it is. */
+interface RouteResponse {
+  body: string;
+  flight: boolean;
+  iso: boolean;
+  /** A Flight payload streaming its deferred values: the response, unread (`body` is empty). */
+  res?: Response;
+}
+
+const prefetchCache = new Map<string, PrefetchEntry>();
+
+/** Clear all cached prefetch entries (called by `router.refresh()`). */
+export function clearPrefetchCache(): void {
+  prefetchCache.clear();
+}
+
+/** Read a still-fresh entry (touching it for LRU); evicts a TTL-expired one. */
+function prefetchGet(key: string): RouteResponse | undefined {
+  const e = prefetchCache.get(key);
+  if (!e) return undefined;
+  if (e.body !== "" && Date.now() - e.at > PREFETCH_TTL_MS) {
+    prefetchCache.delete(key);
+    return undefined;
+  }
+  prefetchCache.delete(key); // re-insert to mark most-recently-used
+  prefetchCache.set(key, e);
+  return { body: e.body, flight: e.flight, iso: e.iso };
+}
+
+/** Store an entry and evict the LRU beyond the entry-count cap. */
+function prefetchStore(key: string, body: string, flight: boolean, iso: boolean): void {
+  prefetchCache.set(key, { body, flight, iso, at: body === "" ? 0 : Date.now() });
+  while (prefetchCache.size > PREFETCH_CACHE_MAX) {
+    const oldest = prefetchCache.keys().next().value;
+    if (oldest === undefined) break;
+    prefetchCache.delete(oldest);
+  }
+}
+
+/**
+ * The parallel-route slot state to echo on a soft-nav fetch: the `slotState` map the server
+ * put in the current page's data island, so a slot the new URL doesn't match keeps its
+ * content instead of dropping to `default.tsx` (Next.js semantics; `server/slot-state.ts`).
+ */
+function slotStateHeader(): Record<string, string> {
+  const state = host.readData?.()?.slotState;
+  return state && Object.keys(state).length > 0
+    ? { "x-denext-slot-state": JSON.stringify(state) }
+    : {};
+}
+
+/** The prefetch-cache key: the URL plus the slot state it was rendered under. */
+function prefetchKey(href: string): string {
+  const state = slotStateHeader()["x-denext-slot-state"];
+  return state ? `${href}\u0000${state}` : href;
+}
+
+/**
+ * Whether a soft-nav response failed: an error status other than the one the request expects (an
+ * access signal's own, else a 404, which renders the not-found UI).
+ */
+function refusedRoute(res: Response, signal: string): boolean {
+  return !res.ok && res.status !== (+signal || 404);
+}
+
+/** The header asking the server to raise a Server Action's access signal at the page, if any. */
+function signalHeader(signal: string): Record<string, string> {
+  return signal ? { "x-denext-signal": signal } : {};
+}
+
+/**
+ * A soft-nav response's payload and kind. A Flight payload streaming its deferred values is left
+ * unread, for the Flight navigator to read line by line.
+ */
+async function readRoute(res: Response): Promise<RouteResponse> {
+  const header = (k: string) => res.headers?.get(k) === "1";
+  const flight = header("x-denext-flight");
+  const streamed = flight && header("x-denext-defer");
+  return {
+    body: streamed ? "" : await res.text(),
+    flight,
+    iso: header("x-denext-iso"),
+    res: streamed ? res : undefined,
+  };
+}
+
+/**
+ * Fetch a route for soft navigation. Returns the response body plus whether the
+ * server answered with a Flight JSON payload (`x-denext-flight`) rather than a
+ * full HTML document. A non-OK, non-404 status rejects (caller hard-navigates).
+ */
+async function fetchRoute(
+  href: string,
+  origin: string,
+  stream = false,
+  signal = "",
+  abortSignal?: AbortSignal,
+  fetchFn: typeof fetch = fetch,
+): Promise<RouteResponse> {
+  const extra = host.getNavRequestProvider?.()?.() ?? {};
+  const res = await fetchFn(href, {
+    method: extra.body ? "POST" : "GET",
+    headers: {
+      ...extra.headers,
+      ...slotStateHeader(),
+      "x-denext-nav": "1",
+      ...(stream ? { "x-denext-defer": "1" } : {}),
+      ...signalHeader(signal),
+    },
+    body: extra.body,
+    signal: abortSignal,
+  });
+  if (refusedRoute(res, signal)) throw new Error(`status ${res.status}`);
+  if (res.url && new URL(res.url).origin !== origin) {
+    throw new Error("cross-origin redirect");
+  }
+  return await readRoute(res);
+}
+
+const MAX_PREFETCH_INFLIGHT = 4;
+const prefetchQueue: Array<{ href: string; key: string; origin: string; fetchFn: typeof fetch }> =
+  [];
+let prefetchInflight = 0;
+
+function pumpPrefetches(): void {
+  while (prefetchInflight < MAX_PREFETCH_INFLIGHT && prefetchQueue.length > 0) {
+    const { href, key, origin, fetchFn } = prefetchQueue.shift()!;
+    prefetchInflight++;
+    fetchRoute(href, origin, false, "", undefined, fetchFn)
+      .then(({ body, flight, iso }) => {
+        prefetchStore(key, body, flight, iso);
+      })
+      .catch(() => prefetchCache.delete(key))
+      .finally(() => {
+        prefetchInflight--;
+        pumpPrefetches();
+      });
+  }
+}
+
+/** Prefetch the page at `href` in the background (same-origin only) and cache its payload. */
+export function prefetchDocument(
+  href: string,
+  baseHref = typeof location !== "undefined" ? location.href : "",
+  origin = typeof location !== "undefined" ? location.origin : "",
+  fetchFn: typeof fetch = fetch,
+): void {
+  if (!baseHref) return;
+  const withBase = host.withBase ?? ((p: string) => p);
+  const url = canonicalRoute(new URL(withBase(href), baseHref));
+  if (url.origin !== origin) return;
+  if (url.hash && routeHref(url) === routeHref(canonicalRoute(new URL(baseHref)))) return;
+  const target = routeHref(url);
+  const key = prefetchKey(target);
+  if (prefetchGet(key) !== undefined) return;
+  prefetchStore(key, "", false, false);
+  prefetchQueue.push({ href: target, key, origin, fetchFn });
+  pumpPrefetches();
+}
+
+// ---- Soft navigation orchestration -----------------------------------------
+
+let navAbort: AbortController | null = null;
+let pendingSignal = "";
+let shownSignal = "";
+
+/**
+ * Raise a Server Action's access signal (`404` / `403` / `401`) at the current route once per
+ * signal + URL.
+ */
+export function triggerAccessSignal(status: string): Promise<void> | void {
+  if (typeof location === "undefined") return;
+  if (shownSignal === status + location.href) return;
+  pendingSignal = status;
+  shownSignal = status + location.href;
+  return navigateDocument(location.href, { history: false });
+}
+
+/**
+ * The prefetched render for `url` (never for an access signal, which is rendered fresh), else a
+ * fresh fetch; null when the fetch failed.
+ */
+async function loadRoute(
+  url: URL,
+  origin: string,
+  signal: string,
+  abortSignal?: AbortSignal,
+  fetchFn: typeof fetch = fetch,
+): Promise<RouteResponse | null> {
+  const target = routeHref(url);
+  const prefetched = signal ? null : prefetchGet(prefetchKey(target));
+  if (prefetched && prefetched.body.length > 0) return prefetched;
+  try {
+    return await fetchRoute(target, origin, true, signal, abortSignal, fetchFn);
+  } catch {
+    return null;
+  }
+}
+
+/** The same-origin soft-navigation body. */
+async function navigateSameOrigin(
+  url: URL,
+  origin: string,
+  href: string,
+  options: NavigateOptions,
+  isCurrent: () => boolean,
+  abortSignal?: AbortSignal,
+  fetchFn: typeof fetch = fetch,
+): Promise<void> {
+  const signal = pendingSignal;
+  pendingSignal = "";
+  if (!signal) shownSignal = "";
+  const loaded = await loadRoute(url, origin, signal, abortSignal, fetchFn);
+  if (!isCurrent()) return;
+  if (!loaded) {
+    if (typeof location !== "undefined") location.href = href;
+    return;
+  }
+  const { body, flight, iso, res } = loaded;
+  const emit = host.emit ?? (() => {});
+  if (flight) {
+    const flightNav = host.getFlightNav?.();
+    if (flightNav) {
+      await flightNav(body, url, href, options, selfModule, res, isCurrent);
+    } else if (typeof location !== "undefined") {
+      location.href = href;
+    }
+    return;
+  }
+  if (iso) return applyIsoNav(body, url, href, options, emit);
+  applyHtmlNav(body, url, href, options, emit);
+}
+
+/**
+ * Run a same-origin soft navigation after `navigation.ts` has synchronously checked cross-origin,
+ * blockers, and published the pending signal. Returns the canonical committed URL.
+ */
+export async function navigateLoaded(
+  abs: URL,
+  origin: string,
+  href: string,
+  options: NavigateOptions,
+  isCurrent: () => boolean,
+  fetchFn: typeof fetch = fetch,
+): Promise<string> {
+  const url = canonicalRoute(abs);
+  navAbort?.abort();
+  const ac = typeof AbortController < "u" ? (navAbort = new AbortController()) : null;
+  try {
+    await navigateSameOrigin(url, origin, href, options, isCurrent, ac?.signal, fetchFn);
+    return url.href;
+  } finally {
+    if (navAbort === ac) navAbort = null;
+  }
+}
+
+/**
+ * Perform a soft navigation to `href` directly (used by internal triggers like access signals).
+ */
+export async function navigateDocument(
+  href: string,
+  options: NavigateOptions = {},
+): Promise<void> {
+  if (typeof location === "undefined") return;
+  const withBase = host.withBase ?? ((p: string) => p);
+  const origin = location.origin;
+  const abs = new URL(withBase(href), location.href);
+
+  if (abs.origin !== origin) {
+    if (!host.isScriptUrl?.(href)) location.href = href;
+    return;
+  }
+
+  const blocker = host.getSoftNavBlocker?.();
+  if (blocker && options.history !== false && blocker(href)) return;
+
+  host.setNavigatingHref?.(href);
+  try {
+    const committed = await navigateLoaded(abs, origin, href, options, () => true);
+    host.setCommittedHref?.(committed);
+  } finally {
+    host.setNavigatingHref?.(null);
+  }
+}
+
+// ---- Document swap & view transitions --------------------------------------
 
 /**
  * Apply a full-HTML soft nav: swap the hydration data + Flight island, sync the title,
- * update history, and re-run the route's client bundle to hydrate the swapped markup. `emit`
- * publishes the new location to the route hooks (navigation.ts's location store).
- * Reconcile-in-place: when a retained root exists the re-run route bundle calls
- * startClient → root.render(newTree), which diffs the old tree into the new one and
- * patches the DOM — preserving state in unaffected subtrees. Only when there is no retained
- * root (defensive) is the markup blown away and re-mounted.
+ * update history, and re-run the route's client bundle to hydrate the swapped markup.
  */
 export function applyHtmlNav(
   body: string,
@@ -47,39 +462,28 @@ export function applyHtmlNav(
     location.href = href;
     return;
   }
-  updateHistory(url, options); // so the bundle sees the correct URL (non-visual — outside the transition)
+  updateHistory(url, options);
   const entrySrc = parsedEntrySrc(parsed);
-  // Everything that changes the visible DOM runs inside the view transition, and we await the
-  // re-injected entry so the reconcile lands before the browser's new-state capture.
   withViewTransition(async () => {
     syncTitle(parsed);
     syncScript(parsed, "__denext_data");
-    // Flight island: sync it too so a soft-nav to a Flight route hydrates from the new
-    // payload (and a nav to an isomorphic route clears a stale one).
-    // The re-run entry also reads the incoming page's lazy islands + signal state, not ours.
     for (const id of ["__denext_flight", "__denext_islands", "__denext_state"]) {
       syncScript(parsed, id);
     }
-    // A retained root only reconciles in place when the incoming page re-runs a client
-    // entry (→ `startClient` → `root.render`). A STATIC target ships no entry, and a
-    // root-less islands target (its Flight island is `null`) hydrates only its islands, so
-    // nothing would ever render it: drop the root (its tree unmounts) and swap the markup in,
-    // or the URL would change while the old page stayed on screen.
     const rootless = parsed.getElementById("__denext_flight")?.textContent === "null";
-    if (retainedRoot && (!entrySrc || rootless)) discardRetainedRoot();
+    if (getRetainedRoot() && (!entrySrc || rootless)) discardRetainedRoot();
     swapRootHtml(container, newRoot);
     emit();
     scrollAfterNav(url, options);
     if (entrySrc) await injectRouteEntry(entrySrc, url);
-    // Unmount the islands whose wrapper the swap or the re-run entry's reconcile removed.
-    resumabilityReboot?.([]);
+    host.getResumabilityReboot?.()?.([]);
   });
 }
 
 /** Unmount and forget the retained root (the next `startClient` hydrates fresh). */
 export function discardRetainedRoot(): void {
-  const root = retainedRoot ?? globalWin.__dnxRoot;
-  retainRoot(null);
+  const root = getRetainedRoot() ?? globalWin.__dnxRoot;
+  setRetainedRoot(null);
   try {
     root?.unmount();
   } catch { /* a torn-down tree is the goal either way */ }
@@ -101,7 +505,7 @@ function syncTitle(parsed: Document): void {
 
 /** Replace the root's markup — unless a retained root reconciles it in place. */
 function swapRootHtml(container: Element, newRoot: Element): void {
-  if (!retainedRoot) container.innerHTML = newRoot.innerHTML;
+  if (!getRetainedRoot()) container.innerHTML = newRoot.innerHTML;
 }
 
 /**
@@ -123,15 +527,7 @@ const loadedEntries = new Set<string>();
 
 /**
  * Re-run a route's client entry → `startClient` → `retainedRoot.render` reconciles in place.
- * An entry this document already evaluated registered its `main` by URL (bundle.ts's
- * `ENTRY_REGISTRATION`): it is called again, so a route visited before fetches nothing. Else the
- * entry is injected by its plain URL, which the module map and the HTTP cache keep for the next
- * visit. Only in dev (the entry is rebuilt in place) and for an entry that registers no `main`
- * (a plugin's, the Flight boot) that was already loaded is it re-imported under a per-nav
- * `?nav=` stamp so it evaluates again. An injected `<script>` removes itself after running.
- * Resolves when the entry has run (a re-run `main` has settled; an injected module has
- * evaluated, its synchronous `main()` rendered) — so a caller can run the DOM swap inside a view
- * transition and await the reconcile before the new-state capture. Exported for testing.
+ * Exported for testing.
  */
 export function injectRouteEntry(entrySrc: string, url: URL): Promise<void> {
   const src = new URL(entrySrc, url.href);
@@ -143,7 +539,7 @@ export function injectRouteEntry(entrySrc: string, url: URL): Promise<void> {
       return;
     }
     if (dev || loadedEntries.has(src.href) || inDocument(src.href)) {
-      src.searchParams.set("nav", nextNavStamp());
+      src.searchParams.set("nav", nextStamp());
     } else loadedEntries.add(src.href);
     const script = document.createElement("script");
     script.type = "module";
@@ -155,13 +551,6 @@ export function injectRouteEntry(entrySrc: string, url: URL): Promise<void> {
   });
 }
 
-/**
- * Run `start` with a `done` callback and resolve once it is called, or after 4 s, then run the
- * teardown `start` returned. The cap matters: the entry is awaited INSIDE a view transition's
- * update callback, so a stalled entry chunk (or a nested dynamic import whose failure never
- * surfaces as the script's `error`, or a `main` that never settles) would otherwise hang the
- * reconcile until the browser's own ~4 s transition timeout. Cap it so the commit lands promptly.
- */
 function settleWithin(start: (done: () => void) => (() => void) | void): Promise<void> {
   return new Promise<void>((resolve) => {
     let settled = false;
@@ -187,12 +576,7 @@ function inDocument(href: string): boolean {
 }
 
 /**
- * Apply an isomorphic soft-navigation payload (title/data/entry/styles): a route with
- * a client entry but no Flight boundary re-renders from its re-run bundle, so the SSR
- * body is not needed — this updates history, title, the `#__denext_data` island, and
- * the route's stylesheets, then re-injects the entry (which reconciles the DOM in
- * place). No HTML parse, and the discarded body is never sent over the wire. `emit` publishes
- * the new location to the route hooks.
+ * Apply an isomorphic soft-navigation payload (title/data/entry/styles).
  */
 export function applyIsoNav(
   body: string,
@@ -205,24 +589,20 @@ export function applyIsoNav(
   try {
     payload = JSON.parse(body) as IsoNavPayload;
   } catch {
-    location.href = href; // malformed payload: hard navigate rather than get stuck
+    location.href = href;
     return;
   }
-  updateHistory(url, options); // non-visual — outside the transition
+  updateHistory(url, options);
   withViewTransition(async () => {
     if (payload.title != null) document.title = payload.title;
     writeDataIsland(payload.data);
-    // The re-run entry adopts the new route's signal state (and none of the old route's).
     jsonIsland("__denext_state").textContent = JSON.stringify(payload.signalState ?? null);
     swapRouteStyles(payload.styles);
     emit();
     scrollAfterNav(url, options);
-    // A root-less islands page has no root for the entry to render into: give it a fresh one
-    // (its islands are unmounted first).
-    rootlessPrepare?.();
-    await injectRouteEntry(payload.entry, url); // resolves once the re-run entry has reconciled
-    // The new route has no islands: unmount the ones whose wrapper the reconcile removed.
-    resumabilityReboot?.([]);
+    host.getRootlessPrepare?.()?.();
+    await injectRouteEntry(payload.entry, url);
+    host.getResumabilityReboot?.()?.([]);
   });
 }
 
@@ -232,7 +612,7 @@ export function applyIsoNav(
  * ones. Global stylesheets (unmarked) are left untouched.
  */
 function swapRouteStyles(hrefs: string[] | undefined): void {
-  const want = new Map<string, boolean>(); // absolute href → already present
+  const want = new Map<string, boolean>();
   for (const h of hrefs ?? []) want.set(new URL(h, location.href).href, false);
   document.querySelectorAll("link[data-dnx-css]").forEach((el) => {
     const link = el as HTMLLinkElement;
@@ -255,19 +635,9 @@ function reportNavFailure(err: unknown): void {
 }
 
 /**
- * Run a soft-nav DOM commit inside a View Transition when the browser supports it
- * (Chromium today), so the route swap cross-fades; where unsupported it runs exactly as
- * before. Feature-detected — no effect and no cost where the API is absent, and the browser
- * honors `prefers-reduced-motion` itself.
- *
- * When the app uses `<ViewTransition>`, the marking runtime (import-gated, via the seam)
- * stamps `view-transition-name` on the wrapper's host child on BOTH sides of the swap — the
- * OUTGOING tree before `startViewTransition` (so the browser's old-state capture sees it) and
- * the INCOMING tree inside the callback after the commit — so a shared `name` morphs between
- * routes, then clears when the transition finishes. Buffered `addTransitionType` types drive
- * `startViewTransition({ types })`. The `commit` may be async (the isomorphic/HTML paths await
- * a re-injected entry before the DOM settles); all its DOM work happens inside the callback,
- * so the transition captures the real before/after. Exported for testing.
+ * Run a soft-nav DOM commit inside a View Transition when the browser supports it,
+ * stamping `<ViewTransition>` names on both sides of the swap when installed.
+ * Exported for testing.
  */
 export function withViewTransition(commit: () => void): void {
   const doc = document as Document & {
@@ -278,25 +648,16 @@ export function withViewTransition(commit: () => void): void {
       | undefined;
   };
   if (typeof doc.startViewTransition !== "function") {
-    // `commit` is often an async callback (typed `() => void` via void-bivalence); without a
-    // transition to carry its rejection, surface a DOM-swap failure instead of letting it become
-    // an unhandled promise rejection (a nav that "hangs").
     Promise.resolve((commit as () => unknown)()).catch(reportNavFailure);
     return;
   }
-  const vt = getViewTransitionSupport();
-  const types = takeTransitionTypes();
-  // Stamp the outgoing hosts BEFORE startViewTransition so the old-state capture includes their
-  // names (the capture happens after this synchronous task, before the callback runs). `begin`
-  // scopes this transition's stamped elements + types, so overlapping navigations don't clash.
+  const vt = host.getViewTransitionSupport?.() ?? null;
+  const types = host.takeTransitionTypes?.() ?? [];
   const tx = vt ? vt.begin(types) : null;
   const update = async () => {
     await commit();
-    tx?.markIncoming(); // new hosts, before the browser's new-state capture
+    tx?.markIncoming();
   };
-  // A skipped/aborted transition (another started, tab hidden) is not an error: `ready`
-  // rejects with InvalidStateError and `finished` may too. The `{ update, types }` object
-  // form is only understood where transition types exist; fall back to the callback form.
   let transition:
     | { ready?: Promise<void>; finished?: Promise<void>; updateCallbackDone?: Promise<void> }
     | undefined;
@@ -307,11 +668,8 @@ export function withViewTransition(commit: () => void): void {
   } catch {
     transition = doc.startViewTransition(update);
   }
-  // A skipped/aborted transition is not an error; the `<ViewTransition>` callbacks run either way.
   const ready = () => tx?.ready();
   transition?.ready?.then(ready, ready);
-  // `updateCallbackDone` rejects ONLY when `commit` itself threw (distinct from an abort, which
-  // rejects `ready`/`finished`) — surface that real DOM-swap failure instead of swallowing it.
   transition?.updateCallbackDone?.catch(reportNavFailure);
   const done = () => tx?.clear();
   (transition?.finished ?? Promise.resolve()).then(done, done);
@@ -340,8 +698,7 @@ export function scrollAfterNav(url: URL, options: NavigateOptions): void {
 
 /**
  * Update history for a soft nav: push (default), replace (`options.replace`), or
- * leave untouched (`options.history === false`, i.e. popstate — the browser already
- * changed the URL). Shared by the HTML, Flight, and isomorphic nav paths.
+ * leave untouched (`options.history === false`, i.e. popstate).
  */
 export function updateHistory(url: URL, options: NavigateOptions): void {
   if (options.history === false) return;

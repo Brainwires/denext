@@ -2,7 +2,6 @@
 // `denext/preact/render-to-string` (`renderToReadableStream`) and
 // `denext/preact/render-to-string/stream-node` (`renderToPipeableStream`).
 
-import { abortedPromise } from "../../runtime/abort-promise.ts";
 import { nextMacrotask, withinMacrotask } from "../../runtime/next-macrotask.ts";
 import { isThenable } from "../../runtime/suspense.ts";
 import { SWAP_RUNTIME_BODY } from "../../server/swap-runtime.ts";
@@ -328,23 +327,36 @@ export function createPreactStream(
   shellReady.promise.catch(() => {});
 
   const signal = options.signal;
-  const aborted = abortedPromise(signal);
+  const stopped = Promise.withResolvers<undefined>();
+  let onAbort: (() => void) | null = null;
+  const cleanupAbort = () => {
+    if (signal && onAbort) {
+      signal.removeEventListener("abort", onAbort);
+      onAbort = null;
+    }
+  };
   if (signal) {
-    const rejectAborted = () =>
+    onAbort = () => {
+      onAbort = null;
+      stopped.resolve(undefined);
       allReady.reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
-    if (signal.aborted) rejectAborted();
-    else signal.addEventListener("abort", rejectAborted, { once: true });
+    };
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
   }
+  const aborted = stopped.promise;
 
   const streamed = new Set<Promise<SettledHole>>();
   let shell: string | null = null;
   let heldClose = "";
   let cancelled = false;
+  let closed = false;
 
   const trackAllReady = async () => {
     while (renderer.active.size > 0 && !cancelled && !signal?.aborted) {
       await Promise.race([takeSettled(renderer.active), aborted]);
     }
+    cleanupAbort();
     if (!signal?.aborted) allReady.resolve();
   };
 
@@ -352,11 +364,15 @@ export function createPreactStream(
     controller.enqueue(encoder.encode(text));
 
   const finish = (controller: ReadableStreamDefaultController<Uint8Array>) => {
+    if (closed || cancelled) return;
+    closed = true;
     if (heldClose) write(controller, heldClose);
     controller.close();
+    cleanupAbort();
   };
 
   const flushShell = (controller: ReadableStreamDefaultController<Uint8Array>, raw: string) => {
+    if (cancelled) return;
     const body = renderer.boundaries.expand(raw, streamed);
     const runtime = streamed.size > 0 ? swapScript(options.nonce) : "";
     const doc = runtime ? splitDocumentTail(body) : null;
@@ -370,15 +386,20 @@ export function createPreactStream(
   };
 
   const flushNext = async (controller: ReadableStreamDefaultController<Uint8Array>) => {
-    while (streamed.size > 0 && !signal?.aborted) {
+    if (cancelled || signal?.aborted) {
+      if (!cancelled) finish(controller);
+      return;
+    }
+    while (streamed.size > 0 && !cancelled && !signal?.aborted) {
       const hole = await Promise.race([takeSettled(streamed), aborted]);
-      if (!hole || signal?.aborted) break;
+      if (cancelled || signal?.aborted) break;
+      if (!hole) break;
       if (hole.ok) {
         write(controller, `<template data-dnx-r="${hole.id}">${hole.html}</template>`);
         return;
       }
     }
-    finish(controller);
+    if (!cancelled) finish(controller);
   };
 
   const readable = new ReadableStream<Uint8Array>({
@@ -390,6 +411,7 @@ export function createPreactStream(
         shellReady.resolve();
         void trackAllReady();
       } catch (err) {
+        cleanupAbort();
         options.onError?.(err);
         allReady.reject(err);
         shellReady.reject(err);
@@ -409,6 +431,8 @@ export function createPreactStream(
     },
     cancel() {
       cancelled = true;
+      cleanupAbort();
+      stopped.resolve(undefined);
       allReady.resolve();
     },
   }, { highWaterMark: 0 });

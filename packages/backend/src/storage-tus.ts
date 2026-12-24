@@ -57,6 +57,8 @@ const LEASE_MS = 5 * 60 * 1000;
 const TUS_NAMESPACE = ".denext-tus";
 /** Expired uploads cleaned up per creation. */
 const SWEEP = 10;
+/** Maximum chunk objects allowed per non-multipart resumable upload (matches S3's 10 000 parts). */
+const MAX_CHUNKS = 10_000;
 
 /** Headers every TUS answer carries. */
 function tusHeaders(extra: Record<string, string> = {}): Headers {
@@ -509,6 +511,12 @@ async function receiveChunk(
   body: ReadableStream<Uint8Array>,
   lease: string,
 ): Promise<ResumableRow> {
+  if (row.chunks.length >= MAX_CHUNKS) {
+    throw new StorageError(
+      "bad_request",
+      `resumable upload exceeded maximum of ${MAX_CHUNKS} chunks`,
+    );
+  }
   // Keyed by the lease too: a stalled PATCH at the same offset never overwrites a newer one's.
   const key = `${row.id}/${row.upload_offset}.${lease}`;
   const info = await rt.driver.put(TUS_NAMESPACE, key, body, {

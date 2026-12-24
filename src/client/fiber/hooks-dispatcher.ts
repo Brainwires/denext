@@ -41,6 +41,8 @@ import {
 } from "./fiber.ts";
 import { isHydrating } from "./hydration.ts";
 
+declare const __DENEXT_DEV__: boolean | undefined;
+
 /** The component fiber currently rendering (backs the hook dispatcher). */
 export let currentFiber: Fiber | null = null;
 /** Index of the next hook cell the rendering component will read. */
@@ -68,8 +70,10 @@ export function enterComponentRender(inst: Fiber | null, index: number): void {
 export function resetHookCursor(): void {
   hookIndex = 0;
   renderPhaseUpdateScheduled = false;
-  const x = currentFiber?.ext;
-  if (x !== undefined && x.debugValues !== undefined) x.debugValues = undefined;
+  if (typeof __DENEXT_DEV__ === "undefined" || __DENEXT_DEV__) {
+    const x = currentFiber?.ext;
+    if (x !== undefined && x.debugValues !== undefined) x.debugValues = undefined;
+  }
 }
 
 /**
@@ -102,16 +106,17 @@ function getHook(kind: number): HookCell {
     // time is a Rules-of-Hooks violation (a hook inside a condition/loop): React throws here,
     // and so does denext — silently growing the cell list would pair states with the wrong
     // hooks. A Fast Refresh swap of an edited component is the one legitimate growth.
-    if (hooks.length > 0 && inst.alternate !== null && !refreshSwapRender) {
+    if (
+      hooks.length > 0 && inst.alternate !== null &&
+      !((typeof __DENEXT_DEV__ === "undefined" || __DENEXT_DEV__) && refreshSwapRender)
+    ) {
       throw reconcilerError(ERR_MORE_HOOKS, componentDisplayName(inst.vnode.type));
     }
     hooks.push({});
   }
   const cell = hooks[hookIndex++];
-  // Tag the cell's hook kind (one int write) so a refresh swap can compare the full
-  // hook sequence, not just its length. Prod never refresh-swaps, so it's only ever
-  // read in dev; the write is negligible.
-  cell.kind = kind;
+  // Tag the cell's hook kind in dev so a Fast Refresh swap can compare the full hook sequence.
+  if (typeof __DENEXT_DEV__ === "undefined" || __DENEXT_DEV__) cell.kind = kind;
   return cell;
 }
 
@@ -159,6 +164,7 @@ class HookEffect implements QueuedEffect {
 
   cleanup(): void {
     const teardown = this.cell.cleanup;
+    this.cell.cleanup = undefined;
     if (typeof teardown === "function") teardown();
   }
 
@@ -180,8 +186,10 @@ class HookEffect implements QueuedEffect {
       }
     }
     mountEffect(cell);
-    if (this.strictMount) {
-      if (typeof cell.cleanup === "function") cell.cleanup();
+    if ((typeof __DENEXT_DEV__ === "undefined" || __DENEXT_DEV__) && this.strictMount) {
+      const teardown = cell.cleanup;
+      cell.cleanup = undefined;
+      if (typeof teardown === "function") teardown();
       mountEffect(cell);
     }
   }
@@ -200,8 +208,12 @@ function scheduleEffect(
   deps?: DependencyList,
   offscreenAware = true,
 ): void {
-  if (suppressEffectQueue || !depsChanged(cell.deps, deps)) return;
-  const strictMount = cell.mounted !== true && hasBit(inst, StrictBit) && devHydrationActive();
+  if (
+    ((typeof __DENEXT_DEV__ === "undefined" || __DENEXT_DEV__) && suppressEffectQueue) ||
+    !depsChanged(cell.deps, deps)
+  ) return;
+  const strictMount = (typeof __DENEXT_DEV__ === "undefined" || __DENEXT_DEV__) &&
+    cell.mounted !== true && hasBit(inst, StrictBit) && devHydrationActive();
   cell.mounted = true;
   const entry = new HookEffect(cell, effect, deps, strictMount, offscreenAware);
   if (queue === "insertionEffects") (fiberExt(inst).insertionEffects ??= []).push(entry);

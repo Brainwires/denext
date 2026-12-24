@@ -30,6 +30,7 @@
  */
 
 import type { VNode, VNodeType, VProps } from "../../jsx/types.ts";
+import type { Fiber } from "../../client/fiber/fiber.ts";
 import {
   type PreactOptionHooks,
   setPreactOptions,
@@ -68,8 +69,32 @@ export interface Options {
 /** The one `options` object every Preact entry point shares. */
 export const options: Options = {};
 
+/** A fiber Preact has a vnode for: a component, an element or a text node. */
+function isPreactVNodeFiber(f: Fiber): boolean {
+  return f.tag === "component" || f.tag === "host" || f.tag === "text";
+}
+
+/**
+ * Call `diffed` for each fiber of the commit that rendered or changed, post-order (a vnode's
+ * children before it, as Preact's diff finishes them), descending only into touched subtrees.
+ */
+function reportDiffed(f: Fiber, diffed: (vnode: VNode) => void): void {
+  if (f.subtreeFlags !== 0) {
+    for (let c = f.child; c !== null; c = c.sibling) reportDiffed(c, diffed);
+  }
+  // DidRenderBit === 4, NoFlags === 0 (avoids importing fiber.ts at runtime).
+  if (((f.bits & 4) !== 0 || f.flags !== 0) && isPreactVNodeFiber(f)) diffed(f.vnode);
+}
+
 // The reconciler reads the render, diff, commit, unmount and scheduling hooks off this object.
-setPreactOptions(options as PreactOptionHooks);
+setPreactOptions(options as PreactOptionHooks, {
+  diffed(root) {
+    if (options.diffed) reportDiffed(root, options.diffed);
+  },
+  unmount(fiber) {
+    if (options.unmount && isPreactVNodeFiber(fiber)) options.unmount(fiber.vnode);
+  },
+});
 
 /** Each handler's event-hook wrapper, so a re-render keeps the same function. */
 const wrapped = new WeakMap<(e: Event) => unknown, (e: Event) => unknown>();

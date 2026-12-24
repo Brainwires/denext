@@ -328,35 +328,45 @@ export class SizeTree {
     count = Math.max(0, Math.floor(count));
     const old = this.#count;
     if (count === old) return;
+    let rebuilt = false;
     if (count > old) {
       const needBlocks = Math.ceil((this.#base + count) / BLOCK_SIZE);
       if (needBlocks > this.#blocks.length) {
         const grow = Math.max(needBlocks - this.#blocks.length, this.#blocks.length >> 2, 1);
         this.#blocks.length += grow;
+        const nextSums = new Float64Array(this.#blocks.length);
+        nextSums.set(this.#sums);
+        this.#sums = nextSums;
+        rebuilt = true;
       }
     }
     const lo = this.#base + Math.min(old, count);
     const hi = this.#base + Math.max(old, count);
     this.#count = count;
     this.#fillEdge(lo, hi, count > old);
-    this.#recomputeAllSums();
+    this.#syncEdge(lo, hi, rebuilt);
   }
 
   /** Insert `k` default-size rows before row 0. */
   prepend(k: number): void {
     k = Math.max(0, Math.floor(k));
     if (k === 0) return;
+    let rebuilt = false;
     if (this.#base < k) {
       const need = Math.ceil((k - this.#base) / BLOCK_SIZE);
       const grow = Math.max(need, this.#blocks.length >> 2, 1);
       this.#blocks = [...new Array<Block>(grow), ...this.#blocks];
       this.#base += grow * BLOCK_SIZE;
+      const nextSums = new Float64Array(this.#blocks.length);
+      nextSums.set(this.#sums, grow);
+      this.#sums = nextSums;
+      rebuilt = true;
     }
     const oldBase = this.#base;
     this.#base -= k;
     this.#count += k;
     this.#fillEdge(this.#base, oldBase, true);
-    this.#recomputeAllSums();
+    this.#syncEdge(this.#base, oldBase, rebuilt);
   }
 
   /** Remove the first `k` rows. */
@@ -367,7 +377,21 @@ export class SizeTree {
     this.#base += k;
     this.#count -= k;
     this.#fillEdge(lo, lo + k, false);
-    this.#recomputeAllSums();
+    this.#syncEdge(lo, lo + k, false);
+  }
+
+  /** Update block sums and Fenwick entries for only the blocks overlapping `[lo, hi)`. */
+  #syncEdge(lo: number, hi: number, rebuilt: boolean): void {
+    const start = lo >> BLOCK_SHIFT;
+    const end = Math.min((hi - 1) >> BLOCK_SHIFT, this.#blocks.length - 1);
+    if (rebuilt) {
+      for (let b = start; b <= end; b++) this.#sums[b] = this.#computeSum(b);
+      this.#rebuildFenwick();
+      return;
+    }
+    for (let b = start; b <= end; b++) {
+      this.#addToBlock(b, this.#computeSum(b) - this.#sums[b]);
+    }
   }
 
   /**

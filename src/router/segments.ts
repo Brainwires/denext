@@ -134,7 +134,7 @@ function matchCatchAllParts(
  * Attempt to match pre-split path segments against a parsed pattern, starting at `startIndex`
  * (when a prefix trie has already verified `0 .. startIndex - 1` match static segments).
  */
-export function matchParts(
+function matchParts(
   pattern: Segment[],
   parts: readonly string[],
   startIndex = 0,

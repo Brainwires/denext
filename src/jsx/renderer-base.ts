@@ -585,13 +585,114 @@ function signalBoundaryFor(scopes: ProviderScope[], err: unknown): Props | null 
   return null;
 }
 
+/** One settled entry queued inside {@linkcode HoleQueue}. */
+type SettledEntry<T> =
+  | { src: WatchedSource<T>; p: Promise<unknown>; ok: true; value: T }
+  | { src: WatchedSource<T>; p: Promise<unknown>; ok: false; error: unknown };
+
+/** One mutable promise source watched by {@linkcode HoleQueue}. */
+interface WatchedSource<T> {
+  set: Set<Promise<unknown>>;
+  tracked: number;
+  wrap: (value: unknown) => T;
+}
+
+/**
+ * O(M) settled-promise drainer over one or more mutable `Set<Promise<...>>` sources (where
+ * resolving a parent hole may add nested holes to the same set). Each promise is observed once
+ * instead of re-racing the whole remaining set on every item (which was O(M²)), and removed from
+ * its source set only when dequeued by {@linkcode take} so callers checking `active.size > 0`
+ * never exit while settled entries remain queued.
+ */
+export class HoleQueue<T> {
+  private readonly ready: SettledEntry<T>[] = [];
+  private head = 0;
+  private readonly seen = new WeakSet<Promise<unknown>>();
+  private readonly sources: WatchedSource<T>[] = [];
+  private pending = 0;
+  private wake: (() => void) | null = null;
+
+  constructor(active?: Set<Promise<T>>) {
+    if (active) this.watch(active, (v) => v);
+  }
+
+  /** Observe an additional mutable set of promises, mapping each settled value into `T`. */
+  watch<U>(set: Set<Promise<U>>, wrap: (value: U) => T): void {
+    this.sources.push({
+      set: set as Set<Promise<unknown>>,
+      tracked: 0,
+      wrap: wrap as (value: unknown) => T,
+    });
+    this.adopt();
+  }
+
+  /** Whether any settled or still-pending promises remain across all watched sets. */
+  get hasMore(): boolean {
+    this.adopt();
+    return this.head < this.ready.length || this.pending > 0;
+  }
+
+  /** Adopt any newly added promises in O(1) amortized when no new promises joined. */
+  adopt(): void {
+    for (let i = 0; i < this.sources.length; i++) {
+      const src = this.sources[i];
+      if (src.set.size <= src.tracked) continue;
+      for (const p of src.set) {
+        if (this.seen.has(p)) continue;
+        this.seen.add(p);
+        src.tracked++;
+        this.pending++;
+        p.then(
+          (value) => this.finish({ src, p, ok: true, value: src.wrap(value) }),
+          (error) => this.finish({ src, p, ok: false, error }),
+        );
+      }
+    }
+  }
+
+  private finish(entry: SettledEntry<T>): void {
+    this.pending--;
+    this.ready.push(entry);
+    this.adopt();
+    const wake = this.wake;
+    this.wake = null;
+    wake?.();
+  }
+
+  /** Wait for and dequeue the next settled value (`undefined` only when empty and idle). */
+  async take(): Promise<T | undefined> {
+    this.adopt();
+    while (this.head >= this.ready.length) {
+      if (this.pending === 0) return undefined;
+      await new Promise<void>((resolve) => {
+        this.wake = resolve;
+      });
+      this.adopt();
+    }
+    const entry = this.ready[this.head++];
+    if (this.head === this.ready.length) {
+      this.ready.length = 0;
+      this.head = 0;
+    }
+    if (entry.src.set.delete(entry.p)) entry.src.tracked--;
+    if (!entry.ok) throw entry.error;
+    return entry.value;
+  }
+}
+
+/** Per-set {@linkcode HoleQueue} backing {@linkcode takeSettled} so existing callers are O(M). */
+const settledQueues = new WeakMap<Set<Promise<unknown>>, HoleQueue<unknown>>();
+
 /**
  * Race a set of pending holes/boundaries: remove the first to settle from `active` and
- * return its value. Shared by every streaming assembler so the "which one finished?"
- * bookkeeping can't drift between them.
+ * return its value in O(1) amortized time via {@linkcode HoleQueue}. Shared by streaming
+ * assemblers so the "which one finished?" bookkeeping stays consistent.
  */
-export async function takeSettled<T>(active: Set<Promise<T>>): Promise<T> {
-  const settled = await Promise.race([...active].map((p) => p.then((v) => ({ p, v }))));
-  active.delete(settled.p);
-  return settled.v;
+export function takeSettled<T>(active: Set<Promise<T>>): Promise<T> {
+  let queue = settledQueues.get(active as Set<Promise<unknown>>) as HoleQueue<T> | undefined;
+  if (!queue) {
+    queue = new HoleQueue(active);
+    settledQueues.set(active as Set<Promise<unknown>>, queue as HoleQueue<unknown>);
+  }
+  return queue.take() as Promise<T>;
 }

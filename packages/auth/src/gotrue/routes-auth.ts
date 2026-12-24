@@ -370,8 +370,8 @@ async function idTokenGrant(
   if (!sub || hasControlCharacter(sub)) {
     throw new GoTrueError(400, "bad_oauth_callback", "Bad ID token");
   }
-  const email = typeof claims.email === "string" && claims.email_verified !== false &&
-      claims.email_verified !== "false"
+  const verified = claims.email_verified === true || claims.email_verified === "true";
+  const email = typeof claims.email === "string" && verified
     ? normalizeEmail(claims.email)
     : undefined;
   const user = await idTokenUser(ctx, provider, sub, email, claims);

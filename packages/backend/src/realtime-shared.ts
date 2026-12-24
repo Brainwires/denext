@@ -24,6 +24,9 @@ const FILTER_OPS: readonly FilterOp[] = ["eq", "neq", "lt", "lte", "gt", "gte", 
 /** The most values an `in` filter takes (Supabase's limit). */
 const MAX_IN_VALUES = 100;
 
+/** The longest string realtime filter accepted before parsing. */
+const MAX_FILTER_LENGTH = 8 * 1024;
+
 /** One change to one row, as a subscriber receives it. */
 export type TableChange<Row = Record<string, unknown>> =
   | {
@@ -156,25 +159,66 @@ function filterOf(column: string, op: FilterOp, value: string | string[]): Parse
   return op === "eq" ? { column, value } : { column, op, value };
 }
 
+/** Advance past ASCII/Unicode whitespace in `body` from index `i`. */
+function skipWhitespace(body: string, i: number): number {
+  while (i < body.length && /\s/.test(body[i])) i++;
+  return i;
+}
+
+/** Read a double-quoted item starting at `body[i] === '"'`; returns `[value, nextIndex]`. */
+function readQuotedInItem(body: string, start: number): [string, number] {
+  let i = start + 1;
+  let value = "";
+  while (i < body.length) {
+    const ch = body[i];
+    if (ch === "\\") {
+      if (i + 1 >= body.length) throw new TypeError("realtime filter: malformed in list");
+      value += body[i + 1];
+      i += 2;
+      continue;
+    }
+    if (ch === '"') {
+      const next = skipWhitespace(body, i + 1);
+      if (next < body.length && body[next] !== ",") {
+        throw new TypeError("realtime filter: malformed in list");
+      }
+      return [value, next];
+    }
+    value += ch;
+    i++;
+  }
+  throw new TypeError("realtime filter: malformed in list");
+}
+
+/** Read an unquoted item from `start` up to `,` or end of string; returns `[value, nextIndex]`. */
+function readBareInItem(body: string, start: number): [string, number] {
+  let i = start;
+  while (i < body.length && body[i] !== ",") {
+    if (body[i] === '"') throw new TypeError("realtime filter: malformed in list");
+    i++;
+  }
+  return [body.slice(start, i).trim(), i];
+}
+
 /**
  * The values of Supabase's `in.(a,b,"c,d")` list: comma-separated, a value may be double-quoted
- * (to hold a comma or a parenthesis; `\"` escapes a quote inside one).
+ * (to hold a comma or a parenthesis; `\"` escapes a quote inside one). Explicit O(N) parser.
  */
 function inValues(list: string): string[] {
-  const match = /^\((.*)\)$/s.exec(list);
-  if (!match) throw new TypeError(`realtime filter: in takes a list, "in.(a,b)"`);
-  // Each value: a quoted one (`\"` escapes a quote) or a bare run without a comma, then a comma
-  // or the end. Anything else (a quote left open, text after a closing quote) is malformed.
-  const item = /\s*(?:"((?:[^"\\]|\\.)*)"|([^,"]*))\s*(,|$)/sy;
+  if (list.length < 2 || list[0] !== "(" || list[list.length - 1] !== ")") {
+    throw new TypeError(`realtime filter: in takes a list, "in.(a,b)"`);
+  }
+  const body = list.slice(1, -1);
   const values: string[] = [];
-  const body = match[1];
-  item.lastIndex = 0;
-  while (item.lastIndex <= body.length) {
-    const start = item.lastIndex;
-    const part = item.exec(body);
-    if (!part) throw new TypeError("realtime filter: malformed in list");
-    values.push(part[1] !== undefined ? part[1].replace(/\\(.)/gs, "$1") : part[2].trim());
-    if (part[3] === "" || item.lastIndex === start) break;
+  let i = 0;
+  for (;;) {
+    i = skipWhitespace(body, i);
+    const [val, next] = i < body.length && body[i] === '"'
+      ? readQuotedInItem(body, i)
+      : readBareInItem(body, i);
+    values.push(val);
+    if (next >= body.length) break;
+    i = next + 1; // skip ','
   }
   return values;
 }
@@ -226,6 +270,9 @@ function objectFilter(filter: Exclude<TableFilter, string>): ParsedFilter {
 export function parseFilter(filter: TableFilter | undefined): ParsedFilter | undefined {
   if (filter === undefined) return undefined;
   if (typeof filter !== "string") return objectFilter(filter);
+  if (filter.length > MAX_FILTER_LENGTH) {
+    throw new TypeError(`realtime filter: exceeds maximum length of ${MAX_FILTER_LENGTH} bytes`);
+  }
   const match = /^([A-Za-z_][A-Za-z0-9_]{0,62})=([a-z]+)\.(.*)$/s.exec(filter);
   if (!match || !FILTER_OPS.includes(match[2] as FilterOp)) {
     throw new TypeError(

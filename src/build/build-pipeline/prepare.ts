@@ -8,7 +8,7 @@ import {
 import { ensureDir } from "@std/fs";
 import { join } from "@std/path";
 import { EMITTED_DIR, runPluginBuildSteps, runPluginPrepareSteps } from "../../plugin/mod.ts";
-import { scanRoutes } from "../../router/manifest.ts";
+import { type RouteManifest, scanRoutes } from "../../router/manifest.ts";
 import {
   assertPlatformFilesResolve,
   computeBoundaryRoutes,
@@ -18,18 +18,7 @@ import {
 } from "../module-graph.ts";
 import { platformResolution, projectPlatformRedirects } from "../platform-extensions.ts";
 import { platformImportMap } from "../platform-imports.ts";
-import {
-  appRendersDocumentTags,
-  appUsesActivity,
-  appUsesClassComponents,
-  appUsesFormActions,
-  appUsesHookBoundaries,
-  appUsesHrefParams,
-  appUsesImageBlur,
-  appUsesIsoIslands,
-  appUsesViewTransition,
-  type ClassRuntimeMode,
-} from "../bundle.ts";
+import { type AppFeatureFlag, type ClassRuntimeMode, scanAppFeatures } from "../bundle.ts";
 import { detectNextCompat } from "../next-compat-detect.ts";
 import type { ProjectPaths } from "../paths.ts";
 import { setupPlugins } from "../pipeline-shared.ts";
@@ -123,12 +112,14 @@ export async function prepareBuild(projectDir: string, paths: ProjectPaths): Pro
     npm: compat ? npmBoundaryByImporter : undefined,
   });
   const boundaryRoutes = manifest.pages.filter((p) => flightRoutes.has(p.routePath));
+  const hasFlight = boundaryRoutes.length > 0;
   // The build-time feature scans also read the local modules the routes import from OUTSIDE
   // the project (a sibling workspace package), so a class component / `<Activity>` /
   // `<ViewTransition>` defined there counts as used. npm packages are not scanned (their
   // sources are opaque to a token scan) — the class runtime covers them by loading on demand.
   const outside = await localModulesOutside(projectDir, manifest.pages);
-  const scans = await runtimeFeatureScans(projectDir, paths, outside);
+  const scans = await runtimeFeatureScans(projectDir, paths, outside, hasFlight);
+  if (hasFlight) precomputedFlightFeatures.add(manifest);
   return {
     projectDir,
     paths,
@@ -139,7 +130,7 @@ export async function prepareBuild(projectDir: string, paths: ProjectPaths): Pro
     actionIdSecret,
     flightRoutes,
     boundaryRoutes,
-    hasFlight: boundaryRoutes.length > 0,
+    hasFlight,
     css: null,
     cssImportMap: {},
     transforms: {},
@@ -150,9 +141,6 @@ export async function prepareBuild(projectDir: string, paths: ProjectPaths): Pro
     boundary: null,
     crawledBoundary: null,
     serverModules: new Map(),
-    usesLive: false,
-    usesLiveView: false,
-    usesNextIntl: false,
     ...scans,
     compatServerModules: {},
   };
@@ -187,58 +175,65 @@ async function webPlatformFiles(
   return platformRedirects;
 }
 
-/** Which on-demand runtimes the build installs, from scans of the app's own sources. */
+/**
+ * Manifests whose Flight feature flags (`usesLive`, `usesLiveView`, `usesNextIntl`) were
+ * already computed during {@linkcode prepareBuild}'s single-pass feature scan so
+ * `computeBoundary` reuses them with zero extra disk walks.
+ */
+const precomputedFlightFeatures = new WeakSet<RouteManifest>();
+
+/** Whether `prepareBuild` already populated `usesLive`/`usesLiveView`/`usesNextIntl` for `manifest`. */
+export function hasPrecomputedFlightFeatures(manifest: RouteManifest): boolean {
+  return precomputedFlightFeatures.has(manifest);
+}
+
+/** Which on-demand runtimes the build installs, from a single-pass scan of the app's own sources. */
 async function runtimeFeatureScans(
   projectDir: string,
   paths: ProjectPaths,
   outside: Awaited<ReturnType<typeof localModulesOutside>>,
-): Promise<
-  Pick<
-    BuildContext,
-    RuntimeScanKey
-  >
-> {
-  // The class-component runtime is a code-split chunk the generated entry loads on demand
-  // when the server-rendered document says a class rendered ("lazy" — the default, and what
-  // makes a class hidden in a dependency work in production). The scan is a preload hint:
-  // when the app's own sources name a class (or `classComponents: true`), install it eagerly
-  // and skip the round trip. `classComponents: false` keeps it out entirely ("off").
-  // Computed here (before native + Flight bundling) so both route paths see it.
-  const classRuntime: ClassRuntimeMode = paths.config?.classComponents === false
+  hasFlight: boolean,
+): Promise<Pick<BuildContext, RuntimeScanKey>> {
+  const flags: AppFeatureFlag[] = [
+    "usesActivity",
+    "usesViewTransition",
+    "usesIsoIslands",
+    "rendersDocumentTags",
+    "usesImageBlur",
+    "usesFormActions",
+    "usesHrefParams",
+    "usesHookBoundaries",
+    "usesLinkStatus",
+    "usesLegacyLink",
+    "usesLayoutSegments",
+  ];
+  // Only scan for class components when the config doesn't force "off" or "eager".
+  const classCfg = paths.config?.classComponents;
+  if (classCfg === undefined) flags.push("usesClassComponents");
+  if (hasFlight) flags.push("usesLive", "usesLiveView", "usesNextIntl");
+  const found = await scanAppFeatures(projectDir, { extraFiles: outside, flags });
+  const classRuntime: ClassRuntimeMode = classCfg === false
     ? "off"
-    : paths.config?.classComponents === true || await appUsesClassComponents(projectDir, outside)
+    : classCfg === true || found.usesClassComponents
     ? "eager"
     : "lazy";
-  // Gate the Activity offscreen scheduler: install it only when the app renders `<Activity>`
-  // (a build scan). Computed here (like classRuntime) so native + Flight route paths both
-  // see it. An app can't use Activity without naming it, so the scan can't false-drop.
-  const usesActivity = await appUsesActivity(projectDir, outside);
-  // Gate the ViewTransition marking runtime, same as Activity — install it only when the app
-  // renders `<ViewTransition>` (a build scan).
-  const usesViewTransition = await appUsesViewTransition(projectDir, outside);
-  // Gate the isomorphic island runtime: only an app that writes a `client:*` directive.
-  const usesIsoIslands = await appUsesIsoIslands(projectDir, outside);
-  // Gate the host-singleton runtime: install it only when the app renders a document tag (a
-  // client root layout's `<html>`/`<body>` adopt the page's own elements).
-  const usesSingletons = await appRendersDocumentTags(projectDir, outside);
-  // Build-scan defines (`deno bundle --define`): the boot's blur-placeholder clearing and the
-  // reconciler's function-valued form-action seam fold out of an app that never writes them, and
-  // so does the route-pattern href filling.
-  const usesImageBlur = await appUsesImageBlur(projectDir, outside);
-  const usesFormActions = await appUsesFormActions(projectDir, outside);
-  const usesHrefParams = await appUsesHrefParams(projectDir, outside);
-  // …and the reconciler's hook-boundary seam (Preact's `useErrorBoundary`).
-  const usesHookBoundaries = await appUsesHookBoundaries(projectDir, outside);
+  const usesLive = hasFlight && found.usesLive;
   return {
     classRuntime,
-    usesActivity,
-    usesViewTransition,
-    usesIsoIslands,
-    usesSingletons,
-    usesImageBlur,
-    usesFormActions,
-    usesHrefParams,
-    usesHookBoundaries,
+    usesActivity: found.usesActivity,
+    usesViewTransition: found.usesViewTransition,
+    usesIsoIslands: found.usesIsoIslands,
+    usesSingletons: found.rendersDocumentTags,
+    usesImageBlur: found.usesImageBlur,
+    usesFormActions: found.usesFormActions,
+    usesHrefParams: found.usesHrefParams,
+    usesHookBoundaries: found.usesHookBoundaries,
+    usesLinkStatus: found.usesLinkStatus,
+    usesLegacyLink: found.usesLegacyLink,
+    usesLayoutSegments: found.usesLayoutSegments,
+    usesLive,
+    usesLiveView: usesLive && found.usesLiveView,
+    usesNextIntl: hasFlight && found.usesNextIntl,
   };
 }
 
@@ -252,4 +247,10 @@ type RuntimeScanKey =
   | "usesImageBlur"
   | "usesFormActions"
   | "usesHrefParams"
-  | "usesHookBoundaries";
+  | "usesHookBoundaries"
+  | "usesLinkStatus"
+  | "usesLegacyLink"
+  | "usesLayoutSegments"
+  | "usesLive"
+  | "usesLiveView"
+  | "usesNextIntl";

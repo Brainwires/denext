@@ -10,7 +10,7 @@ import { compileFeatureModules } from "../feature-transform.ts";
 import { compileIsoIslandModules } from "../iso-islands.ts";
 import { collectComponentSources, compileModules } from "../compiler.ts";
 import { type AppCss, buildAppCss } from "../css.ts";
-import { routeNeedsHydration } from "../hydration.ts";
+import { hydratedRoutesForManifest } from "../hydration.ts";
 import { clientGraphModules, routeEntryFiles } from "../module-graph.ts";
 import { stylesheetImportMap } from "../platform-imports.ts";
 import type { Platform } from "../platform-extensions.ts";
@@ -75,10 +75,8 @@ async function clientModuleSources(
     .filter((f): f is string => !!f);
   const entries = [...new Set([...manifest.pages.flatMap(routeEntryFiles), ...extra])];
   const wholeTree = [...extra];
-  for (const route of manifest.pages) {
-    if (ctx.flightRoutes.has(route.routePath)) continue;
-    if (await routeNeedsHydration(route)) wholeTree.push(...routeEntryFiles(route));
-  }
+  const hydrated = await hydratedRoutesForManifest(manifest, ctx.flightRoutes);
+  for (const route of hydrated) wholeTree.push(...routeEntryFiles(route));
   const reached = await clientGraphModules(entries, [...new Set(wholeTree)]).catch(() => []);
   const root = await Deno.realPath(ctx.projectDir).catch(() => ctx.projectDir);
   const inProject = (p: string) =>

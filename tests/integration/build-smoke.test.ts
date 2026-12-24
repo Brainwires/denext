@@ -274,6 +274,15 @@ async function assertSharedRuntimeChunk(clientDir: string): Promise<void> {
  * leaks into `SyncLane` renders, superseded `flightNav` + `AbortController` race guards,
  * hydration skipping redundant DOM prop/child writes, O(1) cursor `reconcileChildren`, and
  * cached `#__denext_data` parsing in `readData()`.
+ * Lowered 68,500 → 59,000 B on 2026-12-24 (measured 57,447 B raw / 21,775 B gz on the toolchain,
+ * −10,219 B vs 5.0.1, −12,347 B vs pre-diet 5.2.1): 5.2.1 bundle-diet & audit pass — moved
+ * navigation fetch/prefetch engine into on-demand `nav-document`, module-gated concurrent/
+ * transition runtime (`concurrent-runtime.ts`), lazy `offscreen-runtime.ts` / `svg-runtime.ts` /
+ * `events-enter-leave.ts`, `__DENEXT_DEV__=false` production DCE, AST barrel expansion for
+ * `denext` / `denext/client` / `denext/client-runtime`, marker-driven Context + `formStatusScope`
+ * fix, `LinkStatus`/`LegacyLink`/`LayoutSegments` scan gates, leaf `attr-security.ts`, and
+ * `UNITLESS_STYLE` vendor-prefix deduplication — while including `DirectChildSync`, `HookEffect`
+ * double-cleanup fix, keyed suffix trim, sibling-pointer hydration, and direct `jsx()` Flight.
  */
 async function assertBundleBudgets(clientDir: string): Promise<void> {
   let sharedTotal = 0;
@@ -290,7 +299,7 @@ async function assertBundleBudgets(clientDir: string): Promise<void> {
 }
 
 /** The shared-chunk budget for examples/hello, in raw bytes (its history is in the comment above). */
-const SHARED_BUDGET = 68_500;
+const SHARED_BUDGET = 59_000;
 
 /** The over-budget message: how far over, how to reproduce it, and the two ways out. */
 function budgetMessage(total: number): string {
@@ -728,7 +737,7 @@ function assertBelowBudget(sizes: string[]): void {
  */
 const RUNTIME_MARKERS: Readonly<Record<string, RegExp>> = {
   dispatcher: /Symbol\.for\("denext\.currentDispatcher"\)/g,
-  jsxDev: /Symbol\.for\("denext\.jsxDev"\)/g,
+  elementBrand: /Symbol\.for\("react\.transitional\.element"\)/g,
   elementBuilder: /\$\$typeof:\w+,type:\w+,props:\w+,key:\w+\.key\?\?null/g,
 };
 

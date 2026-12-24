@@ -36,6 +36,10 @@ export const DEFAULT_HIGH_WATER_MARK = 16;
 const FLAG_HAS_META = 0x0001;
 /** Maximum allowed metadata header length (256 KiB). */
 const MAX_META_BYTES = 256 * 1024;
+/** Default maximum allowed binary frame payload length (64 MiB). */
+const DEFAULT_MAX_PAYLOAD_BYTES = 64 * 1024 * 1024;
+/** Buffer compaction threshold above which an empty decoder buffer is released (64 KiB). */
+const DECODER_SHRINK_THRESHOLD = 64 * 1024;
 /** Empty byte slice reused for payload-less control frames. */
 const EMPTY_BYTES = new Uint8Array(0);
 
@@ -171,8 +175,19 @@ export function encodeBinaryFrame(input: BinaryFrameInput): Uint8Array {
   return out;
 }
 
+/** Assert a valid `maxPayloadBytes` bound in `[0, 0xffff_ffff]`. */
+function assertMaxPayloadBytes(value: number): number {
+  if (!Number.isSafeInteger(value) || value < 0 || value > 0xffff_ffff) {
+    throw new RangeError(`maxPayloadBytes must be an integer in [0, ${0xffff_ffff}]`);
+  }
+  return value;
+}
+
 /** Inspect the total frame length of a buffer holding at least the 24-byte header. */
-function inspectFrameHeader(bytes: Uint8Array): {
+function inspectFrameHeader(
+  bytes: Uint8Array,
+  maxPayloadBytes: number = DEFAULT_MAX_PAYLOAD_BYTES,
+): {
   readonly version: number;
   readonly type: BinaryFrameType;
   readonly flags: number;
@@ -209,6 +224,11 @@ function inspectFrameHeader(bytes: Uint8Array): {
     throw new RangeError(`binary frame metadata exceeds ${MAX_META_BYTES} bytes`);
   }
   const payloadLength = view.getUint32(20, false);
+  if (payloadLength > maxPayloadBytes) {
+    throw new RangeError(
+      `binary frame payload exceeds ${maxPayloadBytes} bytes (got ${payloadLength})`,
+    );
+  }
   const totalLength = BINARY_FRAME_HEADER_BYTES + metaLength + payloadLength;
   return { version, type, flags, channelId, seq, metaLength, payloadLength, totalLength };
 }
@@ -218,11 +238,16 @@ function inspectFrameHeader(bytes: Uint8Array): {
  * `Uint8Array.subarray` view over `raw`'s underlying `ArrayBuffer`.
  *
  * @param raw Encoded frame bytes (`Uint8Array` or `ArrayBuffer`).
+ * @param maxPayloadBytes Maximum permitted payload length in bytes (default 64 MiB).
  * @returns The decoded {@linkcode BinaryFrame}.
  */
-export function decodeBinaryFrame(raw: Uint8Array | ArrayBuffer): BinaryFrame {
+export function decodeBinaryFrame(
+  raw: Uint8Array | ArrayBuffer,
+  maxPayloadBytes: number = DEFAULT_MAX_PAYLOAD_BYTES,
+): BinaryFrame {
+  const cap = assertMaxPayloadBytes(maxPayloadBytes);
   const bytes = toUint8Array(raw);
-  const header = inspectFrameHeader(bytes);
+  const header = inspectFrameHeader(bytes, cap);
   if (bytes.byteLength < header.totalLength) {
     throw new RangeError(
       `truncated binary frame: expected ${header.totalLength} bytes, got ${bytes.byteLength}`,
@@ -260,19 +285,36 @@ export function decodeBinaryFrame(raw: Uint8Array | ArrayBuffer): BinaryFrame {
 
 /**
  * Streaming binary frame decoder that handles arbitrarily chunked or coalesced byte streams while
- * preserving zero-copy `subarray` slices whenever a pushed chunk contains complete frames.
+ * preserving zero-copy `subarray` slices whenever a pushed chunk contains complete frames. Uses
+ * geometric buffer growth so incremental chunks remain amortized O(N).
  */
 export class BinaryFrameDecoder {
-  #pending: Uint8Array = EMPTY_BYTES;
+  readonly #maxPayloadBytes: number;
+  #buf: Uint8Array = EMPTY_BYTES;
+  #head = 0;
+  #tail = 0;
+
+  /**
+   * Create a streaming binary frame decoder.
+   *
+   * @param options Optional payload size limit (`maxPayloadBytes`, default 64 MiB).
+   */
+  constructor(options: { readonly maxPayloadBytes?: number } = {}) {
+    this.#maxPayloadBytes = assertMaxPayloadBytes(
+      options.maxPayloadBytes ?? DEFAULT_MAX_PAYLOAD_BYTES,
+    );
+  }
 
   /** Unparsed bytes currently buffered waiting for the rest of a frame. */
   get bufferedBytes(): number {
-    return this.#pending.byteLength;
+    return this.#tail - this.#head;
   }
 
   /** Discard any buffered partial bytes. */
   reset(): void {
-    this.#pending = EMPTY_BYTES;
+    this.#buf = EMPTY_BYTES;
+    this.#head = 0;
+    this.#tail = 0;
   }
 
   /**
@@ -284,27 +326,74 @@ export class BinaryFrameDecoder {
   push(chunk: Uint8Array | ArrayBuffer): BinaryFrame[] {
     const incoming = toUint8Array(chunk);
     if (incoming.byteLength === 0) return [];
-    let buf: Uint8Array;
-    if (this.#pending.byteLength === 0) {
-      // Zero-copy fast path when no partial frame is queued.
-      buf = incoming;
-    } else {
-      buf = new Uint8Array(this.#pending.byteLength + incoming.byteLength);
-      buf.set(this.#pending, 0);
-      buf.set(incoming, this.#pending.byteLength);
+    if (this.#head === this.#tail) {
+      return this.#pushFastPath(incoming);
     }
+    this.#append(incoming);
+    return this.#drainBuffered();
+  }
+
+  #pushFastPath(incoming: Uint8Array): BinaryFrame[] {
     const frames: BinaryFrame[] = [];
     let offset = 0;
-    while (buf.byteLength - offset >= BINARY_FRAME_HEADER_BYTES) {
-      const slice = buf.subarray(offset);
-      const header = inspectFrameHeader(slice);
+    while (incoming.byteLength - offset >= BINARY_FRAME_HEADER_BYTES) {
+      const slice = incoming.subarray(offset);
+      const header = inspectFrameHeader(slice, this.#maxPayloadBytes);
       if (slice.byteLength < header.totalLength) break;
-      frames.push(decodeBinaryFrame(slice.subarray(0, header.totalLength)));
+      frames.push(decodeBinaryFrame(slice.subarray(0, header.totalLength), this.#maxPayloadBytes));
       offset += header.totalLength;
     }
-    const remaining = buf.byteLength - offset;
-    this.#pending = remaining > 0 ? buf.slice(offset) : EMPTY_BYTES;
+    if (offset < incoming.byteLength) {
+      this.#append(incoming.subarray(offset));
+    }
     return frames;
+  }
+
+  #drainBuffered(): BinaryFrame[] {
+    const frames: BinaryFrame[] = [];
+    while (this.#tail - this.#head >= BINARY_FRAME_HEADER_BYTES) {
+      const slice = this.#buf.subarray(this.#head, this.#tail);
+      const header = inspectFrameHeader(slice, this.#maxPayloadBytes);
+      if (slice.byteLength < header.totalLength) break;
+      const frameBytes = this.#buf.slice(this.#head, this.#head + header.totalLength);
+      frames.push(decodeBinaryFrame(frameBytes, this.#maxPayloadBytes));
+      this.#head += header.totalLength;
+    }
+    if (this.#head === this.#tail) {
+      this.#head = 0;
+      this.#tail = 0;
+      if (this.#buf.byteLength > DECODER_SHRINK_THRESHOLD) {
+        this.#buf = EMPTY_BYTES;
+      }
+    }
+    return frames;
+  }
+
+  #append(incoming: Uint8Array): void {
+    const len = this.#tail - this.#head;
+    const needed = len + incoming.byteLength;
+    if (needed <= this.#buf.byteLength - this.#head) {
+      this.#buf.set(incoming, this.#tail);
+      this.#tail += incoming.byteLength;
+      return;
+    }
+    if (
+      this.#head > 0 && needed <= this.#buf.byteLength && this.#head >= this.#buf.byteLength / 2
+    ) {
+      this.#buf.copyWithin(0, this.#head, this.#tail);
+      this.#head = 0;
+      this.#tail = len;
+      this.#buf.set(incoming, this.#tail);
+      this.#tail += incoming.byteLength;
+      return;
+    }
+    const newCap = Math.max(needed, this.#buf.byteLength * 2, 1024);
+    const next = new Uint8Array(newCap);
+    if (len > 0) next.set(this.#buf.subarray(this.#head, this.#tail), 0);
+    next.set(incoming, len);
+    this.#buf = next;
+    this.#head = 0;
+    this.#tail = needed;
   }
 }
 
@@ -510,6 +599,51 @@ export interface MessagePortTransportOptions {
    * list for zero-copy cross-worker handoff.
    */
   readonly transfer?: boolean;
+  /** Maximum permitted payload length in bytes (default 64 MiB). */
+  readonly maxPayloadBytes?: number;
+}
+
+/** Validate an optional integer header field within `[0, max]`, defaulting to `fallback`. */
+function validUintField(value: unknown, max: number, fallback: number): number | null {
+  if (value === undefined) return fallback;
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= max
+    ? value
+    : null;
+}
+
+/** Validate optional object-frame metadata (plain object whose JSON fits in `MAX_META_BYTES`). */
+function validObjectMeta(raw: unknown): { readonly ok: boolean; readonly meta?: BinaryFrameMeta } {
+  if (raw === undefined) return { ok: true };
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return { ok: false };
+  try {
+    if (textEncoder.encode(JSON.stringify(raw)).byteLength > MAX_META_BYTES) return { ok: false };
+  } catch {
+    return { ok: false };
+  }
+  return { ok: true, meta: raw as BinaryFrameMeta };
+}
+
+/** Validate and normalize an object-encoded frame received over a `MessagePort`. */
+function validateObjectFrame(data: unknown, maxPayloadBytes: number): BinaryFrame | null {
+  if (typeof data !== "object" || data === null || Array.isArray(data)) return null;
+  const obj = data as Record<string, unknown>;
+  if (typeof obj.type !== "string" || !Object.hasOwn(TYPE_TO_CODE, obj.type)) return null;
+  if (!(obj.payload instanceof Uint8Array) || obj.payload.byteLength > maxPayloadBytes) return null;
+  if (obj.version !== undefined && obj.version !== BINARY_FRAME_VERSION) return null;
+  const flags = validUintField(obj.flags, 0xffff, 0);
+  const channelId = validUintField(obj.channelId, 0xffff_ffff, 0);
+  const seq = validUintField(obj.seq, 0xffff_ffff, 0);
+  const metaCheck = validObjectMeta(obj.meta);
+  if (flags === null || channelId === null || seq === null || !metaCheck.ok) return null;
+  return {
+    version: BINARY_FRAME_VERSION,
+    type: obj.type as BinaryFrameType,
+    flags,
+    channelId,
+    seq,
+    ...(metaCheck.meta !== undefined ? { meta: metaCheck.meta } : {}),
+    payload: obj.payload,
+  };
 }
 
 /**
@@ -517,7 +651,7 @@ export interface MessagePortTransportOptions {
  * and optionally transfers the underlying `ArrayBuffer` zero-copy across threads/workers.
  *
  * @param port The `MessagePort` (or compatible endpoint).
- * @param options Transfer behavior.
+ * @param options Transfer behavior and payload size cap.
  * @returns The frame transport.
  */
 export function createMessagePortBinaryTransport(
@@ -525,6 +659,9 @@ export function createMessagePortBinaryTransport(
   options: MessagePortTransportOptions = {},
 ): BinaryFrameTransport {
   const transfer = options.transfer !== false;
+  const maxPayloadBytes = assertMaxPayloadBytes(
+    options.maxPayloadBytes ?? DEFAULT_MAX_PAYLOAD_BYTES,
+  );
   const listeners = createTransportListenerRegistry();
 
   const onMessage = (ev: unknown) => {
@@ -532,19 +669,16 @@ export function createMessagePortBinaryTransport(
     if (data instanceof Uint8Array || data instanceof ArrayBuffer) {
       let frame: BinaryFrame;
       try {
-        frame = decodeBinaryFrame(data);
+        frame = decodeBinaryFrame(data, maxPayloadBytes);
       } catch {
         return;
       }
       for (const fn of [...listeners.frameListeners]) fn(frame);
       return;
     }
-    if (
-      typeof data === "object" && data !== null &&
-      "type" in data && "payload" in data &&
-      (data as { payload?: unknown }).payload instanceof Uint8Array
-    ) {
-      for (const fn of [...listeners.frameListeners]) fn(data as BinaryFrame);
+    const frame = validateObjectFrame(data, maxPayloadBytes);
+    if (frame) {
+      for (const fn of [...listeners.frameListeners]) fn(frame);
     }
   };
 
@@ -919,6 +1053,17 @@ export class Channel<T = Uint8Array> implements AsyncIterable<T> {
   }
 
   #handleDataFrame(payload: Uint8Array): void {
+    const maxQueue = this.highWaterMark * 2;
+    if (this.#readWaiters.length === 0 && this.#receiveQueue.length >= maxQueue) {
+      this.abort(
+        new ChannelError(
+          "overflow",
+          `receive queue overflow: exceeded ${maxQueue} buffered chunks`,
+          this.id,
+        ),
+      );
+      return;
+    }
     let value: T;
     try {
       value = this.#decode ? this.#decode(payload) : (payload as unknown as T);
@@ -937,8 +1082,8 @@ export class Channel<T = Uint8Array> implements AsyncIterable<T> {
   }
 
   #handleAckFrame(granted: number): void {
-    if (granted <= 0) return;
-    this.#sendCredits += granted;
+    if (!Number.isInteger(granted) || granted <= 0) return;
+    this.#sendCredits = Math.min(this.highWaterMark, this.#sendCredits + granted);
     while (this.#sendCredits > 0 && this.#creditWaiters.length > 0) {
       this.#creditWaiters.shift()!.resolve();
     }

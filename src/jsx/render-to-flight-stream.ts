@@ -24,13 +24,20 @@ import { serializeFlight } from "./render-to-html-flight.ts";
 import { inlinedRootFlight } from "./flight-inline.ts";
 import { fillFlightHoles } from "./flight-holes.ts";
 import { substituteValueHoles } from "./flight-value-holes.ts";
+import { abortedPromise } from "../runtime/abort-promise.ts";
 import { isThenable } from "../runtime/suspense.ts";
-import { deferErrorMarker, serializeScalar } from "./flight-scalar.ts";
+import {
+  deferErrorMarker,
+  SCALAR_COMPOUND,
+  SCALAR_SKIP,
+  ScalarThenable,
+  serializeScalarFast,
+} from "./flight-scalar.ts";
 import {
   type CarvedIsland,
   type Dual,
   dualBoundary,
-  flightOnlyChildren,
+  flightOnlyChildrenSync,
   type FlightWalker,
   type IslandPayload,
   type IslandRenderer,
@@ -43,7 +50,7 @@ import {
   serializeFlightProps,
   SKIP,
 } from "./render-shared.ts";
-import { VNodeRenderer } from "./renderer-base.ts";
+import { HoleQueue, VNodeRenderer } from "./renderer-base.ts";
 import type { FlightNode, FlightValue } from "./render-to-flight.ts";
 import { enterScope } from "./tree-id.ts";
 
@@ -242,14 +249,17 @@ class StreamFlightRenderer extends VNodeRenderer<Dual> implements IslandRenderer
    * Flight-only walk): rendering them through `renderChild` would run a consumer island
    * outside the providers its parent island rendered around it.
    */
-  flightChildren(children: VNodeChildren, scopes: ProviderScope[]): Promise<FlightNode[]> {
+  flightChildren(
+    children: VNodeChildren,
+    scopes: ProviderScope[],
+  ): FlightNode[] | Promise<FlightNode[]> {
     const walker: FlightWalker = {
       ids: this.ids,
       activate: (s) => this.activate(s),
       carvedNested: this.carvedNested,
       serializeProps: (props, s) => serializeFlightProps(props, (v) => this.serializeValue(v, s)),
     };
-    return flightOnlyChildren(children, walker, scopes);
+    return flightOnlyChildrenSync(children, walker, scopes);
   }
 
   /** Lazy islands are emitted as `#__denext_islands` in the tail (shell and hole renders alike). */
@@ -264,14 +274,14 @@ class StreamFlightRenderer extends VNodeRenderer<Dual> implements IslandRenderer
    * is substituted into the tail Flight (see resolveValueHoles / substituteValueHoles).
    */
   serializeValue(value: unknown, scopes: ProviderScope[]): Serialized | Promise<Serialized> {
-    const scalar = serializeScalar(value);
-    if (scalar.kind === "value") return scalar.value;
-    if (scalar.kind === "skip") return SKIP;
-    if (scalar.kind === "thenable") {
+    const scalar = serializeScalarFast(value);
+    if (scalar === SCALAR_SKIP) return SKIP;
+    if (scalar instanceof ScalarThenable) {
       const id = `dnxv${this.valueHoleId++}`;
       this.valueActive.add(this.settleValueHole(id, scalar.promise, scopes));
       return { $: "vh", r: id } as unknown as FlightValue;
     }
+    if (scalar !== SCALAR_COMPOUND) return scalar;
     return serializeCompound(value, {
       value: (v) => this.serializeValue(v, scopes),
       vnode: (n) => {
@@ -462,23 +472,6 @@ interface HoleChunk extends SettledBoundary {
 /** The next settled piece of the stream: a Suspense hole or a deferred value. */
 type StreamChunk = { hole: HoleChunk } | { value: ValueChunk };
 
-/** Wait for the next hole (and, with `values`, deferred value) to settle and take it. */
-async function nextChunk(renderer: StreamFlightRenderer, values: boolean): Promise<StreamChunk> {
-  type Taken = { p: Promise<unknown>; chunk: StreamChunk };
-  const pending: Promise<Taken>[] = [...renderer.streamed].map((p) =>
-    p.then((hole) => ({ p, chunk: { hole } }))
-  );
-  if (values) {
-    for (const p of renderer.valueActive) {
-      pending.push(p.then((value) => ({ p, chunk: { value } })));
-    }
-  }
-  const { p, chunk } = await Promise.race(pending);
-  renderer.streamed.delete(p as Promise<HoleChunk>);
-  renderer.valueActive.delete(p as Promise<ValueChunk>);
-  return chunk;
-}
-
 /** A JSON chunk script (inert: `type="application/json"`, so CSP needs no hash for it). */
 function dataScript(attr: "data-dnx-f" | "data-dnx-v", id: string, json: FlightValue): string {
   return `<script type="application/json" ${attr}="${id}">${
@@ -506,7 +499,7 @@ function chunkHtml(
 
 /**
  * Stream each Suspense hole — and, with `streamData`, each deferred value — as it settles,
- * in the order they settle.
+ * in O(M) time using {@linkcode HoleQueue}.
  */
 async function drainShellHoles(
   renderer: StreamFlightRenderer,
@@ -515,9 +508,15 @@ async function drainShellHoles(
   signal: AbortSignal | undefined,
   streamData: boolean,
 ): Promise<void> {
-  while (renderer.streamed.size > 0 || (streamData && renderer.valueActive.size > 0)) {
+  const queue = new HoleQueue<StreamChunk>();
+  queue.watch(renderer.streamed, (hole) => ({ hole }));
+  if (streamData) queue.watch(renderer.valueActive, (value) => ({ value }));
+  const aborted = abortedPromise(signal);
+  while (queue.hasMore) {
     if (signal?.aborted) break;
-    const html = chunkHtml(renderer, await nextChunk(renderer, streamData), streamData);
+    const chunk = await Promise.race([queue.take(), aborted]);
+    if (chunk === undefined) break;
+    const html = chunkHtml(renderer, chunk, streamData);
     if (html) controller.enqueue(encoder.encode(html));
   }
 }

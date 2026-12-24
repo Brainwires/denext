@@ -62,6 +62,14 @@ export class FakeNode {
     return this.childNodes[0] ?? null;
   }
 
+  // fallow-ignore-next-line unused-class-member -- structural DOM Node.nextSibling used by hydration.ts
+  get nextSibling(): FakeNode | null {
+    const siblings = this.parentNode?.childNodes;
+    if (!siblings) return null;
+    const i = siblings.indexOf(this);
+    return i >= 0 ? (siblings[i + 1] ?? null) : null;
+  }
+
   /** In a document: the topmost ancestor is its `<html>` (the node was attached under it). */
   get isConnected(): boolean {
     if (this.parentNode) return this.parentNode.isConnected;

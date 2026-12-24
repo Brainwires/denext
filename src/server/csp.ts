@@ -43,6 +43,39 @@ export { sha256Base64 };
 
 let lateStylesHash: string | undefined;
 
+const STYLE_HASH_CACHE_MAX = 512;
+const STYLE_HASH_MAX_LEN = 128 * 1024;
+const styleHashCache = new Map<string, string>();
+
+/** SHA-256 CSP source for one inline `<style>` body, memoized in a bounded cache. */
+function hashStyle(text: string): string | Promise<string> {
+  if (text.length <= STYLE_HASH_MAX_LEN) {
+    const cached = styleHashCache.get(text);
+    if (cached !== undefined) return cached;
+    return sha256Base64(text).then((b64) => {
+      const hash = `'sha256-${b64}'`;
+      if (styleHashCache.size >= STYLE_HASH_CACHE_MAX) styleHashCache.clear();
+      styleHashCache.set(text, hash);
+      return hash;
+    });
+  }
+  return sha256Base64(text).then((b64) => `'sha256-${b64}'`);
+}
+
+/** Hash all inline `<style>` bodies, staying synchronous when every entry hits the cache. */
+function hashStyles(styles: string[]): string[] | Promise<string[]> {
+  const len = styles.length;
+  if (len === 0) return [];
+  const out = new Array<string | Promise<string>>(len);
+  let hasAsync = false;
+  for (let i = 0; i < len; i++) {
+    const h = hashStyle(styles[i]);
+    out[i] = h;
+    if (typeof h !== "string") hasAsync = true;
+  }
+  return hasAsync ? Promise.all(out) : (out as string[]);
+}
+
 /**
  * The `script-src` source for the late-styles runtime (./late-style-sheets.ts), which a streamed
  * response emits only when a render-time style sheet is registered (React Native mode on the App
@@ -156,9 +189,7 @@ function assembleCsp(scriptSrc: string[], styleSrc: string[], route: RouteCsp = 
  */
 export async function computeCsp(html: string, route?: RouteCsp): Promise<string> {
   const { styles } = extractInlineForCsp(html);
-  const styleHashes = await Promise.all(
-    styles.map(async (s) => `'sha256-${await sha256Base64(s)}'`),
-  );
+  const styleHashes = await hashStyles(styles);
 
   // The document is rendered: only a nonce its worker scripts carry is listed (a page without
   // one gets none, so a cached copy replays no nonce that would authorize an injected script).
@@ -181,9 +212,7 @@ export async function computeStreamingCsp(
   route?: RouteCsp,
 ): Promise<string> {
   const { styles } = extractInlineForCsp(shellHtml);
-  const styleHashes = await Promise.all(
-    styles.map(async (s) => `'sha256-${await sha256Base64(s)}'`),
-  );
+  const styleHashes = await hashStyles(styles);
 
   const lateStyles = await lateStylesRuntimeHash();
   return assembleCsp(

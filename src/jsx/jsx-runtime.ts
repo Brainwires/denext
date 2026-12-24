@@ -102,9 +102,9 @@ export const jsxs: (
  * (`installOwnerStack`), and it notes each element's owner and source. A registry symbol, so
  * the runtime imports nothing of the client renderer.
  */
-const JSX_DEV: unique symbol = Symbol.for("denext.jsxDev");
+const JSX_DEV: unique symbol = /* @__PURE__ */ Symbol.for("denext.jsxDev");
 /** The server render's owner recorder (src/jsx/server-owner.ts), installed by `denext dev`. */
-const SERVER_OWNERS: unique symbol = Symbol.for("denext.serverOwners");
+const SERVER_OWNERS: unique symbol = /* @__PURE__ */ Symbol.for("denext.serverOwners");
 
 /**
  * Development-mode JSX factory — what a dev build's JSX compiles to (esbuild's `jsxDev`, Deno's

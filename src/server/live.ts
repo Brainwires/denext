@@ -61,7 +61,7 @@ import type { FlightNavPayload } from "./document.ts";
 import type { LiveConfig, LiveConnectionContext, LiveLimits } from "./config.ts";
 import { ID_PATH_PROP } from "../jsx/tree-id.ts";
 import { setLiveInvalidateHook } from "./cache.ts";
-import { getServerAction, isLiveReadable } from "../runtime/server-action.ts";
+import { getServerAction, isLiveReadable, stripUnsafeKeys } from "../runtime/server-action.ts";
 import { createRequestContext, runWithContext } from "./request-context.ts";
 import {
   clientAddrOf,
@@ -1365,12 +1365,11 @@ function restartable(err: unknown): boolean {
   return !(isForbidden(err) || isUnauthorized(err) || isRedirect(err) || isNotFound(err));
 }
 
-/** The subscription's `args` — wire-codec decoded when flagged `enc`; `null` when malformed. */
+/** The subscription's `args` — wire-codec decoded when flagged `enc`, or stripped of unsafe keys; `null` when malformed. */
 function decodeSubscribeArgs(msg: { args?: unknown; enc?: unknown }): unknown[] | null {
   const raw = Array.isArray(msg.args) ? msg.args : [];
-  if (msg.enc !== WIRE_ENC) return raw;
   try {
-    const decoded = decodeWire(raw);
+    const decoded = msg.enc === WIRE_ENC ? decodeWire(raw) : stripUnsafeKeys(raw);
     return Array.isArray(decoded) ? decoded : null;
   } catch {
     return null;
@@ -1387,6 +1386,40 @@ function dataFrame(subId: string, value: unknown): LiveServerMessage {
     : { type: "data", subId, value: p.value };
 }
 
+/** Whether `sub` is still the live subscription under `subId` on a connected `conn`. */
+function isLiveDataSub(conn: Conn, subId: string, sub: DataSub): boolean {
+  return connections.has(conn) && conn.dataSubs.get(subId) === sub;
+}
+
+/** One pass of {@link recomputeData}: re-authorize, run the fetcher, and push or handle error. */
+async function recomputeDataOnce(conn: Conn, subId: string, sub: DataSub): Promise<boolean> {
+  // Re-authorize on every recompute. `canSubscribe` ran once at subscribe time;
+  // a mid-session authorization change (role/tenant revoked) must stop further
+  // pushes, or a long-lived socket keeps receiving updates after access is lost.
+  const decision = await authorizeSub(conn, sub);
+  if (!isLiveDataSub(conn, subId, sub)) return false;
+  if (decision !== "allow") {
+    sendError(conn, "denied", "subscription not permitted", { subId });
+    removeDataSub(conn, subId); // drop it; the client may re-subscribe if re-granted
+    return false;
+  }
+  try {
+    const value = await withRenderSlot(() =>
+      withDeadline(renderDeadlineMs(), (s) => runFetcher(conn, sub, s))
+    );
+    if (!isLiveDataSub(conn, subId, sub)) return false;
+    sub.restartWindow?.reset(); // a success ends a crash streak: the next backoff starts small
+    send(conn, dataFrame(subId, value));
+  } catch (err) {
+    if (!isLiveDataSub(conn, subId, sub)) return false;
+    // A thrown deadline (or a real fetcher error) lands here; the slot was already
+    // released by `withDeadline`, so the fleet keeps moving. A `restart` subscription is
+    // restarted with backoff instead (the socket stays up, the client keeps its last value).
+    if (!scheduleRestart(conn, subId, sub, err)) subFailure(conn, subId, err);
+  }
+  return isLiveDataSub(conn, subId, sub);
+}
+
 /** Run a subscription's server function under the viewer's session and push the result. */
 async function recomputeData(conn: Conn, subId: string, sub: DataSub): Promise<void> {
   if (sub.busy) {
@@ -1397,30 +1430,11 @@ async function recomputeData(conn: Conn, subId: string, sub: DataSub): Promise<v
   try {
     do {
       sub.dirty = false;
-      // Re-authorize on every recompute. `canSubscribe` ran once at subscribe time;
-      // a mid-session authorization change (role/tenant revoked) must stop further
-      // pushes, or a long-lived socket keeps receiving updates after access is lost.
-      const decision = await authorizeSub(conn, sub);
-      if (decision !== "allow") {
-        sendError(conn, "denied", "subscription not permitted", { subId });
-        removeDataSub(conn, subId); // drop it; the client may re-subscribe if re-granted
-        break;
-      }
-      try {
-        const value = await withRenderSlot(() =>
-          withDeadline(renderDeadlineMs(), (s) => runFetcher(conn, sub, s))
-        );
-        sub.restartWindow?.reset(); // a success ends a crash streak: the next backoff starts small
-        send(conn, dataFrame(subId, value));
-      } catch (err) {
-        // A thrown deadline (or a real fetcher error) lands here; the slot was already
-        // released by `withDeadline`, so the fleet keeps moving. A `restart` subscription is
-        // restarted with backoff instead (the socket stays up, the client keeps its last value).
-        if (!scheduleRestart(conn, subId, sub, err)) subFailure(conn, subId, err);
-      }
+      if (!(await recomputeDataOnce(conn, subId, sub))) break;
       // Re-run only while still subscribed (unsubscribe deletes the sub mid-flight).
-    } while (sub.dirty && conn.dataSubs.get(subId) === sub);
+    } while (sub.dirty);
   } catch {
+    if (!isLiveDataSub(conn, subId, sub)) return;
     // `recomputeData` runs fire-and-forget (`void recomputeData(...)`) and the prod
     // server installs no global unhandledrejection handler, so ANY throw escaping here
     // (most plausibly the app's `canSubscribe`/`authorizeData` hook dereferencing a
@@ -1839,6 +1853,13 @@ export const __backpressureTestSeam = {
       dirty: null,
       msgWindowStart: 0,
       msgCount: 0,
+    };
+  },
+  /** Register a fake {@link Conn} as live for tests driving `recomputeData`, returning a detach fn. */
+  registerConn(conn: Conn): () => void {
+    connections.add(conn);
+    return () => {
+      connections.delete(conn);
     };
   },
   send,

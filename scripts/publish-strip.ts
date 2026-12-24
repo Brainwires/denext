@@ -147,7 +147,7 @@ function relativePublishedTargets(
  * symbols from in its exported signatures (transitively). Modules outside this set are internal
  * implementation files whose JSDoc JSR never renders.
  */
-async function publicApiFiles(
+export async function publicApiFiles(
   root: URL,
   files: ReadonlyMap<string, number>,
 ): Promise<Set<string>> {

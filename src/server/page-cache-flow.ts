@@ -12,6 +12,13 @@ import { inRootContext } from "./root-context.ts";
 import { raceAbort } from "./abort.ts";
 import { DEFAULT_REQUEST_TIMEOUT, REGEN_HEADER, REGEN_TOKEN } from "./app-config.ts";
 import {
+  COMPRESS_THRESHOLD,
+  compressBytes,
+  compressEncodings,
+  type ContentCoding,
+  negotiateEncoding,
+} from "./compress.ts";
+import {
   type CacheState,
   documentOptions,
   htmlResponse,
@@ -91,10 +98,24 @@ export function withCdnCacheControl(
 const pageRenderInFlight = new Map<string, Promise<void>>();
 
 /**
- * Cache keys with a stale-while-revalidate background regeneration in flight, so a
- * burst of stale hits triggers at most one background re-render per key.
+ * Cache keys with a stale-while-revalidate background regeneration in flight, keyed to a
+ * unique token per attempt so a timed-out regen's late `.finally()` cannot clear a newer
+ * retry's lock.
  */
-const pageRegenInFlight = new Set<string>();
+const pageRegenInFlight = new Map<string, symbol>();
+
+/** Lazily pre-encoded / pre-compressed representations of a live `CachedPage` entry. */
+interface CachedPagePrecomputed {
+  optOutLoader?: unknown;
+  compressOptOut?: boolean;
+  utf8?: Uint8Array<ArrayBuffer>;
+  gzip?: Uint8Array<ArrayBuffer>;
+  br?: Uint8Array<ArrayBuffer>;
+}
+
+const pagePrecomputed = new WeakMap<CachedPage, CachedPagePrecomputed>();
+const utf8Encoder = new TextEncoder();
+const NO_TRANSFORM_RE = /(?:^|,)\s*no-transform\s*(?:,|$)/i;
 
 /**
  * Build a stable page cache key from the path and query string. The query params
@@ -225,7 +246,8 @@ function startBackgroundRegen(pr: PageRequest): void {
   const { app, request } = pr.state;
   const { cacheKey } = pr;
   if (pageRegenInFlight.has(cacheKey) || regenBackedOff(cacheKey)) return;
-  pageRegenInFlight.add(cacheKey);
+  const token = Symbol(cacheKey);
+  pageRegenInFlight.set(cacheKey, token);
   const regenController = new AbortController();
   // A background regeneration is NOT the triggering visitor: forward only the negotiation
   // headers, never their Cookie/Authorization (a page side effect would run as them) or
@@ -239,7 +261,7 @@ function startBackgroundRegen(pr: PageRequest): void {
   const regenDeadline = app.config.requestTimeout ?? DEFAULT_REQUEST_TIMEOUT;
   const timer = regenDeadline > 0
     ? setTimeout(() => {
-      pageRegenInFlight.delete(cacheKey); // free the key for a retry
+      if (pageRegenInFlight.get(cacheKey) === token) pageRegenInFlight.delete(cacheKey);
       regenController.abort(); // reclaim the hung render
     }, regenDeadline)
     : undefined;
@@ -254,8 +276,70 @@ function startBackgroundRegen(pr: PageRequest): void {
     .catch(() => noteRegenFailure(cacheKey))
     .finally(() => {
       if (timer !== undefined) clearTimeout(timer);
-      pageRegenInFlight.delete(cacheKey);
+      if (pageRegenInFlight.get(cacheKey) === token) pageRegenInFlight.delete(cacheKey);
     });
+}
+
+/** Lazy precomputed state bucket for a `CachedPage` (never changes the serialized cache shape). */
+function precomputedFor(hit: CachedPage): CachedPagePrecomputed {
+  let meta = pagePrecomputed.get(hit);
+  if (!meta) {
+    meta = {};
+    pagePrecomputed.set(hit, meta);
+  }
+  return meta;
+}
+
+/** Whether injected or outgoing headers already encode the body or forbid transforms. */
+function headersBlockPrecompress(pr: PageRequest): boolean {
+  const { injectedHeaders, ctx } = pr.state;
+  if (injectedHeaders) {
+    if (injectedHeaders.has("content-encoding") || injectedHeaders.has("content-range")) {
+      return true;
+    }
+    if (NO_TRANSFORM_RE.test(injectedHeaders.get("cache-control") ?? "")) return true;
+  }
+  if (ctx.outgoingHeaders.has("content-encoding") || ctx.outgoingHeaders.has("content-range")) {
+    return true;
+  }
+  return NO_TRANSFORM_RE.test(ctx.outgoingHeaders.get("cache-control") ?? "");
+}
+
+/** Pick the pre-compressed coding to serve for a static ISR hit, or null for identity. */
+function precompressedCoding(
+  pr: PageRequest,
+  hit: CachedPage,
+  utf8Length: number,
+): ContentCoding | null {
+  if (pr.isRegen || pr.state.request.method === "HEAD") return null;
+  if (
+    hit.status < 200 || hit.status === 204 || hit.status === 205 || hit.status === 206 ||
+    hit.status === 304
+  ) {
+    return null;
+  }
+  if (pr.state.ctx.compressOptOut || utf8Length < COMPRESS_THRESHOLD) return null;
+  if (headersBlockPrecompress(pr)) return null;
+  const encodings = compressEncodings(pr.state.app.config.compress);
+  if (encodings.length === 0) return null;
+  return negotiateEncoding(pr.state.request.headers.get("accept-encoding"), encodings);
+}
+
+/** Ensure `Vary: Accept-Encoding` and weakened strong `ETag` survive injected headers. */
+function normalizePrecompressedHeaders(res: Response): Response {
+  const vary = res.headers.get("vary");
+  const hasVary = vary !== null &&
+    vary.split(",").some((v) => {
+      const lower = v.trim().toLowerCase();
+      return lower === "*" || lower === "accept-encoding";
+    });
+  const etag = res.headers.get("etag");
+  const strongEtag = etag !== null && !etag.startsWith("W/");
+  if (hasVary && !strongEtag) return res;
+  const headers = new Headers(res.headers);
+  if (!hasVary) headers.set("vary", vary ? `${vary}, Accept-Encoding` : "Accept-Encoding");
+  if (strongEtag) headers.set("etag", `W/${etag}`);
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
 
 /**
@@ -263,14 +347,20 @@ function startBackgroundRegen(pr: PageRequest): void {
  * regenerated in the background. A cached PPR shell (holes) is resumed and streamed
  * with this request's holes and per-request `<head>` — a Flight shell with the tagged
  * page loader, an HTML shell with the plain one; a fully-static cached page is served
- * verbatim, routed through finalize so middleware headers (e.g. an app CSP) override
- * the stored default.
+ * verbatim (with lazily cached UTF-8 and compressed bytes), routed through finalize so
+ * middleware headers (e.g. an app CSP) override the stored default.
  */
 async function serveCacheHit(pr: PageRequest, hit: CachedPage): Promise<Response> {
+  const meta = precomputedFor(hit);
   // A hit renders nothing, so the route's segment config (and its `compress` export) is
-  // never resolved: read the opt-out from the (already loaded) layout chain + page here.
+  // never resolved: read (and cache per entry + app loader) the opt-out from the layout chain + page.
   if (pr.state.app.config.compress !== false) {
-    pr.state.ctx.compressOptOut = await routeOptsOutOfCompression(pr);
+    const loader = pr.state.app.config.load;
+    if (meta.optOutLoader !== loader) {
+      meta.compressOptOut = await routeOptsOutOfCompression(pr);
+      meta.optOutLoader = loader;
+    }
+    pr.state.ctx.compressOptOut = meta.compressOptOut;
   }
   const stale = hit.staleAt != null && hit.staleAt <= Date.now();
   if (stale) scheduleBackgroundRegen(pr);
@@ -281,8 +371,22 @@ async function serveCacheHit(pr: PageRequest, hit: CachedPage): Promise<Response
     const loader = shell.flight ? pr.pageLoad : pr.state.app.config.load;
     return servePprShell(pr, shell, cacheState, loader);
   }
-  const res = htmlResponse(pr.state, hit.body, hit.status, hit.csp, {
+  const utf8 = (meta.utf8 ??= utf8Encoder.encode(hit.body));
+  const coding = precompressedCoding(pr, hit, utf8.byteLength);
+  if (coding !== null) {
+    const encoded = (meta[coding] ??= await compressBytes(utf8, coding));
+    let res = htmlResponse(pr.state, encoded, hit.status, hit.csp, {
+      "x-denext-cache": cacheState,
+      "content-encoding": coding,
+      "content-length": String(encoded.byteLength),
+      "vary": "Accept-Encoding",
+    });
+    if (pr.state.injectedHeaders) res = normalizePrecompressedHeaders(res);
+    return withCdnCacheControl(pr, res, hit.staleAt);
+  }
+  const res = htmlResponse(pr.state, utf8, hit.status, hit.csp, {
     "x-denext-cache": cacheState,
+    "content-length": String(utf8.byteLength),
   });
   return withCdnCacheControl(pr, res, hit.staleAt);
 }

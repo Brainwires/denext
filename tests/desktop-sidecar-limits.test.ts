@@ -385,8 +385,12 @@ Deno.test("v8HeapFlagForMemoryLimit / denoFlagsWithMemoryLimit / mergeDenoV8Flag
   assertEquals(denoFlagsWithMemoryLimit(["--v8-flags="], 512), [
     "--v8-flags=--max-old-space-size=512",
   ]);
+  // Tightens looser existing --max-old-space-size down to memoryMb, preserves already-tighter value.
   assertEquals(denoFlagsWithMemoryLimit(["--v8-flags=--max-old-space-size=1024"], 512), [
-    "--v8-flags=--max-old-space-size=1024",
+    "--v8-flags=--max-old-space-size=512",
+  ]);
+  assertEquals(denoFlagsWithMemoryLimit(["--v8-flags=--max-old-space-size=128"], 512), [
+    "--v8-flags=--max-old-space-size=128",
   ]);
 
   assertEquals(mergeDenoV8FlagsEnv(undefined, undefined), undefined);
@@ -395,7 +399,11 @@ Deno.test("v8HeapFlagForMemoryLimit / denoFlagsWithMemoryLimit / mergeDenoV8Flag
   assertEquals(mergeDenoV8FlagsEnv("--expose-gc", 256), "--expose-gc,--max-old-space-size=256");
   assertEquals(
     mergeDenoV8FlagsEnv("--expose-gc,--max-old-space-size=1024", 256),
-    "--expose-gc,--max-old-space-size=1024",
+    "--expose-gc,--max-old-space-size=256",
+  );
+  assertEquals(
+    mergeDenoV8FlagsEnv("--expose-gc,--max-old-space-size=128", 256),
+    "--expose-gc,--max-old-space-size=128",
   );
 });
 

@@ -6,6 +6,8 @@
     "jsr:@david/jsonc-morph@~0.3.4": "0.3.5",
     "jsr:@david/path@0.2": "0.2.0",
     "jsr:@david/temp@~0.1.1": "0.1.1",
+    "jsr:@denext/denext@^4.30.0": "4.33.1",
+    "jsr:@denext/docs-corpus@4.33.1": "4.33.1",
     "jsr:@deno-library/progress@^1.5.1": "1.5.1",
     "jsr:@deno/cache-dir@0.22.2": "0.22.2",
     "jsr:@deno/graph@0.86": "0.86.9",
@@ -121,6 +123,19 @@
       "dependencies": [
         "jsr:@david/path"
       ]
+    },
+    "@denext/denext@4.33.1": {
+      "integrity": "f869bb0274b8ae2874a859ed41cb08d1adf0610caecebb74a4a52862e962e075",
+      "dependencies": [
+        "jsr:@denext/docs-corpus",
+        "jsr:@std/encoding@1",
+        "jsr:@std/http@1",
+        "jsr:@std/media-types@1",
+        "jsr:@std/path@1"
+      ]
+    },
+    "@denext/docs-corpus@4.33.1": {
+      "integrity": "59e3ab47bc7c426809774bd24c4960c21def1995e2bb121c2281e35fc4e8ead7"
     },
     "@deno-library/progress@1.5.1": {
       "integrity": "966611826b8bb27baae73ab1c4fa4317cd4edd2abb99750cd6f8488d22d5b121",

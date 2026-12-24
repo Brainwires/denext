@@ -6,8 +6,8 @@
 // `parseFlight` stitches them into an ordinary VNode tree that the reconciler
 // hydrates exactly as it would a re-imported tree.
 
-import { h } from "../jsx/jsx-runtime.ts";
-import type { Component, VNodeChild } from "../jsx/types.ts";
+import { jsx } from "../jsx/jsx-runtime.ts";
+import type { Component, VNodeChild, VNodeChildren } from "../jsx/types.ts";
 import type {
   FlightClient,
   FlightHost,
@@ -114,6 +114,25 @@ export function ensureFlightModules(registry: ClientRegistry, flight: unknown): 
   return registry.ensure ? registry.ensure(flight) : Promise.resolve();
 }
 
+const hasOwn = Object.prototype.hasOwnProperty;
+
+/** Attach parsed `children` directly onto `props` (matching `h`'s 0 / 1 / many shape). */
+function attachChildren(
+  props: Record<string, unknown>,
+  children: FlightNode[],
+  registry: ClientRegistry,
+): void {
+  const len = children.length;
+  if (len === 0) return;
+  if (len === 1) {
+    props.children = parseFlight(children[0], registry);
+    return;
+  }
+  const out = new Array<VNodeChild>(len);
+  for (let i = 0; i < len; i++) out[i] = parseFlight(children[i], registry);
+  props.children = out as VNodeChildren;
+}
+
 /**
  * Reconstruct a VNode tree from a {@linkcode FlightNode} payload, resolving
  * client-component references through `registry`.
@@ -130,12 +149,15 @@ export function parseFlight(node: FlightNode, registry: ClientRegistry): VNodeCh
   if (Array.isArray(node)) {
     // A fragment: wrap the parsed children in a keyless fragment via h + Fragment
     // is unnecessary — the reconciler accepts an array child, so return it.
-    return node.map((c) => parseFlight(c, registry)) as unknown as VNodeChild;
+    return parseChildren(node, registry) as unknown as VNodeChild;
   }
 
   switch (node.$) {
-    case "h":
-      return h(node.t, keyedProps(node, registry), ...parseChildren(node.c, registry));
+    case "h": {
+      const props = keyedProps(node, registry);
+      attachChildren(props, node.c, registry);
+      return jsx(node.t, props);
+    }
     case "c": {
       const component = registry.get(node.i);
       if (!component) {
@@ -144,16 +166,19 @@ export function parseFlight(node: FlightNode, registry: ClientRegistry): VNodeCh
         console.warn(`denext: no client component registered for "${node.i}"`);
         return null;
       }
-      return h(component, keyedProps(node, registry), ...parseChildren(node.c, registry));
+      const props = keyedProps(node, registry);
+      attachChildren(props, node.c, registry);
+      return jsx(component, props);
     }
     case "b": {
       // A segment's client `error.tsx` around its children: a real boundary on the client,
       // so a render throw after hydration swaps in the fallback (Next.js semantics). With
       // no registered fallback (bundle/registry mismatch) the boundary is transparent.
       const fallback = registry.get(node.f);
-      const children = parseChildren(node.c, registry);
-      if (!fallback) return children as unknown as VNodeChild;
-      return h(ErrorBoundary, { fallback: fallback as never }, ...children);
+      if (!fallback) return parseChildren(node.c, registry) as unknown as VNodeChild;
+      const props: Record<string, unknown> = { fallback: fallback as never };
+      attachChildren(props, node.c, registry);
+      return jsx(ErrorBoundary, props);
     }
     case "a":
       // A bare action reference as a node has no visual output.
@@ -170,7 +195,10 @@ function keyedProps(node: FlightHost | FlightClient, registry: ClientRegistry) {
 
 /** Parse a Flight children array into VNode children (drops nulls implicitly). */
 function parseChildren(children: FlightNode[], registry: ClientRegistry): VNodeChild[] {
-  return children.map((c) => parseFlight(c, registry));
+  const len = children.length;
+  const out = new Array<VNodeChild>(len);
+  for (let i = 0; i < len; i++) out[i] = parseFlight(children[i], registry);
+  return out;
 }
 
 // Keys that would corrupt an object's prototype if assigned via `out[k] = …`
@@ -184,11 +212,11 @@ function isUnsafeKey(k: string): boolean {
 function parseProps(props: FlightProps, registry: ClientRegistry): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   // Defensive: a malformed node may carry a non-object `p` (e.g. null); treat it
-  // as empty props rather than throwing on Object.entries.
+  // as empty props rather than throwing.
   if (props === null || typeof props !== "object") return out;
-  for (const [name, value] of Object.entries(props)) {
-    if (isUnsafeKey(name)) continue;
-    out[name] = parseValue(value, registry);
+  for (const name in props) {
+    if (!hasOwn.call(props, name) || isUnsafeKey(name)) continue;
+    out[name] = parseValue(props[name], registry);
   }
   return out;
 }
@@ -196,7 +224,12 @@ function parseProps(props: FlightProps, registry: ClientRegistry): Record<string
 /** Parse a single serialized prop value. */
 function parseValue(value: FlightValue, registry: ClientRegistry): unknown {
   if (value === null || typeof value !== "object") return value;
-  if (Array.isArray(value)) return value.map((v) => parseValue(v, registry));
+  if (Array.isArray(value)) {
+    const len = value.length;
+    const out = new Array<unknown>(len);
+    for (let i = 0; i < len; i++) out[i] = parseValue(value[i], registry);
+    return out;
+  }
   const revived = parseTagged(value as Record<string, unknown>, registry);
   if (revived !== NOT_TAGGED) return revived;
 
@@ -204,11 +237,13 @@ function parseValue(value: FlightValue, registry: ClientRegistry): unknown {
   // doubled) so a user object with a `$`-prefixed key round-trips as DATA and can never
   // be re-interpreted as a control tag. An un-escaped `$`-object (i.e. one this branch
   // reached at all) is therefore always untrusted data, never a forged VNode.
+  const rec = value as Record<string, FlightValue>;
   const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(value as Record<string, FlightValue>)) {
-    const key = k.startsWith("$") ? k.slice(1) : k;
+  for (const k in rec) {
+    if (!hasOwn.call(rec, k)) continue;
+    const key = k.charCodeAt(0) === 36 ? k.slice(1) : k;
     if (isUnsafeKey(k) || isUnsafeKey(key)) continue;
-    out[key] = parseValue(v, registry);
+    out[key] = parseValue(rec[k], registry);
   }
   return out;
 }

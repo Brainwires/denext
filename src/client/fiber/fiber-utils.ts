@@ -4,16 +4,14 @@
 import { FRAGMENT, PORTAL, type VNode } from "../../jsx/types.ts";
 import { SUSPENSE } from "../../runtime/suspense.ts";
 import { ACTIVITY } from "../../runtime/react-extras.ts";
-import { PROVIDER } from "../../runtime/context.ts";
 import { ERROR_BOUNDARY } from "../../runtime/error-boundary.ts";
 import { invalidChild, TEXT_TYPE } from "../vnode-utils.ts";
 import { componentDisplayName, isComponentType } from "../../runtime/react-brands.ts";
 import { getClassSupport } from "./class-support.ts";
 import { ERR_UPDATE_DEPTH, reconcilerError } from "./errors.ts";
 import {
-  ChildDeletion,
-  ChildrenChanged,
   createFiber,
+  DirectChildSync,
   type Fiber,
   type FiberTag,
   hasBit,
@@ -21,11 +19,13 @@ import {
   HiddenBit,
   NoLane,
   OffscreenBit,
-  Placement,
 } from "./fiber.ts";
 
+declare const __DENEXT_DEV__: boolean | undefined;
+
 export function devHydrationActive(): boolean {
-  return (globalThis as { __denextDev?: boolean }).__denextDev === true;
+  return (typeof __DENEXT_DEV__ === "undefined" || __DENEXT_DEV__) &&
+    (globalThis as { __denextDev?: boolean }).__denextDev === true;
 }
 
 function tagOf(vnode: VNode): FiberTag {
@@ -84,21 +84,8 @@ export function isClassBoundary(fiber: Fiber): boolean {
     (getClassSupport()?.hasErrorLifecycle(fiber.vnode.type) ?? false);
 }
 
-/** Whether `fiber` (a provider fragment) re-provides `contextId`, shadowing it below. */
-export function reprovidesContext(fiber: Fiber, contextId: symbol): boolean {
-  const info = (fiber.vnode.props as Record<string, unknown> | null)
-    ?.[PROVIDER as unknown as string] as { id: symbol } | undefined;
-  return info !== undefined && info.id === contextId;
-}
-
-/** Whether `node` is a component that read `contextId` during its last render. */
-export function readsContext(node: Fiber, contextId: symbol): boolean {
-  return node.tag === "component" && node.readContexts !== undefined &&
-    node.readContexts.has(contextId);
-}
-
 /** XML namespaces for non-HTML host elements. */
-export const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
+const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 const MATHML_NAMESPACE = "http://www.w3.org/1998/Math/MathML";
 
 /**
@@ -228,8 +215,9 @@ export function collectEffects(fiber: Fiber, out: Fiber[], parked: Fiber[] = out
   if (fiber.pendingEffects?.length || fiber.passiveEffects?.length) out.push(fiber);
 }
 
+/** Whether `fiber`'s own direct DOM children changed and must be synced at commit. */
 export function needsSync(fiber: Fiber): boolean {
-  return ((fiber.flags | fiber.subtreeFlags) & (Placement | ChildDeletion | ChildrenChanged)) !== 0;
+  return (fiber.flags & DirectChildSync) !== 0;
 }
 
 /**

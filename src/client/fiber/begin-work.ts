@@ -6,13 +6,12 @@ import { beginHostHydration, suspenseHydrationStep } from "./hydration.ts";
 import { resetBoundary } from "./boundaries.ts";
 import { renderComponent } from "./render-component.ts";
 import { cloneChildFibers, reconcileChildren } from "./reconcile-children.ts";
-import { propagateContextChange } from "./context-propagation.ts";
 import { getActivitySupport } from "./activity-support.ts";
 
 import type { VNode, VNodeChildren } from "../../jsx/types.ts";
 import { enterScope, rootScope } from "../../jsx/tree-id.ts";
 import { SUSPENSE_LIST_PROP, type SuspenseListMarker } from "../../runtime/suspense.ts";
-import { PROVIDER } from "../../runtime/context.ts";
+import { PROVIDER, type ProviderMarker } from "../../runtime/context.ts";
 import {
   createFormStatusSignal,
   FormStatusContext,
@@ -22,7 +21,7 @@ import { STRICT_MODE_PROP } from "../../runtime/strict-mode.ts";
 import { PROFILER_PROP, type ProfilerMarker } from "../../runtime/profiler.ts";
 import { toError } from "../../runtime/error-boundary.ts";
 import { normalizeChildrenScoped } from "../vnode-utils.ts";
-import { ContextScope, propsAndContextEqual, providerContexts } from "../context-map.ts";
+import { ContextScope, propsAndContextEqual } from "../context-map.ts";
 import { isClassComponent } from "../../compat/class-detect.ts";
 import { LIBRARY_ELEMENT } from "../../runtime/library-elements.ts";
 import {
@@ -38,7 +37,6 @@ import {
   OffscreenBit,
   RefAttach,
   Rendered,
-  setBit,
   ShowingFallbackBit,
   StateUpdateBit,
   StrictBit,
@@ -50,6 +48,9 @@ import { getSingletonSupport } from "./singleton-support.ts";
 import { fragmentRuntimeLoad } from "./fragment-ref-support.ts";
 import { evalCell } from "./hooks-dispatcher.ts";
 import { renderLanes } from "./scheduler.ts";
+import type { OffscreenRuntime } from "./offscreen-runtime.ts";
+
+declare const __DENEXT_DEV__: boolean | undefined;
 
 /** Perform one unit of work; return the next unit (first child) or null. */
 // A "component" fiber: bail out when nothing changed, else render it and reconcile
@@ -180,7 +181,7 @@ function beginComponent(wip: Fiber, hasOwnUpdate: boolean): Fiber | null {
 
 interface FragmentMarkers {
   profiler: ProfilerMarker | undefined;
-  provInfo: { id: symbol; value: unknown } | undefined;
+  provInfo: ProviderMarker | undefined;
   listPolicy: SuspenseListMarker | undefined;
 }
 
@@ -232,27 +233,21 @@ function beginFragment(wip: Fiber): Fiber | null {
   const { profiler, provInfo, listPolicy } = readFragmentMarkers(wip);
   // A StrictMode boundary makes its whole subtree strict in development — enabling
   // render/effect double-invoke. Only the dev path installs the check.
-  if (strictMarker !== null) strictMarker(wip);
+  if ((typeof __DENEXT_DEV__ === "undefined" || __DENEXT_DEV__) && strictMarker !== null) {
+    strictMarker(wip);
+  }
   // A <Profiler> boundary times its subtree's component renders.
   if (profiler) {
     fiberExt(wip).profiler = profiler;
     wip.bits |= UnderProfilerBit;
     noteProfiler(profiler.fire);
   }
-  const prevProvValue = wip.ext?.provValue;
-  const exposed = providerContexts(wip, wip.vnode, wip.inherited);
+  // A context Provider marker carries its own runtime (`context-propagation.ts`), so an app
+  // that never calls `createContext()` ships neither `ContextScope` nor consumer propagation.
+  const exposed = provInfo !== undefined
+    ? provInfo.apply(wip, provInfo.id, provInfo.value, renderLanes)
+    : wip.inherited;
   wip.contexts = exposed;
-  // A provider whose value CHANGED must force every descendant that reads this
-  // context to re-render, even if an intermediate parent bails (denext's memo
-  // bailout now skips non-consumers). Mark those consumers' lanes so beginWork
-  // renders them and bailing ancestors still descend. Skipped on mount (no prior
-  // consumers) and when the value is unchanged (providerContexts reused the map).
-  if (
-    provInfo !== undefined && wip.alternate !== null &&
-    !Object.is(prevProvValue, provInfo.value)
-  ) {
-    propagateContextChange(wip, provInfo.id, renderLanes);
-  }
   reconcileChildren(
     wip,
     (wip.vnode.props?.children ?? null) as VNodeChildren,
@@ -267,41 +262,29 @@ function beginFragment(wip: Fiber): Fiber | null {
   return wip.child;
 }
 
-// Reveal an offscreen boundary's preserved children (a <Suspense> leaving Offscreen, or an
-// <Activity> going hidden → visible): un-hide each top-level child and give it this render's
-// lane + a forced render so it renders live again — a child that MOUNTED while hidden carries
-// no lane of its own, so without this the props-equal bailout would keep its empty committed
-// subtree forever. Clear the boundary's offscreen bookkeeping and note it so the commit pass
-// restores the hidden DOM + reconnects torn-down effects. Shared by beginSuspense and the
-// gated Activity runtime (activity-runtime.ts).
-export function revealOffscreenChildren(wip: Fiber): void {
-  for (let c = wip.child; c !== null; c = c.sibling) {
-    c.bits = (c.bits & ~HiddenBit) | ForceRenderBit;
-    c.lanes |= renderLanes;
-  }
-  wip.bits &= ~OffscreenBit;
-  if (wip.ext) wip.ext.primaryCount = undefined;
-  noteOffscreen();
+/** Offscreen begin/reveal hooks, installed by `work-loop.ts` (eager in dev/Activity, lazy in prod). */
+let offscreenBegin:
+  | Pick<OffscreenRuntime, "beginSuspenseOffscreen" | "revealOffscreenChildren">
+  | null = null;
+
+/** Install the offscreen begin/reveal hooks from `offscreen-runtime.ts`. */
+export function setOffscreenBegin(
+  rt: Pick<OffscreenRuntime, "beginSuspenseOffscreen" | "revealOffscreenChildren"> | null,
+): void {
+  offscreenBegin = rt;
 }
 
-// Offscreen re-suspend of an already-revealed boundary: reconcile [primary…, fallback…]
-// as one child list — the primary vnodes match the committed primary fibers (reused →
-// state kept), the fallback mounts fresh — then hide the primary portion so it isn't
-// re-rendered. Split out of {@linkcode beginSuspense}.
-function beginSuspenseOffscreen(wip: Fiber): Fiber | null {
-  // The scoped walk's result is read-only (it may be the props' own array); concat copies.
-  const primary = normalizeChildrenScoped(wip.vnode.props.children as VNodeChildren);
-  const combined = primary.concat(
-    normalizeChildrenScoped(wip.vnode.props.fallback as VNodeChildren),
-  );
-  reconcileChildren(wip, combined, wip.host, wip.boundary, wip.inherited);
-  const primaryCount = fiberExt(wip).primaryCount = primary.length;
-  let i = 0;
-  for (let c = wip.child; c !== null; c = c.sibling, i++) {
-    setBit(c, HiddenBit, i < primaryCount);
-  }
-  noteOffscreen();
-  return wip.child;
+/** Helpers `work-loop.ts` injects into `createOffscreenRuntime`. */
+export const offscreenBeginDeps = {
+  normalize: normalizeChildrenScoped,
+  reconcile: reconcileChildren,
+  lanes: () => renderLanes,
+  note: noteOffscreen,
+};
+
+/** Reveal an offscreen boundary's preserved children (delegates to `offscreen-runtime.ts`). */
+export function revealOffscreenChildren(wip: Fiber): void {
+  offscreenBegin?.revealOffscreenChildren(wip);
 }
 
 // Decide what a <Suspense> boundary shows this pass — content, its fallback, or
@@ -347,7 +330,7 @@ function beginSuspense(wip: Fiber): Fiber | null {
   // later reveal restores the SAME instances (state preserved) instead of
   // remounting.
   if (!inList && hasBit(wip, OffscreenBit) && hasBit(wip, ShowingFallbackBit)) {
-    return beginSuspenseOffscreen(wip);
+    return offscreenBegin!.beginSuspenseOffscreen(wip);
   }
 
   const { display, children } = resolveSuspenseDisplay(wip, inList);
@@ -401,17 +384,18 @@ function beginHost(wip: Fiber): Fiber | null {
  * button with a function `formAction` takes its form's signal, which dom-props drives.
  */
 function formStatusScope(wip: Fiber): Fiber["inherited"] {
-  const props = wip.vnode.props ?? {};
-  const scanned = typeof __DENEXT_FORM_ACTIONS__ === "undefined" || __DENEXT_FORM_ACTIONS__;
-  if (wip.vnode.type === "form" && (scanned || typeof props.action === "function")) {
-    const x = fiberExt(wip);
-    x.formStatus ??= createFormStatusSignal();
-    return new ContextScope(wip.inherited, FormStatusContext._id, x.formStatus);
-  }
-  if (scanned && typeof props.formAction === "function") {
-    fiberExt(wip).formStatus = wip.inherited.get(FormStatusContext._id) as
-      | FormStatusSignal
-      | undefined;
+  if (typeof __DENEXT_FORM_ACTIONS__ === "undefined" || __DENEXT_FORM_ACTIONS__) {
+    const props = wip.vnode.props ?? {};
+    if (wip.vnode.type === "form") {
+      const x = fiberExt(wip);
+      x.formStatus ??= createFormStatusSignal();
+      return new ContextScope(wip.inherited, FormStatusContext._id, x.formStatus);
+    }
+    if (typeof props.formAction === "function") {
+      fiberExt(wip).formStatus = wip.inherited.get(FormStatusContext._id) as
+        | FormStatusSignal
+        | undefined;
+    }
   }
   return wip.inherited;
 }

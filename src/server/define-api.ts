@@ -477,6 +477,7 @@ async function runDefined(
     if (hooked.length === 0 || !isApiError(err)) throw err;
     response = apiErrorResponse(err, currentContext()?.requestId);
   }
+  if (hooked.length === 0) return response;
   return await runResponseHooks(hooked, { ...base, ctx: state.ctx }, response);
 }
 
@@ -488,15 +489,18 @@ async function runChain(
   hooked: ApiMiddleware<object, object>[],
   handler: DefinedHandler,
 ): Promise<Response> {
-  const short = await runMiddleware(meta.middleware, base, state, hooked);
-  if (short) return short;
+  if (meta.middleware.length > 0) {
+    const short = await runMiddleware(meta.middleware, base, state, hooked);
+    if (short) return short;
+  }
   const { request, params } = base;
   const { ctx } = state;
   const { def } = meta;
   // Erased generics: the concrete shapes are whatever the schemas produced.
+  const rawQuery = queryRecord(request);
   const input = {
-    params: await parseSection(def.params, params, "params"),
-    query: await parseSection(def.query, queryRecord(request), "query"),
+    params: def.params ? await parseSection(def.params, params, "params") : params,
+    query: def.query ? await parseSection(def.query, rawQuery, "query") : rawQuery,
     body: def.body ? await parseSection(def.body, await readJsonBody(request), "body") : undefined,
     request,
     ctx,
@@ -541,17 +545,25 @@ async function runResponseHooks(
   return out;
 }
 
-/** Validate one request section (or pass it through when no schema is declared). */
-async function parseSection<T>(
+/** Validate one request section (sync-first; skips async wrapper when schema is absent or sync). */
+function parseSection<T>(
   schema: StandardSchemaV1 | undefined,
   raw: T,
   source: "params" | "query" | "body",
-): Promise<unknown> {
+): unknown {
   if (!schema) return raw;
   if (!isStandardSchema(schema)) {
     throw new TypeError(`defineApi: \`${source}\` is not a Standard Schema`);
   }
-  const result = await schema["~standard"].validate(raw);
+  const result = schema["~standard"].validate(raw);
+  if (result instanceof Promise) return result.then((r) => unwrapSection(r, source));
+  return unwrapSection(result, source);
+}
+
+function unwrapSection(
+  result: Awaited<ReturnType<StandardSchemaV1["~standard"]["validate"]>>,
+  source: "params" | "query" | "body",
+): unknown {
   if (result.issues) throw new ApiValidationError(source, fieldErrorsFrom(result.issues));
   return result.value;
 }
@@ -559,7 +571,13 @@ async function parseSection<T>(
 /** The query string as a record; a key repeated becomes an array of its values. */
 function queryRecord(request: Request): QueryRecord {
   const out: QueryRecord = Object.create(null);
-  for (const [k, v] of new URL(request.url).searchParams) {
+  const url = request.url;
+  const q = url.indexOf("?");
+  if (q === -1) return out;
+  const hash = url.indexOf("#", q + 1);
+  const search = hash === -1 ? url.slice(q + 1) : url.slice(q + 1, hash);
+  if (search.length === 0) return out;
+  for (const [k, v] of new URLSearchParams(search)) {
     if (!Object.hasOwn(out, k)) out[k] = v;
     else {
       const prev = out[k];

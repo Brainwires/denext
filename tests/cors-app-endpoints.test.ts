@@ -207,7 +207,11 @@ Deno.test("cors + Live (prod): a cookieless handshake from a listed origin to th
   assert(!liveOriginAllowed(upgrade({ origin: WEB, cookie: "s=1" }), pinned));
   assert(!liveOriginAllowed(upgrade({ origin: EVIL }), pinned));
   assert(!liveOriginAllowed(upgrade({ origin: WEB }), {}), "no cors → same-origin only");
-  assert(liveOriginAllowed(upgrade({ origin: "http://api.test", cookie: "s=1" }), pinned));
+  assert(liveOriginAllowed(upgrade({ origin: "https://api.test", cookie: "s=1" }), pinned));
+  assert(
+    !liveOriginAllowed(upgrade({ origin: "http://api.test", cookie: "s=1" }), pinned),
+    "HTTP downgrade refused when canonicalOrigin is HTTPS",
+  );
 });
 
 Deno.test("cors + Live (prod): a rebinding-style handshake (foreign Host) is refused", () => {

@@ -41,10 +41,22 @@ import {
 
 // ── Tracking state ───────────────────────────────────────────────────────────
 
+/** Version + evaluation epoch recorded for one source signal of a {@link Computation}. */
+interface SourceSlot {
+  /** The source signal's `_version` when last read. */
+  v: number;
+  /** The computation's `_epoch` when last read. */
+  e: number;
+}
+
 /** A computed or an effect: something that re-evaluates when a signal it read changes. */
 interface Computation {
-  /** The signals read during the last evaluation, with the version each had then. */
-  _sources: Map<Signal<unknown>, number>;
+  /** The signals read during the last evaluation, with version and last-read epoch. */
+  _sources: Map<Signal<unknown>, { v: number; e: number }>;
+  /** Monotonic evaluation counter; bumped at the start of each `evaluate()`. */
+  _epoch: number;
+  /** Distinct sources read during the current `_epoch`. */
+  _seen: number;
   /** A source changed: mark stale (computed) or queue a re-run (effect). */
   _stale(): void;
 }
@@ -55,10 +67,12 @@ let evaluating: Computation | null = null;
 let untrackedDepth = 0;
 /** Open {@link batch} scopes; effects and re-renders flush when the outermost closes. */
 let batchDepth = 0;
-/** Effects queued to re-run at the end of the batch. */
-const pendingEffects = new Set<EffectImpl>();
-/** Components queued to re-render at the end of the batch. */
-const pendingRenders = new Set<Fiber>();
+/** Effects queued to re-run at the end of the batch (swapped with `spareEffects` on flush). */
+let pendingEffects = new Set<EffectImpl>();
+let spareEffects: Set<EffectImpl> | null = new Set();
+/** Components queued to re-render at the end of the batch (swapped with `spareRenders` on flush). */
+let pendingRenders = new Set<FiberSignalSub>();
+let spareRenders: Set<FiberSignalSub> | null = new Set();
 /** The effects a {@link createModel} factory creates while it runs (the model disposes them). */
 let capturedEffects: EffectImpl[] | undefined;
 
@@ -110,20 +124,16 @@ function fiberSubOf(fiber: Fiber): FiberSignalSub {
       dispose() {
         if (this.disposed) return;
         this.disposed = true;
-        const f = this.fiber;
-        const toDrop = [...this.signals];
-        this.signals.clear();
         this.renderSignals.clear();
-        for (const sig of toDrop) sig._unrender(f);
+        for (const sig of this.signals) {
+          this.signals.delete(sig);
+          sig._unrender(this);
+        }
       },
     };
   } else if (sub.fiber !== fiber) {
-    // Double-buffer swap: move all existing signal subscriptions from the old buffer to `fiber`.
-    const prev = sub.fiber;
+    // Double-buffer swap: the stable subscription record stays in `sig._renders`; only point it at `fiber`.
     sub.fiber = fiber;
-    for (const sig of sub.signals) {
-      if (sig._renders?.delete(prev)) sig._renders.add(fiber);
-    }
   }
   fiberSubs.set(fiber, sub);
   if (fiber.alternate !== null) fiberSubs.set(fiber.alternate, sub);
@@ -156,6 +166,38 @@ function rerender(fiber: Fiber): void {
 /** Bound on effect re-run rounds in one flush (a cycle of effects writing each other). */
 const MAX_FLUSH_ROUNDS = 100;
 
+/** Drain `pendingRenders` by swapping in the spare empty Set (no spread allocation). */
+function flushPendingRenders(): void {
+  if (pendingRenders.size === 0) return;
+  const renders = pendingRenders;
+  pendingRenders = spareRenders ?? new Set();
+  spareRenders = null;
+  try {
+    for (const sub of renders) {
+      if (!sub.disposed) rerender(sub.fiber);
+    }
+  } finally {
+    renders.clear();
+    spareRenders = renders;
+  }
+}
+
+/** Drain `pendingEffects` by swapping in the spare empty Set (no spread allocation). */
+function flushPendingEffects(): void {
+  if (pendingEffects.size === 0) return;
+  const effects = pendingEffects;
+  pendingEffects = spareEffects ?? new Set();
+  spareEffects = null;
+  batchDepth++;
+  try {
+    for (const e of effects) e._runIfChanged();
+  } finally {
+    effects.clear();
+    spareEffects = effects;
+    batchDepth--;
+  }
+}
+
 /** Run the queued effects and re-renders (the outermost batch closed). */
 function flush(): void {
   let rounds = 0;
@@ -165,17 +207,8 @@ function flush(): void {
       pendingRenders.clear();
       throw new Error("denext/signals: effects kept changing the signals they read (a cycle)");
     }
-    const renders = [...pendingRenders];
-    pendingRenders.clear();
-    for (const fiber of renders) rerender(fiber);
-    const effects = [...pendingEffects];
-    pendingEffects.clear();
-    batchDepth++;
-    try {
-      for (const e of effects) e._runIfChanged();
-    } finally {
-      batchDepth--;
-    }
+    flushPendingRenders();
+    flushPendingEffects();
   }
 }
 
@@ -192,8 +225,10 @@ export class Signal<T = unknown> {
   _version: number = 0;
   /** @internal The computations that read this signal. */
   _targets: Set<Computation> = new Set();
-  /** @internal The components whose render read this signal. */
-  _renders: Set<Fiber> | undefined = undefined;
+  /** @internal The components whose render read this signal (stable records across double-buffer swaps). */
+  _renders: Set<object> | undefined = undefined;
+  /** @internal Cached JSX element props `{ s: this }`, lazily initialized by `Signal.prototype.props`. */
+  _props: VProps | undefined = undefined;
   /** @internal Called when the signal gains its first subscriber. */
   _watched: ((this: Signal<T>) => void) | undefined;
   /** @internal Called when the signal loses its last subscriber. */
@@ -238,7 +273,12 @@ export class Signal<T = unknown> {
     }
     this._value = next;
     this._version++;
-    batch(() => this._notify());
+    batchDepth++;
+    try {
+      this._notify();
+    } finally {
+      if (--batchDepth === 0) flush();
+    }
   }
 
   /** The value, read without subscribing. */
@@ -277,16 +317,34 @@ export class Signal<T = unknown> {
   _track(): void {
     if (untrackedDepth > 0) return;
     if (evaluating !== null) {
-      evaluating._sources.set(this as Signal<unknown>, this._version);
-      if (!this._targets.has(evaluating)) {
-        const first = !this._watchedNow();
-        this._targets.add(evaluating);
-        if (first) this._fireWatch(this._watched);
-      }
+      this._trackComputation(evaluating);
       return;
     }
     const fiber = currentFiber;
     if (fiber === null) return;
+    this._trackFiber(fiber);
+  }
+
+  /** @internal Record this signal as a source of `comp` for its current evaluation epoch. */
+  _trackComputation(comp: Computation): void {
+    const slot = comp._sources.get(this as Signal<unknown>);
+    if (slot !== undefined) {
+      slot.v = this._version;
+      if (slot.e !== comp._epoch) {
+        slot.e = comp._epoch;
+        comp._seen++;
+      }
+      return;
+    }
+    comp._sources.set(this as Signal<unknown>, { v: this._version, e: comp._epoch });
+    comp._seen++;
+    const first = !this._watchedNow();
+    this._targets.add(comp);
+    if (first) this._fireWatch(this._watched);
+  }
+
+  /** @internal Subscribe the currently rendering component `fiber` via its stable subscription record. */
+  _trackFiber(fiber: Fiber): void {
     const sub = fiberSubOf(fiber);
     const readContexts = fiber.readContexts;
     if (!readContexts || !readContexts.has(SIGNAL_READ_MARKER)) {
@@ -296,10 +354,10 @@ export class Signal<T = unknown> {
       attachUnmountHook(fiber, sub);
       (fiber.pendingEffects ??= []).push(() => {
         if (sub.disposed) return;
-        for (const sig of [...sub.signals]) {
+        for (const sig of sub.signals) {
           if (!sub.renderSignals.has(sig)) {
             sub.signals.delete(sig);
-            sig._unrender(sub.fiber);
+            sig._unrender(sub);
           }
         }
         // Mark alternate too so only a later committed render that reads ZERO signals clears it.
@@ -313,16 +371,16 @@ export class Signal<T = unknown> {
     sub.renderSignals.add(this as Signal<unknown>);
     sub.signals.add(this as Signal<unknown>);
     const renders = this._renders ??= new Set();
-    if (renders.has(fiber)) return;
+    if (renders.has(sub)) return;
     const first = !this._watchedNow();
-    renders.add(fiber);
+    renders.add(sub);
     if (first) this._fireWatch(this._watched);
   }
 
-  /** @internal Drop a component fiber's subscription (`unwatched` once nothing is left). */
-  _unrender(fiber: Fiber): void {
+  /** @internal Drop a component subscription (`unwatched` once nothing is left). */
+  _unrender(sub: object): void {
     const renders = this._renders;
-    if (!renders || !renders.delete(fiber)) return;
+    if (!renders || !renders.delete(sub)) return;
     if (!this._watchedNow()) this._fireWatch(this._unwatched);
   }
 
@@ -344,19 +402,18 @@ export class Signal<T = unknown> {
 
   /** @internal Tell every reader the value changed. */
   _notify(): void {
-    for (const target of [...this._targets]) target._stale();
+    for (const target of this._targets) target._stale();
     const renders = this._renders;
     if (!renders) return;
-    for (const fiber of [...renders]) {
-      const sub = fiberSubs.get(fiber);
-      if (hasBit(fiber, UnmountedBit) || (sub !== undefined && !isFiberStillTracking(sub))) {
-        if (sub) sub.dispose();
-        else renders.delete(fiber);
+    for (const raw of renders) {
+      const sub = raw as FiberSignalSub;
+      if (!isFiberStillTracking(sub)) {
+        if (sub.disposed) this._unrender(sub);
+        else sub.dispose();
       } else {
-        pendingRenders.add(fiber);
+        pendingRenders.add(sub);
       }
     }
-    if (!this._watchedNow()) this._fireWatch(this._unwatched);
   }
 }
 
@@ -375,7 +432,7 @@ Object.defineProperties(Signal.prototype, {
   key: { value: null, configurable: true },
   props: {
     get(this: Signal<unknown>) {
-      return { s: this };
+      return this._props ??= { s: this };
     },
     configurable: true,
   },
@@ -437,10 +494,10 @@ export function signal<T>(value?: T, options?: SignalOptions<T>): Signal<T> {
 
 // ── Computations ─────────────────────────────────────────────────────────────
 
-/** Evaluate `fn` with `computation` collecting its reads as the new source set. */
+/** Evaluate `fn` with `computation` updating its source versions in place and sweeping stale deps. */
 function evaluate<R>(computation: Computation, fn: () => R): R {
-  const previous = [...computation._sources.keys()];
-  computation._sources.clear();
+  const epoch = ++computation._epoch;
+  computation._seen = 0;
   const prev = evaluating;
   const prevUntracked = untrackedDepth;
   evaluating = computation;
@@ -451,16 +508,21 @@ function evaluate<R>(computation: Computation, fn: () => R): R {
   } finally {
     evaluating = prev;
     untrackedDepth = prevUntracked;
-    // A source this run no longer read drops the computation (its `unwatched` may fire).
-    for (const source of previous) {
-      if (!computation._sources.has(source)) source._untarget(computation);
+    // Only sweep when at least one previous source was not read during this epoch.
+    if (computation._seen < computation._sources.size) {
+      for (const [source, slot] of computation._sources) {
+        if (slot.e !== epoch) {
+          computation._sources.delete(source);
+          source._untarget(computation);
+        }
+      }
     }
   }
 }
 
 /** Whether any source changed since `computation` last evaluated (refreshing stale computeds). */
 function sourcesChanged(computation: Computation): boolean {
-  for (const [source, version] of computation._sources) {
+  for (const [source, slot] of computation._sources) {
     if (source instanceof ComputedImpl) {
       try {
         source._refresh();
@@ -468,14 +530,16 @@ function sourcesChanged(computation: Computation): boolean {
         return true;
       }
     }
-    if (source._version !== version) return true;
+    if (source._version !== slot.v) return true;
   }
   return false;
 }
 
 /** A computed signal's implementation: re-derived lazily when read after a source changed. */
 class ComputedImpl<T> extends Signal<T> implements Computation {
-  _sources = new Map<Signal<unknown>, number>();
+  _sources = new Map<Signal<unknown>, SourceSlot>();
+  _epoch = 0;
+  _seen = 0;
   _fn: () => T;
   _dirty = true;
   _initialized = false;
@@ -551,7 +615,9 @@ export function computed<T>(fn: () => T, options?: SignalOptions<T>): ReadonlySi
 
 /** An effect's implementation: re-runs after a signal it read changed. */
 class EffectImpl implements Computation {
-  _sources = new Map<Signal<unknown>, number>();
+  _sources = new Map<Signal<unknown>, SourceSlot>();
+  _epoch = 0;
+  _seen = 0;
   _fn: () => unknown;
   _cleanup: (() => void) | undefined = undefined;
   _disposed = false;

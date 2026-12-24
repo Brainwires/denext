@@ -9,12 +9,29 @@ import { doc } from "./state.ts";
 import { TEXT_TYPE } from "../vnode-utils.ts";
 import { getSingletonSupport } from "./singleton-support.ts";
 
+declare const __DENEXT_DEV__: boolean | undefined;
+
 // Hydration state: a live cursor over server-rendered DOM during the first hydrateRoot
 // render. `hydrationStack` mirrors the recursive reconciler's per-host child cursors;
 // push on entering a host (claimHost), pop on completing it (popHydrationCursor).
 export let isHydrating = false;
 let hydrationCursor: Cursor | null = null;
 let hydrationStack: (Cursor | null)[] = [];
+
+/** `parent.firstChild` in O(1); falls back to `childNodes[0]` only on minimal test stubs lacking `firstChild`. */
+function firstChildOf(parent: Node): Node | null {
+  const first = parent.firstChild;
+  return first !== undefined ? first : (parent.childNodes?.[0] ?? null);
+}
+
+/** `node.nextSibling` in O(1); falls back to `childNodes` only on minimal test stubs lacking `nextSibling`. */
+function nextSiblingOf(node: Node, parent: Node): Node | null {
+  const next = node.nextSibling;
+  if (next !== undefined) return next;
+  const nodes = parent.childNodes;
+  const i = Array.prototype.indexOf.call(nodes, node);
+  return i >= 0 ? (nodes[i + 1] ?? null) : null;
+}
 
 /**
  * Start adopting `container`'s server DOM (the first hydrateRoot render). `startNode`, when
@@ -23,10 +40,10 @@ let hydrationStack: (Cursor | null)[] = [];
  */
 export function beginHydration(container: Node, startNode?: Node | null): void {
   isHydrating = true;
-  const index = startNode
-    ? Math.max(Array.prototype.indexOf.call(container.childNodes, startNode), 0)
-    : 0;
-  hydrationCursor = { parent: container, index };
+  hydrationCursor = {
+    parent: container,
+    node: startNode ?? firstChildOf(container),
+  };
   hydrationStack = [];
 }
 
@@ -43,8 +60,7 @@ export function endHydration(): void {
  */
 export function popHydrationCursor(wip: Fiber): boolean {
   const cur = hydrationCursor;
-  const dirty = cur !== null &&
-    (cur.dirty === true || cur.index < cur.parent.childNodes.length);
+  const dirty = cur !== null && (cur.dirty === true || cur.node !== null);
   hydrationCursor = hydrationStack.pop() ?? null;
   if (wip === islandRoot) endHydration();
   return dirty;
@@ -61,7 +77,8 @@ export function hydrateChildrenOf(wip: Fiber): void {
   isHydrating = true;
   islandRoot = wip;
   hydrationStack.push(hydrationCursor);
-  hydrationCursor = { parent: wip.stateNode as Element, index: 0 };
+  const parent = wip.stateNode as Element;
+  hydrationCursor = { parent, node: firstChildOf(parent) };
 }
 
 /**
@@ -113,17 +130,19 @@ export function beginHostHydration(wip: Fiber): void {
 export function cursorNode(): Node | null {
   const cursor = hydrationCursor;
   if (!cursor) return null;
-  for (;;) {
-    const node = cursor.parent.childNodes[cursor.index] ?? null;
-    if (node === null) return null;
+  let node = cursor.node;
+  while (node !== null) {
     if (node.nodeType === 8) {
       cursor.dirty = true;
-      cursor.index++;
+      node = nextSiblingOf(node, cursor.parent);
+      cursor.node = node;
     } else if (isBoundaryPlaceholder(node)) {
       cursor.dirty = true;
-      unwrap(node as Element);
+      node = unwrap(node as Element);
+      cursor.node = node;
     } else return node;
   }
+  return null;
 }
 
 /**
@@ -153,11 +172,16 @@ function isBoundaryPlaceholder(node: Node): boolean {
   return node.nodeType === 1 && (node as Element).getAttribute?.("data-dnx-b") != null;
 }
 
-/** Replace `el` by its own children, which keep their identity (nothing is re-created). */
-function unwrap(el: Element): void {
+/**
+ * Replace `el` by its own children, which keep their identity (nothing is re-created).
+ * Returns the first node now at `el`'s former position (its first child, else `el.nextSibling`).
+ */
+function unwrap(el: Element): Node | null {
   const parent = el.parentNode!;
+  const next = firstChildOf(el) ?? nextSiblingOf(el, parent);
   while (el.firstChild) parent.insertBefore(el.firstChild, el);
   parent.removeChild(el);
+  return next;
 }
 
 function claimHost(wip: Fiber): void {
@@ -170,9 +194,14 @@ function claimHost(wip: Fiber): void {
     (existing as Element).tagName.toLowerCase() === tag.toLowerCase();
   if (matches) {
     wip.stateNode = existing as Element;
-    if (hoisted === undefined) hydrationCursor!.index++;
+    if (hoisted === undefined) {
+      hydrationCursor!.node = nextSiblingOf(existing, hydrationCursor!.parent);
+    }
     hydrationStack.push(hydrationCursor);
-    hydrationCursor = { parent: existing as Element, index: 0 };
+    hydrationCursor = {
+      parent: existing as Element,
+      node: firstChildOf(existing),
+    };
   } else {
     if (hydrationCursor && hoisted === undefined) {
       reportHydrationMismatch(
@@ -194,14 +223,16 @@ function claimHost(wip: Fiber): void {
  */
 function adoptServerText(wip: Fiber, node: Text, value: string): void {
   const serverValue = node.nodeValue ?? "";
+  let next: Node | null = null;
   if (serverValue !== value) {
     if (value !== "" && serverValue.length > value.length && serverValue.startsWith(value)) {
       node.nodeValue = value;
       const remainder = doc.createTextNode(serverValue.slice(value.length));
       hydrationCursor!.parent.insertBefore(
         remainder,
-        hydrationCursor!.parent.childNodes[hydrationCursor!.index + 1] ?? null,
+        nextSiblingOf(node, hydrationCursor!.parent),
       );
+      next = remainder;
     } else {
       reportHydrationMismatch(
         wip,
@@ -212,7 +243,7 @@ function adoptServerText(wip: Fiber, node: Text, value: string): void {
       wip.flags |= Update;
     }
   }
-  hydrationCursor!.index++;
+  hydrationCursor!.node = next ?? nextSiblingOf(node, hydrationCursor!.parent);
   wip.stateNode = node;
 }
 
@@ -248,7 +279,9 @@ export function adoptServerHtml(
   value: { __html?: unknown } | undefined,
 ): Record<string, unknown> | null {
   if (value === undefined) return null;
-  checkServerHtml?.(wip, el, value.__html);
+  if (typeof __DENEXT_DEV__ === "undefined" || __DENEXT_DEV__) {
+    checkServerHtml?.(wip, el, value.__html);
+  }
   return { dangerouslySetInnerHTML: value };
 }
 
@@ -300,7 +333,7 @@ function reportHydrationMismatch(fiber: Fiber, detail: string): void {
   if (suppressed(fiber)) return;
   const cb = rootHandleOf(fiber)?.onRecoverableError;
   if (cb) safeCallback(cb, new Error(`Hydration failed: ${detail}`), componentErrorInfo(fiber));
-  else warnMismatch?.(detail);
+  else if (typeof __DENEXT_DEV__ === "undefined" || __DENEXT_DEV__) warnMismatch?.(detail);
 }
 
 /**

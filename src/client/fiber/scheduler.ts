@@ -1,18 +1,15 @@
-// Scheduling: lane bookkeeping (scheduleUpdate), the sync flush, and the time-sliced
-// transition machinery (slice budget, continuations, async-transition window and
-// watchdog, done-callbacks). The render entry points it drives live above it and are
-// injected once through `setFlushHandlers` so the module graph stays acyclic.
+// Scheduling: lane bookkeeping (scheduleUpdate), the sync flush, and the compact seam
+// for the module-gated concurrent/transition engine (`concurrent-runtime.ts`). The render
+// entry point it drives lives above it and is injected once through `setFlushHandlers` so
+// the module graph stays acyclic.
 
 import { preactOptions } from "./preact-options-seam.ts";
 import { activeRoots, rootHandleOf } from "./state.ts";
-import { componentDisplayName } from "../../runtime/react-brands.ts";
-import { setTransitionHost } from "../../runtime/hooks.ts";
 import type { RootHandle } from "./state.ts";
+import { componentDisplayName } from "../../runtime/react-brands.ts";
 import { devHydrationActive } from "./fiber-utils.ts";
 import { Variable } from "../../runtime/async-context.ts";
-import { transitionScope } from "../../runtime/async-context-mode.ts";
 import { inDiscreteEvent, inEventDispatch } from "../event-priority.ts";
-import { postTask } from "./post-task.ts";
 import {
   type Fiber,
   ForceRenderBit,
@@ -22,23 +19,117 @@ import {
   TransitionLane,
 } from "./fiber.ts";
 
-// The render entry points this module drives. They live in the work loop, above this
-// module, and are injected once by `root.ts` so the fiber module graph stays acyclic
-// (hooks → scheduleUpdate → flush → renderRoot → beginWork → hooks would otherwise
-// cycle). Held as three plain lets (not an object) so the calls minify to bare names.
+declare const __DENEXT_DEV__: boolean | undefined;
+
+/** Mutable test/dev knobs stored here so tests may configure them before the concurrent runtime installs. */
+export interface ConcurrentConfig {
+  /** Test-only: yield after every N units (0 = wall-clock frame budget). */
+  yieldEvery: number;
+  /** Test-only: queue slices manually for `__pumpForTests()`. */
+  manualSlicing: boolean;
+  /** Test-only AsyncContext scoping override (`undefined` = use build seed). */
+  scoping: Variable<object | null> | null | undefined;
+  /** Dev-only watchdog arm function, or null. */
+  watchdog: (() => (() => void) | undefined) | null;
+}
+
+/** Work-loop operations injected once `work-loop.ts` initializes. */
+export interface ConcurrentWorkLoopOps {
+  /** Perform one fiber unit of work. */
+  step(unit: Fiber): Fiber | null;
+  /** Commit a tree through ViewTransition support when installed. */
+  commitWith(wipRoot: Fiber, eligible: boolean, run: () => void): void;
+  /** Commit a rendered root. */
+  commitRoot(handle: RootHandle, wipRoot: Fiber): void;
+  /** Flush pending passive effects. */
+  flushPassive(): void;
+  /** Clone/reuse a fiber's work-in-progress buffer. */
+  createWip(current: Fiber, vnode: null): Fiber;
+  /** Allocate or return a fiber's extension bag. */
+  ext(fiber: Fiber): NonNullable<Fiber["ext"]>;
+  /** Point node creation at `handle`'s document. */
+  enterDoc(handle: RootHandle): void;
+  /** Map a root fiber buffer to its handle. */
+  fiberToRoot: WeakMap<Fiber, RootHandle>;
+  /** Reset per-pass error-boundary capture tracking. */
+  resetCaptured(): void;
+  /** Sentinel thrown when a root suspends with no boundary. */
+  suspendedRoot: object;
+  /** Sentinel thrown when a transition re-suspends a revealed boundary. */
+  suspendedTransition: object;
+  /** Flush any deferred view-transition commit. */
+  flushVT(): void;
+  /** Schedule a macrotask continuation (MessageChannel / setTimeout). */
+  postTask(cb: () => void): void;
+}
+
+/** The module-gated concurrent/transition engine plugged in by `concurrent-runtime.ts`. */
+export interface ConcurrentHost {
+  /** Start a concurrent transition render pass. */
+  begin(): void;
+  /** Resume a yielded concurrent render slice. */
+  resume(): void;
+  /** Schedule a transition macrotask flush. */
+  flush(): void;
+  /** Interrupt an in-flight concurrent render and re-queue its transition lane. */
+  abandon(): void;
+  /** Cancel a scheduled transition macrotask and reclaim an in-flight slice (flushSync). */
+  reclaim(): void;
+  /** Fire queued transition completion callbacks. */
+  done(): void;
+  /** Re-arm any remaining transition root or run completion callbacks. */
+  settle(): void;
+  /** Current update lane (`TransitionLane` inside an active transition, else `SyncLane`). */
+  lane(): number;
+  /** Test-only: pump one manual transition step. */
+  pump(): boolean;
+  /** Test-only: clear pending manual kick when toggling manual slicing. */
+  clearKick(): void;
+}
+
+/** Bridge exposed on `globalThis` so `concurrent-runtime.ts` attaches without static reconciler imports. */
+export interface ConcurrentBridge {
+  /** Active roots set. */
+  roots: Set<RootHandle>;
+  /** Mutable test/dev configuration knobs. */
+  cfg: ConcurrentConfig;
+  /** True while dispatching a DOM event. */
+  inEvent(): boolean;
+  /** Schedule a synchronous microtask flush. */
+  syncFlush(): void;
+  /** Set the current render lanes. */
+  setLanes(lanes: number): void;
+  /** Set the `duringRender` flag. */
+  setRendering(on: boolean): void;
+  /** Read the current `workInProgress` fiber. */
+  getWip(): Fiber | null;
+  /** Set the current `workInProgress` fiber. */
+  setWip(fiber: Fiber | null): void;
+  /** Read `concurrentHandle`. */
+  getHandle(): RootHandle | null;
+  /** Read `concurrentWipRoot`. */
+  getWipRoot(): Fiber | null;
+  /** Update `concurrentHandle` and `concurrentWipRoot`. */
+  setRefs(handle: RootHandle | null, wipRoot: Fiber | null): void;
+  /** Drop all in-flight concurrent render state. */
+  reset(): void;
+  /** Install the concurrent runtime host. */
+  setHost(host: ConcurrentHost | null): void;
+  /** Work-loop operations (populated when `work-loop.ts` loads). */
+  wl: ConcurrentWorkLoopOps | null;
+}
+
+// The render entry point this module drives. It lives in the work loop, above this
+// module, and is injected once by `root.ts` so the fiber module graph stays acyclic.
 let renderRootImpl: (handle: RootHandle, lanes: number) => void = null!;
-let beginConcurrentRenderImpl: () => void = null!;
-let resumeConcurrentImpl: () => void = null!;
 
 /** Wire the work loop's entry points (called once, at module init, by `root.ts`). */
 export function setFlushHandlers(
   renderRoot: (handle: RootHandle, lanes: number) => void,
-  beginConcurrentRender: () => void,
-  resumeConcurrent: () => void,
+  _beginConcurrentRender?: () => void,
+  _resumeConcurrent?: () => void,
 ): void {
   renderRootImpl = renderRoot;
-  beginConcurrentRenderImpl = beginConcurrentRender;
-  resumeConcurrentImpl = resumeConcurrent;
 }
 
 /** The lanes the current render is processing. */
@@ -46,35 +137,25 @@ export let renderLanes = NoLane;
 /** True while a render + commit is running (setState during render defers). */
 export let duringRender = false;
 /** The unit of work in progress, or null between renders. */
-export let workInProgress: Fiber | null = null;
-// The in-flight concurrent (transition) render, or null when none is running.
+let workInProgress: Fiber | null = null;
+/** The in-flight concurrent (transition) render's root handle, or null when none is running. */
 export let concurrentHandle: RootHandle | null = null;
+/** The in-flight concurrent (transition) work-in-progress root, or null when none is running. */
 export let concurrentWipRoot: Fiber | null = null;
 
+/** Set the lanes the current render is processing. */
 export function setRenderLanes(lanes: number): void {
   renderLanes = lanes;
 }
 
+/** Set whether a render or commit is currently running. */
 export function setDuringRender(on: boolean): void {
   duringRender = on;
 }
 
+/** Set the current work-in-progress fiber. */
 export function setWorkInProgress(fiber: Fiber | null): void {
   workInProgress = fiber;
-}
-
-/** Register the concurrent render about to start and open its first slice. */
-export function startConcurrentRender(handle: RootHandle, wipRoot: Fiber): void {
-  concurrentHandle = handle;
-  concurrentWipRoot = wipRoot;
-  workInProgress = wipRoot;
-  startSlice();
-}
-
-/** Forget the in-flight concurrent render once its tree has been handed to commit. */
-export function clearConcurrentRender(): void {
-  concurrentHandle = null;
-  concurrentWipRoot = null;
 }
 
 /** Drop the in-flight concurrent render: no work-in-progress, no owning root, not rendering. */
@@ -83,6 +164,24 @@ export function resetConcurrentState(): void {
   concurrentWipRoot = null;
   concurrentHandle = null;
   duringRender = false;
+}
+
+/** The installed concurrent/transition host, or null when the app never uses transitions. */
+let concurrent: ConcurrentHost | null = null;
+
+/** Install (or clear, with `null`) the module-gated concurrent/transition host. */
+function setConcurrentHost(host: ConcurrentHost | null): void {
+  concurrent = host;
+}
+
+/** Start a concurrent transition render pass when the concurrent runtime is installed. */
+export function runConcurrentBegin(): void {
+  concurrent?.begin();
+}
+
+/** Resume a yielded concurrent render slice when the concurrent runtime is installed. */
+export function runConcurrentResume(): void {
+  concurrent?.resume();
 }
 
 /**
@@ -98,17 +197,8 @@ function markUpdateSource(fiber: Fiber, fromState: boolean): void {
 
 /**
  * Schedule a `useSyncExternalStore` subscriber at SYNC priority, whatever transition is
- * in flight — React's `forceStoreRerender`, which hard-codes `SyncLane` for exactly this
- * reason. An external store has ALREADY mutated, so its subscribers cannot be split
- * across lanes: if one subscriber's notify happens to land inside a `startTransition`
- * (or inside the pending window of an async one) while another's lands outside it, the
- * sync half re-renders against the new store while the transition half still shows the
- * old one — React's definition of tearing. Concretely, a child subscribed to one item's
- * store re-renders alone (its ancestor's list update parked on TransitionLane, so the
- * props-equal bailout clones straight past it) and its selector throws on the item the
- * store no longer has — TanStack Router's `matchStores` invariant, which blanks the
- * route. Store updates must never be time-sliced; only the lane is forced, the
- * `forceRender` marking is the same as any other non-state update.
+ * in flight — React's `forceStoreRerender`, which hard-codes `SyncLane` so subscribers
+ * never split across lanes (tearing).
  */
 export function scheduleStoreUpdate(fiber: Fiber): void {
   markUpdateSource(fiber, false);
@@ -119,14 +209,10 @@ export function scheduleStoreUpdate(fiber: Fiber): void {
 
 /**
  * The lane an update enqueued right now belongs to (`TransitionLane` inside an active
- * transition, else `SyncLane`). Shared by `scheduleUpdate` and stateful hook queues so queued
- * updates carry the exact lane the scheduler schedules.
+ * transition, else `SyncLane`). Shared by `scheduleUpdate` and stateful hook queues.
  */
 export function currentUpdateLane(): number {
-  const isTransition = transitionVar
-    ? transitionVar.get() != null
-    : transitionDepth > 0 || (asyncTransitionDepth > 0 && !inEventDispatch());
-  return isTransition ? TransitionLane : SyncLane;
+  return concurrent ? concurrent.lane() : SyncLane;
 }
 
 /**
@@ -140,30 +226,24 @@ export function scheduleUpdateWithLane(fiber: Fiber, lane: number, fromState = f
 
 /**
  * Mark `fiber` (and both its buffers) as having a pending update, propagate the
- * child-lane hint up to the root (marking both buffers so whichever is current
- * sees it), and schedule the appropriate flush.
+ * child-lane hint up to the root, and schedule the appropriate flush.
  */
 export function scheduleUpdate(fiber: Fiber, fromState = false): void {
   scheduleUpdateWithLane(fiber, currentUpdateLane(), fromState);
 }
 
-/** Like {@link scheduleUpdate} but with an explicit lane (e.g. a self-scheduled deferral). */
 /**
  * The component type whose update was scheduled most recently — named when the render loop
- * gives up. The type, not the fiber: a module-level fiber reference outlives the component's
- * unmount and pins its hook state (and, through its links, its whole deleted subtree).
+ * gives up. The type, not the fiber, so unmounted subtrees are never pinned.
  */
 let lastScheduledType: unknown = undefined;
 
-/**
- * Display name of the component that scheduled the most recent update. The work loop's
- * "Maximum update depth exceeded" error names it, so an effect/state ping-pong in a large
- * app (2,700 islands) can be traced to a component instead of a minified chunk offset.
- */
+/** Display name of the component that scheduled the most recent update. */
 export function lastUpdateSourceName(): string {
   return lastScheduledType !== undefined ? componentDisplayName(lastScheduledType) : "unknown";
 }
 
+/** Mark `fiber` dirty on `lane`, bubble `childLanes` to the root, and schedule a flush. */
 export function scheduleUpdateLane(fiber: Fiber, lane: number): void {
   if (fiber == null) return; // an SSR class setState has no reconciler fiber
   lastScheduledType = fiber.vnode.type;
@@ -192,15 +272,14 @@ export function scheduleUpdateLane(fiber: Fiber, lane: number): void {
 
 let syncScheduled = false;
 
+/** Schedule a synchronous microtask flush for all roots with pending `SyncLane` work. */
 export function scheduleSyncFlush(): void {
   if (syncScheduled) return;
   syncScheduled = true;
   // Preact's `options.debounceRendering` schedules an update's render when an app set it.
   (preactOptions?.debounceRendering ?? queueMicrotask)(() => {
     syncScheduled = false;
-    // An urgent (sync) update interrupts any in-flight transition render: abandon
-    // its off-DOM work-in-progress (nothing committed, nothing to roll back) and
-    // reschedule the transition to restart from the committed sync state.
+    // An urgent (sync) update interrupts any in-flight transition render.
     abandonConcurrent();
     flushRoots(SyncLane);
     for (const handle of activeRoots) ensureScheduled(handle);
@@ -220,104 +299,75 @@ export function ensureScheduled(handle: RootHandle): void {
   if ((handle.pendingLanes & TransitionLane) !== NoLane) scheduleTransitionFlush();
 }
 
-// ---- Time-sliced transition scheduling -------------------------------------
-// Transition-lane updates render on the concurrent path: the work loop checks a
-// frame budget between units of work and yields via MessageChannel, resuming on
-// the next slice, so a heavy transition never blocks paint/input. The tree is
-// built off-DOM and committed only when the render drains — and a sync update can
-// interrupt and restart it (see abandonConcurrent). The sync lane, by contrast,
-// always runs to completion in renderRoot.
-
-const FRAME_BUDGET_MS = 5;
-let sliceStart = 0;
-let unitsThisSlice = 0;
-
-/** Open a new time slice: reset the frame budget clock and the unit counter. */
-export function startSlice(): void {
-  sliceStart = performance.now();
-  unitsThisSlice = 0;
-}
-
-/** Test seam: when > 0, yield after every N units (deterministic multi-slice). */
-let yieldEvery = 0;
-
-/** Test-only: force the transition loop to yield after every `n` units of work. */
-export function __setYieldEveryForTests(n: number): void {
-  yieldEvery = n;
-}
-
-// Manual slicing: when on, the transition kick and slice continuations are not
-// auto-scheduled (no setTimeout / MessageChannel) but recorded, so a test can
-// drive them one at a time via __pumpForTests() for deterministic interruption.
-let manualSlicing = false;
-let pendingKick = false;
-
-/** Test-only: drive transition slices manually instead of via the event loop. */
-export function __setManualSlicingForTests(on: boolean): void {
-  manualSlicing = on;
-  pendingKick = false;
-}
-
-/** Test-only: run one pending transition step (kick or slice). Returns did-work. */
-export function __pumpForTests(): boolean {
-  if (pendingKick) {
-    pendingKick = false;
-    beginConcurrentRenderImpl();
-    return true;
-  }
-  if (continuationScheduled) {
-    continuationScheduled = false;
-    resumeConcurrentImpl();
-    return true;
+/** Whether any active root (optionally excluding one) has `lane` pending. */
+export function anyRootHasLane(lane: number, except: RootHandle | null = null): boolean {
+  for (const h of activeRoots) {
+    if (h !== except && (h.pendingLanes & lane) !== NoLane) return true;
   }
   return false;
 }
 
-export function shouldYield(): boolean {
-  if (yieldEvery > 0) return ++unitsThisSlice >= yieldEvery;
-  return (performance.now() - sliceStart) >= FRAME_BUDGET_MS;
+/** Schedule a transition macrotask flush (no-op until `concurrent-runtime.ts` is installed). */
+export function scheduleTransitionFlush(): void {
+  concurrent?.flush();
 }
 
-let transitionDepth = 0;
+/** Re-arm across all roots or run pending transition done-callbacks. */
+export function settleTransitions(): void {
+  concurrent?.settle();
+}
 
-// Async transitions in flight: `startTransition(async () => …)` whose returned
-// promise has not yet settled. Without AsyncContext scoping denext cannot instrument
-// the user's `await`, so while any async transition is pending its window entangles
-// updates at transition priority (see scheduleUpdate) — this is how a post-`await`
-// `setState` still lands on TransitionLane and how `isPending` is held until the async
-// work settles. With scoping enabled this window no longer governs PRIORITY (identity
-// does — see transitionVar); it only tracks the pending async work for the watchdog.
-let asyncTransitionDepth = 0;
+/** Interrupt an in-flight concurrent transition render and reschedule it. */
+function abandonConcurrent(): void {
+  concurrent?.abandon();
+}
 
-// The current transition's identity, propagated across the user's `await`s by the
-// build transform when `asyncContext` is on. `scheduleUpdate` reads it
-// (in scoping mode) so only updates enqueued inside a transition's context are
-// deferred; unrelated urgent updates in the pending window keep their priority.
-// Non-null exactly when scoping is on: seeded from the build-swapped mode module (`null` by
-// default; under `asyncContext` the build redirects it to a module exporting a `Variable`),
-// so without `asyncContext` the AsyncContext `Variable` never enters the bundle. Mutable so
-// tests can drive the scoping path without the build; production reads the seed and never
-// calls the setter.
-let transitionVar: Variable<object | null> | null = transitionScope;
-let scopingVar: Variable<object | null> | null = transitionVar;
+/** Cancel any scheduled transition macrotask and reclaim an in-flight slice (`flushSync`). */
+export function reclaimTransitions(): void {
+  concurrent?.reclaim();
+}
+
+/** Run queued transition completion callbacks. */
+export function runTransitionDone(): void {
+  concurrent?.done();
+}
+
+// ---- Test & dev seams (tree-shaken in production bundles) ------------------
+
+const concurrentConfig: ConcurrentConfig = {
+  yieldEvery: 0,
+  manualSlicing: false,
+  scoping: undefined,
+  watchdog: null,
+};
+
+/** Test-only: force the transition loop to yield after every `n` units of work. */
+export function __setYieldEveryForTests(n: number): void {
+  concurrentConfig.yieldEvery = n;
+}
+
+/** Test-only: drive transition slices manually instead of via the event loop. */
+export function __setManualSlicingForTests(on: boolean): void {
+  concurrentConfig.manualSlicing = on;
+  concurrent?.clearKick();
+}
+
+/** Test-only: run one pending transition step (kick or slice). Returns did-work. */
+export function __pumpForTests(): boolean {
+  return concurrent ? concurrent.pump() : false;
+}
+
+let scopingVar: Variable<object | null> | null = null;
 
 /** Test-only: toggle AsyncContext transition scoping (production uses the build seed). */
 export function __setAsyncContextScoping(on: boolean): void {
   scopingVar ??= new Variable<object | null>();
-  transitionVar = on ? scopingVar : null;
+  concurrentConfig.scoping = on ? scopingVar : null;
 }
 
-// Dev-only: how long an async transition may stay pending before we warn it looks
-// wedged (a never-settling `await` in `startTransition(async …)`).
+// Dev-only: how long an async transition may stay pending before we warn it looks wedged.
 const ASYNC_TRANSITION_WARN_MS = 10_000;
 
-/**
- * Arm a dev-only timer that warns if an async transition is still pending after
- * {@link ASYNC_TRANSITION_WARN_MS}; returns its disarm, or undefined outside dev. The timer is
- * unref'd so it never keeps a process alive on its own. Installed by the dev entries
- * ({@linkcode installAsyncTransitionWatchdog}, via `installDevtools`), so a production bundle
- * carries neither the timer nor its message: the transition pays one `?.`.
- */
 function armAsyncTransitionWatchdog(): (() => void) | undefined {
   if (!devHydrationActive()) return undefined;
   const timer = setTimeout(() => {
@@ -328,130 +378,51 @@ function armAsyncTransitionWatchdog(): (() => void) | undefined {
         "updates at transition priority. Ensure the async work resolves or rejects.",
     );
   }, ASYNC_TRANSITION_WARN_MS);
-  // Under Deno a pending timer keeps the loop alive; unref so the watchdog alone
-  // can't. Guarded: `Deno` is undefined in the browser bundle.
   if (typeof Deno !== "undefined") {
     (Deno as { unrefTimer?: (id: number) => void }).unrefTimer?.(timer as unknown as number);
   }
   return () => clearTimeout(timer);
 }
 
-let watchdog: (() => (() => void) | undefined) | null = null;
-
 /** Install (or, with `false`, remove) the dev-only async-transition watchdog. */
 export function installAsyncTransitionWatchdog(on = true): void {
-  watchdog = on ? armAsyncTransitionWatchdog : null;
-}
-
-let transitionScheduled = false;
-
-let transitionTimer: ReturnType<typeof setTimeout> | undefined;
-
-const transitionDoneCallbacks: Array<() => void> = [];
-
-// The time-slicing continuation scheduler (browser-hydration equivalent of React's
-// MessageChannel scheduler). The channel is created lazily on first real use — a
-// MessageChannel with a live `onmessage` listener is a ref'd handle that keeps
-// Deno's event loop alive forever, so constructing it at module scope would hang
-// any non-browser process (CLI, SSR, tests) that merely imports this module. It is
-// only ever pumped in the browser via scheduleContinuation(); manual-slicing tests
-// pump through __pumpForTests() and must never construct it. It is closed again once a
-// slice schedules no further one (the sliced render finished or stopped), so a non-browser
-// process that ran a transition (a component test) is not held open by it either.
-let continuationScheduled = false;
-
-export function scheduleContinuation(): void {
-  if (continuationScheduled) return;
-  continuationScheduled = true;
-  if (manualSlicing) return; // pumped via __pumpForTests()
-  postTask(() => {
-    continuationScheduled = false;
-    resumeConcurrentImpl();
-  });
-}
-
-export function scheduleTransitionFlush(): void {
-  if (transitionScheduled || concurrentHandle !== null || pendingKick) return;
-  if (manualSlicing) {
-    pendingKick = true;
-    return;
-  }
-  transitionScheduled = true;
-  transitionTimer = setTimeout(() => {
-    transitionTimer = undefined;
-    transitionScheduled = false;
-    beginConcurrentRenderImpl();
-  }, 0);
-}
-
-/** Whether any active root (optionally excluding one) has `lane` pending. */
-export function anyRootHasLane(lane: number, except: RootHandle | null = null): boolean {
-  for (const h of activeRoots) {
-    if (h !== except && (h.pendingLanes & lane) !== NoLane) return true;
-  }
-  return false;
-}
-
-/**
- * Re-arm across ALL roots: a transition update on another root that arrived mid-flight
- * was skipped by scheduleTransitionFlush's in-flight guard and must be picked up now.
- * The transition done-callbacks are held until no root has transition work left, so one
- * root finishing doesn't clear another's pending indicator early.
- */
-export function settleTransitions(): void {
-  if (anyRootHasLane(TransitionLane)) scheduleTransitionFlush();
-  else runTransitionDone();
-}
-
-export function abandonConcurrent(): void {
-  if (concurrentWipRoot === null) return;
-  const handle = concurrentHandle!;
-  handle.pendingLanes |= TransitionLane;
-  resetConcurrentState();
-  scheduleTransitionFlush();
-}
-
-/**
- * flushSync support: cancel any scheduled transition macrotask and reclaim an in-flight
- * slice, so everything (sync + transition) can be rendered to completion synchronously.
- */
-export function reclaimTransitions(): void {
-  if (transitionTimer !== undefined) {
-    clearTimeout(transitionTimer);
-    transitionTimer = undefined;
-  }
-  transitionScheduled = false;
-  if (concurrentWipRoot !== null) {
-    concurrentHandle!.pendingLanes |= TransitionLane;
-    resetConcurrentState();
+  if (typeof __DENEXT_DEV__ === "undefined" || __DENEXT_DEV__) {
+    concurrentConfig.watchdog = on ? armAsyncTransitionWatchdog : null;
   }
 }
 
-export function runTransitionDone(): void {
-  const dones = transitionDoneCallbacks.splice(0);
-  for (const d of dones) d();
-}
+// ---- Concurrent bridge registration ----------------------------------------
 
-// The transition engine (`startTransition` / `useTransition` / `useOptimistic`'s settle) lives
-// with those hooks in src/runtime/hooks/transition.ts, so an app that never starts a transition
-// ships none of it. It drives this scheduler through the host below, installed in the leaf slot
-// runtime/hooks.ts keeps: the hooks' module imports nothing of the reconciler, so a lazily loaded
-// chunk that starts a transition reaches no reconciler file (one that did would split the startup
-// chunks along that edge).
-setTransitionHost({
-  begin: () => void transitionDepth++,
-  end: () => void transitionDepth--,
-  scope: () => transitionVar,
-  beginAsync: () => {
-    asyncTransitionDepth++;
-    // Dev-only watchdog: an async transition whose promise never settles holds `isPending` true
-    // forever (and, without scoping, keeps entangling updates); returns its disarm.
-    return watchdog?.();
+const CONCURRENT_BRIDGE: symbol = /* @__PURE__ */ Symbol.for("denext.concurrentBridge");
+const CONCURRENT_INSTALL: symbol = /* @__PURE__ */ Symbol.for("denext.concurrentInstall");
+
+const bridge: ConcurrentBridge = {
+  roots: activeRoots,
+  cfg: concurrentConfig,
+  inEvent: inEventDispatch,
+  syncFlush: scheduleSyncFlush,
+  setLanes: setRenderLanes,
+  setRendering: setDuringRender,
+  getWip: () => workInProgress,
+  setWip: setWorkInProgress,
+  getHandle: () => concurrentHandle,
+  getWipRoot: () => concurrentWipRoot,
+  setRefs: (h, w) => {
+    concurrentHandle = h;
+    concurrentWipRoot = w;
   },
-  endAsync: () => void asyncTransitionDepth--,
-  active: () => transitionDepth > 0 || asyncTransitionDepth > 0,
-  inFlight: () => transitionScheduled || concurrentHandle !== null,
-  pending: () => transitionScheduled || concurrentHandle !== null || anyRootHasLane(TransitionLane),
-  flush: scheduleTransitionFlush,
-  whenFlushed: (cb) => void transitionDoneCallbacks.push(cb),
-});
+  reset: resetConcurrentState,
+  setHost: setConcurrentHost,
+  wl: null,
+};
+
+/** Attach `work-loop.ts`'s operations to the concurrent bridge (called once by `work-loop.ts`). */
+export function registerWorkLoopBridge(ops: ConcurrentWorkLoopOps): void {
+  bridge.wl = ops;
+}
+
+const g = globalThis as Record<symbol, unknown>;
+g[CONCURRENT_BRIDGE] = bridge;
+if (typeof g[CONCURRENT_INSTALL] === "function") {
+  (g[CONCURRENT_INSTALL] as (b: ConcurrentBridge) => void)(bridge);
+}

@@ -417,10 +417,39 @@ function hashedModuleFileName(url: string): string {
   return `m_${h.toString(36)}.tsx`;
 }
 
+/** Bounded worker count for parallel module transforms in {@linkcode writeTransformedModules}. */
+const TRANSFORM_CONCURRENCY = 12;
+
+/** Transform and write a single module, returning `[originalUrl, outUrl]` or `null` if skipped. */
+async function transformOneModule(
+  file: string,
+  dir: string,
+  transform: (source: string, url: string) => Promise<{ code: string; changed: boolean }>,
+  readPath: (file: string) => string,
+): Promise<[string, string] | null> {
+  let source: string;
+  try {
+    source = await Deno.readTextFile(readPath(file));
+  } catch {
+    return null;
+  }
+  const url = toFileUrl(file).href;
+  let result: { code: string; changed: boolean };
+  try {
+    result = await transform(source, url);
+  } catch {
+    return null; // any failure → leave the original module untouched
+  }
+  if (!result.changed) return null;
+  const out = join(dir, hashedModuleFileName(url));
+  await Deno.writeTextFile(out, result.code);
+  return [url, toFileUrl(out).href];
+}
+
 /**
- * Run `transform` over each source file, writing the changed modules into `dir` and
- * returning an import-map of `original file URL → transformed file URL`. Unreadable or
- * failing modules are left untouched (omitted); so are unchanged ones.
+ * Run `transform` over each source file (with bounded concurrency), writing the changed
+ * modules into `dir` and returning an import-map of `original file URL → transformed file URL`.
+ * Unreadable or failing modules are left untouched (omitted); so are unchanged ones.
  *
  * `readPath` maps a file to the path actually read (default: the file itself) — a caller that
  * composes over an earlier pass's output points it at the already-transformed file while the
@@ -434,24 +463,20 @@ export async function writeTransformedModules(
 ): Promise<Record<string, string>> {
   await ensureDir(dir);
   const map: Record<string, string> = {};
-  for (const file of files) {
-    let source: string;
-    try {
-      source = await Deno.readTextFile(readPath(file));
-    } catch {
-      continue;
+  if (files.length === 0) return map;
+  const entries = new Array<[string, string] | null>(files.length).fill(null);
+  let cursor = 0;
+  const worker = async () => {
+    while (true) {
+      const idx = cursor++;
+      if (idx >= files.length) return;
+      entries[idx] = await transformOneModule(files[idx], dir, transform, readPath);
     }
-    const url = toFileUrl(file).href;
-    let result: { code: string; changed: boolean };
-    try {
-      result = await transform(source, url);
-    } catch {
-      continue; // any failure → leave the original module untouched
-    }
-    if (!result.changed) continue;
-    const out = join(dir, hashedModuleFileName(url));
-    await Deno.writeTextFile(out, result.code);
-    map[url] = toFileUrl(out).href;
+  };
+  const workers = Math.min(TRANSFORM_CONCURRENCY, files.length);
+  await Promise.all(Array.from({ length: workers }, worker));
+  for (const entry of entries) {
+    if (entry) map[entry[0]] = entry[1];
   }
   return map;
 }

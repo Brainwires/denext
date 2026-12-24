@@ -15,7 +15,6 @@ import {
   setRefreshSwapRender,
   setSuppressEffectQueue,
 } from "./hooks-dispatcher.ts";
-import { HK_MEMO } from "./hook-kinds.ts";
 
 import type { VNode } from "../../jsx/types.ts";
 import { enterScope, ID_PATH_PROP, rootScope } from "../../jsx/tree-id.ts";
@@ -42,6 +41,8 @@ import {
   StrictBit,
   UnderProfilerBit,
 } from "./fiber.ts";
+
+declare const __DENEXT_DEV__: boolean | undefined;
 
 /** Bound on render-phase re-invocations of one component (React's RE_RENDER_LIMIT). */
 const MAX_RENDER_PHASE_PASSES = 25;
@@ -71,11 +72,13 @@ function asyncClientComponentError(inst: Fiber): Error {
  * renders") would see a new identity each pass and never converge.
  */
 function restoreForReRender(inst: Fiber, baselineLength: number): void {
-  setSuppressEffectQueue(false); // the discarded pass's queues are cleared below; re-queue
+  if (typeof __DENEXT_DEV__ === "undefined" || __DENEXT_DEV__) setSuppressEffectQueue(false);
   const hooks = inst.hooks!;
   for (let i = baselineLength; i < hooks.length; i++) {
     const c = hooks[i];
-    if (c.kind === HK_MEMO) continue; // keeps the previous pass's value and deps (see above)
+    // Only effect cells created during a discarded sub-render set `mounted`; memo/callback
+    // cells keep the previous pass's value and deps so derived state converges.
+    if (!c.mounted) continue;
     c.deps = undefined; // created during a discarded sub-render — treat as a fresh mount
     c.mounted = false;
   }
@@ -265,10 +268,12 @@ function prepareRenderProps(inst: Fiber): unknown {
     const { [ID_PATH_PROP]: _drop, ...rest } = props as Record<string, unknown>;
     props = rest;
   }
-  const dh = devtoolsHooks;
-  if (dh) {
-    const ov = dh.propOverrides(inst);
-    if (ov) props = { ...(props as Record<string, unknown>), ...ov };
+  if (typeof __DENEXT_DEV__ === "undefined" || __DENEXT_DEV__) {
+    const dh = devtoolsHooks;
+    if (dh) {
+      const ov = dh.propOverrides(inst);
+      if (ov) props = { ...(props as Record<string, unknown>), ...ov };
+    }
   }
   inst.idScope ??= enterScope(inst.idParentScope ?? rootScope());
   return props;
@@ -292,7 +297,7 @@ function renderWithStrictMode(
 ): VNode | null {
   const baselineLength = inst.hooks!.length;
   const result = runRenderPhase(inst, baselineLength, type, props, ref, forwardsRef);
-  return devPass !== null
+  return (typeof __DENEXT_DEV__ === "undefined" || __DENEXT_DEV__) && devPass !== null
     ? devPass(result, inst, baselineLength, type, props, ref, forwardsRef)
     : result ?? null;
 }
@@ -398,15 +403,63 @@ function finishComponentRender(
   profT0: number,
   swap: RefreshResolution | null,
 ): void {
-  if (swap !== null) refreshSwap!.finish(inst, swap, hookIndex);
+  if ((typeof __DENEXT_DEV__ === "undefined" || __DENEXT_DEV__) && swap !== null) {
+    refreshSwap!.finish(inst, swap, hookIndex);
+  }
   if (hasBit(inst, UnderProfilerBit)) {
     const d = performance.now() - t0;
     const x = fiberExt(inst);
     x.actualDuration = d;
     x.selfBaseDuration = d;
   }
-  const prof = devtoolsHooks?.profiler;
-  if (prof) prof(inst.vnode.type, performance.now() - profT0, inst);
+  if (typeof __DENEXT_DEV__ === "undefined" || __DENEXT_DEV__) {
+    const prof = devtoolsHooks?.profiler;
+    if (prof) prof(inst.vnode.type, performance.now() - profT0, inst);
+  }
+}
+
+/** Resolve a dev Fast Refresh swap for `inst` and update the hook-growth flag. */
+function beginRefreshSwap(inst: Fiber): RefreshResolution | null {
+  if (typeof __DENEXT_DEV__ === "undefined" || __DENEXT_DEV__) {
+    const swap = refreshSwap !== null ? refreshSwap.resolve(inst) : null;
+    setRefreshSwapRender(swap?.refreshSwap ?? false);
+    return swap;
+  }
+  return null;
+}
+
+/** Dev-only DevTools profiler timestamp (0 when not recording or in production). */
+function startDevProfiler(): number {
+  return (typeof __DENEXT_DEV__ === "undefined" || __DENEXT_DEV__) && devtoolsHooks?.profiler
+    ? performance.now()
+    : 0;
+}
+
+/** Render a non-class component (plain function, memo/forwardRef, or isomorphic island). */
+function renderFunctionFiber(
+  inst: Fiber,
+  props: unknown,
+  rawType: unknown,
+): VNode | null {
+  // A plain function component (the common case) is its own render function.
+  let type = rawType as RenderFn;
+  let forwardsRef = false;
+  if (typeof rawType !== "function") {
+    const target = resolveRenderTarget(rawType);
+    type = target.fn as RenderFn;
+    forwardsRef = target.forwardsRef;
+  }
+  // An isomorphic island (iso-island.ts) renders its wrapper in place of the component.
+  const island = islandRender?.(inst, rawType, props as Record<string, unknown>);
+  if (island) {
+    type = island as RenderFn;
+    forwardsRef = false;
+  }
+  // forwardRef receives `(props, ref)` with `ref` REMOVED from props, as in React (a
+  // render fn that spreads `props` onto a host element must not forward the ref twice).
+  const ref = forwardsRef ? ((props as { ref?: unknown }).ref ?? null) : undefined;
+  const renderProps = forwardsRef ? withoutRef(props) : props;
+  return renderWithStrictMode(inst, type, renderProps, ref, forwardsRef);
 }
 
 /**
@@ -416,8 +469,7 @@ function finishComponentRender(
 export function renderComponent(inst: Fiber): VNode | null {
   const prevInst = currentFiber;
   const prevIdx = hookIndex;
-  const swap = refreshSwap === null ? null : refreshSwap.resolve(inst);
-  setRefreshSwapRender(swap?.refreshSwap ?? false);
+  const swap = beginRefreshSwap(inst);
   enterComponentRender(inst, 0);
   // Effect queues are allocated on a component's first effect of the render (most
   // components schedule none): three empty arrays per render, and per fiber, otherwise.
@@ -431,9 +483,7 @@ export function renderComponent(inst: Fiber): VNode | null {
   // Time the render for an enclosing <Profiler> (a bailed component never reaches
   // here, so its actualDuration stays 0 while selfBaseDuration carries over).
   const t0 = hasBit(inst, UnderProfilerBit) ? performance.now() : 0;
-  // Dev-only DevTools profiler: time every component render while recording (null
-  // otherwise, so the hot path is one null check).
-  const profT0 = devtoolsHooks?.profiler ? performance.now() : 0;
+  const profT0 = startDevProfiler();
   const prevDispatcher = setDispatcher(clientDispatcher);
   // Preact's `options._render` (a Preact / Fresh app's `denext/preact` installs it).
   preactRenderHook()?.(inst.vnode);
@@ -447,26 +497,7 @@ export function renderComponent(inst: Fiber): VNode | null {
     if (__DENEXT_CLASS_COMPONENTS__ && isClassComponent(inst.vnode.type)) {
       return renderClassFiber(inst);
     }
-    const rawType = swap === null ? inst.vnode.type : swap.rawType;
-    // A plain function component (the common case) is its own render function.
-    let type = rawType as RenderFn;
-    let forwardsRef = false;
-    if (typeof rawType !== "function") {
-      const target = resolveRenderTarget(rawType);
-      type = target.fn as RenderFn;
-      forwardsRef = target.forwardsRef;
-    }
-    // An isomorphic island (iso-island.ts) renders its wrapper in place of the component.
-    const island = islandRender?.(inst, rawType, props as Record<string, unknown>);
-    if (island) {
-      type = island as RenderFn;
-      forwardsRef = false;
-    }
-    // forwardRef receives `(props, ref)` with `ref` REMOVED from props, as in React (a
-    // render fn that spreads `props` onto a host element must not forward the ref twice).
-    const ref = forwardsRef ? ((props as { ref?: unknown }).ref ?? null) : undefined;
-    const renderProps = forwardsRef ? withoutRef(props) : props;
-    return renderWithStrictMode(inst, type, renderProps, ref, forwardsRef);
+    return renderFunctionFiber(inst, props, swap !== null ? swap.rawType : inst.vnode.type);
   } finally {
     finishComponentRender(inst, t0, profT0, swap);
     setDispatcher(prevDispatcher);

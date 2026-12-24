@@ -114,6 +114,19 @@ function walkRuntimeGraph(
   return false;
 }
 
+/** Cached `specifier → module` index per {@linkcode DenoInfo}, built once per graph. */
+const infoByIdCache = new WeakMap<DenoInfo, Map<string, DenoInfoModule>>();
+
+/** Return the cached `specifier → module` map for `info`, building it on first access. */
+function moduleIndexOf(info: DenoInfo): Map<string, DenoInfoModule> {
+  let byId = infoByIdCache.get(info);
+  if (!byId) {
+    byId = new Map(info.modules.map((m) => [m.specifier, m]));
+    infoByIdCache.set(info, byId);
+  }
+  return byId;
+}
+
 /**
  * The modules reachable from `root` through RUNTIME import edges only. `deno info` lists
  * every module in the graph, including ones reached solely through `import type` — which
@@ -126,7 +139,7 @@ function runtimeReachable(
   info: DenoInfo,
   roots: string[],
   enter: (m: DenoInfoModule) => boolean = () => true,
-  byId: Map<string, DenoInfoModule> = new Map(info.modules.map((m) => [m.specifier, m])),
+  byId: Map<string, DenoInfoModule> = moduleIndexOf(info),
 ): DenoInfoModule[] {
   const out: DenoInfoModule[] = [];
   walkRuntimeGraph(byId, roots, (_id, m) => {
@@ -446,7 +459,7 @@ function spanKey(span: DenoInfoSpan | undefined): number {
  * @param roots The entry modules' specifiers.
  */
 export function importOrderedModules(info: DenoInfo, roots: string[]): string[] {
-  const byId = new Map(info.modules.map((m) => [m.specifier, m]));
+  const byId = moduleIndexOf(info);
   const seen = new Set<string>();
   const out: string[] = [];
   const dynamic: string[] = [];
@@ -485,6 +498,31 @@ export function reachableModules(info: DenoInfo, roots: string[]): DenoInfoModul
 }
 
 /**
+ * Look up a cached {@linkcode ModuleGraph} for `entryFiles` under `cache` without spawning
+ * `deno info`, or return `null` on a cache miss. Lets callers skip pre-crawl work (such as
+ * temporarily stripping CSS shims from `deno.json`) when the graph is already cached.
+ *
+ * @param entryFiles Absolute paths of the modules to look up.
+ * @param cache Cache name (defaults to `"default"`; `false` always returns `null`).
+ * @returns The cached graph, or `null` if not covered by the cache.
+ */
+export function peekDenoInfoGraph(
+  entryFiles: string[],
+  cache: boolean | string | undefined = undefined,
+): ModuleGraph | null {
+  const name = cacheNameOf(cache);
+  if (!name) return null;
+  const cached = graphCaches.get(name);
+  if (!cached) return null;
+  const wanted = entryFiles.map((f) => toFileUrl(f).href);
+  if (!wanted.every((w) => cached.entries.has(w))) return null;
+  return {
+    info: cached.info,
+    roots: wanted.map((w) => cached.resolved.get(w) ?? w),
+  };
+}
+
+/**
  * Run `deno info --json` over a synthetic barrel importing `entryFiles` and return the
  * parsed graph plus the entries' resolved specifiers. Shared by the boundary/hydration
  * crawl and the CSS discovery crawl so both apply the same flags (sloppy imports, the
@@ -497,15 +535,10 @@ export function denoInfoGraph(
   entryFiles: string[],
   opts: { cache?: boolean | string; deadlineMs?: number } = {},
 ): Promise<ModuleGraph> {
+  const hit = peekDenoInfoGraph(entryFiles, opts.cache);
+  if (hit) return Promise.resolve(hit);
   const name = cacheNameOf(opts.cache);
   const wanted = entryFiles.map((f) => toFileUrl(f).href);
-  const cached = name ? graphCaches.get(name) : undefined;
-  if (cached && wanted.every((w) => cached.entries.has(w))) {
-    return Promise.resolve({
-      info: cached.info,
-      roots: wanted.map((w) => cached.resolved.get(w) ?? w),
-    });
-  }
   const key = `${name}\n${[...new Set(wanted)].sort().join("\n")}`;
   if (name) {
     const pending = graphInFlight.get(key);
@@ -1147,7 +1180,7 @@ async function classifyRoutesWithUnionGraph(
   routeEntries: Array<{ routePath: string; entries: string[] }>,
   opts: Pick<BoundaryManifestOptions, "npm">,
 ): Promise<Set<string>> {
-  const byId = new Map(unionGraph.info.modules.map((m) => [m.specifier, m]));
+  const byId = moduleIndexOf(unionGraph.info);
   const rootByEntry = new Map(union.map((entry, i) => [entry, unionGraph.roots[i]]));
   const fwSrc = await resolvedFrameworkSrc();
   const localModules = collectLocalGraphModules(unionGraph, byId, fwSrc);

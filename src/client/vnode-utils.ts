@@ -7,6 +7,8 @@ import { isBrandedElement } from "../runtime/react-brands.ts";
 import { ERR_INVALID_CHILD, reconcilerError } from "./fiber/errors.ts";
 import { use } from "../runtime/suspense.ts";
 
+declare const __DENEXT_DEV__: boolean | undefined;
+
 /** The synthetic `type` used for text nodes in the client tree. */
 export const TEXT_TYPE = "#text";
 
@@ -195,7 +197,7 @@ export function setFamilyMatch(fn: ((a: unknown, b: unknown) => boolean) | null)
  * path, where a `sameType` mismatch is always a genuine type change.
  */
 export function familyMatchActive(): boolean {
-  return familyMatch !== null;
+  return (typeof __DENEXT_DEV__ === "undefined" || __DENEXT_DEV__) && familyMatch !== null;
 }
 
 // Dev Fast Refresh: notified when a family-swapped component's hook count changed
@@ -257,5 +259,6 @@ export function runRootRefresh(): void {
 export function sameType(a: VNode, b: VNode): boolean {
   if (a.type === b.type) return true;
   // Dev Fast Refresh only: same component family across an edit.
-  return familyMatch !== null && familyMatch(a.type, b.type);
+  return (typeof __DENEXT_DEV__ === "undefined" || __DENEXT_DEV__) &&
+    familyMatch !== null && familyMatch(a.type, b.type);
 }

@@ -4,12 +4,24 @@
 
 import { type Context, useContext } from "./hooks.ts";
 import { FRAGMENT, type VNode, type VNodeChild } from "../jsx/types.ts";
+import { applyContextProvider } from "../client/fiber/context-propagation.ts";
+import type { ContextMap, Fiber } from "../client/fiber/fiber.ts";
 
 /** Marks a VNode as a context provider so the renderer can push/pop its value. */
-export const PROVIDER: symbol = Symbol.for("denext.provider");
+export const PROVIDER: symbol = /* @__PURE__ */ Symbol.for("denext.provider");
 
 /** Non-enumerable brand stamped on a context `.Consumer` (for `react-is`). */
-export const CONSUMER_BRAND: symbol = Symbol.for("denext.context.consumer");
+export const CONSUMER_BRAND: symbol = /* @__PURE__ */ Symbol.for("denext.context.consumer");
+
+/** Payload stored under {@link PROVIDER} on a context Provider's Fragment VNode. */
+export interface ProviderMarker {
+  /** The context's unique symbol identity. */
+  id: symbol;
+  /** The provided value. */
+  value: unknown;
+  /** Derive the provider's child context map and propagate changes to consumers. */
+  apply(wip: Fiber, id: symbol, value: unknown, lane: number): ContextMap;
+}
 
 /**
  * Create a context with the given default value. The returned {@link Context} is
@@ -26,7 +38,7 @@ export function createContext<T>(defaultValue: T): Context<T> {
     key: null,
     props: {
       children: props.children as never,
-      [PROVIDER as unknown as string]: { id, value: props.value },
+      [PROVIDER as unknown as string]: { id, value: props.value, apply: applyContextProvider },
     },
   });
   // The context object IS the provider, with metadata attached, so both

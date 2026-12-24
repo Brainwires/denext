@@ -141,11 +141,7 @@ export function resolveComponentType(type: unknown): ResolvedComponentType {
       return { fn: t, forwardsRef: false };
     }
   }
-  throw new Error(
-    "denext: resolveComponentType exceeded the maximum wrapper depth " +
-      `(${MAX_UNWRAP_DEPTH}). A memo/forwardRef wrapper likely points back at itself ` +
-      "(a cyclic hand-built element object).",
-  );
+  throw new Error(`denext: maximum wrapper depth (${MAX_UNWRAP_DEPTH})`);
 }
 
 /** Max memo/forwardRef nesting {@link resolveComponentType} will unwrap before failing. */

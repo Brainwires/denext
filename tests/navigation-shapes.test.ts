@@ -72,6 +72,35 @@ Deno.test("Link legacyBehavior clones the child <a> instead of nesting anchors",
   assertStringIncludes(html, 'class="c"');
 });
 
+Deno.test("Link attaches onMouseEnter only when user onMouseEnter or prefetch={true} is passed", async () => {
+  const { makeDom } = await import("./helpers/dom.ts");
+  const { createRoot, flushSync, setDocument } = await import("../src/client/reconciler.ts");
+  const { fiberForNode } = await import("../src/client/dom-fiber-map.ts");
+  const { doc, container } = makeDom();
+  setDocument(doc as never);
+  let entered = 0;
+  const root = createRoot(container as never);
+  root.render(
+    h(
+      "div",
+      null,
+      h(Link, { href: "/plain", id: "plain" }, "plain"),
+      h(Link, { href: "/hover", id: "hover", prefetch: true }, "hover"),
+      h(Link, { href: "/user", id: "user", onMouseEnter: () => entered++ }, "user"),
+    ),
+  );
+  flushSync();
+  await new Promise((r) => setTimeout(r, 0)); // let any lazy enter/leave event chunk settle
+  const anchors = (container.childNodes[0] as unknown as { childNodes: Node[] }).childNodes;
+  const enterOf = (el: Node) => fiberForNode(el)?.vnode.props?.onMouseEnter;
+  assertEquals(enterOf(anchors[0]), undefined, "no onMouseEnter on default <Link>");
+  assertEquals(typeof enterOf(anchors[1]), "function", "prefetch={true} attaches onMouseEnter");
+  assertEquals(typeof enterOf(anchors[2]), "function", "user onMouseEnter attaches");
+  (enterOf(anchors[2]) as (e: unknown) => void)({});
+  assertEquals(entered, 1);
+  root.unmount();
+});
+
 Deno.test("Image fill: no width/height attributes, container positioning, sizes default", async () => {
   const html = await renderToString(
     h(Image, {

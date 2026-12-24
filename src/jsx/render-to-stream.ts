@@ -241,9 +241,6 @@ export interface RenderStream extends ReadableStream<Uint8Array> {
   shellReady: Promise<void>;
 }
 
-/** Flush at most about this many characters of settled boundaries per consumer pull. */
-const FLUSH_BUDGET = 16 * 1024;
-
 /**
  * Settled-boundary bookkeeping for a pull-gated stream. Every hole in the renderer's
  * `active` set (nested ones join it while their parent renders, before the parent settles)
@@ -252,6 +249,7 @@ const FLUSH_BUDGET = 16 * 1024;
  */
 class HoleQueue {
   readonly ready: Awaited<PendingHole>[] = [];
+  private head = 0;
   private readonly seen = new WeakSet<PendingHole>();
   private pending = 0;
   private wake: (() => void) | null = null;
@@ -275,18 +273,36 @@ class HoleQueue {
     return this.pending === 0;
   }
 
+  /** Whether any settled holes are waiting to be flushed. */
+  get hasReady(): boolean {
+    return this.head < this.ready.length;
+  }
+
+  /** Dequeue the next settled hole in O(1) amortized time. */
+  shiftReady(): Awaited<PendingHole> | undefined {
+    if (this.head >= this.ready.length) return undefined;
+    const item = this.ready[this.head++];
+    if (this.head === this.ready.length) {
+      this.ready.length = 0;
+      this.head = 0;
+    }
+    return item;
+  }
+
   /** Resolves when a boundary settles (or none is left rendering). */
   next(): Promise<void> {
-    if (this.ready.length > 0 || this.pending === 0) return Promise.resolve();
+    if (this.head < this.ready.length || this.pending === 0) return Promise.resolve();
     return new Promise((resolve) => (this.wake = resolve));
   }
 
   private adopt(): void {
-    for (const hole of this.active) {
-      if (this.seen.has(hole)) continue;
-      this.seen.add(hole);
-      this.pending++;
-      hole.then((settled) => this.settle(hole, settled));
+    if (this.active.size > this.pending) {
+      for (const hole of this.active) {
+        if (this.seen.has(hole)) continue;
+        this.seen.add(hole);
+        this.pending++;
+        hole.then((settled) => this.settle(hole, settled));
+      }
     }
     if (this.pending === 0) this.onIdle?.();
   }
@@ -375,11 +391,11 @@ export function renderToReadableStream(
     return `${headHtml ?? ""}<template data-dnx-r="${id}"${msAttr}>${html}</template>`;
   };
 
-  /** Drain up to {@link FLUSH_BUDGET} characters of settled holes into one string. */
+  /** Drain up to ~16 KiB of settled holes into one string per consumer pull. */
   const takeReady = (): string => {
     let out = "";
-    while (queue.ready.length > 0 && out.length < FLUSH_BUDGET) {
-      out += template(queue.ready.shift()!);
+    while (queue.hasReady && out.length < 16384) {
+      out += template(queue.shiftReady()!);
     }
     return out;
   };
@@ -547,6 +563,6 @@ export async function streamToString(
 ): Promise<string> {
   const decoder = new TextDecoder();
   let out = "";
-  for await (const chunk of stream) out += decoder.decode(chunk);
-  return out;
+  for await (const chunk of stream) out += decoder.decode(chunk, { stream: true });
+  return out + decoder.decode();
 }

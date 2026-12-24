@@ -95,23 +95,48 @@ function isWebOrigin(u: URL): boolean {
 /**
  * The Live WebSocket handshake's strict same-origin gate: the `Origin` header is required and
  * must be an `http(s)` origin on the request's own `Host`, or byte-exactly the app's own
- * `desktop.app.origin` (a Deno Desktop window).
+ * `desktop.app.origin` (a Deno Desktop window). When the site is known to be HTTPS (via
+ * `canonicalOrigin`, a trusted `X-Forwarded-Proto`, or the request URL), an `http:` downgrade
+ * is refused; when `canonicalOrigin` is set, the request's host must match it (`pinnedHost`).
  *
  * @param request The upgrade request.
- * @param desktopAppOrigin The app's normalized `desktop.app.origin`, if configured.
+ * @param optionsOrDesktop The app's {@link LiveOriginOptions}, or its normalized
+ *   `desktop.app.origin` string.
  * @returns True when the upgrade may proceed.
  */
-export function sameOriginUpgrade(request: Request, desktopAppOrigin?: string): boolean {
+export function sameOriginUpgrade(
+  request: Request,
+  optionsOrDesktop?: string | LiveOriginOptions,
+): boolean {
+  const options: LiveOriginOptions = typeof optionsOrDesktop === "string"
+    ? { desktopAppOrigin: optionsOrDesktop }
+    : (optionsOrDesktop ?? {});
   const origin = request.headers.get("origin");
   const host = request.headers.get("host");
   if (!origin || !host) return false;
-  if (desktopAppOrigin !== undefined && origin === desktopAppOrigin) return true;
+  if (options.desktopAppOrigin !== undefined && origin === options.desktopAppOrigin) return true;
   try {
     const u = new URL(origin);
-    return isWebOrigin(u) && u.host === host;
+    if (!isWebOrigin(u)) return false;
+    if (isKnownHttps(request, options) && u.protocol !== "https:") return false;
+    if (options.canonicalOrigin && !pinnedHost(request, options)) return false;
+    const effectiveHost = effectiveRequestHost(request, host, options);
+    return u.host === effectiveHost;
   } catch {
     return false;
   }
+}
+
+/** The request's effective host: trusted `X-Forwarded-Host` when configured, else `Host`. */
+function effectiveRequestHost(
+  request: Request,
+  host: string,
+  options: LiveOriginOptions,
+): string {
+  const forwarded = options.trustForwardedHeaders
+    ? request.headers.get("x-forwarded-host")?.split(",")[0].trim()
+    : undefined;
+  return (forwarded || host).toLowerCase();
 }
 
 /**
@@ -130,7 +155,7 @@ export function liveOriginAllowed(
   request: Request,
   options: LiveOriginOptions,
 ): boolean {
-  if (sameOriginUpgrade(request, options.desktopAppOrigin)) return true;
+  if (sameOriginUpgrade(request, options)) return true;
   return liveCorsAllowed(request, options.cors ?? null) && pinnedHost(request, options);
 }
 

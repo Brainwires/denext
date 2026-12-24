@@ -117,6 +117,26 @@ export function initSupabaseWasm(wasmPath?: string): Promise<SupabaseWasmModule>
   return promise;
 }
 
+function freeQuietly(handle: { free?: () => void } | null | undefined): void {
+  try {
+    handle?.free?.();
+  } catch { /* preserve original error */ }
+}
+
+function applyHydrationToken(
+  client: SupabaseWasmClient,
+  token: string | undefined,
+): SupabaseWasmClient {
+  if (!token) return client;
+  try {
+    client.setAccessToken(token);
+    return client;
+  } catch (err) {
+    freeQuietly(client);
+    throw err;
+  }
+}
+
 /**
  * Create a browser `WasmSupabaseClient` (`rust-supabase-client` v0.8.0).
  */
@@ -127,10 +147,7 @@ export async function createBrowserClient(
   const client = options.clientOptions
     ? mod.WasmSupabaseClient.withOptions(options.url, options.key, options.clientOptions)
     : new mod.WasmSupabaseClient(options.url, options.key);
-  if (options.hydrationSession?.access_token) {
-    client.setAccessToken(options.hydrationSession.access_token);
-  }
-  return client;
+  return applyHydrationToken(client, options.hydrationSession?.access_token);
 }
 
 const SupabaseContext = createContext<SupabaseContextValue>({
@@ -146,6 +163,30 @@ function resolveActiveUser(
   fallbackUser: SupabaseUser | null,
 ): SupabaseUser | null {
   return session ? session.user : fallbackUser;
+}
+
+function subscribeAuthState(
+  client: SupabaseWasmClient,
+  onSession: (nextSession: SupabaseSession | null) => void,
+): () => void {
+  const auth = client.auth();
+  try {
+    const sub = auth.onAuthStateChange((_event, nextSession) => onSession(nextSession));
+    return () => {
+      try {
+        sub.unsubscribe();
+      } finally {
+        try {
+          sub.free?.();
+        } finally {
+          auth.free?.();
+        }
+      }
+    };
+  } catch (err) {
+    freeQuietly(auth);
+    throw err;
+  }
 }
 
 /**
@@ -177,23 +218,22 @@ export function SupabaseProvider(props: SupabaseProviderProps): VNode {
         client.free?.();
         return;
       }
-      activeClient = client;
-      const auth = client.auth();
-      const sub = auth.onAuthStateChange((_event, nextSession) => {
-        if (cancelled) return;
-        setState({
-          client,
-          session: nextSession,
-          user: resolveActiveUser(nextSession, fallbackUser),
-          loading: false,
-          error: null,
+      try {
+        unsubscribe = subscribeAuthState(client, (nextSession) => {
+          if (cancelled) return;
+          setState({
+            client,
+            session: nextSession,
+            user: resolveActiveUser(nextSession, fallbackUser),
+            loading: false,
+            error: null,
+          });
         });
-      });
-      unsubscribe = () => {
-        sub.unsubscribe();
-        sub.free?.();
-        auth.free?.();
-      };
+        activeClient = client;
+      } catch (err) {
+        freeQuietly(client);
+        throw err;
+      }
     }).catch((err: unknown) => {
       if (cancelled) return;
       const error = err instanceof Error ? err : new Error(String(err));
@@ -202,8 +242,11 @@ export function SupabaseProvider(props: SupabaseProviderProps): VNode {
 
     return () => {
       cancelled = true;
-      unsubscribe?.();
-      activeClient?.free?.();
+      try {
+        unsubscribe?.();
+      } finally {
+        activeClient?.free?.();
+      }
     };
   }, [props.url, props.anonKey, props.wasmPath]);
 

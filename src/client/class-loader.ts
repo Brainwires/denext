@@ -8,6 +8,8 @@
 // (native `deno bundle`, the compat prebuilt runtime, the unbundled dev loop) with no import
 // map involvement.
 
+import { getClassRuntimeHost } from "./fiber/class-support.ts";
+
 let mod: Promise<typeof import("../class-runtime.ts")> | undefined;
 
 /**
@@ -24,5 +26,5 @@ export function loadClassRuntime(): Promise<void> {
     mod = undefined;
     throw err;
   });
-  return mod.then((m) => m.installClassSupport());
+  return mod.then((m) => m.installClassSupport(getClassRuntimeHost()));
 }

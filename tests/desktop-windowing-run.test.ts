@@ -131,7 +131,12 @@ Deno.test("runDesktop: a kept-alive, Dock-less app with a backend tray, its pane
     const html = await (await served.handler(get("http://127.0.0.1:1/"), {})).text();
     assert(html.includes('"windows":true'));
     const token = /"token":"([^"]+)"/.exec(html)![1];
-    const rpc = pageRpc(served, token);
+    // With window bindings active, a missing window token fails closed; main's token succeeds.
+    assertEquals((await pageRpc(served, token)("app", "backendTray")).ok, false);
+    const mainWindowToken = await main.bindings.get("__denextWindow")!() as string;
+    const rpc = pageRpc(served, token, "http://127.0.0.1:1", {
+      "x-denext-desktop-window": mainWindowToken,
+    });
     assertEquals((await rpc("app", "backendTray")).data, { id: "app" });
     const opened = await rpc("windows", "open", { url: "/settings", width: 400 });
     const id = (opened.data as { id: string }).id;

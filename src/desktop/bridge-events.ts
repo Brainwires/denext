@@ -63,6 +63,9 @@ type Sink = (event: LoggedEvent) => void;
 /** A live binary subscriber's sink: called with raw encoded binary frames. */
 type BinarySink = (frame: Uint8Array, target?: string) => void;
 
+/** Default maximum HTTP binary RPC body size in bytes (64 MiB). */
+const MAX_BINARY_RPC_BODY_BYTES = 64 * 1024 * 1024;
+
 /** How many recent events are retained for replay (drop-oldest past this). */
 const DEFAULT_BUFFER = 256;
 /** Heartbeat interval: a comment line that keeps the connection and proxies from idling out. */
@@ -464,10 +467,15 @@ class DesktopBinaryRegistry {
    *
    * @param request Incoming HTTP request.
    * @param windowId Calling window id (default `"main"`).
+   * @param maxBodyBytes Maximum accepted HTTP body size in bytes (default 64 MiB).
    * @returns Binary-framed HTTP response.
    */
-  async handleBinaryRpcRequest(request: Request, windowId = "main"): Promise<Response> {
-    const decoded = await decodeBinaryRpcRequest(request);
+  async handleBinaryRpcRequest(
+    request: Request,
+    windowId = "main",
+    maxBodyBytes = MAX_BINARY_RPC_BODY_BYTES,
+  ): Promise<Response> {
+    const decoded = await decodeBinaryRpcRequest(request, maxBodyBytes);
     if (decoded instanceof Response) return decoded;
     const { frame: reqFrame, cap, method } = decoded;
     try {
@@ -577,14 +585,57 @@ function errorToBinaryResponse(seq: number, err: unknown): Response {
   return binaryErrorResponse(seq, code, message, status);
 }
 
+/** Stream-read up to `maxBytes` from `request.body`; returns `null` if the cap is exceeded. */
+async function readCappedBytes(request: Request, maxBytes: number): Promise<Uint8Array | null> {
+  const declared = Number(request.headers.get("content-length") ?? "");
+  if (Number.isFinite(declared) && declared > maxBytes) return null;
+  if (!request.body) return new Uint8Array(0);
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  if (chunks.length === 0) return new Uint8Array(0);
+  if (chunks.length === 1) return chunks[0];
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
 async function decodeBinaryRpcRequest(
   request: Request,
+  maxBodyBytes: number = MAX_BINARY_RPC_BODY_BYTES,
 ): Promise<
   Response | { readonly frame: BinaryFrame; readonly cap: string; readonly method: string }
 > {
+  const bytes = await readCappedBytes(request, maxBodyBytes);
+  if (bytes === null) {
+    return binaryErrorResponse(
+      0,
+      "too_large",
+      `binary RPC body exceeds ${maxBodyBytes} bytes`,
+      413,
+    );
+  }
   let frame: BinaryFrame;
   try {
-    frame = decodeBinaryFrame(await request.arrayBuffer());
+    frame = decodeBinaryFrame(bytes, maxBodyBytes);
   } catch (err) {
     return binaryErrorResponse(
       0,

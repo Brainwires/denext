@@ -22,6 +22,8 @@ import {
   UnderProfilerBit,
 } from "./fiber.ts";
 
+declare const __DENEXT_DEV__: boolean | undefined;
+
 /** The inherited bits a child takes from its parent at every reconcile. */
 const INHERITED_BITS = StrictBit | UnderProfilerBit;
 
@@ -61,11 +63,11 @@ function scopedKey(key: unknown, scope: string | undefined): unknown {
   return scope === undefined ? key : `\u0000${scope}\u0000${String(key)}`;
 }
 
-function indexOldChildren(old: readonly Fiber[]): OldChildIndex {
+function indexOldChildren(old: readonly Fiber[], end: number): OldChildIndex {
   let keyed: Map<unknown, number> | null = null;
   let slots: Map<string | number | undefined, number> | null = null;
   let unkeyed: Map<string | undefined, Map<unknown, number[]>> | null = null;
-  for (let i = 0; i < old.length; i++) {
+  for (let i = 0; i < end; i++) {
     const c = old[i];
     if (c.vnode.key != null) {
       (keyed ??= new Map()).set(scopedKey(c.vnode.key, c.keyScope as string | undefined), i);
@@ -175,10 +177,15 @@ function linkChildFiber(
   return fiber;
 }
 
-/** Queue every committed child no new vnode reused for deletion; true if any. */
-function collectDeletions(returnFiber: Fiber, old: readonly Fiber[], used: Uint8Array): boolean {
+/** Queue every committed child in `[0, end)` no new vnode reused for deletion; true if any. */
+function collectDeletions(
+  returnFiber: Fiber,
+  old: readonly Fiber[],
+  used: Uint8Array,
+  end: number,
+): boolean {
   let changed = false;
-  for (let i = 0; i < old.length; i++) {
+  for (let i = 0; i < end; i++) {
     if (used[i] === 0) {
       (returnFiber.deletions ??= []).push(old[i]);
       changed = true;
@@ -186,6 +193,15 @@ function collectDeletions(returnFiber: Fiber, old: readonly Fiber[], used: Uint8
   }
   if (returnFiber.deletions) returnFiber.flags |= ChildDeletion;
   return changed;
+}
+
+/** Queue every committed child in `[0, end)` for deletion (pure removal, no matching needed). */
+function deleteAllOld(returnFiber: Fiber, old: readonly Fiber[], end: number): boolean {
+  if (end === 0) return false;
+  const deletions = returnFiber.deletions ??= [];
+  for (let i = 0; i < end; i++) deletions.push(old[i]);
+  returnFiber.flags |= ChildDeletion;
+  return true;
 }
 
 /**
@@ -212,14 +228,99 @@ function idOf(
   return nv.key != null ? scope : slotOf(scope, slots === null ? j : slots[j]);
 }
 
+/** Mount fresh fibers for `newVNodes[start, newEnd)` (no remaining old children to match). */
+function mountRange(
+  returnFiber: Fiber,
+  host: Fiber | null,
+  boundary: Fiber | null,
+  inherited: ContextMap,
+  newVNodes: readonly VNode[],
+  ids: (string | number | undefined)[],
+  start: number,
+  newEnd: number,
+  prev: Fiber | null,
+): Fiber | null {
+  for (let j = start; j < newEnd; j++) {
+    const fiber = createFiberFromVNode(newVNodes[j]);
+    fiber.flags |= Placement;
+    prev = linkChildFiber(fiber, returnFiber, host, boundary, inherited, prev, ids[j - start]);
+  }
+  return prev;
+}
+
+/** Match and link the non-empty middle `newVNodes[start, newEnd)` against `old[0, oldEnd)`. */
+function reconcileMiddle(
+  returnFiber: Fiber,
+  host: Fiber | null,
+  boundary: Fiber | null,
+  inherited: ContextMap,
+  newVNodes: readonly VNode[],
+  ids: (string | number | undefined)[],
+  start: number,
+  newEnd: number,
+  old: readonly Fiber[],
+  oldEnd: number,
+  prev: Fiber | null,
+): { prev: Fiber | null; changed: boolean } {
+  const used = new Uint8Array(oldEnd);
+  const index = indexOldChildren(old, oldEnd);
+  const matched = matchRemaining(newVNodes, ids, start, newEnd, index, old, used);
+  let changed = false;
+  let last = -1;
+  for (let j = start; j < newEnd; j++) {
+    const i = matched[j - start];
+    // A reuse that lands before the previous one moved (an out-of-order match); a mount changed.
+    changed ||= i < last;
+    last = Math.max(last, i);
+    const fiber = i < 0
+      ? createFiberFromVNode(newVNodes[j])
+      : createWorkInProgress(old[i], newVNodes[j]);
+    if (i < 0) fiber.flags |= Placement, changed = true;
+    prev = linkChildFiber(fiber, returnFiber, host, boundary, inherited, prev, ids[j - start]);
+  }
+  if (collectDeletions(returnFiber, old, used, oldEnd)) changed = true;
+  return { prev, changed };
+}
+
 /**
- * Pass 2 (a prepend, insert, removal or move): match the remaining new vnodes against the
- * remaining old children, mount the rest and queue the unused old ones for deletion; flags
- * `ChildrenChanged` when membership or order changed. `prev` is the last child pass 1 linked.
- * Exact matches go first — by key, or the same-type unkeyed child in the same slot (React's
- * implicit index) — so a child keeps its fiber even when a new sibling of its type lands before
- * it; then each unkeyed vnode left takes the first unused old child of its type, so inserting
- * or removing a child of another type around them doesn't remount the rest.
+ * If any keyed child in the trimmed suffix `old[oldEnd..)` shares a key with a remaining middle
+ * new vnode (duplicate keys), return how many suffix slots to release back into the middle so
+ * duplicate keys still match their last holder in `old`.
+ */
+function suffixCollisionBackoff(
+  newVNodes: readonly VNode[],
+  ids: (string | number | undefined)[],
+  start: number,
+  newEnd: number,
+  old: readonly Fiber[],
+  oldEnd: number,
+): number {
+  if (oldEnd >= old.length) return 0;
+  let midKeys: Set<unknown> | null = null;
+  for (let j = start; j < newEnd; j++) {
+    const key = newVNodes[j].key;
+    if (key != null) (midKeys ??= new Set()).add(scopedKey(key, ids[j - start] as string));
+  }
+  if (midKeys === null) return 0;
+  for (let i = old.length - 1; i >= oldEnd; i--) {
+    const key = old[i].vnode.key;
+    if (key != null && midKeys.has(scopedKey(key, old[i].keyScope as string | undefined))) {
+      return i + 1 - oldEnd;
+    }
+  }
+  return 0;
+}
+
+/**
+ * Pass 2 (a prepend, insert, removal or move): trim any matching suffix first so prepends,
+ * middle inserts and deletions skip map allocation completely, then match the remaining middle
+ * new vnodes against the remaining old children, mount the rest and queue the unused old ones
+ * for deletion; flags `ChildrenChanged` when membership or order changed. `prev` is the last
+ * child pass 1 linked. Exact matches go first — by key, or the same-type unkeyed child in the
+ * same slot (React's implicit index) — so a child keeps its fiber even when a new sibling of
+ * its type lands before it; then each unkeyed vnode left takes the first unused old child of
+ * its type, so inserting or removing a child of another type around them doesn't remount the
+ * rest.
  */
 function reconcileRemaining(
   returnFiber: Fiber,
@@ -234,37 +335,59 @@ function reconcileRemaining(
 ): void {
   const old: Fiber[] = [];
   for (let c = oldFiber; c !== null; c = c.sibling) old.push(c);
-  const used = new Uint8Array(old.length);
-  const index = indexOldChildren(old);
-  const matched = matchRemaining(newVNodes, ids, start, index, old, used);
+  let oldEnd = old.length;
+  let newEnd = newVNodes.length;
+  while (
+    oldEnd > 0 && newEnd > start &&
+    sameSlot(old[oldEnd - 1], newVNodes[newEnd - 1], ids[newEnd - 1 - start])
+  ) {
+    oldEnd--;
+    newEnd--;
+  }
   let changed = false;
-  let last = -1;
-  for (let j = start; j < newVNodes.length; j++) {
-    const i = matched[j - start];
-    // A reuse that lands before the previous one moved (an out-of-order match); a mount changed.
-    changed ||= i < last;
-    last = Math.max(last, i);
-    const fiber = i < 0
-      ? createFiberFromVNode(newVNodes[j])
-      : createWorkInProgress(old[i], newVNodes[j]);
-    if (i < 0) fiber.flags |= Placement, changed = true;
-    prev = linkChildFiber(fiber, returnFiber, host, boundary, inherited, prev, ids[j - start]);
+  if (oldEnd === 0) {
+    prev = mountRange(returnFiber, host, boundary, inherited, newVNodes, ids, start, newEnd, prev);
+    changed = newEnd > start;
+  } else if (newEnd === start) {
+    changed = deleteAllOld(returnFiber, old, oldEnd);
+  } else {
+    const back = suffixCollisionBackoff(newVNodes, ids, start, newEnd, old, oldEnd);
+    oldEnd += back;
+    newEnd += back;
+    const res = reconcileMiddle(
+      returnFiber,
+      host,
+      boundary,
+      inherited,
+      newVNodes,
+      ids,
+      start,
+      newEnd,
+      old,
+      oldEnd,
+      prev,
+    );
+    prev = res.prev;
+    changed = res.changed;
   }
-  if (collectDeletions(returnFiber, old, used) || changed) {
-    returnFiber.flags |= ChildrenChanged;
+  for (let j = newEnd, i = oldEnd; j < newVNodes.length; j++, i++) {
+    const wip = createWorkInProgress(old[i], newVNodes[j]);
+    prev = linkChildFiber(wip, returnFiber, host, boundary, inherited, prev, ids[j - start]);
   }
+  if (changed) returnFiber.flags |= ChildrenChanged;
 }
 
-/** The old child each new vnode from `start` reuses (contiguous Int32Array; -1: mount it). */
+/** The old child each new vnode in `[start, newEnd)` reuses (contiguous Int32Array; -1: mount it). */
 function matchRemaining(
   newVNodes: readonly VNode[],
   ids: (string | number | undefined)[],
   start: number,
+  newEnd: number,
   index: OldChildIndex,
   old: readonly Fiber[],
   used: Uint8Array,
 ): Int32Array {
-  const count = newVNodes.length - start;
+  const count = newEnd - start;
   const matched = new Int32Array(count);
   matched.fill(-1);
   const claim = (k: number, j: number, i: number | undefined) => {
@@ -317,7 +440,9 @@ function looseOldChild(
       if (!used[i]) return i;
     }
   }
-  return familyMatchActive() ? takeUnkeyedFamilyMatch(byType, old, used, nv) : -1;
+  return (typeof __DENEXT_DEV__ === "undefined" || __DENEXT_DEV__) && familyMatchActive()
+    ? takeUnkeyedFamilyMatch(byType, old, used, nv)
+    : -1;
 }
 
 export function reconcileChildren(
@@ -330,7 +455,7 @@ export function reconcileChildren(
   const newVNodes = normalizeChildrenScoped(childrenRaw);
   const scopes = childScopes;
   const slots = childSlots;
-  checkKeys?.(newVNodes, scopes);
+  if (typeof __DENEXT_DEV__ === "undefined" || __DENEXT_DEV__) checkKeys?.(newVNodes, scopes);
   let oldFiber = returnFiber.child;
   returnFiber.child = null; // re-linked below, child by child
   let prev: Fiber | null = null;

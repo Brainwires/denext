@@ -49,6 +49,9 @@ const PREFERENCE_TOKENS: Record<string, (p: Preferences) => void> = {
   "params=single-object": (p) => p.singleObject = true,
 };
 
+/** A valid IANA-style `Prefer: timezone=<name>` token (not applied, but accepted when well-formed). */
+const VALID_TIMEZONE_TOKEN = /^timezone=[A-Za-z0-9_+\-/]{1,64}$/;
+
 /**
  * Read the `Prefer` header (comma-separated tokens, several headers allowed). Under
  * `handling=strict` an unknown token is a 400 (`PGRST122`); otherwise it is ignored.
@@ -74,7 +77,8 @@ export function preferencesOf(request: Request): Preferences {
     const max = /^max-affected=(\d{1,9})$/.exec(token);
     if (set) set(prefs);
     else if (max) prefs.maxAffected = Number(max[1]);
-    else if (!token.startsWith("timezone=")) {
+    else if (VALID_TIMEZONE_TOKEN.test(token)) continue;
+    else {
       unknown.push(token);
       continue;
     }
@@ -104,6 +108,16 @@ export type Media =
 
 /** The `EXPLAIN` options a plan request may ask for. */
 const PLAN_OPTIONS = new Set(["analyze", "verbose", "settings", "buffers", "wal"]);
+
+/** Supported response media types for `vnd.pgrst.plan` `for=` parameters. */
+const PLAN_FOR_MEDIA = new Set([
+  "application/json",
+  "application/vnd.pgrst.object+json",
+  "application/vnd.pgrst.object",
+  "application/vnd.pgrst.array+json",
+  "text/csv",
+  "application/geo+json",
+]);
 
 /** One media range of `Accept`: its type and its parameters. */
 function mediaRange(range: string): { type: string; params: Map<string, string> } {
@@ -144,10 +158,12 @@ function mediaOf(type: string, params: Map<string, string>): Media | undefined {
     case "application/vnd.pgrst.plan+text": {
       const options = (params.get("options") ?? "").split("|").filter((o) => o !== "");
       if (options.some((o) => !PLAN_OPTIONS.has(o))) return undefined;
+      const planFor = (params.get("for") ?? "application/json").toLowerCase();
+      if (!PLAN_FOR_MEDIA.has(planFor)) return undefined;
       return {
         kind: "plan",
         format: type.endsWith("+text") ? "text" : "json",
-        for: params.get("for") ?? "application/json",
+        for: planFor,
         options,
       };
     }

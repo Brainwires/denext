@@ -11,17 +11,27 @@ import { setSuspenseHydration } from "./hydration.ts";
 /** Suspense fibers hydrating client-side, each with the cursor to resume after it. */
 const clientRendered = new WeakMap<Fiber, Cursor>();
 
-/** The index of the `<!--/$-->` closing the boundary that opens at `start` (nesting counted). */
-function closingMarker(parent: Node, start: number): number {
-  let depth = 0;
+function nextSiblingOf(node: Node, parent: Node): Node | null {
+  const next = node.nextSibling;
+  if (next !== undefined) return next;
   const nodes = parent.childNodes;
-  for (let i = start; i < nodes.length; i++) {
-    if (nodes[i].nodeType !== 8) continue;
-    const data = nodes[i].nodeValue ?? "";
-    if (data === "/$" && --depth === 0) return i;
-    if (data[0] === "$") depth++;
+  const i = Array.prototype.indexOf.call(nodes, node);
+  return i >= 0 ? (nodes[i + 1] ?? null) : null;
+}
+
+/** The node immediately after the `<!--/$-->` closing the boundary opening at `start`. */
+function afterClosingMarker(parent: Node, start: Node): Node | null {
+  let depth = 0;
+  let cur: Node | null = start;
+  while (cur !== null) {
+    if (cur.nodeType === 8) {
+      const data = cur.nodeValue ?? "";
+      if (data === "/$" && --depth === 0) return nextSiblingOf(cur, parent);
+      if (data[0] === "$") depth++;
+    }
+    cur = nextSiblingOf(cur, parent);
   }
-  return nodes.length - 1;
+  return null;
 }
 
 /**
@@ -36,9 +46,10 @@ function step(wip: Fiber, cursor: Cursor | null, entering: boolean): Cursor | nu
     return resume;
   }
   if (!cursor) return null;
-  const node = cursor.parent.childNodes[cursor.index];
+  const node = cursor.node;
   if (node?.nodeType !== 8 || node.nodeValue !== "$!") return cursor;
-  cursor.index = closingMarker(cursor.parent, cursor.index) + 1;
+  cursor.node = afterClosingMarker(cursor.parent, node);
+  cursor.dirty = true;
   clientRendered.set(wip, cursor);
   return null;
 }
