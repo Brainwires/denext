@@ -60,18 +60,46 @@ export function installDesktopNotificationShim(
     return;
   }
   const token: string = denext.token;
+  let winPromise: Promise<string | null> | undefined;
+  const winToken = (): Promise<string | null> =>
+    winPromise ??= (async () => {
+      for (let waited = 0; waited <= 2000; waited += 10) {
+        const b = g.bindings && g.bindings.__denextWindow;
+        if (typeof b === "function") {
+          try {
+            const w = await b();
+            return typeof w === "string" && w ? w : null;
+          } catch {
+            return null;
+          }
+        }
+        await new Promise<void>((r) => void g.setTimeout(r, 10));
+      }
+      return null;
+    })();
+  const withAuthHeaders = <T>(
+    base: Record<string, string>,
+    run: (headers: Record<string, string>) => Promise<T>,
+  ): Promise<T> => {
+    if (denext.windows !== true) return run(base);
+    return winToken().then((w) => run(w ? { ...base, "x-denext-desktop-window": w } : base));
+  };
   const rpc = (method: string, args: unknown): Promise<unknown> =>
-    g.fetch("/_denext/desktop/rpc", {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-denext-desktop-token": token },
-      body: JSON.stringify({ cap: "notifications", method, args }),
-      credentials: "same-origin",
-      cache: "no-store",
-    }).then((res: Response) => res.json()).then(
-      (env: { ok?: boolean; data?: unknown; error?: { code?: string } } | null) => {
-        if (env && env.ok === true) return env.data;
-        throw new Error((env && env.error && env.error.code) || "bridge_error");
-      },
+    withAuthHeaders(
+      { "content-type": "application/json", "x-denext-desktop-token": token },
+      (headers) =>
+        g.fetch("/_denext/desktop/rpc", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ cap: "notifications", method, args }),
+          credentials: "same-origin",
+          cache: "no-store",
+        }).then((res: Response) => res.json()).then(
+          (env: { ok?: boolean; data?: unknown; error?: { code?: string } } | null) => {
+            if (env && env.ok === true) return env.data;
+            throw new Error((env && env.error && env.error.code) || "bridge_error");
+          },
+        ),
     );
 
   let permission = "default";
@@ -138,11 +166,15 @@ export function installDesktopNotificationShim(
   let streaming = false;
   const listen = (delay: number): void => {
     const retry = () => g.setTimeout(() => listen(Math.min(delay * 2, 30000)), delay);
-    g.fetch("/_denext/desktop/events", {
-      headers: { accept: "text/event-stream", "x-denext-desktop-token": token },
-      credentials: "same-origin",
-      cache: "no-store",
-    }).then((res: Response) => {
+    void withAuthHeaders<Response>(
+      { accept: "text/event-stream", "x-denext-desktop-token": token },
+      (headers) =>
+        g.fetch("/_denext/desktop/events", {
+          headers,
+          credentials: "same-origin",
+          cache: "no-store",
+        }),
+    ).then((res: Response) => {
       if (!res.ok || !res.body) {
         if (res.status !== 401 && res.status !== 403 && res.status !== 404) retry();
         return;

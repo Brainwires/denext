@@ -1326,7 +1326,27 @@ function samePath(a: string, b: string, os: string): boolean {
  * sends from a frame (`top !== self`), and where the runtime marks frames it tells the frame
  * itself. Resolves the HTTP status and the error envelope.
  */
-function subFrameCall(token: string): Promise<{ status: number; body: string }> {
+/** This window's per-window token from `__denextWindow` when window bindings are active. */
+async function pageWindowToken(): Promise<string | null> {
+  const g = globalThis as {
+    __denext?: { windows?: unknown };
+    bindings?: { __denextWindow?: () => Promise<unknown> };
+  };
+  if (g.__denext?.windows !== true) return null;
+  const bind = g.bindings?.__denextWindow;
+  if (typeof bind !== "function") return null;
+  try {
+    const token = await bind();
+    return typeof token === "string" && token !== "" ? token : null;
+  } catch {
+    return null;
+  }
+}
+
+function subFrameCall(
+  token: string,
+  windowToken: string | null = null,
+): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
     const frame = document.createElement("iframe");
     frame.style.display = "none";
@@ -1334,13 +1354,15 @@ function subFrameCall(token: string): Promise<{ status: number; body: string }> 
       addEventListener("message", async (e) => {
         let out;
         try {
+          const headers = {
+            "content-type": "application/json",
+            "x-denext-desktop-token": e.data.token,
+            "x-denext-desktop-frame": top === self ? "main" : "sub",
+          };
+          if (e.data.windowToken) headers["x-denext-desktop-window"] = e.data.windowToken;
           const res = await fetch(e.data.url, {
             method: "POST",
-            headers: {
-              "content-type": "application/json",
-              "x-denext-desktop-token": e.data.token,
-              "x-denext-desktop-frame": top === self ? "main" : "sub",
-            },
+            headers,
             body: JSON.stringify({ cap: "kitchen", method: "hooksMainOnly", args: {} }),
           });
           out = { status: res.status, body: (await res.text()).slice(0, 2000) };
@@ -1355,7 +1377,10 @@ function subFrameCall(token: string): Promise<{ status: number; body: string }> 
     const onMessage = (e: MessageEvent) => {
       if (e.source !== frame.contentWindow) return;
       if (e.data?.kitchenSubFrameReady) {
-        frame.contentWindow?.postMessage({ url: `${location.origin}${RPC_PATH}`, token }, "*");
+        frame.contentWindow?.postMessage(
+          { url: `${location.origin}${RPC_PATH}`, token, windowToken },
+          "*",
+        );
       } else if (e.data?.kitchenSubFrame) done(undefined, e.data.kitchenSubFrame);
     };
     const done = (err?: Error, value?: { status: number; body: string }) => {
@@ -1477,8 +1502,8 @@ const hooksChecks: Check[] = [
       "main",
       "the main-only method from the page",
     );
-    // ...and refuses a sub-frame holding the token.
-    const sub = await subFrameCall(pageToken());
+    // ...and refuses a sub-frame holding the page's tokens.
+    const sub = await subFrameCall(pageToken(), await pageWindowToken());
     let envelope: {
       error?: { code?: string; data?: { frame?: { kind?: string; verified?: boolean } } };
     };

@@ -731,3 +731,72 @@ Deno.test("desktop runtime: the shim is injected in the memory world with the ca
       .includes(marker),
   );
 });
+
+Deno.test("notification shim sends x-denext-desktop-window when window bindings are required", async () => {
+  const os = fakeOs({ permission: "granted" });
+  const cap = notificationsCapability({ api: os.api, autoTopUp: false });
+  const winToken = "win-tok-notif-123";
+  const bridge = createDesktopBridge([cap], {
+    resolveWindow: (t) => (t === winToken ? "main" : undefined),
+    requireWindowToken: () => true,
+  });
+  const streams: AbortController[] = [];
+  const timers: Array<() => void> = [];
+  const g: Page = {
+    __denext: { desktop: true, token: TOKEN, windows: true },
+    bindings: { __denextWindow: () => Promise.resolve(winToken) },
+    Event,
+    EventTarget,
+    TextDecoder,
+    crypto,
+    setTimeout: (fn: () => void) => {
+      timers.push(fn);
+      return fn;
+    },
+    clearTimeout: (id: unknown) => {
+      const at = timers.indexOf(id as () => void);
+      if (at >= 0) timers.splice(at, 1);
+    },
+    fetch: async (path: string, init: RequestInit = {}) => {
+      const headers = new Headers(init.headers);
+      headers.set("origin", BASE);
+      const req = new Request(new URL(path, BASE), {
+        method: init.method ?? "GET",
+        headers,
+        body: init.body,
+      });
+      const res = await bridge.handle(req, new URL(req.url), TOKEN);
+      if (!res) return new Response(null, { status: 404 });
+      if (!res.body || !path.endsWith("/events")) return res;
+      const abort = new AbortController();
+      streams.push(abort);
+      const pipe = new TransformStream<Uint8Array, Uint8Array>();
+      res.body.pipeTo(pipe.writable, { signal: abort.signal }).catch(() => {});
+      return new Response(pipe.readable, { status: res.status, headers: res.headers });
+    },
+  };
+  try {
+    installDesktopNotificationShim(g, 500);
+    assertEquals(await g.Notification.requestPermission(), "granted");
+    const clicks: string[] = [];
+    const shown: string[] = [];
+    const note = new g.Notification("Hello", { body: "World", tag: "win-tag" });
+    note.onshow = () => shown.push("show");
+    note.onclick = () => clicks.push("click");
+    await sharedWaitFor(() => shown.length === 1, { timeoutMs: 2000, label: "notification shown" });
+    assertEquals(os.scheduled.length, 1);
+    await sharedWaitFor(() => os.scheduled[0]?.tag !== undefined, {
+      timeoutMs: 1000,
+      label: "scheduled",
+    });
+    os.click(os.scheduled[0].tag, os.scheduled[0].data);
+    await sharedWaitFor(() => clicks.length === 1, {
+      timeoutMs: 2000,
+      label: "notification click",
+    });
+    assertEquals(clicks, ["click"]);
+  } finally {
+    for (const s of streams) s.abort();
+    await new Promise((r) => setTimeout(r, 20));
+  }
+});
