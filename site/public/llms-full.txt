@@ -1844,7 +1844,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `useWindowSize(): WindowSize` — Track the viewport size, re-rendering on resize.
 - `type ValueResult<R> = [Exclude<R, Response | Err<unknown, unknown>>] extends [never] ? unknown : Exclude<R, Response | Err<unknown, unknown>>` — A defineApi handler's returned VALUE type: a returned Response carries no body type, and a returned err(...) is an error envelope, not a body.
 - `class Variable<T>` — A value scoped to an async control flow. Set it for the duration of a callback with run, read the innermost enclosing value with get.
-- `VERSION: "5.1.1"` — The denext framework version.
+- `VERSION: "5.2.0"` — The denext framework version.
 - `interface ViewabilityConfig` — React Native's ViewabilityConfig.
 - `interface ViewabilityConfigCallbackPair<T>` — A viewabilityConfigCallbackPairs entry.
 - `interface ViewableItemsChanged<T>` — What onViewableItemsChanged receives.
@@ -3441,10 +3441,15 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface SidecarInstance` — One running instance of a sidecar, as a launcher hands it over.
 - `interface SidecarLaunchContext` — What a launcher is given for one start.
 - `type SidecarLauncher = (ctx: SidecarLaunchContext) => Promise<SidecarInstance>` — Starts one instance of a sidecar. A rejection is a failed start.
+- `type SidecarLimitAction = "warn" | "restart" | "stop"` — Action taken when a sidecar breaches a resource limit for sustainedMs.
+- `type SidecarLimitResource = "memory" | "cpu"` — Which resource exceeded its configured threshold.
+- `interface SidecarLimitViolation` — Structured violation event emitted when a sidecar breaches a configured resource limit.
 - `interface SidecarLoginShellEnv` — SidecarDefinition.loginShellEnv with options: timeoutMs bounds the login shell (default 3 000 ms), keys names variables to take from it besides PATH.
 - `type SidecarLogs = "inherit" | "file" | "both" | "none"` — Where a sidecar's output goes: "inherit" (default: the app's stderr, each line prefixed [sidecar:<name>]), "file" (<app data>/logs/sidecar-<name>.log, rotated at 5 MB), "both", or "none".
 - `interface SidecarPermissions` — The Deno permissions a sidecar needs, as --allow-* scopes (baked into the packaged app).
 - `interface SidecarReady` — What makes a sidecar ready: every check given must pass. Without any it is ready once started.
+- `interface SidecarResourceLimits` — Per-sidecar memory and CPU limits enforced by the supervisor watchdog.
+- `interface SidecarResourceUsage` — One point-in-time resource usage measurement of a sidecar process.
 - `interface SidecarRestart` — When a sidecar that ended is started again, and how fast.
 - `type SidecarRun = { readonly module: string; readonly mode?: SidecarRunMode; readonly nodeModules?: string; readonly external?: readonly string[]; readonly exclude?: readonly string[]; readonly entries?: readonly string[]; readonly archDirs?: Readonly<Record<string, string>> } | { readonly exec: string; readonly bootstrapFd?: number }` — How the sidecar is started: a module in the app's runtime (module) or an external binary (exec).
 - `type SidecarRunMode = "process" | "worker"` — How a run: { module } sidecar is executed: - "process" (default): the existing runtime wrapper / detached-process path. - "worker": an in-process module Worker launched directly on the module URL, receiving its bootstrap payload as the first { type: "denext:sidecar-bootstrap", bootstrap } message.
@@ -3697,6 +3702,11 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `type SidecarExposedValue = string | number | boolean | null` — A value a sidecar shares with the page (SidecarDefinition.expose).
 - `sidecarInfo(name: string): Promise<SidecarInfo>` — What the page may know about a sidecar: its state, loopback port and url, and the values its definition exposes (expose, e.g. a per-launch token the page presents to it).
 - `interface SidecarInfo` — What the page (and a ready.probe) learns about a sidecar: sidecarInfo(name).
+- `type SidecarLimitAction = "warn" | "restart" | "stop"` — Action taken when a sidecar breaches a resource limit for sustainedMs.
+- `type SidecarLimitResource = "memory" | "cpu"` — Which resource exceeded its configured threshold.
+- `interface SidecarLimitViolation` — Structured violation event emitted when a sidecar breaches a configured resource limit.
+- `interface SidecarResourceLimits` — Per-sidecar memory and CPU limits enforced by the supervisor watchdog.
+- `interface SidecarResourceUsage` — One point-in-time resource usage measurement of a sidecar process.
 - `type SidecarState = "idle" | "starting" | "ready" | "backoff" | "stopping" | "stopped" | "failed"` — A sidecar's lifecycle state.
 - `sidecarStatus(name: string): Promise<SidecarStatus>` — The status of one of the app's sidecars (desktop.sidecars): its state (starting, ready, backoff, failed, …), port, attempts and how its last run ended.
 - `interface SidecarStatus` — A sidecar's status: what sidecar(name).status, sidecarStatus and onSidecarStatus report.
@@ -3717,6 +3727,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `attachWebView(handle: WebViewHandle, element: WebViewAnchor, options?: AttachWebViewOptions): WebViewAttachment` — Keep handle glued to element's border box: the view follows the element through resizes, scrolling (any scroller), window resizes and display scale changes, at most one setBounds per animation frame and only when the rectangle changed. It is hidden (setVisible(false)) while the element is out of the document, display: none, zero-sized or out of view, and shown again when it is back — so the attachment owns the view's visibility while attached. The view only ever covers the element's visible part: its box cut to the viewport and to the scroll containers around it (clip: false keeps the whole box).
 - `interface AttachWebViewOptions` — Options for attachWebView.
 - `type BeforeQuitHandler = () => boolean | void | Promise<boolean | void>` — A before-quit handler: return (or resolve) false to keep the app running.
+- `broadcastWindowMessage(payload: unknown, options?: WindowMessageOptions): Promise<WindowMessageDeliveryResult>` — Broadcast a JSON-serializable message to every other open window of the app.
 - `clearBrowsingData(opts?: ClearBrowsingDataOptions): Promise<ClearBrowsingDataResult>` — Clear a web view partition's browsing data (cookies, caches, storage, service workers, history, saved passwords), whether or not a view of it is open. The partition's views keep their pages and history: a reload sees the cleared state. Never the app's own storage.
 - `type ClearBrowsingDataKind = "cookies" | "cache" | "storage" | "serviceWorkers" | "history" | "passwords"` — A kind of browsing data clearBrowsingData clears: "cookies"; "cache" (the HTTP cache and the engine's other caches of fetched resources); "storage" (localStorage, sessionStorage, IndexedDB, Web SQL, the file system / OPFS); "serviceWorkers" (registrations and Cache Storage); "history" (the history the engine keeps, never a live view's back / forward list); "passwords" (saved passwords and autofill, where the engine stores them).
 - `interface ClearBrowsingDataOptions` — What clearBrowsingData clears.
@@ -3731,6 +3742,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `type ContentRuleAction = "block" | "block-cookies" | "css-display-none" | "ignore-previous-rules" | "make-https"` — A content rule action ("action": { "type": … } in a rule list): "block" (the request is not made), "block-cookies" (it is made without cookies, and sets none), "css-display-none" (the rule's selector is hidden), "ignore-previous-rules" (the list's earlier matching rules don't act) and "make-https" (an http: URL is loaded over https:).
 - `contentRuleActions(): Promise<ContentRuleAction[]>` — The rule actions this engine enforces (empty where content blocking is unsupported).
 - `interface ContentRulesCompileResult` — What compileContentRules resolves.
+- `createOverlayWindow(options: OverlayWindowOptions): Promise<DesktopWindowHandle>` — Open an overlay window (a desktop companion, floating HUD, or status pill) using ergonomic overlay defaults: transparent: true, frameless: true, focusable: false, alwaysOnTop: true, skipTaskbar: true, visibleOnAllWorkspaces: true, ignoreMouseEvents: false, and position: "bottom-right" (unless x, y, or position is explicitly provided).
 - `createWebView(opts: CreateWebViewOptions): Promise<WebViewHandle>` — Open a web view of another site inside this window, above the page, at bounds. It belongs to this window and closes with it; a reload or navigation of the page does not close it.
 - `interface CreateWebViewOptions` — What createWebView opens.
 - `currentWindowId(): Promise<string>` — The id of the window this page is in ("main" for the window the app started with, and where the runtime cannot tell windows apart).
@@ -3777,17 +3789,22 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `onTitleBarPreferencesChange(handler: (preferences: TitleBarPreferences) => void): () => void` — Call handler with the new preferences whenever the user changes them (moves the window buttons, picks another double-click action, colour scheme or accent colour). Needs a runtime that reads them (source is not "unknown"); elsewhere the handler is never called.
 - `onWindowBlur(handler: () => void): () => void` — Call handler when the window loses the keyboard focus (the user clicked another window or app): where a panel hides itself.
 - `onWindowFocus(handler: () => void): () => void` — Call handler when the window gains the keyboard focus.
+- `onWindowMessage<T>(handler: WindowMessageHandler<T>, options?: WindowMessageOptions): () => void` — Subscribe to messages routed to this window via postWindowMessage, broadcastWindowMessage, or the desktop host's WindowRegistry.postMessage.
 - `onWindowStateChange(handler: (state: WindowState) => void): () => void` — Call handler with the window's state whenever it is maximized, unmaximized, minimized, restored, or enters or leaves fullscreen.
 - `openWebViewExtensionPopup(partition: string, id: string, viewId: string): Promise<void>` — Open a browser extension's action popup anchored to viewId.
 - `openWindow(options: OpenWindowOptions): Promise<DesktopWindowHandle>` — Open another window of the app on one of its pages (Electron's new BrowserWindow() + loadURL, Tauri's WebviewWindow): a settings window, a document, a frameless overlay. Its page is a page of the same app, with the same desktop capabilities (or the capabilities subset), and its denext/desktop/window calls act on itself. The app stays up while any window is open. At most 8 windows at once besides the main one and the tray panel.
-- `interface OpenWindowOptions` — The options of a window to open (openWindow).
+- `interface OpenWindowOptions extends OverlayWindowOptions` — The options of a window to open (openWindow).
+- `interface OverlayWindowOptions` — Ergonomic overlay preset options for creating a desktop companion, HUD, or floating panel.
 - `positionWindow(preset: WindowPositionPreset, options?: PositionWindowOptions): Promise<{ readonly x: number; readonly y: number } | null>` — Move the current window to a WindowPositionPreset on its current (or specified) display, clamped within that display's work area.
 - `interface PositionWindowOptions` — Options for positionWindow.
+- `postWindowMessage(targetWindowId: string, payload: unknown, options?: WindowMessageOptions): Promise<WindowMessageDeliveryResult>` — Send a JSON-serializable message to another open window of the app (or "*" to broadcast).
 - `quitApp(): Promise<boolean>` — Quit the app, like Electron's app.quit(): the onBeforeQuit handlers and then the onCloseRequested ones (with reason: "quit") of every guarded window are asked first, so a handler that answers false keeps it running.
 - `type ReactNode = VNode | string | number | bigint | boolean | null | undefined | Iterable<ReactNode> | Promise<ReactNode>` — Anything renderable as a child (React's ReactNode). Accepts denext VNode.
 - `removeContentRules(identifier: string): Promise<void>` — Remove the list installed as identifier from every view and partition.
 - `removeWebViewExtension(partition: string, id: string): Promise<void>` — Remove a loaded browser extension from partition.
+- `interface ResolvedOverlayWindowOptions extends OverlayWindowOptions` — Resolved overlay window options with all overlay preset defaults materialized.
 - `type ResolvedTitleBarPlatform = "macos" | "windows" | "linux"` — Resolved desktop platform layout used by WindowTitleBar.
+- `resolveOverlayWindowOptions(options: OverlayWindowOptions): ResolvedOverlayWindowOptions` — Deterministically resolve overlay window options by applying overlay defaults without mutating options.
 - `resolveTitleBarPlatform(platform?: WindowTitleBarPlatform): ResolvedTitleBarPlatform` — Resolve WindowTitleBarPlatform into a concrete platform ("macos", "windows", or "linux"). Uses desktopOs() when running inside Deno Desktop, falls back to navigator.platform / navigator.userAgent in browsers, and defaults to "macos" during SSR.
 - `resolveWindowPositionPreset(preset: WindowPositionPreset, windowSize: { readonly width: number; readonly height: number }, monitorWorkArea: WindowWorkArea, trayRect?: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null, margin?: number): { readonly x: number; readonly y: number }` — Compute screen coordinates { x, y } for a window of windowSize placed on monitorWorkArea according to preset, clamped inside monitorWorkArea so utility windows and tray popovers never clip off-screen across single-monitor, multi-monitor, or high-DPI setups.
 - `respondWebViewExtensionPermission(requestId: number, allow: boolean): Promise<void>` — Answer a pending browser extension permission prompt (requestId from "extension-event").
@@ -3888,6 +3905,8 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `type WebViewSecurityState = "secure" | "insecure" | "mixed" | "unknown"` — Security state of a web view's current document.
 - `interface WebViewState` — What WebViewHandle.state answers.
 - `type WebViewTarget = WebViewHandle | string | number` — A web view a content rules call applies to: its handle (from createWebView, or a popup's on new-window) or its id (WebViewHandle.id, or the runtime's number).
+- `WINDOW_MESSAGE_BROADCAST: "*"` — Broadcast recipient sentinel targeting every open window except the sender.
+- `WINDOW_MESSAGE_MAX_BYTES: number` — Maximum JSON-serialized byte length for a window-to-window message payload (256 KiB).
 - `WINDOW_POSITION_PRESETS: "center" | "top-left" | "top-right" | "bottom-left" | "bottom-right" | "tray-center" | "tray-left" | "tray-right"[]` — Declarative multi-monitor window placement presets (resolveWindowPositionPreset).
 - `type WindowBackdrop = "none" | "mica" | "acrylic" | "tabbed" | "vibrancy"` — A backdrop behind the page, showing where the page's background is transparent: Windows 11's "mica", "acrylic", "tabbed", or macOS "vibrancy"; "none" removes it.
 - `interface WindowBackdropOptions` — The options of setWindowBackdrop.
@@ -3896,6 +3915,10 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface WindowCapabilities` — What this OS and backend support (Deno.desktop.windowCapabilities() plus closeGuard). A call for a feature reported false changes nothing (or rejects unsupported).
 - `windowHandle(id: string): DesktopWindowHandle` — The handle of one of the app's windows by id ("main", "panel", or an id openWindow or getWindows gave). Nothing is checked until a call: a closed window's calls reject not_found.
 - `type WindowLevel = "floating" | "status" | "pop-up-menu" | "screen-saver"` — How far above other windows an always-on-top window floats (Electron's level names).
+- `interface WindowMessage<T>` — A message envelope routed between desktop windows by the windows capability.
+- `interface WindowMessageDeliveryResult` — Result returned when posting a message between desktop windows.
+- `type WindowMessageHandler<T> = (payload: T, fromWindowId: string, message: WindowMessage<T>) => void` — Callback invoked when a matching window message arrives.
+- `interface WindowMessageOptions` — Options for sending or subscribing to window messages.
 - `type WindowPositionPreset = typeof WINDOW_POSITION_PRESETS[number]` — A declarative initial window placement preset.
 - `interface WindowScreen` — A display.
 - `interface WindowShareData` — What shareFromWindow shares: at least one of text, url or files.

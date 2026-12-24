@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "updatedAt": "2026-12-24T07:39:08.906Z",
-  "denextVersion": "5.1.1",
+  "denextVersion": "5.2.0",
   "runtimeVersion": "denext 3.0.0-denext.52 (Brainwires)",
   "targetNodeVersion": "26.15.1",
   "officialNodeSuite": {

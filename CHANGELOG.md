@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [5.2.0] - 2026-12-24
+
 ### Added
 
 - **Chainable Zero-npm WASM Image Pipeline (`denext/image-ops`)**: Added a Sharp-like chainable image processing API backed by `@denext/photon` and `@denext/avif` (`image`, `fromFile`, `inspectImage`, `resize` with `cover`/`contain`/`fill`/`inside`/`outside`, `extract`, `rotate`, `flip`/`flop`, `grayscale`, `negate`, `modulate`, `tint`, `blur`, `flatten`, `composite`, `metadata`, `stats`, `clone`, PNG/JPEG/WebP output, pixel-bomb guard, and deterministic WASM `.free()` cleanup).
@@ -24150,7 +24152,8 @@ reconciler, the router, the middleware runner, **and** the linter together.
   `notFound()`, middleware, client navigation, and the lint plugin — 75 passing.
   Ships a tiny in-memory DOM shim so reconciler tests need no third-party DOM.
 
-[Unreleased]: https://github.com/Brainwires/denext/compare/v5.1.1...development
+[Unreleased]: https://github.com/Brainwires/denext/compare/v5.2.0...development
+[5.2.0]: https://jsr.io/@denext/denext@5.2.0
 [5.1.1]: https://jsr.io/@denext/denext@5.1.1
 [5.1.0]: https://jsr.io/@denext/denext@5.1.0
 [5.0.1]: https://jsr.io/@denext/denext@5.0.1

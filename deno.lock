@@ -2432,7 +2432,7 @@
     "dependencies": [
       "jsr:@astral/astral@~0.5.3",
       "jsr:@b-fuze/deno-dom@0.1.56",
-      "jsr:@denext/docs-corpus@5.1.1",
+      "jsr:@denext/docs-corpus@5.2.0",
       "jsr:@denext/lightningcss@^1.0.0-rc.72",
       "jsr:@denext/swc@76",
       "jsr:@luca/esbuild-deno-loader@0.11",
@@ -2460,21 +2460,21 @@
     "members": {
       "packages/auth": {
         "dependencies": [
-          "jsr:@denext/denext@5.1.1",
+          "jsr:@denext/denext@5.2.0",
           "jsr:@std/encoding@1",
           "jsr:@std/path@1"
         ]
       },
       "packages/backend": {
         "dependencies": [
-          "jsr:@denext/auth@^5.1.1",
-          "jsr:@denext/denext@^5.1.1",
+          "jsr:@denext/auth@^5.2.0",
+          "jsr:@denext/denext@^5.2.0",
           "jsr:@std/path@1"
         ]
       },
       "packages/content-collections": {
         "dependencies": [
-          "jsr:@denext/denext@^5.1.1",
+          "jsr:@denext/denext@^5.2.0",
           "jsr:@std/front-matter@1",
           "jsr:@std/fs@1",
           "jsr:@std/path@1",
@@ -2483,13 +2483,13 @@
       },
       "packages/effect": {
         "dependencies": [
-          "jsr:@denext/denext@^5.1.1",
+          "jsr:@denext/denext@^5.2.0",
           "npm:effect@^3.22.0"
         ]
       },
       "packages/graphql": {
         "dependencies": [
-          "jsr:@denext/denext@^5.1.1",
+          "jsr:@denext/denext@^5.2.0",
           "jsr:@denext/openapi@0.7",
           "jsr:@std/path@1",
           "npm:graphql-yoga@^5.24.6",
@@ -2498,32 +2498,32 @@
       },
       "packages/htmx": {
         "dependencies": [
-          "jsr:@denext/denext@^5.1.1",
+          "jsr:@denext/denext@^5.2.0",
           "jsr:@std/path@1"
         ]
       },
       "packages/lean": {
         "dependencies": [
           "jsr:@denext/denext@^4.30.0",
-          "jsr:@denext/denext@^5.1.1",
+          "jsr:@denext/denext@^5.2.0",
           "jsr:@std/path@1"
         ]
       },
       "packages/openapi": {
         "dependencies": [
-          "jsr:@denext/denext@^5.1.1",
+          "jsr:@denext/denext@^5.2.0",
           "jsr:@std/path@1"
         ]
       },
       "packages/pages-router": {
         "dependencies": [
-          "jsr:@denext/denext@^5.1.1",
+          "jsr:@denext/denext@^5.2.0",
           "jsr:@std/path@1"
         ]
       },
       "packages/react-router": {
         "dependencies": [
-          "jsr:@denext/denext@^5.1.1",
+          "jsr:@denext/denext@^5.2.0",
           "jsr:@std/fs@1",
           "jsr:@std/path@1"
         ]
@@ -2531,20 +2531,20 @@
       "packages/skia": {
         "dependencies": [
           "jsr:@denext/denext@^4.30.0",
-          "jsr:@denext/denext@^5.1.1",
+          "jsr:@denext/denext@^5.2.0",
           "jsr:@std/path@1",
           "npm:@brainwires/react-skia-pack@2"
         ]
       },
       "packages/supabase": {
         "dependencies": [
-          "jsr:@denext/denext@^5.1.1",
+          "jsr:@denext/denext@^5.2.0",
           "jsr:@std/path@^1.1.0"
         ]
       },
       "packages/tanstack-start": {
         "dependencies": [
-          "jsr:@denext/denext@^5.1.1",
+          "jsr:@denext/denext@^5.2.0",
           "jsr:@std/path@1"
         ]
       }
