@@ -356,6 +356,10 @@ function routeEntryTree(
       // relative to its level (mirrors the server's wrapLayouts).
       wrap +=
         `  tree = provideLayoutSegments({ pathname: location.pathname, depth: ${depth} }, tree);\n`;
+    } else {
+      // Mirror the server's LayoutSegmentContext provider component scope so `useId()` tree paths
+      // stay identical between SSR and hydration without importing the Context runtime.
+      wrap += `  tree = h(_L, { children: tree });\n`;
     }
   }
   return wrap;
@@ -522,6 +526,9 @@ export function generateRouteEntry(
     ? `import { installIsoIslands } from "denext/iso-island";\n`
     : "";
   const isoInstall = opts.usesIsoIslands ? "installIsoIslands();\n" : "";
+  const layoutScopeHelper = !usesLayoutSegments && route.layoutChain.length > 0
+    ? "const _L = (p) => p.children;\n"
+    : "";
   return `// denext generated route entry — do not edit.
 ${
     clientInstrumentationImport(opts.instrumentationClient)
@@ -531,7 +538,7 @@ import { h } from "denext/jsx-runtime";
 ${classImport}${activityImport}${vtImport}${isoImport}${singletonImport}${refreshImport}${
     routeEntryImports(route, slots)
   }
-${refreshReg}${classInstall}${activityInstall}${vtInstall}${isoInstall}${singletonInstall}
+${layoutScopeHelper}${refreshReg}${classInstall}${activityInstall}${vtInstall}${isoInstall}${singletonInstall}
 async function main() {
   const el = document.getElementById("__denext");
   const dataEl = document.getElementById("__denext_data");
