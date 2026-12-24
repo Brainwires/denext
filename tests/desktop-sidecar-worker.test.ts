@@ -7,6 +7,7 @@
 
 import { assert, assertEquals, assertMatch, assertRejects, assertThrows } from "@std/assert";
 import { join, toFileUrl } from "@std/path";
+import { waitFor } from "./helpers/wait-for.ts";
 import { type SidecarDefinition, sidecarDefinitionError } from "../src/desktop/sidecar.ts";
 import { createSidecarHost } from "../src/desktop/sidecar-host.ts";
 import {
@@ -29,13 +30,9 @@ import {
 /** Absolute file URL to `src/desktop/sidecar-worker.ts` so temp worker scripts can import it. */
 const SIDECAR_WORKER_MODULE_URL = new URL("../src/desktop/sidecar-worker.ts", import.meta.url).href;
 
-/** Poll until `predicate` is true or `timeoutMs` elapses. */
-async function until(predicate: () => boolean, timeoutMs = 5_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!predicate()) {
-    if (Date.now() > deadline) throw new Error(`condition not met within ${timeoutMs} ms`);
-    await new Promise((r) => setTimeout(r, 10));
-  }
+/** Poll until `predicate` is true or the CI/coverage-scaled `timeoutMs` elapses. */
+function until(predicate: () => boolean, timeoutMs = 5_000): Promise<void> {
+  return waitFor(predicate, { timeoutMs, label: "worker sidecar condition" });
 }
 
 /** Write a temporary worker module into a fresh temp dir and return `{ dir, file, url }`. */

@@ -7,6 +7,7 @@
 
 import { assert, assertEquals, assertStringIncludes, assertThrows } from "@std/assert";
 import { join } from "@std/path";
+import { waitFor as sharedWaitFor } from "./helpers/wait-for.ts";
 import {
   DESKTOP_NOTIFICATION_SHIM_JS,
   installDesktopNotificationShim,
@@ -39,6 +40,7 @@ function fakeOs(options: FakeOsOptions = {}) {
   const cancelled: string[] = [];
   const listeners = new Map<string, (e: Event) => void>();
   let answer: (state: string) => void = () => {};
+  let requested = false;
   const notifications: DesktopNotificationsApi = {
     capabilities: () => ({ show: true, schedule: true, actions: true, clicks: true }),
     schedule: (o) => {
@@ -55,10 +57,12 @@ function fakeOs(options: FakeOsOptions = {}) {
       if (at >= 0) scheduled.splice(at, 1);
       cancelled.push(tag);
     },
-    requestPermission: () =>
-      options.permission === "never"
+    requestPermission: () => {
+      requested = true;
+      return options.permission === "never"
         ? new Promise<string>((resolve) => void (answer = resolve))
-        : Promise.resolve(options.permission ?? "granted"),
+        : Promise.resolve(options.permission ?? "granted");
+    },
   };
   const api: DesktopAppApi = {
     notifications,
@@ -69,7 +73,15 @@ function fakeOs(options: FakeOsOptions = {}) {
     listeners.get("notificationresponse")!(
       new CustomEvent("notificationresponse", { detail: { tag, action: null, data } }),
     );
-  return { api, scheduled, silent, cancelled, click, answer: (state: string) => answer(state) };
+  return {
+    api,
+    scheduled,
+    silent,
+    cancelled,
+    click,
+    answer: (state: string) => answer(state),
+    permissionRequested: () => requested,
+  };
 }
 
 // deno-lint-ignore no-explicit-any
@@ -78,7 +90,13 @@ type Page = any;
 /** A page global with the shim installed, wired to a bridge over the real capability. */
 function page(options: FakeOsOptions & { permissionTimeoutMs?: number } = {}) {
   const os = fakeOs(options);
-  const cap = notificationsCapability({ api: os.api, autoTopUp: false });
+  const cap = notificationsCapability({
+    api: os.api,
+    autoTopUp: false,
+    ...(options.permissionTimeoutMs !== undefined
+      ? { permissionTimeoutMs: options.permissionTimeoutMs }
+      : {}),
+  });
   const bridge = createDesktopBridge([cap]);
   const streams: AbortController[] = [];
   const timers: Array<() => void> = [];
@@ -121,15 +139,22 @@ function page(options: FakeOsOptions & { permissionTimeoutMs?: number } = {}) {
   };
   installDesktopNotificationShim(g, options.permissionTimeoutMs);
   const end = async () => {
+    // Release any pending OS permission prompt so the capability's timeout timer never lingers.
+    os.answer("prompt");
     for (const s of streams) s.abort();
-    await settle();
+    await settle(20);
   };
   return { g, os, timers, delays, end };
 }
 
-/** Let the shim's promise chains (RPC → bridge → capability) run. */
-async function settle(ms = 100): Promise<void> {
+/** Let the shim's promise chains (RPC → bridge → capability) run (for negative checks). */
+async function settle(ms = 50): Promise<void> {
   await new Promise((r) => setTimeout(r, ms));
+}
+
+/** Poll until `check()` is true, using the CI/coverage-scaled shared helper. */
+function waitFor(check: () => boolean, what: string, timeoutMs = 5_000): Promise<void> {
+  return sharedWaitFor(check, { timeoutMs, intervalMs: 5, label: what });
 }
 
 Deno.test("Notification shim: permission starts default; requestPermission asks the OS", async () => {
@@ -144,7 +169,7 @@ Deno.test("Notification shim: permission starts default; requestPermission asks 
     const state = await g.Notification.requestPermission((s: string) => (viaCallback = s));
     assertEquals(state, "granted");
     assertEquals(g.Notification.permission, "granted");
-    await settle(0);
+    await waitFor(() => viaCallback === "granted", "requestPermission callback");
     assertEquals(viaCallback, "granted");
   } finally {
     await end();
@@ -158,7 +183,7 @@ Deno.test("Notification shim: not granted → error event, nothing posted", asyn
     const n = new g.Notification("Hi");
     n.onerror = () => events.push("onerror");
     n.addEventListener("show", () => events.push("show"));
-    await settle();
+    await waitFor(() => events.length === 1, "onerror event");
     assertEquals(events, ["onerror"]);
     assertEquals(os.scheduled.length, 0);
     assertThrows(() => new g.Notification(), TypeError);
@@ -176,7 +201,7 @@ Deno.test("Notification shim: show, tag replacement, close", async () => {
     a.onshow = () => events.push("a:show");
     a.onclose = () => events.push("a:close");
     assertEquals([a.title, a.body, a.tag, a.data.n], ["Build", "running", "build", 1]);
-    await settle();
+    await waitFor(() => events.length === 1 && os.scheduled.length === 1, "a:show");
     assertEquals(events, ["a:show"]);
     assertEquals(os.scheduled.length, 1);
     const tag = os.scheduled[0].tag;
@@ -186,20 +211,23 @@ Deno.test("Notification shim: show, tag replacement, close", async () => {
     // Same tag: the OS notification is replaced, the old object gets no close event.
     const b = new g.Notification("Build", { body: "done", tag: "build" });
     b.addEventListener("close", () => events.push("b:close"));
-    await settle();
+    await waitFor(
+      () => os.scheduled.length === 1 && os.scheduled[0].body === "done",
+      "same-tag replacement",
+    );
     assertEquals(os.scheduled.map((e) => [e.tag, e.body]), [[tag, "done"]]);
     a.close(); // a no-op: it was replaced
     assertEquals(events, ["a:show"]);
 
     b.close();
     assertEquals(events, ["a:show", "b:close"]);
-    await settle();
+    await waitFor(() => os.scheduled.length === 0 && os.cancelled.includes(tag), "b cancel");
     assertEquals(os.scheduled.length, 0);
     assert(os.cancelled.includes(tag));
     // Untagged notifications get keys of their own.
     new g.Notification("one");
     new g.Notification("two");
-    await settle();
+    await waitFor(() => os.scheduled.length === 2, "two untagged notifications");
     assertEquals(new Set(os.scheduled.map((e) => e.tag)).size, 2);
   } finally {
     await end();
@@ -214,10 +242,10 @@ Deno.test("Notification shim: an OS click fires onclick + click on the live obje
     const n = new g.Notification("Reply", { tag: "msg-7" });
     n.onclick = (e: Event) => clicks.push(`onclick:${e.type}:${e.cancelable}`);
     n.addEventListener("click", () => clicks.push("listener"));
-    await settle();
+    await waitFor(() => os.scheduled.length === 1, "reply notification scheduled");
     const { tag, data } = os.scheduled[0];
     os.click(tag, data);
-    await settle(150);
+    await waitFor(() => clicks.length === 2, "onclick + click listener");
     assertEquals(clicks, ["onclick:click:true", "listener"]);
 
     // The app's own notification queue never sees a web notification's click.
@@ -226,7 +254,7 @@ Deno.test("Notification shim: an OS click fires onclick + click on the live obje
     // A click for a notification this page no longer has reaches nothing.
     n.close();
     os.click(tag, data);
-    await settle(150);
+    await settle();
     assertEquals(clicks.length, 2);
   } finally {
     await end();
@@ -263,7 +291,7 @@ Deno.test("Notification shim: a denied OS permission → permission denied, erro
     const n = new g.Notification("t", { body: null, silent: false, timestamp: 5, icon: "i.png" });
     assertEquals([n.body, n.silent, n.timestamp, n.icon, n.dir], ["", false, 5, "i.png", "auto"]);
     n.onerror = () => events.push("error");
-    await settle();
+    await waitFor(() => events.length === 1, "denied error event");
     assertEquals(events, ["error"]);
     assertEquals(os.scheduled.length, 0);
   } finally {
@@ -280,12 +308,12 @@ Deno.test("Notification shim: a post the OS refuses → error event, its clicks 
     n.onshow = () => events.push("show");
     n.onerror = () => events.push("error");
     n.onclick = () => events.push("click");
-    await settle();
+    await waitFor(() => events.length === 1, "refused error event");
     assertEquals(events, ["error"]);
     assertEquals(os.scheduled.length, 0);
     // A click the OS might still report for it finds no live object; close() is a no-op.
     os.click(`denext-web-${n.__key}`, { denext: { w: n.__key } });
-    await settle(150);
+    await settle();
     n.close();
     assertEquals(events, ["error"]);
   } finally {
@@ -303,11 +331,11 @@ Deno.test("Notification shim: a throwing onclick still reaches the listeners; th
       throw new Error("handler bug");
     };
     n.addEventListener("click", () => clicks.push("listener"));
-    await settle();
+    await waitFor(() => os.scheduled.length === 1, "boom notification scheduled");
     const { tag, data } = os.scheduled[0];
     const before = timers.length;
     os.click(tag, data);
-    await settle(150);
+    await waitFor(() => clicks.length === 1 && timers.length === before + 1, "click + rethrow");
     assertEquals(clicks, ["listener"]);
     // The handler's error is not swallowed: it is rethrown from a timer, as a browser reports it.
     assertEquals(timers.length, before + 1);
@@ -388,18 +416,22 @@ Deno.test("Notification shim: the event stream retries with backoff, and stops o
     () => new Response(null, { status: statuses.shift() ?? 404 }),
   );
   new g.Notification("one");
-  await settle(20);
+  await waitFor(
+    () => calls.filter((c) => c === "events").length === 1 && timers.length === 1,
+    "first event-stream retry timer",
+  );
   // A server error: retried after 1 s.
   assertEquals(calls.filter((c) => c === "events").length, 1);
   assertEquals(timers.map((t) => t.ms), [1000]);
   // The retry gets 403 (the token was refused): no further retry.
   timers[0].fn();
-  await settle(20);
+  await waitFor(() => calls.filter((c) => c === "events").length === 2, "403 stream retry");
+  await settle();
   assertEquals(calls.filter((c) => c === "events").length, 2);
   assertEquals(timers.length, 1);
   // A second notification does not open another stream.
   new g.Notification("two");
-  await settle(20);
+  await settle();
   assertEquals(calls.filter((c) => c === "events").length, 2);
 });
 
@@ -413,43 +445,49 @@ Deno.test("Notification shim: webtap frames are parsed defensively; a failed tak
   const clicks: string[] = [];
   const n = new g.Notification("Reply", { tag: "reply" });
   n.onclick = () => clicks.push("click");
-  await settle(20);
+  await waitFor(
+    () => calls.includes("events") && calls.includes("webShow"),
+    "initial stream + webShow",
+  );
   const take = () => calls.filter((c) => c === "webTake").length;
 
   // Not a frame, another capability's event, a split line: none of them takes the queue.
   s.write('data: {not json "webtap"\n');
   s.write('data: {"cap":"other","event":"webtap"}\n');
   s.write('event: ping\ndata: {"cap":"notifications","ev');
-  await settle(20);
+  await settle();
   assertEquals(take(), 0);
 
   // The rest of the split frame (CRLF): one take, with an unknown key and a null entry skipped.
   takes.push({ ok: true, data: [{ key: "nobody" }, null, { key: n.__key }] });
   s.write('ent":"webtap"}\r\n');
-  await settle(20);
+  await waitFor(() => take() === 1 && clicks.length === 1, "split webtap frame");
   assertEquals([take(), clicks.length], [1, 1]);
 
   // A take the bridge refuses (no code) or answers with a non-list: nothing fires, nothing throws.
   takes.push({ ok: false }, { ok: true, data: null });
   s.write('data: {"cap":"notifications","event":"webtap"}\n');
   s.write('data: {"cap":"notifications","event":"webtap"}\n');
-  await settle(20);
+  await waitFor(() => take() === 3, "two rejected/null takes");
   assertEquals([take(), clicks.length], [3, 1]);
 
   // The stream ends: reconnect after 1 s.
   assertEquals(timers.length, 0);
   s.close();
-  await settle(20);
+  await waitFor(() => timers.length === 1, "reconnect timer after stream close");
   assertEquals(timers.map((t) => t.ms), [1000]);
 });
 
 Deno.test("Notification shim: an endless unterminated line is cut off and the stream reopened", async () => {
   const s = stream();
-  const { g, timers } = scripted(answers(() => ({ ok: true, data: [] })), () => s.response());
+  const { g, calls, timers } = scripted(
+    answers(() => ({ ok: true, data: [] })),
+    () => s.response(),
+  );
   new g.Notification("big");
-  await settle(20);
+  await waitFor(() => calls.includes("events"), "event stream opened");
   s.write("data: " + "x".repeat(1048576));
-  await settle(20);
+  await waitFor(() => s.cancelled() && timers.length === 1, "oversized stream cancelled");
   assert(s.cancelled(), "the oversized stream was not cancelled");
   assertEquals(timers.map((t) => t.ms), [1000]);
 });
@@ -463,13 +501,13 @@ Deno.test("Notification shim: a failed RPC keeps the last permission; a failed f
   const events: string[] = [];
   const n = new g.Notification("x");
   n.onerror = () => events.push("error");
-  await settle(20);
+  await waitFor(() => events.length === 1 && timers.length === 1, "error + first retry");
   assertEquals(events, ["error"]);
   assert(!calls.includes("webShow"));
   // The stream's fetch rejected: retried after 1 s, then backed off to 2 s.
   assertEquals(timers.map((t) => t.ms), [1000]);
   timers[0].fn();
-  await settle(20);
+  await waitFor(() => timers.length === 2, "second backed-off retry");
   assertEquals(timers.map((t) => t.ms), [1000, 2000]);
 });
 
@@ -481,7 +519,10 @@ Deno.test("Notification shim: an OS that never answers requestPermission → def
     let settled: string | undefined;
     const asked = g.Notification.requestPermission((s: string) => (viaCallback = s));
     void asked.then((s: string) => (settled = s));
-    await settle();
+    await waitFor(
+      () => delays.length === 1 && os.permissionRequested(),
+      "permission timeout timer + OS prompt",
+    );
     assertEquals(settled, undefined); // still waiting for the OS
     // The bound: 20 s by default (the only pending timer; the startup query was answered).
     assertEquals(delays, [20000]);
@@ -490,19 +531,22 @@ Deno.test("Notification shim: an OS that never answers requestPermission → def
     n.onerror = () => events.push("error");
     timers[0]();
     assertEquals(await asked, "default");
-    await settle(0);
+    await waitFor(
+      () => settled === "default" && viaCallback === "default",
+      "requestPermission resolution",
+    );
     assertEquals([settled, viaCallback, g.Notification.permission], [
       "default",
       "default",
       "default",
     ]);
     // A notification made meanwhile waited for that answer: not granted → error, nothing posted.
-    await settle();
+    await waitFor(() => events.length === 1, "waiting notification error");
     assertEquals(events, ["error"]);
     assertEquals(os.scheduled.length, 0);
     // The OS answers late: the permission follows it.
     os.answer("granted");
-    await settle();
+    await waitFor(() => g.Notification.permission === "granted", "late OS permission answer");
     assertEquals(g.Notification.permission, "granted");
   } finally {
     await end();
@@ -513,9 +557,13 @@ Deno.test("Notification shim: the permission bound is configurable; a prompt ans
   const slow = page({ permission: "never", permissionTimeoutMs: 50 });
   try {
     const asked = slow.g.Notification.requestPermission();
-    await settle();
+    await waitFor(
+      () => slow.delays.length === 1 && slow.os.permissionRequested(),
+      "configurable permission bound timer + OS prompt",
+    );
     assertEquals(slow.delays, [50]);
-    await asked; // answered with the state known so far once the bound passes (its timer ends)
+    slow.timers[0]();
+    assertEquals(await asked, "default"); // answered with the state known so far once the bound passes
   } finally {
     await slow.end();
   }
@@ -592,7 +640,7 @@ Deno.test("Notification shim: silent: true posts the OS notification without a s
     await g.Notification.requestPermission();
     new g.Notification("loud", { tag: "a" });
     new g.Notification("quiet", { tag: "b", silent: true });
-    await settle();
+    await waitFor(() => os.scheduled.length === 2, "loud and quiet notifications");
     assertEquals(os.scheduled.map((e) => e.title).sort(), ["loud", "quiet"]);
     const quiet = os.scheduled.find((e) => e.title === "quiet")!;
     assertEquals(os.silent, [quiet.tag]);

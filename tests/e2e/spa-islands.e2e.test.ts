@@ -40,8 +40,9 @@ Deno.test({
       }
     });
 
-    const page = await browser.newPage(server.origin + "/");
+    const page = await browser.newPage();
     const errors = collectConsoleErrors(page);
+    await page.goto(server.origin + "/");
 
     await t.step("the app is interactive before any deferred component mounts", async () => {
       await pollFor(page, exists("counter"));
@@ -81,6 +82,17 @@ Deno.test({
     await t.step("client:interaction mounts on the first click on its placeholder", async () => {
       assertEquals(await page.evaluate(exists("panel")), false);
       await page.evaluate(`window.scrollTo(0, 0)`);
+      // Wait for the scroll back from the 3000px spacer to commit so the placeholder button is
+      // back inside the viewport before reading its coordinates and clicking it.
+      await pollFor(
+        page,
+        `(() => { const el = document.querySelector('[data-testid="open"]'); if (!el) return false; ` +
+          `const r = el.getBoundingClientRect(); ` +
+          `return window.scrollY === 0 && r.height > 0 && r.top >= 0 && r.bottom <= window.innerHeight; })()`,
+      );
+      await page.evaluate(
+        `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`,
+      );
       // A real (trusted) click at a human pace: pointerdown, mousedown, focus, then — once the
       // component's chunk has loaded — pointerup, mouseup, click. The mount waits for
       // the release, so the click lands on the placeholder and is replayed.

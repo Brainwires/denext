@@ -8,6 +8,20 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [5.1.1] - 2026-12-24
+
+### Added
+
+- **Preact `render-to-string` Progressive Suspense Streaming (`denext/preact/render-to-string` & `/stream-node`)**: `renderToReadableStream` and `renderToPipeableStream` now flush shell fallbacks immediately, stream out-of-order and nested `<template>` chunks progressively with `nonce` / `signal` / `onError` support, and hold `</body></html>` until all Suspense boundaries settle.
+- **Lean 4 Formal Verification for `DNXD` & `DXBF`**: Added 45 zero-`sorry` theorems in `specs/lean/DenextSecurity/DeltaUpdater.lean` and `specs/lean/DenextSecurity/BinaryChannel.lean` (verified with clean `#print axioms` audits) and 947 differential oracle checks cross-checking live `src/desktop/updater-delta.ts` and `src/desktop/binary-channel.ts` against the compiled Lean oracle binary.
+
+### Fixed
+
+- **Top-100 Node.js Ecosystem Matrix (`100/100` Passing) & Harness Diagnostics**: Refreshed `site/app/docs/node-scorecard/data.json` to **100/100 tested & passing** (`0` failed, `0` pending), added per-package `--allow-scripts` support (`canvas`) and peer-dep smoke fixes (`tsup`, `unbuild`), read `denextVersion` dynamically from `src/version.ts`, and surfaced full `--allow-scripts` / sandbox / jail stderr diagnostics on failure.
+- **Security Alerts in Examples & Benches**: Cleared **95 of 99** open Dependabot alerts (`0` critical remaining) across `bench/package.json`, `examples/{mobile,native-views,expo-app,scroll-bench}` lockfiles, and `examples/scroll-bench/native/Gemfile`.
+- **Test Stability, Anti-Flake Ratchet & 100% Coverage Floor**: Added shared CI/coverage-scaled polling helpers (`tests/helpers/wait-for.ts`) with a permanent anti-flake ratchet (`tests/wait-for-ratchet.test.ts`), migrated desktop/sidecar/window test suites off unscaled 5 s pollers, eliminated timing races in `reanimated.e2e.test.ts`, `spa-islands.e2e.test.ts`, `desktop-notification-shim.test.ts` (also removing a latent 30 s timer stall), and `mvu-snippets-check.test.ts`, and raised the last 2 files below the 85% floor (`src/cli/windows-command-line.ts` and `packages/pages-router/src/static-dir.ts`) to 100% line/branch/function coverage.
+- **Verified Host Benchmarks & Roadmap Cleanup**: Embedded measured Apple M5 Pro host benchmarks in `/docs/vs-tauri-electron` and retired pre-5.0 tracking in `ROADMAP.md`.
+
 ## [5.1.0] - 2026-12-23
 
 ### Added
@@ -24125,7 +24139,8 @@ reconciler, the router, the middleware runner, **and** the linter together.
   `notFound()`, middleware, client navigation, and the lint plugin — 75 passing.
   Ships a tiny in-memory DOM shim so reconciler tests need no third-party DOM.
 
-[Unreleased]: https://github.com/Brainwires/denext/compare/v5.1.0...development
+[Unreleased]: https://github.com/Brainwires/denext/compare/v5.1.1...development
+[5.1.1]: https://jsr.io/@denext/denext@5.1.1
 [5.1.0]: https://jsr.io/@denext/denext@5.1.0
 [5.0.1]: https://jsr.io/@denext/denext@5.0.1
 [5.0.0]: https://jsr.io/@denext/denext@5.0.0

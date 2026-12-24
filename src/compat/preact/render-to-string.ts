@@ -11,13 +11,14 @@
  * - text and attribute values escape only `&`, `<` and `"`;
  * - a style object's declarations each end with `;`;
  * - no Suspense markers, except `<!--$s-->…<!--/$s-->` around a boundary that suspended in an
- *   async render, and a synchronous render that suspends throws (use `renderToStringAsync`).
+ *   async render, and a synchronous render that suspends throws (use `renderToStringAsync`);
+ * - `renderToReadableStream` streams the shell with fallbacks first and flushes each suspended
+ *   Suspense boundary as it resolves (with the optional CSP `nonce` on its inline reveal script).
  *
  * Differences: attributes keep denext's order (Preact writes an `<option>`'s `selected` first),
  * camelCase SVG presentation attributes are always hyphenated (`stroke-width`), a defaulted
- * `<input>` value yields to a controlled one (Preact writes both), the `context` argument (a
- * legacy context object) is ignored, and `renderToReadableStream` sends the whole document once
- * every boundary has resolved instead of streaming fallbacks first.
+ * `<input>` value yields to a controlled one (Preact writes both), and the `context` argument (a
+ * legacy context object) is ignored.
  *
  * @module
  */
@@ -25,58 +26,10 @@
 import type { VNode } from "../../jsx/types.ts";
 import {
   type FlavoredRenderOptions,
-  type MarkupFlavor,
   renderToString as renderAsync,
   renderToStringSync,
-  serializeAttributes,
 } from "../../jsx/render-to-string.ts";
-import { booleanAttrName } from "../../jsx/dom-attributes.ts";
-
-const PREACT_TEXT_ESCAPE = /[&<"]/g;
-const PREACT_ENTITIES: Record<string, string> = { "&": "&amp;", "<": "&lt;", '"': "&quot;" };
-
-/** Preact's text / attribute escaping: `&`, `<` and `"` only. */
-function preactEscape(value: string): string {
-  return value.replace(PREACT_TEXT_ESCAPE, (c) => PREACT_ENTITIES[c]);
-}
-
-/** `props` with `className` dropped under a `class`, and boolean props lowercased. */
-function preactProps(props: Record<string, unknown>): Record<string, unknown> {
-  const out = { ...props };
-  if (out.class !== undefined) delete out.className;
-  for (const name in props) {
-    const lower = name.toLowerCase();
-    if (lower === name || booleanAttrName(name) === undefined) continue;
-    delete out[name];
-    out[lower] = props[name];
-  }
-  return out;
-}
-
-/**
- * The attribute text in Preact's form. Every value denext writes is double-quoted with `"`
- * escaped, so an empty value (`=""`) and the `&gt;` / `&#39;` entities are only ever its own.
- */
-function preactAttributes(props: Record<string, unknown>, tag: string): string {
-  return serializeAttributes(preactProps(props), tag)
-    .replace(/ ([^\s="]+)=""/g, " $1")
-    .replace(/&gt;|&#39;/g, (m) => (m === "&gt;" ? ">" : "'"))
-    .replace(/ style="([^"]*[^;"])"/, ' style="$1;"');
-}
-
-/** The message preact-render-to-string throws when a synchronous render suspends. */
-const SYNC_SUSPENDED = 'Use "renderToStringAsync" for suspenseful rendering.';
-
-/** Preact's markup conventions for denext's server renderer. */
-const PREACT_MARKUP: MarkupFlavor = {
-  text: preactEscape,
-  attributes: preactAttributes,
-  voidClose: "/",
-  suspendedMarks: ["<!--$s-->", "<!--/$s-->"],
-  syncSuspended() {
-    throw new Error(SYNC_SUSPENDED);
-  },
-};
+import { createPreactStream, PREACT_MARKUP } from "./render-to-stream.ts";
 
 /** The render options that select Preact's markup. */
 const PREACT_RENDER: FlavoredRenderOptions = { markup: PREACT_MARKUP };
@@ -121,43 +74,36 @@ export function renderToStringAsync(
 
 /** Options of {@link renderToReadableStream}. */
 export interface RenderToReadableStreamOptions {
-  /** A nonce for inline scripts (denext's stream writes none). */
+  /** A CSP nonce added to the inline swap `<script>` emitted when Suspense boundaries stream. */
   nonce?: string;
+  /** Aborts streaming when signaled; pending boundaries stop being flushed. */
+  signal?: AbortSignal;
+  /** Called on a shell or streamed-boundary render error. */
+  onError?: (error: unknown) => void;
 }
 
-/** The stream {@link renderToReadableStream} returns: `allReady` settles once it is written. */
+/** The stream {@link renderToReadableStream} returns: `allReady` settles once every boundary rendered. */
 export interface RenderStream extends ReadableStream<Uint8Array> {
-  /** Resolves when the whole document has been enqueued (rejects with a render error). */
+  /** Resolves when the shell and every Suspense boundary have rendered (rejects on shell error or abort). */
   allReady: Promise<void>;
 }
 
 /**
- * Render a tree to a stream of UTF-8 HTML (`preact-render-to-string/stream`). denext writes
- * the document once every Suspense boundary has resolved, as {@link renderToStringAsync} does.
+ * Render a tree to a streaming UTF-8 HTML `ReadableStream` (`preact-render-to-string/stream`).
+ * Flushes the shell with fallbacks first while suspended Suspense boundaries resolve, then
+ * streams each resolved boundary as a `<template>` revealed by one inline script (carrying
+ * `options.nonce` when set). Awaiting `stream.allReady` before reading settles every boundary
+ * first and writes them inline without fallback placeholders or scripts.
  *
  * @param vnode The tree.
- * @param _options Stream options (`nonce`; unused, no inline script is written).
+ * @param options Stream options (`nonce`, `signal`, `onError`).
  * @param _context A legacy context object (ignored on denext).
  * @returns The stream, with `allReady`.
  */
 export function renderToReadableStream(
   vnode: VNode,
-  _options?: RenderToReadableStreamOptions,
+  options?: RenderToReadableStreamOptions,
   _context?: unknown,
 ): RenderStream {
-  const html = renderToStringAsync(vnode);
-  const stream = new ReadableStream<Uint8Array>({
-    async start(controller) {
-      try {
-        controller.enqueue(new TextEncoder().encode(await html));
-        controller.close();
-      } catch (err) {
-        controller.error(err);
-      }
-    },
-  });
-  const allReady = html.then(() => {});
-  // Unobserved, a failed render still errors the stream; don't also surface an unhandled rejection.
-  allReady.catch(() => {});
-  return Object.assign(stream, { allReady });
+  return createPreactStream(vnode, options).stream;
 }

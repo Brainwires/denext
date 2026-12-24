@@ -6,6 +6,7 @@
 // everything before the quit goes through — against fake runtime windows and a fake `Deno.desktop`.
 
 import { assert, assertEquals } from "@std/assert";
+import { waitFor } from "./helpers/wait-for.ts";
 import type { DesktopCapability, DesktopExtensionHost } from "../src/desktop/extension.ts";
 import type { DesktopAppApi } from "../src/desktop/launch-events.ts";
 import { createWindowController } from "../src/desktop/caps/window.ts";
@@ -73,13 +74,9 @@ function quittingApi(windows: () => readonly EventTarget[]) {
   return { api, quits };
 }
 
-/** Wait for `cond`, up to `ms`. */
-async function until(cond: () => boolean, ms = 5_000): Promise<void> {
-  const end = Date.now() + ms;
-  while (!cond()) {
-    if (Date.now() > end) throw new Error("timed out waiting");
-    await new Promise((r) => setTimeout(r, 2));
-  }
+/** Wait for `cond`, up to CI/coverage-scaled `ms`. */
+function until(cond: () => boolean, ms = 5_000): Promise<void> {
+  return waitFor(cond, { timeoutMs: ms, intervalMs: 2, label: "owned resources condition" });
 }
 
 Deno.test("owned resources over the lifecycle: detach on close, reattach by key, dispose on quit", async () => {

@@ -11,6 +11,7 @@
 import { assert, assertEquals, assertMatch, assertRejects } from "@std/assert";
 import { fromFileUrl, join } from "@std/path";
 import process from "node:process";
+import { waitUntil } from "./helpers/wait-for.ts";
 import {
   detachedOptions,
   isDetachedSidecar,
@@ -76,14 +77,9 @@ function tempDir(prefix: string): Promise<string> {
 /** Sleep `ms`. */
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Poll `check` every 50 ms until it is true or `ms` passed; resolves whether it became true. */
-async function waitFor(check: () => boolean | Promise<boolean>, ms: number): Promise<boolean> {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
-    if (await check()) return true;
-    await sleep(50);
-  }
-  return await check();
+/** Poll `check` every 50 ms until it is true or the CI/coverage-scaled `ms` elapses. */
+function waitFor(check: () => boolean | Promise<boolean>, ms: number): Promise<boolean> {
+  return waitUntil(check, { timeoutMs: ms, intervalMs: 50 });
 }
 
 // ── the definition ───────────────────────────────────────────────────────────────────────────

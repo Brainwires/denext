@@ -5,6 +5,7 @@
 
 import { assertEquals } from "@std/assert";
 import { fileUrlCheckEnv } from "./helpers/file-url-check-env.ts";
+import { quietDeno } from "./helpers/quiet-deno.ts";
 
 const ROOT = new URL("../", import.meta.url);
 const at = (p: string) => new URL(p, ROOT).href;
@@ -43,15 +44,11 @@ async function check(source: string): Promise<{ code: number; out: string }> {
       }),
     );
     await Deno.writeTextFile(`${dir}/snippet.tsx`, source);
-    const { code, stdout, stderr } = await new Deno.Command(Deno.execPath(), {
-      args: ["check", "--quiet", `--config=${dir}/deno.json`, `${dir}/snippet.tsx`],
-      cwd: dir,
-      env: fileUrlCheckEnv(),
-      stdout: "piped",
-      stderr: "piped",
-    }).output();
-    const dec = new TextDecoder();
-    return { code, out: dec.decode(stdout) + dec.decode(stderr) };
+    const { code, stdout, stderr } = await quietDeno(
+      ["check", "--quiet", `--config=${dir}/deno.json`, `${dir}/snippet.tsx`],
+      { cwd: dir, env: fileUrlCheckEnv() },
+    );
+    return { code, out: stdout + stderr };
   } finally {
     await Deno.remove(dir, { recursive: true });
   }

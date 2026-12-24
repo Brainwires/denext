@@ -15,6 +15,7 @@
 
 import { fromFileUrl, join } from "@std/path";
 import { detectRuntimeIdentity } from "../../benchmarks/lib/adapters.ts";
+import { VERSION as DENEXT_VERSION } from "../../src/version.ts";
 import { toolchainDeno } from "../test-run.ts";
 
 const CATALOG_PATH = fromFileUrl(new URL("./node-ecosystem-packages.json", import.meta.url));
@@ -32,6 +33,7 @@ export interface EcosystemPackage {
   version: string;
   description: string;
   nativeAddon: boolean;
+  allowScripts?: string[];
   smokeCode: string;
   notes?: string;
 }
@@ -57,6 +59,7 @@ export interface PackageRunResult {
   status: PackageStatus;
   durationMs: number;
   error?: string;
+  diagnostics?: string;
   notes?: string;
   testedAt?: string;
   os?: string;
@@ -147,6 +150,7 @@ export interface MatrixCliFlags {
   updateScorecard?: string;
   mergeInputs: string[];
   currentDeno: boolean;
+  allowScripts: boolean;
 }
 
 function splitCsv(raw: string): string[] {
@@ -184,6 +188,9 @@ const BOOL_MATRIX_FLAGS: Record<string, (f: MatrixCliFlags) => void> = {
   },
   "--current-deno": (f) => {
     f.currentDeno = true;
+  },
+  "--allow-scripts": (f) => {
+    f.allowScripts = true;
   },
 };
 
@@ -226,6 +233,7 @@ export function parseMatrixFlags(args: readonly string[]): MatrixCliFlags {
     concurrency: 4,
     mergeInputs: [],
     currentDeno: false,
+    allowScripts: false,
   };
 
   for (let i = 0; i < args.length; i++) {
@@ -437,7 +445,7 @@ export function buildScorecardData(
   return {
     schema: 1,
     updatedAt: now,
-    denextVersion: meta?.denextVersion ?? existing?.denextVersion ?? "5.0.1",
+    denextVersion: meta?.denextVersion ?? DENEXT_VERSION,
     runtimeVersion,
     targetNodeVersion: catalog.targetNodeVersion,
     officialNodeSuite: existing?.officialNodeSuite ?? {
@@ -488,10 +496,115 @@ export function buildScorecardData(
   };
 }
 
+const ANSI_RE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*[A-Za-z]`, "g");
+const SPINNER_LINE_RE = /^(?:Download|Initialize)\s+[▰▱]+/;
+const LOCK_NOISE_RE = /^Blocking waiting for file lock on /i;
+const KEY_ERROR_RE =
+  /^(?:Caused by:|error:|TypeError:|Error:|SyntaxError:|RangeError:|ReferenceError:)/i;
+const SECONDARY_ERROR_RE =
+  /Cannot find module|Node-API addons|Ignored build scripts|Skipping optional dependency|--allow-scripts|sandbox|jail|permission denied|lifecycle script/i;
+const CONTEXT_HINT_RE =
+  /Ignored build scripts|deno approve-scripts|--allow-scripts|Skipping optional dependency|sandbox|jail|lifecycle script/i;
+const MAX_DIAGNOSTICS_CHARS = 4000;
+
+/** Remove ANSI escape codes and collapse spinner progress artifacts while keeping diagnostics intact. */
+export function sanitizeCommandOutput(raw: string): string {
+  const noAnsi = raw.replace(ANSI_RE, "").replace(/\r\n/g, "\n");
+  const out: string[] = [];
+  for (const rawLine of noAnsi.split("\n")) {
+    const segments = rawLine.split("\r").map((s) => s.trimEnd()).filter(Boolean);
+    for (const seg of segments) {
+      if (SPINNER_LINE_RE.test(seg.trim())) continue;
+      out.push(seg);
+    }
+  }
+  return out.join("\n").trim();
+}
+
+function truncateDiagnostics(text: string): string {
+  if (text.length <= MAX_DIAGNOSTICS_CHARS) return text;
+  const head = Math.floor(MAX_DIAGNOSTICS_CHARS * 0.6);
+  const tail = MAX_DIAGNOSTICS_CHARS - head - 40;
+  return `${text.slice(0, head)}\n... [truncated ${
+    text.length - MAX_DIAGNOSTICS_CHARS
+  } chars] ...\n${text.slice(text.length - tail)}`;
+}
+
+/** Extract a concise 1-line summary plus full sanitized stderr/stdout diagnostics for a failed smoke run. */
+export function extractFailureDiagnostics(
+  stderrRaw: string,
+  stdoutRaw: string,
+  exitCode: number,
+): { error: string; diagnostics: string } {
+  const stderr = sanitizeCommandOutput(stderrRaw);
+  const stdout = sanitizeCommandOutput(stdoutRaw);
+  const combinedParts: string[] = [];
+  if (stderr) combinedParts.push(stdout ? `[stderr]\n${stderr}` : stderr);
+  if (stdout) combinedParts.push(stderr ? `[stdout]\n${stdout}` : stdout);
+  const diagnostics = truncateDiagnostics(
+    combinedParts.join("\n\n") || `Process exited with code ${exitCode} (no output)`,
+  );
+
+  const lines = `${stderr}\n${stdout}`
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && !LOCK_NOISE_RE.test(l));
+
+  const primary = lines.find((l) => KEY_ERROR_RE.test(l)) ??
+    lines.find((l) => SECONDARY_ERROR_RE.test(l)) ??
+    lines[0] ??
+    `exit code ${exitCode}`;
+
+  const hint = lines.find((l) => l !== primary && CONTEXT_HINT_RE.test(l));
+  const summary = hint && !primary.includes(hint) ? `${primary} (${hint})` : primary;
+  return { error: summary.slice(0, 300), diagnostics };
+}
+
+/** Build the `deno run` argument vector for a package smoke test. */
+export function buildSmokeCommandArgs(
+  pkg: Pick<EcosystemPackage, "allowScripts">,
+  entry: string,
+  opts?: { allowScripts?: boolean },
+): string[] {
+  const args = [
+    "run",
+    "-A",
+    "--no-config",
+    "--no-lock",
+    "--node-modules-dir=auto",
+  ];
+  if (opts?.allowScripts) {
+    args.push("--allow-scripts");
+  } else if (pkg.allowScripts && pkg.allowScripts.length > 0) {
+    args.push(`--allow-scripts=${pkg.allowScripts.join(",")}`);
+  }
+  args.push(entry);
+  return args;
+}
+
+/** Format human-readable CLI lines for a run result, printing full diagnostics on failure. */
+export function formatResultLines(result: PackageRunResult): string[] {
+  const badge = result.status.toUpperCase().padEnd(7);
+  const err = result.error ? ` — ${result.error}` : "";
+  const lines = [
+    `[${badge}] ${result.name.padEnd(32)} ${
+      result.category.padEnd(26)
+    } ${result.durationMs}ms${err}`,
+  ];
+  if ((result.status === "fail" || result.status === "timeout") && result.diagnostics) {
+    lines.push("  --- failure output (stderr/stdout, --allow-scripts / jail diagnostics) ---");
+    for (const diagLine of result.diagnostics.split("\n")) {
+      lines.push(`  | ${diagLine}`);
+    }
+    lines.push("  --- end failure output ---");
+  }
+  return lines;
+}
+
 /** Run an isolated smoke test for a single npm package under `denoBin`. */
 export async function runPackageSmokeTest(
   pkg: EcosystemPackage,
-  opts: { denoBin: string; timeoutMs: number },
+  opts: { denoBin: string; timeoutMs: number; allowScripts?: boolean },
 ): Promise<PackageRunResult> {
   const tmpDir = await Deno.makeTempDir({ prefix: "denext-eco-" });
   const entry = join(tmpDir, "smoke.ts");
@@ -503,15 +616,9 @@ export async function runPackageSmokeTest(
 
   try {
     const cmd = new Deno.Command(opts.denoBin, {
-      args: [
-        "run",
-        "-A",
-        "--no-config",
-        "--no-lock",
-        "--node-modules-dir=auto",
-        entry,
-      ],
+      args: buildSmokeCommandArgs(pkg, entry, { allowScripts: opts.allowScripts }),
       cwd: tmpDir,
+      env: { NO_COLOR: "1" },
       stdin: "null",
       stdout: "piped",
       stderr: "piped",
@@ -533,14 +640,11 @@ export async function runPackageSmokeTest(
         os: `${Deno.build.os}/${Deno.build.arch}`,
       };
     }
-    const errText = new TextDecoder().decode(out.stderr).trim();
-    const lines = errText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-    const keyLine = lines.find((l) =>
-      /^(?:Caused by:|error:|TypeError:|Error:|SyntaxError:)/i.test(l)
-    ) ??
-      lines.find((l) => /Cannot find module|Node-API addons/i.test(l)) ??
-      lines[0];
-    const summaryErr = (keyLine ?? `exit code ${out.code}`).slice(0, 220);
+    const { error, diagnostics } = extractFailureDiagnostics(
+      new TextDecoder().decode(out.stderr),
+      new TextDecoder().decode(out.stdout),
+      out.code,
+    );
     return {
       name: pkg.name,
       category: pkg.category,
@@ -549,7 +653,8 @@ export async function runPackageSmokeTest(
       nativeAddon: pkg.nativeAddon,
       status: "fail",
       durationMs,
-      error: summaryErr,
+      error,
+      diagnostics,
       notes: pkg.notes,
       testedAt: new Date().toISOString(),
       os: `${Deno.build.os}/${Deno.build.arch}`,
@@ -557,6 +662,9 @@ export async function runPackageSmokeTest(
   } catch (err) {
     const durationMs = Math.round(performance.now() - t0);
     const isTimeout = ac.signal.aborted;
+    const message = isTimeout
+      ? `Timed out after ${opts.timeoutMs} ms`
+      : sanitizeCommandOutput(err instanceof Error ? err.message : String(err)).slice(0, 280);
     return {
       name: pkg.name,
       category: pkg.category,
@@ -565,9 +673,8 @@ export async function runPackageSmokeTest(
       nativeAddon: pkg.nativeAddon,
       status: isTimeout ? "timeout" : "fail",
       durationMs,
-      error: isTimeout
-        ? `Timed out after ${opts.timeoutMs} ms`
-        : (err instanceof Error ? err.message : String(err)).slice(0, 280),
+      error: message,
+      diagnostics: message,
       notes: pkg.notes,
       testedAt: new Date().toISOString(),
       os: `${Deno.build.os}/${Deno.build.arch}`,
@@ -636,6 +743,7 @@ if (import.meta.main) {
       }
     }
     const scorecard = buildScorecardData(catalog, mergedResults, existing, {
+      denextVersion: DENEXT_VERSION,
       runtimeVersion: runtime,
       os,
     });
@@ -704,7 +812,12 @@ if (import.meta.main) {
     : await runPool(
       selected,
       flags.concurrency,
-      (pkg) => runPackageSmokeTest(pkg, { denoBin, timeoutMs: flags.timeoutMs }),
+      (pkg) =>
+        runPackageSmokeTest(pkg, {
+          denoBin,
+          timeoutMs: flags.timeoutMs,
+          allowScripts: flags.allowScripts,
+        }),
     );
 
   const { summary, categories } = summarizeMatrixResults(catalog, results);
@@ -728,6 +841,7 @@ if (import.meta.main) {
       // Fresh scorecard
     }
     const scorecard = buildScorecardData(catalog, results, existing, {
+      denextVersion: DENEXT_VERSION,
       runtimeVersion: runtime,
       os: `${Deno.build.os}/${Deno.build.arch}`,
     });
@@ -742,11 +856,9 @@ if (import.meta.main) {
     );
     console.log("=".repeat(80));
     for (const r of results) {
-      const badge = r.status.toUpperCase().padEnd(7);
-      const err = r.error ? ` — ${r.error}` : "";
-      console.log(
-        `[${badge}] ${r.name.padEnd(32)} ${r.category.padEnd(26)} ${r.durationMs}ms${err}`,
-      );
+      for (const line of formatResultLines(r)) {
+        console.log(line);
+      }
     }
     console.log(
       `\nSummary: ${summary.passed}/${summary.total} passed (${summary.passRate}%), ` +

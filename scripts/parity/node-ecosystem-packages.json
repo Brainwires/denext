@@ -342,7 +342,8 @@
       "version": "^8.3.0",
       "description": "Zero-config TypeScript library bundler powered by esbuild",
       "nativeAddon": false,
-      "smokeCode": "import * as tsup from 'npm:tsup@^8.3.0'; if (typeof tsup.build !== 'function') throw new Error('tsup failed');"
+      "notes": "Requires its typescript peer dependency at import time",
+      "smokeCode": "import 'npm:typescript@^5.8.0'; import * as tsup from 'npm:tsup@^8.3.0'; if (typeof tsup.build !== 'function') throw new Error('tsup failed');"
     },
     {
       "name": "unbuild",
@@ -350,7 +351,8 @@
       "version": "^3.3.0",
       "description": "Unified JavaScript build system",
       "nativeAddon": false,
-      "smokeCode": "import * as unbuild from 'npm:unbuild@^3.3.0'; if (typeof unbuild.build !== 'function') throw new Error('unbuild failed');"
+      "notes": "rollup-plugin-dts requires the TypeScript 5/6 compiler API (typescript@^5.8.0 or @typescript/typescript6)",
+      "smokeCode": "import 'npm:typescript@^5.8.0'; import * as unbuild from 'npm:unbuild@^3.3.0'; if (typeof unbuild.build !== 'function') throw new Error('unbuild failed');"
     },
     {
       "name": "lightningcss",
@@ -769,7 +771,8 @@
       "version": "^3.0.0",
       "description": "Cairo-backed HTML5 Canvas implementation for Node.js (N-API)",
       "nativeAddon": true,
-      "notes": "Denext also ships @denext/skia for cross-platform GPU/CPU 2D canvas & charts",
+      "allowScripts": ["npm:canvas"],
+      "notes": "Uses --allow-scripts=npm:canvas for prebuild-install; Denext also ships @denext/skia for cross-platform GPU/CPU 2D canvas & charts",
       "smokeCode": "import { createCanvas } from 'npm:canvas@^3.0.0'; const c = createCanvas(16, 16); const ctx = c.getContext('2d'); ctx.fillRect(0, 0, 16, 16); if (c.toBuffer('image/png').byteLength < 10) throw new Error('canvas failed');"
     },
     {

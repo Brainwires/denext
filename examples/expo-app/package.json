@@ -39,7 +39,7 @@
     "react-native-worklets": "0.10.1"
   },
   "devDependencies": {
-    "@capacitor/cli": "8.6.0",
+    "@capacitor/cli": "8.7.2",
     "@types/react": "~19.2.2",
     "typescript": "~6.0.3"
   },
@@ -50,6 +50,9 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "lint": "expo lint"
+  },
+  "overrides": {
+    "minimatch": "^11.0.8"
   },
   "private": true
 }

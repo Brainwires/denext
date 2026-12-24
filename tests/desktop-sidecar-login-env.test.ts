@@ -7,6 +7,7 @@
 
 import { assert, assertEquals, assertMatch, assertStringIncludes } from "@std/assert";
 import { join, toFileUrl } from "@std/path";
+import { waitFor } from "./helpers/wait-for.ts";
 import {
   captureLoginShellEnv,
   denoLoginShellRunner,
@@ -304,13 +305,9 @@ function recordingLauncher(): { launch: SidecarLauncher; ctxs: SidecarLaunchCont
   return { launch, ctxs };
 }
 
-/** Wait until `check` holds (real time, bounded). */
-async function until(check: () => boolean, ms = 5_000): Promise<void> {
-  const end = Date.now() + ms;
-  while (!check()) {
-    if (Date.now() > end) throw new Error("timed out");
-    await new Promise((r) => setTimeout(r, 5));
-  }
+/** Wait until `check` holds (CI/coverage-scaled). */
+function until(check: () => boolean, ms = 5_000): Promise<void> {
+  return waitFor(check, { timeoutMs: ms, intervalMs: 5, label: "sidecar login-env condition" });
 }
 
 Deno.test("host: the login environment is read once per launch, for the sidecars that ask, with every key and the longest budget", async () => {
