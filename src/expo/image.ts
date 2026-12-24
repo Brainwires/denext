@@ -321,11 +321,17 @@ function fadeOf(props: ImageProps, load: ImageLoad): string | undefined {
 /** The fill a layer takes in its box. */
 const FILL = { position: "absolute", top: 0, left: 0, width: "100%", height: "100%" };
 
+const LAYER_CONTENT_FITS: ReadonlySet<unknown> = new Set(["none", "scale-down"]);
+
+function hasLayeredStyle(props: ImageProps): boolean {
+  return props.contentPosition !== undefined || !!props.blurRadius ||
+    LAYER_CONTENT_FITS.has(props.contentFit);
+}
+
 /** Whether React Native mode must draw layers instead of react-native-web's `Image`. */
 function needsLayers(props: ImageProps): boolean {
   return props.placeholder !== undefined || cssTransition(props.transition) !== undefined ||
-    props.contentPosition !== undefined || !!props.blurRadius ||
-    props.contentFit === "none" || props.contentFit === "scale-down";
+    hasLayeredStyle(props);
 }
 
 /** What {@linkcode useImageLoad} gives the renderers. */
@@ -415,6 +421,10 @@ function hostProps(props: ImageProps): Record<string, unknown> {
   return hidden ? { ...rest, "aria-hidden": true } : rest;
 }
 
+function nativeResizeMode(fit: ImageProps["contentFit"]): string {
+  return RESIZE_MODE[fit ?? "cover"] ?? "cover";
+}
+
 /** The image through react-native-web's `Image`. */
 function nativeImage(props: ImageProps, load: ImageLoad): VNode {
   return h(RN.Image!, {
@@ -422,7 +432,7 @@ function nativeImage(props: ImageProps, load: ImageLoad): VNode {
     key: load.reloads,
     accessibilityLabel: props.alt ?? props.accessibilityLabel,
     source: load.uri ? { uri: load.uri } : undefined,
-    resizeMode: RESIZE_MODE[props.contentFit ?? "cover"] ?? "cover",
+    resizeMode: nativeResizeMode(props.contentFit),
     style: props.style,
     onLoad: (e: { nativeEvent?: { source?: { width: number; height: number } } }) =>
       load.loaded(e?.nativeEvent?.source?.width ?? 0, e?.nativeEvent?.source?.height ?? 0),

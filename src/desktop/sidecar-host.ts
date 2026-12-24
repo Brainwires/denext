@@ -35,10 +35,13 @@ import {
   SIDECAR_DEFAULTS,
   type SidecarDefinition,
   type SidecarExposedValue,
+  type SidecarLimitViolation,
   sidecarListError,
   sidecarModuleUrl,
+  type SidecarResourceSampler,
   type SidecarStatus,
 } from "./sidecar.ts";
+import { denoFlagsWithMemoryLimit } from "./sidecar-limits.ts";
 import {
   cleanDetachedLeftovers,
   currentAppVersion,
@@ -110,6 +113,13 @@ export interface SidecarHostOptions {
   readonly appVersion?: string;
   /** How often a detached sidecar re-reads its registry record (tests shorten it). */
   readonly detachedRecordPollMs?: number;
+  /**
+   * Sample resource usage for a running sidecar (default: OS process sampler via `pid`; tests
+   * pass a fake sampler).
+   */
+  readonly sampleUsage?: SidecarResourceSampler;
+  /** Called whenever any sidecar breaches a configured resource limit. */
+  readonly onLimitExceeded?: (violation: SidecarLimitViolation) => void;
 }
 
 /** The sidecars of the app, as `runDesktop` drives them. */
@@ -200,8 +210,9 @@ function ownLogFile(def: SidecarDefinition, dataDir: string | undefined): string
 function detachedLauncherOf(def: SidecarDefinition, options: SidecarHostOptions): SidecarLauncher {
   const logFile = ownLogFile(def, options.dataDir);
   const pollMs = options.detachedRecordPollMs;
+  const denoFlags = denoFlagsWithMemoryLimit(options.denoFlags, def.limits?.memoryMb);
   return detachedSidecarLauncher({
-    child: parentChildBase(def.name, options.importMetaUrl, options.denoFlags),
+    child: parentChildBase(def.name, options.importMetaUrl, denoFlags),
     registryDir: detachedRegistryDir(options.dataDir!),
     appVersion: options.appVersion ?? currentAppVersion(),
     ...(logFile ? { logFile } : {}),
@@ -223,7 +234,8 @@ function moduleLauncherOf(
       ...(options.cacheDir ? { cacheDir: options.cacheDir } : {}),
     });
   }
-  const child = parentChildBase(def.name, options.importMetaUrl, options.denoFlags);
+  const denoFlags = denoFlagsWithMemoryLimit(options.denoFlags, def.limits?.memoryMb);
+  const child = parentChildBase(def.name, options.importMetaUrl, denoFlags);
   if ("module" in def.run && def.run.nodeModules === undefined) {
     return workerSidecarLauncher({ entry, child });
   }
@@ -426,6 +438,11 @@ async function buildSupervisor(
     onLine: sink.onLine,
     ...(options.clock ? { clock: options.clock } : {}),
     ...(options.fetch ? { fetch: options.fetch } : {}),
+    ...(options.sampleUsage ? { sampleUsage: options.sampleUsage } : {}),
+    onLimitExceeded: (violation) => {
+      options.emit?.(SIDECARS_CAPABILITY, "limitExceeded", violation);
+      options.onLimitExceeded?.(violation);
+    },
   });
   supervisor.onStatus((status) => {
     options.emit?.(SIDECARS_CAPABILITY, "status", status);
@@ -525,7 +542,7 @@ export async function createSidecarHost(options: SidecarHostOptions): Promise<Si
 
   const capability: DesktopCapability = {
     name: SIDECARS_CAPABILITY,
-    events: ["status"],
+    events: ["status", "limitExceeded"],
     methods: {
       list: { handler: (): SidecarStatus[] => [...supervisors.values()].map((s) => s.status) },
       status: { handler: (args) => get(nameArg(args)).status },

@@ -41,6 +41,7 @@
  */
 
 import {
+  desktopError,
   desktopRpc,
   hasDesktopBridge,
   isDesktopBridgeError,
@@ -53,6 +54,20 @@ import {
   type WindowPositionPreset,
   type WindowWorkArea,
 } from "./window-position.ts";
+import {
+  isWindowMessageEnvelope,
+  matchesWindowMessageRecipient,
+  type OverlayWindowOptions,
+  type ResolvedOverlayWindowOptions,
+  resolveOverlayWindowOptions,
+  validateWindowMessagePayload,
+  WINDOW_MESSAGE_BROADCAST,
+  WINDOW_MESSAGE_MAX_BYTES,
+  type WindowMessage,
+  type WindowMessageDeliveryResult,
+  type WindowMessageHandler,
+  type WindowMessageOptions,
+} from "./window-messaging.ts";
 
 export {
   type DesktopBridgeError,
@@ -191,6 +206,18 @@ export {
   WINDOW_POSITION_PRESETS,
   type WindowPositionPreset,
   type WindowWorkArea,
+};
+
+export {
+  type OverlayWindowOptions,
+  type ResolvedOverlayWindowOptions,
+  resolveOverlayWindowOptions,
+  WINDOW_MESSAGE_BROADCAST,
+  WINDOW_MESSAGE_MAX_BYTES,
+  type WindowMessage,
+  type WindowMessageDeliveryResult,
+  type WindowMessageHandler,
+  type WindowMessageOptions,
 };
 
 /** Options for {@linkcode positionWindow}. */
@@ -1530,15 +1557,7 @@ async function runDoubleClick(action: TitleBarDoubleClick): Promise<void> {
 // --- the app's other windows (cap "windows") -------------------------------------------------
 
 /** The options of a window to open ({@linkcode openWindow}). */
-export interface OpenWindowOptions {
-  /** The page it shows: a path of the app (`"/settings"`, `"/vm?id=1"`), never another site. */
-  readonly url: string;
-  /** The title. */
-  readonly title?: string;
-  /** Width in CSS pixels. */
-  readonly width?: number;
-  /** Height in CSS pixels. */
-  readonly height?: number;
+export interface OpenWindowOptions extends OverlayWindowOptions {
   /**
    * The width when neither `width` nor the key's saved frame gives one: `width` > the saved
    * frame > `defaultWidth` > the runtime's size.
@@ -1579,39 +1598,6 @@ export interface OpenWindowOptions {
    * it ({@linkcode setMaximumWindowSize}).
    */
   readonly maxSize?: { readonly width: number; readonly height: number };
-  /** Screen x of the top-left corner (see the module docs for the units). */
-  readonly x?: number;
-  /** Screen y. */
-  readonly y?: number;
-  /** Whether the user can resize it (default `true`). */
-  readonly resizable?: boolean;
-  /** No title bar or chrome: give the page a drag region ({@linkcode makeWindowDraggable}). */
-  readonly frameless?: boolean;
-  /**
-   * A transparent background: where the page is transparent the desktop shows (macOS and Linux
-   * with the system WebView, `transparent` in {@linkcode windowCapabilities}).
-   */
-  readonly transparent?: boolean;
-  /**
-   * `false`: a non-activating panel (Electron's `focusable: false`) that never takes the focus
-   * from the app the user is in, floats above normal windows and stays off the taskbar.
-   */
-  readonly focusable?: boolean;
-  /** Float above other windows: `true` (`"floating"`) or a level. */
-  readonly alwaysOnTop?: boolean | WindowLevel;
-  /** The window's opacity, 0–1. */
-  readonly opacity?: number;
-  /** Off the taskbar (where the runtime can, {@linkcode setSkipTaskbar}). */
-  readonly skipTaskbar?: boolean;
-  /** On every Space / virtual desktop (where the runtime can). */
-  readonly visibleOnAllWorkspaces?: boolean;
-  /**
-   * A desktop overlay surface (on a runtime with overlay windows): on a Wayland compositor with
-   * wlr-layer-shell (wlroots compositors, KDE Plasma, COSMIC) a layer above every window, on every
-   * workspace and out of the task list, placed with `setBounds` (`layerShell` in
-   * {@linkcode windowCapabilities}); an ordinary window elsewhere.
-   */
-  readonly overlay?: boolean;
   /**
    * What its page does while the window is not on screen (hidden, minimized or covered), like
    * Electron's `webPreferences.backgroundThrottling`. `true` (the default): it keeps running with
@@ -1630,59 +1616,6 @@ export interface OpenWindowOptions {
    * ignores it).
    */
   readonly macosHiddenMode?: "invisible" | "orderOut";
-  /**
-   * Show it once created (default `true`). With `false` it opens hidden (its page loads), to be
-   * shown with the handle's `show()`; an older runtime may flash it first.
-   */
-  readonly show?: boolean;
-  /**
-   * The desktop capabilities its pages may call (default: all the app has; `window` always). Least
-   * privilege for a trusted page that needs little, not a security boundary: every window shares
-   * the app's origin, storage and launch token, so script in this window can still reach every
-   * capability the app has (for example by calling the bridge as the main window). Never open
-   * untrusted content in an app window because of a subset.
-   */
-  readonly capabilities?: readonly string[];
-  /**
-   * An app-chosen key, unique among the open windows (a duplicate rejects `validation`): 1 to 64
-   * letters, digits, `.`, `_`, `:` or `-`. The window's frame is saved as it moves and when it
-   * closes, and restored the next time the key opens (the bounds this call leaves out), clamped
-   * onto a display connected now; `desktop.app.restoreWindows` reopens the keyed windows open at
-   * the last quit.
-   */
-  readonly key?: string;
-  /** With a `key`: whether the saved frame fills in the bounds left out (default `true`). */
-  readonly restoreBounds?: boolean;
-  /**
-   * Automatically save and restore this window's bounds and maximized state across launches:
-   * - `true`: persists using `key` if provided, else a stable key derived from `url`.
-   * - `"custom-key"`: persists under that explicit store key.
-   *
-   * **Precedence:** explicit `x` / `y` / `width` / `height` override the corresponding axis; on
-   * subsequent launches a saved `persistState` frame wins over {@linkcode position} and
-   * {@linkcode defaultWidth} / {@linkcode defaultHeight}; on the first launch (no saved state)
-   * {@linkcode position} computes initial placement.
-   */
-  readonly persistState?: boolean | string;
-  /**
-   * Declarative initial placement preset within the target monitor's work area (`"center"`,
-   * `"top-left"`, `"top-right"`, `"bottom-left"`, `"bottom-right"`, `"tray-center"`, `"tray-left"`,
-   * `"tray-right"`). Used when no explicit `x` / `y` and no restored saved bounds exist.
-   */
-  readonly position?: WindowPositionPreset;
-  /** Optional edge margin / tray gap in CSS pixels used with {@linkcode position}. */
-  readonly positionMargin?: number;
-  /** Optional tray icon bounds in screen coordinates used with `"tray-*"` {@linkcode position}. */
-  readonly trayBounds?: WindowBounds;
-  /**
-   * The id of an open app window (e.g. `"main"`, `"window-1"`) to attach this window to as a
-   * native OS child / owned window, ordered immediately above the parent. Shares the parent's
-   * stacking level (so it stays above the parent and its embedded web views without `alwaysOnTop`,
-   * stays visible when the parent loses focus and is covered by other apps in front of the parent)
-   * and closes when the parent closes. Rejects `validation` if `parent` is unknown or already
-   * closed, and `unsupported` when {@linkcode windowCapabilities}`().childWindow` is `false`.
-   */
-  readonly parent?: string;
 }
 
 /** One of the app's windows ({@linkcode getWindows}). */
@@ -2140,4 +2073,153 @@ export function onDragSession(handler: (event: DragSessionEvent) => void): () =>
 export async function currentWindowId(): Promise<string> {
   const out = await desktopRpc<{ id?: unknown }>(WINDOWS, "current", {});
   return typeof out?.id === "string" ? out.id : "main";
+}
+
+/**
+ * Open an overlay window (a desktop companion, floating HUD, or status pill) using ergonomic
+ * overlay defaults: `transparent: true`, `frameless: true`, `focusable: false`,
+ * `alwaysOnTop: true`, `skipTaskbar: true`, `visibleOnAllWorkspaces: true`,
+ * `ignoreMouseEvents: false`, and `position: "bottom-right"` (unless `x`, `y`, or `position` is
+ * explicitly provided).
+ *
+ * Any default may be overridden on `options`. Defaults are resolved deterministically by
+ * {@linkcode resolveOverlayWindowOptions} and forwarded to {@linkcode openWindow}.
+ *
+ * @param options The app page path (`url`) and optional overlay overrides.
+ * @returns The new overlay window's handle.
+ * @example
+ * ```ts
+ * import { createOverlayWindow } from "denext/desktop/window";
+ *
+ * const overlay = await createOverlayWindow({
+ *   url: "/overlay",
+ *   width: 260,
+ *   height: 300,
+ * });
+ * ```
+ */
+export function createOverlayWindow(
+  options: OverlayWindowOptions,
+): Promise<DesktopWindowHandle> {
+  return openWindow(resolveOverlayWindowOptions(options));
+}
+
+/**
+ * Send a JSON-serializable message to another open window of the app (or `"*"` to broadcast).
+ *
+ * The payload is validated against {@linkcode WINDOW_MESSAGE_MAX_BYTES} (256 KiB) and the optional
+ * channel name (up to 128 characters) before calling the `windows` capability. The runtime attaches
+ * the authenticated sender window id (`from`), never trusting caller-supplied sender identity.
+ *
+ * @param targetWindowId Target window id (e.g. `"main"`, `"window-1"`), or `"*"` to broadcast.
+ * @param payload JSON-serializable message payload (at most 256 KiB serialized).
+ * @param options Optional logical `channel` name.
+ * @returns Delivery status and recipient count. Rejects `unavailable` off desktop, `validation` on
+ *   invalid/oversized payloads or channels, and `not_found` when `targetWindowId` is closed or unknown.
+ */
+export async function postWindowMessage(
+  targetWindowId: string,
+  payload: unknown,
+  options?: WindowMessageOptions,
+): Promise<WindowMessageDeliveryResult> {
+  if (!hasDesktopBridge()) {
+    throw desktopError(
+      WINDOWS,
+      "postMessage",
+      "unavailable",
+      "not running in a Deno Desktop window",
+    );
+  }
+  const checked = validateWindowMessagePayload(payload, options?.channel);
+  if (!checked.ok) {
+    throw desktopError(WINDOWS, "postMessage", "validation", checked.error);
+  }
+  const out = await desktopRpc<{ delivered?: unknown; recipients?: unknown }>(
+    WINDOWS,
+    "postMessage",
+    {
+      to: targetWindowId,
+      payload: payload === undefined ? null : payload,
+      ...(checked.channel !== undefined ? { channel: checked.channel } : {}),
+    },
+  );
+  return {
+    delivered: out?.delivered === true,
+    recipients: typeof out?.recipients === "number" ? out.recipients : 0,
+  };
+}
+
+/**
+ * Broadcast a JSON-serializable message to every other open window of the app.
+ *
+ * Equivalent to calling {@linkcode postWindowMessage} with {@linkcode WINDOW_MESSAGE_BROADCAST}
+ * (`"*"`). Recipients receive the message via {@linkcode onWindowMessage}; the sending window does
+ * not receive its own broadcast unless its listener sets `includeSelf: true`.
+ *
+ * @param payload JSON-serializable message payload (at most 256 KiB serialized).
+ * @param options Optional logical `channel` name.
+ * @returns Delivery status and number of recipient windows.
+ */
+export function broadcastWindowMessage(
+  payload: unknown,
+  options?: WindowMessageOptions,
+): Promise<WindowMessageDeliveryResult> {
+  return postWindowMessage(WINDOW_MESSAGE_BROADCAST, payload, options);
+}
+
+/** Resolve this window's id from direct `__denextWindow` override (if string) or `currentWindowId()`. */
+async function resolveCurrentWindowId(): Promise<string> {
+  const direct = (globalThis as { __denextWindow?: unknown }).__denextWindow;
+  if (typeof direct === "string" && direct.length > 0) return direct;
+  try {
+    return await currentWindowId();
+  } catch {
+    return "main";
+  }
+}
+
+/**
+ * Subscribe to messages routed to this window via {@linkcode postWindowMessage},
+ * {@linkcode broadcastWindowMessage}, or the desktop host's `WindowRegistry.postMessage`.
+ *
+ * Filters incoming `"windows"` / `"message"` events by this window's id and optional `channel`,
+ * skipping broadcast self-echoes unless `options.includeSelf` is `true`. Off desktop it is a no-op.
+ *
+ * @param handler Callback receiving `(payload, fromWindowId, message)`.
+ * @param options Optional `channel` and `includeSelf` filters.
+ * @returns A function that unsubscribes.
+ */
+export function onWindowMessage<T = unknown>(
+  handler: WindowMessageHandler<T>,
+  options?: WindowMessageOptions,
+): () => void {
+  if (!hasDesktopBridge()) return () => {};
+  let active = true;
+  let selfId: string | undefined;
+  const pending: WindowMessage[] = [];
+  const deliver = (envelope: WindowMessage, windowId: string) => {
+    if (!active) return;
+    if (!matchesWindowMessageRecipient(envelope, windowId, options)) return;
+    handler(envelope.payload as T, envelope.from, envelope as WindowMessage<T>);
+  };
+  const stop = subscribeDesktopEvent(WINDOWS, "message", (data) => {
+    if (!active || !isWindowMessageEnvelope(data)) return;
+    if (selfId === undefined) {
+      pending.push(data);
+      return;
+    }
+    deliver(data, selfId);
+  });
+  void resolveCurrentWindowId().then((id) => {
+    selfId = id;
+    if (!active) return;
+    for (const envelope of pending.splice(0)) {
+      deliver(envelope, id);
+    }
+  });
+  return () => {
+    active = false;
+    pending.length = 0;
+    stop();
+  };
 }

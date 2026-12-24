@@ -7,6 +7,7 @@
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { join } from "@std/path";
 import { exited, spawnsOf } from "./helpers/spawns.ts";
+import { waitFor } from "./helpers/wait-for.ts";
 import {
   cacheCliModules,
   type CliCacheOptions,
@@ -50,15 +51,6 @@ function markers(cacheDir: string): string[] {
     return [...Deno.readDirSync(join(cacheDir, "denext-cli"))].map((e) => e.name).sort();
   } catch {
     return [];
-  }
-}
-
-/** Poll until `fn` holds (the detached child runs on its own schedule), or fail after `ms`. */
-async function until(fn: () => boolean, ms = 60_000): Promise<void> {
-  const deadline = Date.now() + ms;
-  while (!fn()) {
-    if (Date.now() > deadline) throw new Error("timed out");
-    await new Promise((r) => setTimeout(r, 100));
   }
 }
 
@@ -112,7 +104,11 @@ Deno.test("cli cache: warmCliModules caches once in a detached child, then stays
     // The attempt is recorded at once; the marker when the background cache succeeded.
     const attempt = markers(dir).find((m) => m.endsWith(".cached.attempt"));
     assert(attempt, `markers: ${markers(dir)}`);
-    await until(() => markers(dir).some((m) => m.endsWith(".cached")));
+    await waitFor(() => markers(dir).some((m) => m.endsWith(".cached")), {
+      timeoutMs: 60_000,
+      intervalMs: 100,
+      label: ".cached marker",
+    });
     // The detached child writes the marker, then exits: wait for that too (it is unref'd).
     await exited(warm);
     // A cached version is never warmed again: the attempt marker is not rewritten.
@@ -279,7 +275,11 @@ Deno.test("cli cache: an older or unreadable warm-up report; no deadline at all"
     // No deadline (DENEXT_CHILD_DEADLINE_MS=0 reads as Infinity): the warm-up child gets none.
     const options = { ...scratch(dir), deadlineMs: Infinity, log: (l: string) => lines.push(l) };
     await exited(await spawnsOf(() => warmCliModules(url, options)));
-    await until(() => markers(dir).some((m) => m.endsWith(".cached.log")));
+    await waitFor(() => markers(dir).some((m) => m.endsWith(".cached.log")), {
+      timeoutMs: 60_000,
+      intervalMs: 100,
+      label: ".cached.log marker",
+    });
     const log = join(dir, "denext-cli", markers(dir).find((m) => m.endsWith(".cached.log"))!);
     assertEquals(JSON.parse(Deno.readTextFileSync(log)).deadlineMs, 0);
     const attempt = log.replace(/\.log$/, ".attempt");
@@ -287,7 +287,11 @@ Deno.test("cli cache: an older or unreadable warm-up report; no deadline at all"
       const old = new Date(Date.now() - 3_600_000);
       Deno.utimeSync(attempt, old, old);
       await exited(await spawnsOf(() => warmCliModules(url, options)));
-      await until(() => markers(dir).some((m) => m.endsWith(".cached.log")));
+      await waitFor(() => markers(dir).some((m) => m.endsWith(".cached.log")), {
+        timeoutMs: 60_000,
+        intervalMs: 100,
+        label: ".cached.log marker",
+      });
     };
     // A report from before the deadline was recorded, of a run that printed nothing.
     Deno.writeTextFileSync(log, JSON.stringify({ code: 3, timedOut: false, stderr: "" }));

@@ -48,6 +48,7 @@ import {
   type SidecarExit,
 } from "./sidecar.ts";
 import { type SidecarChildBase, sidecarChildHelpersUrl } from "./sidecar-child.ts";
+import { denoFlagsWithMemoryLimit, mergeDenoV8FlagsEnv } from "./sidecar-limits.ts";
 import { envAll } from "../runtime/env-safe.ts";
 import {
   connectDetachedControl,
@@ -194,6 +195,33 @@ function sidecarEnv(
   };
 }
 
+/** Whether this process is a compiled (packaged) binary. */
+function isStandalone(): boolean {
+  return (Deno.build as { standalone?: boolean }).standalone === true;
+}
+
+/**
+ * Add `--v8-flags=--max-old-space-size=<mb>` to a Deno CLI {@linkcode SidecarChildBase}'s `args`
+ * (before its entry path) when `memoryMb` is set and the runtime is not a compiled standalone
+ * binary (whose headless-worker arguments must remain `["run", entryPath]`).
+ *
+ * @param child The sidecar child command base.
+ * @param memoryMb Optional `limits.memoryMb` in MiB.
+ * @param standalone Whether the host is a compiled standalone binary (default: detected lazily).
+ * @returns The updated child base, or `child` unchanged when inapplicable.
+ */
+export function childBaseWithMemoryLimit(
+  child: SidecarChildBase,
+  memoryMb: number | undefined,
+  standalone = isStandalone(),
+): SidecarChildBase {
+  if (memoryMb === undefined || "error" in child || standalone) return child;
+  if (child.args.length < 2 || child.args[0] !== "run") return child;
+  const entry = child.args[child.args.length - 1];
+  const flags = denoFlagsWithMemoryLimit(child.args.slice(1, -1), memoryMb) ?? [];
+  return { ...child, args: ["run", ...flags, entry] };
+}
+
 /** `args` with `{port}` replaced. */
 export function sidecarArgs(args: readonly string[] | undefined, port?: number): string[] {
   return (args ?? []).map((a) => port === undefined ? a : a.replaceAll("{port}", String(port)));
@@ -250,7 +278,9 @@ export function workerSidecarLauncher(options: WorkerLauncherOptions): SidecarLa
       port,
       bootstrap: ctx.bootstrap,
       secrets: ctx.secrets,
-      child: options.child ?? { error: `sidecar ${def.name}: no child command (no app entry)` },
+      child: options.child
+        ? childBaseWithMemoryLimit(options.child, def.limits?.memoryMb)
+        : { error: `sidecar ${def.name}: no child command (no app entry)` },
       ...(options.requireBase
         ? {
           requireBase: options.requireBase,
@@ -721,9 +751,18 @@ async function spawnDetachedProcess(
     : undefined;
   const out = fd ?? "ignore";
   try {
+    const memoryMb = ctx.definition.limits?.memoryMb;
+    const childBase = childBaseWithMemoryLimit(o.child, memoryMb);
+    const mergedEnv: Record<string, string> = {
+      ...envAll(),
+      ...sidecarEnv(ctx),
+      [SIDECAR_DETACHED_ENV]: "1",
+    };
+    const v8Env = mergeDenoV8FlagsEnv(mergedEnv.DENO_V8_FLAGS, memoryMb);
+    if (v8Env !== undefined) mergedEnv.DENO_V8_FLAGS = v8Env;
     // spawnSelf checks the run permission (the same message as a sidecar's own spawnSelf) and
     // keeps the runtime's own variables out of the child's environment.
-    const child = helpers.childHelpers(o.child).spawnSelf(
+    const child = helpers.childHelpers(childBase).spawnSelf(
       sidecarArgs(ctx.definition.args, ctx.port),
       {
         detached: true,
@@ -731,7 +770,7 @@ async function spawnDetachedProcess(
         stdio: ["ignore", out, out, "ipc"],
         // The app's environment where it may read it whole (`envAll`: `{}` under a scoped
         // `--allow-env`), then the sidecar's own variables.
-        env: { ...envAll(), ...sidecarEnv(ctx), [SIDECAR_DETACHED_ENV]: "1" },
+        env: mergedEnv,
       },
     );
     // A failed spawn (a missing executable) is an `error` event: never an uncaught one. The wait

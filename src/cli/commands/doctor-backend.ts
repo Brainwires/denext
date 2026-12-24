@@ -89,15 +89,28 @@ async function databaseCheck(target: DbTarget): Promise<BackendCheck> {
   }
 }
 
+/** Pending backend-owned migrations from the installed plugin hooks. */
+async function pendingBackendMigrations(target: DbTarget): Promise<string[]> {
+  const hooks = backendHooks();
+  if (!hooks) return [];
+  const status = await postgresMigrationStatus(target.sql!, {
+    migrations: hooks.migrations(),
+    table: hooks.table || "backend_migrations",
+  });
+  return status.pending;
+}
+
+/** Format pending migration names into a doctor detail line. */
+function formatPendingMigrations(pending: readonly string[]): string {
+  if (pending.length === 0) return "all applied";
+  const shown = pending.slice(0, 3).join(", ");
+  const more = pending.length > 3 ? ", …" : "";
+  return `${pending.length} pending (${shown}${more}) — run \`denext migration up\``;
+}
+
 /** The backend's own migrations and the app's, none pending. */
 async function migrationsCheck(projectDir: string, target: DbTarget): Promise<BackendCheck> {
-  const hooks = backendHooks();
-  const backend = hooks
-    ? (await postgresMigrationStatus(target.sql!, {
-      migrations: hooks.migrations(),
-      table: hooks.table || "backend_migrations",
-    })).pending
-    : [];
+  const backend = await pendingBackendMigrations(target);
   const dir = await projectMigrationsDir(projectDir);
   const abs = join(projectDir, ...dir.split("/"));
   const files = await readMigrationFiles(abs).catch(() => []);
@@ -107,11 +120,7 @@ async function migrationsCheck(projectDir: string, target: DbTarget): Promise<Ba
   return {
     name: "backend migrations",
     ok: pending.length === 0,
-    detail: pending.length === 0
-      ? "all applied"
-      : `${pending.length} pending (${pending.slice(0, 3).join(", ")}${
-        pending.length > 3 ? ", …" : ""
-      }) — run \`denext migration up\``,
+    detail: formatPendingMigrations(pending),
     critical: false,
   };
 }

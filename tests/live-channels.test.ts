@@ -11,6 +11,7 @@ import {
 } from "../src/runtime/channel.ts";
 import { type ChannelConn, createChannelHub } from "../src/server/live-channels.ts";
 import { enableLiveDevtools, liveRecords, resetLiveDevtools } from "../src/server/live-devtools.ts";
+import { waitFor } from "./helpers/wait-for.ts";
 
 type Conn = ChannelConn & { errors: string[] };
 
@@ -198,11 +199,6 @@ function recordingHub() {
   return { hub, conn, frames: (peerId: string) => frames.get(peerId) ?? [], publish };
 }
 
-/** Wait (bounded) until `done()`. */
-async function until(done: () => boolean): Promise<void> {
-  for (let i = 0; i < 400 && !done(); i++) await new Promise((r) => setTimeout(r, 5));
-}
-
 Deno.test("channel hub: an ordered channel delivers every publish of a burst, in order; others the latest", async () => {
   resetChannels();
   createChannel<{ n: number }>({ id: "deltas", authorize: () => true, ordered: true });
@@ -216,7 +212,10 @@ Deno.test("channel hub: an ordered channel delivers every publish of a burst, in
     publish("deltas", seq);
     publish("state", seq);
   }
-  await until(() => frames("a").length === 3 && frames("b").length === 1);
+  await waitFor(() => frames("a").length === 3 && frames("b").length === 1, {
+    timeoutMs: 2_000,
+    intervalMs: 5,
+  });
   assertEquals(frames("a"), [{ n: 1 }, { n: 2 }, { n: 3 }]);
   assertEquals(frames("b"), [{ n: 3 }], "a state channel keeps latest-wins");
   hub.dispose();
@@ -237,11 +236,14 @@ Deno.test("channel hub: an ordered channel's frames held for a re-authorization 
   a.channelSubs.get("s")!.authExpires = 0;
   for (const seq of [1, 2, 3]) {
     publish("deltas", seq);
-    await until(() => (a.channelSubs.get("s")!.held?.length ?? 0) === seq);
+    await waitFor(() => (a.channelSubs.get("s")!.held?.length ?? 0) === seq, {
+      timeoutMs: 2_000,
+      intervalMs: 5,
+    });
   }
   assertEquals(frames("a"), [], "held while the re-authorization runs");
   resolve(true);
-  await until(() => frames("a").length === 3);
+  await waitFor(() => frames("a").length === 3, { timeoutMs: 2_000, intervalMs: 5 });
   assertEquals(frames("a"), [{ n: 1 }, { n: 2 }, { n: 3 }]);
   assertEquals(a.errors, []);
   hub.dispose();
@@ -266,7 +268,10 @@ Deno.test("channel hub: discard drops this instance's publishes of a key not yet
   ch.discard("k");
   await hub.subscribe(b, { subId: "s", channelId: "deltas", key: "k" });
   await ch.publish("k", { n: 2 });
-  await until(() => frames("b").length === 1 && frames("c").length === 1);
+  await waitFor(() => frames("b").length === 1 && frames("c").length === 1, {
+    timeoutMs: 2_000,
+    intervalMs: 5,
+  });
   // Only the discarded key loses its earlier publish; a later one and another key go out.
   assertEquals(frames("a"), []);
   assertEquals(frames("b"), [{ n: 2 }]);
@@ -281,7 +286,7 @@ Deno.test("channel hub: discard drops this instance's publishes of a key not yet
     seq: 1,
     instance: "elsewhere",
   });
-  await until(() => frames("b").length === 2);
+  await waitFor(() => frames("b").length === 2, { timeoutMs: 2_000, intervalMs: 5 });
   assertEquals(frames("b"), [{ n: 2 }, { n: 9 }]);
   hub.dispose();
   resetChannels();
@@ -326,7 +331,7 @@ Deno.test("channel hub: a malformed publish is dropped, a payload-less one is nu
   hub.deliver({ ...ev, seq: Number.NaN, encoded: "1" });
   hub.deliver({ ...ev, seq: 1, encoded: "{not json" });
   hub.deliver({ ...ev, seq: 2 });
-  await until(() => frames("a").length === 1);
+  await waitFor(() => frames("a").length === 1, { timeoutMs: 2_000, intervalMs: 5 });
   assertEquals(frames("a"), [null]);
   // A revoke of a key nobody holds is a no-op; one aimed at a peer leaves the others subscribed.
   hub.deliver({ kind: "revoke", channelId: "deltas", key: "nobody", seq: 0, instance: "i" });
@@ -417,7 +422,10 @@ Deno.test("channel hub: a publish stamped with a grant reaches only the subscrib
   await ch.publish("k", { n: 2 });
   // Read under g2: g2's only.
   await ch.publish("k", { n: 3 }, { grant: "g2" });
-  await until(() => frames("g2-b").length === 2 && frames("g1-b").length === 2);
+  await waitFor(() => frames("g2-b").length === 2 && frames("g1-b").length === 2, {
+    timeoutMs: 2_000,
+    intervalMs: 5,
+  });
   assertEquals(frames("g1-a"), [{ n: 1 }, { n: 2 }]);
   assertEquals(frames("g1-b"), [{ n: 1 }, { n: 2 }]);
   assertEquals(frames("g2-b"), [{ n: 2 }, { n: 3 }]);
@@ -428,7 +436,10 @@ Deno.test("channel hub: a publish stamped with a grant reaches only the subscrib
   // The dev panel's record of each push says how many of the key's subscribers it was not for
   // (per hub: A holds one g1 subscriber, B one g1 and one g2); an unstamped push says nothing.
   ch.revoke("other");
-  await until(() => liveRecords().channelPushes.length === 8);
+  await waitFor(() => liveRecords().channelPushes.length === 8, {
+    timeoutMs: 2_000,
+    intervalMs: 5,
+  });
   const pushes = liveRecords().channelPushes.map((p) => [p.kind, p.subscribers, p.withheld]);
   pushes.sort((x, y) => String(x).localeCompare(String(y)));
   assertEquals(pushes, [
@@ -471,7 +482,10 @@ Deno.test("channel hub: a reconnect re-admitted under another grant gets nothing
   b.deliver = deliverB;
   for (const ev of held) b.deliver(ev);
   await ch.publish("k", { n: 2 }, { grant: "g2" });
-  await until(() => frames("back").length === 1 && frames("same").length === 1);
+  await waitFor(() => frames("back").length === 1 && frames("same").length === 1, {
+    timeoutMs: 2_000,
+    intervalMs: 5,
+  });
   assertEquals(frames("back"), [{ n: 2 }], "nothing read under g1");
   assertEquals(frames("same"), [{ n: 1 }], "the same grant keeps A's frame");
   assertEquals(frames("first"), []);
@@ -510,7 +524,7 @@ Deno.test("channel hub: a plain `true` admits with no grant — every unstamped 
   ]);
   await ch.publish("k", { n: 1 }, { grant: "g" });
   await ch.publish("k", { n: 2 });
-  await until(() => frames("granted").length === 2);
+  await waitFor(() => frames("granted").length === 2, { timeoutMs: 2_000, intervalMs: 5 });
   assertEquals(frames("plain"), [{ n: 2 }]);
   assertEquals(frames("granted"), [{ n: 1 }, { n: 2 }]);
   dispose();
@@ -535,12 +549,12 @@ Deno.test("channel hub: a re-authorization records the grant the subscriber has 
   grant = "g2";
   sub.authExpires = 0;
   await ch.publish("k", { n: 1 }, { grant: "g2" });
-  await until(() => sub.grant === "g2");
+  await waitFor(() => sub.grant === "g2", { timeoutMs: 2_000, intervalMs: 5 });
   assertEquals(frames("c"), [], "read under a grant it had not been admitted under yet");
   // From then on: what is read under g2 is for it, what is read under g1 is not.
   await ch.publish("k", { n: 2 }, { grant: "g1" });
   await ch.publish("k", { n: 3 }, { grant: "g2" });
-  await until(() => frames("c").length === 1);
+  await waitFor(() => frames("c").length === 1, { timeoutMs: 2_000, intervalMs: 5 });
   assertEquals(frames("c"), [{ n: 3 }]);
   assertEquals(c.errors, []);
   dispose();

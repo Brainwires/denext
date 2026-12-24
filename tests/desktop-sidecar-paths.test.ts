@@ -35,15 +35,7 @@ import {
   registerSidecarStopper,
   stopSidecars,
 } from "../src/desktop/sidecar-registry.ts";
-
-/** Wait until `check` holds (real time, bounded). */
-async function until(check: () => boolean | Promise<boolean>, ms = 10_000): Promise<void> {
-  const end = Date.now() + ms;
-  while (!await check()) {
-    if (Date.now() > end) throw new Error("timed out");
-    await new Promise((r) => setTimeout(r, 20));
-  }
-}
+import { waitFor } from "./helpers/wait-for.ts";
 
 /** A launcher whose runs end by hand (real clock). */
 function manualLauncher() {
@@ -163,10 +155,10 @@ Deno.test("supervisor: an http check whose fetch throws keeps polling; an exit b
     throw new Error("a listener that throws is reported, not fatal");
   });
   s.start();
-  await until(() => runs.length === 1);
+  await waitFor(() => runs.length === 1, { timeoutMs: 10_000, intervalMs: 20 });
   await new Promise((r) => setTimeout(r, 30));
   runs[0].exit({ code: 4 });
-  await until(() => runs.length === 2);
+  await waitFor(() => runs.length === 2, { timeoutMs: 10_000, intervalMs: 20 });
   assert(states.includes("backoff"));
   assertEquals(s.status.state, "starting");
   await s.stop();
@@ -192,7 +184,7 @@ Deno.test("supervisor: a launcher that throws a non-Error, and a stop while it i
       }),
   });
   late.start();
-  await until(() => release !== undefined);
+  await waitFor(() => release !== undefined, { timeoutMs: 10_000, intervalMs: 20 });
   const stopping = late.stop();
   release({
     exited: Promise.resolve({ code: 0 }),
@@ -205,7 +197,7 @@ Deno.test("supervisor: a launcher that throws a non-Error, and a stop while it i
   assertEquals(late.status.state, "stopped");
   assertEquals(stops, [0], "the late instance is ended at once");
   late.start(); // from stopped
-  await until(() => late.status.restarts === 1);
+  await waitFor(() => late.status.restarts === 1, { timeoutMs: 10_000, intervalMs: 20 });
 });
 
 Deno.test("supervisor: whenReady sees a start through backoff to ready", async () => {
@@ -215,10 +207,10 @@ Deno.test("supervisor: whenReady sees a start through backoff to ready", async (
     launch,
   });
   s.start();
-  await until(() => runs.length === 1);
+  await waitFor(() => runs.length === 1, { timeoutMs: 10_000, intervalMs: 20 });
   const waiting = s.whenReady(5000);
   runs[0].exit({ code: 1 });
-  await until(() => runs.length === 2);
+  await waitFor(() => runs.length === 2, { timeoutMs: 10_000, intervalMs: 20 });
   // The second run never signals: whenReady settles at its own timeout with the live state.
   const st = await waiting;
   assert(st.state === "starting" || st.state === "backoff", st.state);
@@ -350,7 +342,7 @@ Deno.test({
         onLine: (_s, l) => lines.push(l),
         onReadySignal: () => {},
       });
-      await until(() => lines.length >= 1);
+      await waitFor(() => lines.length >= 1, { timeoutMs: 10_000, intervalMs: 20 });
       await inst.stop(200);
       assertEquals((await inst.exited).signal, "SIGKILL");
       assertEquals(lines[0], join(await Deno.realPath(dir), "work"));
@@ -455,7 +447,7 @@ Deno.test("a program the runtime refuses at spawn: a crash for the supervisor, a
     launch,
   });
   s.start();
-  await until(() => s.status.state === "ready");
+  await waitFor(() => s.status.state === "ready", { timeoutMs: 10_000, intervalMs: 20 });
   assertEquals(spawns, 2);
   assertEquals(s.status.pid, 7);
   await s.stop();
@@ -510,9 +502,11 @@ globalThis.denextSidecar.onShutdown(() => new Promise((r) => s.close(r)));
     assertEquals(answered.status, 200);
     assertEquals(api.info.values, { k: "v", missing: null });
     const log = join(dir, "logs", "sidecar-api.log");
-    await until(async () =>
-      (await Deno.stat(`${log}.1`).then(() => true, () => false)) &&
-      (await Deno.readTextFile(log).then((t) => t.includes("line 19"), () => false))
+    await waitFor(
+      async () =>
+        (await Deno.stat(`${log}.1`).then(() => true, () => false)) &&
+        (await Deno.readTextFile(log).then((t) => t.includes("line 19"), () => false)),
+      { timeoutMs: 10_000, intervalMs: 20 },
     );
     assert((await Deno.stat(join(dir, "work"))).isDirectory, "a relative cwd is in the data dir");
     host.killAll();
@@ -553,7 +547,7 @@ Deno.test("host: stopAll returns once the log file has every line", async () => 
       },
     });
     host.startAll();
-    await until(() => launched !== undefined);
+    await waitFor(() => launched !== undefined, { timeoutMs: 10_000, intervalMs: 20 });
     launched("stdout", "hello");
     await host.stopAll();
     const log = Deno.readTextFileSync(join(dir, "logs", "sidecar-a.log"));
@@ -590,9 +584,12 @@ Deno.test("host: a log file that cannot be written is reported, not fatal", asyn
     console.error = (...a: unknown[]) => errors.push(a.join(" "));
     try {
       host.startAll();
-      await until(() => launched !== undefined);
+      await waitFor(() => launched !== undefined, { timeoutMs: 10_000, intervalMs: 20 });
       launched("stdout", "hello");
-      await until(() => errors.some((e) => e.includes("cannot write")));
+      await waitFor(() => errors.some((e) => e.includes("cannot write")), {
+        timeoutMs: 10_000,
+        intervalMs: 20,
+      });
     } finally {
       console.error = orig;
     }

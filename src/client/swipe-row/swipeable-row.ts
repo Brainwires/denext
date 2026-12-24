@@ -473,14 +473,23 @@ function onUp(rt: RowRt, e: RowPointer): void {
   }
 }
 
+const CANCEL_SETTLE: Partial<Record<ReturnType<typeof settleRow>, ReturnType<typeof settleRow>>> = {
+  "full-leading": "leading",
+  "full-trailing": "trailing",
+};
+
+/** Clamp full-swipe destinations back to their open side when a touch is cancelled. */
+function cancelTarget(where: ReturnType<typeof settleRow>): ReturnType<typeof settleRow> {
+  return CANCEL_SETTLE[where] ?? where;
+}
+
 /** The touch was taken away (a scroll claimed it): settle without a full swipe. */
 function onCancel(rt: RowRt, e: RowPointer): void {
   const d = rt.drag;
   if (!d || e.pointerId !== d.id) return;
   rt.drag = null;
   if (!d.locked) return;
-  const where = settleRow(rt.offset, 0, geometry(rt));
-  settle(rt, where === "full-leading" ? "leading" : where === "full-trailing" ? "trailing" : where);
+  settle(rt, cancelTarget(settleRow(rt.offset, 0, geometry(rt))));
 }
 
 /** A click right after a swipe (or the tap that closed the row) does not reach the content. */

@@ -24,6 +24,7 @@ import {
   type SidecarTimer,
 } from "../src/desktop/sidecar-supervisor.ts";
 import { createSidecarHost } from "../src/desktop/sidecar-host.ts";
+import { waitFor } from "./helpers/wait-for.ts";
 import {
   execSidecarEnv,
   execSidecarLauncher,
@@ -728,7 +729,7 @@ async function readyWorker(
   const inst = await workerSidecarLauncher({ entry })(ctx);
   let port = 0;
   try {
-    await until(() => ctx.readySignals === 1);
+    await waitFor(() => ctx.readySignals === 1, { timeoutMs: 10_000, intervalMs: 20 });
     port = Number(/^stdout:listening (\d+)$/m.exec(ctx.lines.join("\n"))?.[1]);
     assert(port > 0, "the sidecar printed its port");
   } catch (err) {
@@ -736,15 +737,6 @@ async function readyWorker(
     throw new Error(`${(err as Error).message}; the sidecar printed:\n${ctx.lines.join("\n")}`);
   }
   return { port, ctx, inst };
-}
-
-/** Wait until `check` holds (real time, bounded). */
-async function until(check: () => boolean, ms = 10_000): Promise<void> {
-  const end = Date.now() + ms;
-  while (!check()) {
-    if (Date.now() > end) throw new Error("timed out");
-    await new Promise((r) => setTimeout(r, 20));
-  }
 }
 
 Deno.test("worker launcher: a node:http backend runs in a worker with its own argv/env/bootstrap", async () => {
@@ -812,7 +804,7 @@ Deno.test("worker launcher: the module sees no globalThis.location (as Node's ma
   const ctx = realCtx(def());
   const inst = await workerSidecarLauncher({ entry })(ctx);
   try {
-    await until(() => ctx.readySignals === 1);
+    await waitFor(() => ctx.readySignals === 1, { timeoutMs: 10_000, intervalMs: 20 });
     assert(
       ctx.lines.includes("stdout:location undefined undefined"),
       `the module saw a location: ${JSON.stringify(ctx.lines)}`,
@@ -834,7 +826,7 @@ Deno.test("worker launcher: process.connected and process.channel read undefined
   const ctx = realCtx(def());
   const inst = await workerSidecarLauncher({ entry })(ctx);
   try {
-    await until(() => ctx.readySignals === 1);
+    await waitFor(() => ctx.readySignals === 1, { timeoutMs: 10_000, intervalMs: 20 });
     assert(
       ctx.lines.includes("stdout:ipc undefined undefined undefined undefined"),
       `the module saw an IPC channel: ${JSON.stringify(ctx.lines)}`,
@@ -872,7 +864,10 @@ Deno.test("exec launcher: the program gets PORT, the hello line on stdin, and en
     const ctx = realCtx(definition, { port: 4321 });
     const inst = await execSidecarLauncher({ program: Deno.execPath() })(ctx);
     assert(typeof inst.pid === "number");
-    await until(() => ctx.lines.some((l) => l.startsWith("stdout:hello ")));
+    await waitFor(() => ctx.lines.some((l) => l.startsWith("stdout:hello ")), {
+      timeoutMs: 10_000,
+      intervalMs: 20,
+    });
     assertEquals(ctx.lines[0], "stdout:port 4321");
     const hello = JSON.parse(ctx.lines[1].slice("stdout:hello ".length));
     assertEquals(hello, {
@@ -906,7 +901,10 @@ Deno.test({
     const ctx = realCtx(definition, { port: 4321 });
     const inst = await execSidecarLauncher({ program: "sh" })(ctx);
     assert(typeof inst.pid === "number");
-    await until(() => ctx.lines.some((l) => l.startsWith("stdout:fd4 ")));
+    await waitFor(() => ctx.lines.some((l) => l.startsWith("stdout:fd4 ")), {
+      timeoutMs: 10_000,
+      intervalMs: 20,
+    });
     const hello = JSON.parse(ctx.lines[0].slice("stdout:fd4 ".length));
     assertEquals(hello, {
       name: "fdprog",
@@ -1028,9 +1026,9 @@ Deno.test("host: a program's working folder is absolute, under the data folder, 
       dataDir: data,
     });
     host.startAll();
-    await until(
+    await waitFor(
       () => ["abs", "rel"].every((n) => host.handle(n).status.lastExit !== undefined),
-      60_000,
+      { timeoutMs: 60_000, intervalMs: 20 },
     );
     assert((await Deno.stat(abs)).isDirectory, "an absolute folder as written");
     assert(

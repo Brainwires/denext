@@ -479,6 +479,22 @@ async function databaseReachable(slot: ReturnType<typeof openPostgres>["slot"]):
   return true;
 }
 
+/** Migration providers for the enabled backend services (excluding RLS, prepended by `backendMigrationsOf`). */
+function backendMigrationSources(
+  options: BackendOptions,
+  webhooks: ReturnType<typeof resolveWebhooks> | undefined,
+  realtimeOptions: RealtimeOptions | undefined,
+): Array<() => Migration[]> {
+  const entries: Array<[boolean, () => Migration[]]> = [
+    [realtimeOptions !== undefined, () => realtimeSchemaMigrations(realtimeOptions!)],
+    [options.vault !== undefined, vaultMigrations],
+    [options.vault?.sql === true, vaultSqlMigrations],
+    [options.queues !== undefined, queuesMigrations],
+    [webhooks !== undefined, webhooksMigrations],
+  ];
+  return entries.filter(([enabled]) => enabled).map(([, migrations]) => migrations);
+}
+
 /**
  * The hooks `denext db` / `denext migration` read: the backend's own migrations (applied before
  * the app's), its service schemas, and the Postgres tooling (`diff`, `lint`, `inspect`, …).
@@ -497,13 +513,7 @@ function installDbHooksFor(
     {
       backendMigrations: () =>
         postgres
-          ? backendMigrationsOf([
-            realtimeOptions ? () => realtimeSchemaMigrations(realtimeOptions) : () => [],
-            on.vault ? vaultMigrations : () => [],
-            options.vault?.sql ? vaultSqlMigrations : () => [],
-            on.queues ? queuesMigrations : () => [],
-            on.webhooks ? webhooksMigrations : () => [],
-          ])
+          ? backendMigrationsOf(backendMigrationSources(options, webhooks, realtimeOptions))
           : [],
       // Realtime's per-table triggers need the app's tables: after its migrations.
       afterMigrationSets: () =>

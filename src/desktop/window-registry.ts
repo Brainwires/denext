@@ -91,6 +91,13 @@ import {
   windowKeyProblem,
   type WindowStore,
 } from "./window-store.ts";
+import {
+  validateWindowMessagePayload,
+  WINDOW_MESSAGE_BROADCAST,
+  type WindowMessage,
+  type WindowMessageDeliveryResult,
+  type WindowMessageOptions,
+} from "./window-messaging.ts";
 
 /** The binding name each window's documents read their window token from. */
 export const WINDOW_BINDING = "__denextWindow";
@@ -125,6 +132,8 @@ export interface RegistryWindow extends EventTarget {
   readonly windowId?: number;
   /** The top-left corner of the window's page on the screen. */
   getInnerPosition?(): [number, number];
+  /** Enable or disable mouse event passthrough on this window. */
+  setIgnoreMouseEvents?(ignore: boolean, options?: { forward?: boolean }): void;
 }
 
 /** The runtime's window constructor, as the registry calls it. */
@@ -306,6 +315,15 @@ export interface WindowRegistry {
   focusOrder(): readonly string[];
   /** Load another app path in window `id` (a keyed window's session follows); unknown id: nothing. */
   navigate(id: string, path: string): void;
+  /**
+   * Send a message from the desktop host (`from: "host"`) to a target window id or broadcast to
+   * all open windows (`"*"`).
+   */
+  postMessage(
+    to: string,
+    payload: unknown,
+    options?: WindowMessageOptions,
+  ): WindowMessageDeliveryResult;
   /** The open windows as the lifecycle hooks see them. */
   infos(): readonly DesktopWindowInfo[];
   /** The keyed windows open at the last exit (the window store's). */
@@ -407,6 +425,7 @@ export interface OpenWindowSettings {
   readonly opacity?: number;
   readonly skipTaskbar?: boolean;
   readonly visibleOnAllWorkspaces?: boolean;
+  readonly ignoreMouseEvents?: boolean;
   readonly backgroundThrottling?: boolean;
   /** How it is hidden on macOS (absent: the runtime's default, `"invisible"`). */
   readonly macosHiddenMode?: DesktopMacosHiddenMode;
@@ -642,6 +661,7 @@ const OPEN_FLAGS = [
   "focusable",
   "skipTaskbar",
   "visibleOnAllWorkspaces",
+  "ignoreMouseEvents",
   "backgroundThrottling",
 ] as const;
 
@@ -1241,6 +1261,9 @@ function open(st: RegistryState, args: unknown): RegisteredWindow {
   followFrame(st, entry, settings.url);
   applyChrome(st, window, settings);
   applyWindowOverlaySettings(window, afterCreation(settings));
+  if (settings.ignoreMouseEvents === true) {
+    window.setIgnoreMouseEvents?.(true, { forward: true });
+  }
   if (!settings.show) window.hide?.();
   if (typeof window.navigate !== "function") {
     throw unsupported("open a window", "this runtime has no BrowserWindow.navigate");
@@ -1309,6 +1332,39 @@ function closeWindow(st: RegistryState, id: string): void {
   }
 }
 
+/** Validate and dispatch a window-to-window (or host-to-window) message via `LIVE_ONLY`. */
+function dispatchWindowMessage(
+  st: RegistryState,
+  from: string,
+  to: unknown,
+  payload: unknown,
+  channel?: unknown,
+): WindowMessageDeliveryResult {
+  if (typeof to !== "string" || to.length === 0) {
+    throw invalid(`to must be a window id or "${WINDOW_MESSAGE_BROADCAST}"`);
+  }
+  const isBroadcast = to === WINDOW_MESSAGE_BROADCAST;
+  if (!isBroadcast && !st.windows.has(to)) {
+    throw new DesktopCapError("not_found", `no such window: ${to}`, { status: 404 });
+  }
+  const checked = validateWindowMessagePayload(payload, channel);
+  if (!checked.ok) throw invalid(checked.error);
+  const envelope: WindowMessage = {
+    from,
+    to,
+    ...(checked.channel !== undefined ? { channel: checked.channel } : {}),
+    payload: payload === undefined ? null : payload,
+    sentAt: Date.now(),
+  };
+  let recipients = 1;
+  if (isBroadcast) {
+    recipients = 0;
+    for (const id of st.windows.keys()) if (id !== from) recipients++;
+  }
+  st.options.emit("windows", "message", envelope, isBroadcast ? undefined : to, LIVE_ONLY);
+  return { delivered: true, recipients };
+}
+
 /** The `windows` capability's methods. */
 function windowsMethods(st: RegistryState): DesktopCapability["methods"] {
   return {
@@ -1323,6 +1379,12 @@ function windowsMethods(st: RegistryState): DesktopCapability["methods"] {
     open: { handler: (args) => ({ id: open(st, args).id }) },
     current: { handler: (_args, ctx: DesktopCapCtx) => ({ id: ctx?.windowId ?? "main" }) },
     list: { handler: () => [...st.windows.values()].map(info) },
+    postMessage: {
+      handler: (args, ctx: DesktopCapCtx) => {
+        const a = argsOf(args);
+        return dispatchWindowMessage(st, ctx?.windowId ?? "main", a.to, a.payload, a.channel);
+      },
+    },
     // The stacking order, the pointer and drag sessions (./window-drag.ts).
     order: { handler: () => stackingOf(st).order() },
     pointer: { handler: () => stackingOf(st).pointer() },
@@ -1431,7 +1493,7 @@ export function createWindowRegistry(options: WindowRegistryOptions): WindowRegi
   let router: DesktopCapability | undefined;
   const capability: DesktopCapability = {
     name: "windows",
-    events: ["opened", "closed", "focus", "blur", "drag"],
+    events: ["opened", "closed", "focus", "blur", "drag", "message"],
     methods: windowsMethods(st),
   };
   return {
@@ -1494,6 +1556,8 @@ export function createWindowRegistry(options: WindowRegistryOptions): WindowRegi
       const entry = st.windows.get(id);
       if (entry) navigateWindow(st, entry, path);
     },
+    postMessage: (to, payload, opts) =>
+      dispatchWindowMessage(st, "host", to, payload, opts?.channel),
     infos: () => [...st.windows.values()].map(infoOf),
     lastSession: () => st.store.lastSession(),
     hasSavedFrame: (key) => st.store.bounds(key) !== undefined,

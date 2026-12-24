@@ -25,6 +25,7 @@ import {
   type TableChangesFrame,
   type TableFilter,
 } from "../../packages/backend/src/realtime-shared.ts";
+import { waitFor } from "./wait-for.ts";
 
 const ORIGIN = "https://app.test";
 
@@ -215,18 +216,16 @@ export function changesOf(conn: TestConn): TableChange[] {
  * Wait until `done()` (bounded), polling every 5 ms. `what` names the condition in the timeout
  * error; a function is called then, so the error can say how far it got.
  */
-export async function until(
+export function until(
   done: () => boolean,
   ms = 15_000,
   what: string | (() => string) = "condition",
 ): Promise<void> {
-  const deadline = Date.now() + ms;
-  while (!done()) {
-    if (Date.now() > deadline) {
-      throw new Error(`timed out waiting for ${typeof what === "function" ? what() : what}`);
-    }
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
+  return waitFor(done, {
+    timeoutMs: ms,
+    intervalMs: 5,
+    ...(typeof what === "function" ? { describe: what } : { label: what }),
+  });
 }
 
 /** Let timers run for `ms`. */

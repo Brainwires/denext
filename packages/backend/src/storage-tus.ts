@@ -656,6 +656,25 @@ export async function putPart(
   return res.headers.get("etag") ?? "";
 }
 
+/** Assemble an upload's bytes from its multipart parts or chunk objects. */
+function assembleUpload(
+  rt: StorageRuntime,
+  row: ResumableRow,
+  bucket: ResolvedBucket,
+): Promise<ObjectInfo> {
+  return row.upload_id ? assembleParts(rt, row, bucket) : assembleChunks(rt, row, bucket);
+}
+
+/** Reservation options carried into `commitStaged`. */
+function stagedCommitOptions(row: ResumableRow) {
+  return {
+    upsert: row.upsert,
+    owner: row.owner_id,
+    userMetadata: row.user_metadata,
+    ...(row.expect !== undefined ? { expect: row.expect } : {}),
+  };
+}
+
 /** The last byte is in: assemble, check (size, type, sniffed head), record the row. */
 async function complete(
   rt: StorageRuntime,
@@ -669,9 +688,7 @@ async function complete(
   const undo = await prepareOverwrite(rt, bucket, row.name);
   let info: ObjectInfo;
   try {
-    info = row.upload_id
-      ? await assembleParts(rt, row, bucket)
-      : await assembleChunks(rt, row, bucket);
+    info = await assembleUpload(rt, row, bucket);
   } catch (err) {
     await undo();
     await discard(rt, row);
@@ -701,27 +718,19 @@ async function completeStaged(
 ): Promise<void> {
   let info: ObjectInfo;
   try {
-    info = row.upload_id
-      ? await assembleParts(rt, row, bucket)
-      : await assembleChunks(rt, row, bucket);
+    info = await assembleUpload(rt, row, bucket);
   } catch (err) {
     await discard(rt, row);
     throw err;
   }
   await rt.meta.deleteResumable(row.id);
-  const options = {
-    upsert: row.upsert,
-    owner: row.owner_id,
-    userMetadata: row.user_metadata,
-    ...(row.expect !== undefined ? { expect: row.expect } : {}),
-  };
   try {
     await commitStaged(
       rt,
       bucket,
       row.name,
       row.version,
-      options,
+      stagedCommitOptions(row),
       metadataOf(info, row.cache_control),
       await actorFor(rt, caller),
       bytesAt(row),

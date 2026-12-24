@@ -8,6 +8,19 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [5.2.0] - 2026-12-24
+
+### Added
+
+- **Chainable Zero-npm WASM Image Pipeline (`denext/image-ops`)**: Added a Sharp-like chainable image processing API backed by `@denext/photon` and `@denext/avif` (`image`, `fromFile`, `inspectImage`, `resize` with `cover`/`contain`/`fill`/`inside`/`outside`, `extract`, `rotate`, `flip`/`flop`, `grayscale`, `negate`, `modulate`, `tint`, `blur`, `flatten`, `composite`, `metadata`, `stats`, `clone`, PNG/JPEG/WebP output, pixel-bomb guard, and deterministic WASM `.free()` cleanup).
+- **Per-Sidecar Resource Limits (`desktop.sidecars[].limits`)**: Added `memoryMb`, `cpuPercent`, `sustainedMs`, `checkIntervalMs`, and `onExceed: "warn" | "restart" | "stop"` on Deno Desktop sidecars (`src/desktop/sidecar-limits.ts`), with V8 `--max-old-space-size` injection for Deno module sidecars, cross-platform RSS/CPU sampling (Linux `/proc`, macOS `ps`, Windows `Get-Process`), live `usage`/`limitViolations` on `SidecarStatus`, and `sidecars` `limitExceeded` bridge events.
+- **Cross-Window Messaging & Overlay Windows (`denext/desktop/window`)**: Added `createOverlayWindow`, `postWindowMessage`, `broadcastWindowMessage`, and `onWindowMessage` backed by authenticated sender identity, 256 KiB payload bounds, channel filtering, `LIVE_ONLY` non-replay delivery, and server-side `WindowRegistry.postMessage`.
+
+### Fixed
+
+- **Zero Repo-Wide Fallow CRAP Hotspots (`18 → 0`) & Branch Coverage Hardening**: Decomposed all 18 remaining Fallow complexity/CRAP hotspots across 112,132 functions without suppressions and brought thin backend/CLI modules (`command-io.ts`, `data-root.ts`, `db.ts`, `db-admin.ts`, `windows-command-line.ts`) to 100% line/branch/function coverage.
+- **Complete Anti-Flake Poller Migration (`17 → 0` Legacy Pollers)**: Migrated all remaining 17 hand-rolled `until`/`waitFor` loops in `tests/` onto CI/coverage-scaled `tests/helpers/wait-for.ts`, emptying `LEGACY_HAND_ROLLED_POLLERS` in `tests/wait-for-ratchet.test.ts`.
+
 ## [5.1.1] - 2026-12-24
 
 ### Added
@@ -24139,7 +24152,8 @@ reconciler, the router, the middleware runner, **and** the linter together.
   `notFound()`, middleware, client navigation, and the lint plugin — 75 passing.
   Ships a tiny in-memory DOM shim so reconciler tests need no third-party DOM.
 
-[Unreleased]: https://github.com/Brainwires/denext/compare/v5.1.1...development
+[Unreleased]: https://github.com/Brainwires/denext/compare/v5.2.0...development
+[5.2.0]: https://jsr.io/@denext/denext@5.2.0
 [5.1.1]: https://jsr.io/@denext/denext@5.1.1
 [5.1.0]: https://jsr.io/@denext/denext@5.1.0
 [5.0.1]: https://jsr.io/@denext/denext@5.0.1

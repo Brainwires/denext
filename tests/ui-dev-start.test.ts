@@ -13,6 +13,7 @@ import type { SseClients } from "../src/build/sse.ts";
 import { devPanel } from "../src/ui/features/dev.ts";
 import type { UiContext } from "../src/ui/html.ts";
 import { clearDevLog, devLogText } from "../src/ui/dev-log.ts";
+import { waitFor } from "./helpers/wait-for.ts";
 
 /** A `/_ui/events` subscriber that keeps every broadcast event. */
 function recorder(): { events: SseClients; seen: Record<string, unknown>[] } {
@@ -48,15 +49,6 @@ function context(
     events,
     signal: init.signal,
   };
-}
-
-/** Wait until `done()` holds (at most `ms`). */
-async function until(done: () => boolean, ms = 10_000): Promise<void> {
-  const deadline = Date.now() + ms;
-  while (!done()) {
-    if (Date.now() > deadline) throw new Error("timed out");
-    await new Promise((r) => setTimeout(r, 25));
-  }
 }
 
 /** Run `fn` with `DENO_BIN` pointed at `bin`, restoring it after. */
@@ -103,7 +95,11 @@ Deno.test({
         const twin = await second.json();
         assertEquals(twin.ok, true);
         assertStringIncludes(twin.outcome.message, "already starting");
-        await until(() => seen.some((e) => e.type === "dev-exit"));
+        await waitFor(() => seen.some((e) => e.type === "dev-exit"), {
+          timeoutMs: 10_000,
+          intervalMs: 25,
+          label: "dev-exit event",
+        });
       });
       const lines = seen.filter((e) => e.type === "dev-output").map((e) => e.line);
       assert(lines.includes("fake dev: compiling"), `stdout streamed: ${lines}`);
@@ -133,7 +129,11 @@ Deno.test("a dev child that cannot be spawned is reported on the stream and in t
       const res = await devPanel(new Request("http://x/dev"), context(dir, events, { op: "dev" }));
       assertEquals(res.status, 200);
       await res.body?.cancel();
-      await until(() => seen.some((e) => e.type === "dev-output"));
+      await waitFor(() => seen.some((e) => e.type === "dev-output"), {
+        timeoutMs: 10_000,
+        intervalMs: 25,
+        label: "dev-output event",
+      });
     });
     const line = String(seen.find((e) => e.type === "dev-output")?.line);
     assert(line.startsWith("denext dev failed: "), line);
@@ -141,7 +141,11 @@ Deno.test("a dev child that cannot be spawned is reported on the stream and in t
     // The address poll is still waiting for a dev.json: give it one so it ends.
     await Deno.mkdir(join(dir, ".denext"));
     await Deno.writeTextFile(join(dir, ".denext", "dev.json"), DEV_JSON);
-    await until(() => seen.some((e) => e.type === "dev-ready"));
+    await waitFor(() => seen.some((e) => e.type === "dev-ready"), {
+      timeoutMs: 10_000,
+      intervalMs: 25,
+      label: "dev-ready event",
+    });
   } finally {
     clearDevLog(dir);
     await Deno.remove(dir, { recursive: true });

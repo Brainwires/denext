@@ -81,6 +81,24 @@ function loaderConfigArg(configPath: string): string {
   return WINDOWS_ABSOLUTE.test(path) ? "/" + path.replaceAll("\\", "/") : path;
 }
 
+const NODE_MODULES_MODES: ReadonlySet<unknown> = new Set(["auto", "manual", "none"]);
+
+/** Explicit `nodeModulesDir` mode from a config field (legacy boolean included), else `undefined`. */
+function explicitNodeModulesDir(field: unknown): NodeModulesDir | undefined {
+  if (NODE_MODULES_MODES.has(field)) return field as NodeModulesDir;
+  return typeof field === "boolean" ? (field ? "auto" : "none") : undefined;
+}
+
+/** Whether `dir` contains a `package.json`. */
+function hasPackageJson(dir: string): boolean {
+  try {
+    Deno.statSync(join(dir, "package.json"));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The `nodeModulesDir` mode a config selects, as Deno reads it: the config's own field (the
  * legacy boolean included), else `manual` beside a package.json, else `none`.
@@ -89,21 +107,9 @@ function loaderConfigArg(configPath: string): string {
  * @returns The mode.
  */
 function configNodeModulesDir(configPath: string): NodeModulesDir {
-  let field: unknown;
-  try {
-    const json = parseJsonc(Deno.readTextFileSync(configPath)) as Record<string, unknown> | null;
-    field = json?.nodeModulesDir;
-  } catch {
-    field = undefined; // unreadable: decide from the directory alone
-  }
-  if (field === "auto" || field === "manual" || field === "none") return field;
-  if (typeof field === "boolean") return field ? "auto" : "none";
-  try {
-    Deno.statSync(join(dirname(configPath), "package.json"));
-    return "manual";
-  } catch {
-    return "none";
-  }
+  const explicit = explicitNodeModulesDir(readConfigObject(configPath)?.nodeModulesDir);
+  if (explicit) return explicit;
+  return hasPackageJson(dirname(configPath)) ? "manual" : "none";
 }
 
 /**
@@ -279,15 +285,23 @@ function withNodePrefix(plugin: esbuild.Plugin): esbuild.Plugin {
   };
 }
 
+/** Native-loader options on Windows: native config path plus explicit `nodeModulesDir`. */
+function nativeWindowsLoaderOptions(
+  options: DenoPluginsOptions,
+  rawConfigPath: string,
+): DenoPluginsOptions {
+  const configPath = asPath(rawConfigPath);
+  const nodeModulesDir = options.nodeModulesDir ?? configNodeModulesDir(configPath);
+  return { ...options, configPath, nodeModulesDir };
+}
+
 /** The loader plugin's options on Windows (see the header for why they differ). */
 function windowsLoaderOptions(options: DenoPluginsOptions): DenoPluginsOptions {
   if (options.configPath === undefined) return options;
   if ((options.loader ?? DEFAULT_LOADER) === "portable") {
     return { ...options, configPath: loaderConfigArg(options.configPath) };
   }
-  const configPath = asPath(options.configPath);
-  const nodeModulesDir = options.nodeModulesDir ?? configNodeModulesDir(configPath);
-  return { ...options, configPath, nodeModulesDir };
+  return nativeWindowsLoaderOptions(options, options.configPath);
 }
 
 /** A config file's parsed JSON(C) object, or `null` (absent, unreadable, not an object). */

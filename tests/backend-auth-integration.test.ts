@@ -35,6 +35,7 @@ import { db } from "../packages/backend/server.ts";
 import { installPostgres, rlsReady } from "../packages/backend/src/postgres.ts";
 import { postgresEnvironment as environment } from "./helpers/postgres-env.ts";
 import { tamperToken } from "./helpers/tamper-token.ts";
+import { waitFor } from "./helpers/wait-for.ts";
 
 const URL_ = Deno.env.get("DENEXT_TEST_POSTGRES_URL") || undefined;
 const SQL = builtinSql();
@@ -59,15 +60,6 @@ const NOTES = `
   grant select on notes to anon;
   grant usage on sequence notes_id_seq to authenticated;
 `;
-
-/** Wait until `done()` (bounded), polling every 10 ms. */
-async function until(done: () => boolean, what: string, ms = 15_000): Promise<void> {
-  const deadline = Date.now() + ms;
-  while (!done()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-}
 
 Deno.test({
   name:
@@ -172,7 +164,7 @@ Deno.test({
       });
       assertEquals(asked.status, 200);
       await asked.body?.cancel();
-      await until(() => sent.length === 1, "the code mail");
+      await waitFor(() => sent.length === 1, { timeoutMs: 15_000, label: "the code mail" });
       assertEquals(
         await adapter.getUserByEmail("grace@x.test"),
         undefined,

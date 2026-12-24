@@ -248,7 +248,7 @@ const BUILTIN_ACTIONS: DrawerActionCreators = {
 function slot(value: unknown, args: Record<string, unknown>): VNodeChildren | undefined {
   const rendered = typeof value === "function" ? value(args) : value;
   // Nothing to draw: absent, or a boolean left by a `cond && <Node />` expression.
-  if (rendered == null || rendered === true || rendered === false) return undefined;
+  if (rendered == null || typeof rendered === "boolean") return undefined;
   return rendered as VNodeChildren;
 }
 

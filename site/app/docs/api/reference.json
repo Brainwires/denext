@@ -7805,7 +7805,7 @@
           "name": "VERSION",
           "slug": "VERSION",
           "kind": "variable",
-          "signature": "VERSION: \"5.1.1\"",
+          "signature": "VERSION: \"5.2.0\"",
           "doc": "The denext framework version.",
           "docFull": "The denext framework version.",
           "params": [],
@@ -55993,6 +55993,12 @@
               "name": "detached",
               "signature": "readonly detached?: boolean | SidecarDetached",
               "doc": "Run it as a separate OS process that outlives the app (a module sidecar only): the app's own\nexecutable started again, headless, on the module, in a session of its own, its output in the\nlog file (`logs: \"file\"` / `\"both\"`) or nowhere. At the next launch the app finds it in its\nregistry (`<app data>/sidecars/<name>.json`) and reattaches over a mutually authenticated\nloopback control connection (status `detached: true`, `reattached: true`; its port, secrets and\nvalues are the ones it was started with, and `ready` is not checked again). Quitting the app\nleaves it running; `sidecar(name).stop()`, `stopSidecars()` and installing a full-app update\nend it. An instance started by another app version is replaced at launch unless\n`keepAcrossUpdates`. In the sidecar: `denextSidecar.detached.attached` /\n`onAttachedChange(fn)`. Not with `run.exec` (a foreign program has no control channel denext\ncan authenticate) nor `ready.stdout` (its output does not reach the app)."
+            },
+            {
+              "kind": "property",
+              "name": "limits",
+              "signature": "readonly limits?: { readonly memoryMb?: number; readonly cpuPercent?: number; readonly sustainedMs?: number; readonly checkIntervalMs?: number; readonly onExceed?: \"warn\" | \"restart\" | \"stop\" }",
+              "doc": "Optional per-sidecar resource limits (`memoryMb`, `cpuPercent`, `sustainedMs`,\n`checkIntervalMs`, `onExceed`) enforced by the supervisor watchdog (structurally identical to\n`SidecarResourceLimits`). For spawned Deno module sidecars, `memoryMb` is also forwarded as\n`--v8-flags=--max-old-space-size=<mb>`."
             }
           ]
         },
@@ -56316,6 +56322,98 @@
           "denextOnly": true
         },
         {
+          "name": "SidecarLimitAction",
+          "slug": "SidecarLimitAction",
+          "kind": "typeAlias",
+          "signature": "type SidecarLimitAction = \"warn\" | \"restart\" | \"stop\"",
+          "doc": "Action taken when a sidecar breaches a resource limit for sustainedMs.",
+          "docFull": "Action taken when a sidecar breaches a resource limit for `sustainedMs`.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "SidecarLimitResource",
+          "slug": "SidecarLimitResource",
+          "kind": "typeAlias",
+          "signature": "type SidecarLimitResource = \"memory\" | \"cpu\"",
+          "doc": "Which resource exceeded its configured threshold.",
+          "docFull": "Which resource exceeded its configured threshold.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "SidecarLimitViolation",
+          "slug": "SidecarLimitViolation",
+          "kind": "interface",
+          "signature": "interface SidecarLimitViolation",
+          "doc": "Structured violation event emitted when a sidecar breaches a configured resource limit.",
+          "docFull": "Structured violation event emitted when a sidecar breaches a configured resource limit.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "sidecar",
+              "signature": "readonly sidecar: string",
+              "doc": "The sidecar's name."
+            },
+            {
+              "kind": "property",
+              "name": "resource",
+              "signature": "readonly resource: SidecarLimitResource",
+              "doc": "Which resource breached (`\"memory\"` or `\"cpu\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "action",
+              "signature": "readonly action: SidecarLimitAction",
+              "doc": "Enforcement action applied (`\"warn\"`, `\"restart\"`, or `\"stop\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "actual",
+              "signature": "readonly actual: number",
+              "doc": "Observed usage value (MiB for `\"memory\"`, `%` for `\"cpu\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "limit",
+              "signature": "readonly limit: number",
+              "doc": "Configured threshold that was exceeded."
+            },
+            {
+              "kind": "property",
+              "name": "sustainedMs",
+              "signature": "readonly sustainedMs: number",
+              "doc": "How long the resource had been continuously above the limit (ms)."
+            },
+            {
+              "kind": "property",
+              "name": "usage",
+              "signature": "readonly usage: SidecarResourceUsage",
+              "doc": "The usage sample that triggered this violation."
+            },
+            {
+              "kind": "property",
+              "name": "timestamp",
+              "signature": "readonly timestamp: number",
+              "doc": "Epoch milliseconds when the violation was triggered."
+            },
+            {
+              "kind": "property",
+              "name": "pid",
+              "signature": "readonly pid?: number",
+              "doc": "The sidecar process id, when known."
+            }
+          ]
+        },
+        {
           "name": "SidecarLoginShellEnv",
           "slug": "SidecarLoginShellEnv",
           "kind": "interface",
@@ -56468,6 +56566,82 @@
               "name": "intervalMs",
               "signature": "readonly intervalMs?: number",
               "doc": "How often `http` and `probe` are retried (default 100 ms)."
+            }
+          ]
+        },
+        {
+          "name": "SidecarResourceLimits",
+          "slug": "SidecarResourceLimits",
+          "kind": "interface",
+          "signature": "interface SidecarResourceLimits",
+          "doc": "Per-sidecar memory and CPU limits enforced by the supervisor watchdog.",
+          "docFull": "Per-sidecar memory and CPU limits enforced by the supervisor watchdog.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "memoryMb",
+              "signature": "readonly memoryMb?: number",
+              "doc": "Maximum resident set size (RSS) in MiB (positive finite number, up to `1_048_576`). For\nspawned Deno module sidecars, also forwarded as `--v8-flags=--max-old-space-size=<mb>`."
+            },
+            {
+              "kind": "property",
+              "name": "cpuPercent",
+              "signature": "readonly cpuPercent?: number",
+              "doc": "Maximum sustained CPU utilization in percent (positive finite number, `1..10_000` to support\nmulti-core processes)."
+            },
+            {
+              "kind": "property",
+              "name": "sustainedMs",
+              "signature": "readonly sustainedMs?: number",
+              "doc": "How long memory or CPU must remain continuously above its limit before enforcing (non-negative\ninteger ms; default `5_000`, `0` = enforce immediately on the first breaching sample)."
+            },
+            {
+              "kind": "property",
+              "name": "checkIntervalMs",
+              "signature": "readonly checkIntervalMs?: number",
+              "doc": "Watchdog polling interval in milliseconds (integer `>= 100`; default `2_000`)."
+            },
+            {
+              "kind": "property",
+              "name": "onExceed",
+              "signature": "readonly onExceed?: SidecarLimitAction",
+              "doc": "Action when a limit stays breached for `sustainedMs`: `\"warn\"` logs and invokes the violation\ncallback without stopping, `\"restart\"` (default) stops the sidecar and lets the supervisor\nrestart policy handle backoff restarts, and `\"stop\"` stops the sidecar cleanly without\nrestarting."
+            }
+          ]
+        },
+        {
+          "name": "SidecarResourceUsage",
+          "slug": "SidecarResourceUsage",
+          "kind": "interface",
+          "signature": "interface SidecarResourceUsage",
+          "doc": "One point-in-time resource usage measurement of a sidecar process.",
+          "docFull": "One point-in-time resource usage measurement of a sidecar process.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "memoryMb",
+              "signature": "readonly memoryMb?: number",
+              "doc": "Resident memory (RSS) in MiB, when available."
+            },
+            {
+              "kind": "property",
+              "name": "cpuPercent",
+              "signature": "readonly cpuPercent?: number",
+              "doc": "CPU utilization percentage (`0` to `100 * cores`), when available."
+            },
+            {
+              "kind": "property",
+              "name": "sampledAt",
+              "signature": "readonly sampledAt: number",
+              "doc": "Epoch milliseconds when this sample was taken."
             }
           ]
         },
@@ -56648,6 +56822,18 @@
               "name": "reattached",
               "signature": "readonly reattached?: boolean",
               "doc": "Set while a detached sidecar's current run was found already running (started by an earlier\nlaunch of the app, or another instance) rather than started by this launch."
+            },
+            {
+              "kind": "property",
+              "name": "usage",
+              "signature": "readonly usage?: { readonly memoryMb?: number; readonly cpuPercent?: number; readonly sampledAt: number }",
+              "doc": "Most recent resource usage sample collected by the supervisor watchdog, when enabled\n(structurally identical to `SidecarResourceUsage`)."
+            },
+            {
+              "kind": "property",
+              "name": "limitViolations",
+              "signature": "readonly limitViolations?: number",
+              "doc": "Cumulative count of sustained resource-limit violations recorded for this sidecar."
             }
           ]
         },
@@ -63743,6 +63929,174 @@
           ]
         },
         {
+          "name": "SidecarLimitAction",
+          "slug": "SidecarLimitAction",
+          "kind": "typeAlias",
+          "signature": "type SidecarLimitAction = \"warn\" | \"restart\" | \"stop\"",
+          "doc": "Action taken when a sidecar breaches a resource limit for sustainedMs.",
+          "docFull": "Action taken when a sidecar breaches a resource limit for `sustainedMs`.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "SidecarLimitResource",
+          "slug": "SidecarLimitResource",
+          "kind": "typeAlias",
+          "signature": "type SidecarLimitResource = \"memory\" | \"cpu\"",
+          "doc": "Which resource exceeded its configured threshold.",
+          "docFull": "Which resource exceeded its configured threshold.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "SidecarLimitViolation",
+          "slug": "SidecarLimitViolation",
+          "kind": "interface",
+          "signature": "interface SidecarLimitViolation",
+          "doc": "Structured violation event emitted when a sidecar breaches a configured resource limit.",
+          "docFull": "Structured violation event emitted when a sidecar breaches a configured resource limit.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "sidecar",
+              "signature": "readonly sidecar: string",
+              "doc": "The sidecar's name."
+            },
+            {
+              "kind": "property",
+              "name": "resource",
+              "signature": "readonly resource: SidecarLimitResource",
+              "doc": "Which resource breached (`\"memory\"` or `\"cpu\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "action",
+              "signature": "readonly action: SidecarLimitAction",
+              "doc": "Enforcement action applied (`\"warn\"`, `\"restart\"`, or `\"stop\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "actual",
+              "signature": "readonly actual: number",
+              "doc": "Observed usage value (MiB for `\"memory\"`, `%` for `\"cpu\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "limit",
+              "signature": "readonly limit: number",
+              "doc": "Configured threshold that was exceeded."
+            },
+            {
+              "kind": "property",
+              "name": "sustainedMs",
+              "signature": "readonly sustainedMs: number",
+              "doc": "How long the resource had been continuously above the limit (ms)."
+            },
+            {
+              "kind": "property",
+              "name": "usage",
+              "signature": "readonly usage: SidecarResourceUsage",
+              "doc": "The usage sample that triggered this violation."
+            },
+            {
+              "kind": "property",
+              "name": "timestamp",
+              "signature": "readonly timestamp: number",
+              "doc": "Epoch milliseconds when the violation was triggered."
+            },
+            {
+              "kind": "property",
+              "name": "pid",
+              "signature": "readonly pid?: number",
+              "doc": "The sidecar process id, when known."
+            }
+          ]
+        },
+        {
+          "name": "SidecarResourceLimits",
+          "slug": "SidecarResourceLimits",
+          "kind": "interface",
+          "signature": "interface SidecarResourceLimits",
+          "doc": "Per-sidecar memory and CPU limits enforced by the supervisor watchdog.",
+          "docFull": "Per-sidecar memory and CPU limits enforced by the supervisor watchdog.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "memoryMb",
+              "signature": "readonly memoryMb?: number",
+              "doc": "Maximum resident set size (RSS) in MiB (positive finite number, up to `1_048_576`). For\nspawned Deno module sidecars, also forwarded as `--v8-flags=--max-old-space-size=<mb>`."
+            },
+            {
+              "kind": "property",
+              "name": "cpuPercent",
+              "signature": "readonly cpuPercent?: number",
+              "doc": "Maximum sustained CPU utilization in percent (positive finite number, `1..10_000` to support\nmulti-core processes)."
+            },
+            {
+              "kind": "property",
+              "name": "sustainedMs",
+              "signature": "readonly sustainedMs?: number",
+              "doc": "How long memory or CPU must remain continuously above its limit before enforcing (non-negative\ninteger ms; default `5_000`, `0` = enforce immediately on the first breaching sample)."
+            },
+            {
+              "kind": "property",
+              "name": "checkIntervalMs",
+              "signature": "readonly checkIntervalMs?: number",
+              "doc": "Watchdog polling interval in milliseconds (integer `>= 100`; default `2_000`)."
+            },
+            {
+              "kind": "property",
+              "name": "onExceed",
+              "signature": "readonly onExceed?: SidecarLimitAction",
+              "doc": "Action when a limit stays breached for `sustainedMs`: `\"warn\"` logs and invokes the violation\ncallback without stopping, `\"restart\"` (default) stops the sidecar and lets the supervisor\nrestart policy handle backoff restarts, and `\"stop\"` stops the sidecar cleanly without\nrestarting."
+            }
+          ]
+        },
+        {
+          "name": "SidecarResourceUsage",
+          "slug": "SidecarResourceUsage",
+          "kind": "interface",
+          "signature": "interface SidecarResourceUsage",
+          "doc": "One point-in-time resource usage measurement of a sidecar process.",
+          "docFull": "One point-in-time resource usage measurement of a sidecar process.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "memoryMb",
+              "signature": "readonly memoryMb?: number",
+              "doc": "Resident memory (RSS) in MiB, when available."
+            },
+            {
+              "kind": "property",
+              "name": "cpuPercent",
+              "signature": "readonly cpuPercent?: number",
+              "doc": "CPU utilization percentage (`0` to `100 * cores`), when available."
+            },
+            {
+              "kind": "property",
+              "name": "sampledAt",
+              "signature": "readonly sampledAt: number",
+              "doc": "Epoch milliseconds when this sample was taken."
+            }
+          ]
+        },
+        {
           "name": "SidecarState",
           "slug": "SidecarState",
           "kind": "typeAlias",
@@ -63848,6 +64202,18 @@
               "name": "reattached",
               "signature": "readonly reattached?: boolean",
               "doc": "Set while a detached sidecar's current run was found already running (started by an earlier\nlaunch of the app, or another instance) rather than started by this launch."
+            },
+            {
+              "kind": "property",
+              "name": "usage",
+              "signature": "readonly usage?: { readonly memoryMb?: number; readonly cpuPercent?: number; readonly sampledAt: number }",
+              "doc": "Most recent resource usage sample collected by the supervisor watchdog, when enabled\n(structurally identical to `SidecarResourceUsage`)."
+            },
+            {
+              "kind": "property",
+              "name": "limitViolations",
+              "signature": "readonly limitViolations?: number",
+              "doc": "Cumulative count of sustained resource-limit violations recorded for this sidecar."
             }
           ]
         },
@@ -64186,6 +64552,27 @@
           "denextOnly": true
         },
         {
+          "name": "broadcastWindowMessage",
+          "slug": "broadcastWindowMessage",
+          "kind": "function",
+          "signature": "broadcastWindowMessage(payload: unknown, options?: WindowMessageOptions): Promise<WindowMessageDeliveryResult>",
+          "doc": "Broadcast a JSON-serializable message to every other open window of the app.",
+          "docFull": "Broadcast a JSON-serializable message to every other open window of the app.\n\nEquivalent to calling {@linkcode postWindowMessage} with {@linkcode WINDOW_MESSAGE_BROADCAST}\n(`\"*\"`). Recipients receive the message via {@linkcode onWindowMessage}; the sending window does\nnot receive its own broadcast unless its listener sets `includeSelf: true`.",
+          "params": [
+            {
+              "name": "payload",
+              "doc": "JSON-serializable message payload (at most 256 KiB serialized)."
+            },
+            {
+              "name": "options",
+              "doc": "Optional logical channel name."
+            }
+          ],
+          "returns": "Delivery status and number of recipient windows.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
           "name": "clearBrowsingData",
           "slug": "clearBrowsingData",
           "kind": "function",
@@ -64425,6 +64812,25 @@
               "doc": "The actions the list uses that this engine does not enforce (WebView2: `\"block-cookies\"`):\nthose rules are kept but have no effect here. Empty when every rule acts."
             }
           ]
+        },
+        {
+          "name": "createOverlayWindow",
+          "slug": "createOverlayWindow",
+          "kind": "function",
+          "signature": "createOverlayWindow(options: OverlayWindowOptions): Promise<DesktopWindowHandle>",
+          "doc": "Open an overlay window (a desktop companion, floating HUD, or status pill) using ergonomic overlay defaults: transparent: true, frameless: true, focusable: false, alwaysOnTop: true, skipTaskbar: true, visibleOnAllWorkspaces: true, ignoreMouseEvents: false, and position: \"bottom-right\" (unless x, y, or position is explicitly provided).",
+          "docFull": "Open an overlay window (a desktop companion, floating HUD, or status pill) using ergonomic\noverlay defaults: `transparent: true`, `frameless: true`, `focusable: false`,\n`alwaysOnTop: true`, `skipTaskbar: true`, `visibleOnAllWorkspaces: true`,\n`ignoreMouseEvents: false`, and `position: \"bottom-right\"` (unless `x`, `y`, or `position` is\nexplicitly provided).\n\nAny default may be overridden on `options`. Defaults are resolved deterministically by\n{@linkcode resolveOverlayWindowOptions} and forwarded to {@linkcode openWindow}.",
+          "params": [
+            {
+              "name": "options",
+              "doc": "The app page path (url) and optional overlay overrides."
+            }
+          ],
+          "returns": "The new overlay window's handle.",
+          "examples": [
+            "```ts\nimport { createOverlayWindow } from \"denext/desktop/window\";\n\nconst overlay = await createOverlayWindow({\n  url: \"/overlay\",\n  width: 260,\n  height: 300,\n});\n```"
+          ],
+          "denextOnly": true
         },
         {
           "name": "createWebView",
@@ -65614,6 +66020,27 @@
           "denextOnly": true
         },
         {
+          "name": "onWindowMessage",
+          "slug": "onWindowMessage",
+          "kind": "function",
+          "signature": "onWindowMessage<T>(handler: WindowMessageHandler<T>, options?: WindowMessageOptions): () => void",
+          "doc": "Subscribe to messages routed to this window via postWindowMessage, broadcastWindowMessage, or the desktop host's WindowRegistry.postMessage.",
+          "docFull": "Subscribe to messages routed to this window via {@linkcode postWindowMessage},\n{@linkcode broadcastWindowMessage}, or the desktop host's `WindowRegistry.postMessage`.\n\nFilters incoming `\"windows\"` / `\"message\"` events by this window's id and optional `channel`,\nskipping broadcast self-echoes unless `options.includeSelf` is `true`. Off desktop it is a no-op.",
+          "params": [
+            {
+              "name": "handler",
+              "doc": "Callback receiving (payload, fromWindowId, message)."
+            },
+            {
+              "name": "options",
+              "doc": "Optional channel and includeSelf filters."
+            }
+          ],
+          "returns": "A function that unsubscribes.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
           "name": "onWindowStateChange",
           "slug": "onWindowStateChange",
           "kind": "function",
@@ -65665,7 +66092,7 @@
           "name": "OpenWindowOptions",
           "slug": "OpenWindowOptions",
           "kind": "interface",
-          "signature": "interface OpenWindowOptions",
+          "signature": "interface OpenWindowOptions extends OverlayWindowOptions",
           "doc": "The options of a window to open (openWindow).",
           "docFull": "The options of a window to open ({@linkcode openWindow}).",
           "params": [],
@@ -65673,30 +66100,6 @@
           "examples": [],
           "denextOnly": true,
           "members": [
-            {
-              "kind": "property",
-              "name": "url",
-              "signature": "readonly url: string",
-              "doc": "The page it shows: a path of the app (`\"/settings\"`, `\"/vm?id=1\"`), never another site."
-            },
-            {
-              "kind": "property",
-              "name": "title",
-              "signature": "readonly title?: string",
-              "doc": "The title."
-            },
-            {
-              "kind": "property",
-              "name": "width",
-              "signature": "readonly width?: number",
-              "doc": "Width in CSS pixels."
-            },
-            {
-              "kind": "property",
-              "name": "height",
-              "signature": "readonly height?: number",
-              "doc": "Height in CSS pixels."
-            },
             {
               "kind": "property",
               "name": "defaultWidth",
@@ -65747,72 +66150,6 @@
             },
             {
               "kind": "property",
-              "name": "x",
-              "signature": "readonly x?: number",
-              "doc": "Screen x of the top-left corner (see the module docs for the units)."
-            },
-            {
-              "kind": "property",
-              "name": "y",
-              "signature": "readonly y?: number",
-              "doc": "Screen y."
-            },
-            {
-              "kind": "property",
-              "name": "resizable",
-              "signature": "readonly resizable?: boolean",
-              "doc": "Whether the user can resize it (default `true`)."
-            },
-            {
-              "kind": "property",
-              "name": "frameless",
-              "signature": "readonly frameless?: boolean",
-              "doc": "No title bar or chrome: give the page a drag region ({@linkcode makeWindowDraggable})."
-            },
-            {
-              "kind": "property",
-              "name": "transparent",
-              "signature": "readonly transparent?: boolean",
-              "doc": "A transparent background: where the page is transparent the desktop shows (macOS and Linux\nwith the system WebView, `transparent` in {@linkcode windowCapabilities})."
-            },
-            {
-              "kind": "property",
-              "name": "focusable",
-              "signature": "readonly focusable?: boolean",
-              "doc": "`false`: a non-activating panel (Electron's `focusable: false`) that never takes the focus\nfrom the app the user is in, floats above normal windows and stays off the taskbar."
-            },
-            {
-              "kind": "property",
-              "name": "alwaysOnTop",
-              "signature": "readonly alwaysOnTop?: boolean | WindowLevel",
-              "doc": "Float above other windows: `true` (`\"floating\"`) or a level."
-            },
-            {
-              "kind": "property",
-              "name": "opacity",
-              "signature": "readonly opacity?: number",
-              "doc": "The window's opacity, 0–1."
-            },
-            {
-              "kind": "property",
-              "name": "skipTaskbar",
-              "signature": "readonly skipTaskbar?: boolean",
-              "doc": "Off the taskbar (where the runtime can, {@linkcode setSkipTaskbar})."
-            },
-            {
-              "kind": "property",
-              "name": "visibleOnAllWorkspaces",
-              "signature": "readonly visibleOnAllWorkspaces?: boolean",
-              "doc": "On every Space / virtual desktop (where the runtime can)."
-            },
-            {
-              "kind": "property",
-              "name": "overlay",
-              "signature": "readonly overlay?: boolean",
-              "doc": "A desktop overlay surface (on a runtime with overlay windows): on a Wayland compositor with\nwlr-layer-shell (wlroots compositors, KDE Plasma, COSMIC) a layer above every window, on every\nworkspace and out of the task list, placed with `setBounds` (`layerShell` in\n{@linkcode windowCapabilities}); an ordinary window elsewhere."
-            },
-            {
-              "kind": "property",
               "name": "backgroundThrottling",
               "signature": "readonly backgroundThrottling?: boolean",
               "doc": "What its page does while the window is not on screen (hidden, minimized or covered), like\nElectron's `webPreferences.backgroundThrottling`. `true` (the default): it keeps running with\nits timers slowed (about once a second on macOS); its events, messages and sockets are still\nhandled. `false`: its timers keep their rate, for a hidden window that does the app's\nbackground work. Creation time only; denext's Deno Desktop runtime honours it (an older one\nignores it, and on macOS froze a page created hidden about a second after it loaded). The system WebView on\nWindows and Linux and the CEF backend throttle a hidden page without freezing it either way."
@@ -65822,60 +66159,176 @@
               "name": "macosHiddenMode",
               "signature": "readonly macosHiddenMode?: \"invisible\" | \"orderOut\"",
               "doc": "How it is hidden on macOS's system WebView: `\"invisible\"` (the default) keeps a hidden window\nordered in but invisible, so a `backgroundThrottling: false` page keeps its timers' rate;\n`\"orderOut\"` really removes it, and macOS then throttles its page. Other platforms ignore it.\nCreation time only; a Deno Desktop runtime with the macOS hidden mode honours it (an older one\nignores it)."
+            }
+          ],
+          "extends": [
+            {
+              "type": "OverlayWindowOptions",
+              "ref": "denext-desktop-window/OverlayWindowOptions"
+            }
+          ]
+        },
+        {
+          "name": "OverlayWindowOptions",
+          "slug": "OverlayWindowOptions",
+          "kind": "interface",
+          "signature": "interface OverlayWindowOptions",
+          "doc": "Ergonomic overlay preset options for creating a desktop companion, HUD, or floating panel.",
+          "docFull": "Ergonomic overlay preset options for creating a desktop companion, HUD, or floating panel.\n\nDefaults `transparent: true`, `frameless: true`, `focusable: false`, `alwaysOnTop: true`,\n`skipTaskbar: true`, `visibleOnAllWorkspaces: true`, `ignoreMouseEvents: false`, and\n`position: \"bottom-right\"` (unless `x`, `y`, or `position` is specified).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "url",
+              "signature": "readonly url: string",
+              "doc": "The page it shows: a path of the app (`\"/overlay\"`), never another site."
+            },
+            {
+              "kind": "property",
+              "name": "title",
+              "signature": "readonly title?: string",
+              "doc": "Optional window title."
+            },
+            {
+              "kind": "property",
+              "name": "width",
+              "signature": "readonly width?: number",
+              "doc": "Width in CSS pixels."
+            },
+            {
+              "kind": "property",
+              "name": "height",
+              "signature": "readonly height?: number",
+              "doc": "Height in CSS pixels."
+            },
+            {
+              "kind": "property",
+              "name": "x",
+              "signature": "readonly x?: number",
+              "doc": "Screen x coordinate of the top-left corner."
+            },
+            {
+              "kind": "property",
+              "name": "y",
+              "signature": "readonly y?: number",
+              "doc": "Screen y coordinate of the top-left corner."
+            },
+            {
+              "kind": "property",
+              "name": "resizable",
+              "signature": "readonly resizable?: boolean",
+              "doc": "Whether the user can resize the overlay window."
+            },
+            {
+              "kind": "property",
+              "name": "frameless",
+              "signature": "readonly frameless?: boolean",
+              "doc": "No title bar or chrome (defaults to `true`)."
+            },
+            {
+              "kind": "property",
+              "name": "transparent",
+              "signature": "readonly transparent?: boolean",
+              "doc": "Transparent window background (defaults to `true`)."
+            },
+            {
+              "kind": "property",
+              "name": "focusable",
+              "signature": "readonly focusable?: boolean",
+              "doc": "Whether the window takes keyboard focus (defaults to `false`)."
+            },
+            {
+              "kind": "property",
+              "name": "alwaysOnTop",
+              "signature": "readonly alwaysOnTop?: boolean | \"floating\" | \"status\" | \"pop-up-menu\" | \"screen-saver\"",
+              "doc": "Float above other windows: `true` (`\"floating\"`), `false`, or a level (defaults to `true`)."
+            },
+            {
+              "kind": "property",
+              "name": "opacity",
+              "signature": "readonly opacity?: number",
+              "doc": "Window opacity from `0` to `1`."
+            },
+            {
+              "kind": "property",
+              "name": "skipTaskbar",
+              "signature": "readonly skipTaskbar?: boolean",
+              "doc": "Keep the window off the taskbar (defaults to `true`)."
+            },
+            {
+              "kind": "property",
+              "name": "visibleOnAllWorkspaces",
+              "signature": "readonly visibleOnAllWorkspaces?: boolean",
+              "doc": "Show on every Space / virtual desktop (defaults to `true`)."
+            },
+            {
+              "kind": "property",
+              "name": "overlay",
+              "signature": "readonly overlay?: boolean",
+              "doc": "Use a native desktop overlay surface (such as Wayland layer-shell) when available."
+            },
+            {
+              "kind": "property",
+              "name": "ignoreMouseEvents",
+              "signature": "readonly ignoreMouseEvents?: boolean",
+              "doc": "Whether mouse events pass through the window to windows underneath (defaults to `false`)."
             },
             {
               "kind": "property",
               "name": "show",
               "signature": "readonly show?: boolean",
-              "doc": "Show it once created (default `true`). With `false` it opens hidden (its page loads), to be\nshown with the handle's `show()`; an older runtime may flash it first."
+              "doc": "Show the window immediately after creation (default `true`)."
             },
             {
               "kind": "property",
               "name": "capabilities",
               "signature": "readonly capabilities?: readonly string[]",
-              "doc": "The desktop capabilities its pages may call (default: all the app has; `window` always). Least\nprivilege for a trusted page that needs little, not a security boundary: every window shares\nthe app's origin, storage and launch token, so script in this window can still reach every\ncapability the app has (for example by calling the bridge as the main window). Never open\nuntrusted content in an app window because of a subset."
+              "doc": "Optional capability allowlist for this window's pages."
             },
             {
               "kind": "property",
               "name": "key",
               "signature": "readonly key?: string",
-              "doc": "An app-chosen key, unique among the open windows (a duplicate rejects `validation`): 1 to 64\nletters, digits, `.`, `_`, `:` or `-`. The window's frame is saved as it moves and when it\ncloses, and restored the next time the key opens (the bounds this call leaves out), clamped\nonto a display connected now; `desktop.app.restoreWindows` reopens the keyed windows open at\nthe last quit."
+              "doc": "App-chosen unique window key for frame persistence."
             },
             {
               "kind": "property",
               "name": "restoreBounds",
               "signature": "readonly restoreBounds?: boolean",
-              "doc": "With a `key`: whether the saved frame fills in the bounds left out (default `true`)."
+              "doc": "With `key`, whether a saved frame fills in omitted bounds (default `true`)."
             },
             {
               "kind": "property",
               "name": "persistState",
               "signature": "readonly persistState?: boolean | string",
-              "doc": "Automatically save and restore this window's bounds and maximized state across launches:\n- `true`: persists using `key` if provided, else a stable key derived from `url`.\n- `\"custom-key\"`: persists under that explicit store key.\n\n**Precedence:** explicit `x` / `y` / `width` / `height` override the corresponding axis; on\nsubsequent launches a saved `persistState` frame wins over {@linkcode position} and\n{@linkcode defaultWidth} / {@linkcode defaultHeight}; on the first launch (no saved state)\n{@linkcode position} computes initial placement."
+              "doc": "Automatically save and restore bounds across launches."
             },
             {
               "kind": "property",
               "name": "position",
               "signature": "readonly position?: WindowPositionPreset",
-              "doc": "Declarative initial placement preset within the target monitor's work area (`\"center\"`,\n`\"top-left\"`, `\"top-right\"`, `\"bottom-left\"`, `\"bottom-right\"`, `\"tray-center\"`, `\"tray-left\"`,\n`\"tray-right\"`). Used when no explicit `x` / `y` and no restored saved bounds exist."
+              "doc": "Declarative initial placement preset within the target monitor's work area. Defaults to\n`\"bottom-right\"` when neither `x`, `y`, nor `position` is specified."
             },
             {
               "kind": "property",
               "name": "positionMargin",
               "signature": "readonly positionMargin?: number",
-              "doc": "Optional edge margin / tray gap in CSS pixels used with {@linkcode position}."
+              "doc": "Optional edge margin / tray gap in CSS pixels used with `position`."
             },
             {
               "kind": "property",
               "name": "trayBounds",
-              "signature": "readonly trayBounds?: WindowBounds",
-              "doc": "Optional tray icon bounds in screen coordinates used with `\"tray-*\"` {@linkcode position}."
+              "signature": "readonly trayBounds?: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }",
+              "doc": "Optional tray icon bounds in screen coordinates used with `\"tray-*\"` positions."
             },
             {
               "kind": "property",
               "name": "parent",
               "signature": "readonly parent?: string",
-              "doc": "The id of an open app window (e.g. `\"main\"`, `\"window-1\"`) to attach this window to as a\nnative OS child / owned window, ordered immediately above the parent. Shares the parent's\nstacking level (so it stays above the parent and its embedded web views without `alwaysOnTop`,\nstays visible when the parent loses focus and is covered by other apps in front of the parent)\nand closes when the parent closes. Rejects `validation` if `parent` is unknown or already\nclosed, and `unsupported` when {@linkcode windowCapabilities}`().childWindow` is `false`."
+              "doc": "Optional parent window id to OS-attach this window to."
             }
           ]
         },
@@ -65933,6 +66386,31 @@
           ]
         },
         {
+          "name": "postWindowMessage",
+          "slug": "postWindowMessage",
+          "kind": "function",
+          "signature": "postWindowMessage(targetWindowId: string, payload: unknown, options?: WindowMessageOptions): Promise<WindowMessageDeliveryResult>",
+          "doc": "Send a JSON-serializable message to another open window of the app (or \"*\" to broadcast).",
+          "docFull": "Send a JSON-serializable message to another open window of the app (or `\"*\"` to broadcast).\n\nThe payload is validated against {@linkcode WINDOW_MESSAGE_MAX_BYTES} (256 KiB) and the optional\nchannel name (up to 128 characters) before calling the `windows` capability. The runtime attaches\nthe authenticated sender window id (`from`), never trusting caller-supplied sender identity.",
+          "params": [
+            {
+              "name": "targetWindowId",
+              "doc": "Target window id (e.g. \"main\", \"window-1\"), or \"*\" to broadcast."
+            },
+            {
+              "name": "payload",
+              "doc": "JSON-serializable message payload (at most 256 KiB serialized)."
+            },
+            {
+              "name": "options",
+              "doc": "Optional logical channel name."
+            }
+          ],
+          "returns": "Delivery status and recipient count. Rejects unavailable off desktop, validation on invalid/oversized payloads or channels, and not_found when targetWindowId is closed or unknown.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
           "name": "quitApp",
           "slug": "quitApp",
           "kind": "function",
@@ -65986,6 +66464,68 @@
           "denextOnly": true
         },
         {
+          "name": "ResolvedOverlayWindowOptions",
+          "slug": "ResolvedOverlayWindowOptions",
+          "kind": "interface",
+          "signature": "interface ResolvedOverlayWindowOptions extends OverlayWindowOptions",
+          "doc": "Resolved overlay window options with all overlay preset defaults materialized.",
+          "docFull": "Resolved overlay window options with all overlay preset defaults materialized.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "transparent",
+              "signature": "readonly transparent: boolean",
+              "doc": "Transparent window background (default `true`)."
+            },
+            {
+              "kind": "property",
+              "name": "frameless",
+              "signature": "readonly frameless: boolean",
+              "doc": "Frameless window chrome (default `true`)."
+            },
+            {
+              "kind": "property",
+              "name": "focusable",
+              "signature": "readonly focusable: boolean",
+              "doc": "Focusable / activating behavior (default `false`)."
+            },
+            {
+              "kind": "property",
+              "name": "alwaysOnTop",
+              "signature": "readonly alwaysOnTop: boolean | \"floating\" | \"status\" | \"pop-up-menu\" | \"screen-saver\"",
+              "doc": "Always-on-top flag or level (default `true`)."
+            },
+            {
+              "kind": "property",
+              "name": "skipTaskbar",
+              "signature": "readonly skipTaskbar: boolean",
+              "doc": "Keep the window off the taskbar (default `true`)."
+            },
+            {
+              "kind": "property",
+              "name": "visibleOnAllWorkspaces",
+              "signature": "readonly visibleOnAllWorkspaces: boolean",
+              "doc": "Show on every Space / virtual desktop (default `true`)."
+            },
+            {
+              "kind": "property",
+              "name": "ignoreMouseEvents",
+              "signature": "readonly ignoreMouseEvents: boolean",
+              "doc": "Click-through mouse passthrough state (default `false`)."
+            }
+          ],
+          "extends": [
+            {
+              "type": "OverlayWindowOptions",
+              "ref": "denext-desktop-window/OverlayWindowOptions"
+            }
+          ]
+        },
+        {
           "name": "ResolvedTitleBarPlatform",
           "slug": "ResolvedTitleBarPlatform",
           "kind": "typeAlias",
@@ -65994,6 +66534,23 @@
           "docFull": "Resolved desktop platform layout used by {@linkcode WindowTitleBar}.",
           "params": [],
           "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "resolveOverlayWindowOptions",
+          "slug": "resolveOverlayWindowOptions",
+          "kind": "function",
+          "signature": "resolveOverlayWindowOptions(options: OverlayWindowOptions): ResolvedOverlayWindowOptions",
+          "doc": "Deterministically resolve overlay window options by applying overlay defaults without mutating options.",
+          "docFull": "Deterministically resolve overlay window options by applying overlay defaults without mutating\n`options`.\n\nDefaults `transparent: true`, `frameless: true`, `focusable: false`, `alwaysOnTop: true`,\n`skipTaskbar: true`, `visibleOnAllWorkspaces: true`, `ignoreMouseEvents: false`, and\n`position: \"bottom-right\"` when neither `x`, `y`, nor `position` is provided.",
+          "params": [
+            {
+              "name": "options",
+              "doc": "Caller-supplied overlay options."
+            }
+          ],
+          "returns": "Resolved options ready to forward to openWindow.",
           "examples": [],
           "denextOnly": true
         },
@@ -69278,6 +69835,30 @@
           "denextOnly": true
         },
         {
+          "name": "WINDOW_MESSAGE_BROADCAST",
+          "slug": "WINDOW_MESSAGE_BROADCAST",
+          "kind": "variable",
+          "signature": "WINDOW_MESSAGE_BROADCAST: \"*\"",
+          "doc": "Broadcast recipient sentinel targeting every open window except the sender.",
+          "docFull": "Broadcast recipient sentinel targeting every open window except the sender.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "WINDOW_MESSAGE_MAX_BYTES",
+          "slug": "WINDOW_MESSAGE_MAX_BYTES",
+          "kind": "variable",
+          "signature": "WINDOW_MESSAGE_MAX_BYTES: number",
+          "doc": "Maximum JSON-serialized byte length for a window-to-window message payload (256 KiB).",
+          "docFull": "Maximum JSON-serialized byte length for a window-to-window message payload (256 KiB).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
           "name": "WINDOW_POSITION_PRESETS",
           "slug": "WINDOW_POSITION_PRESETS",
           "kind": "variable",
@@ -69695,6 +70276,114 @@
           "returns": "",
           "examples": [],
           "denextOnly": true
+        },
+        {
+          "name": "WindowMessage",
+          "slug": "WindowMessage",
+          "kind": "interface",
+          "signature": "interface WindowMessage<T>",
+          "doc": "A message envelope routed between desktop windows by the windows capability.",
+          "docFull": "A message envelope routed between desktop windows by the `windows` capability.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "from",
+              "signature": "readonly from: string",
+              "doc": "Authenticated sender window id (`\"main\"`, `\"window-1\"`, or `\"host\"` for backend messages)."
+            },
+            {
+              "kind": "property",
+              "name": "to",
+              "signature": "readonly to: string",
+              "doc": "Target window id, or `\"*\"` ({@linkcode WINDOW_MESSAGE_BROADCAST}) for broadcast messages."
+            },
+            {
+              "kind": "property",
+              "name": "channel",
+              "signature": "readonly channel?: string",
+              "doc": "Optional logical channel name (up to 128 characters)."
+            },
+            {
+              "kind": "property",
+              "name": "payload",
+              "signature": "readonly payload: T",
+              "doc": "JSON-serializable message payload."
+            },
+            {
+              "kind": "property",
+              "name": "sentAt",
+              "signature": "readonly sentAt: number",
+              "doc": "Unix epoch timestamp in milliseconds when the runtime dispatched the message."
+            }
+          ]
+        },
+        {
+          "name": "WindowMessageDeliveryResult",
+          "slug": "WindowMessageDeliveryResult",
+          "kind": "interface",
+          "signature": "interface WindowMessageDeliveryResult",
+          "doc": "Result returned when posting a message between desktop windows.",
+          "docFull": "Result returned when posting a message between desktop windows.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "delivered",
+              "signature": "readonly delivered: boolean",
+              "doc": "Whether the runtime accepted and dispatched the message."
+            },
+            {
+              "kind": "property",
+              "name": "recipients",
+              "signature": "readonly recipients: number",
+              "doc": "Number of recipient windows the message targeted."
+            }
+          ]
+        },
+        {
+          "name": "WindowMessageHandler",
+          "slug": "WindowMessageHandler",
+          "kind": "typeAlias",
+          "signature": "type WindowMessageHandler<T> = (payload: T, fromWindowId: string, message: WindowMessage<T>) => void",
+          "doc": "Callback invoked when a matching window message arrives.",
+          "docFull": "Callback invoked when a matching window message arrives.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "WindowMessageOptions",
+          "slug": "WindowMessageOptions",
+          "kind": "interface",
+          "signature": "interface WindowMessageOptions",
+          "doc": "Options for sending or subscribing to window messages.",
+          "docFull": "Options for sending or subscribing to window messages.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "channel",
+              "signature": "readonly channel?: string",
+              "doc": "Optional logical channel name (up to 128 characters) used to tag or filter messages."
+            },
+            {
+              "kind": "property",
+              "name": "includeSelf",
+              "signature": "readonly includeSelf?: boolean",
+              "doc": "When subscribing, also deliver broadcast (`\"*\"`) messages sent by this same window\n(default `false`)."
+            }
+          ]
         },
         {
           "name": "WindowPositionPreset",
