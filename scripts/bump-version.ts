@@ -70,6 +70,7 @@ async function targetFiles(): Promise<string[]> {
     join(ROOT, "mod.ts"),
     join(ROOT, "src", "version.ts"),
     join(ROOT, "ROADMAP.md"),
+    join(ROOT, "site", "app", "docs", "node-scorecard", "data.json"),
   ];
   // Every packages/*/deno.json (the workspace members' peer pins).
   for await (
