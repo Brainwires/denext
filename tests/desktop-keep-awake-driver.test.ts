@@ -7,6 +7,7 @@
 import { assert, assertEquals } from "@std/assert";
 import { join } from "@std/path";
 import { keepAwakeCapability, keepAwakeCommand } from "../src/desktop/caps/keep-awake.ts";
+import { waitFor } from "./helpers/wait-for.ts";
 
 /** Run `fn` with PATH set to `path` only, restoring it after. */
 async function withPath(path: string, fn: () => Promise<void>): Promise<void> {
@@ -27,15 +28,6 @@ function alive(pid: number): boolean {
     return true;
   } catch {
     return false;
-  }
-}
-
-/** Wait until `done()` holds (at most 5 s). */
-async function until(done: () => boolean): Promise<void> {
-  const deadline = Date.now() + 5_000;
-  while (!done()) {
-    if (Date.now() > deadline) throw new Error("timed out");
-    await new Promise((r) => setTimeout(r, 20));
   }
 }
 
@@ -62,24 +54,28 @@ for (const os of ["darwin", "linux"] as const) {
           const { id } = await cap.methods.acquire.handler(undefined, {} as never) as {
             id: string;
           };
-          await until(() => {
+          await waitFor(() => {
             try {
               return Deno.readTextFileSync(pidFile).trim() !== "";
             } catch {
               return false;
             }
-          });
+          }, { timeoutMs: 5_000, intervalMs: 20, label: "keepAwake pid file" });
           const pid = Number(Deno.readTextFileSync(pidFile).trim());
           assert(alive(pid), "the assertion is held");
-          await until(() => {
+          await waitFor(() => {
             try {
               return Deno.readTextFileSync(argsFile).trim() === args.join(" ");
             } catch {
               return false;
             }
-          });
+          }, { timeoutMs: 5_000, intervalMs: 20, label: "keepAwake args file" });
           await cap.methods.release.handler({ id }, {} as never);
-          await until(() => !alive(pid));
+          await waitFor(() => !alive(pid), {
+            timeoutMs: 5_000,
+            intervalMs: 20,
+            label: "keepAwake child exit",
+          });
           // Releasing again (the child already gone) is not an error.
           await cap.methods.release.handler({ id }, {} as never);
         });

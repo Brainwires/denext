@@ -11,6 +11,7 @@ import * as Facebook from "../src/expo/auth-session-facebook.ts";
 import { reloadApplicationInfoForTesting } from "../src/expo/application.ts";
 import { providerClientId } from "../src/expo/internal/auth-providers.ts";
 import { type Any, fakePlugin, inShell, mount, withGlobals } from "./helpers/mobile-fakes.ts";
+import { waitFor } from "./helpers/wait-for.ts";
 
 /** Let promise callbacks and timers run, then commit what they scheduled. */
 async function tick(): Promise<void> {
@@ -152,13 +153,13 @@ Deno.test("expo-auth-session: useLoadedAuthRequest + useAuthRequestResult prompt
       return null;
     });
     // The request is built asynchronously (crypto for the state / PKCE): wait for it.
-    await until(() => request !== null);
+    await waitReady(() => request !== null);
     const loaded = request as AuthSession.AuthRequest | null;
     assert(loaded?.url?.startsWith("https://auth.test/authorize?"));
     session.plugin.start = () =>
       Promise.resolve({ url: `myapp://cb?code=abc&state=${loaded!.state}` });
     const out = await prompt();
-    await until(() => result !== null);
+    await waitReady(() => result !== null);
     assertEquals(out.type === "success" && out.params.code, "abc");
     assertEquals((result as AuthSession.AuthSessionResult | null)?.type, "success");
     root.unmount();
@@ -187,7 +188,7 @@ Deno.test("providers/google: in the iOS shell the code flow runs and the code is
       hook = Google.useAuthRequest({ iosClientId: "ios-id", webClientId: "web-id" });
       return null;
     });
-    await until(() => hook[0] !== null);
+    await waitReady(() => hook[0] !== null);
     const [request] = hook;
     const url = new URL(request!.url!);
     assertEquals(url.searchParams.get("client_id"), "ios-id");
@@ -200,7 +201,7 @@ Deno.test("providers/google: in the iOS shell the code flow runs and the code is
       return Promise.resolve({ url: `dev.app:/oauthredirect?code=G1&state=${request!.state}` });
     };
     await hook[2]();
-    await until(() => hook[1] !== null);
+    await waitReady(() => hook[1] !== null);
     const [, response] = hook;
     assertEquals(response?.type, "success");
     if (response?.type === "success") {
@@ -224,10 +225,10 @@ Deno.test("providers/google: a failed exchange is an error response", async () =
       hook = Google.useAuthRequest({ androidClientId: "and-id", redirectUri: "app:/cb" });
       return null;
     });
-    await until(() => hook[0] !== null);
+    await waitReady(() => hook[0] !== null);
     session.plugin.start = () => Promise.resolve({ url: `app:/cb?code=X&state=${hook[0]!.state}` });
     await hook[2]();
-    await until(() => hook[1] !== null);
+    await waitReady(() => hook[1] !== null);
     const response = hook[1];
     assertEquals(response?.type, "error");
     if (response?.type === "error") assertEquals(response.errorCode, "invalid_client");
@@ -241,12 +242,12 @@ Deno.test("providers/google: a failed exchange is an error response", async () =
  * never settles; it is no timing assumption (a Windows runner at full load has spent seconds
  * between ticks), so it is a minute.
  */
-async function until(ready: () => boolean): Promise<void> {
-  const deadline = Date.now() + 60_000;
-  while (!ready()) {
-    if (Date.now() > deadline) throw new Error("timed out waiting for the auth request");
+function waitReady(ready: () => boolean): Promise<void> {
+  return waitFor(async () => {
+    if (ready()) return true;
     await tick();
-  }
+    return ready();
+  }, { timeoutMs: 60_000, intervalMs: 0, label: "the auth request" });
 }
 
 Deno.test("providers/google + facebook: the web flows ask for tokens directly", async () => {
@@ -258,7 +259,7 @@ Deno.test("providers/google + facebook: the web flows ask for tokens directly", 
       facebook = Facebook.useAuthRequest({ clientId: "123", language: "it_IT" });
       return null;
     });
-    await until(() => google[0] !== null && facebook[0] !== null);
+    await waitReady(() => google[0] !== null && facebook[0] !== null);
     const g = new URL(google[0]!.url!);
     assertEquals(g.searchParams.get("response_type"), "id_token");
     assertEquals(g.searchParams.get("client_id"), "web-id");
@@ -281,7 +282,7 @@ Deno.test("providers/google + facebook: the web flows ask for tokens directly", 
       facebook = Facebook.useAuthRequest({ androidClientId: "987" });
       return null;
     });
-    await until(() => facebook[0] !== null);
+    await waitReady(() => facebook[0] !== null);
     assertEquals(new URL(facebook[0]!.url!).searchParams.get("redirect_uri"), "fb987://authorize");
     root.unmount();
   });

@@ -393,9 +393,11 @@ function createNavigator(rt: HistoryRt): StackNavigatorApi {
 
 /** An app-relative href for an anchor, or `""` for another origin. */
 function anchorHref(anchor: HTMLAnchorElement): string {
+  const loc = globalThis.location;
+  if (!loc) return "";
   try {
-    const u = new URL(anchor.href, globalThis.location?.href);
-    return u.origin === globalThis.location?.origin ? u.pathname + u.search + u.hash : "";
+    const u = new URL(anchor.href, loc.href);
+    return u.origin === loc.origin ? u.pathname + u.search + u.hash : "";
   } catch {
     return "";
   }

@@ -9,6 +9,7 @@ import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import type { DesktopCapCtx, DesktopExtensionHost } from "../src/desktop/extension.ts";
 import { type OpenPty, ptyCapability } from "../src/desktop/caps/pty.ts";
 import { type PtyOs, resolvePtyConfig } from "../src/desktop/pty-config.ts";
+import { waitFor } from "./helpers/wait-for.ts";
 
 const openPty = (Deno as unknown as { openPty?: OpenPty }).openPty;
 const os = Deno.build.os as PtyOs;
@@ -66,15 +67,6 @@ function ctx(): DesktopCapCtx {
   };
 }
 
-/** Wait until `cond` holds, or fail after `ms`. */
-async function until(cond: () => boolean, ms: number, what: string): Promise<void> {
-  const end = Date.now() + ms;
-  while (!cond()) {
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
-    await new Promise((r) => setTimeout(r, 20));
-  }
-}
-
 Deno.test({
   name: "pty over the real Deno.openPty: a default shell's output and exit reach the window",
   ignore: typeof openPty !== "function",
@@ -100,11 +92,14 @@ Deno.test({
       const output = () =>
         sent.filter((s) => s.event === "data" && s.data.id === started.id)
           .map((s) => String(s.data.data.data)).join("");
-      await until(() => output().includes(MARK), 20_000, `"${MARK}" in the output`);
-      await until(
+      await waitFor(() => output().includes(MARK), {
+        timeoutMs: 20_000,
+        intervalMs: 20,
+        label: `"${MARK}" in the output`,
+      });
+      await waitFor(
         () => sent.some((s) => s.event === "exit" && s.data.id === started.id),
-        20_000,
-        "the exit event",
+        { timeoutMs: 20_000, intervalMs: 20, label: "the exit event" },
       );
       const exit = sent.find((s) => s.event === "exit" && s.data.id === started.id)!;
       assertEquals(exit.window, "main", "to the owner window");

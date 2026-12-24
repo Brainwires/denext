@@ -133,16 +133,23 @@ function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+/** Whether a computed CSS color is non-transparent. */
+function isOpaqueColor(bg: string): boolean {
+  return Boolean(bg) && bg !== "transparent" && !/rgba\([^)]*,\s*0\)$/.test(bg);
+}
+
+/** Whether a computed style paints an opaque background color or image. */
+function hasOpaqueBackground(style: CSSStyleDeclaration): boolean {
+  return isOpaqueColor(style.backgroundColor) ||
+    (Boolean(style.backgroundImage) && style.backgroundImage !== "none");
+}
+
 /** Warn (once per slot) when a `"under"` slot has an ancestor that paints over the view. */
 function warnOpaqueAncestor(el: Element): void {
   const w = globalThis as { getComputedStyle?: (el: Element) => CSSStyleDeclaration };
   if (typeof w.getComputedStyle !== "function") return;
   for (let p: Element | null = el; p; p = p.parentElement) {
-    const s = w.getComputedStyle(p);
-    const bg = s.backgroundColor;
-    const opaque = (bg && bg !== "transparent" && !/rgba\([^)]*,\s*0\)$/.test(bg)) ||
-      (s.backgroundImage && s.backgroundImage !== "none");
-    if (!opaque) continue;
+    if (!hasOpaqueBackground(w.getComputedStyle(p))) continue;
     console.warn(
       `NativeViewSlot: placement "under" draws behind the page, but <${p.tagName.toLowerCase()}> ` +
         "paints a background over it. Make the slot and its ancestors transparent there.",

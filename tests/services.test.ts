@@ -30,6 +30,7 @@ import { startDevServer } from "../src/build/dev-server.ts";
 import { resolveProject } from "../src/build/paths.ts";
 import { removeTempDir } from "./helpers/temp.ts";
 import { watchTests } from "./helpers/watchdog.ts";
+import { waitFor } from "./helpers/wait-for.ts";
 
 // Builds in this process: a stalled one fails its test instead of holding the CI job.
 watchTests();
@@ -45,15 +46,6 @@ async function fixture(files: Record<string, string>): Promise<string> {
     await Deno.writeTextFile(path, body);
   }
   return dir;
-}
-
-/** Resolve once `cond()` holds, polling; reject after `ms`. Waits on the event, not a guess. */
-async function until(cond: () => boolean | Promise<boolean>, ms = 15_000): Promise<void> {
-  const end = Date.now() + ms;
-  while (!(await cond())) {
-    if (Date.now() > end) throw new Error("condition not reached in time");
-    await new Promise((r) => setTimeout(r, 10));
-  }
 }
 
 // ---- backoff ------------------------------------------------------------------
@@ -147,13 +139,13 @@ Deno.test("bootServices: a root `services` supervisor, a status snapshot, a heal
     assertEquals((await runHealthChecks()).checks.services, "ok");
     const snapshotPath = join(outDir, SERVICES_SNAPSHOT);
     const read = async () => JSON.parse(await Deno.readTextFile(snapshotPath)) as ServicesSnapshot;
-    await until(async () => {
+    await waitFor(async () => {
       try {
         return (await read()).supervisors[0]?.state === "running";
       } catch {
         return false;
       }
-    });
+    }, { timeoutMs: 15_000 });
     assertEquals((await read()).pid, Deno.pid);
     await stopServices();
     const last = await read();
@@ -173,13 +165,13 @@ Deno.test("stopServices: a call made while a stop is in progress waits for it, f
   const read = async () => JSON.parse(await Deno.readTextFile(snapshotPath)) as ServicesSnapshot;
   try {
     assert(await bootServices(dir, { outDir }));
-    await until(async () => {
+    await waitFor(async () => {
       try {
         return (await read()).supervisors[0]?.state === "running";
       } catch {
         return false;
       }
-    });
+    }, { timeoutMs: 15_000 });
     // The server's drain stops the tree; a caller that stops it too (a test's cleanup, a signal
     // handler) must not return before that stop has written its last file.
     const draining = stopServices();
@@ -230,7 +222,7 @@ Deno.test("the status snapshot: a debounced write still in flight finishes befor
     const stopping = stopServices();
     // Once the supervisors are down the stop queues its final write, which would race ahead of
     // the held one here: it must not begin until that one has ended.
-    await until(() => supervisionStatus().length === 0);
+    await waitFor(() => supervisionStatus().length === 0, { timeoutMs: 15_000 });
     await new Promise((r) => setTimeout(r, 0));
     assertEquals(writes, ["begin"], "the final write waits for the one in flight");
     held!();
@@ -332,10 +324,10 @@ Deno.test("dev server drain: services keep running through in-flight requests, t
         onListen: ({ port }) => resolve(port),
       });
     });
-    await until(() => g.__svcLog!.includes("start second"));
+    await waitFor(() => g.__svcLog!.includes("start second"), { timeoutMs: 15_000 });
     assertEquals(g.__svcLog, ["start first", "start second"]);
     const response = fetch(`http://127.0.0.1:${port}/api/slow`).then((r) => r.text());
-    await until(() => g.__svcLog!.includes("request"));
+    await waitFor(() => g.__svcLog!.includes("request"), { timeoutMs: 15_000 });
     controller.abort(); // shutdown begins with the request in flight
     await new Promise((r) => setTimeout(r, 50));
     assert(!g.__svcLog.includes("stop first"), "services outlive an in-flight request");
@@ -388,11 +380,11 @@ Deno.test("dev server drain: finished waits for the services' stop and the teard
         onListen: () => resolve(),
       });
     });
-    await until(() => g.__svcLog!.includes("start"));
+    await waitFor(() => g.__svcLog!.includes("start"), { timeoutMs: 15_000 });
     let finished = false;
     void server.finished.then(() => finished = true);
     controller.abort();
-    await until(() => g.__svcLog!.includes("stopping"));
+    await waitFor(() => g.__svcLog!.includes("stopping"), { timeoutMs: 15_000 });
     // Let every queued continuation run: nothing but the gate holds the stop now.
     for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
     assert(!finished, "finished waits for the services' stop");

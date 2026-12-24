@@ -74,14 +74,18 @@ async function isFile(path: string): Promise<boolean> {
   }
 }
 
-/** The first of `names` on `PATH` (with Windows' executable extensions), or `null`. */
-async function which(names: readonly string[]): Promise<string | null> {
+/** Candidate executable paths on `PATH` (with Windows' executable extensions). */
+function executableCandidates(names: readonly string[]): string[] {
   const dirs = (Deno.env.get("PATH") ?? "").split(DELIMITER).filter(Boolean);
   const exts = Deno.build.os === "windows" ? ["", ".exe", ".cmd", ".bat"] : [""];
-  const candidates = names.flatMap((name) =>
-    dirs.flatMap((dir) => exts.map((ext) => join(dir, name + ext)))
-  );
-  for (const candidate of candidates) if (await isFile(candidate)) return candidate;
+  return names.flatMap((name) => dirs.flatMap((dir) => exts.map((ext) => join(dir, name + ext))));
+}
+
+/** The first of `names` on `PATH` (with Windows' executable extensions), or `null`. */
+async function which(names: readonly string[]): Promise<string | null> {
+  for (const candidate of executableCandidates(names)) {
+    if (await isFile(candidate)) return candidate;
+  }
   return null;
 }
 

@@ -800,20 +800,28 @@ function checkBuild(o: Dict, svc: ComposeService): ComposeOp | string {
   return { op: "build", service: svc.name, key: key as BuildKey, value };
 }
 
+function checkDeleteBuildArg(svc: ComposeService, key: string): ComposeOp | string {
+  return argsOf(svc.build).some((entry) => entry.key === key)
+    ? { op: "buildArg", service: svc.name, action: "delete", key }
+    : `the build args of "${svc.name}" have no ${key}`;
+}
+
+function checkSetBuildArg(service: string, key: string, value: unknown): ComposeOp | string {
+  return typeof value === "string"
+    ? { op: "buildArg", service, action: "set", key, value }
+    : `setting ${key} needs a value`;
+}
+
+function checkBuildArgAction(o: Dict, svc: ComposeService, key: string): ComposeOp | string {
+  if (o.action === "delete") return checkDeleteBuildArg(svc, key);
+  if (o.action === "set") return checkSetBuildArg(svc.name, key, o.value);
+  return `unknown buildArg action ${JSON.stringify(o.action ?? null)}`;
+}
+
 /** `buildArg`: set a build argument (new or listed), or delete a listed one. */
 function checkBuildArg(o: Dict, svc: ComposeService): ComposeOp | string {
-  const { action, key, value } = o;
-  if (typeof key !== "string") return "a build argument operation needs a key";
-  const service = svc.name;
-  if (action === "delete") {
-    return argsOf(svc.build).some((entry) => entry.key === key)
-      ? { op: "buildArg", service, action, key }
-      : `the build args of "${service}" have no ${key}`;
-  }
-  if (action !== "set") return `unknown buildArg action ${JSON.stringify(action ?? null)}`;
-  return typeof value === "string"
-    ? { op: "buildArg", service, action, key, value }
-    : `setting ${key} needs a value`;
+  if (typeof o.key !== "string") return "a build argument operation needs a key";
+  return checkBuildArgAction(o, svc, o.key);
 }
 
 /** `addService`: a name the file does not use yet, with an optional image and build context. */
@@ -875,10 +883,16 @@ function integerOf(value: unknown): number | undefined {
   return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : undefined;
 }
 
+const BOOLEAN_VALUES: ReadonlyMap<unknown, boolean> = new Map<unknown, boolean>([
+  [true, true],
+  ["true", true],
+  [false, false],
+  ["false", false],
+]);
+
 /** A posted boolean (a boolean, or the words `true` / `false`), or undefined. */
 function booleanOf(value: unknown): boolean | undefined {
-  if (value === true || value === "true") return true;
-  return value === false || value === "false" ? false : undefined;
+  return BOOLEAN_VALUES.get(value);
 }
 
 /** A posted key value as the type the key is written as; undefined when it is not one. */

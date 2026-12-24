@@ -55,6 +55,7 @@ import { desktopDoctor } from "../src/cli/commands/desktop-doctor.ts";
 import type { CommandContext } from "../src/cli/command.ts";
 import { join } from "@std/path";
 import { withDenoProps } from "./helpers/deno-stub.ts";
+import { waitFor } from "./helpers/wait-for.ts";
 
 const encoder = new TextEncoder();
 
@@ -198,15 +199,6 @@ function ctx(windowId = "main"): DesktopCapCtx {
 /** Call a method's handler as the bridge does (always through a promise). */
 function call(cap: DesktopCapability, method: string, args: unknown, c = ctx()): Promise<unknown> {
   return Promise.resolve().then(() => cap.methods[method].handler(args, c));
-}
-
-/** Wait until `cond` holds (or fail after ~2 s). */
-async function until(cond: () => boolean): Promise<void> {
-  for (let i = 0; i < 400; i++) {
-    if (cond()) return;
-    await new Promise((r) => setTimeout(r, 5));
-  }
-  throw new Error("timed out waiting");
 }
 
 const ENV: Record<string, string> = {
@@ -423,7 +415,7 @@ Deno.test("pty.spawn: at most 64 terminals at once", async () => {
   for (let i = 0; i < 64; i++) await spawn(t.cap);
   await rejectsCode(spawn(t.cap), "busy");
   t.terms[0].exit(0);
-  await until(() => t.sent.some((s) => s.event === "exit"));
+  await waitFor(() => t.sent.some((s) => s.event === "exit"), { timeoutMs: 2_000, intervalMs: 5 });
   await spawn(t.cap); // an ended terminal frees its place
   await t.quit();
 });
@@ -437,9 +429,9 @@ Deno.test("pty data: to the owner window only, coalesced, with a growing seq", a
   term.output("a");
   term.output("b");
   term.output("c");
-  await until(() => dataSent(t.sent).length === 1);
+  await waitFor(() => dataSent(t.sent).length === 1, { timeoutMs: 2_000, intervalMs: 5 });
   term.output("d");
-  await until(() => dataSent(t.sent).length === 2);
+  await waitFor(() => dataSent(t.sent).length === 2, { timeoutMs: 2_000, intervalMs: 5 });
   assertEquals(dataSent(t.sent), [["w2", s.id, 1, "abc"], ["w2", s.id, 2, "d"]]);
   await t.quit();
 });
@@ -452,7 +444,10 @@ Deno.test("pty data: a large chunk is split, and a split UTF-8 character is kept
   const euro = encoder.encode("€");
   term.output(euro.subarray(0, 1));
   term.output(euro.subarray(1));
-  await until(() => dataSent(t.sent).map((d) => d[3] as string).join("").length === 2501);
+  await waitFor(() => dataSent(t.sent).map((d) => d[3] as string).join("").length === 2501, {
+    timeoutMs: 2_000,
+    intervalMs: 5,
+  });
   const chunks = dataSent(t.sent).map((d) => d[3] as string);
   assert(chunks.length >= 3);
   assert(chunks.every((c) => encoder.encode(c).byteLength <= 1024));
@@ -466,11 +461,11 @@ Deno.test("pty exit: the last output then the exit, to the owner; the terminal i
   const s = await spawn(t.cap, ctx("w2"));
   t.terms[0].output("bye");
   t.terms[0].exit(3);
-  await until(() => t.sent.some((e) => e.event === "exit"));
+  await waitFor(() => t.sent.some((e) => e.event === "exit"), { timeoutMs: 2_000, intervalMs: 5 });
   const last = t.sent.slice(-2);
   assertEquals(last.map((e) => [e.event, e.window]), [["data", "w2"], ["exit", "w2"]]);
   assertEquals(last[1].data, { id: s.id, data: { exitCode: 3, signal: null } });
-  await until(() => true);
+  await waitFor(() => true, { timeoutMs: 2_000, intervalMs: 5 });
   await rejectsCode(call(t.cap, "info", { id: s.id }, ctx("w2")), "not_found");
 });
 
@@ -512,7 +507,7 @@ Deno.test("pty: the owner writes (text, binary), resizes, inspects and kills", a
   await rejectsCode(call(t.cap, "kill", { id: s.id, signal: "SIGSTOP" }), "validation");
   await call(t.cap, "kill", { id: s.id, signal: "SIGTERM" });
   assertEquals(t.terms[0].kills, ["SIGTERM"]);
-  await until(() => t.sent.some((e) => e.event === "exit"));
+  await waitFor(() => t.sent.some((e) => e.event === "exit"), { timeoutMs: 2_000, intervalMs: 5 });
 });
 
 Deno.test("pty.info: the runtime's foreground process, on every OS", async () => {
@@ -621,7 +616,7 @@ Deno.test("pty detach policy: a closed window's terminal keeps running; attach r
   const t = setup({ pty: { onWindowClose: "detach" } });
   const s = await spawn(t.cap, ctx("w2"));
   t.terms[0].output("one");
-  await until(() => dataSent(t.sent).length === 1);
+  await waitFor(() => dataSent(t.sent).length === 1, { timeoutMs: 2_000, intervalMs: 5 });
   await t.close("w2");
   assertEquals(t.terms[0].kills, [], "detached, not killed");
   t.terms[0].output("two");
@@ -636,7 +631,7 @@ Deno.test("pty detach policy: a closed window's terminal keeps running; attach r
     { event: "data", data: { seq: 2, data: "two" } },
   ]);
   t.terms[0].output("three");
-  await until(() => dataSent(t.sent).length === 2);
+  await waitFor(() => dataSent(t.sent).length === 2, { timeoutMs: 2_000, intervalMs: 5 });
   assertEquals(dataSent(t.sent)[1], ["main", s.id, 3, "three"]);
   // Now main owns it: the window that closed cannot reach it any more.
   await rejectsCode(call(t.cap, "write", { id: s.id, data: "x" }, ctx("w2")), "not_found");
@@ -715,9 +710,9 @@ Deno.test("pty: without the window lifecycle on the host, setup still works", as
   const s = await spawn(cap);
   assertEquals(s.cwd, "", "no readable home: the runtime's own folder");
   fake.terms[0].output("hi");
-  await until(() => sent.length === 1);
+  await waitFor(() => sent.length === 1, { timeoutMs: 2_000, intervalMs: 5 });
   fake.terms[0].exit(0);
-  await until(() => sent.length === 2);
+  await waitFor(() => sent.length === 2, { timeoutMs: 2_000, intervalMs: 5 });
 });
 
 // --- unsupported ---------------------------------------------------------------------------------

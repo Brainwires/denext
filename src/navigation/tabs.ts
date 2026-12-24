@@ -440,12 +440,20 @@ function useViewportKeyboard(enabled: boolean): boolean {
 /** A value `children` never is, so the first render always takes the route. */
 const NONE: unique symbol = Symbol("none");
 
+/** Find the tab panel element for `name` in the event target's document, if present. */
+function tabPanelFor(target: EventTarget | null, name: string): HTMLElement | null {
+  const doc = target ? (target as Element).ownerDocument : null;
+  if (!doc) return null;
+  return typeof doc.getElementById === "function"
+    ? doc.getElementById(`dnx-tabpanel-${name}`)
+    : null;
+}
+
 /** Scroll the tab's panel to the top; `false` when it already was. */
 function scrollPanelToTop(event: MouseEvent, name: string): boolean {
-  const doc = (event.currentTarget as Element | null)?.ownerDocument;
-  const panel = doc?.getElementById?.(`dnx-tabpanel-${name}`);
+  const panel = tabPanelFor(event.currentTarget, name);
   if (!panel || panel.scrollTop <= 0) return false;
-  panel.scrollTo?.({ top: 0, behavior: "smooth" });
+  if (typeof panel.scrollTo === "function") panel.scrollTo({ top: 0, behavior: "smooth" });
   return true;
 }
 

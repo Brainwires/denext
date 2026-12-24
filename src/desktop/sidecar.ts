@@ -24,6 +24,19 @@
  */
 
 import { permissionListError } from "./permission-entries.ts";
+import { sidecarLimitsError } from "./sidecar-limits.ts";
+
+export type {
+  SidecarLimitAction,
+  SidecarLimitBreach,
+  SidecarLimitEvaluation,
+  SidecarLimitResource,
+  SidecarLimitViolation,
+  SidecarLimitWatchState,
+  SidecarResourceLimits,
+  SidecarResourceSampler,
+  SidecarResourceUsage,
+} from "./sidecar-limits.ts";
 
 /** The Deno permissions a sidecar needs, as `--allow-*` scopes (baked into the packaged app). */
 export interface SidecarPermissions {
@@ -313,6 +326,24 @@ export interface SidecarDefinition {
    * can authenticate) nor `ready.stdout` (its output does not reach the app).
    */
   readonly detached?: boolean | SidecarDetached;
+  /**
+   * Optional per-sidecar resource limits (`memoryMb`, `cpuPercent`, `sustainedMs`,
+   * `checkIntervalMs`, `onExceed`) enforced by the supervisor watchdog (structurally identical to
+   * `SidecarResourceLimits`). For spawned Deno module sidecars, `memoryMb` is also forwarded as
+   * `--v8-flags=--max-old-space-size=<mb>`.
+   */
+  readonly limits?: {
+    /** Maximum resident set size (RSS) in MiB (positive finite number, up to `1_048_576`). */
+    readonly memoryMb?: number;
+    /** Maximum sustained CPU utilization in percent (positive finite number, `1..10_000`). */
+    readonly cpuPercent?: number;
+    /** Continuous breach duration in milliseconds before enforcing (default `5_000`; `0` = immediate). */
+    readonly sustainedMs?: number;
+    /** Watchdog polling interval in milliseconds (integer `>= 100`; default `2_000`). */
+    readonly checkIntervalMs?: number;
+    /** Action on sustained breach: `"warn"`, `"restart"` (default), or `"stop"`. */
+    readonly onExceed?: "warn" | "restart" | "stop";
+  };
 }
 
 /** A sidecar's lifecycle state. */
@@ -362,6 +393,20 @@ export interface SidecarStatus {
    * launch of the app, or another instance) rather than started by this launch.
    */
   readonly reattached?: boolean;
+  /**
+   * Most recent resource usage sample collected by the supervisor watchdog, when enabled
+   * (structurally identical to `SidecarResourceUsage`).
+   */
+  readonly usage?: {
+    /** Resident memory (RSS) in MiB, when available. */
+    readonly memoryMb?: number;
+    /** CPU utilization percentage (`0` to `100 * cores`), when available. */
+    readonly cpuPercent?: number;
+    /** Epoch milliseconds when this sample was taken. */
+    readonly sampledAt: number;
+  };
+  /** Cumulative count of sustained resource-limit violations recorded for this sidecar. */
+  readonly limitViolations?: number;
 }
 
 /** What the page (and a `ready.probe`) learns about a sidecar: `sidecarInfo(name)`. */
@@ -427,6 +472,7 @@ const DEFINITION_KEYS = new Set([
   "expose",
   "permissions",
   "detached",
+  "limits",
 ]);
 
 /** The permission kinds {@linkcode SidecarPermissions} takes. */
@@ -932,6 +978,7 @@ export function sidecarDefinitionError(definition: unknown): string | null {
     () => exposeError(d.expose, d.secrets),
     () => permissionsError(d.permissions),
     () => detachedError(d),
+    () => sidecarLimitsError(d.limits),
   ]);
 }
 

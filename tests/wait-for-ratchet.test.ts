@@ -16,25 +16,7 @@ const TESTS_DIR = fromFileUrl(new URL("./", import.meta.url));
  * or `async function waitFor`. Entries may ONLY be removed as files migrate to
  * `tests/helpers/wait-for.ts` — never added.
  */
-const LEGACY_HAND_ROLLED_POLLERS = new Set([
-  "audit-501-server.test.ts",
-  "backend-auth-integration.test.ts",
-  "cli-cache.test.ts",
-  "cli-desktop-branches.test.ts",
-  "desktop-keep-awake-driver.test.ts",
-  "desktop-pty-real.test.ts",
-  "desktop-pty.test.ts",
-  "desktop-sidecar-paths.test.ts",
-  "desktop-sidecar.test.ts",
-  "expo-auth-providers.test.ts",
-  "helpers/mobile-fakes.ts",
-  "helpers/realtime-harness.ts",
-  "live-channels.test.ts",
-  "live-data.test.ts",
-  "services.test.ts",
-  "spa-dev-plugins.test.ts",
-  "ui-dev-start.test.ts",
-]);
+const LEGACY_HAND_ROLLED_POLLERS = new Set<string>([]);
 
 const HAND_ROLLED_RE = /^\s*(?:export\s+)?async\s+function\s+(?:until|waitFor)\s*\(/m;
 

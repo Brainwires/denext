@@ -11,18 +11,10 @@ import { resolveProject } from "../src/build/paths.ts";
 import type { DenextPlugin } from "../src/plugin/mod.ts";
 import { resetPlugins } from "../src/plugin/mod.ts";
 import { watchTests } from "./helpers/watchdog.ts";
+import { waitUntil } from "./helpers/wait-for.ts";
 
 // Builds in this process: a stalled one fails its test instead of holding the CI job.
 watchTests();
-
-/** Poll `cond` every 50 ms for at most `ms`. */
-async function waitFor(cond: () => boolean, ms: number): Promise<boolean> {
-  for (let waited = 0; waited < ms; waited += 50) {
-    if (cond()) return true;
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  return cond();
-}
 
 Deno.test({
   name: "SPA dev: plugins are set up, prepare steps run at startup and re-run on their watch globs",
@@ -66,7 +58,10 @@ Deno.test({
       }
     };
     assert(
-      await waitFor(() => generated() === "export const n = 1;", 10_000),
+      await waitUntil(() => generated() === "export const n = 1;", {
+        timeoutMs: 10_000,
+        intervalMs: 50,
+      }),
       `the prepare step ran at startup (its output: ${generated()})`,
     );
     assertEquals(runs.length, 1);
@@ -78,7 +73,7 @@ Deno.test({
     let rerun = false;
     for (let i = 0; i < 40 && !rerun; i++) {
       await Deno.writeTextFile(join(dir, "content", "post.md"), `# hi ${i}\n`);
-      rerun = await waitFor(() => runs.length >= 2, 500);
+      rerun = await waitUntil(() => runs.length >= 2, { timeoutMs: 500, intervalMs: 50 });
     }
     assert(rerun, "the step re-ran on a watched edit");
     ac.abort();

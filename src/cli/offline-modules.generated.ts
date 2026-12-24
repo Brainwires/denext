@@ -188,6 +188,7 @@ import "../runtime/qrl.ts";
 import "../server/action-bound.ts";
 import "../server/auth-kit.ts";
 import "../server/cache.ts";
+import "../server/image-ops.ts";
 import "../server/mod.ts";
 import "../server/prisma-adapter/mod.ts";
 import "../spa-island.ts";

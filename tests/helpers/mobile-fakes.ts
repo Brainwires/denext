@@ -7,6 +7,7 @@ import { hasPendingPassiveEffects } from "../../src/client/fiber/commit.ts";
 import { createRoot, flushSync, setDocument } from "../../src/client/reconciler.ts";
 import { h } from "../../src/jsx/jsx-runtime.ts";
 import { makeDom } from "./dom.ts";
+import { waitFor } from "./wait-for.ts";
 
 // deno-lint-ignore no-explicit-any
 export type Any = any;
@@ -22,13 +23,11 @@ export class Target {
   removeEventListener(type: string, fn: (event: Any) => void): void {
     this.listeners.get(type)?.delete(fn);
   }
-  // Reached through `Any`-typed fakes (Object.assign(new Target(), …)), which fallow cannot see.
-  // fallow-ignore-next-line unused-class-member
+  // Reached through `Any`-typed fakes (Object.assign(new Target(), …)).
   fire(type: string, event: Record<string, unknown> = {}): void {
     for (const fn of [...(this.listeners.get(type) ?? [])]) fn({ type, ...event });
   }
   /** Total registered listeners across every event type. */
-  // fallow-ignore-next-line unused-class-member
   count(): number {
     let n = 0;
     for (const set of this.listeners.values()) n += set.size;
@@ -118,16 +117,12 @@ export async function settle(): Promise<void> {
  * loaded machine (the parallel suite) a sleep can end before the work it waits for, and a long
  * one only makes that rarer. Fails with `what` after `limitMs` of real time.
  */
-export async function until(
+export function until(
   check: () => boolean,
   what = "the condition",
   limitMs = 10_000,
 ): Promise<void> {
-  const start = performance.now();
-  while (!check()) {
-    if (performance.now() - start > limitMs) throw new Error(`timed out waiting for ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 1));
-  }
+  return waitFor(check, { timeoutMs: limitMs, intervalMs: 1, label: what });
 }
 
 /**

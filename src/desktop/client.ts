@@ -145,6 +145,11 @@ export type {
   SidecarExit,
   SidecarExposedValue,
   SidecarInfo,
+  SidecarLimitAction,
+  SidecarLimitResource,
+  SidecarLimitViolation,
+  SidecarResourceLimits,
+  SidecarResourceUsage,
   SidecarState,
   SidecarStatus,
 } from "./sidecar.ts";

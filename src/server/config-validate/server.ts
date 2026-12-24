@@ -259,6 +259,40 @@ function validateForwardHeaders(
   }
 }
 
+/** Numeric `apiBatch` caps and their bounds. */
+const API_BATCH_LIMITS: ReadonlyArray<
+  readonly [
+    "maxItems" | "maxBodyBytes" | "concurrency" | "maxItemResponseBytes" | "maxTotalResponseBytes",
+    NumOpts,
+  ]
+> = [
+  ["maxItems", { int: true, min: 1, max: 100 }],
+  ["maxBodyBytes", { int: true, min: 1 }],
+  ["concurrency", { int: true, min: 1, max: 64 }],
+  ["maxItemResponseBytes", { int: true, min: 1 }],
+  ["maxTotalResponseBytes", { int: true, min: 1 }],
+];
+
+function validateApiBatchFlags(
+  apiBatch: NonNullable<DenextConfig["apiBatch"]>,
+  fail: Fail,
+): void {
+  for (const key of ["enabled", "mutations"] as const) {
+    if (apiBatch[key] !== undefined && typeof apiBatch[key] !== "boolean") {
+      fail(`apiBatch.${key}`, "must be a boolean");
+    }
+  }
+}
+
+function validateApiBatchLimits(
+  apiBatch: NonNullable<DenextConfig["apiBatch"]>,
+  fail: Fail,
+): void {
+  for (const [key, opts] of API_BATCH_LIMITS) {
+    if (apiBatch[key] !== undefined) num(fail, `apiBatch.${key}`, apiBatch[key], opts);
+  }
+}
+
 /** `apiBatch` caps are finite whole numbers in sane ranges; `enabled` / `mutations` are booleans. */
 function validateApiBatch(
   apiBatch: DenextConfig["apiBatch"],
@@ -269,33 +303,9 @@ function validateApiBatch(
   if (typeof apiBatch !== "object" || apiBatch === null) {
     return fail("apiBatch", "must be an object");
   }
-  for (const key of ["enabled", "mutations"] as const) {
-    if (apiBatch[key] !== undefined && typeof apiBatch[key] !== "boolean") {
-      fail(`apiBatch.${key}`, "must be a boolean");
-    }
-  }
+  validateApiBatchFlags(apiBatch, fail);
   validateForwardHeaders(apiBatch.forwardHeaders, fail, rateLimitHeader);
-  if (apiBatch.maxItems !== undefined) {
-    num(fail, "apiBatch.maxItems", apiBatch.maxItems, { int: true, min: 1, max: 100 });
-  }
-  if (apiBatch.maxBodyBytes !== undefined) {
-    num(fail, "apiBatch.maxBodyBytes", apiBatch.maxBodyBytes, { int: true, min: 1 });
-  }
-  if (apiBatch.concurrency !== undefined) {
-    num(fail, "apiBatch.concurrency", apiBatch.concurrency, { int: true, min: 1, max: 64 });
-  }
-  if (apiBatch.maxItemResponseBytes !== undefined) {
-    num(fail, "apiBatch.maxItemResponseBytes", apiBatch.maxItemResponseBytes, {
-      int: true,
-      min: 1,
-    });
-  }
-  if (apiBatch.maxTotalResponseBytes !== undefined) {
-    num(fail, "apiBatch.maxTotalResponseBytes", apiBatch.maxTotalResponseBytes, {
-      int: true,
-      min: 1,
-    });
-  }
+  validateApiBatchLimits(apiBatch, fail);
 }
 
 /** Cache eviction counts (finite whole numbers >= 1) and the `publicEnv` allowlist. */

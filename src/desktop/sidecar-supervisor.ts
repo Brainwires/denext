@@ -19,9 +19,20 @@ import {
   type SidecarDefinition,
   type SidecarExit,
   type SidecarInfo,
+  type SidecarLimitViolation,
+  type SidecarLimitWatchState,
+  type SidecarResourceSampler,
+  type SidecarResourceUsage,
   type SidecarState,
   type SidecarStatus,
 } from "./sidecar.ts";
+import {
+  evaluateResourceLimit,
+  formatLimitBreach,
+  hasActiveResourceLimits,
+  sampleProcessUsage,
+  SIDECAR_LIMIT_DEFAULTS,
+} from "./sidecar-limits.ts";
 import { backoffDelay } from "../runtime/restart.ts";
 
 /** One running instance of a sidecar, as a launcher hands it over. */
@@ -120,6 +131,13 @@ export interface SidecarSupervisorOptions {
   readonly clock?: SidecarClock;
   /** `fetch` for the `ready.http` check (default: the global one). */
   readonly fetch?: typeof fetch;
+  /**
+   * Sample resource usage for the running sidecar (default: {@linkcode sampleProcessUsage} when
+   * `instance.pid` is present). Tests inject a fake sampler.
+   */
+  readonly sampleUsage?: SidecarResourceSampler;
+  /** Called whenever a configured resource limit is breached for `limits.sustainedMs`. */
+  readonly onLimitExceeded?: (violation: SidecarLimitViolation) => void;
 }
 
 /** The handle `runDesktop`'s `sidecar(name)` returns. */
@@ -277,20 +295,13 @@ export function createSidecarSupervisor(options: SidecarSupervisorOptions): Side
   let generation = 0;
   let retryTimer: SidecarTimer | undefined;
   let resetTimer: SidecarTimer | undefined;
+  let watchdogTimer: SidecarTimer | undefined;
   let started = 0;
   let stopping: Promise<void> | undefined;
   let launching: Promise<void> | undefined;
   let released = false;
 
-  const set = (patch: Partial<SidecarStatus> & { state: SidecarState }): void => {
-    const next: Record<string, unknown> = { ...status, ...patch, since: clock.now() };
-    if (patch.state !== "backoff") delete next.retryAt;
-    if (patch.state !== "starting" && patch.state !== "ready" && patch.state !== "stopping") {
-      delete next.pid;
-      delete next.reattached;
-    }
-    if (next.reattached !== true) delete next.reattached;
-    status = next as unknown as SidecarStatus;
+  const notifyListeners = (): void => {
     for (const l of [...listeners]) {
       try {
         l(status);
@@ -300,9 +311,39 @@ export function createSidecarSupervisor(options: SidecarSupervisorOptions): Side
     }
   };
 
+  const set = (patch: Partial<SidecarStatus> & { state: SidecarState }): void => {
+    const next: Record<string, unknown> = { ...status, ...patch, since: clock.now() };
+    if (patch.state !== "backoff") delete next.retryAt;
+    if (patch.state !== "starting" && patch.state !== "ready" && patch.state !== "stopping") {
+      delete next.pid;
+      delete next.reattached;
+      delete next.usage;
+    }
+    if (next.reattached !== true) delete next.reattached;
+    status = next as unknown as SidecarStatus;
+    notifyListeners();
+  };
+
+  const updateUsage = (usage: SidecarResourceUsage, limitViolations?: number): void => {
+    status = {
+      ...status,
+      usage,
+      ...(limitViolations !== undefined ? { limitViolations } : {}),
+    };
+    if (limitViolations !== undefined) notifyListeners();
+  };
+
+  const clearWatchdog = (): void => {
+    if (watchdogTimer !== undefined) {
+      clock.clearTimeout(watchdogTimer);
+      watchdogTimer = undefined;
+    }
+  };
+
   const clearTimers = (): void => {
     if (retryTimer !== undefined) clock.clearTimeout(retryTimer);
     if (resetTimer !== undefined) clock.clearTimeout(resetTimer);
+    clearWatchdog();
     retryTimer = resetTimer = undefined;
   };
 
@@ -478,6 +519,91 @@ export function createSidecarSupervisor(options: SidecarSupervisorOptions): Side
     }
   };
 
+  /** Emit a limit violation callback and structured warning without throwing. */
+  const emitLimitViolation = (violation: SidecarLimitViolation): void => {
+    const summary = formatLimitBreach(violation.resource, violation.actual, violation.limit);
+    console.warn(
+      `sidecar ${def.name}: ${violation.resource} limit exceeded (${summary}, sustained ${violation.sustainedMs} ms) — action: ${violation.action}`,
+    );
+    try {
+      options.onLimitExceeded?.(violation);
+    } catch (err) {
+      console.error(`sidecar ${def.name}: onLimitExceeded listener failed`, err);
+    }
+  };
+
+  /** Start the periodic resource-limit watchdog for `inst` when `limits` is active. */
+  const startWatchdog = (
+    inst: SidecarInstance,
+    gen: number,
+    onEnforce: (action: "restart" | "stop", exit: SidecarExit) => void,
+  ): void => {
+    const limits = def.limits;
+    if (!hasActiveResourceLimits(limits)) return;
+    if (options.sampleUsage === undefined && inst.pid === undefined) return;
+    const sampler: SidecarResourceSampler = options.sampleUsage ??
+      ((pid) => sampleProcessUsage(pid));
+    const checkIntervalMs = limits!.checkIntervalMs ?? SIDECAR_LIMIT_DEFAULTS.checkIntervalMs;
+    const action = limits!.onExceed ?? SIDECAR_LIMIT_DEFAULTS.onExceed;
+    let watchState: SidecarLimitWatchState = {};
+    let enforcing = false;
+
+    const active = (): boolean =>
+      !enforcing && gen === generation && instance === inst && status.state === "ready";
+
+    const schedule = (): void => {
+      if (!active()) return;
+      watchdogTimer = clock.setTimeout(() => {
+        watchdogTimer = undefined;
+        void tick();
+      }, checkIntervalMs);
+    };
+
+    const tick = async (): Promise<void> => {
+      if (!active()) return;
+      let sample: SidecarResourceUsage | null = null;
+      try {
+        sample = await sampler(inst.pid, def.name);
+      } catch {
+        sample = null;
+      }
+      if (!active()) return;
+      const nowMs = clock.now();
+      const evalResult = evaluateResourceLimit(limits!, sample, watchState, nowMs);
+      watchState = evalResult.state;
+      const breach = evalResult.breach;
+      if (!breach) {
+        if (sample !== null) updateUsage(sample);
+        schedule();
+        return;
+      }
+      const violations = (status.limitViolations ?? 0) + 1;
+      const violation: SidecarLimitViolation = {
+        sidecar: def.name,
+        resource: breach.resource,
+        action,
+        actual: breach.actual,
+        limit: breach.limit,
+        sustainedMs: breach.sustainedMs,
+        usage: sample!,
+        timestamp: nowMs,
+        ...(inst.pid !== undefined ? { pid: inst.pid } : {}),
+      };
+      updateUsage(sample!, violations);
+      emitLimitViolation(violation);
+      if (action === "warn") {
+        schedule();
+        return;
+      }
+      enforcing = true;
+      clearTimers();
+      const summary = formatLimitBreach(breach.resource, breach.actual, breach.limit);
+      onEnforce(action, { error: `${breach.resource} limit exceeded (${summary})` });
+    };
+
+    schedule();
+  };
+
   /** Wait for readiness, mark ready, and watch the adopted instance until exit. */
   const superviseAdopted = async (
     inst: SidecarInstance,
@@ -499,8 +625,39 @@ export function createSidecarSupervisor(options: SidecarSupervisorOptions): Side
       resetTimer = undefined;
       if (gen === generation && status.state === "ready") set({ state: "ready", attempts: 0 });
     }, resetAfterMs);
+    let limitEnforcement:
+      | { readonly action: "restart" | "stop"; readonly exit: SidecarExit }
+      | undefined;
+    let enforcementHandled = false;
+    startWatchdog(inst, gen, (action, exit) => {
+      limitEnforcement = { action, exit };
+      if (action === "stop") set({ state: "stopping" });
+      void inst.stop(graceMs).catch((err) => {
+        if (gen !== generation || enforcementHandled) return;
+        enforcementHandled = true;
+        const error = err instanceof Error ? err.message : String(err);
+        const combined: SidecarExit = { error: `${exit.error}; stop failed: ${error}` };
+        if (action === "stop") {
+          instance = undefined;
+          clearTimers();
+          set({ state: "failed", lastExit: combined });
+        } else {
+          afterEnd(combined, true);
+        }
+      });
+    });
     const exit = await inst.exited;
-    if (gen !== generation) return;
+    if (gen !== generation || enforcementHandled) return;
+    if (limitEnforcement?.action === "stop") {
+      instance = undefined;
+      clearTimers();
+      set({ state: "failed", lastExit: limitEnforcement.exit });
+      return;
+    }
+    if (limitEnforcement?.action === "restart") {
+      afterEnd(limitEnforcement.exit, true);
+      return;
+    }
     afterEnd(exit, true);
   };
 

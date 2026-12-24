@@ -33,6 +33,7 @@
     "./jsx-runtime": "./src/jsx/jsx-runtime.ts",
     "./jsx-dev-runtime": "./src/jsx/jsx-runtime.ts",
     "./server": "./src/server/mod.ts",
+    "./image-ops": "./src/server/image-ops.ts",
     "./auth-kit": "./src/server/auth-kit.ts",
     "./auth-kit/client": "./src/client/auth-kit.ts",
     "./client": "./src/client/mod.ts",

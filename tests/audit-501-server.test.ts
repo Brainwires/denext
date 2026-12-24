@@ -26,6 +26,7 @@ import { negotiateEncoding } from "../src/server/compress.ts";
 import { navDeferredBody, type NavDeferredValues } from "../src/server/nav-deferred.ts";
 import { armAuthTimer } from "../src/server/view-hub-common.ts";
 import { API_BATCH_HEADER, API_BATCH_PATH } from "../src/runtime/api-batch-protocol.ts";
+import { waitFor } from "./helpers/wait-for.ts";
 
 // deno-lint-ignore no-explicit-any
 type Any = any;
@@ -42,15 +43,6 @@ async function writeTempApp(files: Record<string, string>): Promise<string> {
     await Deno.writeTextFile(full, contents);
   }
   return dir;
-}
-
-async function waitFor(pred: () => boolean, label: string, ms = 3_000): Promise<void> {
-  const deadline = Date.now() + ms;
-  while (Date.now() < deadline) {
-    if (pred()) return;
-    await new Promise((r) => setTimeout(r, 10));
-  }
-  throw new Error(`timed out waiting for: ${label}`);
 }
 
 // ---- [0] Middleware auth bypass via unsigned x-denext-slot-state on parallel routes ----
@@ -294,13 +286,16 @@ Deno.test("[2] defineLiveView: passive socket is periodically re-authorized and 
       props: propsJson,
       token: await signLiveViewToken(viewId, propsJson, Date.now()),
     });
-    await waitFor(() => conn.frames.some((f) => f.type === "view-render"), "initial render");
+    await waitFor(() => conn.frames.some((f) => f.type === "view-render"), {
+      timeoutMs: 3_000,
+      label: "initial render",
+    });
 
     // Revoke permission WITHOUT sending any client view-event.
     permit = false;
     await waitFor(
       () => conn.frames.some((f) => f.type === "error" && f.code === "denied" && f.subId === "v1"),
-      "periodic auth timer denies passive socket",
+      { timeoutMs: 3_000, label: "periodic auth timer denies passive socket" },
     );
     assertEquals(conn.views.size, 0, "view stopped after TTL revocation");
 
@@ -469,7 +464,7 @@ Deno.test("[6] live presence: coalesces update bursts and caps per-peer state si
     b.ws.send(JSON.stringify({ type: "presence-join", room: "burst", state: { x: 0 } }));
     await waitFor(
       () => b.frames.some((f) => f.type === "presence-state" && f.peers.length === 2),
-      "both joined",
+      { timeoutMs: 3_000, label: "both joined" },
     );
 
     const beforeBurst = b.frames.filter((f) => f.type === "presence-state").length;
@@ -481,7 +476,7 @@ Deno.test("[6] live presence: coalesces update bursts and caps per-peer state si
         b.frames.some((f) =>
           f.type === "presence-state" && f.peers.some((p: Any) => p.state?.x === 25)
         ),
-      "final coalesced state delivered",
+      { timeoutMs: 3_000, label: "final coalesced state delivered" },
     );
     const afterBurst = b.frames.filter((f) => f.type === "presence-state").length;
     const delivered = afterBurst - beforeBurst;
@@ -491,7 +486,7 @@ Deno.test("[6] live presence: coalesces update bursts and caps per-peer state si
     a.ws.send(JSON.stringify({ type: "presence-update", room: "burst", state: "s".repeat(5_000) }));
     await waitFor(
       () => a.frames.some((f) => f.type === "error" && f.code === "limit" && f.room === "burst"),
-      "oversized presence state refused",
+      { timeoutMs: 3_000, label: "oversized presence state refused" },
     );
 
     a.ws.close();
@@ -789,7 +784,10 @@ Deno.test("[coverage-501] compress, nav-deferred, page-response slot-state, and 
     checks++;
     return Promise.resolve(checks < 2);
   });
-  await waitFor(() => checks >= 2, "armAuthTimer re-armed and stopped");
+  await waitFor(() => checks >= 2, {
+    timeoutMs: 3_000,
+    label: "armAuthTimer re-armed and stopped",
+  });
   clearTimeout(instA.authTimer);
 
   let ranStopped = false;
@@ -948,35 +946,50 @@ Deno.test("[coverage-501] compress, nav-deferred, page-response slot-state, and 
     const props = JSON.stringify({ n: 7 });
     const token = await signLiveViewToken(viewId, props, Date.now());
     await hub.mount(conn, { type: "view-mount", vid: "v1", view: viewId, props, token });
-    await waitFor(() => conn.frames.some((f) => f.type === "view-render"), "initial view-render");
+    await waitFor(() => conn.frames.some((f) => f.type === "view-render"), {
+      timeoutMs: 3_000,
+      label: "initial view-render",
+    });
     // Mounting a second view exceeds maxViewsPerConnection=1 -> "limit" error.
     await hub.mount(conn, { type: "view-mount", vid: "v2", view: viewId, props, token });
     assert(conn.frames.some((f) => f.type === "error" && f.code === "limit" && f.subId === "v2"));
     await new Promise((r) => setTimeout(r, 35));
     const before = conn.frames.length;
     hub.resync(conn, "v1");
-    await waitFor(() => conn.frames.length > before, "resync after expired auth");
+    await waitFor(() => conn.frames.length > before, {
+      timeoutMs: 3_000,
+      label: "resync after expired auth",
+    });
     await new Promise((r) => setTimeout(r, 35));
     const beforeAll = conn.frames.length;
     conn.recoverViews = new Set(["v1"]);
     hub.replayPending(conn);
-    await waitFor(() => conn.frames.length > beforeAll, "replayPending after expired auth");
+    await waitFor(() => conn.frames.length > beforeAll, {
+      timeoutMs: 3_000,
+      label: "replayPending after expired auth",
+    });
     // Park via drop() (exercises TypeError storeOp), let resume window expire, remount & drop with generic error.
     hub.drop(conn);
     await new Promise((r) => setTimeout(r, 60));
     storeMode = "other";
     await hub.mount(conn, { type: "view-mount", vid: "v1", view: viewId, props, token });
-    await waitFor(() => conn.views.has("v1"), "remount after park expiry");
+    await waitFor(() => conn.views.has("v1"), {
+      timeoutMs: 3_000,
+      label: "remount after park expiry",
+    });
     hub.drop(conn);
     await new Promise((r) => setTimeout(r, 60));
     await hub.mount(conn, { type: "view-mount", vid: "v1", view: viewId, props, token });
-    await waitFor(() => conn.views.has("v1"), "remount after second drop");
+    await waitFor(() => conn.views.has("v1"), {
+      timeoutMs: 3_000,
+      label: "remount after second drop",
+    });
     allow = false;
     await new Promise((r) => setTimeout(r, 35));
     hub.resync(conn, "v1");
     await waitFor(
       () => conn.frames.some((f) => f.type === "error" && f.code === "denied"),
-      "resync denied on revoke",
+      { timeoutMs: 3_000, label: "resync denied on revoke" },
     );
   } finally {
     hub.dispose();

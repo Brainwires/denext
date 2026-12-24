@@ -28,6 +28,7 @@ import {
 } from "../src/runtime/channel.ts";
 import { h } from "../src/jsx/jsx-runtime.ts";
 import { createRoot, flushSync, setDocument } from "../src/client/reconciler.ts";
+import { waitFor } from "./helpers/wait-for.ts";
 import { makeDom } from "./helpers/dom.ts";
 import { useLive, useLiveOptimistic, usePresence } from "../src/client/live-data.ts";
 import { configureLive, subscribeLiveData } from "../src/client/live-client.ts";
@@ -288,15 +289,6 @@ Deno.test("useLive hub: a hung fetcher hits the render deadline and frees its sl
   }
 });
 
-/** Poll `pred` until true or time out. */
-async function waitFor(pred: () => boolean, msg: string, timeout = 3000): Promise<void> {
-  const start = Date.now();
-  while (!pred()) {
-    if (Date.now() - start > timeout) throw new Error(`timeout: ${msg}`);
-    await new Promise((r) => setTimeout(r, 10));
-  }
-}
-
 /** Open a socket that accumulates every presence-state frame it receives. */
 async function presenceClient(port: number): Promise<{ ws: WebSocket; states: Any[] }> {
   const ws = new WebSocket(`ws://localhost:${port}/_denext/live`);
@@ -314,7 +306,7 @@ Deno.test("usePresence hub: peers see each other; a leave rebroadcasts", async (
   try {
     const a = await presenceClient(port);
     a.ws.send(JSON.stringify({ type: "presence-join", room: "doc1", state: { name: "A" } }));
-    await waitFor(() => a.states.length >= 1, "A's own join");
+    await waitFor(() => a.states.length >= 1, { timeoutMs: 3_000, label: "A's own join" });
     assertEquals(a.states.at(-1).peers.length, 1);
     const aSelf = a.states.at(-1).selfId;
     assert(aSelf, "A learns its own peer id");
@@ -322,8 +314,14 @@ Deno.test("usePresence hub: peers see each other; a leave rebroadcasts", async (
     const b = await presenceClient(port);
     b.ws.send(JSON.stringify({ type: "presence-join", room: "doc1", state: { name: "B" } }));
     // B sees both peers; A is rebroadcast to (2 peers) as well.
-    await waitFor(() => b.states.some((s) => s.peers.length === 2), "B sees 2 peers");
-    await waitFor(() => a.states.some((s) => s.peers.length === 2), "A rebroadcast to 2 peers");
+    await waitFor(() => b.states.some((s) => s.peers.length === 2), {
+      timeoutMs: 3_000,
+      label: "B sees 2 peers",
+    });
+    await waitFor(() => a.states.some((s) => s.peers.length === 2), {
+      timeoutMs: 3_000,
+      label: "A rebroadcast to 2 peers",
+    });
     const bLatest = b.states.at(-1);
     assert(bLatest.peers.some((p: Any) => p.state?.name === "A"));
     assert(bLatest.peers.some((p: Any) => p.state?.name === "B"));
@@ -333,7 +331,7 @@ Deno.test("usePresence hub: peers see each other; a leave rebroadcasts", async (
     b.ws.close();
     await waitFor(
       () => a.states.length >= 3 && a.states.at(-1).peers.length === 1,
-      "A sees B leave",
+      { timeoutMs: 3_000, label: "A sees B leave" },
     );
     a.ws.close();
   } finally {
@@ -360,7 +358,7 @@ Deno.test("usePresence hub: a room enforces maxPeersPerRoom (a join past the cap
     b.ws.send(JSON.stringify({ type: "presence-join", room: "doc1", state: { n: "B" } }));
     await waitFor(
       () => b.frames.some((f) => f.type === "presence-state" && f.peers.length === 2),
-      "the room fills to 2 peers",
+      { timeoutMs: 3_000, label: "the room fills to 2 peers" },
     );
 
     // A 3rd peer is over the cap: refused with `limit`, and never added to the room.
@@ -368,7 +366,7 @@ Deno.test("usePresence hub: a room enforces maxPeersPerRoom (a join past the cap
     c.ws.send(JSON.stringify({ type: "presence-join", room: "doc1", state: { n: "C" } }));
     await waitFor(
       () => c.frames.some((f) => f.type === "error" && f.code === "limit"),
-      "the over-cap join is refused",
+      { timeoutMs: 3_000, label: "the over-cap join is refused" },
     );
     const err = c.frames.find((f) => f.type === "error" && f.code === "limit");
     assertEquals(err.room, "doc1");
@@ -383,7 +381,7 @@ Deno.test("usePresence hub: a room enforces maxPeersPerRoom (a join past the cap
         b.frames.some((f) =>
           f.type === "presence-state" && f.peers.some((p: Any) => p.state?.n === "A2")
         ),
-      "an existing peer's update still broadcasts",
+      { timeoutMs: 3_000, label: "an existing peer's update still broadcasts" },
     );
   } finally {
     for (const ws of clients) ws.close();
@@ -751,7 +749,10 @@ Deno.test("back-pressure: a shed useLive data frame re-runs the fetcher on drain
   sock.bufferedAmount = 0;
   drainRecover(conn); // fires recomputeData (async) — re-runs the fetcher
 
-  await waitFor(() => sock.sent.length >= 1, "recovery re-pushed the sub's value");
+  await waitFor(() => sock.sent.length >= 1, {
+    timeoutMs: 3_000,
+    label: "recovery re-pushed the sub's value",
+  });
   assertEquals(JSON.parse(sock.sent[0]), { type: "data", subId: "s1", value: 1 });
   assertEquals(conn.recoverSubs, undefined, "intent cleared");
 });

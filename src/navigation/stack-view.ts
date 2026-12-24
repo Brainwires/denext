@@ -395,13 +395,8 @@ function planRender(rt: StackRt, animate: StackViewAnimate, revealed: string | n
   return { entries, change, willAnimate, exiting, visible };
 }
 
-/**
- * Put the remembered nested scrollers of a screen back where they were, then tell them so: a
- * `scroll` event once the revealed subtree's effects are back, so a virtualized list (whose
- * window followed the reset to 0 while hidden) renders the rows at its position again.
- */
-function restoreNested(memo: Map<Element, number> | undefined): void {
-  if (!memo) return;
+/** Restore connected scrollers from `memo`, pruning detached entries, and return the live ones. */
+function collectRestoredScrollers(memo: Map<Element, number>): Element[] {
   const live: Element[] = [];
   for (const [el, top] of memo) {
     if (!el.isConnected) {
@@ -411,6 +406,11 @@ function restoreNested(memo: Map<Element, number> | undefined): void {
     if (el.scrollTop !== top) el.scrollTop = top;
     live.push(el);
   }
+  return live;
+}
+
+/** Notify restored scrollers after two animation frames so virtualized lists re-render at their offset. */
+function notifyScrolled(live: readonly Element[]): void {
   const raf = globalThis.requestAnimationFrame;
   if (live.length === 0 || typeof raf !== "function") return;
   raf(() =>
@@ -418,6 +418,16 @@ function restoreNested(memo: Map<Element, number> | undefined): void {
       for (const el of live) el.dispatchEvent?.(new Event("scroll"));
     })
   );
+}
+
+/**
+ * Put the remembered nested scrollers of a screen back where they were, then tell them so: a
+ * `scroll` event once the revealed subtree's effects are back, so a virtualized list (whose
+ * window followed the reset to 0 while hidden) renders the rows at its position again.
+ */
+function restoreNested(memo: Map<Element, number> | undefined): void {
+  if (!memo) return;
+  notifyScrolled(collectRestoredScrollers(memo));
 }
 
 /** Remember where a scroller inside screen `id` scrolled to (a capture-phase `scroll`). */

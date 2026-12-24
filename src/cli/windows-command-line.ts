@@ -95,6 +95,37 @@ function readArgument(line: string, at: number): Token {
   return { value, end: at };
 }
 
+/** Read a NUL-terminated UTF-16LE string from a native pointer. */
+function readWideString(ptr: Deno.PointerObject): string {
+  const view = new Deno.UnsafePointerView(ptr);
+  let line = "";
+  for (let at = 0;; at += 2) {
+    const unit = view.getUint16(at);
+    if (unit === 0) break;
+    line += String.fromCharCode(unit);
+  }
+  return line;
+}
+
+/** Whether `--allow-ffi` is currently granted. */
+function hasFfiPermission(): boolean {
+  return Deno.permissions.querySync({ name: "ffi" }).state === "granted";
+}
+
+/** Query `kernel32.dll`'s `GetCommandLineW` and split its UTF-16LE buffer. */
+function readKernelCommandLine(): string[] | null {
+  if (!hasFfiPermission()) return null;
+  const lib = Deno.dlopen("kernel32.dll", {
+    GetCommandLineW: { parameters: [], result: "pointer" },
+  });
+  try {
+    const ptr = lib.symbols.GetCommandLineW();
+    return ptr === null ? null : splitWindowsCommandLine(readWideString(ptr));
+  } finally {
+    lib.close();
+  }
+}
+
 /**
  * This process's command line on Windows, from `GetCommandLineW`.
  *
@@ -104,24 +135,7 @@ function readArgument(line: string, at: number): Token {
 export function windowsCommandLine(): string[] | null {
   if (Deno.build.os !== "windows") return null;
   try {
-    if (Deno.permissions.querySync({ name: "ffi" }).state !== "granted") return null;
-    const lib = Deno.dlopen("kernel32.dll", {
-      GetCommandLineW: { parameters: [], result: "pointer" },
-    });
-    try {
-      const ptr = lib.symbols.GetCommandLineW();
-      if (ptr === null) return null;
-      const view = new Deno.UnsafePointerView(ptr);
-      let line = "";
-      for (let at = 0;; at += 2) {
-        const unit = view.getUint16(at);
-        if (unit === 0) break;
-        line += String.fromCharCode(unit);
-      }
-      return splitWindowsCommandLine(line);
-    } finally {
-      lib.close();
-    }
+    return readKernelCommandLine();
   } catch {
     return null;
   }

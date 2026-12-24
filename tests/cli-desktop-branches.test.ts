@@ -12,6 +12,7 @@ import { join } from "@std/path";
 import { desktopCommand } from "../src/cli/commands/desktop.ts";
 import { denoExecutable } from "../src/build/bundle.ts";
 import { capture, makeCtx, stubExit } from "./_cli-coverage-helpers.ts";
+import { waitFor } from "./helpers/wait-for.ts";
 
 async function tempDir(prefix: string): Promise<string> {
   // Real path: a build names the project by its real path (macOS `/var` -> `/private/var`).
@@ -182,14 +183,6 @@ async function withFakeLaunch<T>(
   }
 }
 
-/** Resolve once `cond` holds (polled on the event loop; the fakes settle within a few turns). */
-async function until(cond: () => boolean): Promise<void> {
-  for (let turn = 0; !cond(); turn++) {
-    if (turn > 2000) throw new Error("the fake window was never launched");
-    await new Promise((r) => setTimeout(r, 5));
-  }
-}
-
 Deno.test("desktop run --headless: launches with the headless env and exits with the app's code", async () => {
   const dir = await tempDir("denext_desktop_run_headless_");
   try {
@@ -237,7 +230,11 @@ Deno.test("desktop run: Ctrl-C quits the window and exits 0; a gone child and me
       () =>
         withFakeLaunch({ killThrows: true }, async (seen) => {
           const run = runVerb(["run"], dir);
-          await until(() => seen.spawns.length === 1);
+          await waitFor(() => seen.spawns.length === 1, {
+            timeoutMs: 10_000,
+            intervalMs: 5,
+            label: "the fake window to launch",
+          });
           const env = seen.spawns[0].env;
           assertEquals(env.LAUFEY_HEADLESS, undefined, "not headless");
           seen.signal();
@@ -292,7 +289,11 @@ Deno.test("desktop dev --inspect-renderer: the window gets the dev URL and CEF's
             port: server.addr.port,
             "inspect-renderer": true,
           });
-          await until(() => seen.spawns.length === 1 && listed.length > 0);
+          await waitFor(() => seen.spawns.length === 1 && listed.length > 0, {
+            timeoutMs: 10_000,
+            intervalMs: 5,
+            label: "the fake window to launch and list pages",
+          });
           seen.signal();
           const r = await dev;
           assertEquals(seen.kills, ["SIGTERM"]);

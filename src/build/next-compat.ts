@@ -1098,6 +1098,7 @@ export const DENEXT_SERVER_SUBPATHS: ReadonlySet<string> = new Set([
   "denext/desktop/sidecar-worker",
   "denext/desktop/updater",
   "denext/desktop/updater-delta",
+  "denext/image-ops",
   // `denext build --compile`'s entry: the compiled binary's server, jobs and migrations.
   "denext/standalone",
   // Deploy adapters and presets: imported by denext.config.ts, run by `denext build` / `deploy`.
