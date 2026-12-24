@@ -40,6 +40,7 @@ import {
   clientImportMap,
   type ClientImports,
   expandEntryBarrelImports,
+  releaseClientImportDirs,
   type ServerModules,
 } from "./client-imports.ts";
 import { findInlineServerActions, inlineServerActionError } from "./inline-server-action.ts";
@@ -2579,9 +2580,7 @@ async function cleanupBundleDirs(
   resolution: BundleResolution | undefined,
 ): Promise<void> {
   await Deno.remove(tmpDir, { recursive: true }).catch(() => {});
-  for (const dir of resolution?.client.cleanupDirs ?? []) {
-    await Deno.remove(dir, { recursive: true }).catch(() => {});
-  }
+  await releaseClientImportDirs(resolution?.client.cleanupDirs);
 }
 
 /**

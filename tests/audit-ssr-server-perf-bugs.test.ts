@@ -41,9 +41,21 @@ import {
   after,
   cookies,
   createRequestContext,
+  currentContext,
+  runDeferred,
   runWithContext,
 } from "../src/server/request-context.ts";
-import { composeMiddleware, next, rewrite } from "../src/server/middleware.ts";
+import {
+  composeMiddleware,
+  matcherSpellings,
+  matches,
+  next,
+  pathnameOf,
+  rewrite,
+  withHeaders,
+} from "../src/server/middleware.ts";
+import { mayCacheRender } from "../src/server/page-cache-flow.ts";
+import { COMPRESS_THRESHOLD } from "../src/server/compress.ts";
 import { defineApi } from "../src/server/define-api.ts";
 import { encodeWire, prepareWire } from "../src/runtime/wire-encode.ts";
 import { decodeWire } from "../src/runtime/wire-codec.ts";
@@ -796,4 +808,467 @@ Deno.test("encodeWire / prepareWire: copy-on-write plain objects, arrays, built-
   // Function & symbol refused.
   assertThrows(() => encodeWire(() => {}), TypeError);
   assertThrows(() => encodeWire(Symbol("s")), TypeError);
+});
+
+// ---- 7. Coverage regression guards: pathnameOf, middleware, app, streamedBody, ISR, static ----
+
+Deno.test("pathnameOf & middleware: edge cases, waitUntil, matches, matcherSpellings, withHeaders", async () => {
+  // pathnameOf fast path + fallbacks
+  assertEquals(pathnameOf("http://localhost/foo"), "/foo");
+  assertEquals(pathnameOf("http://localhost/foo?a=1"), "/foo");
+  assertEquals(pathnameOf("http://localhost/foo#sec"), "/foo");
+  assertEquals(pathnameOf("http://localhost/foo?a=1#sec"), "/foo");
+  assertEquals(pathnameOf("http://localhost/foo#sec?a=1"), "/foo");
+  assertEquals(pathnameOf("http://localhost"), "/");
+  assertEquals(pathnameOf("about:blank"), "blank");
+
+  // matches() edge cases: absent matcher, non-string entry, missing keys, unknown type
+  assertEquals(matches(undefined, "/any"), true);
+  assertEquals(matches({ matcher: [null as never] }, "/any"), false);
+  const req = new Request("http://localhost/test?a=1", {
+    headers: { "x-ok": "1", cookie: "c=1" },
+  });
+  const mctx = { request: req, url: new URL(req.url) };
+  assertEquals(
+    matches({ matcher: [{ source: "/test", has: [{ type: "query" }] }] }, "/test", mctx),
+    false,
+  );
+  assertEquals(
+    matches({ matcher: [{ source: "/test", has: [{ type: "header" }] }] }, "/test", mctx),
+    false,
+  );
+  assertEquals(
+    matches({ matcher: [{ source: "/test", has: [{ type: "cookie" }] }] }, "/test", mctx),
+    false,
+  );
+  assertEquals(
+    matches(
+      { matcher: [{ source: "/test", has: [{ type: "unknown" as never, key: "k" }] }] },
+      "/test",
+      mctx,
+    ),
+    false,
+  );
+
+  // matcherSpellings malformed percent escape on action path
+  assertEquals(matcherSpellings("/_denext/action/%E0%A4%A"), ["/_denext/action/%E0%A4%A"]);
+
+  // withHeaders with undefined extra returns same response
+  const plain = new Response("ok");
+  assert(withHeaders(plain, undefined) === plain);
+
+  // Middleware ctx.waitUntil schedules work via after()
+  let waitRan = false;
+  const runner = composeMiddleware([
+    {
+      handler: (_r, ctx) => {
+        ctx.waitUntil(
+          Promise.resolve().then(() => {
+            waitRan = true;
+          }),
+        );
+        return next();
+      },
+    },
+  ]);
+  const rctx = createRequestContext(new Request("http://localhost/w"));
+  await runWithContext(rctx, () => runner!(rctx.request));
+  await runDeferred(rctx);
+  assertEquals(waitRan, true);
+});
+
+Deno.test("createApp: throwing onRequest, shed logging, and immutable Response.redirect", async () => {
+  let releaseSlow!: () => void;
+  const slowGate = new Promise<void>((r) => (releaseSlow = r));
+  const manifest: RouteManifest = {
+    pages: [],
+    api: [
+      {
+        kind: "api",
+        pattern: parsePattern("api/slow"),
+        routePath: "/api/slow",
+        filePath: "slow.ts",
+      },
+      {
+        kind: "api",
+        pattern: parsePattern("api/redir"),
+        routePath: "/api/redir",
+        filePath: "redir.ts",
+      },
+    ],
+    rootLayout: null,
+    rootNotFound: null,
+    rootGlobalError: null,
+    directives: new Map(),
+  };
+  const app = createApp({
+    getManifest: () => manifest,
+    load: (fp: string) => {
+      if (fp === "slow.ts") {
+        return Promise.resolve({
+          GET: async () => {
+            await slowGate;
+            return new Response("done");
+          },
+        });
+      }
+      return Promise.resolve({
+        GET: () => Response.redirect("http://localhost/dest", 302),
+      });
+    },
+    maxConcurrency: 1,
+    onRequest: () => {
+      throw new Error("logger failed");
+    },
+  });
+
+  // Start slow request to occupy the 1 concurrency slot; second request is shed (503) even when onRequest throws.
+  const firstP = app(new Request("http://localhost/api/slow"));
+  const shed = await app(new Request("http://localhost/api/slow"));
+  assertEquals(shed.status, 503);
+  await shed.text();
+  releaseSlow();
+  const first = await firstP;
+  assertEquals(first.status, 200);
+  assertEquals(await first.text(), "done");
+
+  // Immutable Response.redirect skips x-request-id mutation safely even when logged.
+  const redir = await app(new Request("http://localhost/api/redir"));
+  assertEquals(redir.status, 302);
+  await redir.body?.cancel();
+
+  // requestTimeout: 0 + short slotBackstop frees the concurrency slot before the handler settles.
+  let releaseBackstop!: () => void;
+  const backstopGate = new Promise<void>((r) => (releaseBackstop = r));
+  const backstopApp = createApp({
+    getManifest: () => manifest,
+    load: () =>
+      Promise.resolve({
+        GET: async () => {
+          await backstopGate;
+          return new Response("late");
+        },
+      }),
+    maxConcurrency: 1,
+    requestTimeout: 0,
+    slotBackstop: 10,
+  });
+  const slowP = backstopApp(new Request("http://localhost/api/slow"));
+  await new Promise((r) => setTimeout(r, 25));
+  releaseBackstop();
+  const late = await slowP;
+  assertEquals(await late.text(), "late");
+});
+
+Deno.test("streamedBody: produce throwing calls guarded.error and errors the stream", async () => {
+  const tree = h("div", null, "hello");
+  const ctx = createRequestContext(new Request("http://localhost/"));
+  const stream = await runWithContext(ctx, async () => {
+    const shell = await renderShell(tree, null);
+    return streamPageDocument({
+      shell,
+      metadata: { title: "Err Test" },
+      finishSignals: () => {
+        throw new Error("signal-boom");
+      },
+    });
+  });
+
+  const reader = stream.getReader();
+  const first = await reader.read();
+  assert(!first.done);
+  await assertRejects(() => reader.read(), Error, "signal-boom");
+});
+
+Deno.test("ISR page-cache-flow: precompressed headers, skip rules, load errors, regenHeaders, and mayCacheRender", async () => {
+  setCacheStore(inMemoryCacheStore());
+  const BigPage = (_p: PageProps): VNode =>
+    h("main", null, Array.from({ length: 150 }, (_, i) => h("p", { key: i }, `ISR row ${i}`)));
+  const SmallPage = (_p: PageProps): VNode => h("p", null, "tiny");
+  const manifest: RouteManifest = {
+    pages: [
+      {
+        kind: "page",
+        pattern: parsePattern("/"),
+        routePath: "/",
+        filePath: "big.tsx",
+        layoutChain: [],
+        loading: null,
+        error: null,
+        notFound: null,
+        forbidden: null,
+        unauthorized: null,
+        templateChain: [],
+      },
+      {
+        kind: "page",
+        pattern: parsePattern("/small"),
+        routePath: "/small",
+        filePath: "small.tsx",
+        layoutChain: [],
+        loading: null,
+        error: null,
+        notFound: null,
+        forbidden: null,
+        unauthorized: null,
+        templateChain: [],
+      },
+      {
+        kind: "page",
+        pattern: parsePattern("/no-content"),
+        routePath: "/no-content",
+        filePath: "big.tsx",
+        layoutChain: [],
+        loading: null,
+        error: null,
+        notFound: null,
+        forbidden: null,
+        unauthorized: null,
+        templateChain: [],
+      },
+    ],
+    api: [],
+    rootLayout: null,
+    rootNotFound: null,
+    rootGlobalError: null,
+    directives: new Map(),
+  };
+
+  let mwInject: Record<string, string> | undefined;
+  let mwOutgoing: Record<string, string> | undefined;
+  let failLoad = false;
+  const pageCache = new PageCache();
+  const app = createApp({
+    getManifest: () => manifest,
+    load: (fp: string) => {
+      if (failLoad) return Promise.reject(new Error("module missing"));
+      return Promise.resolve({
+        default: fp === "small.tsx" ? SmallPage : BigPage,
+        revalidate: 60,
+      });
+    },
+    getMiddleware: () =>
+      composeMiddleware([{
+        handler: () => {
+          if (mwOutgoing) {
+            const ctx = currentContext();
+            if (ctx) {
+              for (const [k, v] of Object.entries(mwOutgoing)) ctx.outgoingHeaders.set(k, v);
+            }
+          }
+          return mwInject ? next({ headers: mwInject }) : next();
+        },
+      }])!,
+    cdnCacheHeaders: { evenWithMiddleware: true },
+    csp: "off",
+    pageCache,
+  });
+
+  // Warm cache for `/` and `/small`.
+  const warmBig = await app(new Request("http://localhost/"));
+  assertEquals(warmBig.headers.get("x-denext-cache"), "MISS");
+  const bigHtml = await warmBig.text();
+  assert(bigHtml.length >= COMPRESS_THRESHOLD);
+
+  const warmSmall = await app(new Request("http://localhost/small"));
+  const smallHtml = await warmSmall.text();
+  assert(smallHtml.length < COMPRESS_THRESHOLD);
+
+  // 1. Injected strong ETag + Vary: Origin -> weakened ETag + extended Vary.
+  mwInject = { etag: '"strong-1"', vary: "Origin" };
+  const hitStrong = await app(
+    new Request("http://localhost/", { headers: { "accept-encoding": "gzip" } }),
+  );
+  assertEquals(hitStrong.headers.get("content-encoding"), "gzip");
+  assertEquals(hitStrong.headers.get("etag"), 'W/"strong-1"');
+  assertEquals(hitStrong.headers.get("vary"), "Origin, Accept-Encoding");
+  assertEquals(await gunzipText(hitStrong), bigHtml);
+
+  // 2. Injected weak ETag + Vary: Accept-Encoding -> returned as-is by normalizePrecompressedHeaders.
+  mwInject = { etag: 'W/"weak-1"', vary: "Accept-Encoding" };
+  const hitWeak = await app(
+    new Request("http://localhost/", { headers: { "accept-encoding": "gzip" } }),
+  );
+  assertEquals(hitWeak.headers.get("content-encoding"), "gzip");
+  assertEquals(hitWeak.headers.get("etag"), 'W/"weak-1"');
+  assertEquals(hitWeak.headers.get("vary"), "Accept-Encoding");
+  await hitWeak.body?.cancel();
+
+  // 3. Injected empty Vary -> restored to "Accept-Encoding".
+  mwInject = { vary: "" };
+  const hitEmptyVary = await app(
+    new Request("http://localhost/", { headers: { "accept-encoding": "gzip" } }),
+  );
+  assertEquals(hitEmptyVary.headers.get("content-encoding"), "gzip");
+  assertEquals(hitEmptyVary.headers.get("vary"), "Accept-Encoding");
+  await hitEmptyVary.body?.cancel();
+
+  // 4. Injected Cache-Control: no-transform skips precompression (and withCdnCacheControl keeps existing cache-control).
+  mwInject = { "cache-control": "public, no-transform" };
+  const hitNoTransform = await app(
+    new Request("http://localhost/", { headers: { "accept-encoding": "gzip" } }),
+  );
+  assertEquals(hitNoTransform.headers.get("content-encoding"), null);
+  assertEquals(hitNoTransform.headers.get("cache-control"), "public, no-transform");
+  assertEquals(await hitNoTransform.text(), bigHtml);
+
+  // 5. Injected Content-Encoding skips precompression.
+  mwInject = { "content-encoding": "identity" };
+  const hitInjectedCe = await app(
+    new Request("http://localhost/", { headers: { "accept-encoding": "gzip" } }),
+  );
+  assertEquals(hitInjectedCe.headers.get("content-encoding"), "identity");
+  await hitInjectedCe.body?.cancel();
+
+  // 6. Outgoing Content-Encoding & Cache-Control: no-transform skip precompression.
+  mwInject = undefined;
+  mwOutgoing = { "content-encoding": "identity" };
+  const hitOutCe = await app(
+    new Request("http://localhost/", { headers: { "accept-encoding": "gzip" } }),
+  );
+  assertEquals(hitOutCe.headers.get("content-encoding"), "identity");
+  await hitOutCe.body?.cancel();
+
+  mwOutgoing = { "cache-control": "no-transform" };
+  const hitOutNt = await app(
+    new Request("http://localhost/", { headers: { "accept-encoding": "gzip" } }),
+  );
+  assertEquals(hitOutNt.headers.get("content-encoding"), null);
+  await hitOutNt.body?.cancel();
+  mwOutgoing = undefined;
+
+  // 7. HEAD request skips precompression.
+  const hitHead = await app(
+    new Request("http://localhost/", { method: "HEAD", headers: { "accept-encoding": "gzip" } }),
+  );
+  assertEquals(hitHead.headers.get("content-encoding"), null);
+  await hitHead.body?.cancel();
+
+  // 8. Body below COMPRESS_THRESHOLD skips precompression.
+  const hitSmall = await app(
+    new Request("http://localhost/small", { headers: { "accept-encoding": "gzip" } }),
+  );
+  assertEquals(hitSmall.headers.get("content-encoding"), null);
+  assertEquals(await hitSmall.text(), smallHtml);
+
+  // 9. Non-compressible status (206) in cache skips precompression.
+  await pageCache.set("/no-content", {
+    body: "x".repeat(2048),
+    status: 206,
+    path: "/no-content",
+    expiresAt: Infinity,
+    tags: [],
+  });
+  const hit206 = await app(
+    new Request("http://localhost/no-content", { headers: { "accept-encoding": "gzip" } }),
+  );
+  assertEquals(hit206.status, 206);
+  assertEquals(hit206.headers.get("content-encoding"), null);
+  await hit206.body?.cancel();
+
+  // 10. compress: false app skips precompression on cache hit.
+  const appNoCompress = createApp({
+    getManifest: () => manifest,
+    load: () => Promise.resolve({ default: BigPage, revalidate: 60 }),
+    compress: false,
+    csp: "off",
+    pageCache,
+  });
+  const hitOff = await appNoCompress(
+    new Request("http://localhost/", { headers: { "accept-encoding": "gzip" } }),
+  );
+  assertEquals(hitOff.headers.get("content-encoding"), null);
+  assertEquals(await hitOff.text(), bigHtml);
+
+  // 11. routeOptsOutOfCompression catch when module load fails on a fresh cache entry.
+  const stored = (await pageCache.get("/"))!;
+  await pageCache.set("/", { ...stored }); // fresh object -> WeakMap miss -> calls routeOptsOutOfCompression
+  failLoad = true;
+  const hitLoadErr = await app(
+    new Request("http://localhost/", { headers: { "accept-encoding": "gzip" } }),
+  );
+  assertEquals(hitLoadErr.headers.get("content-encoding"), "gzip");
+  assertEquals(await gunzipText(hitLoadErr), bigHtml);
+  failLoad = false;
+
+  // 12. Stale hit triggers regenHeaders with accept-encoding + x-forwarded-* headers.
+  await pageCache.set("/", { ...stored, staleAt: Date.now() - 1000 });
+  const staleRes = await app(
+    new Request("http://localhost/", {
+      headers: { "accept-encoding": "gzip", "x-forwarded-for": "1.2.3.4" },
+    }),
+  );
+  assertEquals(staleRes.headers.get("x-denext-cache"), "STALE");
+  await staleRes.body?.cancel();
+  await new Promise((r) => setTimeout(r, 30));
+
+  // 13. mayCacheRender returns false when usedDynamicApi is set.
+  const dynCtx = createRequestContext(new Request("http://localhost/"));
+  dynCtx.usedDynamicApi = true;
+  assertEquals(
+    mayCacheRender({ state: { ctx: dynCtx, app: { config: {} } } } as never),
+    false,
+  );
+  dynCtx.usedDynamicApi = false;
+  assertEquals(
+    mayCacheRender({ state: { ctx: dynCtx, app: { config: {} } } } as never),
+    true,
+  );
+});
+
+Deno.test("serveStatic: 304 on gzip-first, malformed encoding, traversal, missing dir, dir .gz, open error, cache clear", async () => {
+  const dir = await Deno.makeTempDir({ prefix: "denext_static_cov_" });
+  try {
+    await Deno.writeTextFile(join(dir, "app.js"), "console.log('hi');");
+    await Deno.writeTextFile(join(dir, "app.js.gz"), "GZ");
+    await Deno.writeTextFile(join(dir, "plain.txt"), "plain-body");
+    await Deno.mkdir(join(dir, "plain.txt.gz")); // directory pretending to be a .gz sibling
+
+    // 1. Gzip-first 304 Not Modified via matching If-None-Match.
+    const first = await serveStatic(dir, "/app.js", "gzip");
+    assertEquals(first?.status, 200);
+    const etag = first!.headers.get("etag")!;
+    await first?.body?.cancel();
+    const notMod = await serveStatic(
+      dir,
+      "/app.js",
+      "gzip",
+      new Request("http://localhost/app.js", { headers: { "if-none-match": etag } }),
+    );
+    assertEquals(notMod?.status, 304);
+
+    // 2. Malformed percent encoding returns null.
+    assertEquals(await serveStatic(dir, "/%E0%A4%A"), null);
+
+    // 3. Traversal returns null.
+    assertEquals(await serveStatic(dir, "/../etc/passwd"), null);
+
+    // 4. Missing publicDir returns null.
+    assertEquals(await serveStatic(join(dir, "missing-root"), "/app.js"), null);
+
+    // 5. Directory named `plain.txt.gz` is skipped and falls through to identity file.
+    const fallback = await serveStatic(dir, "/plain.txt", "gzip");
+    assertEquals(fallback?.status, 200);
+    assertEquals(fallback?.headers.get("content-encoding"), null);
+    assertEquals(await fallback?.text(), "plain-body");
+
+    // 6. openFile returning null when Deno.open fails (vanished file).
+    const realOpen = Deno.open;
+    (Deno as { open: typeof Deno.open }).open = () =>
+      Promise.reject(new Deno.errors.NotFound("vanished"));
+    try {
+      assertEquals(await serveStatic(dir, "/plain.txt"), null);
+    } finally {
+      (Deno as { open: typeof Deno.open }).open = realOpen;
+    }
+
+    // 7. Exceed REAL_ROOT_MAX (64) to exercise realRootCache.clear().
+    for (let i = 0; i < 66; i++) {
+      const sub = join(dir, `r${i}`);
+      await Deno.mkdir(sub);
+      assertEquals(await serveStatic(sub, "/nope"), null);
+    }
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
 });

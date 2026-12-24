@@ -44,7 +44,12 @@ import { matchPage } from "../src/router/match.ts";
 import { compareSpecificity, matchSegments, parsePattern } from "../src/router/segments.ts";
 import type { PageRoute, RouteManifest } from "../src/router/manifest.ts";
 import { handleApiBatch } from "../src/server/api-batch-handler.ts";
-import { API_BATCH_HEADER, API_BATCH_PATH } from "../src/runtime/api-batch-protocol.ts";
+import { GateOverloadError } from "../src/server/gate.ts";
+import {
+  API_BATCH_HEADER,
+  API_BATCH_PATH,
+  BATCH_ITEM_HEADER,
+} from "../src/runtime/api-batch-protocol.ts";
 import { createRequestContext, runWithContext } from "../src/server/request-context.ts";
 import { cors as freshCors, csp as freshCsp } from "../src/compat/fresh/middlewares.ts";
 import type { Context as FreshContext } from "../src/compat/fresh/context.ts";
@@ -817,6 +822,95 @@ Deno.test("api-batch: rejected oversize concurrent item preserves remaining budg
   assertEquals(json.r[2].t, "ok-10bytes");
 });
 
+Deno.test("api-batch: multi-chunk stream (concatChunks), itemFailure (Error, GateOverloadError, abort), and nested batch", async () => {
+  const enc = new TextEncoder();
+  const app = { config: {}, cors: null };
+  const makeState = (items: unknown[], extraHeaders: Record<string, string> = {}) => {
+    const req = new Request(`http://localhost${API_BATCH_PATH}`, {
+      method: "POST",
+      headers: {
+        host: "localhost",
+        origin: "http://localhost",
+        "content-type": "application/json",
+        [API_BATCH_HEADER]: "1",
+        ...extraHeaders,
+      },
+      body: JSON.stringify({ v: 1, items }),
+    });
+    const ctx = createRequestContext(req);
+    return {
+      ctx,
+      state: {
+        app,
+        request: req,
+        url: new URL(req.url),
+        pathname: API_BATCH_PATH,
+        ctx,
+        finalized: false,
+      },
+    };
+  };
+
+  // Nested batch refused with 400.
+  const nested = makeState([{ id: 0, m: "GET", p: "/api/a" }], { [BATCH_ITEM_HEADER]: "1" });
+  const nestedRes = await runWithContext(
+    nested.ctx,
+    () => handleApiBatch(nested.state as never, () => Promise.resolve(new Response("ok"))),
+  );
+  assertEquals(nestedRes.status, 400);
+  await nestedRes.body?.cancel();
+
+  // Multi-chunk ReadableStream + normal Error (500) + GateOverloadError (503).
+  const batch = makeState([
+    { id: 0, m: "GET", p: "/api/chunks" },
+    { id: 1, m: "GET", p: "/api/throw" },
+    { id: 2, m: "GET", p: "/api/overload" },
+  ]);
+  const res = await runWithContext(
+    batch.ctx,
+    () =>
+      handleApiBatch(batch.state as never, (subReq) => {
+        const p = new URL(subReq.url).pathname;
+        if (p === "/api/chunks") {
+          const stream = new ReadableStream<Uint8Array>({
+            start(c) {
+              c.enqueue(enc.encode("chunk-one-"));
+              c.enqueue(enc.encode("chunk-two"));
+              c.close();
+            },
+          });
+          return Promise.resolve(new Response(stream));
+        }
+        if (p === "/api/throw") return Promise.reject(new Error("route-exploded"));
+        return Promise.reject(new GateOverloadError("busy"));
+      }),
+  );
+  assertEquals(res.status, 200);
+  const body = await res.json() as {
+    v: 1;
+    r: Array<{ id: number; s: number; t?: string; h?: Record<string, string> }>;
+  };
+  assertEquals(body.r[0].s, 200);
+  assertEquals(body.r[0].t, "chunk-one-chunk-two");
+  assertEquals(body.r[1].s, 500);
+  assertEquals(body.r[1].t, "internal error");
+  assertEquals(body.r[1].h?.["x-request-id"], `${batch.ctx.requestId}#1`);
+  assertEquals(body.r[2].s, 503);
+  assertEquals(body.r[2].t, "overloaded");
+
+  // AbortError in an item aborts the whole batch.
+  const aborted = makeState([{ id: 0, m: "GET", p: "/api/abort" }]);
+  await assertRejects(
+    () =>
+      runWithContext(aborted.ctx, () =>
+        handleApiBatch(
+          aborted.state as never,
+          () => Promise.reject(new DOMException("aborted", "AbortError")),
+        )),
+    DOMException,
+  );
+});
+
 // ── 6. Fresh & Preact compat fixes ───────────────────────────────────────────
 
 Deno.test("fresh middlewares: cors() and csp() handle immutable Response.redirect and preserve Vary", async () => {
@@ -921,4 +1015,32 @@ Deno.test("preact renderToPipeableStream: destroys passThrough on stream error i
   await new Promise((r) => setTimeout(r, 20));
   assertEquals(gotError, null);
   assertEquals(closed, true);
+
+  // Trigger catch block in pump() (Error and non-Error) so passThrough.destroy(err) runs.
+  for (const thrown of [new Error("pump-boom"), "pump-string"]) {
+    let pumpErr: Error | null = null;
+    const done = Promise.withResolvers<void>();
+    const ps = renderToPipeableStream(h("div", null, "ok"), {
+      onShellReady() {
+        const dest = new Writable({
+          write(_chunk, _enc, cb) {
+            cb();
+          },
+        });
+        dest.on("pipe", (src) => {
+          src.on("error", (e: Error) => {
+            pumpErr = e;
+            done.resolve();
+          });
+        });
+        ps.pipe(dest);
+      },
+      onAllReady() {
+        throw thrown;
+      },
+    });
+    await done.promise;
+    assertExists(pumpErr);
+    assertEquals((pumpErr as Error).message, thrown instanceof Error ? thrown.message : thrown);
+  }
 });

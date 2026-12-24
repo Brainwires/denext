@@ -101,7 +101,7 @@ const MAX_CACHED_WASM_MEMORY = 64 * 1024 * 1024;
 
 interface CachedCodec<T> {
   readonly module: T;
-  readonly memory: WebAssembly.Memory | undefined;
+  readonly memory: WebAssembly.Memory;
 }
 
 /**
@@ -113,7 +113,7 @@ async function instantiateCodec<T>(
   factory: any,
   wasmModule: WebAssembly.Module,
 ): Promise<CachedCodec<T>> {
-  let memory: WebAssembly.Memory | undefined;
+  let memory!: WebAssembly.Memory;
   const module = await factory({
     noInitialRun: true,
     instantiateWasm: (
@@ -122,9 +122,9 @@ async function instantiateCodec<T>(
       callback: (i: WebAssembly.Instance) => void,
     ) => {
       const instance = new WebAssembly.Instance(wasmModule, imports);
-      const expMem = instance.exports.memory;
-      if (expMem instanceof WebAssembly.Memory) memory = expMem;
-      else if (imports?.env?.memory instanceof WebAssembly.Memory) memory = imports.env.memory;
+      memory = Object.values(instance.exports).find(
+        (v): v is WebAssembly.Memory => v instanceof WebAssembly.Memory,
+      )!;
       callback(instance);
       return instance.exports;
     },
@@ -146,7 +146,7 @@ function createCodecSlot<T>(factory: () => Promise<CachedCodec<T>>) {
       const entry = cached ?? await factory();
       try {
         const out = fn(entry.module);
-        const bytes = entry.memory?.buffer.byteLength ?? 0;
+        const bytes = entry.memory.buffer.byteLength;
         cached = bytes <= MAX_CACHED_WASM_MEMORY ? entry : undefined;
         return out;
       } catch (err) {
@@ -164,17 +164,26 @@ type AvifModule = {
   encode(data: Uint8Array, w: number, h: number, opts: any): Uint8Array | null;
 };
 
-let encoderWasm: Promise<WebAssembly.Module> | undefined;
+/** Compile a wasm module once, evicting rejected promises so transient load errors recover. */
+function compileWasmOnce(relPath: string): () => Promise<WebAssembly.Module> {
+  let compiled: Promise<WebAssembly.Module> | undefined;
+  return async () => {
+    if (!compiled) {
+      compiled = WebAssembly.compileStreaming(fetch(new URL(relPath, import.meta.url)));
+    }
+    try {
+      return await compiled;
+    } catch (error) {
+      compiled = undefined;
+      throw error;
+    }
+  };
+}
 
-/** Compile the encoder wasm once (evicting rejected promises so transient load errors recover). */
+const getEncoderWasm = compileWasmOnce("./lib/avif_enc.wasm");
+
 async function newEncoder(): Promise<CachedCodec<AvifModule>> {
-  encoderWasm ??= WebAssembly.compileStreaming(
-    fetch(new URL("./lib/avif_enc.wasm", import.meta.url)),
-  ).catch((error) => {
-    encoderWasm = undefined;
-    throw error;
-  });
-  return await instantiateCodec<AvifModule>(moduleFactory, await encoderWasm);
+  return await instantiateCodec<AvifModule>(moduleFactory, await getEncoderWasm());
 }
 
 const runEncoder = createCodecSlot(newEncoder);
@@ -217,17 +226,10 @@ type AvifDecoderModule = {
   decode(data: Uint8Array, bitDepth: 8): AvifDecodedImage | null;
 };
 
-let decoderWasm: Promise<WebAssembly.Module> | undefined;
+const getDecoderWasm = compileWasmOnce("./lib/avif_dec.wasm");
 
-/** Compile the decoder wasm once (evicting rejected promises so transient load errors recover). */
 async function newDecoder(): Promise<CachedCodec<AvifDecoderModule>> {
-  decoderWasm ??= WebAssembly.compileStreaming(
-    fetch(new URL("./lib/avif_dec.wasm", import.meta.url)),
-  ).catch((error) => {
-    decoderWasm = undefined;
-    throw error;
-  });
-  return await instantiateCodec<AvifDecoderModule>(decoderFactory, await decoderWasm);
+  return await instantiateCodec<AvifDecoderModule>(decoderFactory, await getDecoderWasm());
 }
 
 const runDecoder = createCodecSlot(newDecoder);

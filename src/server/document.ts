@@ -577,9 +577,6 @@ function streamedBody(
   return new ReadableStream<Uint8Array>({
     async start(controller) {
       const guarded = {
-        get desiredSize() {
-          return closed ? null : controller.desiredSize;
-        },
         enqueue(chunk: Uint8Array) {
           if (closed) return;
           try {

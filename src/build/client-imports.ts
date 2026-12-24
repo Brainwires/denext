@@ -410,6 +410,16 @@ function isFrameworkRootDir(projectDir: string): boolean {
   return canonicalPath(projectDir) === canonicalPath(fromFileUrl(rootUrl));
 }
 
+/** Write `text` to `path` via temp-file rename so concurrent readers never see half-written bytes. */
+async function writeAtomicText(path: string, text: string): Promise<void> {
+  if (await Deno.readTextFile(path).catch(() => null) === text) return;
+  const tmp = `${path}.${crypto.randomUUID().slice(0, 8)}.tmp`;
+  await Deno.writeTextFile(tmp, text);
+  await Deno.rename(tmp, path).catch(async () => {
+    await Deno.remove(tmp).catch(() => {});
+  });
+}
+
 /**
  * Rewrite app modules in `projectDir` that import named symbols from `"denext"` / `"denext/client"`
  * into copies under `dir`, returning their import-map redirects and copy → original mappings.
@@ -448,7 +458,7 @@ async function expandProjectBarrels(
     const rel = relative(absRoot, resolve(file));
     const copyPath = join(dir, rel);
     await Deno.mkdir(dirname(copyPath), { recursive: true });
-    await Deno.writeTextFile(copyPath, next);
+    await writeAtomicText(copyPath, next);
     const copyUrl = toFileUrl(copyPath).href;
     for (const spelling of urlSpellings(fileUrl, roots)) importMap[spelling] = copyUrl;
     const realOrig = toFileUrl(await Deno.realPath(file).catch(() => file)).href;
@@ -459,10 +469,15 @@ async function expandProjectBarrels(
   return { importMap, originals };
 }
 
+/** Ref-count of concurrent in-process bundles sharing a deterministic `.barrel-imports` dir. */
+const barrelDirUsers = new Map<string, number>();
+
 /**
  * Pick a deterministic directory for barrel-expanded copies when `<projectDir>/.denext` already
  * exists (every `denext build`), so `deno bundle` computes stable content hashes for shared
  * chunks across rebuilds and symlinked project paths instead of hashing a random temp dir name.
+ * Ref-counted so concurrent bundles in the same project never delete `.barrel-imports` under
+ * each other.
  */
 async function resolveBarrelDir(
   projectDir: string,
@@ -473,11 +488,26 @@ async function resolveBarrelDir(
     const stat = await Deno.stat(dotDenext);
     if (stat.isDirectory) {
       const dir = join(dotDenext, ".barrel-imports");
-      await Deno.remove(dir, { recursive: true }).catch(() => {});
+      const users = (barrelDirUsers.get(dir) ?? 0) + 1;
+      barrelDirUsers.set(dir, users);
+      if (users === 1) await Deno.remove(dir, { recursive: true }).catch(() => {});
       return { dir, cleanup: true };
     }
   } catch { /* no .denext dir — keep scratch inside the bundle's temp workspace */ }
   return { dir: fallback, cleanup: false };
+}
+
+/** Release ref-counted scratch dirs returned in {@link ClientImports.cleanupDirs}. */
+export async function releaseClientImportDirs(dirs: readonly string[] | undefined): Promise<void> {
+  for (const dir of dirs ?? []) {
+    const remaining = (barrelDirUsers.get(dir) ?? 1) - 1;
+    if (remaining > 0) {
+      barrelDirUsers.set(dir, remaining);
+      continue;
+    }
+    barrelDirUsers.delete(dir);
+    await Deno.remove(dir, { recursive: true }).catch(() => {});
+  }
 }
 
 /** What a client bundle resolves the app's modules through ({@linkcode clientImportMap}). */
@@ -530,15 +560,20 @@ export async function clientImportMap(opts: ClientImportOptions): Promise<Client
   const cleanupDirs: string[] = [];
   if (opts.expandBarrels && opts.projectDir) {
     const target = await resolveBarrelDir(opts.projectDir, join(opts.dir, "barrel"));
-    barrel = await expandProjectBarrels(
-      opts.projectDir,
-      opts.configPath,
-      target.dir,
-      baseRewritten,
-      stubs,
-      roots,
-    );
     if (target.cleanup) cleanupDirs.push(target.dir);
+    try {
+      barrel = await expandProjectBarrels(
+        opts.projectDir,
+        opts.configPath,
+        target.dir,
+        baseRewritten,
+        stubs,
+        roots,
+      );
+    } catch (err) {
+      await releaseClientImportDirs(cleanupDirs);
+      throw err;
+    }
   }
   const rewritten = { ...baseRewritten, ...barrel.importMap };
   const map = opts.projectDir

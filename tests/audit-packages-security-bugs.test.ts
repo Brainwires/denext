@@ -455,6 +455,265 @@ Deno.test("3b. RealtimeHub #accessToken stops handles and aborts when closed or 
   }
 });
 
+Deno.test("3c. RealtimeHub covers concurrent same-topic rejoin, admit error, replay close, stale columns, expiry, and rescope/rebind edges", async () => {
+  const tokenGates: Array<() => void> = [];
+  let tokenBehavior: "gate" | "immediate" | "expiring" = "gate";
+  installAccessTokenVerifier(async (token) => {
+    if (tokenBehavior === "gate") {
+      await new Promise<void>((r) => tokenGates.push(r));
+    }
+    return {
+      scope: {
+        role: "authenticated",
+        claims: JSON.stringify({ sub: token, role: "authenticated" }),
+      },
+      ...(tokenBehavior === "expiring" ? { expiresAt: Date.now() + 60_000 } : {}),
+    };
+  });
+
+  const colGates: Array<() => void> = [];
+  let pauseColumns = false;
+  let activeHandles = 0;
+  const engine = {
+    config: {
+      tables: new Map([["notes", {
+        name: "notes",
+        schema: "public",
+        table: "notes",
+        qualified: '"public"."notes"',
+        key: "id",
+        events: new Set(["insert", "update", "delete", "truncate"]),
+        old: "key",
+        fromPublication: false,
+      }]]),
+    },
+    start: () => Promise.resolve(),
+    columns: async () => {
+      if (pauseColumns) await new Promise<void>((r) => colGates.push(r));
+      return [];
+    },
+    bind: () => {
+      activeHandles++;
+      return Promise.resolve({
+        stop() {
+          activeHandles--;
+        },
+        rescope: () => true,
+      });
+    },
+  } as unknown as RealtimeEngine;
+
+  let permFn: () => Promise<typeof PUBLIC_PERMISSIONS> = () => Promise.resolve(PUBLIC_PERMISSIONS);
+  let replayFn: () => Promise<Array<{ id: string; event: string; payload: unknown }>> = () =>
+    Promise.resolve([]);
+  const hub = createHub({
+    engine,
+    permissions: () => permFn(),
+    bus: () => ({
+      ...fakeBus(),
+      replay: () => replayFn(),
+    }),
+  });
+
+  try {
+    // 1. Concurrent phx_join on the SAME topic while tokenIdentity is in flight -> closes first.
+    const s1 = mockSocket();
+    const h1 = hub.attach(s1.socket, "1.0.0", {}, ANON_SOCKET_IDENTITY, null);
+    h1.message(JSON.stringify({
+      topic: "realtime:same",
+      event: "phx_join",
+      payload: { access_token: "u1", config: {} },
+      ref: "1",
+    }));
+    h1.message(JSON.stringify({
+      topic: "realtime:same",
+      event: "phx_join",
+      payload: { access_token: "u1", config: {} },
+      ref: "2",
+    }));
+    assertEquals(tokenGates.length, 2);
+    tokenGates.shift()!();
+    await new Promise((r) => setTimeout(r, 10));
+    tokenGates.shift()!();
+    await new Promise((r) => setTimeout(r, 10));
+    assert((s1.sent as Array<{ event: string }>).some((m) => m.event === "phx_close"));
+    h1.close();
+
+    // 2. Private join where permissions() throws -> #join catch forgets channel.
+    tokenBehavior = "immediate";
+    permFn = () => Promise.reject(new Error("perm db down"));
+    const s2 = mockSocket();
+    const h2 = hub.attach(s2.socket, "1.0.0", {}, ANON_SOCKET_IDENTITY, null);
+    h2.message(JSON.stringify({
+      topic: "realtime:priv-err",
+      event: "phx_join",
+      payload: { config: { private: true } },
+      ref: "1",
+    }));
+    await new Promise((r) => setTimeout(r, 15));
+    assertEquals(hub.adminState().channels.length, 0);
+    h2.close();
+
+    // 3. Private join with broadcast.replay (no limit) where channel closes before replay resolves.
+    permFn = () => Promise.resolve(PUBLIC_PERMISSIONS);
+    let releaseReplay!: () => void;
+    replayFn = () =>
+      new Promise((resolve) => {
+        releaseReplay = () => resolve([{ id: "m1", event: "ev", payload: { x: 1 } }]);
+      });
+    const s3 = mockSocket();
+    const h3 = hub.attach(s3.socket, "1.0.0", {}, ANON_SOCKET_IDENTITY, null);
+    h3.message(JSON.stringify({
+      topic: "realtime:priv-replay",
+      event: "phx_join",
+      payload: { config: { private: true, broadcast: { replay: { since: 0 } } } },
+      ref: "1",
+    }));
+    await new Promise((r) => setTimeout(r, 15));
+    h3.close();
+    releaseReplay();
+    await new Promise((r) => setTimeout(r, 10));
+    assert(!(s3.sent as Array<{ event: string }>).some((m) => m.event === "broadcast"));
+
+    // 4. #attachBinding stale right after engine.columns() resolves.
+    replayFn = () => Promise.resolve([]);
+    pauseColumns = true;
+    const s4 = mockSocket();
+    const h4 = hub.attach(s4.socket, "1.0.0", {}, ANON_SOCKET_IDENTITY, null);
+    h4.message(JSON.stringify({
+      topic: "realtime:col-stale",
+      event: "phx_join",
+      payload: {
+        config: { postgres_changes: [{ event: "INSERT", schema: "public", table: "notes" }] },
+      },
+      ref: "1",
+    }));
+    await new Promise((r) => setTimeout(r, 10));
+    assertEquals(colGates.length, 1);
+    h4.close();
+    colGates.shift()!();
+    await new Promise((r) => setTimeout(r, 10));
+    assertEquals(activeHandles, 0);
+    pauseColumns = false;
+
+    // 5. Public channel expiring token refreshed with same subject -> re-arms expiry & rescope returns early on !private.
+    tokenBehavior = "expiring";
+    const s5 = mockSocket();
+    const h5 = hub.attach(s5.socket, "1.0.0", {}, ANON_SOCKET_IDENTITY, null);
+    h5.message(JSON.stringify({
+      topic: "realtime:exp",
+      event: "phx_join",
+      payload: { access_token: "u1", config: {} },
+      ref: "1",
+    }));
+    await new Promise((r) => setTimeout(r, 10));
+    h5.message(JSON.stringify({
+      topic: "realtime:exp",
+      event: "access_token",
+      payload: { access_token: "u1" },
+      ref: "2",
+    }));
+    await new Promise((r) => setTimeout(r, 10));
+    assertEquals(hub.adminState().channels.length, 1);
+
+    // 6. access_token arriving while tokenIdentity is paused and channel closes -> line 1076.
+    tokenBehavior = "gate";
+    h5.message(JSON.stringify({
+      topic: "realtime:exp",
+      event: "access_token",
+      payload: { access_token: "u2" },
+      ref: "3",
+    }));
+    await new Promise((r) => setTimeout(r, 10));
+    assertEquals(tokenGates.length, 1);
+    h5.close();
+    tokenGates.shift()!();
+    await new Promise((r) => setTimeout(r, 10));
+
+    // 7. Same-subject access_token on private channel: permissions() throws -> rescope catch closes channel.
+    tokenBehavior = "immediate";
+    permFn = () => Promise.resolve(PUBLIC_PERMISSIONS);
+    const s6 = mockSocket();
+    const h6 = hub.attach(s6.socket, "1.0.0", {}, ANON_SOCKET_IDENTITY, null);
+    h6.message(JSON.stringify({
+      topic: "realtime:priv-rescope",
+      event: "phx_join",
+      payload: { access_token: "u1", config: { private: true } },
+      ref: "1",
+    }));
+    await new Promise((r) => setTimeout(r, 10));
+    permFn = () => Promise.reject(new Error("rescope perm boom"));
+    h6.message(JSON.stringify({
+      topic: "realtime:priv-rescope",
+      event: "access_token",
+      payload: { access_token: "u1" },
+      ref: "2",
+    }));
+    await new Promise((r) => setTimeout(r, 15));
+    assert((s6.sent as Array<{ event: string }>).some((m) => m.event === "phx_close"));
+    h6.close();
+
+    // 8. Same-subject rescope & different-subject rebind when channel closes while permissions() is pending/rejects.
+    permFn = () => Promise.resolve(PUBLIC_PERMISSIONS);
+    const s7 = mockSocket();
+    const h7 = hub.attach(s7.socket, "1.0.0", {}, ANON_SOCKET_IDENTITY, null);
+    h7.message(JSON.stringify({
+      topic: "realtime:priv-close-rescope",
+      event: "phx_join",
+      payload: { access_token: "u1", config: { private: true } },
+      ref: "1",
+    }));
+    await new Promise((r) => setTimeout(r, 10));
+    let finishPerm!: () => void;
+    permFn = () =>
+      new Promise((resolve) => {
+        finishPerm = () => resolve(PUBLIC_PERMISSIONS);
+      });
+    h7.message(JSON.stringify({
+      topic: "realtime:priv-close-rescope",
+      event: "access_token",
+      payload: { access_token: "u1" },
+      ref: "2",
+    }));
+    await new Promise((r) => setTimeout(r, 10));
+    h7.close();
+    finishPerm();
+    await new Promise((r) => setTimeout(r, 10));
+
+    // Different-subject rebind where permissions() rejects AFTER channel closes -> #rebindChannel catch stale branch.
+    permFn = () => Promise.resolve(PUBLIC_PERMISSIONS);
+    const s8 = mockSocket();
+    const h8 = hub.attach(s8.socket, "1.0.0", {}, ANON_SOCKET_IDENTITY, null);
+    h8.message(JSON.stringify({
+      topic: "realtime:priv-rebind-err",
+      event: "phx_join",
+      payload: { access_token: "u1", config: { private: true } },
+      ref: "1",
+    }));
+    await new Promise((r) => setTimeout(r, 10));
+    let rejectPerm!: () => void;
+    permFn = () =>
+      new Promise((_resolve, reject) => {
+        rejectPerm = () => reject(new Error("rebind perm fail"));
+      });
+    h8.message(JSON.stringify({
+      topic: "realtime:priv-rebind-err",
+      event: "access_token",
+      payload: { access_token: "u2" },
+      ref: "2",
+    }));
+    await new Promise((r) => setTimeout(r, 10));
+    h8.close();
+    rejectPerm();
+    await new Promise((r) => setTimeout(r, 10));
+    assertEquals(hub.adminState().channels.length, 0);
+
+    await hub.stop();
+  } finally {
+    installAccessTokenVerifier(undefined);
+  }
+});
+
 // ── 4. Realtime sameOrigin() honors canonicalOrigin & trustForwardedHeaders ──
 
 Deno.test("4. Realtime sameOrigin honors canonicalOrigin, trustForwardedHeaders, and desktopAppOrigin", async () => {
@@ -526,6 +785,42 @@ Deno.test("4. Realtime sameOrigin honors canonicalOrigin, trustForwardedHeaders,
       () => handleRealtimeRequest(desktopReq, { desktopAppOrigin: "myapp://app" })!,
     );
     assertEquals(desktopOk.status, 400);
+
+    // Without Host header: canonicalOrigin, invalid canonicalOrigin, trustForwardedHeaders, and desktopAppOrigin.
+    const mkNoHost = (origin: string, extra: Record<string, string> = {}) =>
+      new Request("http://app.test/realtime/v1/websocket?vsn=1.0.0", {
+        headers: { upgrade: "websocket", origin, ...extra },
+      });
+
+    const noHostCanonical = await runWithContext(
+      createRequestContext(mkNoHost("https://app.test")),
+      () =>
+        upgradeSocket(hub, mkNoHost("https://app.test"), {
+          canonicalOrigin: "https://app.test",
+        }),
+    );
+    assertEquals(noHostCanonical.status, 400);
+
+    const noHostBadCanonical = await runWithContext(
+      createRequestContext(mkNoHost("http://app.test")),
+      () => upgradeSocket(hub, mkNoHost("http://app.test"), { canonicalOrigin: "not-a-url" }),
+    );
+    assertEquals(noHostBadCanonical.status, 400);
+
+    const noHostProxy = await runWithContext(
+      createRequestContext(mkNoHost("https://app.test", { "x-forwarded-proto": "https" })),
+      () =>
+        upgradeSocket(hub, mkNoHost("https://app.test", { "x-forwarded-proto": "https" }), {
+          trustForwardedHeaders: true,
+        }),
+    );
+    assertEquals(noHostProxy.status, 400);
+
+    const noHostDesktop = await runWithContext(
+      createRequestContext(mkNoHost("myapp://app")),
+      () => upgradeSocket(hub, mkNoHost("myapp://app"), { desktopAppOrigin: "myapp://app" }),
+    );
+    assertEquals(noHostDesktop.status, 400);
   } finally {
     installRealtimeHub(undefined);
     await hub.stop();
@@ -831,7 +1126,11 @@ Deno.test("8b. RealtimeEngine does not leak publication timer when sql.listen fa
 });
 
 Deno.test("8c. fs driver closes FsFile cleanly when reading/cancelling or on seek/read failure", async () => {
-  const dir = await Deno.makeTempDir({ prefix: "denext-fs-leak-" });
+  const outer = await Deno.makeTempDir({ prefix: "denext-fs-leak-" });
+  const dir = `${outer}/store`;
+  const outside = `${outer}/outside`;
+  await Deno.mkdir(dir, { recursive: true });
+  await Deno.mkdir(outside, { recursive: true });
   try {
     const driver = fsDriver({ dir });
     await driver.put("b", "k.txt", new Blob(["hello world"]).stream(), {
@@ -841,8 +1140,67 @@ Deno.test("8c. fs driver closes FsFile cleanly when reading/cancelling or on see
     assert(obj);
     // Cancel before reading closes the underlying FsFile without leaking resources.
     await obj.body.cancel();
+
+    // Escaping key ("") throws invalid_key from confined().
+    await assertRejects(() => driver.get("b", ""), Error, "escapes");
+
+    // Symlink loop in bucket rethrows non-NotFound error in isConfinedFile().
+    await Deno.symlink(`${dir}/b/loop-b`, `${dir}/b/loop-a`);
+    await Deno.symlink(`${dir}/b/loop-a`, `${dir}/b/loop-b`);
+    await assertRejects(() => driver.head("b", "loop-a"));
+
+    // Symlinked directory escaping storage root is rejected on put().
+    await Deno.symlink(outside, `${dir}/b/escape`);
+    await assertRejects(
+      () =>
+        driver.put("b", "escape/pwn.txt", new Blob(["x"]).stream(), { contentType: "text/plain" }),
+      Error,
+      "escapes",
+    );
+
+    // Corrupted/missing metadata falls back to octet-stream + stat-derived etag in head() and get().
+    await Deno.writeTextFile(`${dir}/.denext-meta/b/k.txt.json`, "{not-json");
+    const headInfo = await driver.head("b", "k.txt");
+    assert(headInfo);
+    assertEquals(headInfo.contentType, "application/octet-stream");
+    assert(headInfo.etag && headInfo.etag.length > 0);
+    const getCorrupt = await driver.get("b", "k.txt");
+    assert(getCorrupt);
+    assertEquals(getCorrupt.contentType, "application/octet-stream");
+    await getCorrupt.body.cancel();
+
+    // list() with a prefix under a regular file hits walkKeys NotADirectory guard.
+    const listed = await driver.list("b", "k.txt/sub", { limit: 10 });
+    assertEquals(listed.objects, []);
+
+    // readObject() closes FsFile when file.stat() fails.
+    const origStat = Deno.FsFile.prototype.stat;
+    try {
+      Deno.FsFile.prototype.stat = () => Promise.reject(new Error("stat failed"));
+      await assertRejects(() => driver.get("b", "k.txt"), Error, "stat failed");
+    } finally {
+      Deno.FsFile.prototype.stat = origStat;
+    }
+
+    // fileStream() closes FsFile when file.read() fails mid-stream.
+    const origRead = Deno.FsFile.prototype.read;
+    const objErr = await driver.get("b", "k.txt");
+    assert(objErr);
+    try {
+      Deno.FsFile.prototype.read = () => Promise.reject(new Error("read failed"));
+      await assertRejects(() => new Response(objErr.body).text(), Error, "read failed");
+    } finally {
+      Deno.FsFile.prototype.read = origRead;
+    }
+
+    // removeIfExists() rethrows non-NotFound errors (e.g. non-empty directory at meta path).
+    await driver.put("b", "rem.txt", new Blob(["bye"]).stream(), { contentType: "text/plain" });
+    const metaFile = `${dir}/.denext-meta/b/rem.txt.json`;
+    await Deno.remove(metaFile);
+    await Deno.mkdir(`${metaFile}/nested`, { recursive: true });
+    await assertRejects(() => driver.remove("b", "rem.txt"));
   } finally {
-    await Deno.remove(dir, { recursive: true });
+    await Deno.remove(outer, { recursive: true });
   }
 });
 

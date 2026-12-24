@@ -619,7 +619,7 @@ async function callHandler(
 }
 
 /** Extract the pathname from a Fetch-canonicalized absolute URL without allocating a `URL`. */
-function pathnameOf(url: string): string {
+export function pathnameOf(url: string): string {
   const schemeEnd = url.indexOf("://");
   if (schemeEnd === -1) return new URL(url).pathname;
   const pathStart = url.indexOf("/", schemeEnd + 3);

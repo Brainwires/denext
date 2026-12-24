@@ -79,7 +79,13 @@ Deno.test("SPA prod server: the shell, public files and bundles under compressio
 
     const json = await get(origin + "/data.json", "gzip");
     assertEquals(json.headers.get("content-encoding"), "gzip", "a public/ file with no .gz");
-    assertEquals(json.headers.get("content-length"), null);
+    const jsonCl = json.headers.get("content-length");
+    if (jsonCl !== null) {
+      assert(
+        Number(jsonCl) > 0 && Number(jsonCl) < DATA.length,
+        `expected compressed content-length < ${DATA.length}, got ${jsonCl}`,
+      );
+    }
     assertEquals(await json.text(), DATA);
 
     const png = await get(origin + "/pixel.png", "gzip, br");

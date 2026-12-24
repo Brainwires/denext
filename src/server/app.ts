@@ -23,6 +23,7 @@ import { resolveCors } from "./cors.ts";
 import { resolveLimitPolicy, responseCompletionOf } from "./remote-addr.ts";
 import { createAppLinksHandler } from "./app-links.ts";
 import { compressEncodings, compressOrPassThrough, type ContentCoding } from "./compress.ts";
+import { pathnameOf } from "./middleware.ts";
 import type { RequestContext } from "./request-context.ts";
 
 export type {
@@ -179,18 +180,6 @@ function maybeCompress(
 /** The request logger: the app's `onRequest`, else the DENEXT_LOG default, else none. */
 function requestLogger(config: AppConfig): ((info: RequestLogInfo) => void) | undefined {
   return config.onRequest ?? (REQUEST_LOG_ENABLED ? defaultRequestLog : undefined);
-}
-
-/** Extract the pathname from a Fetch-canonicalized absolute URL without allocating a `URL`. */
-function pathnameOf(url: string): string {
-  const schemeEnd = url.indexOf("://");
-  if (schemeEnd === -1) return new URL(url).pathname;
-  const pathStart = url.indexOf("/", schemeEnd + 3);
-  if (pathStart === -1) return "/";
-  const q = url.indexOf("?", pathStart);
-  const h = url.indexOf("#", pathStart);
-  const end = q === -1 ? h : h === -1 ? q : Math.min(q, h);
-  return end === -1 ? url.slice(pathStart) : url.slice(pathStart, end);
 }
 
 /**

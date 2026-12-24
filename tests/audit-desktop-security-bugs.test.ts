@@ -515,6 +515,148 @@ Deno.test("audit-3: deltaSignaturePayload binds entry.url and downloadAppArchive
   }
 });
 
+Deno.test("audit-3b: updater fetchWith redirect edge cases, allowedOrigins validation, and resolveDownloadUrl errors", async () => {
+  const ed = await generateEd25519KeyPair();
+  const payload = new Uint8Array(1024).fill(7);
+  const sha = await sha256Hex(payload);
+  const sig = await signDeltaPayloadBytes(ed.privateKey, payload);
+  const mkManifest = (url: string): FullAppReleaseManifest => ({
+    version: "1.2.0",
+    url,
+    sha256: sha,
+    size: payload.length,
+    signature: sig,
+  });
+
+  // resolveDownloadUrl: unsafe URL (// and control chars), malformed schemed URL, unsupported protocol, bad relative baseUrl.
+  for (
+    const [url, baseUrl] of [
+      ["//evil.test/app.tar.gz", "https://updates.test"],
+      ["https://updates.test/a\nb", undefined],
+      ["https://[invalid", undefined],
+      ["ftp://updates.test/app.tar.gz", undefined],
+      ["app.tar.gz", "http://[invalid"],
+    ] as const
+  ) {
+    const err = await assertRejects(
+      () =>
+        downloadAppArchiveWithDelta({
+          manifest: mkManifest(url),
+          publicKey: ed.publicKey,
+          baseUrl,
+        }),
+      DesktopUpdateError,
+    );
+    assertEquals(err.code, "invalid", `expected invalid for url=${url} baseUrl=${baseUrl}`);
+  }
+
+  // fetchPolicyFromUrl: invalid baseUrl & unsupported baseUrl protocol.
+  for (const baseUrl of ["not-a-url", "ftp://updates.test"]) {
+    const err = await assertRejects(
+      () =>
+        downloadAppArchiveWithDelta({
+          manifest: mkManifest("https://updates.test/app.tar.gz"),
+          publicKey: ed.publicKey,
+          baseUrl,
+        }),
+      DesktopUpdateError,
+    );
+    assertEquals(err.code, "invalid");
+  }
+
+  // isOriginAllowed ignores malformed entries and rejects non-matching origins.
+  const notAllowed = await assertRejects(
+    () =>
+      downloadAppArchiveWithDelta({
+        manifest: mkManifest("https://other.test/app.tar.gz"),
+        publicKey: ed.publicKey,
+        baseUrl: "https://updates.test",
+        allowedOrigins: ["not-a-url", "https://cdn.test"],
+      }),
+    DesktopUpdateError,
+  );
+  assertEquals(notAllowed.code, "invalid");
+
+  const origFetch = globalThis.fetch;
+  try {
+    // 1. Redirect without Location header -> network error.
+    globalThis.fetch = (() => Promise.resolve(new Response(null, { status: 302 }))) as typeof fetch;
+    const noLoc = await assertRejects(
+      () =>
+        downloadAppArchiveWithDelta({
+          manifest: mkManifest("https://updates.test/app.tar.gz"),
+          publicKey: ed.publicKey,
+        }),
+      DesktopUpdateError,
+      "without Location",
+    );
+    assertEquals(noLoc.code, "network");
+
+    // 2. Too many redirects (> 5) -> network error.
+    let hops = 0;
+    globalThis.fetch = (() => {
+      hops++;
+      return Promise.resolve(
+        new Response(null, {
+          status: 302,
+          headers: { location: `https://updates.test/hop-${hops}` },
+        }),
+      );
+    }) as typeof fetch;
+    const tooMany = await assertRejects(
+      () =>
+        downloadAppArchiveWithDelta({
+          manifest: mkManifest("https://updates.test/app.tar.gz"),
+          publicKey: ed.publicKey,
+        }),
+      DesktopUpdateError,
+      "too many redirects",
+    );
+    assertEquals(tooMany.code, "network");
+
+    // 3. Redirect to unsupported protocol (ftp:) -> invalid error.
+    globalThis.fetch = (() =>
+      Promise.resolve(
+        new Response(null, {
+          status: 302,
+          headers: { location: "ftp://updates.test/app.tar.gz" },
+        }),
+      )) as typeof fetch;
+    const badProto = await assertRejects(
+      () =>
+        downloadAppArchiveWithDelta({
+          manifest: mkManifest("https://updates.test/app.tar.gz"),
+          publicKey: ed.publicKey,
+        }),
+      DesktopUpdateError,
+      "unsupported protocol",
+    );
+    assertEquals(badProto.code, "invalid");
+
+    // 4. Same-origin redirect preserves Authorization header.
+    const authSeen: Array<string | null> = [];
+    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      authSeen.push(new Headers(init?.headers).get("authorization"));
+      if (url === "https://updates.test/app.tar.gz") {
+        return Promise.resolve(
+          new Response(null, { status: 307, headers: { location: "/v2/app.tar.gz" } }),
+        );
+      }
+      return Promise.resolve(new Response(payload as BodyInit, { status: 200 }));
+    }) as typeof fetch;
+    const sameOriginRes = await downloadAppArchiveWithDelta({
+      manifest: mkManifest("https://updates.test/app.tar.gz"),
+      publicKey: ed.publicKey,
+      headers: { Authorization: "Bearer same-origin-secret" },
+    });
+    assertEquals(sameOriginRes.bytes, payload);
+    assertEquals(authSeen, ["Bearer same-origin-secret", "Bearer same-origin-secret"]);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
 // ── 4. Desktop Binary IPC bounds, O(N) decoder, backpressure, MessagePort, RPC body cap ──
 
 Deno.test("audit-4: binary-channel enforces maxPayloadBytes, O(N) chunk decoding, receiveQueue cap, ACK credit clamp, and MessagePort validation", async () => {
@@ -833,6 +975,259 @@ Deno.test("audit-5: readiness poll loop stops and clears timers on timeout, exit
     } finally {
       console.warn = origWarn;
     }
+  }
+});
+
+Deno.test("audit-5b: sidecar-supervisor covers poll cancel mid-probe, repick errors, superseded launch stop error, watchdog defaults/stop errors, and release()", async () => {
+  // 1. Poll cancelled while async probe is in flight (hits finish(false) double-settle & post-await cancel).
+  {
+    const { clock, advance } = makeFakeClock();
+    let resolveProbe!: (v: boolean) => void;
+    const sup = createSidecarSupervisor({
+      definition: {
+        name: "poll-mid-cancel",
+        run: { module: "./s.ts" },
+        ready: {
+          probe: () => new Promise<boolean>((r) => void (resolveProbe = r)),
+          intervalMs: 100,
+          timeoutMs: 1000,
+        },
+        restart: { on: "never" },
+      } as SidecarDefinition,
+      launch: () => {
+        let resolveExit!: (e: SidecarExit) => void;
+        const exited = new Promise<SidecarExit>((r) => void (resolveExit = r));
+        return Promise.resolve({
+          pid: 3001,
+          exited,
+          stop: () => {
+            resolveExit({ code: 0 });
+            return Promise.resolve();
+          },
+        });
+      },
+      clock,
+    });
+    sup.start();
+    await advance(0);
+    await sup.stop();
+    resolveProbe(true);
+    await advance(0);
+    assertEquals(sup.status.state, "stopped");
+  }
+
+  // 2. repickAfterConflict: portTaken throws, and repickPort throws.
+  for (const mode of ["portTakenThrows", "repickThrows"] as const) {
+    const { clock, advance } = makeFakeClock();
+    const sup = createSidecarSupervisor({
+      definition: {
+        name: `repick-${mode}`,
+        run: { module: "./s.ts" },
+        ready: { signal: true },
+        restart: { on: "never" },
+      } as SidecarDefinition,
+      port: 9100,
+      portTaken: () => {
+        if (mode === "portTakenThrows") throw new Error("probe err");
+        return true;
+      },
+      repickPort: () => {
+        throw new Error("no ports");
+      },
+      launch: () =>
+        Promise.resolve({
+          pid: 3002,
+          exited: Promise.resolve({ code: 1, error: "addr in use" }),
+          stop: () => Promise.resolve(),
+        }),
+      clock,
+    });
+    sup.start();
+    await advance(0);
+    assertEquals(sup.status.state, "failed");
+  }
+
+  // 3. cleanupSupersededLaunch: stop() while launch is in flight, then inst.stop(0) rejects; plus launch() rejecting after stop().
+  {
+    const { clock, advance } = makeFakeClock();
+    let resolveLaunch!: (inst: SidecarInstance) => void;
+    const sup = createSidecarSupervisor({
+      definition: { name: "superseded-stop-err", run: { module: "./s.ts" } } as SidecarDefinition,
+      launch: () => new Promise<SidecarInstance>((r) => void (resolveLaunch = r)),
+      clock,
+    });
+    sup.start();
+    await advance(0);
+    const stopP = sup.stop();
+    resolveLaunch({
+      pid: 3003,
+      exited: new Promise(() => {}),
+      stop: () => Promise.reject(new Error("late stop fail")),
+    });
+    await stopP;
+    assertEquals(sup.status.state, "stopped");
+
+    let rejectLaunch!: (e: unknown) => void;
+    const sup2 = createSidecarSupervisor({
+      definition: { name: "superseded-reject", run: { module: "./s.ts" } } as SidecarDefinition,
+      launch: () => new Promise<SidecarInstance>((_r, rej) => void (rejectLaunch = rej)),
+      clock,
+    });
+    sup2.start();
+    await advance(0);
+    const stopP2 = sup2.stop();
+    rejectLaunch(new Error("late launch boom"));
+    await stopP2;
+    await advance(0);
+    assertEquals(sup2.status.state, "stopped");
+  }
+
+  // 4. superviseAdopted timeout: stop() called while inst.stop(graceMs) is pending (line 703).
+  {
+    const { clock, advance } = makeFakeClock();
+    const stopResolvers: Array<() => void> = [];
+    let resolveExit!: (e: SidecarExit) => void;
+    const sup = createSidecarSupervisor({
+      definition: {
+        name: "timeout-stop-race",
+        run: { module: "./s.ts" },
+        ready: { signal: true, timeoutMs: 100 },
+        restart: { on: "never" },
+      } as SidecarDefinition,
+      launch: () => {
+        const exited = new Promise<SidecarExit>((r) => void (resolveExit = r));
+        return Promise.resolve({
+          pid: 3004,
+          exited,
+          stop: () =>
+            new Promise<void>((r) => {
+              stopResolvers.push(() => {
+                resolveExit({ code: 0 });
+                r();
+              });
+            }),
+        });
+      },
+      clock,
+    });
+    sup.start();
+    await advance(150);
+    const stopP = sup.stop();
+    for (const fn of stopResolvers) fn();
+    await stopP;
+    await advance(0);
+    assertEquals(sup.status.state, "stopped");
+  }
+
+  // 5. Watchdog defaults (checkIntervalMs / onExceed omitted), non-Error stop rejection, and stale enforcement catch.
+  {
+    const { clock, advance } = makeFakeClock();
+    const origWarn = console.warn;
+    console.warn = () => {};
+    try {
+      const sup = createSidecarSupervisor({
+        definition: {
+          name: "watchdog-defaults",
+          run: { module: "./s.ts" },
+          limits: { memoryMb: 64 },
+          restart: { on: "never" },
+        } as SidecarDefinition,
+        sampleUsage: () => Promise.resolve({ memoryMb: 128, sampledAt: clock.now() }),
+        launch: () =>
+          Promise.resolve({
+            pid: 3005,
+            exited: new Promise<SidecarExit>(() => {}),
+            stop: () => Promise.reject("non-error-stop-fail"),
+          }),
+        clock,
+      });
+      sup.start();
+      await advance(0);
+      assertEquals(sup.status.state, "ready");
+      await advance(10_000);
+      assertEquals(sup.status.state, "failed");
+      assertStringIncludes(sup.status.lastExit?.error ?? "", "non-error-stop-fail");
+
+      // Second watchdog case: sup.stop() runs before enforcement's inst.stop() rejects (line 720).
+      let rejectEnforceStop!: (e: unknown) => void;
+      let stopCalls = 0;
+      const sup2 = createSidecarSupervisor({
+        definition: {
+          name: "watchdog-stale-catch",
+          run: { module: "./s.ts" },
+          limits: { memoryMb: 64, checkIntervalMs: 100, sustainedMs: 0, onExceed: "stop" },
+          restart: { on: "never" },
+        } as SidecarDefinition,
+        sampleUsage: () => Promise.resolve({ memoryMb: 128, sampledAt: clock.now() }),
+        launch: () => {
+          let resolveExit!: (e: SidecarExit) => void;
+          const exited = new Promise<SidecarExit>((r) => void (resolveExit = r));
+          return Promise.resolve({
+            pid: 3006,
+            exited,
+            stop: () => {
+              stopCalls++;
+              if (stopCalls === 1) {
+                return new Promise<void>((_r, rej) => void (rejectEnforceStop = rej));
+              }
+              resolveExit({ code: 0 });
+              return Promise.resolve();
+            },
+          });
+        },
+        clock,
+      });
+      sup2.start();
+      await advance(150);
+      await sup2.stop();
+      rejectEnforceStop(new Error("late enforce err"));
+      await advance(0);
+      assertEquals(sup2.status.state, "stopped");
+    } finally {
+      console.warn = origWarn;
+    }
+  }
+
+  // 6. stop() rejecting with a non-Error value (line 824) and release() on a non-detached sidecar (line 832).
+  {
+    const { clock, advance } = makeFakeClock();
+    const sup = createSidecarSupervisor({
+      definition: { name: "non-err-stop", run: { module: "./s.ts" } } as SidecarDefinition,
+      launch: () =>
+        Promise.resolve({
+          pid: 3007,
+          exited: new Promise<SidecarExit>(() => {}),
+          stop: () => Promise.reject("raw-stop-failure"),
+        }),
+      clock,
+    });
+    sup.start();
+    await advance(0);
+    await assertRejects(() => sup.stop());
+    assertEquals(sup.status.state, "failed");
+    assertEquals(sup.status.lastExit?.error, "raw-stop-failure");
+
+    const supRel = createSidecarSupervisor({
+      definition: { name: "release-attached", run: { module: "./s.ts" } } as SidecarDefinition,
+      launch: () => {
+        let resolveExit!: (e: SidecarExit) => void;
+        const exited = new Promise<SidecarExit>((r) => void (resolveExit = r));
+        return Promise.resolve({
+          pid: 3008,
+          exited,
+          stop: () => {
+            resolveExit({ code: 0 });
+            return Promise.resolve();
+          },
+        });
+      },
+      clock,
+    });
+    supRel.start();
+    await advance(0);
+    supRel.release();
+    await advance(0);
+    assertEquals(supRel.status.state, "stopped");
   }
 });
 

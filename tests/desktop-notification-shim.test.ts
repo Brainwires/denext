@@ -800,3 +800,109 @@ Deno.test("notification shim sends x-denext-desktop-window when window bindings 
     await new Promise((r) => setTimeout(r, 20));
   }
 });
+
+Deno.test("notification shim winToken polling, errors, empty token, timeout, and pre-ready close", async () => {
+  // Helper: minimal page global with windows: true and instant microtask setTimeout.
+  const makeWinPage = (
+    bindingsInit: Record<string, unknown> | undefined,
+    onSetTimeout?: (tick: number) => void,
+    rpcHandler?: (method: string, headers: Headers) => Promise<Response> | Response,
+  ) => {
+    const seenWindowHeaders: Array<string | null> = [];
+    const methods: string[] = [];
+    let tick = 0;
+    const g: Page = {
+      __denext: { desktop: true, token: TOKEN, windows: true },
+      ...(bindingsInit !== undefined ? { bindings: bindingsInit } : {}),
+      Event,
+      EventTarget,
+      TextDecoder,
+      crypto,
+      setTimeout: (fn: () => void, ms: number) => {
+        const n = ++tick;
+        if (ms === 10) {
+          onSetTimeout?.(n);
+          queueMicrotask(fn);
+        }
+        return n;
+      },
+      clearTimeout: () => {},
+      fetch: (path: string, init: RequestInit = {}) => {
+        const headers = new Headers(init.headers);
+        seenWindowHeaders.push(headers.get("x-denext-desktop-window"));
+        if (path.endsWith("/events")) {
+          return Promise.resolve(new Response(null, { status: 404 }));
+        }
+        const method = JSON.parse(String(init.body)).method as string;
+        methods.push(method);
+        if (rpcHandler) return Promise.resolve(rpcHandler(method, headers));
+        return Promise.resolve(Response.json({ ok: true, data: { state: "granted" } }));
+      },
+    };
+    installDesktopNotificationShim(g, 500);
+    return { g, seenWindowHeaders, methods };
+  };
+
+  // 1. __denextWindow appears after 1 setTimeout tick -> polls, finds it, sends header.
+  {
+    const bindings: Record<string, unknown> = {};
+    const { g, seenWindowHeaders } = makeWinPage(bindings, (tick) => {
+      if (tick === 1) bindings.__denextWindow = () => Promise.resolve("late-win-tok");
+    });
+    assertEquals(await g.Notification.requestPermission(), "granted");
+    assertEquals(seenWindowHeaders[0], "late-win-tok");
+  }
+
+  // 2. __denextWindow rejects -> falls back to null, omits x-denext-desktop-window header.
+  {
+    const { g, seenWindowHeaders } = makeWinPage({
+      __denextWindow: () => Promise.reject(new Error("binding gone")),
+    });
+    assertEquals(await g.Notification.requestPermission(), "granted");
+    assertEquals(seenWindowHeaders[0], null);
+  }
+
+  // 3. __denextWindow returns empty string -> falls back to null, omits header.
+  {
+    const { g, seenWindowHeaders } = makeWinPage({
+      __denextWindow: () => Promise.resolve(""),
+    });
+    assertEquals(await g.Notification.requestPermission(), "granted");
+    assertEquals(seenWindowHeaders[0], null);
+  }
+
+  // 4. __denextWindow never appears -> loop completes after 2000ms budget and returns null.
+  {
+    const { g, seenWindowHeaders } = makeWinPage({});
+    assertEquals(await g.Notification.requestPermission(), "granted");
+    assertEquals(seenWindowHeaders[0], null);
+  }
+
+  // 5. Closing a Notification before initial `ready` settles skips webShow (line 245).
+  {
+    let resolvePerm!: () => void;
+    const { g, methods } = makeWinPage(
+      { __denextWindow: () => Promise.resolve("win-ok") },
+      undefined,
+      (method) => {
+        if (method === "permission") {
+          return new Promise<Response>((resolve) => {
+            resolvePerm = () => resolve(Response.json({ ok: true, data: { state: "granted" } }));
+          });
+        }
+        return Response.json({ ok: true, data: null });
+      },
+    );
+    const events: string[] = [];
+    const n = new g.Notification("Early", { tag: "early-close" });
+    n.onshow = () => events.push("show");
+    n.onerror = () => events.push("error");
+    n.onclose = () => events.push("close");
+    n.close();
+    await waitFor(() => typeof resolvePerm === "function", "permission rpc reached");
+    resolvePerm();
+    await settle(20);
+    assertEquals(events, ["close"]);
+    assert(!methods.includes("webShow"), "closed-before-ready notification must not call webShow");
+  }
+});

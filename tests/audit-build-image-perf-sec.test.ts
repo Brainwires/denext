@@ -812,10 +812,36 @@ Deno.test("cluster5: @denext/avif reuses cached instance across concurrent encod
     return { data, width: 16, height: 16 };
   });
 
+  // Transient WASM load failure is evicted so subsequent encode calls recover cleanly.
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = () => Promise.reject(new Error("transient wasm fetch"));
+  try {
+    await assertRejects(() => encodeAvif(frames[0]), Error, "transient wasm fetch");
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
   // Concurrent encode calls must serialize cleanly without stomping Emscripten state.
   const encoded = await Promise.all(frames.map((f) => encodeAvif(f, { quality: 80 })));
   assertEquals(encoded.length, colors.length);
   for (const buf of encoded) assert(buf.byteLength > 0);
+
+  // Invalid encode input throws cleanly and does not poison the cached encoder slot.
+  await assertRejects(
+    () => encodeAvif({ data: new Uint8Array(0), width: 0, height: 0 }),
+    Error,
+    "encoding failed",
+  );
+
+  // Subsequent encode with Uint8Array input recovers cleanly.
+  const recovered = await encodeAvif({
+    data: new Uint8Array(frames[0].data.buffer),
+    width: 16,
+    height: 16,
+  });
+  assert(recovered.byteLength > 0);
+  const recoveredDec = await decodeAvif(new Uint8Array(recovered));
+  assertEquals([recoveredDec.width, recoveredDec.height], [16, 16]);
 
   // Corrupt decode throws cleanly and does not poison the cached decoder slot.
   await assertRejects(

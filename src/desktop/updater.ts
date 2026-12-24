@@ -947,7 +947,7 @@ function resolveRedirectHop(
   if (!location) {
     throw new DesktopUpdateError("network", `HTTP ${response.status} without Location`);
   }
-  if (redirects === MAX_REDIRECTS) {
+  if (redirects >= MAX_REDIRECTS) {
     throw new DesktopUpdateError("network", `too many redirects for ${initialUrl}`);
   }
   const nextUrl = new URL(location, currentUrl);
@@ -992,16 +992,12 @@ async function fetchWith<T>(
   headers: Record<string, string>,
   timeoutMs: number,
   consume: (response: Response) => Promise<T>,
-  policy?: FetchPolicy,
+  policy: FetchPolicy,
 ): Promise<T> {
   let currentUrl = new URL(url);
-  const activePolicy: FetchPolicy = policy ?? {
-    baseOrigin: currentUrl.origin,
-    requireHttps: currentUrl.protocol === "https:",
-  };
-  assertAllowedUpdateUrl(currentUrl, activePolicy, "update request");
+  assertAllowedUpdateUrl(currentUrl, policy, "update request");
 
-  let reqHeaders = currentUrl.origin === activePolicy.baseOrigin
+  let reqHeaders = currentUrl.origin === policy.baseOrigin
     ? { ...headers }
     : stripSensitiveHeaders(headers);
 
@@ -1009,7 +1005,7 @@ async function fetchWith<T>(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const proxyState: { client?: Deno.HttpClient; proxy?: string } = {};
   try {
-    for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
+    for (let redirects = 0;; redirects++) {
       const client = syncProxyClient(proxyState, currentUrl);
       const init: RequestInit = {
         headers: reqHeaders,
@@ -1024,7 +1020,7 @@ async function fetchWith<T>(
         const hop = resolveRedirectHop(
           response,
           currentUrl,
-          activePolicy,
+          policy,
           reqHeaders,
           redirects,
           url,
@@ -1039,7 +1035,6 @@ async function fetchWith<T>(
       }
       return await consume(response);
     }
-    throw new DesktopUpdateError("network", `too many redirects for ${url}`);
   } catch (err) {
     if (err instanceof DesktopUpdateError) throw err;
     throw new DesktopUpdateError(
@@ -1414,7 +1409,29 @@ interface ResolvedTargetArchive {
   url: string;
   sha256: string;
   size: number;
-  signature: string | undefined;
+  signature: string;
+}
+
+function validateTargetArchiveFields(
+  url: unknown,
+  sha256: unknown,
+  size: unknown,
+  signature: unknown,
+): ResolvedTargetArchive {
+  if (
+    typeof url !== "string" || !url ||
+    typeof sha256 !== "string" || !/^[0-9a-f]{64}$/.test(sha256) ||
+    typeof size !== "number" || !Number.isSafeInteger(size) || size < 0
+  ) {
+    throw new DesktopUpdateError("invalid", "release manifest is missing target archive metadata");
+  }
+  if (typeof signature !== "string" || signature.trim() === "") {
+    throw new DesktopUpdateError(
+      "unsigned",
+      "release manifest target archive carries no signature",
+    );
+  }
+  return { url, sha256, size, signature };
 }
 
 function resolveTargetArchive(
@@ -1425,19 +1442,12 @@ function resolveTargetArchive(
     platform && manifest.platforms && Object.hasOwn(manifest.platforms, platform)
       ? manifest.platforms[platform]
       : undefined;
-  const url = platformArtifact?.url ?? manifest.url;
-  const sha256 = (platformArtifact?.sha256 ?? manifest.sha256)?.toLowerCase();
-  const size = platformArtifact?.size ?? manifest.size;
-  const signature = platformArtifact?.signature ?? manifest.signature;
-
-  if (
-    typeof url !== "string" || !url ||
-    typeof sha256 !== "string" || !/^[0-9a-f]{64}$/.test(sha256) ||
-    typeof size !== "number" || !Number.isSafeInteger(size) || size < 0
-  ) {
-    throw new DesktopUpdateError("invalid", "release manifest is missing target archive metadata");
-  }
-  return { url, sha256, size, signature };
+  return validateTargetArchiveFields(
+    platformArtifact?.url ?? manifest.url,
+    (platformArtifact?.sha256 ?? manifest.sha256)?.toLowerCase(),
+    platformArtifact?.size ?? manifest.size,
+    platformArtifact?.signature ?? manifest.signature,
+  );
 }
 
 async function loadInstalledBaseArchive(
@@ -1463,15 +1473,6 @@ async function verifyReconstructedArchive(
   if (reconstructed.length !== target.size) {
     throw new Error(
       `reconstructed archive size ${reconstructed.length} does not match expected ${target.size}`,
-    );
-  }
-  if (await sha256Hex(reconstructed) !== target.sha256) {
-    throw new Error("reconstructed archive SHA-256 mismatch");
-  }
-  if (typeof target.signature !== "string" || target.signature.trim() === "") {
-    throw new DesktopUpdateError(
-      "unsigned",
-      "release manifest target archive carries no signature",
     );
   }
   const archiveSigOk = await verifyArchiveSignature(reconstructed, target.signature, publicKey);
@@ -1591,12 +1592,6 @@ export async function downloadAppArchiveWithDelta(
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const headers = options.headers ?? {};
   const target = resolveTargetArchive(options.manifest, options.platform);
-  if (typeof target.signature !== "string" || target.signature.trim() === "") {
-    throw new DesktopUpdateError(
-      "unsigned",
-      "release manifest target archive carries no signature",
-    );
-  }
   const fullUrl = resolveDownloadUrl(target.url, options.baseUrl, options.allowedOrigins);
   const anchorUrl = options.baseUrl ?? fullUrl;
   const policy = fetchPolicyFromUrl(anchorUrl, options.allowedOrigins);
