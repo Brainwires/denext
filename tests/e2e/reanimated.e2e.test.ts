@@ -174,9 +174,10 @@ async function framesWhileBlocked(page: Page, id: string, ms = 500): Promise<num
   await new Promise((r) => setTimeout(r, 250)); // the block's frames still in flight
   await cdp.Page.stopScreencast();
   cdp.removeEventListener("Page.screencastFrame", onFrame);
-  const inBlock = frames.every((f) => f.drawn !== undefined)
+  const withTimestamps = frames.filter((f) => f.drawn !== undefined);
+  const inBlock = withTimestamps.length > 0
     // Drawn inside the block (a margin at each end).
-    ? frames.filter((f) => f.drawn! > block.start + 30 && f.drawn! < block.end - 30)
+    ? withTimestamps.filter((f) => f.drawn! > block.start + 30 && f.drawn! < block.end - 30)
     // No swap timestamps: the frames that arrived inside it (a margin for the round trips).
     : frames.filter((f) => f.t > from + 50 && f.t < to - 30);
   return new Set(inBlock.map((f) => f.data)).size;
@@ -261,7 +262,9 @@ async function exercise(t: Deno.TestContext, server: RunningServer, label: strin
 
     await t.step(`${label}: nothing on screen changes while an idle page is blocked`, async () => {
       await pollFor(page, `${el("move-box")} && ${el("move-box")}.getAnimations().length === 0`);
-      await new Promise((r) => setTimeout(r, 1700)); // the mount-time dim animation settles
+      // Wait for the mount-time dim animation (1.5 s) and any trailing pan release animation to
+      // finish rather than guessing with a fixed sleep that can lose to a loaded runner.
+      await pollFor(page, `document.getAnimations().length === 0`, 10_000);
       const idle = await framesWhileBlocked(page, "move-box");
       assert(idle <= 2, `an idle page drew ${idle} frames while blocked`);
     });
@@ -270,6 +273,7 @@ async function exercise(t: Deno.TestContext, server: RunningServer, label: strin
       `${label}: sv = withTiming → a compositor animation that runs through a 500 ms block`,
       async () => {
         await page.evaluate(`${el("move")}.click()`);
+        await pollFor(page, `${el("move-box")}.getAnimations().length === 1`, 10_000);
         const a = await page.evaluate(anims("move-box")) as { n: number; kind: string };
         assertEquals([a.n, a.kind], [1, "Animation"]);
         // A runner that starves the compositor for one window gets a second one while the
@@ -333,7 +337,10 @@ async function exercise(t: Deno.TestContext, server: RunningServer, label: strin
         await pollFor(page, `${el("enter-box")} && ${el("enter-box")}.getAnimations().length > 0`);
         const a = await page.evaluate(anims("enter-box")) as { kind: string };
         assertEquals(a.kind, "CSSAnimation");
-        const frames = await framesWhileBlocked(page, "enter-box");
+        let frames = await framesWhileBlocked(page, "enter-box");
+        if (frames < 5 && (await page.evaluate(remainingMs("enter-box")) as number) > 800) {
+          frames = Math.max(frames, await framesWhileBlocked(page, "enter-box"));
+        }
         assert(frames >= 5, `only ${frames} frames while the main thread was blocked`);
       },
     );

@@ -8,6 +8,18 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **Preact `render-to-string` Progressive Suspense Streaming (`denext/preact/render-to-string` & `/stream-node`)**: `renderToReadableStream` and `renderToPipeableStream` now flush shell fallbacks immediately, stream out-of-order and nested `<template>` chunks progressively with `nonce` / `signal` / `onError` support, and hold `</body></html>` until all Suspense boundaries settle.
+- **Lean 4 Formal Verification for `DNXD` & `DXBF`**: Added 45 zero-`sorry` theorems in `specs/lean/DenextSecurity/DeltaUpdater.lean` and `specs/lean/DenextSecurity/BinaryChannel.lean` (verified with clean `#print axioms` audits) and 947 differential oracle checks cross-checking live `src/desktop/updater-delta.ts` and `src/desktop/binary-channel.ts` against the compiled Lean oracle binary.
+
+### Fixed
+
+- **Top-100 Node.js Ecosystem Matrix (`100/100` Passing) & Harness Diagnostics**: Refreshed `site/app/docs/node-scorecard/data.json` to **100/100 tested & passing** (`0` failed, `0` pending), added per-package `--allow-scripts` support (`canvas`) and peer-dep smoke fixes (`tsup`, `unbuild`), read `denextVersion` dynamically from `src/version.ts`, and surfaced full `--allow-scripts` / sandbox / jail stderr diagnostics on failure.
+- **Security Alerts in Examples & Benches**: Cleared **95 of 99** open Dependabot alerts (`0` critical remaining) across `bench/package.json`, `examples/{mobile,native-views,expo-app,scroll-bench}` lockfiles, and `examples/scroll-bench/native/Gemfile`.
+- **Test Stability & 100% Coverage Floor**: Eliminated timing races in `reanimated.e2e.test.ts`, `spa-islands.e2e.test.ts`, `desktop-notification-shim.test.ts` (also removing a latent 30 s timer stall), and `mvu-snippets-check.test.ts`, and raised the last 2 files below the 85% floor (`src/cli/windows-command-line.ts` and `packages/pages-router/src/static-dir.ts`) to 100% line/branch/function coverage.
+- **Verified Host Benchmarks & Roadmap Cleanup**: Embedded measured Apple M5 Pro host benchmarks in `/docs/vs-tauri-electron` and retired pre-5.0 tracking in `ROADMAP.md`.
+
 ## [5.1.0] - 2026-12-23
 
 ### Added

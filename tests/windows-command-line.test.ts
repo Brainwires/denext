@@ -1,6 +1,6 @@
 import { assert, assertEquals } from "@std/assert";
 import { fromFileUrl, join } from "@std/path";
-import { splitWindowsCommandLine } from "../src/cli/windows-command-line.ts";
+import { splitWindowsCommandLine, windowsCommandLine } from "../src/cli/windows-command-line.ts";
 import { ownCommandLine, type parseRunCommandLine } from "../src/cli/self-exec.ts";
 
 Deno.test("splitWindowsCommandLine: MSVC's quoting and backslash rules", () => {
@@ -32,6 +32,130 @@ Deno.test("splitWindowsCommandLine: MSVC's quoting and backslash rules", () => {
   assertEquals(splitWindowsCommandLine(`x a\\\\b "say ""hi"""`), ["x", "a\\\\b", 'say "hi"']);
   assertEquals(splitWindowsCommandLine(`x "" y`), ["x", "", "y"]);
   assertEquals(splitWindowsCommandLine("   "), []);
+  assertEquals(splitWindowsCommandLine(""), []);
+  assertEquals(splitWindowsCommandLine("deno.exe"), ["deno.exe"]);
+  assertEquals(splitWindowsCommandLine('\t"C:\\unclosed path'), ["C:\\unclosed path"]);
+});
+
+/** Temporarily override configurable Deno properties and restore them on exit. */
+function withDenoStubs(overrides: Record<string, unknown>, fn: () => void): void {
+  const saved = new Map<string, PropertyDescriptor | undefined>();
+  for (const [key, value] of Object.entries(overrides)) {
+    saved.set(key, Object.getOwnPropertyDescriptor(Deno, key));
+    Object.defineProperty(Deno, key, {
+      value,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  }
+  try {
+    fn();
+  } finally {
+    for (const [key, desc] of saved) {
+      if (desc) Object.defineProperty(Deno, key, desc);
+    }
+  }
+}
+
+Deno.test("windowsCommandLine: returns null off Windows without touching FFI", () => {
+  let dlopenCalled = false;
+  withDenoStubs({
+    build: { ...Deno.build, os: "linux" },
+    dlopen: () => {
+      dlopenCalled = true;
+      throw new Error("should not call dlopen");
+    },
+  }, () => {
+    assertEquals(windowsCommandLine(), null);
+  });
+  assertEquals(dlopenCalled, false);
+});
+
+Deno.test("windowsCommandLine: returns null on Windows when FFI permission is not granted", () => {
+  let dlopenCalled = false;
+  withDenoStubs({
+    build: { ...Deno.build, os: "windows" },
+    permissions: { querySync: () => ({ state: "prompt" }) },
+    dlopen: () => {
+      dlopenCalled = true;
+      throw new Error("should not call dlopen");
+    },
+  }, () => {
+    assertEquals(windowsCommandLine(), null);
+  });
+  assertEquals(dlopenCalled, false);
+});
+
+Deno.test("windowsCommandLine: returns null and closes lib when GetCommandLineW returns null", () => {
+  let closed = false;
+  withDenoStubs({
+    build: { ...Deno.build, os: "windows" },
+    permissions: { querySync: () => ({ state: "granted" }) },
+    dlopen: () => ({
+      symbols: { GetCommandLineW: () => null },
+      close: () => {
+        closed = true;
+      },
+    }),
+  }, () => {
+    assertEquals(windowsCommandLine(), null);
+  });
+  assertEquals(closed, true);
+});
+
+Deno.test("windowsCommandLine: decodes UTF-16LE command line via UnsafePointerView and closes lib", () => {
+  const cmdLine =
+    `"C:\\Program Files\\deno\\deno.exe" run --config "C:\\my app\\deno.json" "hi ""world"""`;
+  const fakePtr = { tag: "ptr" };
+  let closed = false;
+  let openedLib = "";
+
+  class FakePointerView {
+    constructor(private readonly ptr: unknown) {}
+    getUint16(offset: number): number {
+      assertEquals(this.ptr, fakePtr);
+      const index = offset / 2;
+      return index < cmdLine.length ? cmdLine.charCodeAt(index) : 0;
+    }
+  }
+
+  withDenoStubs({
+    build: { ...Deno.build, os: "windows" },
+    permissions: { querySync: () => ({ state: "granted" }) },
+    dlopen: (name: string) => {
+      openedLib = name;
+      return {
+        symbols: { GetCommandLineW: () => fakePtr },
+        close: () => {
+          closed = true;
+        },
+      };
+    },
+    UnsafePointerView: FakePointerView,
+  }, () => {
+    assertEquals(windowsCommandLine(), [
+      "C:\\Program Files\\deno\\deno.exe",
+      "run",
+      "--config",
+      "C:\\my app\\deno.json",
+      'hi "world"',
+    ]);
+  });
+  assertEquals(openedLib, "kernel32.dll");
+  assertEquals(closed, true);
+});
+
+Deno.test("windowsCommandLine: catches FFI failures and returns null", () => {
+  withDenoStubs({
+    build: { ...Deno.build, os: "windows" },
+    permissions: { querySync: () => ({ state: "granted" }) },
+    dlopen: () => {
+      throw new Error("kernel32 unavailable");
+    },
+  }, () => {
+    assertEquals(windowsCommandLine(), null);
+  });
 });
 
 // The toolchain re-exec reads its parent's `--config` from here. It used to return null on

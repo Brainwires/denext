@@ -177,12 +177,14 @@ export default function VsTauriElectron() {
         is enabled.
       </p>
 
-      <h2>Measured Denext benchmarks on this host</h2>
+      <h2>Measured host snapshot</h2>
       <p>
-        Every number below was recorded directly by <code>scripts/bench/run.ts</code> into{" "}
-        <code>benchmarks/results.json</code> on <strong>macOS arm64</strong>{" "}
-        (<code>darwin/aarch64</code>, 18 cores) running{" "}
-        <code>denext 5.0 pinned runtime (Brainwires)</code> (V8 15.9.128.65-rusty).
+        Every number below was measured directly on <strong>2026-12-24</strong> by{" "}
+        <code>scripts/bench/run.ts</code> on an <strong>Apple M5 Pro</strong>{" "}
+        (18 cores, 24 GB unified memory, macOS 27.2.1 / <code>darwin/aarch64</code>) running{" "}
+        <code>denext 5.0 pinned runtime (Brainwires)</code>{" "}
+        (V8 15.9.128.65-rusty, TypeScript 6.0.3) alongside same-host{" "}
+        <strong>Node.js v26.14.0</strong>.
       </p>
 
       <h3>Core runtime, SSR, routing &amp; build</h3>
@@ -201,62 +203,62 @@ export default function VsTauriElectron() {
           <tbody>
             <tr>
               <td>JSX tree creation (50-row dashboard)</td>
-              <td class="align-right">70,390 ops/s</td>
-              <td class="align-right">14.2 us</td>
-              <td class="align-right">19.9 us</td>
-              <td class="align-right">20.9 us</td>
-              <td>Header + 4 KPI cards + 50 rows</td>
+              <td class="align-right">65,811 ops/s</td>
+              <td class="align-right">15.2 us</td>
+              <td class="align-right">52.0 us</td>
+              <td class="align-right">106.0 us</td>
+              <td>Header + 4 KPI cards + 50 rows (40 samples)</td>
             </tr>
             <tr>
               <td>
                 SSR <code>renderToString</code> (50 rows)
               </td>
-              <td class="align-right">14,548 ops/s</td>
-              <td class="align-right">68.7 us</td>
-              <td class="align-right">80.2 us</td>
-              <td class="align-right">102.8 us</td>
-              <td>16.9 KB escaped HTML output</td>
+              <td class="align-right">13,000 ops/s</td>
+              <td class="align-right">76.9 us</td>
+              <td class="align-right">103.3 us</td>
+              <td class="align-right">121.3 us</td>
+              <td>16.9 KB escaped HTML output (40 samples)</td>
             </tr>
             <tr>
               <td>Router match (151 routes)</td>
-              <td class="align-right">5,577,525 ops/s</td>
-              <td class="align-right">179 ns</td>
-              <td class="align-right">302 ns</td>
-              <td class="align-right">457 ns</td>
+              <td class="align-right">5,302,705 ops/s</td>
+              <td class="align-right">189 ns</td>
+              <td class="align-right">311 ns</td>
+              <td class="align-right">514 ns</td>
               <td>Static, dynamic, catch-all &amp; API</td>
             </tr>
             <tr>
               <td>In-process API route handler</td>
-              <td class="align-right">48,858 ops/s</td>
-              <td class="align-right">20.5 us</td>
-              <td class="align-right">33.6 us</td>
-              <td class="align-right">36.9 us</td>
+              <td class="align-right">44,806 ops/s</td>
+              <td class="align-right">22.3 us</td>
+              <td class="align-right">39.6 us</td>
+              <td class="align-right">46.8 us</td>
               <td>
                 Full <code>createApp()</code> pipeline
               </td>
             </tr>
             <tr>
               <td>In-process SSR page route</td>
-              <td class="align-right">10,065 ops/s</td>
-              <td class="align-right">99.4 us</td>
-              <td class="align-right">130.0 us</td>
-              <td class="align-right">161.6 us</td>
+              <td class="align-right">9,880 ops/s</td>
+              <td class="align-right">101.2 us</td>
+              <td class="align-right">179.5 us</td>
+              <td class="align-right">349.2 us</td>
               <td>Layout + 20-row dashboard SSR</td>
             </tr>
             <tr>
               <td>Denext runtime cold start (boot + SSR)</td>
-              <td class="align-right">19.7 ops/s</td>
-              <td class="align-right">50.84 ms</td>
-              <td class="align-right">53.52 ms</td>
-              <td class="align-right">53.77 ms</td>
-              <td>Same host Node.js v26.14.0 bare start: 73.84 ms</td>
+              <td class="align-right">19.5 ops/s</td>
+              <td class="align-right">51.22 ms</td>
+              <td class="align-right">52.83 ms</td>
+              <td class="align-right">52.91 ms</td>
+              <td>7 runs; same-host Node.js v26.14.0 bare start: 72.67 ms p50</td>
             </tr>
             <tr>
               <td>Client bundle + app build (minimal fixture)</td>
               <td class="align-right">1.81 ops/s</td>
-              <td class="align-right">552.15 ms</td>
-              <td class="align-right">688.99 ms</td>
-              <td class="align-right">701.15 ms</td>
+              <td class="align-right">550.99 ms</td>
+              <td class="align-right">803.72 ms</td>
+              <td class="align-right">826.18 ms</td>
               <td>Layout + page + client island (112 KB raw JS)</td>
             </tr>
           </tbody>
@@ -268,7 +270,9 @@ export default function VsTauriElectron() {
         Traditional WebView bridges serialize binary buffers (files, thumbnails, audio frames,
         SQLite blobs) into Base64 inside JSON envelopes. Framing raw <code>Uint8Array</code>{" "}
         payloads with a 12-byte binary header and zero-copy subarray decode eliminates encoding and
-        GC overhead — delivering <strong>10x–29x higher throughput</strong> on the same runtime:
+        GC overhead — delivering <strong>10.4x–35.9x higher throughput</strong>{" "}
+        on the same runtime (and same-host Node.js v26.14.0 measured 187,427 ops/s binary vs 22,825
+        ops/s Base64-JSON at 64 KB, an 8.2x speedup):
       </p>
       <div class="table-wrap">
         <table>
@@ -283,26 +287,26 @@ export default function VsTauriElectron() {
           <tbody>
             <tr>
               <td class="align-right">1.0 KB</td>
-              <td class="align-right">304 ns / 3,215.0 MB/s</td>
-              <td class="align-right">3.1 us / 318.8 MB/s</td>
+              <td class="align-right">328 ns / 2,980.9 MB/s</td>
+              <td class="align-right">3.4 us / 286.4 MB/s</td>
               <td class="align-right">
-                <strong>10.09x</strong>
+                <strong>10.41x</strong>
               </td>
             </tr>
             <tr>
               <td class="align-right">64.0 KB</td>
-              <td class="align-right">5.2 us / 11,985.6 MB/s</td>
-              <td class="align-right">110.3 us / 566.5 MB/s</td>
+              <td class="align-right">5.4 us / 11,494.3 MB/s</td>
+              <td class="align-right">116.6 us / 536.0 MB/s</td>
               <td class="align-right">
-                <strong>21.16x</strong>
+                <strong>21.45x</strong>
               </td>
             </tr>
             <tr>
               <td class="align-right">256.0 KB</td>
-              <td class="align-right">14.6 us / 17,142.9 MB/s</td>
-              <td class="align-right">431.1 us / 580.0 MB/s</td>
+              <td class="align-right">12.6 us / 19,873.1 MB/s</td>
+              <td class="align-right">452.1 us / 553.0 MB/s</td>
               <td class="align-right">
-                <strong>29.56x</strong>
+                <strong>35.94x</strong>
               </td>
             </tr>
           </tbody>

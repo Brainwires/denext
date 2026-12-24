@@ -1,10 +1,22 @@
 import { Callout, Code, DocsShell } from "../../../components/ui.tsx";
 import scorecard from "./data.json" with { type: "json" };
 
+interface ScorecardPackage {
+  name: string;
+  category: string;
+  version: string;
+  description: string;
+  nativeAddon: boolean;
+  status: string;
+  durationMs: number;
+  notes?: string;
+  error?: string;
+}
+
 export const metadata = {
   title: "Node.js Compatibility Scorecard",
   description:
-    "Live compatibility scorecard for denext 5.0's Node.js 26.15.1 runtime across Linux, macOS, and Windows, Lean 4 formal/differential checks, and the Top-100 real-world npm ecosystem matrix.",
+    `Live compatibility scorecard for denext ${scorecard.denextVersion}'s Node.js ${scorecard.targetNodeVersion} runtime across Linux, macOS, and Windows, Lean 4 formal/differential checks, and the Top-100 real-world npm ecosystem matrix.`,
 };
 
 function statusLabel(status: string): string {
@@ -29,8 +41,8 @@ export default function NodeScorecard() {
     ? ((ecosystem.passedCount / executed) * 100).toFixed(1)
     : "0.0";
 
-  const packagesByCategory = new Map<string, typeof ecosystem.packages>();
-  for (const pkg of ecosystem.packages) {
+  const packagesByCategory = new Map<string, ScorecardPackage[]>();
+  for (const pkg of ecosystem.packages as ScorecardPackage[]) {
     const list = packagesByCategory.get(pkg.category) ?? [];
     list.push(pkg);
     packagesByCategory.set(pkg.category, list);
@@ -100,8 +112,10 @@ export default function NodeScorecard() {
                 <strong>
                   {ecosystem.passedCount}/{executed} tested passing ({testedPassRate}%)
                 </strong>{" "}
-                — {ecosystem.totalPackages} total catalogued ({ecosystem.pendingCount}{" "}
-                pending full sharded CI run)
+                — {ecosystem.totalPackages} total catalogued
+                {ecosystem.pendingCount > 0
+                  ? ` (${ecosystem.pendingCount} pending full sharded CI run)`
+                  : " (100% tested)"}
               </td>
             </tr>
             <tr>
@@ -208,14 +222,13 @@ export default function NodeScorecard() {
 
       <Callout kind="note">
         <p>
-          Notice why bare <code>npm:</code>{" "}
-          smoke runs fail on packages that rely on optional platform binaries or postinstall build
-          scripts (such as <code>rollup</code>/<code>vite</code> optional native packages or{" "}
-          <code>canvas</code>): Deno&apos;s supply-chain sandbox blocks lifecycle scripts by
-          default. In a real project, run <code>deno install --allow-scripts=&lt;pkg&gt;</code>{" "}
-          or use denext&apos;s built-in zero-N-API equivalents (<code>@denext/skia</code>,{" "}
-          <code>@denext/photon</code>, <code>@denext/lightningcss</code>,{" "}
-          <code>denext/better-sqlite3</code>).
+          Deno&apos;s supply-chain sandbox blocks npm lifecycle scripts by default. Packages that
+          fetch or compile native bindings during install (such as <code>canvas</code> via{" "}
+          <code>prebuild-install</code>) explicitly opt in via{" "}
+          <code>--allow-scripts=&lt;pkg&gt;</code>{" "}
+          (declared per-package in the matrix catalog), or you can use denext&apos;s built-in
+          zero-N-API equivalents (<code>@denext/skia</code>, <code>@denext/photon</code>,{" "}
+          <code>@denext/lightningcss</code>, <code>denext/better-sqlite3</code>).
         </p>
       </Callout>
 
@@ -277,9 +290,9 @@ deno run -A scripts/parity/node-ecosystem-matrix.ts --list
 deno run -A scripts/toolchain-deno.ts run -A scripts/parity/node-ecosystem-matrix.ts --category web-frameworks
 deno run -A scripts/toolchain-deno.ts run -A scripts/parity/node-ecosystem-matrix.ts --package express,fastify,zod
 
-# Run a stratified sample and refresh this page's data.json
+# Run all 100 packages and refresh this page's data.json
 deno run -A scripts/toolchain-deno.ts run -A scripts/parity/node-ecosystem-matrix.ts \\
-  --sample 27 --update-scorecard site/app/docs/node-scorecard/data.json`}
+  --concurrency 4 --update-scorecard site/app/docs/node-scorecard/data.json`}
       </Code>
     </DocsShell>
   );
