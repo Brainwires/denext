@@ -198,20 +198,33 @@ export function watchBatches(
   onBatch: (batch: string[]) => void,
 ): void {
   let debounce: ReturnType<typeof setTimeout> | undefined;
+  let closed = false;
   const pending = new Set<string>();
   (async () => {
     try {
       for await (const event of watcher) {
+        if (closed) break;
         const changed = event.paths.filter((p) => !ignored(p));
         if (changed.length === 0) continue;
         for (const p of changed) pending.add(p);
         if (debounce) clearTimeout(debounce);
         debounce = setTimeout(() => {
+          debounce = undefined;
+          if (closed) return;
           const batch = [...pending];
           pending.clear();
           onBatch(batch);
         }, 60);
       }
-    } catch { /* watcher closed on shutdown */ }
+    } catch {
+      /* watcher closed on shutdown */
+    } finally {
+      closed = true;
+      if (debounce) {
+        clearTimeout(debounce);
+        debounce = undefined;
+      }
+      pending.clear();
+    }
   })();
 }

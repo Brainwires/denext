@@ -77,19 +77,27 @@ function inScannedTree(roots: readonly string[], path: string): boolean {
 function debounced(onBurst: (paths: string[]) => void) {
   let pending: string[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
   return {
     report(paths: readonly string[]) {
-      if (paths.length === 0) return;
+      if (stopped || paths.length === 0) return;
       pending.push(...paths);
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
+        timer = undefined;
+        if (stopped) return;
         const burst = pending;
         pending = [];
         onBurst(burst);
       }, 60);
     },
     stop() {
-      if (timer) clearTimeout(timer);
+      stopped = true;
+      pending = [];
+      if (timer) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
     },
   };
 }
@@ -121,6 +129,7 @@ export function watchProjectStructure(
   signal?: AbortSignal,
   onEdit?: (paths: string[]) => void,
 ): void {
+  if (signal?.aborted) return;
   const root = resolve(rootDir);
   const roots = [root];
   try {
@@ -129,9 +138,11 @@ export function watchProjectStructure(
   } catch { /* no root */ }
   const structure = debounced(onChange);
   const edits = onEdit ? debounced(onEdit) : null;
+  let stopped = false;
   // Before the watches open: a file written before this instant did not change anything.
   const startedAt = Date.now();
   const report = (event: Deno.FsEvent) => {
+    if (stopped) return;
     const now = Date.now();
     const paths = event.paths.filter((p) => !startupReplay(p, startedAt, now));
     if (STRUCTURAL.has(event.kind)) structure.report(paths);
@@ -143,11 +154,15 @@ export function watchProjectStructure(
   let dirs = "";
   const consume = async (watcher: Deno.FsWatcher, onEvent: (event: Deno.FsEvent) => void) => {
     try {
-      for await (const event of watcher) if (CHANGES.has(event.kind)) onEvent(event);
+      for await (const event of watcher) {
+        if (stopped) break;
+        if (CHANGES.has(event.kind)) onEvent(event);
+      }
     } catch { /* closed */ }
   };
   // (Re-)watch the top-level folders when the set of them changed.
   const arm = () => {
+    if (stopped) return;
     const top = scannedTopDirs(root);
     if (top.join("\n") === dirs) return;
     dirs = top.join("\n");
@@ -168,17 +183,22 @@ export function watchProjectStructure(
   try {
     rootWatcher = Deno.watchFs(root, { recursive: false });
     void consume(rootWatcher, (event) => {
+      if (stopped) return;
       if (STRUCTURAL.has(event.kind)) arm();
       report(event);
     });
   } catch { /* no root */ }
   signal?.addEventListener("abort", () => {
+    stopped = true;
     structure.stop();
     edits?.stop();
-    for (const w of [folders, rootWatcher]) {
+    const toClose = [folders, rootWatcher];
+    folders = null;
+    rootWatcher = null;
+    for (const w of toClose) {
       try {
         w?.close();
       } catch { /* already closed */ }
     }
-  });
+  }, { once: true });
 }

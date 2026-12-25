@@ -4,6 +4,7 @@
 import { assert, assertEquals, assertFalse } from "@std/assert";
 import { join } from "@std/path";
 import { startupReplay, watchProjectStructure } from "../src/build/platform-watch.ts";
+import { watchBatches } from "../src/build/spa/dev-watch.ts";
 
 const START = 1_000_000;
 const mtimes = (m: Record<string, number | null>) => (p: string) => m[p] ?? null;
@@ -72,4 +73,43 @@ Deno.test("watchProjectStructure: what a scaffold wrote before the watch is no c
     await new Promise((r) => setTimeout(r, 0));
     await Deno.remove(dir, { recursive: true });
   }
+});
+
+Deno.test("watchProjectStructure: already-aborted signal opens no watchers and emits nothing", async () => {
+  const dir = await Deno.realPath(await Deno.makeTempDir({ prefix: "denext_watch_aborted_" }));
+  const controller = new AbortController();
+  controller.abort();
+  try {
+    let calls = 0;
+    watchProjectStructure(dir, () => calls++, controller.signal, () => calls++);
+    await Deno.writeTextFile(join(dir, "a.ts"), "export const a = 1;\n");
+    await new Promise((r) => setTimeout(r, 80));
+    assertEquals(calls, 0);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("watchBatches: closing the watcher cancels a pending debounce timer without leaking", async () => {
+  let batchCalls = 0;
+  let closeWatcher!: () => void;
+  const fakeWatcher = {
+    async *[Symbol.asyncIterator](): AsyncIterableIterator<Deno.FsEvent> {
+      yield { kind: "modify", paths: ["/tmp/a.tsx"] };
+      await new Promise<void>((r) => {
+        closeWatcher = r;
+      });
+    },
+    close() {
+      closeWatcher?.();
+    },
+  } as unknown as Deno.FsWatcher;
+  watchBatches(fakeWatcher, () => false, () => {
+    batchCalls++;
+  });
+  // Yield one tick so the first event arms the 60ms debounce timer, then close immediately.
+  await new Promise((r) => setTimeout(r, 5));
+  fakeWatcher.close();
+  await new Promise((r) => setTimeout(r, 10));
+  assertEquals(batchCalls, 0);
 });

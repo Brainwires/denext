@@ -238,15 +238,24 @@ export function typeCheckFiles(changedPaths: readonly string[]): string[] {
  * next-compat build's rewritten module graph, so it would false-positive.
  */
 export function typeCheck(st: DevState, changedPaths: string[]): void {
+  if (st.options.signal?.aborted) return;
   if (Deno.env.get("DENEXT_DEV_TYPECHECK") === "0") return;
-  const files = typeCheckFiles(changedPaths);
+  const files = typeCheckFiles(changedPaths).filter((p) => {
+    try {
+      return Deno.statSync(p).isFile;
+    } catch {
+      return false;
+    }
+  });
   if (files.length === 0) return;
   const token = ++st.typeCheckToken;
   trackBackground(
     st,
     (async () => {
       if (await isCompat(st)) return;
+      if (st.options.signal?.aborted) return;
       const text = await runTypeCheck(st, files);
+      if (st.options.signal?.aborted) return;
       if (token !== st.typeCheckToken) return; // superseded by a newer edit
       if (text === null) return; // clean — this edit's refresh/reload already cleared any overlay
       console.error(explainForTerminal(st, text));
