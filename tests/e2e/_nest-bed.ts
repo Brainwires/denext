@@ -10,7 +10,7 @@ import { copy } from "@std/fs";
 import { dirname, join } from "@std/path";
 import { toolchainDeno } from "../../scripts/test-run.ts";
 import { compareDenoVersions } from "../../src/build/deno-version.ts";
-import { type BoundedResult, runBounded } from "../helpers/bounded-command.ts";
+import { type BoundedResult, killProcessTree, runBounded } from "../helpers/bounded-command.ts";
 import { onFreePort } from "../helpers/port.ts";
 import { waitFor } from "../helpers/wait-for.ts";
 import { BED_ENV } from "../migration-bed/_dep-age.ts";
@@ -139,6 +139,117 @@ async function linkSiblingDir(src: string, dst: string): Promise<void> {
 }
 
 /**
+ * Temporary `.52`-only Windows `npm.cmd` dispatcher backed by `deno.exe`.
+ *
+ * On `3.0.0-denext.52` Windows, `deno x --install-node-shims` hardlinks `npm.exe`/`npx.exe` to
+ * `deno.exe`, and `current_exe()` in `cli/tools/x.rs` + `cli/task_runner.rs` returns the shim name
+ * instead of sibling `deno.exe`, causing internal re-execs to re-enter arg0 dispatch. Invoking
+ * `deno.exe` directly via `.cmd` avoids that re-entry; this shim is strictly gated to `< .53`.
+ */
+const WINDOWS_52_NPM_SHIM_JS = `const [cmd, ...rest] = Deno.args;
+const deno = Deno.execPath();
+const pass = async (args) => {
+  const { code } = await new Deno.Command(deno, {
+    args,
+    stdin: "inherit",
+    stdout: "inherit",
+    stderr: "inherit",
+  }).spawn().status;
+  Deno.exit(code);
+};
+if (cmd === "-v" || cmd === "--version") {
+  console.log("10.0.0");
+  Deno.exit(0);
+}
+if (cmd === "install" || cmd === "i" || cmd === "ci") {
+  const ignored = new Set([
+    "--silent",
+    "-s",
+    "--no-audit",
+    "--no-fund",
+    "--prefer-offline",
+    "--legacy-peer-deps",
+    "--loglevel=error",
+  ]);
+  const kept = rest.filter((a) => !ignored.has(a));
+  await pass(["install", ...kept]);
+}
+if (cmd === "run" && rest.length > 0) {
+  const [script, ...tail] = rest;
+  const args = tail[0] === "--" ? tail.slice(1) : tail;
+  await pass(["task", script, ...args]);
+}
+if (cmd === "test" || cmd === "t") {
+  const args = rest[0] === "--" ? rest.slice(1) : rest;
+  await pass(["task", "test", ...args]);
+}
+console.error("nest-bed .52 Windows npm shim: unsupported args:", Deno.args.join(" "));
+Deno.exit(1);
+`;
+
+/**
+ * Probe whether Windows hardlink shims (`npm.exe` / `npx.exe`) resolve internal re-execs back to
+ * sibling `deno.exe`. On `>= 3.0.0-denext.53` this MUST succeed with zero workaround.
+ */
+async function resolveWindowsShimBinaries(
+  binDir: string,
+  workDir: string,
+  runtimeVersion: string,
+  npm: string,
+  npx: string,
+  env: Record<string, string>,
+): Promise<{ npm: string; npx: string }> {
+  if (!IS_WINDOWS) return { npm, npx };
+  const probeDir = join(workDir, "_win_shim_probe");
+  await Deno.mkdir(probeDir, { recursive: true });
+  await Deno.writeTextFile(
+    join(probeDir, "package.json"),
+    JSON.stringify({
+      name: "win-shim-probe",
+      scripts: { probe: "deno eval \"console.log('OK')\"" },
+    }),
+  );
+  const res = await runBounded(npm, ["run", "probe"], {
+    cwd: probeDir,
+    env,
+    clearEnv: true,
+    timeoutMs: 30_000,
+  });
+  await Deno.remove(probeDir, { recursive: true }).catch(() => {});
+  if (res.success && res.stdout.includes("OK")) return { npm, npx };
+
+  const allow52 = compareDenoVersions(runtimeVersion, RATCHET_FIXED_VERSION) < 0;
+  assert(
+    allow52,
+    `[nest-bed ratchet] ${runtimeVersion} (>= ${RATCHET_FIXED_VERSION}) Windows hardlink shim ` +
+      `re-exec failed \`npm run probe\`:\n${res.output}`,
+  );
+  await Deno.remove(npx).catch(() => {});
+  await Deno.remove(npm).catch(() => {});
+  const npxCmd = join(binDir, "npx.cmd");
+  const npmCmd = join(binDir, "npm.cmd");
+  await Deno.writeTextFile(join(binDir, "npm-52-shim.mjs"), WINDOWS_52_NPM_SHIM_JS);
+  await Deno.writeTextFile(npxCmd, '@echo off\r\n"%~dp0deno.exe" x %*\r\n');
+  await Deno.writeTextFile(
+    npmCmd,
+    '@echo off\r\n"%~dp0deno.exe" run -A --no-config --node-modules-dir=none "%~dp0npm-52-shim.mjs" %*\r\n',
+  );
+  console.warn(
+    `[nest-bed] .52 workaround active: Windows hardlink npm.exe/npx.exe re-exec fails on ` +
+      `${runtimeVersion}; using temporary .cmd wrappers (auto-disabled on >= ${RATCHET_FIXED_VERSION})`,
+  );
+  return { npm: npmCmd, npx: npxCmd };
+}
+
+/** Resolve Windows `.cmd` wrappers through `cmd.exe /d /c` for `Deno.Command`. */
+function commandAndArgs(cmd: string, args: string[]): [string, string[]] {
+  if (IS_WINDOWS && cmd.toLowerCase().endsWith(".cmd")) {
+    return ["cmd.exe", ["/d", "/c", cmd, ...args]];
+  }
+  return [cmd, args];
+}
+
+/**
  * Create an isolated `bin/` directory holding Denext's pinned Deno binary plus its generated
  * `node`, `npm`, `npx` shims (`deno x --install-node-shims`), and prove `node` runs Denext's Deno.
  */
@@ -204,7 +315,15 @@ export async function prepareShimToolchain(workDir: string): Promise<NestBedTool
     `expected node shim to run Denext's Deno runtime, got: ${JSON.stringify(runtimeVersion)}`,
   );
 
-  return { binDir, deno, node, npm, npx, runtimeVersion, env };
+  const resolved = await resolveWindowsShimBinaries(
+    binDir,
+    workDir,
+    runtimeVersion,
+    npm,
+    npx,
+    env,
+  );
+  return { binDir, deno, node, npm: resolved.npm, npx: resolved.npx, runtimeVersion, env };
 }
 
 /**
@@ -305,36 +424,8 @@ export function runTool(
   env: Record<string, string>,
   timeoutMs = 180_000,
 ): Promise<BoundedResult> {
-  return runBounded(cmd, args, { cwd, env, clearEnv: true, timeoutMs });
-}
-
-/** Kill `pid` and all its descendants across Windows (`taskkill /T /F`) and POSIX (`pgrep -P`). */
-async function killTreeCrossPlatform(pid: number): Promise<void> {
-  if (IS_WINDOWS) {
-    await new Deno.Command("taskkill", {
-      args: ["/PID", String(pid), "/T", "/F"],
-      stdout: "null",
-      stderr: "null",
-    }).output().catch(() => {});
-    try {
-      Deno.kill(pid, "SIGKILL");
-    } catch { /* already gone */ }
-    return;
-  }
-  const kids = await new Deno.Command("pgrep", {
-    args: ["-P", String(pid)],
-    stdout: "piped",
-    stderr: "null",
-  }).output()
-    .then((o) => new TextDecoder().decode(o.stdout).trim().split(/\s+/).filter(Boolean))
-    .catch(() => [] as string[]);
-  try {
-    Deno.kill(pid, "SIGSTOP");
-  } catch { /* already gone */ }
-  for (const kid of kids) await killTreeCrossPlatform(Number(kid));
-  try {
-    Deno.kill(pid, "SIGKILL");
-  } catch { /* already gone */ }
+  const [exe, finalArgs] = commandAndArgs(cmd, args);
+  return runBounded(exe, finalArgs, { cwd, env, clearEnv: true, timeoutMs });
 }
 
 /** Resolve after `ms` or when `p` settles, always clearing its timer so Deno sanitizers stay clean. */
@@ -351,8 +442,9 @@ function spawnManaged(
   cwd: string,
   env: Record<string, string>,
 ): ManagedProcess {
-  const child = new Deno.Command(cmd, {
-    args,
+  const [exe, finalArgs] = commandAndArgs(cmd, args);
+  const child = new Deno.Command(exe, {
+    args: finalArgs,
     cwd,
     env,
     clearEnv: true,
@@ -399,7 +491,7 @@ function spawnManaged(
     exitCode: () => code,
     output: () => log,
     close: async () => {
-      if (!done) await killTreeCrossPlatform(child.pid);
+      if (!done) await killProcessTree(child.pid);
       await raceGrace(child.status, 5_000);
       await Promise.all([out.cancel(), err.cancel()]);
       await raceGrace(Promise.all([out.promise, err.promise]), 3_000);
