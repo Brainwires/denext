@@ -612,16 +612,28 @@ export interface DrawerProps {
 /** The transition's duration, in ms. */
 const DURATION = 250;
 
-/** A swipe in flight. */
-interface Swipe {
-  readonly x0: number;
-  readonly y0: number;
-  readonly from: number;
-  locked: boolean;
-  width: number;
-  readonly tracker: VelocityTracker;
-  readonly pointerId: number;
-}
+/** Explicit state machine for a drawer swipe gesture. */
+type DrawerGestureState =
+  | { readonly phase: "idle" }
+  | {
+    readonly phase: "tracking";
+    readonly x0: number;
+    readonly y0: number;
+    readonly from: number;
+    readonly width: number;
+    readonly tracker: VelocityTracker;
+    readonly pointerId: number;
+  }
+  | {
+    readonly phase: "dragging";
+    readonly x0: number;
+    readonly y0: number;
+    readonly from: number;
+    readonly width: number;
+    readonly tracker: VelocityTracker;
+    readonly pointerId: number;
+    progress: number;
+  };
 
 /** The latest props, read by handlers and effects without re-subscribing. */
 type LatestProps = { current: DrawerProps };
@@ -658,30 +670,29 @@ function useDrawerLifecycle(latest: LatestProps, open: boolean, permanent: boole
 }
 
 /**
- * Decide whether a swipe that has moved (`dx` towards opening, `dy`) becomes a drag:
- * `"wait"` below the minimum distance, `"cancel"` when it goes the wrong way, else it locks
+ * Decide whether a tracked pointer that has moved (`dx` towards opening, `dy`) becomes a drag:
+ * `"wait"` below the minimum distance, `"cancel"` when it goes the wrong way, else `"locked"`
  * (and starts the gesture).
  */
 function lockSwipe(
-  s: Swipe,
+  g: Extract<DrawerGestureState, { readonly phase: "tracking" }>,
   dx: number,
   dy: number,
   e: PointerEvent,
   p: DrawerProps,
 ): "wait" | "cancel" | "locked" {
   if (Math.hypot(dx, dy) < (p.swipeMinDistance ?? 10)) return "wait";
-  if (Math.abs(dx) < Math.abs(dy) || (s.from === 0 && dx < 0) || (s.from === 1 && dx > 0)) {
+  if (Math.abs(dx) < Math.abs(dy) || (g.from === 0 && dx < 0) || (g.from === 1 && dx > 0)) {
     p.onGestureCancel?.();
     return "cancel";
   }
-  s.locked = true;
   p.onGestureStart?.();
   if (p.keyboardDismissMode === "on-drag") {
     (globalThis as { document?: { activeElement?: { blur?: () => void } } }).document
       ?.activeElement?.blur?.();
   }
   (e.currentTarget as { setPointerCapture?: (id: number) => void } | null)
-    ?.setPointerCapture?.(s.pointerId);
+    ?.setPointerCapture?.(g.pointerId);
   return "locked";
 }
 
@@ -691,16 +702,16 @@ interface SwipeOptions {
   readonly open: boolean;
   readonly permanent: boolean;
   readonly right: boolean;
-  readonly drag: number | null;
   readonly setDrag: (value: number | null) => void;
   readonly panelWidth: () => number;
 }
 
 /** The pointer handlers of the edge swipe that opens and the drag that closes the drawer. */
 function useDrawerSwipe(o: SwipeOptions) {
-  const swipe = useRef<Swipe | null>(null);
+  const gesture = useRef<DrawerGestureState>({ phase: "idle" });
   const dir = o.right ? -1 : 1;
   const onPointerDown = (e: PointerEvent) => {
+    if (gesture.current.phase !== "idle") return;
     const p = o.latest.current;
     if (o.permanent || p.swipeEnabled === false) return;
     const target = e.currentTarget as HTMLElement | null;
@@ -709,40 +720,55 @@ function useDrawerSwipe(o: SwipeOptions) {
     if (!o.open && fromEdge > (p.swipeEdgeWidth ?? 32)) return;
     const tracker = new VelocityTracker();
     tracker.add(e.timeStamp ?? 0, e.clientX, e.clientY);
-    swipe.current = {
+    gesture.current = {
+      phase: "tracking",
       x0: e.clientX,
       y0: e.clientY,
       from: o.open ? 1 : 0,
-      locked: false,
       width: o.panelWidth(),
       tracker,
       pointerId: e.pointerId,
     };
   };
   const onPointerMove = (e: PointerEvent) => {
-    const s = swipe.current;
-    if (!s) return;
-    const dx = (e.clientX - s.x0) * dir;
-    s.tracker.add(e.timeStamp ?? 0, e.clientX, e.clientY);
-    if (!s.locked) {
-      const state = lockSwipe(s, dx, e.clientY - s.y0, e, o.latest.current);
-      if (state === "cancel") swipe.current = null;
-      if (state !== "locked") return;
+    const g = gesture.current;
+    if (g.phase === "idle" || e.pointerId !== g.pointerId) return;
+    const dx = (e.clientX - g.x0) * dir;
+    g.tracker.add(e.timeStamp ?? 0, e.clientX, e.clientY);
+    if (g.phase === "tracking") {
+      const decision = lockSwipe(g, dx, e.clientY - g.y0, e, o.latest.current);
+      if (decision === "cancel") gesture.current = { phase: "idle" };
+      if (decision !== "locked") return;
+      const progress = clamp(g.from + dx / g.width, 0, 1);
+      gesture.current = { ...g, phase: "dragging", progress };
+      o.setDrag(progress);
+      return;
     }
-    o.setDrag(clamp(s.from + dx / s.width, 0, 1));
+    const progress = clamp(g.from + dx / g.width, 0, 1);
+    g.progress = progress;
+    o.setDrag(progress);
   };
-  const onPointerUp = () => {
-    const s = swipe.current;
-    swipe.current = null;
-    if (!s || !s.locked) return;
-    const opens = releaseSwipe(o.drag ?? s.from, s.tracker.velocity().x * dir) === "commit";
+  const onPointerUp = (e: PointerEvent) => {
+    const g = gesture.current;
+    if (g.phase === "idle" || e.pointerId !== g.pointerId) return;
+    gesture.current = { phase: "idle" };
+    if (g.phase !== "dragging") return;
+    const opens = releaseSwipe(g.progress, g.tracker.velocity().x * dir) === "commit";
     o.setDrag(null);
     const p = o.latest.current;
     p.onGestureEnd?.();
-    if (opens && !o.open) p.onOpen();
-    else if (!opens && o.open) p.onClose();
+    if (opens && !p.open) p.onOpen();
+    else if (!opens && p.open) p.onClose();
   };
-  return { onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp };
+  const onPointerCancel = (e: PointerEvent) => {
+    const g = gesture.current;
+    if (g.phase === "idle" || e.pointerId !== g.pointerId) return;
+    gesture.current = { phase: "idle" };
+    if (g.phase !== "dragging") return;
+    o.setDrag(null);
+    o.latest.current.onGestureCancel?.();
+  };
+  return { onPointerDown, onPointerMove, onPointerUp, onPointerCancel };
 }
 
 /** The panel's base style for a drawer type, side and progress. */
@@ -837,7 +863,7 @@ export function Drawer(props: DrawerProps): VNode {
   const progressValue = useMemo<DrawerProgress>(() => ({ value: progress }), [progress]);
   useDrawerLifecycle(latest, open, permanent);
   const panelWidth = () => panelRef.current?.getBoundingClientRect().width || 280;
-  const handlers = useDrawerSwipe({ latest, open, permanent, right, drag, setDrag, panelWidth });
+  const handlers = useDrawerSwipe({ latest, open, permanent, right, setDrag, panelWidth });
   const animate = drag === null && !prefersReducedMotion();
   const layout: DrawerLayout = {
     drawerType,

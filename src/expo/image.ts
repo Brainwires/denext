@@ -188,6 +188,44 @@ const CACHE_NAME = "denext-expo-image";
 /** The images loaded this session (`loadAsync`, a memory `prefetch`): URL → blob URL. */
 const memoryCache = new Map<string, string>();
 
+/** Reference counts for module-managed `blob:` URLs so one consumer revoking cannot break another. */
+const blobRefs = new Map<string, number>();
+
+/** Retain a `blob:` URL owned by this module (increments its refcount). */
+function retainBlobUrl(url: string): string {
+  if (!url.startsWith("blob:")) return url;
+  blobRefs.set(url, (blobRefs.get(url) ?? 0) + 1);
+  return url;
+}
+
+/**
+ * Release a `blob:` URL, revoking it only once its last consumer releases it.
+ * Untracked `blob:` URLs (e.g. passed directly to `ImageRef.init`) are revoked immediately.
+ */
+function releaseBlobUrl(url: string): void {
+  if (!url.startsWith("blob:")) return;
+  const count = blobRefs.get(url);
+  if (count === undefined) {
+    URL.revokeObjectURL(url);
+    return;
+  }
+  if (count <= 1) {
+    blobRefs.delete(url);
+    URL.revokeObjectURL(url);
+  } else {
+    blobRefs.set(url, count - 1);
+  }
+}
+
+/** Store `url` in `memoryCache` under `uri`, retaining it and releasing any replaced entry. */
+function setMemoryCache(uri: string, url: string): void {
+  const prev = memoryCache.get(uri);
+  if (prev === url) return;
+  retainBlobUrl(url);
+  memoryCache.set(uri, url);
+  if (prev) releaseBlobUrl(prev);
+}
+
 /** The Cache API, where the page has it. */
 function cacheStorage(): CacheStorage | undefined {
   const caches = (globalThis as { caches?: CacheStorage }).caches;
@@ -225,20 +263,20 @@ function placeholderUri(placeholder: ImageProps["placeholder"]): string | null {
 /** Which cache an image came from. */
 type CacheHit = "memory" | "disk" | null;
 
-/** A cached blob URL of `uri` under `policy` and the cache it came from, or null. */
+/** A cached (retained) blob URL of `uri` under `policy` and the cache it came from, or null. */
 async function cachedUri(uri: string, policy: ImageCachePolicy | null | undefined): Promise<
   { url: string; from: "memory" | "disk" } | null
 > {
   if (policy === "memory" || policy === "memory-disk") {
     const hit = memoryCache.get(uri);
-    if (hit) return { url: hit, from: "memory" };
+    if (hit) return { url: retainBlobUrl(hit), from: "memory" };
   }
   if (policy !== "disk" && policy !== "memory-disk") return null;
   const caches = cacheStorage();
   const response = caches ? await (await caches.open(CACHE_NAME)).match(uri) : undefined;
   if (!response) return null;
-  const url = URL.createObjectURL(await response.blob());
-  if (policy === "memory-disk") memoryCache.set(uri, url);
+  const url = retainBlobUrl(URL.createObjectURL(await response.blob()));
+  if (policy === "memory-disk") setMemoryCache(uri, url);
   return { url, from: "disk" };
 }
 
@@ -269,22 +307,29 @@ function useLoadableUri(
     let url: string | undefined;
     if (cached) {
       cachedUri(uri!, policy).then((found) => {
-        if (!active) return;
+        if (!active) {
+          if (found) releaseBlobUrl(found.url);
+          return;
+        }
+        url = found?.url;
         setHit(found?.from ?? null);
         setResolved(found?.url ?? uri);
       }, () => {
         if (active) setResolved(uri);
       });
-      return () => void (active = false);
+      return () => {
+        active = false;
+        if (url) releaseBlobUrl(url);
+      };
     }
     displayUrl(uri!).then((u) => {
-      url = u;
+      url = retainBlobUrl(u);
       if (active) setResolved(u);
-      else URL.revokeObjectURL(u);
+      else releaseBlobUrl(u);
     }, () => active && setResolved(null));
     return () => {
       active = false;
-      if (url) URL.revokeObjectURL(url);
+      if (url) releaseBlobUrl(url);
     };
   }, [uri, policy]);
   return { uri: resolved, hit };
@@ -537,9 +582,9 @@ export class ImageRef {
     });
   }
 
-  /** Release the image (revokes its `blob:` URL). */
+  /** Release the image (releases its `blob:` URL reference). */
   release(): void {
-    if (this.uri?.startsWith("blob:")) URL.revokeObjectURL(this.uri);
+    if (this.uri) releaseBlobUrl(this.uri);
     this.uri = null;
   }
 }
@@ -621,10 +666,15 @@ async function imageLoadAsync(
     throw new Error(`Image request failed with the status code: ${response.status}`);
   }
   const blob = await response.blob();
-  const url = URL.createObjectURL(blob);
-  const { width, height } = await blobSize(blob, url);
-  memoryCache.set(uri, url);
-  return ImageRef.init(url, width, height, response.headers.get("Content-Type"));
+  const url = retainBlobUrl(URL.createObjectURL(blob));
+  try {
+    const { width, height } = await blobSize(blob, url);
+    setMemoryCache(uri, url);
+    return ImageRef.init(url, width, height, response.headers.get("Content-Type"));
+  } catch (err) {
+    releaseBlobUrl(url);
+    throw err;
+  }
 }
 
 /** Preload one URL through an image element (the HTTP / memory cache). */
@@ -680,10 +730,11 @@ async function imagePrefetch(
   return results.every(Boolean);
 }
 
-/** Forget the images loaded this session (their `blob:` URLs are revoked). */
+/** Forget the images loaded this session (releasing the memory cache's `blob:` URL refs). */
 function imageClearMemoryCache(): Promise<boolean> {
-  for (const url of memoryCache.values()) URL.revokeObjectURL(url);
+  const urls = [...memoryCache.values()];
   memoryCache.clear();
+  for (const url of urls) releaseBlobUrl(url);
   return Promise.resolve(true);
 }
 
@@ -731,9 +782,14 @@ async function imageReadFromCacheAsync(cacheKey: string): Promise<ImageRef | nul
   const response = caches ? await (await caches.open(CACHE_NAME)).match(cacheKey) : undefined;
   if (!response) return null;
   const blob = await response.blob();
-  const url = URL.createObjectURL(blob);
-  const { width, height } = await blobSize(blob, url);
-  return ImageRef.init(url, width, height, response.headers.get("Content-Type"));
+  const url = retainBlobUrl(URL.createObjectURL(blob));
+  try {
+    const { width, height } = await blobSize(blob, url);
+    return ImageRef.init(url, width, height, response.headers.get("Content-Type"));
+  } catch (err) {
+    releaseBlobUrl(url);
+    throw err;
+  }
 }
 
 /** Accept cache limits (the browser's cache is not bounded here). */
@@ -863,6 +919,7 @@ export function useImage(
     let active = true;
     imageLoadAsync(source, options).then((ref) => {
       if (active) setImage(ref);
+      else ref.release();
     }, (error: Error) => {
       if (active) options.onError?.(error, () => setAttempt((n) => n + 1));
     });

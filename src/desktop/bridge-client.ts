@@ -395,17 +395,22 @@ export async function desktopRpc<O = unknown>(
 /** A handler for one `cap:event`. */
 type EventHandler = (data: unknown) => void;
 
+/** Explicit connection lifecycle for the shared desktop event stream. */
+type StreamConnection =
+  | { readonly kind: "idle" }
+  | { readonly kind: "connected"; readonly abort: AbortController; stale: boolean }
+  | { readonly kind: "backoff"; readonly timer: ReturnType<typeof setTimeout> }
+  | { readonly kind: "fatal" }
+  | { readonly kind: "closed" };
+
 /** The shared event-stream state (one connection per document). */
 interface StreamState {
   readonly handlers: Map<string, Set<EventHandler>>;
   readonly buffered: Map<string, unknown[]>;
   lastEventId?: string;
-  abort?: AbortController;
+  conn: StreamConnection;
   retryMs: number;
   failures: number;
-  timer?: ReturnType<typeof setTimeout>;
-  /** The current connection was dropped by the page itself to reconnect (silent, online, shown). */
-  stale?: boolean;
   /** When the page was last hidden (`visibilitychange`), else `undefined`. */
   hiddenAt?: number;
   /** Removes the `online` / `visibilitychange` listeners. */
@@ -568,9 +573,9 @@ async function eventHeaders(state: StreamState, token: string): Promise<Record<s
 async function readOnce(
   state: StreamState,
   token: string,
-  abort: AbortController,
+  active: Extract<StreamConnection, { kind: "connected" }>,
 ): Promise<boolean> {
-  const signal = abort.signal;
+  const signal = active.abort.signal;
   try {
     const res = await fetch(EVENTS_PATH, {
       method: "GET",
@@ -594,7 +599,7 @@ async function readOnce(
         if (watchdog !== undefined) clearTimeout(watchdog);
         watchdog = setTimeout(() => {
           watchdog = undefined;
-          if (state.abort === abort) dropConnection(state);
+          if (state.conn === active) dropConnection(active);
         }, timing.heartbeatTimeoutMs);
       };
       arm();
@@ -614,32 +619,52 @@ async function readOnce(
 
 /** Whether `state` is still the live stream and someone listens. */
 function live(state: StreamState): boolean {
-  return stream === state && wanted(state);
+  return stream === state && state.conn.kind !== "closed" && state.conn.kind !== "fatal" &&
+    wanted(state);
 }
 
 /** Drop the current connection to reconnect (the page's own decision, not a disconnect). */
-function dropConnection(state: StreamState): void {
-  state.stale = true;
-  state.abort?.abort();
+function dropConnection(active: Extract<StreamConnection, { kind: "connected" }>): void {
+  active.stale = true;
+  active.abort.abort();
+}
+
+/** Permanently stop reconnecting after a fatal server refusal and detach wake listeners. */
+function markFatal(state: StreamState): void {
+  const prev = state.conn;
+  state.conn = { kind: "fatal" };
+  if (prev.kind === "backoff") clearTimeout(prev.timer);
+  state.unlisten?.();
+  state.unlisten = undefined;
+  state.hiddenAt = undefined;
 }
 
 /** Open (or reopen) the stream; reconnects with backoff while anyone listens. */
 async function connect(state: StreamState): Promise<void> {
   const token = desktopToken();
   if (token === undefined || !live(state)) return;
-  const abort = new AbortController();
-  state.abort = abort;
-  state.stale = false;
-  const fatal = await readOnce(state, token, abort);
-  // Set meanwhile by the watchdog or a wake (the narrowing above does not see it).
-  const stale = (state.stale as boolean | undefined) === true && state.abort === abort;
-  if ((abort.signal.aborted && !stale) || fatal || !live(state)) return;
-  state.stale = false;
+  if (state.conn.kind === "backoff") clearTimeout(state.conn.timer);
+  const active: Extract<StreamConnection, { kind: "connected" }> = {
+    kind: "connected",
+    abort: new AbortController(),
+    stale: false,
+  };
+  state.conn = active;
+  const fatal = await readOnce(state, token, active);
+  if (state.conn !== active) return;
+  if (fatal) {
+    markFatal(state);
+    return;
+  }
+  if ((active.abort.signal.aborted && !active.stale) || !live(state)) return;
   const delay = Math.min(MAX_RETRY_MS, state.retryMs * 2 ** state.failures++);
-  state.timer = setTimeout(() => {
-    state.timer = undefined;
-    void connect(state);
+  const timer = setTimeout(() => {
+    if (state.conn.kind === "backoff" && state.conn.timer === timer) {
+      state.conn = { kind: "idle" };
+      void connect(state);
+    }
   }, delay);
+  state.conn = { kind: "backoff", timer };
 }
 
 /**
@@ -649,15 +674,16 @@ async function connect(state: StreamState): Promise<void> {
 function reconnectNow(state: StreamState): void {
   if (!live(state)) return;
   state.failures = 0;
-  if (state.timer !== undefined) {
-    clearTimeout(state.timer);
-    state.timer = undefined;
+  if (state.conn.kind === "backoff") {
+    clearTimeout(state.conn.timer);
+    state.conn = { kind: "idle" };
     void connect(state);
     return;
   }
-  if (state.abort !== undefined && !state.abort.signal.aborted) {
+  if (state.conn.kind === "connected" && !state.conn.abort.signal.aborted) {
     // The drop reconnects after the first retry delay; the network is back, so go now.
-    state.abort.abort();
+    state.conn.abort.abort();
+    state.conn = { kind: "idle" };
     void connect(state);
   }
 }
@@ -692,10 +718,13 @@ function listenForWake(state: StreamState): () => void {
 
 /** Close the stream and forget its state (no listener is left). */
 function disconnect(state: StreamState): void {
-  if (state.timer !== undefined) clearTimeout(state.timer);
+  const prev = state.conn;
+  state.conn = { kind: "closed" };
+  if (prev.kind === "backoff") clearTimeout(prev.timer);
+  else if (prev.kind === "connected") prev.abort.abort();
   state.unlisten?.();
   state.unlisten = undefined;
-  state.abort?.abort();
+  state.hiddenAt = undefined;
   if (stream === state) stream = undefined;
 }
 
@@ -719,6 +748,7 @@ export function subscribeDesktopEvent(
   const state: StreamState = stream ??= {
     handlers: new Map(),
     buffered: new Map(),
+    conn: { kind: "idle" },
     retryMs: BASE_RETRY_MS,
     failures: 0,
   };
@@ -734,7 +764,7 @@ export function subscribeDesktopEvent(
       for (const data of queued) dispatch(state, key, data);
     });
   }
-  if (first && state.abort === undefined) {
+  if (first && state.conn.kind === "idle") {
     state.unlisten ??= listenForWake(state);
     void connect(state);
   }

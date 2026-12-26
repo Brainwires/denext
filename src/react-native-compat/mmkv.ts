@@ -180,14 +180,23 @@ function checkKey(key: string): void {
   }
 }
 
+/** Explicit hydration lifecycle for an MMKV id space. */
+type HydrationState =
+  | {
+    readonly phase: "hydrating";
+    cleared: boolean;
+    readonly touched: Set<string>;
+  }
+  | { readonly phase: "hydrated" };
+
 /** The per-id state every instance of that id shares (one mirror, one write queue). */
 interface Space {
   readonly id: string;
   readonly values: Map<string, string>;
   readonly listeners: Set<(key: string) => void>;
   readonly store: KeyValueStore;
-  /** Keys written in this page before hydration finished (they win over the durable copy). */
-  readonly touched: Set<string>;
+  /** Tracks local mutations before hydration finishes so durable data cannot resurrect them. */
+  hydration: HydrationState;
   /** The durable writes, in order. */
   queue: Promise<void>;
   ready: Promise<void>;
@@ -215,27 +224,35 @@ function persist(space: Space, work: (store: KeyValueStore) => Promise<void>): v
  * had into the store; afterwards the store wins for every key this page has not written yet.
  */
 async function hydrate(space: Space): Promise<void> {
-  const meta = openKeyValueStore(META_STORE);
-  const marker = `mmkv:${space.id}:migrated`;
-  const durable = new Map(await space.store.entries());
-  const migrated = await meta.get(marker) !== null;
-  if (!migrated) {
-    const missing = [...space.values].filter(([k]) => !durable.has(k) && !space.touched.has(k));
-    if (missing.length > 0) await space.store.setMany(missing);
-    for (const [k, v] of missing) durable.set(k, v);
-    if (await space.store.backend() !== "memory") await meta.set(marker, "1");
-  }
-  for (const [k, v] of durable) {
-    if (space.touched.has(k) || space.values.get(k) === v) continue;
-    space.values.set(k, v);
-    mirror(space.id, k, v);
-    changed(space, k);
-  }
-  for (const k of [...space.values.keys()]) {
-    if (durable.has(k) || space.touched.has(k)) continue;
-    space.values.delete(k);
-    mirror(space.id, k, null);
-    changed(space, k);
+  try {
+    const meta = openKeyValueStore(META_STORE);
+    const marker = `mmkv:${space.id}:migrated`;
+    const durable = new Map(await space.store.entries());
+    const migrated = await meta.get(marker) !== null;
+    if (space.hydration.phase !== "hydrating" || space.hydration.cleared) return;
+    if (!migrated) {
+      const { touched } = space.hydration;
+      const missing = [...space.values].filter(([k]) => !durable.has(k) && !touched.has(k));
+      if (missing.length > 0) await space.store.setMany(missing);
+      for (const [k, v] of missing) durable.set(k, v);
+      if (await space.store.backend() !== "memory") await meta.set(marker, "1");
+    }
+    if (space.hydration.phase !== "hydrating" || space.hydration.cleared) return;
+    const { touched } = space.hydration;
+    for (const [k, v] of durable) {
+      if (touched.has(k) || space.values.get(k) === v) continue;
+      space.values.set(k, v);
+      mirror(space.id, k, v);
+      changed(space, k);
+    }
+    for (const k of [...space.values.keys()]) {
+      if (durable.has(k) || touched.has(k)) continue;
+      space.values.delete(k);
+      mirror(space.id, k, null);
+      changed(space, k);
+    }
+  } finally {
+    space.hydration = { phase: "hydrated" };
   }
 }
 
@@ -248,7 +265,7 @@ function spaceFor(id: string): Space {
     values: localEntries(id),
     listeners: new Set(),
     store: openKeyValueStore(`mmkv:${id}`),
-    touched: new Set(),
+    hydration: { phase: "hydrating", cleared: false, touched: new Set() },
     queue: Promise.resolve(),
     ready: Promise.resolve(),
   };
@@ -263,7 +280,7 @@ function spaceFor(id: string): Space {
 
 /** Record a local change to `key` (before hydration, it wins over the durable copy). */
 function touch(space: Space, key: string): void {
-  space.touched.add(key);
+  if (space.hydration.phase === "hydrating") space.hydration.touched.add(key);
 }
 
 /** An instance over `config.id`'s space. */
@@ -328,7 +345,13 @@ function instance(config: Configuration = {}): MMKV {
     contains: (key) => space.values.has(key),
     remove(key) {
       writable();
-      if (!space.values.has(key)) return false;
+      if (!space.values.has(key)) {
+        if (space.hydration.phase === "hydrating") {
+          touch(space, key);
+          persist(space, (store) => store.remove(key));
+        }
+        return false;
+      }
       touch(space, key);
       space.values.delete(key);
       mirror(id, key, null);
@@ -342,9 +365,12 @@ function instance(config: Configuration = {}): MMKV {
     getAllKeys: () => [...space.values.keys()],
     clearAll() {
       writable();
+      if (space.hydration.phase === "hydrating") {
+        space.hydration.cleared = true;
+        space.hydration.touched.clear();
+      }
       const keys = [...space.values.keys()];
       for (const k of keys) {
-        touch(space, k);
         mirror(id, k, null);
       }
       space.values.clear();

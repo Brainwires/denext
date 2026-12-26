@@ -32,7 +32,7 @@ export function pullQueue<T>(
   parse: (raw: unknown) => T | undefined,
   method = "take",
 ): PullSubscribe<T> {
-  const listeners = new Set<(item: T) => void>();
+  const listeners = new Map<(item: T) => void, number>();
   let stop: (() => void) | undefined;
   let taking = false;
   let again = false;
@@ -42,7 +42,7 @@ export function pullQueue<T>(
     for (const r of Array.isArray(raw) ? raw : []) {
       const item = parse(r);
       if (item === undefined) continue;
-      for (const fn of [...listeners]) {
+      for (const fn of [...listeners.keys()]) {
         try {
           fn(item);
         } catch (err) {
@@ -70,8 +70,8 @@ export function pullQueue<T>(
   };
 
   return (listener) => {
-    listeners.add(listener);
-    if (listeners.size === 1) {
+    listeners.set(listener, (listeners.get(listener) ?? 0) + 1);
+    if (stop === undefined) {
       const off = subscribeDesktopEvent(cap, event, () => void take());
       const offOpen = onDesktopStreamOpen(() => void take());
       stop = () => {
@@ -84,6 +84,11 @@ export function pullQueue<T>(
     return () => {
       if (!active) return;
       active = false;
+      const count = (listeners.get(listener) ?? 0) - 1;
+      if (count > 0) {
+        listeners.set(listener, count);
+        return;
+      }
       listeners.delete(listener);
       if (listeners.size > 0) return;
       stop?.();

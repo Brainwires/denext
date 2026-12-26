@@ -184,12 +184,12 @@ function itemOf(m: MediaState, live: LiveDownload): WebViewDownloadItem {
       decided(live);
     },
     saveAs: async () => {
-      await control("saveAs");
       decided(live);
+      await control("saveAs");
     },
     cancel: async () => {
-      await control("cancel");
       decided(live);
+      await control("cancel");
     },
     pause: () => control("pause"),
     resume: () => control("resume"),

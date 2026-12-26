@@ -197,40 +197,60 @@ function browserHistory():
  * browser has the Navigation API). Stopping pops the sentinel when it is still the current
  * entry.
  */
+/** Lifecycle phase of the browser back-button sentinel driver. */
+type WebDriverPhase = "armed" | "passing" | "closing" | "stopped";
+
 function webDriver(reg: BackRegistry): () => void {
   const env = browserHistory();
   if (!env) return () => {};
   const { history, location, win } = env;
   const token = `${Date.now().toString(36)}.${Math.random().toString(36).slice(2)}`;
-  const flags = { passNext: false, closing: false, href: "" };
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let phase: WebDriverPhase = "armed";
+  let href = "";
+  let armTimer: ReturnType<typeof setTimeout> | undefined;
+  let detachTimer: ReturnType<typeof setTimeout> | undefined;
   const onSentinel = () => isSentinel(history.state, token);
+  const cancelArm = () => {
+    if (armTimer === undefined) return;
+    clearTimeout(armTimer);
+    armTimer = undefined;
+  };
   const arm = () => {
-    if (flags.closing || onSentinel()) return;
-    flags.href = location.href;
+    armTimer = undefined;
+    if (phase === "closing" || phase === "stopped" || onSentinel()) return;
+    href = location.href;
     history.pushState(sentinelState(history.state, token), "", location.href);
   };
   const detach = () => {
+    phase = "stopped";
+    cancelArm();
     win.removeEventListener("popstate", onPop, true);
     win.navigation?.removeEventListener("navigatesuccess", onNavigated);
-    if (timer !== undefined) clearTimeout(timer);
+    if (detachTimer !== undefined) {
+      clearTimeout(detachTimer);
+      detachTimer = undefined;
+    }
   };
-  const onNavigated = () => void setTimeout(arm, 0);
+  const onNavigated = () => {
+    if (phase === "closing" || phase === "stopped") return;
+    cancelArm();
+    armTimer = setTimeout(arm, 0);
+  };
   function onPop(event: Event): void {
-    if (flags.closing) {
+    if (phase === "closing") {
       // The pop that removed the sentinel on stop: the router must not see it.
       event.stopImmediatePropagation();
       detach();
-    } else if (flags.passNext) {
+    } else if (phase === "passing") {
       // The real back after an unconsumed one: the router handles it; re-arm on arrival.
-      flags.passNext = false;
+      phase = "armed";
       onNavigated();
-    } else if (!onSentinel() && location.href === flags.href) {
+    } else if (phase === "armed" && !onSentinel() && location.href === href) {
       // Back popped the sentinel: the handlers decide.
       event.stopImmediatePropagation();
       if (runHandlers(reg)) arm();
       else {
-        flags.passNext = true;
+        phase = "passing";
         history.back();
       }
     }
@@ -239,10 +259,12 @@ function webDriver(reg: BackRegistry): () => void {
   win.navigation?.addEventListener("navigatesuccess", onNavigated);
   arm();
   return () => {
+    if (phase === "closing" || phase === "stopped") return;
+    cancelArm();
     if (!onSentinel()) return detach();
-    flags.closing = true;
+    phase = "closing";
     history.back();
-    timer = setTimeout(detach, 1000);
+    detachTimer = setTimeout(detach, 1000);
   };
 }
 

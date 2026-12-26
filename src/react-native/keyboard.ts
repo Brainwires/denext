@@ -85,7 +85,8 @@ interface KeyboardHub {
   state: KeyboardState;
   metrics: KeyboardMetrics | undefined;
   stop?: () => void;
-  timers: Set<ReturnType<typeof setTimeout>>;
+  didTimer?: ReturnType<typeof setTimeout>;
+  gen: number;
 }
 
 let hub: KeyboardHub | undefined;
@@ -104,6 +105,11 @@ function metricsOf(state: KeyboardState): KeyboardMetrics {
 
 /** Emit the Will events now and the Did events after the animation. */
 function emitChange(h: KeyboardHub, state: KeyboardState): void {
+  if (h.didTimer !== undefined) {
+    clearTimeout(h.didTimer);
+    h.didTimer = undefined;
+  }
+  const gen = ++h.gen;
   const before = h.metrics;
   const end = metricsOf(state);
   h.state = state;
@@ -118,17 +124,20 @@ function emitChange(h: KeyboardHub, state: KeyboardState): void {
   };
   const phase = state.visible ? "Show" : "Hide";
   h.listeners.emit(`keyboardWill${phase}`, event);
+  if (h.gen !== gen || hub !== h) return;
   h.listeners.emit("keyboardWillChangeFrame", event);
+  if (h.gen !== gen || hub !== h) return;
   const did = () => {
+    if (h.gen !== gen || hub !== h) return;
     h.listeners.emit(`keyboardDid${phase}`, event);
+    if (h.gen !== gen || hub !== h) return;
     h.listeners.emit("keyboardDidChangeFrame", event);
   };
   if (duration <= 0) return did();
-  const timer = setTimeout(() => {
-    h.timers.delete(timer);
+  h.didTimer = setTimeout(() => {
+    h.didTimer = undefined;
     did();
   }, duration);
-  h.timers.add(timer);
 }
 
 /** The hub, created on first use; its watcher starts with it and keeps running. */
@@ -138,7 +147,7 @@ function keyboardHub(): KeyboardHub {
     listeners: listeners(),
     state: { visible: false, height: 0 },
     metrics: undefined,
-    timers: new Set(),
+    gen: 0,
   };
   hub = created;
   if (typeof document !== "undefined") {
@@ -152,8 +161,12 @@ export function resetKeyboardForTesting(): void {
   const h = hub;
   hub = undefined;
   if (!h) return;
+  h.gen++;
   h.stop?.();
-  for (const timer of h.timers) clearTimeout(timer);
+  if (h.didTimer !== undefined) {
+    clearTimeout(h.didTimer);
+    h.didTimer = undefined;
+  }
   h.listeners.clear();
 }
 

@@ -616,7 +616,18 @@ export function createDesktopBridge(
   const trust = options.trust ?? LOOPBACK_TRUST;
   const marksFrames = options.marksFrames ?? runtimeMarksFrames();
 
-  const pages = createPageTracker((windowId) => pageLoaded(windowId));
+  const runPageLoadHooks = async (windowId: string) => {
+    for (const cap of registry.values()) {
+      if (!cap.onPageLoad || (windowId !== "main" && cap.perWindow !== true)) continue;
+      try {
+        await cap.onPageLoad(windowId);
+      } catch (err) {
+        console.error(`desktop: ${cap.name}.onPageLoad failed`, dev ? err : "");
+      }
+    }
+  };
+
+  const pages = createPageTracker(runPageLoadHooks);
 
   /** `cap`'s own emit: only its declared events, to every window or `options.window`'s. */
   const capEmit = (cap: DesktopCapability) =>
@@ -743,17 +754,7 @@ export function createDesktopBridge(
     return options.resolveWindow(presented) ?? fail(403, "forbidden", "unknown window");
   };
 
-  const pageLoaded = async (windowId: string = "main") => {
-    pages.forget(windowId);
-    for (const cap of registry.values()) {
-      if (!cap.onPageLoad || (windowId !== "main" && cap.perWindow !== true)) continue;
-      try {
-        await cap.onPageLoad(windowId);
-      } catch (err) {
-        console.error(`desktop: ${cap.name}.onPageLoad failed`, dev ? err : "");
-      }
-    }
-  };
+  const pageLoaded = (windowId: string = "main"): Promise<void> => pages.release(windowId);
 
   const invokeMethod = async (
     cap: DesktopCapability,
@@ -876,13 +877,19 @@ function setUpCapabilities(
 interface PageTracker {
   /**
    * A request from `pageId` in `windowId`: when the window showed another page before, that page
-   * is gone, so its state is released first. A page that already went (a late request) changes
-   * nothing.
+   * is gone, so its state is released first. Concurrent requests from the incoming page wait until
+   * the previous page's `onPageLoad` teardown finishes. A page that already went (a late request)
+   * changes nothing.
    */
   seen(windowId: string, pageId: string | null): Promise<void>;
-  /** The window's page went (released by the caller): the next page id is its first. */
-  forget(windowId: string): void;
+  /** Release the window's current page (explicit `pageLoaded`), serializing with incoming pages. */
+  release(windowId: string): Promise<void>;
 }
+
+/** Per-window page lifecycle slot in {@linkcode createPageTracker}. */
+type PageSlot =
+  | { readonly kind: "active"; readonly pageId: string }
+  | { readonly kind: "releasing"; readonly pendingPageId?: string; readonly done: Promise<void> };
 
 /** The log's append options for an emit's `retain` (omitted when it keeps the default). */
 function retainOf(options: DesktopEmitOptions | undefined): DesktopEventAppendOptions | undefined {
@@ -896,25 +903,77 @@ function retainOf(options: DesktopEmitOptions | undefined): DesktopEventAppendOp
  * @param released Release what `windowId`'s previous page held.
  */
 function createPageTracker(released: (windowId: string) => Promise<void>): PageTracker {
-  const current = new Map<string, string>();
+  const slots = new Map<string, PageSlot>();
   const retired = new Map<string, string[]>();
+
+  const retire = (windowId: string, pageId: string): void => {
+    const list = retired.get(windowId) ?? [];
+    if (!list.includes(pageId)) {
+      list.push(pageId);
+      if (list.length > RETIRED_PAGES) list.shift();
+      retired.set(windowId, list);
+    }
+  };
+
+  const startRelease = (windowId: string, pendingPageId?: string): Promise<void> => {
+    let resolveDone!: () => void;
+    const done = new Promise<void>((r) => (resolveDone = r));
+    const slot: PageSlot = {
+      kind: "releasing",
+      ...(pendingPageId !== undefined ? { pendingPageId } : {}),
+      done,
+    };
+    slots.set(windowId, slot);
+    void (async () => {
+      try {
+        await released(windowId);
+      } finally {
+        if (slots.get(windowId) === slot) {
+          if (pendingPageId !== undefined) {
+            slots.set(windowId, { kind: "active", pageId: pendingPageId });
+          } else {
+            slots.delete(windowId);
+          }
+        }
+        resolveDone();
+      }
+    })();
+    return done;
+  };
+
   return {
     seen: async (windowId, pageId) => {
       if (pageId === null || pageId === "" || pageId.length > 64) return;
-      const was = current.get(windowId);
-      if (was === pageId || retired.get(windowId)?.includes(pageId)) return;
-      // The release forgets the previous page (it retires its id).
-      if (was !== undefined) await released(windowId);
-      current.set(windowId, pageId);
+      for (;;) {
+        if (retired.get(windowId)?.includes(pageId)) return;
+        const slot = slots.get(windowId);
+        if (slot === undefined) {
+          slots.set(windowId, { kind: "active", pageId });
+          return;
+        }
+        if (slot.kind === "active") {
+          if (slot.pageId === pageId) return;
+          retire(windowId, slot.pageId);
+          await startRelease(windowId, pageId);
+          return;
+        }
+        // A release is in progress: wait for the previous page's teardown before proceeding.
+        const matchesPending = slot.pendingPageId === pageId;
+        await slot.done;
+        if (matchesPending) return;
+      }
     },
-    forget: (windowId) => {
-      const was = current.get(windowId);
-      if (was === undefined) return;
-      current.delete(windowId);
-      const list = retired.get(windowId) ?? [];
-      list.push(was);
-      if (list.length > RETIRED_PAGES) list.shift();
-      retired.set(windowId, list);
+    release: async (windowId) => {
+      for (;;) {
+        const slot = slots.get(windowId);
+        if (slot?.kind === "releasing") {
+          await slot.done;
+          continue;
+        }
+        if (slot?.kind === "active") retire(windowId, slot.pageId);
+        await startRelease(windowId);
+        return;
+      }
     },
   };
 }

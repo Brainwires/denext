@@ -888,16 +888,23 @@ export class Channel<T = Uint8Array> implements AsyncIterable<T> {
     if (this.#localClosed) throw new ChannelError("closed", "channel is closed", this.id);
     if (options.signal?.aborted) throw options.signal.reason;
 
-    if (this.#sendCredits <= 0) {
+    if (this.#sendCredits > 0) {
+      this.#sendCredits -= 1;
+    } else {
       await this.#waitForCredit(options.signal);
     }
     if (this.#aborted) throw this.#error ?? new ChannelError("aborted", "channel aborted", this.id);
     if (this.#localClosed) throw new ChannelError("closed", "channel is closed", this.id);
 
-    const payload = this.#encode
-      ? this.#encode(chunk)
-      : toUint8Array(chunk as unknown as Uint8Array | ArrayBuffer | ArrayBufferView);
-    this.#sendCredits -= 1;
+    let payload: Uint8Array;
+    try {
+      payload = this.#encode
+        ? this.#encode(chunk)
+        : toUint8Array(chunk as unknown as Uint8Array | ArrayBuffer | ArrayBufferView);
+    } catch (err) {
+      this.#releaseCredit();
+      throw err;
+    }
     const seq = ++this.#sendSeq;
     this.#transport.send({
       version: BINARY_FRAME_VERSION,
@@ -1037,6 +1044,7 @@ export class Channel<T = Uint8Array> implements AsyncIterable<T> {
     if (this.#receiveQueue.length > 0) {
       const value = this.#receiveQueue.shift()!;
       this.#ackConsumed(1);
+      this.#maybeFinishLifecycle();
       return Promise.resolve({ value, done: false });
     }
     if (this.#aborted) {
@@ -1053,6 +1061,12 @@ export class Channel<T = Uint8Array> implements AsyncIterable<T> {
   }
 
   #handleDataFrame(payload: Uint8Array): void {
+    if (this.#remoteClosed) {
+      this.abort(
+        new ChannelError("protocol", "received DATA frame after END", this.id),
+      );
+      return;
+    }
     const maxQueue = this.highWaterMark * 2;
     if (this.#readWaiters.length === 0 && this.#receiveQueue.length >= maxQueue) {
       this.abort(
@@ -1085,7 +1099,17 @@ export class Channel<T = Uint8Array> implements AsyncIterable<T> {
     if (!Number.isInteger(granted) || granted <= 0) return;
     this.#sendCredits = Math.min(this.highWaterMark, this.#sendCredits + granted);
     while (this.#sendCredits > 0 && this.#creditWaiters.length > 0) {
+      this.#sendCredits -= 1;
       this.#creditWaiters.shift()!.resolve();
+    }
+  }
+
+  #releaseCredit(): void {
+    if (this.#aborted || this.#localClosed) return;
+    if (this.#creditWaiters.length > 0) {
+      this.#creditWaiters.shift()!.resolve();
+    } else {
+      this.#sendCredits = Math.min(this.highWaterMark, this.#sendCredits + 1);
     }
   }
 
@@ -1130,6 +1154,11 @@ export class Channel<T = Uint8Array> implements AsyncIterable<T> {
       this.abort(err);
     } finally {
       this.#draining = false;
+      if (this.#receiveQueue.length > 0 && this.#messageListeners.size > 0 && !this.#aborted) {
+        void this.#drainToListeners();
+      } else {
+        this.#maybeFinishLifecycle();
+      }
     }
   }
 
@@ -1210,7 +1239,12 @@ export class Channel<T = Uint8Array> implements AsyncIterable<T> {
   }
 
   #maybeFinishLifecycle(): void {
-    if (this.#localClosed && this.#remoteClosed) {
+    if (
+      this.#localClosed &&
+      this.#remoteClosed &&
+      this.#receiveQueue.length === 0 &&
+      !this.#draining
+    ) {
       this.#detachAndClose();
     }
   }

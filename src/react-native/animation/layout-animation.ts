@@ -138,6 +138,9 @@ export function configureNext(
   if (pending) {
     pending.config = config;
     pending.callbacks.push(done);
+    clearTimeout(pending.timer);
+    const { observer } = pending;
+    pending.timer = setTimeout(() => drop(observer), WAIT_MS);
     return;
   }
   const elements = typeof document === "undefined" || typeof Element === "undefined" ||

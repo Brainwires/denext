@@ -237,18 +237,33 @@ function progressPusher(
 }
 
 /** One in-flight download or apply per target: a second answers `busy`. */
-function exclusive(): <T>(target: DesktopUpdateTarget, run: () => Promise<T>) => Promise<T> {
+function exclusive(): {
+  acquire(target: DesktopUpdateTarget): () => void;
+  run<T>(target: DesktopUpdateTarget, fn: () => Promise<T>): Promise<T>;
+} {
   const running = new Set<DesktopUpdateTarget>();
-  return async (target, run) => {
+  const acquire = (target: DesktopUpdateTarget): () => void => {
     if (running.has(target)) {
       throw new DesktopCapError("busy", `an update of the ${target} is already in progress`);
     }
     running.add(target);
-    try {
-      return await run();
-    } finally {
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
       running.delete(target);
-    }
+    };
+  };
+  return {
+    acquire,
+    run: async (target, fn) => {
+      const release = acquire(target);
+      try {
+        return await fn();
+      } finally {
+        release();
+      }
+    },
   };
 }
 
@@ -331,7 +346,7 @@ async function downloadApp(
 export function updatesCapability(options: UpdatesCapabilityOptions = {}): DesktopCapability {
   const uiApi = options.uiApi ?? UI_API;
   const appApi = options.appApi ?? APP_API;
-  const once = exclusive();
+  const lock = exclusive();
   const schedule = options.schedule ??
     ((install: () => Promise<void>) => void setTimeout(() => void install(), INSTALL_DELAY_MS));
   const log = options.log ?? ((message: string) => console.error(`desktop: ${message}`));
@@ -358,7 +373,7 @@ export function updatesCapability(options: UpdatesCapabilityOptions = {}): Deskt
           const target = targetArg(args);
           const runId = runIdArg(args);
           const push = (version: string) => progressPusher(ctx, runId, target, version);
-          return await once(target, async () => {
+          return await lock.run(target, async () => {
             try {
               return target === "ui"
                 ? await downloadUi(configured(options.ui, "ui"), uiApi, push)
@@ -373,16 +388,20 @@ export function updatesCapability(options: UpdatesCapabilityOptions = {}): Deskt
         permissions: { write: ["$APPDATA"] },
         handler: async (args) => {
           const target = targetArg(args);
-          return await once(target, async () => {
-            try {
-              if (target === "app") {
-                configured(options.app, "app");
-                // Refuse here what the install would refuse later: nothing staged in this run.
-                if (!await appApi.staged()) {
-                  throw new DesktopCapError("not_staged", "no verified app update is staged");
-                }
-                // Answer first, then quit: an install that quits before the response is sent
-                // would read as a failed call to the page whose update is in fact proceeding.
+          const release = lock.acquire(target);
+          let handedOff = false;
+          try {
+            if (target === "app") {
+              configured(options.app, "app");
+              // Refuse here what the install would refuse later: nothing staged in this run.
+              if (!await appApi.staged()) {
+                throw new DesktopCapError("not_staged", "no verified app update is staged");
+              }
+              // Answer first, then quit: an install that quits before the response is sent
+              // would read as a failed call to the page whose update is in fact proceeding.
+              // Hold the per-target lock across the scheduled delay until install() settles.
+              handedOff = true;
+              try {
                 schedule(async () => {
                   try {
                     const { quitting } = await appApi.install();
@@ -391,21 +410,28 @@ export function updatesCapability(options: UpdatesCapabilityOptions = {}): Deskt
                     }
                   } catch (err) {
                     log(`installing the app update failed: ${capError(err).message}`);
+                  } finally {
+                    release();
                   }
                 });
-                return { quitting: true, restartRequired: false };
+              } catch (err) {
+                handedOff = false;
+                throw err;
               }
-              const version = (args as { version?: unknown }).version;
-              if (typeof version !== "string" || version === "") {
-                throw new DesktopCapError("validation", "version must be the staged version");
-              }
-              await uiApi.apply(version, configured(options.ui, "ui"));
-              // The overlay is served from the next launch (the boot watchdog confirms it then).
-              return { quitting: false, restartRequired: true };
-            } catch (err) {
-              throw capError(err);
+              return { quitting: true, restartRequired: false };
             }
-          });
+            const version = (args as { version?: unknown }).version;
+            if (typeof version !== "string" || version === "") {
+              throw new DesktopCapError("validation", "version must be the staged version");
+            }
+            await uiApi.apply(version, configured(options.ui, "ui"));
+            // The overlay is served from the next launch (the boot watchdog confirms it then).
+            return { quitting: false, restartRequired: true };
+          } catch (err) {
+            throw capError(err);
+          } finally {
+            if (!handedOff) release();
+          }
         },
       },
     },

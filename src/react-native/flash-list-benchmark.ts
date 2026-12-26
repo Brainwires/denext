@@ -80,6 +80,7 @@ export function autoScroll(
   speedMultiplier = 1,
   cancellable: Cancellable = new Cancellable(),
 ): Promise<boolean> {
+  if (cancellable.isCancelled()) return Promise.resolve(false);
   return new Promise((resolve) => {
     scroll(fromX, fromY, false);
     const perMs = 7 * speedMultiplier;
@@ -244,6 +245,7 @@ async function scrollThereAndBack(
 ): Promise<void> {
   const move = (x: number, y: number): void => scrollTo(horizontal ? x : y);
   await autoScroll(move, 0, 0, toX, toY, speed, cancellable);
+  if (cancellable.isCancelled()) return;
   await autoScroll(move, toX, toY, 0, 0, speed, cancellable);
 }
 
@@ -257,7 +259,10 @@ async function runBenchmark(
   const monitor = new JSFPSMonitor();
   monitor.startTracking();
   try {
-    for (let i = 0; i < repeat; i++) await pass();
+    for (let i = 0; i < repeat; i++) {
+      if (cancellable.isCancelled()) break;
+      await pass();
+    }
   } catch (err) {
     monitor.stopAndGetData(); // a failed pass must not leave the frame loop counting
     throw err;
@@ -281,22 +286,34 @@ function useBenchmarkRunner(
   deps: readonly unknown[],
 ): { startBenchmark: () => void; isBenchmarkRunning: boolean } {
   const [isBenchmarkRunning, setRunning] = useState(false);
+  const runningRef = useRef(false);
+  const mountedRef = useRef(true);
   const cancellableRef = useRef<Cancellable | null>(null);
   const startBenchmark = useCallback(() => {
-    if (isBenchmarkRunning) return;
+    if (!mountedRef.current || runningRef.current) return;
+    validate();
     const cancellable = new Cancellable();
     cancellableRef.current = cancellable;
-    validate();
+    runningRef.current = true;
     setRunning(true);
     // A failed run still ends (another can start); its error is not swallowed.
-    run(cancellable).then(callback).finally(() => setRunning(false));
-  }, [callback, isBenchmarkRunning, ...deps]);
+    run(cancellable).then(callback).finally(() => {
+      if (cancellableRef.current === cancellable) cancellableRef.current = null;
+      runningRef.current = false;
+      if (mountedRef.current) setRunning(false);
+    });
+  }, [callback, ...deps]);
   useEffect(() => {
-    if (params.startManually) return;
-    const timer = setTimeout(() => startBenchmark(), params.startDelayInMs || 3000);
+    mountedRef.current = true;
+    const timer = params.startManually
+      ? undefined
+      : setTimeout(() => startBenchmark(), params.startDelayInMs || 3000);
     return () => {
-      clearTimeout(timer);
+      mountedRef.current = false;
+      if (timer !== undefined) clearTimeout(timer);
       cancellableRef.current?.cancel();
+      cancellableRef.current = null;
+      runningRef.current = false;
     };
   }, []);
   return { startBenchmark, isBenchmarkRunning };

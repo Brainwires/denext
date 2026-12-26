@@ -81,8 +81,10 @@ interface DeepLinkHub {
   startedAt: number;
   /** Whether the `appUrlOpen` copy of the launch URL was already dropped. */
   copyDropped: boolean;
-  /** A launch link that found no subscriber, for the next one. */
-  pending?: RawLink;
+  /** Links that arrived with no subscriber, drained FIFO to the next one. */
+  readonly pending: RawLink[];
+  /** Whether a microtask drain of `pending` is already queued. */
+  draining: boolean;
 }
 
 /** The `sessionStorage` key holding the last link delivered in this webview session. */
@@ -126,11 +128,26 @@ function rememberLink(url: string): void {
   }
 }
 
-/** Hand `link` to the subscribers, or keep it for the next one when there are none. */
+/** Drain buffered links FIFO while a subscriber is attached. */
+function drainPending(h: DeepLinkHub): void {
+  if (h.draining || h.pending.length === 0) return;
+  h.draining = true;
+  queueMicrotask(() => {
+    h.draining = false;
+    while (h.emit && h.pending.length > 0) {
+      h.emit(h.pending.shift()!);
+    }
+  });
+}
+
+/** Hand `link` to the subscribers, or enqueue it FIFO when none are attached (or draining). */
 function dispatch(h: DeepLinkHub, link: RawLink): void {
   rememberLink(link.url);
-  if (h.emit) h.emit(link);
-  else h.pending = link;
+  if (h.emit && h.pending.length === 0) h.emit(link);
+  else {
+    h.pending.push(link);
+    if (h.emit) drainPending(h);
+  }
 }
 
 /**
@@ -187,6 +204,8 @@ function deepLinkHub(): DeepLinkHub {
     buffer: [],
     startedAt: 0,
     copyDropped: false,
+    pending: [],
+    draining: false,
   };
 }
 
@@ -243,11 +262,7 @@ function subscribe(
   const h = deepLinkHub();
   const stop = h.fanout.subscribe((link, once) => deliver(link, once, callback, options()));
   requestLaunch(h, plugin);
-  const pending = h.pending;
-  if (pending) {
-    h.pending = undefined;
-    queueMicrotask(() => h.emit ? h.emit(pending) : (h.pending = pending));
-  }
+  if (h.pending.length > 0) drainPending(h);
   return stop;
 }
 

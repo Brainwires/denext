@@ -219,10 +219,26 @@ function dismissalOf(policy: LiveActivityDismissalPolicy | undefined) {
   return typeof policy === "object" && policy !== null ? policy.after : policy ?? "default";
 }
 
+/** A push-token listener registered while the activity is still starting. */
+interface PendingTokenListener {
+  readonly listener: (event: PushTokenEvent) => void;
+  readonly buffered: Array<{ id: string; token: string }>;
+}
+
+/** The explicit lifecycle state of a {@linkcode LiveActivity}. */
+type ActivityState =
+  | {
+    kind: "starting";
+    readonly ready: Promise<string>;
+    readonly pendingListeners: Set<PendingTokenListener>;
+  }
+  | { kind: "active"; readonly id: string; readonly ready: Promise<string> }
+  | { kind: "ended"; readonly id: string; readonly ready: Promise<string> }
+  | { kind: "failed"; readonly ready: Promise<string> };
+
 /** A running Live Activity. */
 export class LiveActivity<T extends object = object> {
-  #id = "";
-  readonly #ready: Promise<string>;
+  #state: ActivityState;
 
   /**
    * Create it.
@@ -230,11 +246,33 @@ export class LiveActivity<T extends object = object> {
    * @param id The activity's id, or the promise of it while it is starting.
    */
   constructor(id: string | Promise<string>) {
-    if (typeof id === "string") this.#id = id;
-    this.#ready = Promise.resolve(id);
-    this.#ready.then(
-      (value) => void (this.#id = value),
-      (err) => report("Live Activity start", err),
+    if (typeof id === "string") {
+      this.#state = { kind: "active", id, ready: Promise.resolve(id) };
+      return;
+    }
+    const ready = Promise.resolve(id);
+    const pendingListeners = new Set<PendingTokenListener>();
+    this.#state = { kind: "starting", ready, pendingListeners };
+    ready.then(
+      (value) => {
+        if (this.#state.kind !== "starting") return;
+        const pending = this.#state.pendingListeners;
+        this.#state = { kind: "active", id: value, ready };
+        for (const entry of pending) {
+          for (const item of entry.buffered) {
+            if (item.id === value) entry.listener({ activityId: value, pushToken: item.token });
+          }
+          entry.buffered.length = 0;
+        }
+        pending.clear();
+      },
+      (err) => {
+        if (this.#state.kind === "starting") {
+          this.#state.pendingListeners.clear();
+          this.#state = { kind: "failed", ready };
+        }
+        report("Live Activity start", err);
+      },
     );
   }
 
@@ -244,7 +282,7 @@ export class LiveActivity<T extends object = object> {
    * @returns The id; `""` until ActivityKit has started it.
    */
   getId(): string {
-    return this.#id;
+    return this.#state.kind === "active" || this.#state.kind === "ended" ? this.#state.id : "";
   }
 
   /**
@@ -255,7 +293,7 @@ export class LiveActivity<T extends object = object> {
    * @returns A promise that settles once ActivityKit has it.
    */
   async update(props: T, _staleDate?: Date): Promise<void> {
-    await updateLiveActivity(await this.#ready, props as LiveActivityValues);
+    await updateLiveActivity(await this.#state.ready, props as LiveActivityValues);
   }
 
   /**
@@ -271,11 +309,12 @@ export class LiveActivity<T extends object = object> {
     props?: T,
     _contentDate?: Date,
   ): Promise<void> {
-    const id = await this.#ready;
+    const id = await this.#state.ready;
     await endLiveActivity(id, {
       ...(props === undefined ? {} : { state: props as LiveActivityValues }),
       dismissal: dismissalOf(dismissalPolicy),
     });
+    this.#state = { kind: "ended", id, ready: this.#state.ready };
     onEnded.get(this)?.();
   }
 
@@ -286,7 +325,7 @@ export class LiveActivity<T extends object = object> {
    */
   async getPushToken(): Promise<string | null> {
     try {
-      return await liveActivityPushToken(await this.#ready, { timeoutMs: 0 });
+      return await liveActivityPushToken(await this.#state.ready, { timeoutMs: 0 });
     } catch (err) {
       if (noToken(err)) return null;
       throw err;
@@ -300,9 +339,28 @@ export class LiveActivity<T extends object = object> {
    * @returns A subscription to remove.
    */
   addPushTokenListener(listener: (event: PushTokenEvent) => void): Subscription {
-    return subscription(onLiveActivityPushToken(({ id, token }) => {
-      if (id === this.#id) listener({ activityId: id, pushToken: token });
-    }));
+    if (this.#state.kind === "failed" || this.#state.kind === "ended") {
+      return subscription(() => {});
+    }
+    const pendingEntry: PendingTokenListener | null = this.#state.kind === "starting"
+      ? { listener, buffered: [] }
+      : null;
+    if (pendingEntry && this.#state.kind === "starting") {
+      this.#state.pendingListeners.add(pendingEntry);
+    }
+    const stop = onLiveActivityPushToken(({ id, token }) => {
+      if (this.#state.kind === "starting") {
+        pendingEntry?.buffered.push({ id, token });
+      } else if (this.#state.kind === "active" && id === this.#state.id) {
+        listener({ activityId: id, pushToken: token });
+      }
+    });
+    return subscription(() => {
+      if (pendingEntry && this.#state.kind === "starting") {
+        this.#state.pendingListeners.delete(pendingEntry);
+      }
+      stop();
+    });
   }
 }
 
@@ -311,7 +369,8 @@ export class LiveActivityFactory<T extends object = object> {
   /** The Live Activity name (its `--name`). */
   readonly name: string;
   #instances: LiveActivity<T>[] = [];
-  #refreshing = false;
+  #epoch = 0;
+  #refreshState: "idle" | "refreshing" | "stale" = "idle";
 
   /**
    * Create it, and read the activities of this name already running.
@@ -346,8 +405,12 @@ export class LiveActivityFactory<T extends object = object> {
         ? startLiveActivity(this.name, {}, state)
         : Promise.reject(err)
     );
+    this.#epoch++;
     const activity = this.#track(new LiveActivity<T>(id));
-    id.catch(() => this.#drop(activity));
+    id.then(
+      () => void this.#epoch++,
+      () => this.#drop(activity),
+    );
     return activity;
   }
 
@@ -369,21 +432,34 @@ export class LiveActivityFactory<T extends object = object> {
   }
 
   #drop(activity: LiveActivity<T>): void {
+    this.#epoch++;
     this.#instances = this.#instances.filter((a) => a !== activity);
   }
 
   #refresh(): void {
     // A plugin installed before list() existed cannot tell what runs: keep what is known.
-    if (this.#refreshing || !nativePlugin("DenextLiveActivity", ["list"])) return;
-    this.#refreshing = true;
+    if (!nativePlugin("DenextLiveActivity", ["list"])) return;
+    if (this.#refreshState !== "idle") {
+      this.#refreshState = "stale";
+      return;
+    }
+    this.#refreshState = "refreshing";
+    const startEpoch = this.#epoch;
     listLiveActivities().then((running) => {
+      if (this.#epoch !== startEpoch) {
+        // Local start/end occurred while list() was in flight: discard this stale snapshot.
+        this.#refreshState = "stale";
+        return;
+      }
       const ids = new Set(running.filter((a) => a.name === this.name).map((a) => a.id));
       // Keep the ones still starting (no id yet) and the ones still running.
       this.#instances = this.#instances.filter((a) => a.getId() === "" || ids.has(a.getId()));
       const known = new Set(this.#instances.map((a) => a.getId()));
       for (const id of ids) if (!known.has(id)) this.#track(new LiveActivity<T>(id));
     }).catch((err) => report("listing Live Activities", err)).finally(() => {
-      this.#refreshing = false;
+      const rerun = this.#refreshState === "stale";
+      this.#refreshState = "idle";
+      if (rerun) this.#refresh();
     });
   }
 }

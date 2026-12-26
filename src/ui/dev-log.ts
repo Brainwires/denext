@@ -24,6 +24,9 @@
  */
 const MAX_LINES = 500;
 
+/** Maximum distinct project directories retained in memory before evicting the oldest. */
+const MAX_PROJECTS = 64;
+
 /** Project directory → its dev server's recent output. */
 const logs = new Map<string, string[]>();
 
@@ -34,10 +37,18 @@ const logs = new Map<string, string[]>();
  * @param line The line, as `runDeno` decoded it.
  */
 export function recordDevLine(dir: string, line: string): void {
-  const lines = logs.get(dir) ?? [];
+  const existing = logs.get(dir);
+  const lines = existing ?? [];
   lines.push(line);
   if (lines.length > MAX_LINES) lines.splice(0, lines.length - MAX_LINES);
+  // Refresh insertion order so active projects stay at the tail of the LRU map.
+  if (existing !== undefined) logs.delete(dir);
   logs.set(dir, lines);
+  while (logs.size > MAX_PROJECTS) {
+    const oldest = logs.keys().next().value;
+    if (oldest === undefined) break;
+    logs.delete(oldest);
+  }
 }
 
 /**

@@ -758,7 +758,10 @@ function act<K extends keyof BrowserWindowLike>(
  * (another window is open, or the app stays alive).
  */
 function finishClose(s: WindowState): void {
+  if (s.closed) return;
+  s.closed = true;
   s.guard = false;
+  s.guardQuitOnly = false;
   s.pending = undefined;
   try {
     if (typeof s.win?.close === "function") s.win.close();
@@ -1251,8 +1254,14 @@ function windowCloseAndDragMethods(s: WindowState): DesktopCapability["methods"]
         s.guard = enabled;
         s.guardQuitOnly = enabled && quitOnly;
         if (!enabled) {
+          const pending = s.pending;
           s.pending = undefined;
-          quitStateOf(s.api).approved.delete(s);
+          const q = quitStateOf(s.api);
+          q.approved.delete(s);
+          if (pending?.reason === "quit") {
+            q.approved.clear();
+            s.api?.cancelQuit?.();
+          }
         }
         return null;
       },

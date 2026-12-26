@@ -254,18 +254,21 @@ export const NOT_NEEDED_PERMISSION: {
 export interface Emitter<T> {
   /** Call every listener with `value`; a throwing listener does not stop the others. */
   emit(value: T): void;
-  /** Add `listener`; `onFirst` runs when the set goes from empty to one. */
+  /** Add `listener`; `start` runs when the emitter becomes active. */
   subscribe(listener: (value: T) => void): Subscription;
+  /** Keep the emitter's backing feed active without adding a listener. */
+  retain(): Subscription;
   /** How many listeners there are. */
   readonly size: number;
 }
 
 /**
- * A listener set. `start` runs when the first listener arrives and returns the stop that
- * runs when the last one leaves (a native listener shared by every subscriber).
+ * A listener set. `start` runs when the first listener or `retain()` arrives and returns the stop
+ * that runs when the last one leaves (a native listener shared by every subscriber).
  */
 export function createEmitter<T>(start?: (emit: (value: T) => void) => () => void): Emitter<T> {
   const listeners = new Set<(value: T) => void>();
+  let holds = 0;
   let stop: (() => void) | undefined;
   const emit = (value: T) => {
     for (const listener of [...listeners]) {
@@ -278,17 +281,32 @@ export function createEmitter<T>(start?: (emit: (value: T) => void) => () => voi
       }
     }
   };
+  const ensureStarted = () => {
+    if (!stop && start) stop = start(emit);
+  };
+  const maybeStop = () => {
+    if (listeners.size === 0 && holds === 0 && stop) {
+      const cleanup = stop;
+      stop = undefined;
+      cleanup();
+    }
+  };
   return {
     emit,
     subscribe(listener) {
       listeners.add(listener);
-      if (listeners.size === 1 && start) stop = start(emit);
+      ensureStarted();
       return subscription(() => {
         listeners.delete(listener);
-        if (listeners.size === 0) {
-          stop?.();
-          stop = undefined;
-        }
+        maybeStop();
+      });
+    },
+    retain() {
+      holds++;
+      ensureStarted();
+      return subscription(() => {
+        holds--;
+        maybeStop();
       });
     },
     get size() {

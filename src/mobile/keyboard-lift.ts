@@ -122,6 +122,61 @@ function withPin(state: { padding: number; shift: number }, pinned: boolean): Li
   return pinned ? { ...state, pinned: true } : state;
 }
 
+/** Explicit lift phase distinguishing `"idle"` from `"open-unlifted"` (even at padding 0). */
+type LiftPhase =
+  | { readonly kind: "idle" }
+  | { readonly kind: "regrowing"; readonly owed: number }
+  | {
+    readonly kind: "open-lifted";
+    readonly padding: number;
+    readonly shift: number;
+    readonly pinned: boolean;
+  }
+  | { readonly kind: "open-unlifted"; readonly padding: number };
+
+/**
+ * States produced while the keyboard is up, unlifted, and with padding 0 (after the shell's
+ * resize absorbed all room): distinguished from {@linkcode NO_LIFT} without adding enumerable
+ * fields to {@linkcode LiftState}.
+ */
+const openUnliftedStates = new WeakSet<LiftState>();
+
+/** Classify `state` into an explicit {@linkcode LiftPhase}. */
+function phaseOf(state: LiftState): LiftPhase {
+  if (state.shift >= 0) {
+    return {
+      kind: "open-lifted",
+      padding: state.padding,
+      shift: state.shift,
+      pinned: state.pinned === true,
+    };
+  }
+  if (state.padding > 0 || openUnliftedStates.has(state)) {
+    return { kind: "open-unlifted", padding: state.padding };
+  }
+  if (state.regrow !== undefined && state.regrow > 0) {
+    return { kind: "regrowing", owed: state.regrow };
+  }
+  return { kind: "idle" };
+}
+
+/** Project a {@linkcode LiftPhase} back to the public {@linkcode LiftState} shape. */
+function stateOf(phase: LiftPhase): LiftState {
+  switch (phase.kind) {
+    case "idle":
+      return NO_LIFT;
+    case "regrowing":
+      return { ...NO_LIFT, regrow: phase.owed };
+    case "open-lifted":
+      return withPin({ padding: phase.padding, shift: phase.shift }, phase.pinned);
+    case "open-unlifted": {
+      const state: LiftState = { padding: phase.padding, shift: -1 };
+      if (phase.padding === 0) openUnliftedStates.add(state);
+      return state;
+    }
+  }
+}
+
 /**
  * One keyboard change: the new state, and the px to scroll the content by (positive moves it
  * up). A pinned list's scroll is the hook's to keep at the end; the step only says whether it
@@ -142,28 +197,40 @@ export function liftStep(
   inverted = false,
   change: LiftChange = {},
 ): { state: LiftState; scrollBy: number } {
+  const phase = phaseOf(state);
   const up = change.up ?? effective > 0;
-  if (!up) return closeStep(state, behavior, inverted, change);
+  if (!up) return closeStep(phase, behavior, inverted, change);
   const absorbed = Math.max(0, change.absorbed ?? 0);
-  if (effective === state.padding && absorbed === 0) return { state, scrollBy: 0 };
-  if (state.padding === 0 && state.shift < 0) {
+  if (phase.kind === "idle" || phase.kind === "regrowing") {
+    if (effective === 0 && absorbed === 0 && change.up !== true) return { state, scrollBy: 0 };
     return openStep(effective, behavior, metrics, inverted);
   }
+  if (effective === phase.padding && absorbed === 0) return { state, scrollBy: 0 };
   // The keyboard's own move (another height: the suggestion bar), which a lifted list follows;
   // what the shell's resize took shrank the scroll view as the room gave way, so nothing moves.
-  const lifted = state.shift >= 0;
-  const moved = effective - state.padding + absorbed;
-  const shift = lifted ? state.shift + moved : -1;
-  const pinned = !!state.pinned && isAtEnd(metrics, false, absorbed);
+  const lifted = phase.kind === "open-lifted";
+  const moved = effective - phase.padding + absorbed;
+  if (phase.kind === "open-lifted") {
+    const pinned = phase.pinned && isAtEnd(metrics, false, absorbed);
+    return {
+      state: stateOf({
+        kind: "open-lifted",
+        padding: effective,
+        shift: phase.shift + moved,
+        pinned,
+      }),
+      scrollBy: scrollFor(true, moved, inverted),
+    };
+  }
   return {
-    state: withPin({ padding: effective, shift }, pinned),
+    state: stateOf({ kind: "open-unlifted", padding: effective }),
     scrollBy: scrollFor(lifted, moved, inverted),
   };
 }
 
 /** {@linkcode NO_LIFT}, still waiting for the shell to grow the app back by `regrow` px. */
 function regrowing(regrow: number): LiftState {
-  return regrow > 0 ? { ...NO_LIFT, regrow } : NO_LIFT;
+  return regrow > 0 ? stateOf({ kind: "regrowing", owed: regrow }) : NO_LIFT;
 }
 
 /**
@@ -173,22 +240,28 @@ function regrowing(regrow: number): LiftState {
  * the app back after will-hide, and the list scrolls back by it then, so its rows stay put.
  */
 function closeStep(
-  state: LiftState,
+  phase: LiftPhase,
   behavior: KeyboardLiftBehavior,
   inverted: boolean,
   change: LiftChange,
 ): { state: LiftState; scrollBy: number } {
-  const lifted = state.shift >= 0;
   const resized = Math.max(0, change.resized ?? 0);
-  // What the shell still owes: from the hide, or from an earlier report since.
-  const owed = state.regrow ?? (change.wasUp && inverted && !lifted ? resized : 0);
-  const grown = Math.max(0, owed - resized);
-  if (state.padding === 0 && !lifted) {
-    return { state: regrowing(owed - grown), scrollBy: grown > 0 ? -grown : 0 };
+  if (phase.kind === "idle") return { state: NO_LIFT, scrollBy: 0 };
+  if (phase.kind === "regrowing") {
+    const grown = Math.max(0, phase.owed - resized);
+    return { state: regrowing(phase.owed - grown), scrollBy: grown > 0 ? -grown : 0 };
   }
-  const scrollBy = inverted
-    ? scrollFor(lifted, -state.padding, true)
-    : scrollFor(lifted && behavior !== "persistent", -state.shift, false);
+  if (phase.kind === "open-lifted") {
+    const scrollBy = inverted
+      ? scrollFor(true, -phase.padding, true)
+      : scrollFor(behavior !== "persistent", -phase.shift, false);
+    return { state: NO_LIFT, scrollBy };
+  }
+  // Open-unlifted: an inverted list scrolled past its room; what the shell's resize took is
+  // owed until the shell grows the app back.
+  const owed = (change.wasUp || phase.padding === 0) && inverted ? resized : 0;
+  if (phase.padding === 0) return { state: regrowing(owed), scrollBy: 0 };
+  const scrollBy = inverted ? scrollFor(false, -phase.padding, true) : 0;
   return { state: regrowing(owed), scrollBy };
 }
 
@@ -200,10 +273,16 @@ function openStep(
   inverted: boolean,
 ): { state: LiftState; scrollBy: number } {
   const lift = liftsOnOpen(behavior, metrics, inverted);
-  const pinned = lift && !inverted && isAtEnd(metrics);
+  if (lift) {
+    const pinned = !inverted && isAtEnd(metrics);
+    return {
+      state: stateOf({ kind: "open-lifted", padding: effective, shift: effective, pinned }),
+      scrollBy: scrollFor(true, effective, inverted),
+    };
+  }
   return {
-    state: withPin({ padding: effective, shift: lift ? effective : -1 }, pinned),
-    scrollBy: scrollFor(lift, effective, inverted),
+    state: stateOf({ kind: "open-unlifted", padding: effective }),
+    scrollBy: scrollFor(false, effective, inverted),
   };
 }
 
@@ -317,15 +396,25 @@ export function useKeyboardLift(node: () => unknown, options: KeyboardLiftOption
       } else if (step.scrollBy < 0 && el) {
         // Moving up needs the room rendered first; moving down goes before the room shrinks.
         el.scrollTop += step.scrollBy;
-      } else pending.current += step.scrollBy;
-      setPadding(step.state.padding);
+      } else if (step.scrollBy > 0) {
+        pending.current += step.scrollBy;
+      }
+      if (step.state.padding === prev.padding) {
+        // Padding did not change, so `useLayoutEffect([padding])` will not run: flush pending now.
+        const by = pending.current;
+        if (by !== 0 && el) {
+          pending.current = 0;
+          el.scrollTop += by;
+        }
+      } else {
+        setPadding(step.state.padding);
+      }
     });
     // Nothing covers the page where the WebView shrinks around the keyboard (Android): a list
     // at its end as its view shrinks is put back at its end.
     const stopShrink = watchLayoutShrink((by) => {
-      const s = state.current;
       const el = metricsOf(nodeRef.current());
-      const idle = last.height === 0 && s.padding === 0 && s.shift < 0;
+      const idle = last.height === 0 && phaseOf(state.current).kind === "idle";
       if (el && idle && pinsOnShrink(latest.current, el, by)) toEnd(el);
     });
     return () => {

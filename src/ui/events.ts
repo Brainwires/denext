@@ -109,15 +109,17 @@ export function sseProcess(
   const writer = writable.getWriter();
   const gone = new AbortController();
   writer.closed.catch(() => gone.abort());
-  const frame = boundedFrames(writer, gone);
-  for (const line of options.prelude ?? []) frame(line);
+  const sink = boundedFrames(writer, gone);
+  for (const line of options.prelude ?? []) sink.send(line);
   let code: number | null = null;
-  start(frame, runSignal(options.signal, gone.signal))
+  start(sink.send, runSignal(options.signal, gone.signal))
     .then((run) => {
       code = typeof run === "number" ? run : run.code;
-      frame(exitLine(run));
+      sink.closeWith(exitLine(run));
     })
-    .catch((error) => frame(`— failed: ${error instanceof Error ? error.message : String(error)}`))
+    .catch((error) =>
+      sink.closeWith(`— failed: ${error instanceof Error ? error.message : String(error)}`)
+    )
     .finally(() => {
       options.settled?.(code);
       writer.close().catch(() => {/* already closed by the client */});
@@ -130,26 +132,48 @@ function runSignal(shutdown: AbortSignal | undefined, gone: AbortSignal): AbortS
   return shutdown ? AbortSignal.any([shutdown, gone]) : gone;
 }
 
+/** Explicit lifecycle of a bounded SSE frame sink. */
+type SinkState = "open" | "closing" | "aborted";
+
 /**
  * The frame sink for one stream, bounded by {@linkcode MAX_PENDING_FRAMES}. Every write is
  * awaited (so back-pressure is real), and a reader that lets the queue run past the bound is
  * dropped — the alternative is an unbounded buffer for a page nobody is reading.
+ *
+ * The terminal exit/failure frame goes through {@linkcode closeWith}, which bypasses the
+ * in-flight ceiling when the stream has not already overflowed so a child that emits exactly
+ * `MAX_PENDING_FRAMES` lines before exiting does not lose its exit frame to an abort.
  */
 function boundedFrames(
   writer: WritableStreamDefaultWriter<Uint8Array>,
   gone: AbortController,
-): (line: string) => void {
+): { send: (line: string) => void; closeWith: (line: string) => void } {
   const encoder = new TextEncoder();
+  let state: SinkState = "open";
   let pending = 0;
-  return (line: string): void => {
-    if (gone.signal.aborted) return;
-    if (pending >= MAX_PENDING_FRAMES) {
-      gone.abort();
-      writer.abort().catch(() => {/* already errored */});
-      return;
-    }
+  const enqueue = (line: string): void => {
     pending++;
     writer.write(encoder.encode(frameOf(line)))
-      .then(() => pending--, () => gone.abort());
+      .then(() => pending--, () => {
+        state = "aborted";
+        gone.abort();
+      });
+  };
+  return {
+    send(line: string): void {
+      if (state !== "open" || gone.signal.aborted) return;
+      if (pending >= MAX_PENDING_FRAMES) {
+        state = "aborted";
+        gone.abort();
+        writer.abort().catch(() => {/* already errored */});
+        return;
+      }
+      enqueue(line);
+    },
+    closeWith(line: string): void {
+      if (state !== "open" || gone.signal.aborted) return;
+      state = "closing";
+      enqueue(line);
+    },
   };
 }

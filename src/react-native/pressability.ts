@@ -112,6 +112,7 @@ class Pressability {
   #activatedAt = 0;
   #timers = new Set<ReturnType<typeof setTimeout>>();
   #pressInTimer: ReturnType<typeof setTimeout> | undefined;
+  #pressOutTimer: ReturnType<typeof setTimeout> | undefined;
   #longTimer: ReturnType<typeof setTimeout> | undefined;
   #hoverTimer: ReturnType<typeof setTimeout> | undefined;
   #hovered = false;
@@ -128,7 +129,12 @@ class Pressability {
   reset(): void {
     for (const t of this.#timers) clearTimeout(t);
     this.#timers.clear();
-    this.#pressInTimer = this.#longTimer = this.#hoverTimer = undefined;
+    this.#pressInTimer =
+      this.#pressOutTimer =
+      this.#longTimer =
+      this.#hoverTimer =
+        undefined;
+    this.#hovered = false;
     this.#state = "idle";
   }
 
@@ -153,6 +159,8 @@ class Pressability {
   }
 
   #deactivate(event: PressEvent): void {
+    this.#cancel(this.#pressOutTimer);
+    this.#pressOutTimer = undefined;
     const { onPressOut } = this.config;
     if (!onPressOut) return;
     const held = Date.now() - this.#activatedAt;
@@ -160,14 +168,20 @@ class Pressability {
       delay(this.config.minPressDuration, 0, MIN_PRESS_DURATION) - held,
       delay(this.config.delayPressOut),
     );
-    if (wait > 0) this.#later(() => onPressOut(event), wait);
-    else onPressOut(event);
+    if (wait > 0) {
+      this.#pressOutTimer = this.#later(() => {
+        this.#pressOutTimer = undefined;
+        onPressOut(event);
+      }, wait);
+    } else onPressOut(event);
   }
 
   #grant(event: PressEvent): boolean {
     event.persist?.();
     this.#cancel(this.#pressInTimer);
+    this.#cancel(this.#pressOutTimer);
     this.#cancel(this.#longTimer);
+    this.#pressInTimer = this.#pressOutTimer = this.#longTimer = undefined;
     this.#state = "pending";
     const pressIn = delay(this.config.delayPressIn);
     const toActive = (): void => {
@@ -208,14 +222,29 @@ class Pressability {
   }
 
   #hover(event: PressEvent, inside: boolean): void {
-    if (inside === this.#hovered) return;
-    this.#hovered = inside;
     this.#cancel(this.#hoverTimer);
-    const cb = inside ? this.config.onHoverIn : this.config.onHoverOut;
-    if (!cb) return;
-    const wait = delay(inside ? this.config.delayHoverIn : this.config.delayHoverOut);
-    if (wait > 0) this.#hoverTimer = this.#later(() => cb(event), wait);
-    else cb(event);
+    this.#hoverTimer = undefined;
+    if (inside) {
+      if (this.#hovered) return;
+      const enter = (): void => {
+        this.#hoverTimer = undefined;
+        this.#hovered = true;
+        this.config.onHoverIn?.(event);
+      };
+      const wait = delay(this.config.delayHoverIn);
+      if (wait > 0) this.#hoverTimer = this.#later(enter, wait);
+      else enter();
+      return;
+    }
+    if (!this.#hovered) return;
+    const leave = (): void => {
+      this.#hoverTimer = undefined;
+      this.#hovered = false;
+      this.config.onHoverOut?.(event);
+    };
+    const wait = delay(this.config.delayHoverOut);
+    if (wait > 0) this.#hoverTimer = this.#later(leave, wait);
+    else leave();
   }
 
   #makeHandlers(): PressabilityEventHandlers {

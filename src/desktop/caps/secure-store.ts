@@ -720,10 +720,39 @@ interface LegacyMove {
   moved: boolean;
 }
 
+/** Error used when a caller's own AbortSignal fires while awaiting a shared promise. */
+function abortError(signal: AbortSignal): Error {
+  return signal.reason instanceof Error
+    ? signal.reason
+    : new DOMException("The operation was aborted.", "AbortError");
+}
+
+/** Wait for `promise`, or reject promptly on `signal` without aborting the shared `promise`. */
+function awaitWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(abortError(signal));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(abortError(signal));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
 /**
  * Whether this is a one-time move's moving launch: `marker` was absent from `store` when first
  * asked (this launch then writes it). Asked once per process (`holder.moving` keeps the answer); a
  * failed read is asked again on the next call. `onFound` runs when the marker is there.
+ *
+ * The shared marker probe runs on its own non-caller AbortSignal so caller 1 aborting cannot
+ * abort or poison the shared promise for concurrent callers.
  */
 function markerMovingLaunch(
   holder: { moving: Promise<boolean> | undefined },
@@ -732,26 +761,29 @@ function markerMovingLaunch(
   signal: AbortSignal,
   onFound: () => void = () => {},
 ): Promise<boolean> {
-  if (holder.moving) return holder.moving;
-  const asked = (async () => {
-    if ((await store.get(marker, signal)) !== null) {
-      onFound();
-      return false;
-    }
-    // A marker that can't be written is written by the next launch instead.
-    await store.set(marker, LEGACY_MOVED_VALUE, signal).catch(() => {});
-    return true;
-  })();
-  holder.moving = asked;
-  asked.catch(() => {
-    if (holder.moving === asked) holder.moving = undefined;
-  });
-  return asked;
+  if (signal.aborted) return Promise.reject(abortError(signal));
+  if (!holder.moving) {
+    const sharedSignal = new AbortController().signal;
+    const asked = (async () => {
+      if ((await store.get(marker, sharedSignal)) !== null) {
+        onFound();
+        return false;
+      }
+      // A marker that can't be written is written by the next launch instead.
+      await store.set(marker, LEGACY_MOVED_VALUE, sharedSignal).catch(() => {});
+      return true;
+    })();
+    holder.moving = asked;
+    asked.catch(() => {
+      if (holder.moving === asked) holder.moving = undefined;
+    });
+  }
+  return awaitWithSignal(holder.moving, signal);
 }
 
 /** Whether this is the moving launch (see {@linkcode LegacyMove.moving}). */
 function movingLaunch(st: LegacyMove, signal: AbortSignal): Promise<boolean> {
-  return markerMovingLaunch(st, st.runtime, LEGACY_MOVED_MARKER, signal, () => st.moved = true);
+  return markerMovingLaunch(st, st.runtime, LEGACY_MOVED_MARKER, signal, () => (st.moved = true));
 }
 
 /**
@@ -883,14 +915,23 @@ async function migratingGet(
 }
 
 /** {@linkcode migratingBackend}'s `set`. */
-function migratingSet(
+async function migratingSet(
   st: LegacyMove,
   key: string,
   b64: string,
   signal: AbortSignal,
 ): Promise<void> {
-  if (st.settled.has(key)) return st.runtime.set(key, b64, signal);
-  return st.moved ? writeAfterMove(st, key, b64, signal) : migrateOnWrite(st, key, b64, signal);
+  if (st.settled.has(key)) return await st.runtime.set(key, b64, signal);
+  if (!st.moved) {
+    const moving = await movingLaunch(st, signal).catch((err) => {
+      if (signal.aborted) throw err;
+      return true;
+    });
+    if (!moving) st.moved = true;
+  }
+  return await (st.moved
+    ? writeAfterMove(st, key, b64, signal)
+    : migrateOnWrite(st, key, b64, signal));
 }
 
 /** {@linkcode migratingBackend}'s `delete`. */

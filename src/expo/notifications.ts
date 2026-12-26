@@ -466,6 +466,7 @@ export async function unregisterForNotificationsAsync(): Promise<void> {
 }
 
 let handler: NotificationHandler | null = null;
+let handlerHold: Subscription | null = null;
 let receivedEmitter: Emitter<Notification> | undefined;
 
 /** The received-notification fan-out, sharing one `denext/mobile` subscription. */
@@ -503,7 +504,12 @@ function runHandler(notification: Notification): void {
  */
 export function setNotificationHandler(next: NotificationHandler | null): void {
   handler = next;
-  if (next) received();
+  if (next) {
+    handlerHold ??= received().retain();
+  } else {
+    handlerHold?.remove();
+    handlerHold = null;
+  }
 }
 
 /**

@@ -34,7 +34,7 @@
  * @module
  */
 
-import { useEffect, useMemo, useState } from "../runtime/hooks.ts";
+import { useEffect, useMemo, useRef, useState } from "../runtime/hooks.ts";
 import { applicationId } from "./application.ts";
 import {
   AccessTokenRequest,
@@ -174,23 +174,33 @@ export function useAuthRequest(
     windowFeatures: WINDOW_FEATURES,
   });
   const [fullResult, setFullResult] = useState<AuthSessionResult | null>(null);
-  const exchange = config.shouldAutoExchangeCode ??
-    (result?.type === "success" && !!result.params.code && !result.authentication);
+  const mountedRef = useRef(true);
   useEffect(() => {
-    let mounted = true;
+    mountedRef.current = true;
+    return () => void (mountedRef.current = false);
+  }, []);
+  const latestResult = useRef<AuthSessionResult | null>(result);
+  latestResult.current = result;
+  const consumedCodes = useRef<Set<string>>(new Set());
+  const exchange = (config.shouldAutoExchangeCode ?? true) &&
+    result?.type === "success" && !!result.params.code && !result.authentication;
+  useEffect(() => {
     if (!exchange || result?.type !== "success") {
       setFullResult(result);
       return;
     }
+    const code = result.params.code;
+    if (consumedCodes.current.has(code)) return;
+    consumedCodes.current.add(code);
     new AccessTokenRequest({
       clientId,
       clientSecret: config.clientSecret,
       redirectUri,
       scopes: config.scopes,
-      code: result.params.code ?? "",
+      code,
       extraParams: { code_verifier: request?.codeVerifier ?? "" },
     }).performAsync(discovery).then((authentication) => {
-      if (!mounted) return;
+      if (!mountedRef.current || latestResult.current !== result) return;
       setFullResult({
         ...result,
         params: {
@@ -201,14 +211,13 @@ export function useAuthRequest(
         authentication,
       });
     }, (error: Error & { code?: string; description?: string }) => {
-      if (!mounted) return;
+      if (!mountedRef.current || latestResult.current !== result) return;
       const failure = new AuthError({
         error: error.code ?? "token_exchange_failed",
         error_description: error.description ?? error.message,
       });
       setFullResult({ ...result, type: "error", errorCode: failure.code, error: failure });
     });
-    return () => void (mounted = false);
   }, [clientId, redirectUri, exchange, config.clientSecret, request?.codeVerifier, result]);
   return [request, fullResult, promptAsync];
 }

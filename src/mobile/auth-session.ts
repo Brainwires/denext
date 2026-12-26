@@ -218,13 +218,26 @@ const RESERVED_SCHEMES: readonly string[] = [
   "capacitor",
 ];
 
-/** Whether a session is open (in this page); one at a time. */
-let active = false;
-/** The open native session's callback scheme, claimed from deep-link routing. */
-let claimedScheme: string | undefined;
-/** The last native callback URL, claimed until `claimedUntil`. */
-let claimedUrl: string | undefined;
-let claimedUntil = 0;
+/**
+ * Unified auth session state: one active session at a time with a unique ID, its deep-link
+ * scheme claim (while active), and the most recent callback URL claim (for {@linkcode CLAIM_MS}).
+ */
+type AuthSessionState =
+  | {
+    readonly kind: "idle";
+    readonly claimedUrl?: string;
+    readonly claimedUntil: number;
+  }
+  | {
+    readonly kind: "active";
+    readonly id: number;
+    readonly scheme?: string;
+    readonly claimedUrl?: string;
+    readonly claimedUntil: number;
+  };
+
+let nextSessionId = 0;
+let sessionState: AuthSessionState = { kind: "idle", claimedUntil: 0 };
 
 /** Build an {@linkcode AuthSessionError}. */
 function authSessionError(code: AuthSessionErrorCode, message: string): AuthSessionError {
@@ -339,12 +352,30 @@ function fromNative(err: unknown): AuthSessionError {
   );
 }
 
-/** Settle the deep-link claim: the scheme is released, the callback URL held a little longer. */
-function releaseClaim(url: string | undefined): void {
-  claimedScheme = undefined;
-  if (url === undefined) return;
-  claimedUrl = url;
-  claimedUntil = Date.now() + CLAIM_MS;
+/**
+ * Settle session `id`'s deep-link claim: release its scheme (if `id` still owns the active
+ * session) and hold a delivered callback URL a little longer. A stale session that finished or
+ * rejected after timing out never strips a newer session's claim.
+ */
+function releaseClaim(id: number, url: string | undefined): void {
+  if (sessionState.kind === "active" && sessionState.id !== id) return;
+  const nextUrl = url ?? sessionState.claimedUrl;
+  const nextUntil = url !== undefined ? Date.now() + CLAIM_MS : sessionState.claimedUntil;
+  if (sessionState.kind === "active") {
+    sessionState = { kind: "active", id, claimedUrl: nextUrl, claimedUntil: nextUntil };
+  } else if (url !== undefined) {
+    sessionState = { kind: "idle", claimedUrl: url, claimedUntil: Date.now() + CLAIM_MS };
+  }
+}
+
+/** End active session `id`, returning to `"idle"` and releasing any active scheme claim. */
+function finishSession(id: number): void {
+  if (sessionState.kind !== "active" || sessionState.id !== id) return;
+  sessionState = {
+    kind: "idle",
+    claimedUrl: sessionState.claimedUrl,
+    claimedUntil: sessionState.claimedUntil,
+  };
 }
 
 /**
@@ -400,6 +431,7 @@ function parseUrl(value: string | null | undefined): URL | undefined {
 
 /** The native session through the shell's `DenextAuthSession` plugin. */
 function startNative(
+  id: number,
   url: string,
   scheme: string,
   options: AuthSessionOptions,
@@ -411,7 +443,9 @@ function startNative(
       "the shell has no DenextAuthSession plugin (run `denext mobile add auth-session`)",
     ));
   }
-  claimedScheme = scheme;
+  if (sessionState.kind === "active" && sessionState.id === id) {
+    sessionState = { ...sessionState, scheme };
+  }
   const result = Promise.resolve()
     .then(() =>
       plugin.start({
@@ -427,18 +461,21 @@ function startNative(
       }
       const mismatch = nativeCallbackMismatch(url, callback, scheme, options);
       if (mismatch !== null) {
-        releaseClaim(callback); // swallowed by deep-link routing too, never routed as a link
+        releaseClaim(id, callback); // swallowed by deep-link routing too, never routed as a link
         throw authSessionError("invalid", mismatch);
       }
-      releaseClaim(callback);
+      releaseClaim(id, callback);
       return callback;
     }, (err) => {
       throw fromNative(err);
     });
-  result.catch(() => releaseClaim(undefined));
+  result.catch(() => releaseClaim(id, undefined));
   return {
     result,
-    stop: () => void Promise.resolve().then(() => plugin.cancel?.()).catch(() => {}),
+    stop: () => {
+      releaseClaim(id, undefined);
+      void Promise.resolve().then(() => plugin.cancel?.()).catch(() => {});
+    },
   };
 }
 
@@ -603,13 +640,21 @@ export async function openAuthSession(
     return await openDesktopAuthSession(target, options, timeoutMs);
   }
   const scheme = checkScheme(options?.callbackScheme);
-  if (active) throw authSessionError("busy", "another auth session is still open");
-  active = true;
+  if (sessionState.kind === "active") {
+    throw authSessionError("busy", "another auth session is still open");
+  }
+  const id = ++nextSessionId;
+  sessionState = {
+    kind: "active",
+    id,
+    claimedUrl: sessionState.claimedUrl,
+    claimedUntil: sessionState.claimedUntil,
+  };
   try {
-    const session = isNativeShell() ? startNative(target, scheme, options) : startWeb(target);
+    const session = isNativeShell() ? startNative(id, target, scheme, options) : startWeb(target);
     return { url: await within(session, timeoutMs) };
   } finally {
-    active = false;
+    finishSession(id);
   }
 }
 
@@ -678,11 +723,14 @@ export function completeAuthSession(): boolean {
  * reaches the `App` plugin's `appUrlOpen`. Not re-exported from `denext/mobile`.
  */
 export function isAuthSessionCallback(url: string): boolean {
-  if (claimedScheme !== undefined && url.toLowerCase().startsWith(`${claimedScheme}:`)) {
+  if (
+    sessionState.kind === "active" && sessionState.scheme !== undefined &&
+    url.toLowerCase().startsWith(`${sessionState.scheme}:`)
+  ) {
     return true;
   }
   if (isStrayClerkCallback(url)) return true;
-  return url === claimedUrl && Date.now() < claimedUntil;
+  return url === sessionState.claimedUrl && Date.now() < sessionState.claimedUntil;
 }
 
 /** The Clerk redirect URLs (lower-cased) whose stray callbacks are dropped, never routed. */
@@ -719,9 +767,6 @@ function isStrayClerkCallback(url: string): boolean {
 
 /** Forget the module's session state (tests only). */
 export function resetAuthSessionForTesting(): void {
-  active = false;
+  sessionState = { kind: "idle", claimedUntil: 0 };
   clerkRedirects.clear();
-  claimedScheme = undefined;
-  claimedUrl = undefined;
-  claimedUntil = 0;
 }

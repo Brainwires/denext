@@ -229,14 +229,18 @@ function releaseLockScreen(player: AudioPlayer): void {
 
 let nextId = 0;
 
+/** The explicit lifecycle phase of an {@linkcode AudioPlayer}. */
+type PlayerPhase = "idle" | "loading" | "ready" | "playing" | "paused" | "ended" | "removed";
+
 /** An audio player over an `HTMLAudioElement` (created on first use). */
 export class AudioPlayer {
   /** The player's id. */
   readonly id: string = `audio-${++nextId}`;
+  #phase: PlayerPhase = "idle";
   #element?: HTMLAudioElement;
   #source: AudioSource = null;
   #objectUrl?: string;
-  #finished = false;
+  #loadGen = 0;
   #status?: Emitter<AudioStatus>;
 
   /**
@@ -247,6 +251,13 @@ export class AudioPlayer {
    */
   constructor(source: AudioSource = null, _options: AudioPlayerOptions = {}) {
     this.#source = source;
+  }
+
+  /** Revoke and forget the current `blob:` URL, if any. */
+  #revokeObjectUrl(): void {
+    if (!this.#objectUrl) return;
+    URL.revokeObjectURL(this.#objectUrl);
+    this.#objectUrl = undefined;
   }
 
   /** The element, created with its event wiring on first use. */
@@ -268,12 +279,20 @@ export class AudioPlayer {
       ]
     ) {
       audio.addEventListener(type, () => {
-        if (type === "play") this.#finished = false;
+        if (this.#element !== audio || this.#phase === "removed") return;
+        if (type === "play" || type === "playing") this.#phase = "playing";
+        else if (type === "pause" && this.#phase !== "ended") this.#phase = "paused";
+        else if (
+          type === "loadedmetadata" && (this.#phase === "idle" || this.#phase === "loading")
+        ) {
+          this.#phase = "ready";
+        }
         report();
       });
     }
     audio.addEventListener("ended", () => {
-      this.#finished = true;
+      if (this.#element !== audio || this.#phase === "removed") return;
+      this.#phase = "ended";
       report();
     });
     this.#element = audio;
@@ -283,16 +302,31 @@ export class AudioPlayer {
 
   /** Point the element at `source` (an app file is loaded through a `blob:` URL). */
   #load(source: AudioSource): void {
+    const gen = ++this.#loadGen;
+    this.#revokeObjectUrl();
     const audio = this.#element;
-    if (!audio) return;
-    if (this.#objectUrl) URL.revokeObjectURL(this.#objectUrl);
-    this.#objectUrl = undefined;
+    if (!audio || this.#phase === "removed") return;
     const uri = typeof source === "string" ? source : source?.uri;
-    if (!uri) return void audio.removeAttribute("src");
-    if (!backing(uri)) return void (audio.src = uri);
+    if (!uri) {
+      audio.removeAttribute("src");
+      this.#phase = "idle";
+      return;
+    }
+    if (!backing(uri)) {
+      this.#phase = "loading";
+      audio.src = uri;
+      if (this.isLoaded) this.#phase = "ready";
+      return;
+    }
+    this.#phase = "loading";
     displayUrl(uri).then((url) => {
+      if (gen !== this.#loadGen || this.#phase === "removed" || this.#element !== audio) {
+        URL.revokeObjectURL(url);
+        return;
+      }
       this.#objectUrl = url;
       audio.src = url;
+      if (this.isLoaded && this.#phase === "loading") this.#phase = "ready";
     }, () => {});
   }
 
@@ -357,23 +391,18 @@ export class AudioPlayer {
   /** The status now. */
   get currentStatus(): AudioStatus {
     const playing = this.playing;
+    const finished = this.#phase === "ended";
     return {
       id: this.id,
       currentTime: this.currentTime,
-      playbackState: this.#finished
-        ? "ended"
-        : playing
-        ? "playing"
-        : this.isLoaded
-        ? "ready"
-        : "loading",
+      playbackState: finished ? "ended" : playing ? "playing" : this.isLoaded ? "ready" : "loading",
       timeControlStatus: playing ? "playing" : "paused",
       reasonForWaitingToPlay: "",
       mute: this.muted,
       duration: this.duration,
       playing,
       loop: this.loop,
-      didJustFinish: this.#finished,
+      didJustFinish: finished,
       isBuffering: this.isBuffering,
       isLoaded: this.isLoaded,
       playbackRate: this.playbackRate,
@@ -383,6 +412,7 @@ export class AudioPlayer {
 
   /** Start or resume playback. */
   play(): void {
+    if (this.#phase === "removed") return;
     this.#audio().play().catch(() => {});
   }
 
@@ -393,14 +423,20 @@ export class AudioPlayer {
 
   /** Seek to `seconds`. */
   seekTo(seconds: number): Promise<void> {
-    this.#audio().currentTime = seconds;
+    if (this.#phase === "removed") return Promise.resolve();
+    const audio = this.#audio();
+    const wasEnded = this.#phase === "ended";
+    if (wasEnded) this.#phase = this.isLoaded ? "ready" : "paused";
+    audio.currentTime = seconds;
+    if (wasEnded) this.#status?.emit(this.currentStatus);
     return Promise.resolve();
   }
 
   /** Play `source` instead. */
   replace(source: AudioSource): void {
     this.#source = source;
-    this.#finished = false;
+    if (this.#phase === "removed") return;
+    if (this.#phase === "ended") this.#phase = "idle";
     this.#load(source);
   }
 
@@ -451,9 +487,11 @@ export class AudioPlayer {
   /** Stop and release the element (and the lock screen, if this player holds it). */
   remove(): void {
     releaseLockScreen(this);
+    this.#loadGen++;
+    this.#phase = "removed";
     this.#element?.pause();
     this.#element?.removeAttribute("src");
-    if (this.#objectUrl) URL.revokeObjectURL(this.#objectUrl);
+    this.#revokeObjectUrl();
     this.#element = undefined;
   }
 }
@@ -616,6 +654,46 @@ export interface RecordingStatus {
   mediaServicesDidReset?: boolean;
 }
 
+/** The explicit lifecycle phase of an {@linkcode AudioRecorder}. */
+type RecorderPhase =
+  | { kind: "idle" }
+  | { kind: "preparing"; gen: number }
+  | {
+    kind: "prepared";
+    gen: number;
+    stream: MediaStream;
+    recorder: MediaRecorder;
+    context?: AudioContext;
+    analyser?: AnalyserNode;
+  }
+  | {
+    kind: "recording";
+    gen: number;
+    stream: MediaStream;
+    recorder: MediaRecorder;
+    context?: AudioContext;
+    analyser?: AnalyserNode;
+    startedAt: number;
+  }
+  | {
+    kind: "paused";
+    gen: number;
+    stream: MediaStream;
+    recorder: MediaRecorder;
+    context?: AudioContext;
+    analyser?: AnalyserNode;
+  }
+  | {
+    kind: "stopping";
+    gen: number;
+    stream: MediaStream;
+    recorder: MediaRecorder;
+    context?: AudioContext;
+    analyser?: AnalyserNode;
+    resolveStop: () => void;
+  }
+  | { kind: "released" };
+
 /** An audio recorder over `MediaRecorder`. */
 export class AudioRecorder {
   /** The recorder's id. */
@@ -624,13 +702,10 @@ export class AudioRecorder {
   uri: string | null = null;
   #options: RecordingOptions;
   #onStatus?: (status: RecordingStatus) => void;
-  #stream?: MediaStream;
-  #recorder?: MediaRecorder;
+  #phase: RecorderPhase = { kind: "idle" };
+  #gen = 0;
   #chunks: Blob[] = [];
-  #startedAt = 0;
   #elapsed = 0;
-  #analyser?: AnalyserNode;
-  #context?: AudioContext;
 
   /**
    * Create it.
@@ -645,7 +720,7 @@ export class AudioRecorder {
 
   /** Whether it is recording. */
   get isRecording(): boolean {
-    return this.#recorder?.state === "recording";
+    return this.#phase.kind === "recording";
   }
 
   /** How long it has recorded, in seconds. */
@@ -655,7 +730,8 @@ export class AudioRecorder {
 
   /** The recorded time in ms. */
   #duration(): number {
-    return this.#elapsed + (this.isRecording ? Date.now() - this.#startedAt : 0);
+    return this.#elapsed +
+      (this.#phase.kind === "recording" ? Date.now() - this.#phase.startedAt : 0);
   }
 
   /** Report an outcome to the status listener. */
@@ -669,90 +745,193 @@ export class AudioRecorder {
     });
   }
 
+  /** Stop the microphone tracks and close the analyser's audio context. */
+  #stopMedia(stream?: MediaStream, context?: AudioContext): void {
+    for (const track of stream?.getTracks() ?? []) track.stop();
+    context?.close().catch(() => {});
+  }
+
+  /** Detach handlers, stop any running recorder, and release its media resources. */
+  #teardownActive(): void {
+    const phase = this.#phase;
+    if (
+      phase.kind !== "prepared" && phase.kind !== "recording" && phase.kind !== "paused" &&
+      phase.kind !== "stopping"
+    ) {
+      return;
+    }
+    phase.recorder.ondataavailable = null;
+    phase.recorder.onerror = null;
+    phase.recorder.onstop = null;
+    if (phase.recorder.state !== "inactive") {
+      try {
+        phase.recorder.stop();
+      } catch { /* ignore stop errors during teardown */ }
+    }
+    if (phase.kind === "stopping") phase.resolveStop();
+    this.#stopMedia(phase.stream, phase.context);
+  }
+
   /** Open the microphone and get ready to record. */
   async prepareToRecordAsync(options?: RecordingOptions): Promise<void> {
     if (options) this.#options = options;
-    this.#stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const web = this.#options.web ?? {};
-    const mimeType = web.mimeType && MediaRecorder.isTypeSupported?.(web.mimeType)
-      ? web.mimeType
-      : undefined;
-    const recorder = new MediaRecorder(this.#stream, {
-      ...(mimeType ? { mimeType } : {}),
-      ...(web.bitsPerSecond ? { audioBitsPerSecond: web.bitsPerSecond } : {}),
-    });
+    this.#teardownActive();
+    const gen = ++this.#gen;
+    this.#phase = { kind: "preparing", gen };
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (err) {
+      if (this.#phase.kind === "preparing" && this.#phase.gen === gen) {
+        this.#phase = { kind: "idle" };
+      }
+      throw err;
+    }
+    if (this.#phase.kind !== "preparing" || this.#phase.gen !== gen) {
+      this.#stopMedia(stream);
+      return;
+    }
+    let context: AudioContext | undefined;
+    let analyser: AnalyserNode | undefined;
+    let recorder: MediaRecorder;
+    try {
+      const web = this.#options.web ?? {};
+      const mimeType = web.mimeType && MediaRecorder.isTypeSupported?.(web.mimeType)
+        ? web.mimeType
+        : undefined;
+      recorder = new MediaRecorder(stream, {
+        ...(mimeType ? { mimeType } : {}),
+        ...(web.bitsPerSecond ? { audioBitsPerSecond: web.bitsPerSecond } : {}),
+      });
+      if (this.#options.isMeteringEnabled) {
+        const meter = this.#meter(stream);
+        context = meter?.context;
+        analyser = meter?.analyser;
+      }
+    } catch (err) {
+      this.#stopMedia(stream, context);
+      if (this.#phase.kind === "preparing" && this.#phase.gen === gen) {
+        this.#phase = { kind: "idle" };
+      }
+      throw err;
+    }
     this.#chunks = [];
     this.#elapsed = 0;
     this.uri = null;
-    recorder.ondataavailable = (e) => e.data.size > 0 && this.#chunks.push(e.data);
-    recorder.onerror = () => this.#report("recording failed");
-    this.#recorder = recorder;
-    if (this.#options.isMeteringEnabled) this.#meter(this.#stream);
+    recorder.ondataavailable = (e) => {
+      if (this.#gen === gen && e.data.size > 0) this.#chunks.push(e.data);
+    };
+    recorder.onerror = () => {
+      if (this.#gen !== gen) return;
+      if (recorder.state === "inactive") {
+        const resolveStop = this.#phase.kind === "stopping" ? this.#phase.resolveStop : undefined;
+        recorder.ondataavailable = null;
+        recorder.onerror = null;
+        recorder.onstop = null;
+        this.#stopMedia(stream, context);
+        this.#phase = { kind: "idle" };
+        resolveStop?.();
+      }
+      this.#report("recording failed");
+    };
+    this.#phase = { kind: "prepared", gen, stream, recorder, context, analyser };
   }
 
   /** Measure the input level through a Web Audio analyser. */
-  #meter(stream: MediaStream): void {
+  #meter(stream: MediaStream): { context: AudioContext; analyser: AnalyserNode } | undefined {
     const Context = (globalThis as { AudioContext?: typeof AudioContext }).AudioContext;
-    if (!Context) return;
-    this.#context = new Context();
-    this.#analyser = this.#context.createAnalyser();
-    this.#analyser.fftSize = 1024;
-    this.#context.createMediaStreamSource(stream).connect(this.#analyser);
+    if (!Context) return undefined;
+    const context = new Context();
+    try {
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 1024;
+      context.createMediaStreamSource(stream).connect(analyser);
+      return { context, analyser };
+    } catch (err) {
+      context.close().catch(() => {});
+      throw err;
+    }
   }
 
   /** The input level in dBFS, when metering. */
   #level(): number | undefined {
-    if (!this.#analyser) return undefined;
-    const samples = new Float32Array(this.#analyser.fftSize);
-    this.#analyser.getFloatTimeDomainData(samples);
+    const phase = this.#phase;
+    const analyser = phase.kind === "prepared" || phase.kind === "recording" ||
+        phase.kind === "paused" || phase.kind === "stopping"
+      ? phase.analyser
+      : undefined;
+    if (!analyser) return undefined;
+    const samples = new Float32Array(analyser.fftSize);
+    analyser.getFloatTimeDomainData(samples);
     const rms = Math.sqrt(samples.reduce((sum, s) => sum + s * s, 0) / samples.length);
     return rms > 0 ? Math.max(-160, 20 * Math.log10(rms)) : -160;
   }
 
   /** Start (or resume) recording. */
   record(): void {
-    const recorder = this.#recorder;
-    if (!recorder) throw new Error("record: call prepareToRecordAsync() first");
-    if (recorder.state === "paused") recorder.resume();
-    else if (recorder.state === "inactive") recorder.start();
-    this.#startedAt = Date.now();
+    if (this.#phase.kind === "recording") return;
+    if (this.#phase.kind === "paused") {
+      this.#phase.recorder.resume();
+      this.#phase = { ...this.#phase, kind: "recording", startedAt: Date.now() };
+      return;
+    }
+    if (this.#phase.kind === "prepared") {
+      this.#phase.recorder.start();
+      this.#phase = { ...this.#phase, kind: "recording", startedAt: Date.now() };
+      return;
+    }
+    throw new Error("record: call prepareToRecordAsync() first");
   }
 
   /** Pause recording. */
   pause(): void {
-    if (!this.isRecording) return;
+    if (this.#phase.kind !== "recording") return;
     this.#elapsed = this.#duration();
-    this.#recorder!.pause();
+    this.#phase.recorder.pause();
+    const { startedAt: _startedAt, ...rest } = this.#phase;
+    this.#phase = { ...rest, kind: "paused" };
   }
 
   /** Stop recording; `uri` then holds the recording. */
   async stop(): Promise<void> {
-    const recorder = this.#recorder;
-    if (!recorder || recorder.state === "inactive") return;
+    if (this.#phase.kind !== "recording" && this.#phase.kind !== "paused") return;
+    const { gen, stream, recorder, context, analyser } = this.#phase;
     this.#elapsed = this.#duration();
-    const stopped = new Promise<void>((resolve) => (recorder.onstop = () => resolve()));
-    recorder.stop();
+    let resolveStop!: () => void;
+    const stopped = new Promise<void>((resolve) => (resolveStop = resolve));
+    this.#phase = { kind: "stopping", gen, stream, recorder, context, analyser, resolveStop };
+    recorder.onstop = () => resolveStop();
+    try {
+      recorder.stop();
+    } catch (err) {
+      if (this.#phase.kind === "stopping" && this.#phase.gen === gen) {
+        recorder.ondataavailable = null;
+        recorder.onerror = null;
+        recorder.onstop = null;
+        this.#stopMedia(stream, context);
+        this.#phase = { kind: "idle" };
+      }
+      throw err;
+    }
     await stopped;
+    if (this.#phase.kind !== "stopping" || this.#phase.gen !== gen) return;
     const blob = new Blob(this.#chunks, { type: recorder.mimeType || "audio/webm" });
     this.uri = URL.createObjectURL(blob);
-    this.#release();
+    recorder.ondataavailable = null;
+    recorder.onerror = null;
+    recorder.onstop = null;
+    this.#stopMedia(stream, context);
+    this.#phase = { kind: "idle" };
     this.#report(null);
-  }
-
-  /** Stop the microphone and the analyser. */
-  #release(): void {
-    for (const track of this.#stream?.getTracks() ?? []) track.stop();
-    this.#stream = undefined;
-    this.#context?.close().catch(() => {});
-    this.#context = undefined;
-    this.#analyser = undefined;
   }
 
   /** The state now. */
   getStatus(): RecorderState {
     const metering = this.#level();
+    const canRecord = this.#phase.kind === "prepared" || this.#phase.kind === "recording" ||
+      this.#phase.kind === "paused";
     return {
-      canRecord: this.#recorder !== undefined && this.#stream !== undefined,
+      canRecord,
       isRecording: this.isRecording,
       durationMillis: this.#duration(),
       fileSize: this.#chunks.reduce((total, chunk) => total + chunk.size, 0),
@@ -764,8 +943,9 @@ export class AudioRecorder {
 
   /** Stop and release everything (the hook calls it on unmount). */
   release(): void {
-    if (this.#recorder?.state !== "inactive") this.#recorder?.stop();
-    this.#release();
+    this.#gen++;
+    this.#teardownActive();
+    this.#phase = { kind: "released" };
   }
 }
 
