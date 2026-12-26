@@ -578,9 +578,20 @@ export function coalesceChunks(): TransformStream<Bytes, Bytes> {
     },
     cancel() {
       if (timer !== undefined) clearTimeout(timer);
+      timer = undefined;
+      buffered = [];
+      size = 0;
     },
   });
 }
+
+/** Explicit lifecycle of {@link encoderStream} so errors and cancels always settle `settle()`. */
+type EncoderState =
+  | { kind: "idle" }
+  | { kind: "busy"; resolve: () => void; reject: (err: unknown) => void }
+  | { kind: "ended" }
+  | { kind: "failed"; error: unknown }
+  | { kind: "cancelled" };
 
 /**
  * A gzip or brotli encoder (`node:zlib`) that flushes after every chunk it is given, so each
@@ -597,23 +608,41 @@ function encoderStream(coding: ContentCoding): TransformStream<Bytes, Bytes> {
     ? zlib.constants.Z_SYNC_FLUSH
     : zlib.constants.BROTLI_OPERATION_FLUSH;
   let out!: TransformStreamDefaultController<Bytes>;
-  let failure: unknown;
+  let state: EncoderState = { kind: "idle" };
   z.on("data", (data: Uint8Array) => {
+    if (state.kind === "cancelled" || state.kind === "failed") return;
     try {
       out.enqueue(new Uint8Array(data)); // a copy: zlib may reuse its output buffer
     } catch { /* the reader went away (client disconnect) */ }
   });
   z.on("error", (err: unknown) => {
-    failure = err;
+    const prev = state;
+    if (prev.kind === "cancelled" || prev.kind === "failed") return;
+    state = { kind: "failed", error: err };
+    if (prev.kind === "busy") prev.reject(err);
     try {
       out.error(err);
     } catch { /* already errored or closed */ }
   });
-  /** Run `op` and resolve once zlib has called back (or reject with its error). */
-  const settle = (op: (done: () => void) => void) =>
+  z.on("close", () => {
+    if (state.kind === "busy") {
+      const prev = state;
+      state = { kind: "ended" };
+      prev.resolve();
+    }
+  });
+  /** Run `op` and resolve once zlib has called back (or reject/resolve on error or cancel). */
+  const settle = (op: (done: () => void) => void, terminal = false) =>
     new Promise<void>((resolve, reject) => {
-      if (failure !== undefined) return reject(failure);
-      op(() => (failure === undefined ? resolve() : reject(failure)));
+      if (state.kind === "failed") return reject(state.error);
+      if (state.kind === "cancelled" || state.kind === "ended") return resolve();
+      const busy: EncoderState = { kind: "busy", resolve, reject };
+      state = busy;
+      op(() => {
+        if (state !== busy) return;
+        state = terminal ? { kind: "ended" } : { kind: "idle" };
+        resolve();
+      });
     });
   return new TransformStream<Bytes, Bytes>({
     start(controller) {
@@ -629,9 +658,12 @@ function encoderStream(coding: ContentCoding): TransformStream<Bytes, Bytes> {
       return settle((done) => {
         z.once("end", done);
         z.end();
-      });
+      }, true);
     },
     cancel() {
+      const prev = state;
+      state = { kind: "cancelled" };
+      if (prev.kind === "busy") prev.resolve();
       z.destroy();
     },
   });

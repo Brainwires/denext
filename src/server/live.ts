@@ -186,6 +186,8 @@ const connections = new Set<Conn>();
 const rooms = new Map<string, Set<Conn>>();
 
 let appHandler: ((req: Request) => Promise<Response>) | null = null;
+/** Monotonic generation bumped on `uninstallLiveHub()` to fence stale in-flight handshakes. */
+let hubEpoch = 0;
 let originAllowed: (req: Request) => boolean = () => false;
 let policy: LiveConfig = {};
 /** Whether the app trusts its proxy's `x-forwarded-for` (resolves a connection's client address). */
@@ -362,6 +364,8 @@ export function liveViewStoreSettled(): Promise<void> {
 
 /** Tear down the hub (tests / shutdown): clear the cache hook and drop connections. */
 export function uninstallLiveHub(): void {
+  hubEpoch++;
+  pendingHandshakes = 0;
   stopPresence();
   setLiveInvalidateHook(null);
   unbindChannelTransport();
@@ -549,7 +553,8 @@ export async function handleLiveUpgrade(request: Request): Promise<Response> {
   // viewer's own session before consuming the request for the upgrade.
   // A handshake waiting on the hook holds its slot (total and per address), so a slow hook can't
   // let one address pile up pending handshakes past the caps.
-  const release = reserveConnection(limitIp);
+  const epoch = hubEpoch;
+  const release = reserveConnection(limitIp, epoch);
   let authorized: boolean;
   try {
     authorized = await connectionAuthorized({ origin, url: "", cookie, peerId }, { ip, limitIp });
@@ -557,6 +562,10 @@ export async function handleLiveUpgrade(request: Request): Promise<Response> {
     release();
   }
   if (!authorized) return new Response("forbidden", { status: 403 });
+  // Refuse to attach onto a hub that was torn down (or reinstalled) while authorizing.
+  if (epoch !== hubEpoch || appHandler === null) {
+    return new Response("service unavailable", { status: 503 });
+  }
   // Re-check the caps after the (async) authorization: concurrent handshakes all passed the
   // first check while none had attached yet.
   const stillFull = connectionsFull(limitIp);
@@ -593,7 +602,7 @@ let pendingHandshakes = 0;
  * Count a handshake against the caps (the total and its address's) while it waits on the
  * connection `authorize` hook; the returned function releases the slot (once).
  */
-function reserveConnection(limitIp: string | undefined): () => void {
+function reserveConnection(limitIp: string | undefined, epoch: number): () => void {
   pendingHandshakes++;
   const bucket = limitIp === undefined ? undefined : ipBucket(limitIp);
   if (bucket !== undefined) connectionsPerIp.set(bucket, (connectionsPerIp.get(bucket) ?? 0) + 1);
@@ -601,7 +610,8 @@ function reserveConnection(limitIp: string | undefined): () => void {
   return () => {
     if (released) return;
     released = true;
-    pendingHandshakes--;
+    if (epoch !== hubEpoch) return;
+    pendingHandshakes = Math.max(0, pendingHandshakes - 1);
     if (bucket === undefined) return;
     const left = (connectionsPerIp.get(bucket) ?? 1) - 1;
     if (left > 0) connectionsPerIp.set(bucket, left);
@@ -1408,6 +1418,7 @@ async function recomputeDataOnce(conn: Conn, subId: string, sub: DataSub): Promi
       withDeadline(renderDeadlineMs(), (s) => runFetcher(conn, sub, s))
     );
     if (!isLiveDataSub(conn, subId, sub)) return false;
+    clearRestart(sub);
     sub.restartWindow?.reset(); // a success ends a crash streak: the next backoff starts small
     send(conn, dataFrame(subId, value));
   } catch (err) {
@@ -1422,6 +1433,8 @@ async function recomputeDataOnce(conn: Conn, subId: string, sub: DataSub): Promi
 
 /** Run a subscription's server function under the viewer's session and push the result. */
 async function recomputeData(conn: Conn, subId: string, sub: DataSub): Promise<void> {
+  // Entering a recompute (e.g. from a tag invalidation) supersedes any pending crash-restart timer.
+  clearRestart(sub);
   if (sub.busy) {
     sub.dirty = true; // a recompute is in flight — collapse this into one follow-up
     return;
@@ -1430,6 +1443,7 @@ async function recomputeData(conn: Conn, subId: string, sub: DataSub): Promise<v
   try {
     do {
       sub.dirty = false;
+      clearRestart(sub);
       if (!(await recomputeDataOnce(conn, subId, sub))) break;
       // Re-run only while still subscribed (unsubscribe deletes the sub mid-flight).
     } while (sub.dirty);

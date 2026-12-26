@@ -402,11 +402,17 @@ class InMemoryCache implements CacheStore {
 
 let currentCacheStore: CacheStore = inMemoryCacheStore();
 
-// Whether the app (or resolveDefaultCacheStore) has replaced the initial in-memory
-// store. resolveDefaultCacheStore is a no-op once a store has been set explicitly, so a
-// user's own setCacheStore(...) in denext.config.ts / the server entry always wins over
-// the smart default.
-let storeExplicitlySet = false;
+/**
+ * Explicit initialization state of the cache store:
+ * - `"default"`: initial in-memory store, not yet resolved or explicitly set.
+ * - `"resolving"`: `resolveDefaultCacheStore` is probing; concurrent calls share `promise`.
+ * - `"explicit"`: `setCacheStore` (or a completed `resolveDefaultCacheStore`) installed the store.
+ */
+type CacheStoreState =
+  | { kind: "default" }
+  | { kind: "resolving"; promise: Promise<void> }
+  | { kind: "explicit" };
+let cacheStoreState: CacheStoreState = { kind: "default" };
 
 /**
  * Replace the {@link CacheStore} backing the data cache and page (ISR) cache.
@@ -420,7 +426,7 @@ let storeExplicitlySet = false;
  */
 export function setCacheStore(store: CacheStore): void {
   currentCacheStore = store;
-  storeExplicitlySet = true;
+  cacheStoreState = { kind: "explicit" };
 }
 
 /** The {@link CacheStore} currently backing the data + page cache. */
@@ -445,8 +451,35 @@ export function getCacheStore(): CacheStore {
 export async function resolveDefaultCacheStore(
   config?: CacheConfig,
 ): Promise<void> {
-  if (storeExplicitlySet) return;
-  setCacheStore(await chooseCacheStore(config));
+  if (cacheStoreState.kind === "explicit") return;
+  if (cacheStoreState.kind === "resolving") return cacheStoreState.promise;
+  const resolving: Extract<CacheStoreState, { kind: "resolving" }> = {
+    kind: "resolving",
+    promise: Promise.resolve(),
+  };
+  cacheStoreState = resolving;
+  resolving.promise = (async () => {
+    try {
+      const chosen = await chooseCacheStore(config);
+      if (cacheStoreState === resolving) {
+        currentCacheStore = chosen;
+        cacheStoreState = { kind: "explicit" };
+      } else {
+        const closable = chosen as { close?: () => void | Promise<void> };
+        try {
+          await closable.close?.();
+        } catch {
+          // best-effort cleanup of superseded probed store
+        }
+      }
+    } catch (err) {
+      if (cacheStoreState === resolving) {
+        cacheStoreState = { kind: "default" };
+      }
+      throw err;
+    }
+  })();
+  await resolving.promise;
 }
 
 /** Where the durable store lives when `cache.path` is unset (mirrors sqlite-cache.ts). */
@@ -517,7 +550,7 @@ export function releaseDefaultCacheStore(): void {
   const store = currentCacheStore;
   if (storeKinds.get(store) !== "sqlite") return;
   currentCacheStore = inMemoryCacheStore();
-  storeExplicitlySet = false;
+  cacheStoreState = { kind: "default" };
   (store as { close?: () => void }).close?.();
 }
 
@@ -909,12 +942,48 @@ function recordInvalidation(kind: "tag" | "path", value: string): void {
   }
 }
 
+/**
+ * Monotonic invalidation watermarks: prevent an in-flight fill or SWR revive that started before
+ * `revalidateTag` / `revalidatePath` from writing stale data back into the cache after the purge.
+ */
+let invalidationGen = 0;
+let tagFloorGen = 0;
+let liveClearedGen = 0;
+const tagInvalidatedAt = new Map<string, number>();
+const TAG_INVALIDATION_MAX = 2000;
+
+function bumpTagInvalidation(tag: string): void {
+  invalidationGen++;
+  tagInvalidatedAt.delete(tag);
+  tagInvalidatedAt.set(tag, invalidationGen);
+  while (tagInvalidatedAt.size > TAG_INVALIDATION_MAX) {
+    const oldestTag = tagInvalidatedAt.keys().next().value!;
+    const oldestGen = tagInvalidatedAt.get(oldestTag)!;
+    tagInvalidatedAt.delete(oldestTag);
+    if (oldestGen > tagFloorGen) tagFloorGen = oldestGen;
+  }
+}
+
+function invalidatedSince(startGen: number, tags: readonly string[]): boolean {
+  if (startGen < tagFloorGen) return true;
+  for (const tag of tags) {
+    const at = tagInvalidatedAt.get(tag);
+    if (at !== undefined && at > startGen) return true;
+  }
+  return false;
+}
+
 function invalidate(kind: "tag" | "path", value: string): Promise<void> {
   recordInvalidation(kind, value);
   // In-process ("use cache") results carry tags, not paths: a path invalidation cannot pick
   // them out, so it drops them all — a cheap, always-correct over-purge.
-  if (kind === "tag") purgeLiveByTag(value);
-  else liveResults.clear();
+  if (kind === "tag") {
+    bumpTagInvalidation(value);
+    purgeLiveByTag(value);
+  } else {
+    liveClearedGen = ++invalidationGen;
+    liveResults.clear();
+  }
   const raw = kind === "tag"
     ? currentCacheStore.deleteByTag(value)
     : currentCacheStore.deleteByPath(value);
@@ -1034,8 +1103,15 @@ export function unstable_cache<A extends unknown[], R>(
     // Single-flight: coalesce concurrent misses for the same key so the loader
     // runs once under a cold-cache stampede instead of once per request.
     const inFlight = dataInFlight.get(key);
-    if (inFlight) return await awaitLeader(inFlight) as R;
-    return leadFlight(key, computeData(key, () => fn(...args), revalidate, tags));
+    if (inFlight && !invalidatedSince(inFlight.startGen, tags)) {
+      return await awaitLeader(inFlight.promise) as R;
+    }
+    const startGen = invalidationGen;
+    return leadFlight(
+      key,
+      startGen,
+      computeData(key, () => fn(...args), revalidate, tags, startGen),
+    );
   };
 }
 
@@ -1071,12 +1147,13 @@ async function awaitLeader<T>(inFlight: Promise<T>): Promise<T> {
 }
 
 /** Register `compute` as the single-flight leader for `key` until it settles. */
-async function leadFlight<T>(key: string, compute: Promise<T>): Promise<T> {
-  dataInFlight.set(key, compute);
+async function leadFlight<T>(key: string, startGen: number, compute: Promise<T>): Promise<T> {
+  const flight: InFlightEntry<T> = { promise: compute, startGen };
+  dataInFlight.set(key, flight);
   try {
     return await compute;
   } finally {
-    dataInFlight.delete(key); // clear on both fulfil and reject
+    if (dataInFlight.get(key) === flight) dataInFlight.delete(key); // clear on both fulfil and reject
   }
 }
 
@@ -1118,21 +1195,31 @@ async function computeData<R>(
   run: () => R | Promise<R>,
   revalidate: number | false | undefined,
   tags: string[],
+  startGen = invalidationGen,
 ): Promise<R> {
   const { value, scope } = await withCacheScope(run, "unstable");
-  await storeData(key, {
-    value,
-    expiresAt: ttlToExpiry(revalidate),
-    tags: scope.tags.length ? dedupeTags([...tags, ...scope.tags]) : tags,
-  });
+  const entryTags = scope.tags.length ? dedupeTags([...tags, ...scope.tags]) : tags;
+  if (!invalidatedSince(startGen, entryTags)) {
+    await storeData(key, {
+      value,
+      expiresAt: ttlToExpiry(revalidate),
+      tags: entryTags,
+    });
+  }
   return value;
 }
 
+/** One single-flight entry stamped with the invalidation generation at launch. */
+interface InFlightEntry<T = unknown> {
+  promise: Promise<T>;
+  startGen: number;
+}
+
 /** In-flight loader promises for {@link unstable_cache}, keyed by cache key. */
-const dataInFlight = new Map<string, Promise<unknown>>();
+const dataInFlight = new Map<string, InFlightEntry>();
 
 /** The stale entries being refreshed (SWR), keyed by cache key, so each refreshes once. */
-const dataRevalidateInFlight = new Map<string, Promise<DataEntry | undefined>>();
+const dataRevalidateInFlight = new Map<string, InFlightEntry<DataEntry | undefined>>();
 
 /**
  * Refresh a stale data-cache entry: run `compute` once (deduped per key), store the fresh
@@ -1146,14 +1233,16 @@ function reviveStaleData(
   revalidate: number | false,
   tags: string[],
 ): Promise<DataEntry | undefined> {
-  return revive(key, async () => {
+  return revive(key, tags, async (startGen) => {
     const { value, scope } = await withCacheScope(compute, "unstable");
     const entry: DataEntry = {
       value,
       expiresAt: ttlToExpiry(revalidate),
       tags: scope.tags.length ? dedupeTags([...tags, ...scope.tags]) : tags,
     };
-    await setDataEntry(currentCacheStore, key, entry);
+    if (!invalidatedSince(startGen, entry.tags)) {
+      await setDataEntry(currentCacheStore, key, entry);
+    }
     return entry;
   });
 }
@@ -1166,15 +1255,25 @@ function reviveStaleData(
  */
 function revive(
   key: string,
-  refresh: () => Promise<DataEntry>,
+  tags: readonly string[],
+  refresh: (startGen: number) => Promise<DataEntry>,
 ): Promise<DataEntry | undefined> {
-  let p = dataRevalidateInFlight.get(key);
-  if (!p) {
-    p = refresh()
+  let flight = dataRevalidateInFlight.get(key);
+  if (!flight || invalidatedSince(flight.startGen, tags)) {
+    const startGen = invalidationGen;
+    const next: InFlightEntry<DataEntry | undefined> = {
+      startGen,
+      promise: Promise.resolve(undefined),
+    };
+    next.promise = refresh(startGen)
       .catch((err): undefined => void logCacheError("revalidate", err))
-      .finally(() => dataRevalidateInFlight.delete(key));
-    dataRevalidateInFlight.set(key, p);
+      .finally(() => {
+        if (dataRevalidateInFlight.get(key) === next) dataRevalidateInFlight.delete(key);
+      });
+    dataRevalidateInFlight.set(key, next);
+    flight = next;
   }
+  const p = flight.promise;
   const ctx = currentContext();
   if (ctx) ctx.deferred.push(() => p);
   return p;
@@ -1229,9 +1328,11 @@ function reviveStaleUseCache(
   staticTags: string[],
   profile: string | CacheLifeProfile | undefined,
 ): Promise<DataEntry | undefined> {
-  return revive(key, async () => {
+  return revive(key, staticTags, async (startGen) => {
     const { entry } = await runCachedBody(run, staticTags, profile);
-    await storeUseCacheEntry(key, entry);
+    if (!invalidatedSince(startGen, entry.tags)) {
+      await storeUseCacheEntry(key, entry, startGen);
+    }
     return entry;
   });
 }
@@ -1333,19 +1434,24 @@ async function sharedCacheEntry<A extends unknown[], R>(
   }
   if (hit) return serveUseCacheHit(hit, key, () => fn(...args), staticTags, profile);
   // Single-flight: coalesce concurrent misses so the body runs once.
-  const inFlight = dataInFlight.get(key) as Promise<DataEntry> | undefined;
-  if (inFlight) {
+  const inFlight = dataInFlight.get(key) as InFlightEntry<DataEntry> | undefined;
+  if (inFlight && !invalidatedSince(inFlight.startGen, staticTags)) {
     // A follower didn't run the body, so it never saw the body-declared
     // `cacheTag()`s. Replay them onto THIS request's page (mirroring the hit
     // path) so `revalidateTag` invalidates the follower's page too — otherwise
     // the coalesced page under-invalidates and serves stale content forever.
-    const entry = await awaitLeader(inFlight);
+    const entry = await awaitLeader(inFlight.promise);
     collectTags(entry.tags);
     return entry;
   }
   // The leader collected the body's tags during `runCachedBody` (in its own
   // request scope), so it returns the entry directly.
-  return await leadFlight(key, computeUseCache(key, () => fn(...args), staticTags, profile));
+  const startGen = invalidationGen;
+  return await leadFlight(
+    key,
+    startGen,
+    computeUseCache(key, () => fn(...args), staticTags, profile, startGen),
+  );
 }
 
 /**
@@ -1449,12 +1555,27 @@ const LIVE_RESULTS_MAX = 500;
  * revives into `liveResults` — not lossily `JSON.stringify`d into the durable store, which
  * would leave `lookupLive` returning the old past-`staleAt` entry and re-recomputing forever.
  */
-async function storeUseCacheEntry(key: string, entry: DataEntry): Promise<void> {
+async function storeUseCacheEntry(
+  key: string,
+  entry: DataEntry,
+  startGen = invalidationGen,
+): Promise<void> {
   if (isJsonSafe(entry.value)) {
+    // Clear any prior non-JSON-safe entry so `lookupLive ?? lookupData` does not loop on a stale
+    // `liveResults` value forever.
+    liveResults.delete(key);
     await storeData(key, entry);
   } else {
+    if (liveClearedGen > startGen) return;
     if (liveResults.size >= LIVE_RESULTS_MAX) liveResults.delete(liveResults.keys().next().value!);
     liveResults.set(key, entry);
+    if (currentCacheStore.takeData) {
+      try {
+        await currentCacheStore.takeData(key);
+      } catch (err) {
+        logCacheError("takeData", err);
+      }
+    }
   }
 }
 
@@ -1464,9 +1585,12 @@ async function computeUseCache<R>(
   run: () => R | Promise<R>,
   staticTags: string[],
   profile: string | CacheLifeProfile | undefined,
+  startGen = invalidationGen,
 ): Promise<DataEntry> {
   const { entry } = await runCachedBody(run, staticTags, profile);
-  await storeUseCacheEntry(key, entry);
+  if (!invalidatedSince(startGen, entry.tags)) {
+    await storeUseCacheEntry(key, entry, startGen);
+  }
   return entry;
 }
 
@@ -1664,12 +1788,15 @@ export async function cachedResponse(
   const first = await read();
   if (first) return first;
   // Coalesce concurrent misses for the same key (stampede protection).
-  const existing = dataInFlight.get(key);
-  if (existing) {
-    await existing.catch(() => {});
-    const retry = await read();
-    if (retry) return retry;
+  const existing = dataInFlight.get(key) as InFlightEntry<CachedResponse> | undefined;
+  if (existing && !invalidatedSince(existing.startGen, tags)) {
+    try {
+      return responseFrom(await awaitLeader(existing.promise));
+    } catch (err) {
+      if (currentContext()?.signal?.aborted) throw err;
+    }
   }
+  const startGen = invalidationGen;
   const compute = (async (): Promise<CachedResponse> => {
     const res = await doFetch();
     const value: CachedResponse = {
@@ -1681,7 +1808,7 @@ export async function cachedResponse(
     };
     // Only a successful response is cached (Next's fetch cache does the same): a transient
     // 5xx/429 must not be served as "the data" for the whole revalidate window.
-    if (res.ok) {
+    if (res.ok && !invalidatedSince(startGen, tags)) {
       try {
         await setDataEntry(store, key, { value, expiresAt: ttlToExpiry(revalidate), tags });
       } catch (err) {
@@ -1690,12 +1817,7 @@ export async function cachedResponse(
     }
     return value;
   })();
-  dataInFlight.set(key, compute);
-  try {
-    return responseFrom(await compute);
-  } finally {
-    dataInFlight.delete(key);
-  }
+  return responseFrom(await leadFlight(key, startGen, compute));
 }
 
 /**
@@ -1812,6 +1934,7 @@ export function revalidateTag(tag: string, profile?: string | CacheLifeProfile):
     expiresAt: expireSecs == null || expireSecs === Infinity ? Infinity : now() + expireSecs * 1000,
   };
   recordInvalidation("tag", tag);
+  bumpTagInvalidation(tag);
   expireLiveByTag(tag, timing);
   const store = currentCacheStore;
   const raw = store.expireByTag ? store.expireByTag(tag, timing) : store.deleteByTag(tag);

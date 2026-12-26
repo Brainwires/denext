@@ -139,14 +139,26 @@ export interface ServicesBootOptions {
 }
 
 /** What the running `services/` tree needs at shutdown. */
-let running: { root: Supervisor; stopSnapshot: () => Promise<void>; unhealth: () => void } | null =
-  null;
+interface RunningServices {
+  root: Supervisor;
+  stopSnapshot: () => Promise<void>;
+  unhealth: () => void;
+}
+
+/** Explicit lifecycle coordinating concurrent `bootServices()` and `stopServices()`. */
+type ServicesLifecycle =
+  | { state: "idle" }
+  | { state: "booting"; promise: Promise<Supervisor | null>; stopRequested: boolean }
+  | { state: "running"; services: RunningServices }
+  | { state: "stopping"; promise: Promise<void> };
+
+let lifecycle: ServicesLifecycle = { state: "idle" };
 
 /**
  * Boot the `services/` tree at server startup: discover `<projectDir>/services/**`, put them under
  * one `one_for_one` root supervisor named `services`, and start it. A no-op — and no log — when
- * the project has no `services/` directory. Idempotent: a second call while one is running
- * returns it.
+ * the project has no `services/` directory. Idempotent: a second call while one is booting or
+ * running shares it.
  *
  * @param projectDir The project root.
  * @param options The build directory and the failure hook.
@@ -156,54 +168,110 @@ export async function bootServices(
   projectDir: string,
   options: ServicesBootOptions,
 ): Promise<Supervisor | null> {
-  if (running) return running.root;
-  // Before the early return: a supervisor the app starts itself (from `register()`, say) reports
-  // its failure to the same hook as the `services/` tree.
-  const hook = options.onServiceError;
-  setSupervisionReporter(hook ? (error) => hook(error, { path: error.path }) : null);
-  const found = await discoverServices(join(projectDir, "services"));
-  if (found.length === 0) return null;
-  let root: Supervisor;
-  try {
-    root = supervise({ name: "services", children: found.map((f) => f.child) });
-  } catch (err) {
-    // Two files naming their service alike, or a supervisor nested twice: refuse the tree, never
-    // the server.
-    console.error("denext: the services/ tree is invalid — no service started:", err);
-    return null;
+  while (lifecycle.state === "stopping") {
+    await lifecycle.promise;
   }
-  const unhealth = registerHealthCheck("services", () => root.status().state !== "failed");
-  const stopSnapshot = startSnapshot(root, options.outDir);
-  running = { root, stopSnapshot, unhealth };
-  await inRootContext(() => root.start());
-  console.log(`  ${found.length} service(s) supervised`);
-  return root;
-}
+  if (lifecycle.state === "running") return lifecycle.services.root;
+  if (lifecycle.state === "booting") return lifecycle.promise;
 
-/** The stop in progress, which a concurrent {@linkcode stopServices} call waits for. */
-let stopping: Promise<void> | null = null;
+  const booting: Extract<ServicesLifecycle, { state: "booting" }> = {
+    state: "booting",
+    promise: Promise.resolve(null),
+    stopRequested: false,
+  };
+  lifecycle = booting;
+  const resetIfStillBooting = () => {
+    if (lifecycle === booting) lifecycle = { state: "idle" };
+  };
+  booting.promise = (async (): Promise<Supervisor | null> => {
+    try {
+      // Before the early return: a supervisor the app starts itself (from `register()`, say)
+      // reports its failure to the same hook as the `services/` tree.
+      const hook = options.onServiceError;
+      setSupervisionReporter(hook ? (error) => hook(error, { path: error.path }) : null);
+      const found = await discoverServices(join(projectDir, "services"));
+      if (booting.stopRequested) {
+        setSupervisionReporter(null);
+        resetIfStillBooting();
+        return null;
+      }
+      if (found.length === 0) {
+        resetIfStillBooting();
+        return null;
+      }
+      let root: Supervisor;
+      try {
+        root = supervise({ name: "services", children: found.map((f) => f.child) });
+      } catch (err) {
+        // Two files naming their service alike, or a supervisor nested twice: refuse the tree,
+        // never the server.
+        console.error("denext: the services/ tree is invalid — no service started:", err);
+        resetIfStillBooting();
+        return null;
+      }
+      const unhealth = registerHealthCheck("services", () => root.status().state !== "failed");
+      const stopSnapshot = startSnapshot(root, options.outDir);
+      const services: RunningServices = { root, stopSnapshot, unhealth };
+      if (booting.stopRequested) {
+        unhealth();
+        await stopSnapshot();
+        setSupervisionReporter(null);
+        resetIfStillBooting();
+        return null;
+      }
+      await inRootContext(() => root.start());
+      if (booting.stopRequested) {
+        await root.stop();
+        unhealth();
+        await stopSnapshot();
+        setSupervisionReporter(null);
+        resetIfStillBooting();
+        return null;
+      }
+      lifecycle = { state: "running", services };
+      console.log(`  ${found.length} service(s) supervised`);
+      return root;
+    } catch (err) {
+      resetIfStillBooting();
+      throw err;
+    }
+  })();
+  return booting.promise;
+}
 
 /**
  * Stop every supervisor — the `services/` tree and any an app started itself — in reverse start
  * order, then write the final status snapshot. The server drain calls it once in-flight requests
  * have finished, before plugin teardowns (a service may still use what a plugin holds open). A
- * call made while a stop is in progress resolves when that stop has finished, its last file
- * written.
+ * call made while a boot or stop is in progress waits for it to settle cleanly.
  *
  * @returns Resolves once every supervisor has stopped and the snapshot is written.
  */
 export function stopServices(): Promise<void> {
-  stopping ??= stopEverything().finally(() => {
-    stopping = null;
+  if (lifecycle.state === "stopping") return lifecycle.promise;
+  let waitBoot: Promise<unknown> | null = null;
+  let current: RunningServices | null = null;
+  if (lifecycle.state === "booting") {
+    lifecycle.stopRequested = true;
+    waitBoot = lifecycle.promise;
+  } else if (lifecycle.state === "running") {
+    current = lifecycle.services;
+  }
+  const stopPromise = (async () => {
+    if (waitBoot) await waitBoot.catch(() => {});
+    await stopEverything(current);
+  })().finally(() => {
+    if (lifecycle.state === "stopping" && lifecycle.promise === stopPromise) {
+      lifecycle = { state: "idle" };
+    }
   });
-  return stopping;
+  lifecycle = { state: "stopping", promise: stopPromise };
+  return stopPromise;
 }
 
-async function stopEverything(): Promise<void> {
+async function stopEverything(current: RunningServices | null): Promise<void> {
   await stopAllSupervisors();
   setSupervisionReporter(null);
-  const current = running;
-  running = null;
   if (!current) return;
   current.unhealth();
   await current.stopSnapshot();

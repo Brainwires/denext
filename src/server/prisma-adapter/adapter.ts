@@ -171,6 +171,12 @@ class DenoSqlQueryable implements SqlQueryable {
 
 const FINISH = /^\s*(COMMIT|ROLLBACK)\b/i;
 
+/** Explicit lifecycle of a reserved-connection transaction. */
+type TxState =
+  | { kind: "open" }
+  | { kind: "closing"; done: Promise<void> }
+  | { kind: "closed"; reason: "committed" | "rolled-back" | "failed" };
+
 /**
  * A transaction on a reserved connection. Prisma sends BEGIN's COMMIT / ROLLBACK itself and
  * then calls `commit()` / `rollback()`, which return the connection to the pool; a COMMIT or
@@ -178,34 +184,62 @@ const FINISH = /^\s*(COMMIT|ROLLBACK)\b/i;
  */
 class DenoSqlTransaction extends DenoSqlQueryable implements Transaction {
   readonly options = { usePhantomQuery: false };
-  #released = false;
+  #state: TxState = { kind: "open" };
+
+  #assertOpen(op: string): void {
+    if (this.#state.kind === "open") return;
+    const cause = this.#state.kind === "closing"
+      ? `Transaction is closing (${op})`
+      : `Transaction already closed (${this.#state.reason}) (${op})`;
+    throw new DriverAdapterError({ kind: "TransactionAlreadyClosed", cause });
+  }
+
+  override async queryRaw(query: SqlQuery): Promise<SqlResultSet> {
+    this.#assertOpen("queryRaw");
+    return await super.queryRaw(query);
+  }
 
   override async executeRaw(query: SqlQuery): Promise<number> {
+    this.#assertOpen("executeRaw");
     try {
       return await super.executeRaw(query);
     } catch (error) {
       if (FINISH.test(query.sql)) {
-        await this.conn.unsafe("ROLLBACK").then(() => {}, () => {});
-        this.#release();
+        await this.#closeWithRollback();
       }
       throw error;
     }
   }
 
   commit(): Promise<void> {
-    this.#release();
-    return Promise.resolve();
+    return this.#finish("committed");
   }
 
   rollback(): Promise<void> {
-    this.#release();
+    return this.#finish("rolled-back");
+  }
+
+  #finish(reason: "committed" | "rolled-back"): Promise<void> {
+    if (this.#state.kind === "closing") return this.#state.done;
+    if (this.#state.kind === "closed") return Promise.resolve();
+    this.#state = { kind: "closed", reason };
+    this.conn.release();
     return Promise.resolve();
   }
 
-  #release(): void {
-    if (this.#released) return;
-    this.#released = true;
-    this.conn.release();
+  #closeWithRollback(): Promise<void> {
+    if (this.#state.kind === "closed") return Promise.resolve();
+    if (this.#state.kind === "closing") return this.#state.done;
+    const done = (async () => {
+      try {
+        await this.conn.unsafe("ROLLBACK").then(() => {}, () => {});
+      } finally {
+        this.#state = { kind: "closed", reason: "failed" };
+        this.conn.release();
+      }
+    })();
+    this.#state = { kind: "closing", done };
+    return done;
   }
 }
 

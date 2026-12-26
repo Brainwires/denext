@@ -316,6 +316,14 @@ function linkCompletion(completed: Promise<void> | undefined, controller: AbortC
   completed?.then(done, done);
 }
 
+/** Explicit lifecycle of a per-request deadline timer. */
+type DeadlineState =
+  | { kind: "armed"; timer: ReturnType<typeof setTimeout>; excludedMs: number }
+  | { kind: "held"; depth: number; heldSince: number; excludedMs: number }
+  | { kind: "disabled"; excludedMs: number }
+  | { kind: "timed-out" }
+  | { kind: "done" };
+
 /** Race a response against a timeout; on expiry, abort in-flight work and 503. */
 function withRequestTimeout(
   pipeline: Promise<Response>,
@@ -328,38 +336,16 @@ function withRequestTimeout(
     bodyStreaming?: boolean;
   },
 ): Promise<Response> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let timedOut = false;
   const startedAt = Date.now();
   // Time spent under `holdRequestDeadline` (dev's on-demand builds) is not the request's own.
-  let held = 0;
-  let heldSince = 0;
-  let excluded = 0;
+  let state: DeadlineState = { kind: "disabled", excludedMs: 0 };
   const timeout = new Promise<Response>((resolve) => {
-    // A handler may replace the deadline (`setRequestTimeout`): arm for what is left of the
-    // current one, or stop watching when it is `0`.
-    const arm = () => {
-      clearTimeout(timer);
-      const limit = ctx.timeoutMs ?? ms;
-      if (limit === 0 || timedOut || held > 0) return;
-      timer = setTimeout(fire, Math.max(0, limit + excluded - (Date.now() - startedAt)));
-    };
-    ctx.holdDeadline = () => {
-      if (held++ === 0) {
-        heldSince = Date.now();
-        clearTimeout(timer);
-      }
-      let released = false;
-      return () => {
-        if (released) return;
-        released = true;
-        if (--held > 0) return;
-        excluded += Date.now() - heldSince;
-        arm();
-      };
-    };
     const fire = () => {
-      timedOut = true;
+      if (state.kind === "done" || state.kind === "timed-out") return;
+      if (state.kind === "armed") clearTimeout(state.timer);
+      state = { kind: "timed-out" };
+      ctx.rearmTimeout = undefined;
+      ctx.holdDeadline = undefined;
       controller.abort();
       resolve(
         new Response("Service Unavailable (request timeout)", {
@@ -368,11 +354,59 @@ function withRequestTimeout(
         }),
       );
     };
+    // A handler may replace the deadline (`setRequestTimeout`): arm for what is left of the
+    // current one, or stop watching when it is `0`.
+    const arm = () => {
+      if (state.kind === "done" || state.kind === "timed-out" || state.kind === "held") return;
+      if (state.kind === "armed") clearTimeout(state.timer);
+      const limit = ctx.timeoutMs ?? ms;
+      if (limit === 0) {
+        state = { kind: "disabled", excludedMs: state.excludedMs };
+        return;
+      }
+      const timer = setTimeout(
+        fire,
+        Math.max(0, limit + state.excludedMs - (Date.now() - startedAt)),
+      );
+      state = { kind: "armed", timer, excludedMs: state.excludedMs };
+    };
+    ctx.holdDeadline = () => {
+      if (state.kind === "done" || state.kind === "timed-out") return () => {};
+      if (state.kind === "held") {
+        state.depth++;
+      } else {
+        if (state.kind === "armed") clearTimeout(state.timer);
+        state = { kind: "held", depth: 1, heldSince: Date.now(), excludedMs: state.excludedMs };
+      }
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        // Terminal ("done" / "timed-out"): a late release must never resurrect a timer.
+        if (state.kind !== "held") return;
+        if (--state.depth > 0) return;
+        const excludedMs = state.excludedMs + (Date.now() - state.heldSince);
+        state = { kind: "disabled", excludedMs };
+        arm();
+      };
+    };
     ctx.rearmTimeout = arm;
     arm();
   });
-  return Promise.race([pipeline, timeout]).then(
-    (res) => timedOut || !res.body || !ctx.bodyStreaming ? clear(res) : deadlineBody(res),
+  return Promise.race([
+    pipeline.then((res) => ({ winner: "pipeline" as const, res })),
+    timeout.then((res) => ({ winner: "timeout" as const, res })),
+  ]).then(
+    ({ winner, res }) => {
+      if (winner === "timeout") {
+        // Cancel any Response.body `pipeline` later resolves with (and absorb late rejections).
+        void pipeline.then((late) => late.body?.cancel().catch(() => {}), () => {});
+        return clear(res);
+      }
+      return state.kind === "timed-out" || !res.body || !ctx.bodyStreaming
+        ? clear(res)
+        : deadlineBody(res);
+    },
     (err) => {
       done();
       throw err;
@@ -381,7 +415,8 @@ function withRequestTimeout(
 
   /** The deadline no longer applies: stop the timer, and a later `setRequestTimeout` too. */
   function done(): void {
-    clearTimeout(timer);
+    if (state.kind === "armed") clearTimeout(state.timer);
+    if (state.kind !== "timed-out") state = { kind: "done" };
     ctx.rearmTimeout = undefined;
     ctx.holdDeadline = undefined;
   }

@@ -345,6 +345,7 @@ export function sidecarService(
     shutdownMs: options.shutdownMs,
     start: async ({ signal }) => {
       if (!SIDECAR_LIVE.has(sidecar.status.state)) await sidecar.restart();
+      if (signal.aborted) return;
       await new Promise<void>((resolve, reject) => {
         const settle = (fn: () => void) => {
           off();
@@ -358,6 +359,7 @@ export function sidecarService(
         const onAbort = () => settle(resolve);
         const off = sidecar.onStatus(check);
         signal.addEventListener("abort", onAbort, { once: true });
+        if (signal.aborted) return onAbort();
         check(sidecar.status);
       });
     },
@@ -398,22 +400,24 @@ interface Exit {
   readonly error?: unknown;
 }
 
+/** Explicit lifecycle phase of one supervised child. */
+type ChildPhase =
+  | { kind: "idle"; since: number }
+  | { kind: "running"; since: number; gen: number; abort: AbortController; running: Promise<void> }
+  | { kind: "restarting"; since: number; retryAt?: number; timer?: ReturnType<typeof setTimeout> }
+  | { kind: "stopping"; since: number; done: Promise<void> }
+  | { kind: "stopped" | "failed"; since: number };
+
 /** One child as its supervisor tracks it. */
 interface ChildRecord {
   readonly driver: Driver;
   readonly index: number;
-  state: SupervisionState;
-  since: number;
+  phase: ChildPhase;
   restarts: number;
   attempt: number;
-  retryAt?: number;
   lastError?: { message: string; at: number };
   /** Bumped by every launch and stop: an exit of an older run is ignored. */
   gen: number;
-  abort?: AbortController;
-  /** The current run, settled either way (what a stop waits for). */
-  running?: Promise<void>;
-  timer?: ReturnType<typeof setTimeout>;
   /** This child's restarts within the period: how far its backoff has grown. */
   readonly window: RestartWindow;
 }
@@ -553,6 +557,8 @@ class SupervisorImpl implements Supervisor {
   #since = Date.now();
   #done = deferred();
   #ending: Promise<void> | null = null;
+  /** Serializes group restarts (`one_for_all` / `rest_for_one`) so sibling crashes never collide. */
+  #restartQueue: Promise<void> = Promise.resolve();
   #lastError?: { message: string; at: number };
 
   constructor(options: SuperviseOptions) {
@@ -595,8 +601,7 @@ class SupervisorImpl implements Supervisor {
     return {
       driver,
       index,
-      state: "idle",
-      since: Date.now(),
+      phase: { kind: "idle", since: Date.now() },
       restarts: 0,
       attempt: 0,
       gen: 0,
@@ -653,10 +658,8 @@ class SupervisorImpl implements Supervisor {
     this.#changed();
   }
 
-  #setChild(rec: ChildRecord, state: SupervisionState, retryAt?: number): void {
-    rec.state = state;
-    rec.since = Date.now();
-    rec.retryAt = retryAt;
+  #setPhase(rec: ChildRecord, phase: ChildPhase): void {
+    rec.phase = phase;
     this.#changed();
   }
 
@@ -669,6 +672,7 @@ class SupervisorImpl implements Supervisor {
     if (this.#state === "running" || this.#state === "stopping") return Promise.resolve();
     this.#done = deferred();
     this.#ending = null;
+    this.#restartQueue = Promise.resolve();
     this.#window.reset();
     if (!this.#parent && !topLevel().includes(this)) topLevel().push(this);
     this.#setState("running");
@@ -682,16 +686,16 @@ class SupervisorImpl implements Supervisor {
 
   /** Start one run of a child. */
   #launch(rec: ChildRecord): void {
+    if (rec.phase.kind === "restarting" && rec.phase.timer !== undefined) {
+      clearTimeout(rec.phase.timer);
+    }
     const gen = ++rec.gen;
     const abort = new AbortController();
-    rec.abort = abort;
     rec.attempt++;
-    if (rec.timer !== undefined) clearTimeout(rec.timer);
-    rec.timer = undefined;
-    this.#setChild(rec, "running");
     const path = `${this.path}/${rec.driver.name}`;
     const run = Promise.resolve().then(() => rec.driver.run(path, abort.signal, rec.attempt));
-    rec.running = run.then(() => {}, () => {});
+    const running = run.then(() => {}, () => {});
+    this.#setPhase(rec, { kind: "running", since: Date.now(), gen, abort, running });
     run.then(
       () => this.#onExit(rec, gen, { crashed: false }),
       (error) => this.#onExit(rec, gen, { crashed: true, error }),
@@ -701,10 +705,10 @@ class SupervisorImpl implements Supervisor {
   /** A child's run ended: restart it (and its strategy's siblings), leave it, or give up. */
   #onExit(rec: ChildRecord, gen: number, exit: Exit): void {
     if (gen !== rec.gen || this.#state !== "running") return; // stopped on purpose, or stale
-    rec.abort?.abort(); // whatever it left running is told to stop
+    if (rec.phase.kind === "running") rec.phase.abort.abort(); // whatever it left running is told to stop
     const path = this.#noteExit(rec, exit);
     if (!restarts(rec.driver.restart, exit)) {
-      this.#setChild(rec, exit.crashed ? "failed" : "stopped");
+      this.#setPhase(rec, { kind: exit.crashed ? "failed" : "stopped", since: Date.now() });
       return;
     }
     if (this.#window.record(Date.now()) > this.intensity) {
@@ -712,7 +716,17 @@ class SupervisorImpl implements Supervisor {
       return;
     }
     const delay = backoffDelay(rec.window.record(Date.now()), this.backoff);
-    void this.#restart(rec, delay);
+    const expectedGen = ++rec.gen;
+    this.#setPhase(rec, { kind: "restarting", since: Date.now() });
+    if (this.strategy === "one_for_one") {
+      void this.#restart(rec, delay, expectedGen);
+      return;
+    }
+    // Group restarts (`one_for_all` / `rest_for_one`) run one at a time so concurrent sibling
+    // crashes cannot double-launch or clobber a stopping child.
+    this.#restartQueue = this.#restartQueue
+      .then(() => this.#restart(rec, delay, expectedGen))
+      .catch(() => {});
   }
 
   /** Record and log how a child's run ended; returns its path. */
@@ -735,17 +749,19 @@ class SupervisorImpl implements Supervisor {
   }
 
   /** Stop the siblings the strategy names (reverse order), then start them all after `delay`. */
-  async #restart(rec: ChildRecord, delay: number): Promise<void> {
+  async #restart(rec: ChildRecord, delay: number, expectedGen: number): Promise<void> {
+    if (this.#state !== "running" || rec.gen !== expectedGen) return;
     const set = this.#restartSet(rec);
-    this.#setChild(rec, "restarting");
-    rec.gen++;
     const siblings = set.filter((r) => r !== rec).reverse();
     for (const sibling of siblings) await this.#stopChild(sibling);
-    if (this.#state !== "running") return;
+    if (this.#state !== "running" || rec.gen !== expectedGen) return;
     const retryAt = Date.now() + delay;
     for (const r of set) {
       // A `restart: "never"` sibling stopped for the group stays stopped (OTP's temporary child).
       if (r !== rec && r.driver.restart === "never") continue;
+      if (r.phase.kind === "restarting" && r.phase.timer !== undefined) {
+        clearTimeout(r.phase.timer);
+      }
       r.restarts++;
       this.#emit({
         event: "restart",
@@ -753,45 +769,54 @@ class SupervisorImpl implements Supervisor {
         restarts: r.restarts,
         delayMs: delay,
       });
-      this.#setChild(r, "restarting", retryAt);
-      if (r.timer !== undefined) clearTimeout(r.timer);
       // In order, with one delay: timers of equal delay fire in the order they were set, so the
       // group restarts in start order.
-      r.timer = setTimeout(() => {
-        r.timer = undefined;
-        if (this.#state === "running" && r.state === "restarting") this.#launch(r);
+      const timer = setTimeout(() => {
+        if (this.#state === "running" && r.phase.kind === "restarting" && r.phase.timer === timer) {
+          this.#launch(r);
+        }
       }, delay);
+      this.#setPhase(r, { kind: "restarting", since: Date.now(), retryAt, timer });
     }
   }
 
   /** Stop one child: abort its signal, call its `stop`, wait up to its `shutdownMs`. */
-  async #stopChild(rec: ChildRecord): Promise<void> {
-    if (rec.timer !== undefined) clearTimeout(rec.timer);
-    rec.timer = undefined;
+  #stopChild(rec: ChildRecord): Promise<void> {
+    if (rec.phase.kind === "stopping") return rec.phase.done;
+    if (rec.phase.kind === "restarting") {
+      if (rec.phase.timer !== undefined) clearTimeout(rec.phase.timer);
+      rec.gen++;
+      this.#setPhase(rec, { kind: "stopped", since: Date.now() });
+      return Promise.resolve();
+    }
+    if (rec.phase.kind !== "running") {
+      rec.gen++;
+      return Promise.resolve();
+    }
+    const { abort, running } = rec.phase;
     rec.gen++;
-    if (rec.state !== "running") {
-      if (rec.state === "restarting") this.#setChild(rec, "stopped");
-      return;
-    }
-    this.#setChild(rec, "stopping");
-    rec.abort?.abort();
     const path = `${this.path}/${rec.driver.name}`;
-    try {
-      await rec.driver.stop();
-    } catch (error) {
-      this.#emit({ event: "crash", path, restarts: rec.restarts, error: errorMessage(error) });
-    }
-    const inTime = await settledWithin(rec.running ?? Promise.resolve(), rec.driver.shutdownMs);
-    if (!inTime) {
-      this.#emit({
-        event: "give-up",
-        path,
-        restarts: rec.restarts,
-        error: `did not stop within ${rec.driver.shutdownMs} ms; abandoned`,
-      });
-    }
-    this.#setChild(rec, "stopped");
-    this.#emit({ event: "stop", path, restarts: rec.restarts });
+    const done = (async () => {
+      abort.abort();
+      try {
+        await rec.driver.stop();
+      } catch (error) {
+        this.#emit({ event: "crash", path, restarts: rec.restarts, error: errorMessage(error) });
+      }
+      const inTime = await settledWithin(running, rec.driver.shutdownMs);
+      if (!inTime) {
+        this.#emit({
+          event: "give-up",
+          path,
+          restarts: rec.restarts,
+          error: `did not stop within ${rec.driver.shutdownMs} ms; abandoned`,
+        });
+      }
+      this.#setPhase(rec, { kind: "stopped", since: Date.now() });
+      this.#emit({ event: "stop", path, restarts: rec.restarts });
+    })();
+    this.#setPhase(rec, { kind: "stopping", since: Date.now(), done });
+    return done;
   }
 
   /** Stop every child, last-started first. */
@@ -871,26 +896,27 @@ class SupervisorImpl implements Supervisor {
   }
 
   #childStatus(rec: ChildRecord): ChildStatus | SupervisorStatus {
+    const retryAt = rec.phase.kind === "restarting" ? rec.phase.retryAt : undefined;
     if (rec.driver.nested) {
       // Its own state while it runs; while its parent holds it (restarting, stopped, failed for
       // good), the parent's view of it.
       const nested = rec.driver.nested.status();
-      if (rec.state === "running") return nested;
+      if (rec.phase.kind === "running") return nested;
       return {
         ...nested,
-        state: rec.state,
-        since: rec.since,
-        ...(rec.retryAt !== undefined ? { retryAt: rec.retryAt } : {}),
+        state: rec.phase.kind,
+        since: rec.phase.since,
+        ...(retryAt !== undefined ? { retryAt } : {}),
       };
     }
     return {
       name: rec.driver.name,
       path: `${this.path}/${rec.driver.name}`,
       kind: "service",
-      state: rec.state,
+      state: rec.phase.kind,
       restarts: rec.restarts,
-      since: rec.since,
-      ...(rec.retryAt !== undefined ? { retryAt: rec.retryAt } : {}),
+      since: rec.phase.since,
+      ...(retryAt !== undefined ? { retryAt } : {}),
       ...(rec.lastError ? { lastError: { ...rec.lastError } } : {}),
     };
   }

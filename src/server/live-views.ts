@@ -130,9 +130,14 @@ interface Instance<C> extends ViewInstance {
   modelBytes: number;
   /** Handler tables by render revision (the last {@link HANDLER_HISTORY}). */
   tables: Map<number, MsgSource<unknown>[]>;
-  rendering: boolean;
+  /** Monotonic attachment/park epoch; stale renders from an earlier epoch are ignored. */
+  renderEpoch: number;
+  /** The epoch of the currently running render loop, or `null` when idle. */
+  activeRenderEpoch: number | null;
   dirty: boolean;
   needsFull: boolean;
+  /** Rebind hooks for active `host.channel` taps so resumed views follow their new owner. */
+  channelTaps: Set<() => void>;
   inbox: number;
   chain: Promise<void>;
   authExpires: number;
@@ -405,16 +410,18 @@ export function createLiveViewHub<C extends ViewConn>(deps: ViewHubDeps<C>): Vie
     deps.armRecover(inst.owner);
   };
 
-  const renderOnce = async (inst: Instance<C>): Promise<void> => {
+  const isRendering = (inst: Instance<C>): boolean => inst.activeRenderEpoch === inst.renderEpoch;
+
+  const renderOnce = async (inst: Instance<C>, epoch: number): Promise<void> => {
     const conn = inst.owner;
     if (!(await stillAuthorized(inst))) return;
-    if (inst.stopped || !inst.attached || inst.owner !== conn) return;
+    if (inst.stopped || !inst.attached || inst.owner !== conn || inst.renderEpoch !== epoch) return;
     const { send, table } = createHandlerTable<unknown>();
     const root = await deps.render(
       conn,
       () => renderToFlight(inst.def.view(inst.engine.model, send)),
     );
-    if (inst.stopped || !inst.attached || inst.owner !== conn) return;
+    if (inst.stopped || !inst.attached || inst.owner !== conn || inst.renderEpoch !== epoch) return;
     const flight = Array.isArray(root) ? root : [root];
     const text = JSON.stringify(flight);
     if (overBudget(inst, inst.modelBytes, text.length)) {
@@ -467,23 +474,24 @@ export function createLiveViewHub<C extends ViewConn>(deps: ViewHubDeps<C>): Vie
       inst.needsFull = true; // rendered on resume
       return;
     }
-    if (inst.rendering || inst.inbox > 1) {
+    if (isRendering(inst) || inst.inbox > 1) {
       inst.dirty = true;
       return;
     }
-    inst.rendering = true;
+    const epoch = inst.renderEpoch;
+    inst.activeRenderEpoch = epoch;
     void (async () => {
       try {
         do {
           inst.dirty = false;
           try {
-            await renderOnce(inst);
+            await renderOnce(inst, epoch);
           } catch (err) {
-            fail(inst, err); // the client keeps the last tree; the next update re-renders
+            if (inst.renderEpoch === epoch) fail(inst, err); // the client keeps the last tree; the next update re-renders
           }
-        } while (inst.dirty && !inst.stopped && inst.attached);
+        } while (inst.dirty && !inst.stopped && inst.attached && inst.renderEpoch === epoch);
       } finally {
-        inst.rendering = false;
+        if (inst.activeRenderEpoch === epoch) inst.activeRenderEpoch = null;
       }
     })();
   };
@@ -494,19 +502,45 @@ export function createLiveViewHub<C extends ViewConn>(deps: ViewHubDeps<C>): Vie
     channel(id, key, onPayload, onError) {
       let done = false;
       let stopTap: (() => void) | null = null;
-      const owner = inst().owner;
-      deps.withConnContext(owner, () =>
-        tapChannelAuthorized(id, key, {
-          peerId: owner.peerId,
-          onPayload: (payload) => onPayload(payload),
-          onEnd: () => onError(new Error(`channel ${id}/${key}: access ended`)),
-        })).then((s) => {
-          if (done) s();
-          else stopTap = s;
-        }, onError);
+      let tapGen = 0;
+      const connectTap = (): void => {
+        if (done) return;
+        const gen = ++tapGen;
+        const prevStop = stopTap;
+        stopTap = null;
+        prevStop?.();
+        const owner = inst().owner;
+        deps.withConnContext(owner, () =>
+          tapChannelAuthorized(id, key, {
+            peerId: owner.peerId,
+            onPayload: (payload) => {
+              if (!done && tapGen === gen) onPayload(payload);
+            },
+            onEnd: () => {
+              if (!done && tapGen === gen) {
+                onError(new Error(`channel ${id}/${key}: access ended`));
+              }
+            },
+          })).then(
+            (s) => {
+              if (done || tapGen !== gen) s();
+              else stopTap = s;
+            },
+            (err) => {
+              if (!done && tapGen === gen) onError(err);
+            },
+          );
+      };
+      const taps = inst().channelTaps;
+      taps.add(connectTap);
+      connectTap();
       return () => {
         done = true;
-        stopTap?.();
+        tapGen++;
+        taps.delete(connectTap);
+        const prevStop = stopTap;
+        stopTap = null;
+        prevStop?.();
       };
     },
     onError: (err) => console.error(`denext live view ${inst().def.id}:`, err),
@@ -575,9 +609,11 @@ export function createLiveViewHub<C extends ViewConn>(deps: ViewHubDeps<C>): Vie
       flightBytes: 0,
       modelBytes,
       tables: new Map(),
-      rendering: false,
+      renderEpoch: 0,
+      activeRenderEpoch: null,
       dirty: false,
       needsFull: true,
+      channelTaps: new Set(),
       inbox: 0,
       chain: Promise.resolve(),
       authExpires: Date.now() + ttlMs(),
@@ -587,12 +623,18 @@ export function createLiveViewHub<C extends ViewConn>(deps: ViewHubDeps<C>): Vie
   };
 
   const attach = (conn: C, vid: string, inst: Instance<C>): void => {
+    const prevOwner = inst.owner;
     conn.views.set(vid, inst);
     all.add(inst);
     inst.vid = vid;
     inst.owner = conn;
     inst.attached = true;
+    inst.renderEpoch++;
+    inst.activeRenderEpoch = null;
     inst.needsFull = true;
+    if (prevOwner !== conn) {
+      for (const rebind of [...inst.channelTaps]) rebind();
+    }
     armAuth(inst);
     scheduleRender(inst);
   };
@@ -604,11 +646,16 @@ export function createLiveViewHub<C extends ViewConn>(deps: ViewHubDeps<C>): Vie
     !conn.views.has(vid) && conn.views.size >= deps.limits().maxViewsPerConnection;
 
   /** The event's payload after the built-in check and the view's schema; `null` (answered) if not. */
-  const validPayload = async (inst: Instance<C>, raw: unknown): Promise<EventPayload | null> => {
+  const validPayload = async (
+    conn: C,
+    inst: Instance<C>,
+    raw: unknown,
+  ): Promise<EventPayload | null> => {
     const payload = checkEventPayload(raw);
-    const conn = inst.owner;
     if (payload === null) {
-      deps.sendError(conn, "invalid-input", "malformed event payload", { subId: inst.vid });
+      if (deps.isConnected(conn)) {
+        deps.sendError(conn, "invalid-input", "malformed event payload", { subId: inst.vid });
+      }
       return null;
     }
     const schema = inst.def.events;
@@ -618,10 +665,12 @@ export function createLiveViewHub<C extends ViewConn>(deps: ViewHubDeps<C>): Vie
     }
     const result = await schema["~standard"].validate(payload);
     if (!result.issues) return result.value;
-    deps.sendError(conn, "invalid-input", "invalid event payload", {
-      subId: inst.vid,
-      fieldErrors: fieldErrorsFrom(result.issues),
-    });
+    if (deps.isConnected(conn)) {
+      deps.sendError(conn, "invalid-input", "invalid event payload", {
+        subId: inst.vid,
+        fieldErrors: fieldErrorsFrom(result.issues),
+      });
+    }
     return null;
   };
 
@@ -629,9 +678,12 @@ export function createLiveViewHub<C extends ViewConn>(deps: ViewHubDeps<C>): Vie
   const reauthorize = async (inst: Instance<C>): Promise<boolean> => {
     const conn = inst.owner;
     if (!(await authorize(inst, conn))) {
-      if (!inst.stopped && inst.owner === conn) end(inst, "denied", "view not permitted");
+      if (!inst.stopped && inst.attached && inst.owner === conn) {
+        end(inst, "denied", "view not permitted");
+      }
       return false;
     }
+    if (inst.stopped || !inst.attached || inst.owner !== conn) return false;
     inst.authExpires = Date.now() + ttlMs();
     return true;
   };
@@ -662,16 +714,27 @@ export function createLiveViewHub<C extends ViewConn>(deps: ViewHubDeps<C>): Vie
   };
 
   const processEvent = async (
+    conn: C,
     inst: Instance<C>,
     rev: number,
     index: number,
     rawPayload: unknown,
   ): Promise<void> => {
     try {
+      if (inst.stopped || !inst.attached || inst.owner !== conn) return;
       const source = handlerFor(inst, rev, index);
       if (source === undefined) return;
-      const payload = await validPayload(inst, rawPayload);
-      if (payload === null || !(await stillAuthorized(inst)) || inst.stopped) return;
+      const payload = await validPayload(conn, inst, rawPayload);
+      if (
+        payload === null ||
+        inst.stopped ||
+        !inst.attached ||
+        inst.owner !== conn ||
+        !(await stillAuthorized(inst)) ||
+        inst.stopped ||
+        !inst.attached ||
+        inst.owner !== conn
+      ) return;
       let msg: unknown;
       try {
         msg = resolveMsg(source, payload);
@@ -680,7 +743,9 @@ export function createLiveViewHub<C extends ViewConn>(deps: ViewHubDeps<C>): Vie
       }
       if (msg !== null) inst.engine.dispatch(msg);
     } finally {
-      if (inst.inbox <= 1 && inst.dirty && !inst.rendering) scheduleRender(inst);
+      if (inst.inbox <= 1 && inst.dirty && !isRendering(inst) && !inst.stopped && inst.attached) {
+        scheduleRender(inst);
+      }
     }
   };
 
@@ -765,11 +830,40 @@ export function createLiveViewHub<C extends ViewConn>(deps: ViewHubDeps<C>): Vie
     }
     const replaced = own(conn, vid);
     if (replaced) stop(replaced);
-    if (parked) return attach(conn, vid, parked);
+    if (parked) {
+      if (
+        bytesHeld(conn) + parked.modelBytes + parked.flightBytes >
+          deps.limits().maxViewBytesPerConnection
+      ) {
+        stop(parked);
+        return deps.sendError(conn, "limit", "view state too large", { subId: vid });
+      }
+      return attach(conn, vid, parked);
+    }
     const inst = create(conn, vid, admitted.def, admitted.props, signed, identity, restored);
     if (!inst) return;
     attach(conn, vid, inst);
     inst.engine.start();
+  };
+
+  /** Send a full tree for `inst` (or kick off a render if no flight tree is cached yet). */
+  const resendFull = (conn: C, inst: Instance<C>): void => {
+    inst.needsFull = true;
+    if (isRendering(inst)) {
+      inst.dirty = true;
+      return;
+    }
+    if (!inst.flight) {
+      scheduleRender(inst);
+      return;
+    }
+    if (Date.now() < inst.authExpires) return sendWhole(inst);
+    void stillAuthorized(inst).then((ok) => {
+      if (ok && !inst.stopped && inst.attached && inst.owner === conn) {
+        if (inst.flight) sendWhole(inst);
+        else scheduleRender(inst);
+      }
+    });
   };
 
   return {
@@ -793,7 +887,7 @@ export function createLiveViewHub<C extends ViewConn>(deps: ViewHubDeps<C>): Vie
         vid,
         inst,
         MAX_VIEW_INBOX,
-        () => processEvent(inst, rev as number, index as number, msg.payload),
+        () => processEvent(conn, inst, rev as number, index as number, msg.payload),
         (err) => {
           console.error(`denext live view ${inst.def.id}: event failed`, err);
           fail(inst, err);
@@ -811,16 +905,7 @@ export function createLiveViewHub<C extends ViewConn>(deps: ViewHubDeps<C>): Vie
     resync(conn, vid) {
       if (typeof vid !== "string") return;
       const inst = own(conn, vid);
-      if (!inst) return;
-      inst.needsFull = true;
-      if (inst.rendering) {
-        inst.dirty = true;
-        return;
-      }
-      if (Date.now() < inst.authExpires) return sendWhole(inst);
-      void stillAuthorized(inst).then((ok) => {
-        if (ok && !inst.stopped && inst.attached && inst.owner === conn) sendWhole(inst);
-      });
+      if (inst) resendFull(conn, inst);
     },
 
     drop(conn) {
@@ -830,6 +915,7 @@ export function createLiveViewHub<C extends ViewConn>(deps: ViewHubDeps<C>): Vie
         const inst = v as Instance<C>;
         conn.views.delete(inst.vid);
         inst.attached = false;
+        inst.renderEpoch++;
         clearTimeout(inst.authTimer);
         inst.authTimer = undefined;
         if (inst.stopped) continue;
@@ -859,18 +945,7 @@ export function createLiveViewHub<C extends ViewConn>(deps: ViewHubDeps<C>): Vie
       conn.recoverViews = undefined;
       for (const vid of ids) {
         const inst = own(conn, vid);
-        if (!inst) continue;
-        inst.needsFull = true;
-        if (inst.rendering) {
-          inst.dirty = true;
-          continue;
-        }
-        if (Date.now() < inst.authExpires) sendWhole(inst);
-        else {
-          void stillAuthorized(inst).then((ok) => {
-            if (ok && !inst.stopped && inst.attached && inst.owner === conn) sendWhole(inst);
-          });
-        }
+        if (inst) resendFull(conn, inst);
       }
     },
 

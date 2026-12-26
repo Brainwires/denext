@@ -146,7 +146,7 @@ class PostgresCache implements CacheStore {
     return this.#sql;
   }
 
-  /** One row by key, deleting (and missing) it when hard-expired. */
+  /** One row by key, deleting (and missing) it along with its tag rows when hard-expired. */
   async #live(ns: Ns, columns: string, key: string): Promise<SqlRow | undefined> {
     const db = await this.#db();
     const table = this.#t(TABLE[ns]);
@@ -154,7 +154,19 @@ class PostgresCache implements CacheStore {
     if (!row) return undefined;
     const expires = toNumber(row.expires_at);
     if (expires !== undefined && expires <= Date.now()) {
-      await db.unsafe(`DELETE FROM ${table} WHERE key = $1`, [key]);
+      await db.begin(async (tx) => {
+        const deleted = await tx.unsafe(
+          `DELETE FROM ${table} WHERE key = $1 AND expires_at IS NOT NULL AND expires_at <= $2 ` +
+            "RETURNING key",
+          [key, Date.now()],
+        );
+        if (deleted.length > 0) {
+          await tx.unsafe(
+            `DELETE FROM ${this.#t("cache_tags")} WHERE ns = $1 AND key = $2`,
+            [ns, key],
+          );
+        }
+      });
       return undefined;
     }
     return row;

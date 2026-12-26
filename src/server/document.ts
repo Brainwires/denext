@@ -550,6 +550,9 @@ async function streamHoles<H extends Awaited<PendingHole>>(
   }
 }
 
+/** Lifecycle phase of a streamed document body. */
+type BodyPhase = "open" | "closed" | "errored" | "cancelled";
+
 /**
  * The streamed document body shared by every streaming assembler: `produce` enqueues the
  * prefix, the holes and the tail, then the stream closes (or errors on a throw). The
@@ -558,19 +561,33 @@ async function streamHoles<H extends Awaited<PendingHole>>(
  * `cookies()` writes from a hole are refused and `after()` callbacks drain when the body
  * ENDS (close, error or consumer cancel), not when the Response object was created.
  * `onEnd` runs first on every exit (a Flight assembler resets its signal collector there).
+ * An internal `AbortController` links `outerSignal` and consumer `cancel()` so cancelling
+ * aborts in-flight hole streaming immediately.
  */
 function streamedBody(
-  produce: (controller: ReadableStreamDefaultController<Uint8Array>) => Promise<void>,
+  produce: (
+    controller: ReadableStreamDefaultController<Uint8Array>,
+    signal: AbortSignal,
+  ) => Promise<void>,
   onEnd?: () => void,
+  outerSignal?: AbortSignal,
 ): ReadableStream<Uint8Array> {
   const ctx = currentContext();
   const endStreaming = ctx ? beginStreamedBody(ctx) : () => {};
-  let closed = false;
+  const streamAbort = new AbortController();
+  const onOuterAbort = () => streamAbort.abort(outerSignal?.reason);
+  if (outerSignal) {
+    if (outerSignal.aborted) streamAbort.abort(outerSignal.reason);
+    else outerSignal.addEventListener("abort", onOuterAbort, { once: true });
+  }
+  let phase: BodyPhase = "open";
   let ended = false;
-  const end = () => {
-    closed = true;
+  const end = (next: Exclude<BodyPhase, "open">) => {
+    if (phase === "open") phase = next;
+    if (next === "cancelled" && !streamAbort.signal.aborted) streamAbort.abort();
     if (ended) return;
     ended = true;
+    outerSignal?.removeEventListener("abort", onOuterAbort);
     onEnd?.();
     endStreaming();
   };
@@ -578,38 +595,40 @@ function streamedBody(
     async start(controller) {
       const guarded = {
         enqueue(chunk: Uint8Array) {
-          if (closed) return;
+          if (phase !== "open") return;
           try {
             controller.enqueue(chunk);
           } catch {
-            end();
+            end("cancelled");
           }
         },
         close() {
-          if (closed) return;
-          closed = true;
+          if (phase !== "open") return;
+          phase = "closed";
           try {
             controller.close();
           } catch { /* already closed or cancelled */ }
         },
         error(reason?: unknown) {
-          if (closed) return;
-          closed = true;
+          if (phase !== "open") return;
+          phase = "errored";
           try {
             controller.error(reason);
           } catch { /* already closed or errored */ }
         },
       } as ReadableStreamDefaultController<Uint8Array>;
       try {
-        await produce(guarded);
+        await produce(guarded, streamAbort.signal);
         guarded.close();
       } catch (err) {
         guarded.error(err);
       } finally {
-        end();
+        end("closed");
       }
     },
-    cancel: end,
+    cancel() {
+      end("cancelled");
+    },
   });
 }
 
@@ -677,18 +696,22 @@ ${bodyOpenTag(opts.bodyAttrs)}<div id="${ROOT_ID}"${
   // Close signal collection exactly once (success, failure or cancel).
   let holeSignals: Record<string, unknown> | null = null;
   const finish = () => (holeSignals ??= opts.finishSignals?.() ?? {});
-  return streamedBody(async (controller) => {
-    controller.enqueue(encoder.encode(prefix));
-    await streamHoles(controller, encoder, active, opts.signal);
-    // The cached shell's values win over the resume's re-walk of the same components: they are
-    // what the shell's HTML was rendered from, so hydration must adopt them.
-    const merged = { ...opts.signalState, ...finish(), ...opts.shellSignalState };
-    const signalState = Object.keys(merged).length > 0 ? merged : undefined;
-    controller.enqueue(
-      encoder.encode(`${renderBodyScripts({ ...opts, signalState })}</body>
+  return streamedBody(
+    async (controller, signal) => {
+      controller.enqueue(encoder.encode(prefix));
+      await streamHoles(controller, encoder, active, signal);
+      // The cached shell's values win over the resume's re-walk of the same components: they are
+      // what the shell's HTML was rendered from, so hydration must adopt them.
+      const merged = { ...opts.signalState, ...finish(), ...opts.shellSignalState };
+      const signalState = Object.keys(merged).length > 0 ? merged : undefined;
+      controller.enqueue(
+        encoder.encode(`${renderBodyScripts({ ...opts, signalState })}</body>
 </html>`),
-    );
-  }, finish);
+      );
+    },
+    finish,
+    opts.signal,
+  );
 }
 
 /**
@@ -721,15 +744,23 @@ export function streamPageDocument(
   },
 ): ReadableStream<Uint8Array> {
   const { encoder, docOpts, prefix } = streamedDocumentStart(opts, opts.shell.shell);
-  return streamedBody(async (controller) => {
-    controller.enqueue(encoder.encode(prefix));
-    await streamHoles(controller, encoder, opts.shell.holes, opts.signal);
-    const collected = opts.finishSignals?.() ?? {};
-    const signalState = Object.keys(collected).length > 0 ? collected : docOpts.signalState;
-    controller.enqueue(
-      encoder.encode(`${renderBodyScripts({ ...docOpts, signalState })}</body>\n</html>`),
-    );
-  });
+  // Close signal collection exactly once (success, failure or cancel) so the signal collector
+  // never leaks into a later render.
+  let collectedSignals: Record<string, unknown> | null = null;
+  const finish = () => (collectedSignals ??= opts.finishSignals?.() ?? {});
+  return streamedBody(
+    async (controller, signal) => {
+      controller.enqueue(encoder.encode(prefix));
+      await streamHoles(controller, encoder, opts.shell.holes, signal);
+      const collected = finish();
+      const signalState = Object.keys(collected).length > 0 ? collected : docOpts.signalState;
+      controller.enqueue(
+        encoder.encode(`${renderBodyScripts({ ...docOpts, signalState })}</body>\n</html>`),
+      );
+    },
+    finish,
+    opts.signal,
+  );
 }
 
 /**
@@ -755,22 +786,26 @@ export function streamFlightDocument(
     opts,
     opts.flightShell.shellHtml,
   );
-  return streamedBody(async (controller) => {
-    controller.enqueue(encoder.encode(prefix));
-    // Drain the holes (each streamed as a <template>) and collect the tail: the
-    // complete Flight tree + islands + signal state.
-    const flightTail = await opts.flightShell.streamHoles(controller, encoder, opts.signal);
-    // Merge the tail into the body scripts so renderBodyScripts emits the Flight/
-    // islands/state islands BEFORE the client entry (its documented order).
-    const tailOpts: DocumentOptions = {
-      ...docOpts,
-      flight: flightTail.flight,
-      islands: flightTail.islands,
-      signalState: flightTail.signalState,
-      renderModeScript,
-    };
-    controller.enqueue(encoder.encode(`${renderBodyScripts(tailOpts)}</body>\n</html>`));
-  });
+  return streamedBody(
+    async (controller, signal) => {
+      controller.enqueue(encoder.encode(prefix));
+      // Drain the holes (each streamed as a <template>) and collect the tail: the
+      // complete Flight tree + islands + signal state.
+      const flightTail = await opts.flightShell.streamHoles(controller, encoder, signal);
+      // Merge the tail into the body scripts so renderBodyScripts emits the Flight/
+      // islands/state islands BEFORE the client entry (its documented order).
+      const tailOpts: DocumentOptions = {
+        ...docOpts,
+        flight: flightTail.flight,
+        islands: flightTail.islands,
+        signalState: flightTail.signalState,
+        renderModeScript,
+      };
+      controller.enqueue(encoder.encode(`${renderBodyScripts(tailOpts)}</body>\n</html>`));
+    },
+    undefined,
+    opts.signal,
+  );
 }
 
 /**
@@ -816,24 +851,28 @@ export function streamPprFlightDocument(
   // collector never leaks into a later render. The success path uses its result.
   let signalMap: Record<string, unknown> | null = null;
   const finish = () => (signalMap ??= opts.resume.finishSignals());
-  return streamedBody(async (controller) => {
-    controller.enqueue(encoder.encode(prefix));
-    const holeFlights = await streamResumedHoles(active, controller, opts.signal);
-    // All holes drained: fill the cached shell Flight, merge islands + signal state.
-    const flight = fillFlightHoles(opts.shellFlight, holeFlights);
-    const islands = [...opts.shellIslands, ...opts.resume.islands];
-    // The cached shell's values win over the resume's re-walk of the same components: they are
-    // what the shell's HTML was rendered from, so hydration must adopt them.
-    const signalState = { ...finish(), ...opts.shellSignalState };
-    const tailOpts: DocumentOptions = {
-      ...docOpts,
-      flight,
-      islands: islands.length > 0 ? islands : undefined,
-      signalState: Object.keys(signalState).length > 0 ? signalState : undefined,
-      renderModeScript,
-    };
-    controller.enqueue(encoder.encode(`${renderBodyScripts(tailOpts)}</body>\n</html>`));
-  }, finish);
+  return streamedBody(
+    async (controller, signal) => {
+      controller.enqueue(encoder.encode(prefix));
+      const holeFlights = await streamResumedHoles(active, controller, signal);
+      // All holes drained: fill the cached shell Flight, merge islands + signal state.
+      const flight = fillFlightHoles(opts.shellFlight, holeFlights);
+      const islands = [...opts.shellIslands, ...opts.resume.islands];
+      // The cached shell's values win over the resume's re-walk of the same components: they are
+      // what the shell's HTML was rendered from, so hydration must adopt them.
+      const signalState = { ...finish(), ...opts.shellSignalState };
+      const tailOpts: DocumentOptions = {
+        ...docOpts,
+        flight,
+        islands: islands.length > 0 ? islands : undefined,
+        signalState: Object.keys(signalState).length > 0 ? signalState : undefined,
+        renderModeScript,
+      };
+      controller.enqueue(encoder.encode(`${renderBodyScripts(tailOpts)}</body>\n</html>`));
+    },
+    finish,
+    opts.signal,
+  );
 }
 
 /** One resumed hole once both its HTML and Flight subtree have settled. */

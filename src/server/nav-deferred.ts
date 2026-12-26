@@ -69,30 +69,54 @@ export function navDeferredBody(
   const settled = values.settled();
   const ctx = currentContext();
   const endStreaming = ctx ? beginStreamedBody(ctx) : () => {};
+  let ended = false;
+  let onAbort: (() => void) | undefined;
+  const aborted = signal
+    ? new Promise<undefined>((resolve) => {
+      if (signal.aborted) return resolve(undefined);
+      onAbort = () => resolve(undefined);
+      signal.addEventListener("abort", onAbort, { once: true });
+    })
+    : undefined;
+  const finish = () => {
+    if (ended) return;
+    ended = true;
+    if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+    endStreaming();
+    void settled.return(undefined);
+  };
   return new ReadableStream<Uint8Array>({
     start(controller) {
       // Each line ends with its newline, so the client reads it the moment it lands.
       controller.enqueue(encoder.encode(payload + "\n"));
     },
     async pull(controller) {
+      if (ended) return;
       try {
-        const next = signal?.aborted ? undefined : await settled.next();
+        const next = signal?.aborted
+          ? undefined
+          : aborted
+          ? await Promise.race([settled.next(), aborted])
+          : await settled.next();
+        if (ended) return;
         if (!next || next.done) {
-          endStreaming();
-          return controller.close();
+          finish();
+          controller.close();
+          return;
         }
         const [v, x] = next.value;
         controller.enqueue(
           encoder.encode(JSON.stringify({ v, x }).replace(/</g, "\\u003c") + "\n"),
         );
       } catch (err) {
-        endStreaming();
-        controller.error(err);
+        finish();
+        try {
+          controller.error(err);
+        } catch { /* already closed or cancelled */ }
       }
     },
     cancel() {
-      endStreaming();
-      void settled.return(undefined);
+      finish();
     },
   });
 }
