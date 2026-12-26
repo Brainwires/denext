@@ -392,6 +392,7 @@ export async function recordObject(
   version: string,
   options: { upsert: boolean; owner: string | null; userMetadata?: Record<string, unknown> | null },
   metadata: ObjectMetadata,
+  expectedVersion?: string | null,
 ): Promise<ObjectRow> {
   const write = {
     bucket_id: bucket,
@@ -402,7 +403,7 @@ export async function recordObject(
     user_metadata: options.userMetadata ?? null,
   };
   const resolved = await resolveBucket(rt, bucket);
-  if (isVersioned(resolved)) return await replaceVersioned(rt, resolved, write);
+  if (isVersioned(resolved)) return await replaceVersioned(rt, resolved, write, expectedVersion);
   if (!options.upsert) {
     const row = await rt.meta.finishObject(bucket, key, version, metadata);
     if (row) return row;
@@ -450,7 +451,7 @@ export async function putObject(
   const row = { upsert: options.upsert, owner, userMetadata: options.userMetadata };
   const actor = await actorFor(rt, caller);
   const version = await reserveObject(rt, bucket, key, row, actor);
-  if (stagesWrite(actor, options.expect)) {
+  if (stagesWrite(actor, options.expect, bucket)) {
     // Checked above only as a dry run: the row is written under the caller's role when the
     // bytes are in, against the object as it is then, and only then do the bytes reach the key.
     const staged = stagingLocation(bucket.name, version);
@@ -461,7 +462,7 @@ export async function putObject(
         cacheControl,
       ));
   }
-  const undo = await prepareOverwrite(rt, bucket, key);
+  const { undo, expectedVersion } = await prepareOverwrite(rt, bucket, key);
   let info: ObjectInfo;
   try {
     info = await storeChecked(rt, bucket, key, body, type, max, options.size);
@@ -470,7 +471,15 @@ export async function putObject(
     if (!options.upsert) await releaseObject(rt, bucket.name, key, version);
     throw err;
   }
-  return await recordObject(rt, bucket.name, key, version, row, metadataOf(info, cacheControl));
+  return await recordObject(
+    rt,
+    bucket.name,
+    key,
+    version,
+    row,
+    metadataOf(info, cacheControl),
+    isVersioned(bucket) ? expectedVersion : undefined,
+  );
 }
 
 /**
@@ -555,17 +564,17 @@ export async function removeObjects(
   return await removeCurrent(rt, bucket, entries.map((e) => e.key), actor);
 }
 
-/** Delete current objects in a bucket without versioning. */
+/** Delete current objects in a bucket without versioning (blob removal runs under the row lock). */
 async function removeCurrent(
   rt: StorageRuntime,
   bucket: ResolvedBucket,
   keys: string[],
   actor: Actor,
 ): Promise<ObjectRow[]> {
-  const rows = await rt.meta.deleteObjects(bucket.name, keys, actor);
-  const doomed = actor.kind === "scoped" ? rows.map((r) => r.name) : keys;
-  await eachLimited(doomed, 8, (k) => rt.driver.remove(bucket.name, k));
-  return rows;
+  return await rt.meta.deleteObjects(bucket.name, keys, actor, undefined, async (rows) => {
+    const doomed = actor.kind === "scoped" ? rows.map((r) => r.name) : keys;
+    await eachLimited(doomed, 8, (k) => rt.driver.remove(bucket.name, k));
+  });
 }
 
 /**
@@ -674,7 +683,7 @@ export async function copyObject(
   const row = { upsert, owner, userMetadata: source.userMetadata };
   const actor = await actorFor(rt, caller);
   const version = await reserveObject(rt, to, toKey, row, actor);
-  if (stagesWrite(actor, undefined)) {
+  if (stagesWrite(actor, undefined, to)) {
     const staged = stagingLocation(to.name, version);
     return await landStaged(
       rt,
@@ -688,7 +697,7 @@ export async function copyObject(
         metadataOf(await copyBytes(rt, source.location, to, toKey, staged), source.cacheControl),
     );
   }
-  const undo = await prepareOverwrite(rt, to, toKey);
+  const { undo, expectedVersion } = await prepareOverwrite(rt, to, toKey);
   let info: ObjectInfo;
   try {
     info = await copyBytes(rt, source.location, to, toKey);
@@ -704,6 +713,7 @@ export async function copyObject(
     version,
     row,
     metadataOf(info, source.cacheControl),
+    isVersioned(to) ? expectedVersion : undefined,
   );
 }
 
@@ -773,12 +783,13 @@ export async function moveObject(
   checkDestination(to, { size: source.metadata.size, contentType: source.metadata.mimetype });
   // The rename runs as the caller, the destination's name taken before any byte is copied there
   // (an object created there meanwhile is `duplicate`, its bytes untouched); the bytes are copied
-  // inside that transaction, and the source's removed once it commits.
+  // and the source's removed inside that locked transaction so a concurrent upload to `fromKey`
+  // cannot have its freshly committed blob deleted.
   const moved = await rt.meta.moveObject(ends, dest, actor, false, async () => {
     await copyBytes(rt, { bucket: from.name, key: fromKey }, to, toKey);
+    await rt.driver.remove(from.name, fromKey);
   });
   if (!moved) throw new StorageError("not_found", "Object not found");
-  await rt.driver.remove(from.name, fromKey);
   return moved;
 }
 

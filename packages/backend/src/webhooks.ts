@@ -510,11 +510,11 @@ const MAX_TIMEOUT_MS = (LEASE_SECONDS - 10) * 1000;
  * Lease up to `limit` due events: their next attempt moves past the lease and their attempt
  * count goes up, in one statement, so concurrent deliverers never take the same event.
  */
-async function lease(sql: SqlClient, limit: number): Promise<EventRow[]> {
+async function lease(sql: SqlClient, limit: number, maxAttempts: number): Promise<EventRow[]> {
   const rows = await sql.unsafe<EventRow>(
     `WITH due AS (
        SELECT id FROM supabase_functions.webhook_events
-       WHERE status = 'pending' AND next_attempt_at <= now()
+       WHERE status = 'pending' AND next_attempt_at <= now() AND attempts < $3
        ORDER BY next_attempt_at, id LIMIT $1 FOR UPDATE SKIP LOCKED
      )
      UPDATE supabase_functions.webhook_events e
@@ -522,7 +522,7 @@ async function lease(sql: SqlClient, limit: number): Promise<EventRow[]> {
      FROM due WHERE e.id = due.id
      RETURNING e.id::text AS id, e.hook, e.method, e.headers, e.params, e.timeout_ms, e.payload,
        e.attempts`,
-    [limit, LEASE_SECONDS],
+    [limit, LEASE_SECONDS, maxAttempts],
   );
   return [...rows];
 }
@@ -596,13 +596,16 @@ const migrated = new WeakMap<SqlClient, Promise<void>>();
 export function ensureWebhooksMigrated(sql: SqlClient): Promise<void> {
   let pending = migrated.get(sql);
   if (!pending) {
-    pending = bootMigrate(sql, {
+    const p = bootMigrate(sql, {
       migrations: webhooksMigrations(),
       table: "backend_migrations",
       feature: "backend({ webhooks })",
     });
-    pending.catch(() => migrated.delete(sql));
-    migrated.set(sql, pending);
+    pending = p;
+    p.catch(() => {
+      if (migrated.get(sql) === p) migrated.delete(sql);
+    });
+    migrated.set(sql, p);
   }
   return pending;
 }
@@ -620,14 +623,16 @@ export async function deliverWebhooks(limit = 50): Promise<DeliveryResult> {
   if (config.migrate) await ensureWebhooksMigrated(sql);
   const result: DeliveryResult = { delivered: 0, retrying: 0, failed: 0 };
   for (let pass = 0; pass < 20; pass++) {
-    const events = await lease(sql, limit);
-    await Promise.all(events.map(async (event) => {
+    const events = await lease(sql, limit, config.maxAttempts);
+    const settled = await Promise.allSettled(events.map(async (event) => {
       const outcome = await send(config, event);
       await record(sql, config, event, outcome);
       if (outcome.ok) result.delivered++;
       else if (outcome.final || event.attempts >= config.maxAttempts) result.failed++;
       else result.retrying++;
     }));
+    const rejected = settled.find((s): s is PromiseRejectedResult => s.status === "rejected");
+    if (rejected) throw rejected.reason;
     if (events.length < limit) break;
   }
   return result;
@@ -887,15 +892,27 @@ export function startWebhookDelivery(
     });
   };
   let unlisten: (() => unknown) | undefined;
+  let listenPending: Promise<void> | undefined;
   try {
     const sql = db.service() as SqlClient & {
       listen?: (channel: string, fn: () => void) => Promise<{ unlisten?: () => unknown }>;
     };
-    sql.listen?.(WEBHOOK_CHANNEL, pass).then((sub) => {
-      unlisten = sub?.unlisten?.bind(sub);
-      listening = true;
-      if (stopped) unlisten?.();
-    }).catch(() => {});
+    const subPromise = sql.listen?.(WEBHOOK_CHANNEL, pass);
+    if (subPromise) {
+      listenPending = subPromise.then(async (sub) => {
+        const stopListen = sub?.unlisten?.bind(sub);
+        if (stopped) {
+          try {
+            await stopListen?.();
+          } catch {
+            // Already closed.
+          }
+          return;
+        }
+        unlisten = stopListen;
+        listening = true;
+      }).catch(() => {});
+    }
   } catch {
     // No client yet: the timer still runs passes (each reports why it failed).
   }
@@ -904,8 +921,11 @@ export function startWebhookDelivery(
     stopped = true;
     if (timer !== undefined) timers.clear(timer);
     timer = undefined;
+    await listenPending;
+    const stopListen = unlisten;
+    unlisten = undefined;
     try {
-      await unlisten?.();
+      await stopListen?.();
     } catch {
       // Already closed.
     }

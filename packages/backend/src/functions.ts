@@ -315,16 +315,26 @@ function relayError(status: number, code: string, message: string): Response {
   });
 }
 
-interface Pending {
+type Pending = {
   resolve(response: Response): void;
-  stream?: ReadableStreamDefaultController<Uint8Array>;
   timer: ReturnType<typeof setTimeout>;
-  settled: boolean;
   /** Detach the request's abort listener once the call completes or fails. */
   cleanup?: () => void;
   /** Fail this request (no response yet) or end its stream with an error. */
   fail(status: number, code: string, message: string): void;
-}
+  phase: "awaiting_head" | "streaming" | "null_body" | "done";
+  stream?: ReadableStreamDefaultController<Uint8Array>;
+};
+
+type ActiveWorkerState =
+  | { kind: "booting"; worker: Worker; ready: Promise<Worker> }
+  | { kind: "ready"; worker: Worker };
+
+type HostState =
+  | { kind: "cold" }
+  | ActiveWorkerState
+  | { kind: "retiring"; inner: ActiveWorkerState }
+  | { kind: "retired" };
 
 /** What one request carries into the worker. */
 export interface FunctionCall {
@@ -346,12 +356,13 @@ export class FunctionHost {
   readonly #permissions: FunctionConfig["permissions"];
   readonly #spawn: WorkerFactory;
   readonly #memoryMb: number | undefined;
-  #worker: Worker | undefined;
-  #ready: Promise<void> | undefined;
+  #state: HostState = { kind: "cold" };
   #nextId = 1;
   readonly #pending = new Map<number, Pending>();
   /** Aborts posted to the worker and not yet acknowledged, by request id. */
   readonly #unacked = new Map<number, ReturnType<typeof setTimeout>>();
+  /** Calls waiting for the worker to start (not yet registered in `#pending`). */
+  #booting = 0;
 
   /**
    * A host for one function.
@@ -376,12 +387,18 @@ export class FunctionHost {
     this.#memoryMb = memoryMb;
   }
 
-  /** Whether a worker is running (or starting). */
-  get running(): boolean {
-    return this.#worker !== undefined;
+  #activeState(): ActiveWorkerState | undefined {
+    if (this.#state.kind === "booting" || this.#state.kind === "ready") return this.#state;
+    if (this.#state.kind === "retiring") return this.#state.inner;
+    return undefined;
   }
 
-  #start(env: Record<string, string>): Promise<void> {
+  /** Whether a worker is running (or starting). */
+  get running(): boolean {
+    return this.#activeState() !== undefined;
+  }
+
+  #start(env: Record<string, string>): { kind: "booting"; worker: Worker; ready: Promise<Worker> } {
     const options: WorkerOptions & { deno?: { permissions?: unknown; memoryMb?: number } } = {
       type: "module",
       name: `function:${this.name}`,
@@ -392,15 +409,25 @@ export class FunctionHost {
     };
     if (Object.keys(deno).length > 0) options.deno = deno;
     const worker = this.#spawn(WORKER_URL, options);
-    this.#worker = worker;
-    const ready = new Promise<void>((resolve, reject) => {
+    const ready = new Promise<Worker>((resolve, reject) => {
       worker.onmessage = (event: MessageEvent<WorkerMessage>) => {
         const message = event.data;
-        if (message.t === "ready") resolve();
-        else if (message.t === "fail") {
+        if (message.t === "ready") {
+          if (this.#state.kind === "booting" && this.#state.worker === worker) {
+            this.#state = { kind: "ready", worker };
+          } else if (
+            this.#state.kind === "retiring" && this.#state.inner.kind === "booting" &&
+            this.#state.inner.worker === worker
+          ) {
+            this.#state = { kind: "retiring", inner: { kind: "ready", worker } };
+          }
+          resolve(worker);
+        } else if (message.t === "fail") {
           reject(new Error(message.message));
           this.#die(worker);
-        } else this.#onMessage(message);
+        } else {
+          this.#onMessage(worker, message);
+        }
       };
       worker.onerror = (event: ErrorEvent) => {
         event.preventDefault();
@@ -414,8 +441,19 @@ export class FunctionHost {
       };
     });
     ready.catch(() => {});
-    worker.postMessage({ t: "init", module: this.#module, env } satisfies HostMessage);
-    return ready;
+    const booting: { kind: "booting"; worker: Worker; ready: Promise<Worker> } = {
+      kind: "booting",
+      worker,
+      ready,
+    };
+    this.#state = booting;
+    try {
+      worker.postMessage({ t: "init", module: this.#module, env } satisfies HostMessage);
+    } catch (error) {
+      this.#die(worker);
+      throw error;
+    }
+    return booting;
   }
 
   /**
@@ -430,9 +468,9 @@ export class FunctionHost {
       WORKER_ERROR_MESSAGE,
     ],
   ): void {
-    if (this.#worker !== worker) return;
-    this.#worker = undefined;
-    this.#ready = undefined;
+    const active = this.#activeState();
+    if (!active || active.worker !== worker) return;
+    this.#state = this.#state.kind === "retiring" ? { kind: "retired" } : { kind: "cold" };
     worker.terminate();
     for (const timer of this.#unacked.values()) clearTimeout(timer);
     this.#unacked.clear();
@@ -444,7 +482,8 @@ export class FunctionHost {
     this.#pending.clear();
   }
 
-  #onMessage(message: WorkerMessage): void {
+  #onMessage(worker: Worker, message: WorkerMessage): void {
+    if (this.#activeState()?.worker !== worker) return;
     if (!("id" in message)) return;
     if (message.t === "aborted") {
       clearTimeout(this.#unacked.get(message.id));
@@ -463,25 +502,49 @@ export class FunctionHost {
     ) => void;
   } = {
     head: (pending, message) => {
+      if (pending.phase !== "awaiting_head") return;
+      if (nullBodyStatus(message.status)) {
+        pending.phase = "null_body";
+        pending.resolve(
+          new Response(null, {
+            status: message.status,
+            statusText: message.statusText,
+            headers: message.headers,
+          }),
+        );
+        return;
+      }
+      let controller!: ReadableStreamDefaultController<Uint8Array>;
       const body = new ReadableStream<Uint8Array>({
-        start: (controller) => {
-          pending.stream = controller;
+        start: (c) => {
+          controller = c;
         },
         cancel: () => this.#abort(message.id),
       });
-      pending.settled = true;
+      pending.phase = "streaming";
+      pending.stream = controller;
       pending.resolve(
-        new Response(nullBodyStatus(message.status) ? null : body, {
+        new Response(body, {
           status: message.status,
           statusText: message.statusText,
           headers: message.headers,
         }),
       );
     },
-    chunk: (pending, message) => quietly(() => pending.stream?.enqueue(message.data)),
+    chunk: (pending, message) => {
+      if (pending.phase !== "streaming") return;
+      quietly(() => pending.stream?.enqueue(message.data));
+    },
     end: (pending, message) => {
+      if (pending.phase === "awaiting_head") {
+        pending.fail(500, "WORKER_ERROR", WORKER_ERROR_MESSAGE);
+        this.#finish(message.id);
+        return;
+      }
+      const stream = pending.phase === "streaming" ? pending.stream : undefined;
+      pending.phase = "done";
       this.#finish(message.id);
-      quietly(() => pending.stream?.close());
+      quietly(() => stream?.close());
     },
     error: (pending, message) => {
       console.error(`[@denext/backend] function ${this.name}: ${message.message}`);
@@ -499,12 +562,10 @@ export class FunctionHost {
     this.#stopIfRetired();
   }
 
-  #retiring = false;
-  /** Calls waiting for the worker to start (not yet in `#pending`). */
-  #booting = 0;
-
   #stopIfRetired(): void {
-    if (this.#retiring && this.#pending.size === 0 && this.#booting === 0) this.stop();
+    if (this.#state.kind === "retiring" && this.#pending.size === 0 && this.#booting === 0) {
+      this.#die(this.#state.inner.worker);
+    }
   }
 
   /**
@@ -512,7 +573,14 @@ export class FunctionHost {
    * request goes to a new host, and nothing in flight is cut off).
    */
   retire(): void {
-    this.#retiring = true;
+    if (this.#state.kind === "cold") {
+      this.#state = { kind: "retired" };
+      return;
+    }
+    if (this.#state.kind === "retired") return;
+    if (this.#state.kind === "booting" || this.#state.kind === "ready") {
+      this.#state = { kind: "retiring", inner: this.#state };
+    }
     this.#stopIfRetired();
   }
 
@@ -524,7 +592,7 @@ export class FunctionHost {
   #abort(id: number): void {
     if (!this.#pending.has(id)) return;
     this.#finish(id);
-    const worker = this.#worker;
+    const worker = this.#activeState()?.worker;
     if (!worker) return;
     try {
       worker.postMessage({ t: "abort", id } satisfies HostMessage);
@@ -557,37 +625,76 @@ export class FunctionHost {
     env: Record<string, string>,
     timeoutMs: number,
   ): Promise<Response> {
-    if (!this.#ready) this.#ready = this.#start(env);
-    this.#booting++;
-    try {
-      await this.#ready;
-    } catch (error) {
-      console.error(`[@denext/backend] function ${this.name} failed to start:`, error);
-      this.#stopIfRetired();
-      return relayError(503, "BOOT_ERROR", "Function failed to start (please check logs)");
-    } finally {
-      this.#booting--;
+    if (this.#state.kind === "retired" || this.#state.kind === "retiring") {
+      return relayError(503, "WORKER_CRASHED", WORKER_ERROR_MESSAGE);
+    }
+    let worker: Worker;
+    if (this.#state.kind === "ready") {
+      worker = this.#state.worker;
+    } else {
+      let booting: { kind: "booting"; worker: Worker; ready: Promise<Worker> };
+      if (this.#state.kind === "cold") {
+        try {
+          booting = this.#start(env);
+        } catch (error) {
+          console.error(`[@denext/backend] function ${this.name} failed to start:`, error);
+          this.#stopIfRetired();
+          return relayError(503, "BOOT_ERROR", "Function failed to start (please check logs)");
+        }
+      } else {
+        booting = this.#state;
+      }
+      this.#booting++;
+      try {
+        worker = await booting.ready;
+      } catch (error) {
+        this.#booting--;
+        console.error(`[@denext/backend] function ${this.name} failed to start:`, error);
+        this.#stopIfRetired();
+        return relayError(503, "BOOT_ERROR", "Function failed to start (please check logs)");
+      }
+      // Verify the worker we awaited is still the active worker (never post to a freshly-spawned
+      // uninitialized replacement after a crash/restart).
+      if (call.signal?.aborted) {
+        this.#booting--;
+        this.#stopIfRetired();
+        return relayError(499, "CLIENT_CLOSED", "the client closed the request");
+      }
+      if (this.#activeState()?.worker !== worker) {
+        this.#booting--;
+        this.#stopIfRetired();
+        return relayError(503, "WORKER_CRASHED", WORKER_ERROR_MESSAGE);
+      }
+      const response = this.#dispatch(worker, call, timeoutMs, () => {
+        this.#booting--;
+      });
+      return await response;
     }
     if (call.signal?.aborted) {
       this.#stopIfRetired();
       return relayError(499, "CLIENT_CLOSED", "the client closed the request");
     }
-    const worker = this.#worker;
-    if (!worker) {
-      this.#stopIfRetired();
-      return relayError(503, "WORKER_CRASHED", WORKER_ERROR_MESSAGE);
-    }
+    return await this.#dispatch(worker, call, timeoutMs);
+  }
+
+  #dispatch(
+    worker: Worker,
+    call: FunctionCall,
+    timeoutMs: number,
+    afterRegistered?: () => void,
+  ): Promise<Response> {
     const id = this.#nextId++;
-    return await new Promise<Response>((resolve) => {
+    return new Promise<Response>((resolve) => {
       const pending: Pending = {
         resolve,
-        settled: false,
+        phase: "awaiting_head",
         timer: undefined as unknown as ReturnType<typeof setTimeout>,
         fail: (status, code, message) => {
-          if (!pending.settled) {
-            pending.settled = true;
+          if (pending.phase === "awaiting_head") {
+            pending.phase = "done";
             resolve(relayError(status, code, message));
-          } else {
+          } else if (pending.phase === "streaming") {
+            pending.phase = "done";
             try {
               pending.stream?.error(new Error(message));
             } catch {
@@ -601,6 +708,7 @@ export class FunctionHost {
         this.#abort(id);
       }, timeoutMs);
       this.#pending.set(id, pending);
+      afterRegistered?.();
       const onAbort = () => {
         pending.fail(499, "CLIENT_CLOSED", "the client closed the request");
         this.#abort(id);
@@ -628,7 +736,8 @@ export class FunctionHost {
 
   /** Stop the worker (it starts again on the next call). */
   stop(): void {
-    if (this.#worker) this.#die(this.#worker);
+    const worker = this.#activeState()?.worker;
+    if (worker) this.#die(worker);
   }
 }
 

@@ -250,18 +250,42 @@ async function runAccessTokenHook(
   return out;
 }
 
+/** Canonical JSON for cache keys; returns `null` if unserializable (bypassing the cache). */
+function stableJson(value: unknown): string | null {
+  try {
+    return JSON.stringify(value, (_key, val) => {
+      if (val && typeof val === "object" && !Array.isArray(val)) {
+        const sorted: Record<string, unknown> = {};
+        for (const k of Object.keys(val).sort()) sorted[k] = (val as Record<string, unknown>)[k];
+        return sorted;
+      }
+      return val;
+    });
+  } catch {
+    return null;
+  }
+}
+
 /**
  * A denext session's claims through the Custom Access Token Hook, when one is configured —
- * cached per session for 60 seconds (at most 1000 sessions), so a page's many queries don't
- * call it each time. A throwing or malformed hook fails the request: the claims are never used
- * half-shaped.
+ * cached per session (and per `rls.claims` input) for 60 seconds (at most 1000 entries), so a
+ * page's many queries don't call it each time without stripping `rls.claims` when an earlier
+ * caller resolved the same session without `rls`. A throwing or malformed hook fails the request:
+ * the claims are never used half-shaped.
  */
-async function hookedClaims(session: AuthSession, claims: Claims): Promise<Claims> {
+async function hookedClaims(
+  session: AuthSession,
+  claims: Claims,
+  hasRlsClaims: boolean,
+  custom: Claims,
+): Promise<Claims> {
   const hook = accessTokenHook();
   if (!hook) return claims;
+  const customKey = hasRlsClaims ? stableJson(custom) : "";
+  if (customKey === null) return await runAccessTokenHook(hook, session, claims);
   let cache = hookCaches.get(hook);
   if (!cache) hookCaches.set(hook, cache = new Map());
-  const key = hookCacheKey(session);
+  const key = `${hookCacheKey(session)}|${hasRlsClaims ? "rls" : "base"}|${customKey}`;
   const now = Date.now();
   const hit = cache.get(key);
   if (hit && now - hit.at < HOOK_TTL_MS) return { ...hit.claims };
@@ -292,9 +316,9 @@ async function denextSession(rls: RlsOptions | undefined): Promise<RequestIdenti
   if (!hasDenextAuth()) return null;
   const session = await auth();
   if (!session) return null;
-  const custom = rls?.claims ? await rls.claims(session) : {};
-  const identity = sessionIdentity(session, custom ?? {});
-  identity.claims = await hookedClaims(session, identity.claims);
+  const custom = rls?.claims ? (await rls.claims(session)) ?? {} : {};
+  const identity = sessionIdentity(session, custom);
+  identity.claims = await hookedClaims(session, identity.claims, Boolean(rls?.claims), custom);
   return identity;
 }
 

@@ -307,7 +307,13 @@ export interface MetaStore {
     metadata: ObjectMetadata,
   ): Promise<ObjectRow | null>;
   /** Delete rows (the ones `as` may delete); returns what was deleted. */
-  deleteObjects(bucket: string, names: string[], as: Actor, version?: string): Promise<ObjectRow[]>;
+  deleteObjects(
+    bucket: string,
+    names: string[],
+    as: Actor,
+    version?: string,
+    during?: (rows: ObjectRow[]) => Promise<void>,
+  ): Promise<ObjectRow[]>;
   /**
    * Rename a row (move), checked under `as` (`update` on the source, the new row's `with check`).
    * Not a dry run: one transaction — the row is renamed (the destination's unique name taken),
@@ -332,9 +338,14 @@ export interface MetaStore {
   currentRow(bucket: string, name: string): Promise<ObjectRow | null>;
   /**
    * Make `row` the current version, in one transaction: the current row is archived (`keep`) or
-   * deleted first. As the service (the caller has already been authorized).
+   * deleted first. As the service (the caller has already been authorized). When `expectedVersion`
+   * is given, refuses with `conflict` if the current row changed meanwhile.
    */
-  replaceCurrent(row: ObjectWrite, keep: boolean): Promise<ObjectRow>;
+  replaceCurrent(
+    row: ObjectWrite,
+    keep: boolean,
+    expectedVersion?: string | null,
+  ): Promise<ObjectRow>;
   /**
    * Delete the current live version of an object in a versioned bucket, in one transaction:
    * locks the current row (`FOR UPDATE`), verifies the caller's delete policy under `as`, archives
@@ -365,13 +376,16 @@ export interface MetaStore {
   ): Promise<ObjectRow | null>;
   /**
    * Permanently delete one version row — as the service, or under `as` (only when its policies
-   * let it delete the row); returns it, or `null`.
+   * let it delete the row); returns it, or `null`. When `during` is provided and the deleted row
+   * was current, also promotes the newest archived row in the same locked transaction and invokes
+   * `during(deleted, promoted)` before commit.
    */
   deleteVersion(
     bucket: string,
     name: string,
     version: string,
     as?: Actor,
+    during?: (deleted: ObjectRow, promoted: ObjectRow | null) => Promise<void>,
   ): Promise<ObjectRow | null>;
   /** With no current row left, make the newest archived row current; returns it. */
   promoteLatest(bucket: string, name: string): Promise<ObjectRow | null>;
@@ -402,15 +416,22 @@ export interface MetaStore {
   // ── resumable uploads (service) ──
   createResumable(row: ResumableRow): Promise<void>;
   getResumable(id: string): Promise<ResumableRow | null>;
-  /** Take the lease when it is free (or stale) and the offset is `offset`; `null` when not. */
-  leaseResumable(id: string, offset: number, lease: string, until: number): Promise<boolean>;
+  /**
+   * Take the lease when it is free (or stale) and — if `offset` is non-null — the offset matches
+   * `offset`; `false` when not.
+   */
+  leaseResumable(id: string, offset: number | null, lease: string, until: number): Promise<boolean>;
   /**
    * Save progress — only while `lease` is still the upload's: a PATCH that stalled past its
    * lease and was taken over must never write its state over the newer PATCH's. Releases the
    * lease, or with `keepUntil` keeps it (until then). `false` when the lease was lost.
    */
   saveResumable(row: ResumableRow, lease: string, keepUntil?: number): Promise<boolean>;
-  deleteResumable(id: string): Promise<void>;
+  /**
+   * Delete a resumable upload row (when `expectedLease` is given, only if that lease still holds
+   * it). Resolves whether a row was deleted.
+   */
+  deleteResumable(id: string, expectedLease?: string): Promise<boolean>;
   /** Uploads whose `expires_at` has passed, at most `limit`. */
   expiredResumables(now: number, limit: number): Promise<ResumableRow[]>;
   /** Release resources (the sqlite handle). */

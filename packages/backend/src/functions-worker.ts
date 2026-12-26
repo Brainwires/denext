@@ -19,8 +19,15 @@ import type { HostMessage, WorkerMessage } from "./functions-protocol.ts";
 type Handler = (request: Request, info: unknown) => Response | Promise<Response>;
 type ErrorHandler = (error: unknown) => Response | Promise<Response>;
 
-let handler: Handler | undefined;
-let onError: ErrorHandler | undefined;
+type WorkerState =
+  | { kind: "uninit" }
+  | { kind: "initing" }
+  | { kind: "ready"; handler: Handler; onError?: ErrorHandler }
+  | { kind: "failed"; message: string };
+
+let state: WorkerState = { kind: "uninit" };
+let capturedHandler: Handler | undefined;
+let capturedOnError: ErrorHandler | undefined;
 const inflight = new Map<number, AbortController>();
 
 function post(message: WorkerMessage, transfer: Transferable[] = []): void {
@@ -53,8 +60,8 @@ function captureServe(...args: unknown[]): unknown {
     ? second as Handler
     : options.handler;
   if (typeof fn !== "function") throw new TypeError("Deno.serve: a handler is required");
-  handler = fn;
-  onError = typeof options.onError === "function" ? options.onError : undefined;
+  capturedHandler = fn;
+  capturedOnError = typeof options.onError === "function" ? options.onError : undefined;
   return fakeServer();
 }
 
@@ -100,7 +107,7 @@ function overlayEnv(env: Record<string, string>): void {
 
 /** The handler a module provides: `Deno.serve`'s, else its default export. */
 function handlerOf(mod: Record<string, unknown>): Handler | undefined {
-  if (handler) return handler;
+  if (capturedHandler) return capturedHandler;
   const fallback = mod.default as unknown;
   if (typeof fallback === "function") return fallback as Handler;
   const fetch = (fallback as { fetch?: unknown } | undefined)?.fetch;
@@ -109,6 +116,8 @@ function handlerOf(mod: Record<string, unknown>): Handler | undefined {
 }
 
 async function init(module: string, env: Record<string, string>): Promise<void> {
+  if (state.kind !== "uninit") return;
+  state = { kind: "initing" };
   overlayEnv(env);
   Object.defineProperty(Deno, "serve", { value: captureServe, configurable: true, writable: true });
   (globalThis as { EdgeRuntime?: unknown }).EdgeRuntime = {
@@ -120,19 +129,17 @@ async function init(module: string, env: Record<string, string>): Promise<void> 
     const mod = await import(module);
     const found = handlerOf(mod);
     if (!found) {
-      post({
-        t: "fail",
-        message: "the module neither calls Deno.serve(handler) nor default-exports a handler",
-      });
+      const message = "the module neither calls Deno.serve(handler) nor default-exports a handler";
+      state = { kind: "failed", message };
+      post({ t: "fail", message });
       return;
     }
-    handler = found;
+    state = { kind: "ready", handler: found, onError: capturedOnError };
     post({ t: "ready" });
   } catch (error) {
-    post({
-      t: "fail",
-      message: error instanceof Error ? error.stack ?? error.message : String(error),
-    });
+    const message = error instanceof Error ? error.stack ?? error.message : String(error);
+    state = { kind: "failed", message };
+    post({ t: "fail", message });
   }
 }
 
@@ -166,6 +173,15 @@ async function respond(id: number, response: Response): Promise<void> {
 }
 
 async function serve(message: Extract<HostMessage, { t: "req" }>): Promise<void> {
+  if (state.kind !== "ready") {
+    post({
+      t: "error",
+      id: message.id,
+      message: state.kind === "failed" ? state.message : "worker is not initialized",
+    });
+    return;
+  }
+  const { handler, onError } = state;
   const controller = new AbortController();
   inflight.set(message.id, controller);
   try {
@@ -181,7 +197,7 @@ async function serve(message: Extract<HostMessage, { t: "req" }>): Promise<void>
     };
     let response: Response;
     try {
-      response = await handler!(request, info);
+      response = await handler(request, info);
     } catch (error) {
       if (!onError) throw error;
       response = await onError(error);

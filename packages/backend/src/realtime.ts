@@ -185,6 +185,8 @@ interface Audience {
    * match, on any instance.
    */
   grant: string;
+  /** Monotonically incremented on every grant change (fences in-flight deliveries and reseeds). */
+  grantEpoch: number;
   /** Keys this subscriber may know about (see the module comment). */
   tracked: Set<string>;
   active: boolean;
@@ -456,6 +458,7 @@ export class RealtimeEngine {
   #warned = false;
   /** The reserved connection that holds (or tries for) the owner lock; `null` until needed. */
   #lockConn: Promise<Reserved> | null = null;
+  readonly #lockQueries = new Set<Promise<unknown>>();
   #warnedReserve = false;
   /** The flush in progress, and whether another burst arrived while it ran. */
   #flushing: Promise<void> | null = null;
@@ -1051,15 +1054,31 @@ export class RealtimeEngine {
       return true;
     }
     const pending = this.#lockConn ??= inRoot(() => sql.reserve!());
+    let conn: Reserved;
     try {
-      const [row] = await (await pending).unsafe<{ owner: boolean }>(REVALIDATE_OWNER_SQL);
-      return row?.owner === true;
+      conn = await pending;
+    } catch {
+      if (this.#lockConn === pending) this.#lockConn = null;
+      return false;
+    }
+    // Re-check after awaiting reserve(): stop()/#releaseLock() may have released this connection
+    // back to the pool while reserve() was in flight.
+    if (this.#stopped || this.#lockConn !== pending) return false;
+    const query = Promise.resolve(conn.unsafe<{ owner: boolean }>(REVALIDATE_OWNER_SQL));
+    this.#lockQueries.add(query);
+    try {
+      const [row] = await query;
+      return !this.#stopped && this.#lockConn === pending && row?.owner === true;
     } catch {
       // The connection may be dead (its lock went with it) or alive with the lock held (a
       // statement timeout, a cancel): release every advisory lock before it returns to the pool.
-      if (this.#lockConn === pending) this.#lockConn = null;
-      void pending.then((conn) => releaseReserved(conn, [[UNLOCK_ALL_SQL]])).catch(() => {});
+      if (this.#lockConn === pending) {
+        this.#lockConn = null;
+        void releaseReserved(conn, [[UNLOCK_ALL_SQL]]).catch(() => {});
+      }
       return false;
+    } finally {
+      this.#lockQueries.delete(query);
     }
   }
 
@@ -1068,6 +1087,8 @@ export class RealtimeEngine {
     const pending = this.#lockConn;
     this.#lockConn = null;
     if (!pending) return;
+    // Wait for any in-flight advisory-lock check on this connection before unlocking & releasing.
+    if (this.#lockQueries.size > 0) await Promise.allSettled([...this.#lockQueries]);
     try {
       await releaseReserved(await pending, [
         [`select pg_advisory_unlock(${OWNER_LOCK[0]}, ${OWNER_LOCK[1]})`],
@@ -1085,6 +1106,7 @@ export class RealtimeEngine {
     // The group shares one role and claims: read as them, and stamp every frame with that grant
     // (a rebind meanwhile changes an audience's scope, not what these rows were read under).
     const { scope, grant } = first;
+    const epochs = new Map(group.map((audience) => [audience, audience.grantEpoch]));
     const keys = [...changes].filter(([, c]) => c.op !== "delete").map(([key]) => key);
     const byFilter = byFilterOf(group);
     let rows: Map<string, Map<string, unknown>>;
@@ -1093,9 +1115,14 @@ export class RealtimeEngine {
       rows = await this.#reread(first, scope, [...byFilter.values()].map(([a]) => a.filter), keys);
       open = (await this.#catalog(first.table)).open;
     } catch (error) {
-      return await this.#rereadFailed(group, byFilter, changes, error);
+      return await this.#rereadFailed(group, byFilter, changes, epochs, error);
     }
     for (const audience of group) {
+      if (
+        this.#stopped ||
+        this.#audiences.get(audience.key) !== audience ||
+        audience.grantEpoch !== epochs.get(audience)
+      ) continue;
       const seen = rows.get(filterId(audience.filter))!;
       const out = audience.mode === "raw"
         ? rawChanges(audience, changes, seen, this.config.maxTrackedKeys, open)
@@ -1114,6 +1141,7 @@ export class RealtimeEngine {
     group: Audience[],
     byFilter: Map<string, Audience[]>,
     changes: Map<string, Pending>,
+    epochs: Map<Audience, number>,
     error: unknown,
   ): Promise<void> {
     if (byFilter.size > 1) {
@@ -1123,7 +1151,14 @@ export class RealtimeEngine {
     const { table } = group[0];
     this.#types.delete(table.name); // the table may have changed: read its types again
     console.error(`[@denext/backend] realtime re-read of ${table.name} failed`, error);
-    for (const audience of group) this.#enqueue(audience, { resync: true });
+    for (const audience of group) {
+      if (
+        this.#stopped ||
+        this.#audiences.get(audience.key) !== audience ||
+        audience.grantEpoch !== epochs.get(audience)
+      ) continue;
+      this.#enqueue(audience, { resync: true });
+    }
   }
 
   /**
@@ -1232,7 +1267,10 @@ export class RealtimeEngine {
     audience.pumping = true;
     const channel = "channel" in audience.sink;
     try {
-      while (audience.queue.length > 0 && !this.#stopped) {
+      while (
+        audience.queue.length > 0 && !this.#stopped &&
+        this.#audiences.get(audience.key) === audience
+      ) {
         if (channel && !audience.active) break;
         const wait = audience.sentAt + PACE_MS - Date.now();
         if (channel && wait > 0) {
@@ -1418,8 +1456,9 @@ export class RealtimeEngine {
       const owner = scope.role === "anon" ? `anon:${peer}` : identityOf(scope);
       const existing = this.#audiences.get(key);
       if (existing) {
-        if (!this.#rebind(existing, scope, grant, owner)) return false;
-        if (existing.regranted) await this.#reseed(existing, scope);
+        const rebound = this.#rebind(existing, scope, grant, owner);
+        if (!rebound.ok) return false;
+        if (rebound.reseed) await this.#reseed(existing, scope, existing.grantEpoch);
         return { allow: true, grant };
       }
       const sink = { channel: key };
@@ -1445,40 +1484,48 @@ export class RealtimeEngine {
    * Re-authorization of a known key: same identity only; the claims are refreshed. A signed-out
    * subscriber back on a new connection takes the subscription into that connection's quota.
    */
-  #rebind(audience: Audience, scope: RlsScope, grant: string, owner: string): boolean {
-    if (identityOf(scope) !== audience.identity) return false;
+  #rebind(
+    audience: Audience,
+    scope: RlsScope,
+    grant: string,
+    owner: string,
+  ): { ok: boolean; reseed: boolean } {
+    if (identityOf(scope) !== audience.identity) return { ok: false, reseed: false };
     if (owner !== audience.owner) {
-      if (!this.#roomFor(owner, audience)) return false;
+      if (!this.#roomFor(owner, audience)) return { ok: false, reseed: false };
       audience.owner = owner;
     }
-    // A reconnect under other claims (a role, a tenant, a group changed): what was read and kept
-    // for it was read under the old ones, so it is dropped and the return is a resync.
-    // The keys it tracked were seen under the old grant too: none of them may yield a delete
-    // (with an `old: "full"` row image) to the new one, so they go now and are re-seeded under it.
-    // The frames already handed to this instance's Live hub before the drop (its coalescing
-    // window) are discarded too; one published here or on another instance that the hub still
-    // fans out is stamped with the old grant, so the hub does not send it to the new one.
-    if (audience.everActive && !audience.active && grant !== audience.grant) {
+    // Any grant change (whether on live TTL re-auth or reconnect): what was read and tracked
+    // belonged to the old grant, so clear queued frames & tracked keys immediately and re-seed
+    // under the new grant so a downgrade can never leak a DELETE with an `old: "full"` image.
+    const grantChanged = grant !== audience.grant;
+    if (grantChanged) {
+      audience.grantEpoch++;
       this.#discard(audience.key);
       audience.queue.length = 0;
+      audience.recent = [];
       audience.tracked = new Set();
-      audience.regranted = true;
+      if (audience.everActive && !audience.active) audience.regranted = true;
     }
     audience.scope = scope;
     audience.grant = grant;
-    return true;
+    return { ok: true, reseed: grantChanged };
   }
 
   /**
    * Re-seed a regranted audience's tracked keys under its new scope (what it can see now). A
    * failed read leaves the set empty: no delete is then sent for a row seen before.
    */
-  async #reseed(audience: Audience, scope: RlsScope): Promise<void> {
+  async #reseed(audience: Audience, scope: RlsScope, epoch: number): Promise<void> {
     try {
       const tracked = await this.#seedSlot(() =>
         this.#seed(audience.table, audience.filter, scope)
       );
-      if (this.#audiences.get(audience.key) === audience && audience.scope === scope) {
+      if (
+        this.#audiences.get(audience.key) === audience &&
+        audience.grantEpoch === epoch &&
+        audience.scope === scope
+      ) {
         audience.tracked = tracked;
       }
     } catch (error) {
@@ -1517,6 +1564,7 @@ export class RealtimeEngine {
       frameBytes: mode === "raw" ? RAW_FRAME_BYTES : FRAME_BYTES,
       identity,
       owner,
+      grantEpoch: 0,
       tracked,
       active: server,
       everActive: server,
@@ -1678,9 +1726,11 @@ export class RealtimeEngine {
         const regranted = grantOf(scope) !== grantOf(audience.scope);
         audience.scope = scope;
         if (regranted) {
+          audience.grantEpoch++;
           audience.queue.length = 0;
+          audience.recent = [];
           audience.tracked = new Set();
-          void this.#reseed(audience, scope);
+          void this.#reseed(audience, scope, audience.grantEpoch);
         }
         return true;
       },

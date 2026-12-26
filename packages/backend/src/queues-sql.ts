@@ -329,9 +329,58 @@ BEGIN
 END $grants$;
 `;
 
+/** Lease-fenced overloads of archive/delete/set_vt keyed by expected `read_ct`. */
+const PGMQ_FENCED = String.raw`
+CREATE OR REPLACE FUNCTION pgmq.archive(queue_name text, msg_ids bigint[], expected_read_ct integer)
+RETURNS SETOF bigint LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF queue_name IS NULL OR queue_name !~ '^[a-z0-9_]{1,47}$' THEN
+    RAISE EXCEPTION 'queue name % is invalid: use 1 to 47 lowercase letters, digits or _',
+      quote_literal(coalesce(queue_name, 'NULL')) USING ERRCODE = '22023';
+  END IF;
+  RETURN QUERY EXECUTE format(
+    'WITH archived AS (
+       DELETE FROM pgmq.%I WHERE msg_id = ANY($1) AND read_ct = $2
+       RETURNING msg_id, vt, read_ct, enqueued_at, message
+     )
+     INSERT INTO pgmq.%I (msg_id, vt, read_ct, enqueued_at, message)
+       SELECT msg_id, vt, read_ct, enqueued_at, message FROM archived
+     RETURNING msg_id',
+    'q_' || queue_name, 'a_' || queue_name) USING msg_ids, expected_read_ct;
+END $fn$;
+
+CREATE OR REPLACE FUNCTION pgmq.delete(queue_name text, msg_ids bigint[], expected_read_ct integer)
+RETURNS SETOF bigint LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF queue_name IS NULL OR queue_name !~ '^[a-z0-9_]{1,47}$' THEN
+    RAISE EXCEPTION 'queue name % is invalid: use 1 to 47 lowercase letters, digits or _',
+      quote_literal(coalesce(queue_name, 'NULL')) USING ERRCODE = '22023';
+  END IF;
+  RETURN QUERY EXECUTE format(
+    'DELETE FROM pgmq.%I WHERE msg_id = ANY($1) AND read_ct = $2 RETURNING msg_id',
+    'q_' || queue_name) USING msg_ids, expected_read_ct;
+END $fn$;
+
+CREATE OR REPLACE FUNCTION pgmq.set_vt(
+  queue_name text, msg_id bigint, vt_offset integer, expected_read_ct integer
+) RETURNS SETOF pgmq.message_record LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF queue_name IS NULL OR queue_name !~ '^[a-z0-9_]{1,47}$' THEN
+    RAISE EXCEPTION 'queue name % is invalid: use 1 to 47 lowercase letters, digits or _',
+      quote_literal(coalesce(queue_name, 'NULL')) USING ERRCODE = '22023';
+  END IF;
+  RETURN QUERY EXECUTE format(
+    'UPDATE pgmq.%I SET vt = clock_timestamp() + make_interval(secs => $2)
+     WHERE msg_id = $1 AND read_ct = $3
+     RETURNING msg_id, read_ct, enqueued_at, vt, message',
+    'q_' || queue_name) USING msg_id, vt_offset, expected_read_ct;
+END $fn$;
+`;
+
 /**
  * The queues migration, `backend_queues_0001`: pgmq's schema and functions (skipped when the
- * pgmq extension is installed) and Supabase's `pgmq_public` wrappers.
+ * pgmq extension is installed), Supabase's `pgmq_public` wrappers, and `read_ct`-fenced
+ * `archive`, `delete`, and `set_vt` overloads.
  *
  * @returns The migrations, in order.
  */
@@ -344,7 +393,8 @@ BEGIN
     EXECUTE ${dollarQuote(PGMQ_CORE)};
   END IF;
 END $core$;
-${PGMQ_PUBLIC}`,
+${PGMQ_PUBLIC}
+${PGMQ_FENCED}`,
   }];
 }
 

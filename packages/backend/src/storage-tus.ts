@@ -194,7 +194,10 @@ async function existing(
   if (!row) return tusError(404, "not_found", "Upload not found");
   checkSigned(signed, row.bucket_id, row.name);
   if (row.expires_at < Date.now()) {
-    await discard(rt, row);
+    const discarded = await discard(rt, row);
+    if (!discarded) {
+      return tusError(409, "Conflict", "another request is writing this upload");
+    }
     return tusError(410, "Gone", "Upload expired");
   }
   await checkOwner(row, caller);
@@ -210,9 +213,13 @@ async function existing(
       });
     case "PATCH":
       return await patch(rt, request, row, caller);
-    case "DELETE":
-      await discard(rt, row);
+    case "DELETE": {
+      const discarded = await discard(rt, row);
+      if (!discarded) {
+        return tusError(409, "Conflict", "another request is writing this upload");
+      }
       return new Response(null, { status: 204, headers: tusHeaders() });
+    }
   }
   return tusError(405, "MethodNotAllowed", "use HEAD, PATCH or DELETE");
 }
@@ -334,7 +341,7 @@ async function create(
   const reservation = { upsert: c.upsert, owner: c.owner, userMetadata: c.userMetadata };
   const actor = await actorFor(rt, caller);
   const version = await reserveObject(rt, c.bucket, c.key, reservation, actor);
-  const staged = stagesWrite(actor, c.expect);
+  const staged = stagesWrite(actor, c.expect, c.bucket);
   let row: ResumableRow | undefined;
   try {
     row = await newUpload(rt, c, version, staged);
@@ -436,7 +443,7 @@ async function receive(
   const next = await receiveUnderLease(rt, request, row, remaining, lease);
   const finished = next.upload_offset === next.upload_length;
   await saveUnderLease(rt, row, next, lease, finished);
-  if (finished) await complete(rt, next, bucket, caller);
+  if (finished) await complete(rt, next, bucket, caller, lease);
   return next;
 }
 
@@ -584,8 +591,16 @@ async function receiveParts(
   let pendingSize = row.tail_size;
   let state = { ...row, parts: [...row.parts] };
   // A part is dropped from `pending` only once the store has it, so a failed part upload leaves
-  // the saved state (offset, tail) as it was and the client resends from there.
+  // the saved state (offset, tail) as it was and the client resends from there. Before uploading
+  // any part, fence on the lease (and extend it) so a stalled PATCH that lost its lease cannot
+  // overwrite a newer PATCH's part on S3.
   const flush = async () => {
+    if (!(await rt.meta.saveResumable(row, lease, Date.now() + LEASE_MS))) {
+      throw new StorageError(
+        "conflict",
+        "this PATCH outlived its lease and another request took the upload over",
+      );
+    }
     const partNumber = state.parts.length + 1;
     const etag = await uploadPart(rt, state, partNumber, concat(pending, pendingSize));
     pending.length = 0;
@@ -689,28 +704,36 @@ async function complete(
   row: ResumableRow,
   bucket: ResolvedBucket,
   caller: Caller,
+  lease: string,
 ) {
   const reservation = { upsert: row.upsert, owner: row.owner_id, userMetadata: row.user_metadata };
-  if (row.staged) return await completeStaged(rt, row, bucket, caller);
+  if (row.staged) return await completeStaged(rt, row, bucket, caller, lease);
   // A versioned bucket keeps the current version's bytes before the assembly replaces them.
-  const undo = await prepareOverwrite(rt, bucket, row.name);
+  const { undo, expectedVersion } = await prepareOverwrite(rt, bucket, row.name);
   let info: ObjectInfo;
   try {
     info = await assembleUpload(rt, row, bucket);
   } catch (err) {
     await undo();
-    await discard(rt, row);
+    await discard(rt, row, lease);
     throw err;
   }
-  await rt.meta.deleteResumable(row.id);
-  await recordObject(
-    rt,
-    row.bucket_id,
-    row.name,
-    row.version,
-    reservation,
-    metadataOf(info, row.cache_control),
-  );
+  try {
+    await recordObject(
+      rt,
+      row.bucket_id,
+      row.name,
+      row.version,
+      reservation,
+      metadataOf(info, row.cache_control),
+      expectedVersion,
+    );
+  } catch (err) {
+    await undo();
+    await discard(rt, row, lease);
+    throw err;
+  }
+  await rt.meta.deleteResumable(row.id, lease);
 }
 
 /**
@@ -723,15 +746,15 @@ async function completeStaged(
   row: ResumableRow,
   bucket: ResolvedBucket,
   caller: Caller,
+  lease: string,
 ): Promise<void> {
   let info: ObjectInfo;
   try {
     info = await assembleUpload(rt, row, bucket);
   } catch (err) {
-    await discard(rt, row);
+    await discard(rt, row, lease);
     throw err;
   }
-  await rt.meta.deleteResumable(row.id);
   try {
     await commitStaged(
       rt,
@@ -744,9 +767,10 @@ async function completeStaged(
       bytesAt(row),
     );
   } catch (err) {
-    if (!row.upsert) await releaseObject(rt, row.bucket_id, row.name, row.version);
+    await discard(rt, row, lease);
     throw err;
   }
+  await rt.meta.deleteResumable(row.id, lease);
 }
 
 async function assembleParts(
@@ -830,10 +854,22 @@ async function removeChunks(rt: StorageRuntime, row: ResumableRow): Promise<void
 }
 
 /**
- * Abandon an upload: free its parts or chunks (and a staged upload's bytes in its staging place),
- * release its reservation, drop its state.
+ * Abandon an upload: acquire its lease (unless the caller already holds `heldLease`), free its
+ * parts or chunks (and a staged upload's bytes in its staging place), release its reservation,
+ * and drop its state under that lease. Returns `false` if another request holds an active lease.
  */
-async function discard(rt: StorageRuntime, row: ResumableRow): Promise<void> {
+async function discard(
+  rt: StorageRuntime,
+  row: ResumableRow,
+  heldLease?: string,
+): Promise<boolean> {
+  let lease = heldLease;
+  if (lease === undefined) {
+    lease = crypto.randomUUID();
+    if (!(await rt.meta.leaseResumable(row.id, null, lease, Date.now() + LEASE_MS))) {
+      return false;
+    }
+  }
   const at = bytesAt(row);
   if (row.upload_id) {
     await rt.driver.direct?.abortMultipart(at.bucket, at.key, row.upload_id).catch(() => {});
@@ -841,7 +877,8 @@ async function discard(rt: StorageRuntime, row: ResumableRow): Promise<void> {
   if (row.staged) await rt.driver.remove(at.bucket, at.key).catch(() => {});
   await removeChunks(rt, row).catch(() => {});
   if (!row.upsert) await releaseObject(rt, row.bucket_id, row.name, row.version);
-  await rt.meta.deleteResumable(row.id);
+  await rt.meta.deleteResumable(row.id, lease);
+  return true;
 }
 
 /**

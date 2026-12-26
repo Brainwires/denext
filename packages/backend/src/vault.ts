@@ -192,6 +192,33 @@ export async function sealSecret(
   return { secret: toBase64(new Uint8Array(sealed)), nonce };
 }
 
+/** Outcome of attempting to decrypt a stored vault row. */
+type DecryptResult =
+  | { ok: true; plaintext: string; keyId: string }
+  | { ok: false; reason: "missing_nonce" | "unknown_key" | "auth_failed" };
+
+async function openSecretDetailed(
+  keys: readonly VaultKey[],
+  row: { id: string; secret: string; nonce: Uint8Array<ArrayBuffer> | null; keyId: string | null },
+): Promise<DecryptResult> {
+  if (!row.nonce) return { ok: false, reason: "missing_nonce" };
+  const candidates = row.keyId ? keys.filter((k) => k.id === row.keyId) : keys;
+  if (row.keyId && candidates.length === 0) return { ok: false, reason: "unknown_key" };
+  for (const key of candidates) {
+    try {
+      const plain = await crypto.subtle.decrypt(
+        { name: "AES-GCM", iv: row.nonce, additionalData: aadOf(row.id) },
+        key.key,
+        fromBase64(row.secret),
+      );
+      return { ok: true, plaintext: decoder.decode(plain), keyId: key.id };
+    } catch {
+      // Not this key, or tampered: try the next; none → auth_failed.
+    }
+  }
+  return { ok: false, reason: "auth_failed" };
+}
+
 /**
  * Decrypt a row's secret with whichever key encrypted it.
  *
@@ -203,21 +230,8 @@ export async function openSecret(
   keys: readonly VaultKey[],
   row: { id: string; secret: string; nonce: Uint8Array<ArrayBuffer> | null; keyId: string | null },
 ): Promise<string | null> {
-  if (!row.nonce) return null;
-  const candidates = row.keyId ? keys.filter((k) => k.id === row.keyId) : keys;
-  for (const key of candidates) {
-    try {
-      const plain = await crypto.subtle.decrypt(
-        { name: "AES-GCM", iv: row.nonce, additionalData: aadOf(row.id) },
-        key.key,
-        fromBase64(row.secret),
-      );
-      return decoder.decode(plain);
-    } catch {
-      // Not this key, or tampered: try the next; none → null.
-    }
-  }
-  return null;
+  const res = await openSecretDetailed(keys, row);
+  return res.ok ? res.plaintext : null;
 }
 
 /**
@@ -312,18 +326,32 @@ function slot(): VaultSlot {
   return found;
 }
 
-const migrated = new WeakMap<SqlClient, Promise<void>>();
+const migratedBase = new WeakMap<SqlClient, Promise<void>>();
+const migratedSql = new WeakMap<SqlClient, Promise<void>>();
 
 /** The service client, with the vault's migration applied once. */
 async function client(): Promise<SqlClient> {
   const sql = db.service();
-  if (slot().migrate) {
-    let pending = migrated.get(sql);
+  const s = slot();
+  if (s.migrate) {
+    const map = s.sql ? migratedSql : migratedBase;
+    let pending = map.get(sql);
     if (!pending) {
-      const migrations = [...vaultMigrations(), ...(slot().sql ? vaultSqlMigrations() : [])];
-      pending = bootMigrate(sql, { migrations, table: VAULT_TABLE, feature: "backend({ vault })" });
-      pending.catch(() => migrated.delete(sql));
-      migrated.set(sql, pending);
+      const migrations = s.sql && migratedBase.has(sql)
+        ? vaultSqlMigrations()
+        : [...vaultMigrations(), ...(s.sql ? vaultSqlMigrations() : [])];
+      const p = bootMigrate(sql, { migrations, table: VAULT_TABLE, feature: "backend({ vault })" });
+      pending = p;
+      p.catch(() => {
+        if (map.get(sql) === p) map.delete(sql);
+      });
+      map.set(sql, p);
+      if (s.sql && !migratedBase.has(sql)) {
+        migratedBase.set(sql, p);
+        p.catch(() => {
+          if (migratedBase.get(sql) === p) migratedBase.delete(sql);
+        });
+      }
     }
     await pending;
   }
@@ -437,6 +465,28 @@ async function writeSecret(
 }
 
 /**
+ * Optimistically re-seal a row during rotation: updates only when `(nonce, key_id)` still matches
+ * what `rotate()` read, so a concurrent `updateSecret()` is never overwritten with stale plaintext.
+ */
+async function writeRotatedSecret(
+  sql: SqlClient,
+  key: VaultKey,
+  id: string,
+  plaintext: string,
+  expectedNonce: Uint8Array | null,
+  expectedKeyId: string | null,
+): Promise<boolean> {
+  const { secret, nonce } = await sealSecret(key, id, plaintext);
+  const written = await sql.unsafe<{ id: string }>(
+    "UPDATE vault.secrets SET secret = $2, nonce = $3, key_id = $4::uuid, updated_at = now() " +
+      "WHERE id = $1::uuid AND nonce IS NOT DISTINCT FROM $5 AND key_id IS NOT DISTINCT FROM $6::uuid " +
+      "RETURNING id::text AS id",
+    [id, secret, nonce, key.id, expectedNonce, expectedKeyId],
+  );
+  return written.length === 1 && written[0].id === id.toLowerCase();
+}
+
+/**
  * The vault: encrypted secrets in Postgres, decrypted only in server code. Server-only: it uses
  * the app's own database user (no row-level security), and every call needs the vault key.
  *
@@ -466,16 +516,18 @@ export const vault: Vault = {
     if (!UUID.test(id)) throw new VaultError("not_found", "vault.updateSecret: no such secret");
     const [key] = await slot().keys();
     const sql = await client();
-    const found = await sql.unsafe<{ id: string }>(
-      "UPDATE vault.secrets SET name = CASE WHEN $2 THEN $3 ELSE name END, " +
-        "description = COALESCE($4, description), updated_at = now() WHERE id = $1::uuid " +
-        "RETURNING id::text AS id",
-      [id, "name" in changes, changes.name ?? null, changes.description ?? null],
-    );
-    if (!found.length) throw new VaultError("not_found", "vault.updateSecret: no such secret");
-    // Sealed under the id as the database prints it (`id::text`, lowercase), never the caller's
-    // spelling: `$1::uuid` matches an uppercase id too, and readers bind the canonical one.
-    if (changes.secret !== undefined) await writeSecret(sql, key, found[0].id, changes.secret);
+    await sql.begin(async (tx) => {
+      const found = await tx.unsafe<{ id: string }>(
+        "UPDATE vault.secrets SET name = CASE WHEN $2 THEN $3 ELSE name END, " +
+          "description = COALESCE($4, description), updated_at = now() WHERE id = $1::uuid " +
+          "RETURNING id::text AS id",
+        [id, "name" in changes, changes.name ?? null, changes.description ?? null],
+      );
+      if (!found.length) throw new VaultError("not_found", "vault.updateSecret: no such secret");
+      // Sealed under the id as the database prints it (`id::text`, lowercase), never the caller's
+      // spelling: `$1::uuid` matches an uppercase id too, and readers bind the canonical one.
+      if (changes.secret !== undefined) await writeSecret(tx, key, found[0].id, changes.secret);
+    });
   },
   async get(name) {
     const keys = await slot().keys();
@@ -485,14 +537,21 @@ export const vault: Vault = {
       [name],
     );
     if (!row) return null;
-    const out = await decrypted(row, keys);
-    if (out.decryptedSecret === null) {
+    const res = await openSecretDetailed(keys, {
+      id: row.id,
+      secret: row.secret,
+      nonce: bytesOf(row.nonce),
+      keyId: row.key_id,
+    });
+    if (!res.ok) {
       throw new VaultError(
         "bad_ciphertext",
-        `vault: the secret ${JSON.stringify(name)} does not decrypt with the configured key(s)`,
+        `vault: the secret ${
+          JSON.stringify(name)
+        } does not decrypt with the configured key(s) (${res.reason})`,
       );
     }
-    return out.decryptedSecret;
+    return res.plaintext;
   },
   async decryptedSecrets() {
     const keys = await slot().keys();
@@ -541,10 +600,23 @@ export const vault: Vault = {
     );
     let count = 0;
     for (const row of rows) {
-      const plain = (await decrypted(row, keys)).decryptedSecret;
-      if (plain === null) continue;
-      await writeSecret(sql, keys[0], row.id, plain);
-      count++;
+      const nonce = bytesOf(row.nonce);
+      const res = await openSecretDetailed(keys, {
+        id: row.id,
+        secret: row.secret,
+        nonce,
+        keyId: row.key_id,
+      });
+      if (!res.ok) {
+        if (res.reason === "unknown_key") continue;
+        throw new VaultError(
+          "bad_ciphertext",
+          `vault.rotate: secret ${row.id} failed decryption (${res.reason})`,
+        );
+      }
+      if (await writeRotatedSecret(sql, keys[0], row.id, res.plaintext, nonce, row.key_id)) {
+        count++;
+      }
     }
     return count;
   },

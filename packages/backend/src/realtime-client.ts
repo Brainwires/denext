@@ -142,7 +142,6 @@ export class SharedChannel {
   }
 
   /** Listen for broadcasts; returns an unsubscribe. */
-  // fallow-ignore-next-line unused-class-member -- public API, used by the hooks below
   onBroadcast(listener: BroadcastListener): () => void {
     this.#listeners.add(listener);
     return () => void this.#listeners.delete(listener);
@@ -264,11 +263,14 @@ export class SharedChannel {
 
   /** A server message on this topic. */
   receive(message: ChannelMessage): void {
+    if (message.joinRef !== null && message.joinRef !== this.#joinRef) return;
     const payload = record(message.payload);
     switch (message.event) {
       case "broadcast":
+        if (this.status !== "joined") return;
         return this.#broadcast(payload);
       case "presence_state":
+        if (this.#joinRef === null) return;
         this.#presence = new Map(
           Object.entries(payload as Metas).map(([key, value]) => [key, [...value.metas]]),
         );
@@ -277,6 +279,7 @@ export class SharedChannel {
         this.#pendingDiffs = [];
         return this.#emitPresence();
       case "presence_diff": {
+        if (this.#joinRef === null) return;
         const diff = {
           joins: record(payload.joins) as Metas,
           leaves: record(payload.leaves) as Metas,
@@ -286,9 +289,13 @@ export class SharedChannel {
         return this.#emitPresence();
       }
       case "phx_close":
-        if (message.joinRef === this.#joinRef) this.#setStatus("closed");
+        if (message.joinRef === this.#joinRef) {
+          this.#joinRef = null;
+          this.#setStatus("closed");
+        }
         return;
       case "system":
+        if (this.#joinRef === null) return;
         if (payload.status === "error" && payload.extension === "system") {
           this.#setStatus("error", String(payload.message ?? "error"));
         }
@@ -388,7 +395,16 @@ export class RealtimeClient {
    * @returns The channel.
    */
   acquire(name: string, options: RealtimeChannelOptions = {}): SharedChannel {
-    const id = `${options.private ? 1 : 0}:${name}`;
+    const isPrivate = options.private === true;
+    const otherId = `${isPrivate ? 0 : 1}:${name}`;
+    if (this.#channels.has(otherId)) {
+      throw new Error(
+        `realtime: topic ${JSON.stringify(name)} is already held as ${
+          isPrivate ? "public" : "private"
+        }; a single socket cannot hold both public and private channels on the same topic`,
+      );
+    }
+    const id = `${isPrivate ? 1 : 0}:${name}`;
     let channel = this.#channels.get(id);
     if (!channel) {
       channel = new SharedChannel(this, name, options);
@@ -471,6 +487,9 @@ export class RealtimeClient {
     this.#socket = null;
     if (this.#heartbeat !== null) clearInterval(this.#heartbeat);
     this.#heartbeat = null;
+    try {
+      socket.close(1000);
+    } catch { /* already closed */ }
     for (const [ref, pending] of this.#pending) {
       clearTimeout(pending.timer);
       pending.resolve("error", { reason: "disconnected" });
@@ -509,12 +528,19 @@ export class RealtimeClient {
 
   /** Close the socket (no reconnect). */
   close(): void {
-    if (this.#reconnect) clearTimeout(this.#reconnect);
+    if (this.#reconnect !== null) clearTimeout(this.#reconnect);
     this.#reconnect = null;
     const socket = this.#socket;
     this.#socket = null;
     if (this.#heartbeat !== null) clearInterval(this.#heartbeat);
     this.#heartbeat = null;
+    for (const [ref, pending] of this.#pending) {
+      clearTimeout(pending.timer);
+      pending.resolve("error", { reason: "closed" });
+      this.#pending.delete(ref);
+    }
+    this.#queue = [];
+    for (const channel of this.#channels.values()) channel.disconnected();
     try {
       socket?.close(1000);
     } catch { /* already closed */ }
