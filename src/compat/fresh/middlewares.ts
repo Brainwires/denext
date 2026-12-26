@@ -336,6 +336,16 @@ function requestContext(): RequestContext | undefined {
     .__denextCurrentRequestContext?.();
 }
 
+/** Per-request memo key storing `fr.token` (set in `context.ts` without a static server import). */
+const CONTINUE_TOKEN_KEY = Symbol.for("denext.fresh.continueToken");
+
+/** Verify `res` carries this request's actual `CONTINUE_HEADER` UUID token (prevents CSP bypass). */
+function isVerifiedContinue(rc: RequestContext | undefined, res: Response): boolean {
+  if (!rc) return false;
+  const expected = rc.memo.get(CONTINUE_TOKEN_KEY)?.get("token");
+  return typeof expected === "string" && res.headers.get(CONTINUE_HEADER) === expected;
+}
+
 /**
  * Fresh's content-security-policy middleware. A page denext renders gets denext's own policy
  * (strict by default, the `csp` config key) with these directives merged in ({@link mergeCsp});
@@ -347,16 +357,6 @@ function requestContext(): RequestContext | undefined {
  * @param options The policy.
  * @returns The middleware.
  */
-/** Per-request memo key storing `fr.token` (set in `context.ts` without a static server import). */
-const CONTINUE_TOKEN_KEY = Symbol.for("denext.fresh.continueToken");
-
-/** Verify `res` carries this request's actual `CONTINUE_HEADER` UUID token (prevents CSP bypass). */
-function isVerifiedContinue(rc: RequestContext | undefined, res: Response): boolean {
-  if (!rc) return false;
-  const expected = rc.memo.get(CONTINUE_TOKEN_KEY)?.get("token");
-  return typeof expected === "string" && res.headers.get(CONTINUE_HEADER) === expected;
-}
-
 export function csp<State>(options: CSPOptions = {}): Mw<State> {
   const reportOnly = options.reportOnly === true;
   const reportTo = options.reportTo;

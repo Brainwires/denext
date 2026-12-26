@@ -62,6 +62,14 @@ interface PendingCall {
   readonly timer: ReturnType<typeof setTimeout>;
 }
 
+interface WorkerInstance {
+  readonly child: Deno.ChildProcess;
+  readonly writer: WritableStreamDefaultWriter<Uint8Array>;
+  readonly pending: Map<number, PendingCall>;
+  readerDone: Promise<void>;
+  dead: boolean;
+}
+
 /**
  * Create a persistent subprocess client for a compiled Lean 4 JSON-lines worker binary.
  *
@@ -72,14 +80,6 @@ interface PendingCall {
  *
  * @param options Worker executable path and timeout configuration.
  */
-interface WorkerInstance {
-  readonly child: Deno.ChildProcess;
-  readonly writer: WritableStreamDefaultWriter<Uint8Array>;
-  readonly pending: Map<number, PendingCall>;
-  readerDone: Promise<void>;
-  dead: boolean;
-}
-
 export function createLeanWorkerKernel(options: LeanWorkerKernelOptions): LeanKernelClient {
   const timeoutMs = options.timeoutMs ?? 5000;
   let current: WorkerInstance | null = null;

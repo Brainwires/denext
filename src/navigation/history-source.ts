@@ -69,6 +69,12 @@ function listenerSet(onFirst: () => void, onLast: () => void) {
   };
 }
 
+/** Return `history.state` as a plain key-value record when it is an object, else `{}`. */
+function currentStateObject(): Record<string, unknown> {
+  const state = globalThis.history?.state;
+  return state !== null && typeof state === "object" ? (state as Record<string, unknown>) : {};
+}
+
 /**
  * The browser's own history as a {@linkcode HistorySource}, for an app with no router (or one
  * that navigates only through this source): `push` / `replace` write `history.pushState` /
@@ -85,12 +91,6 @@ function listenerSet(onFirst: () => void, onLast: () => void) {
  * }
  * ```
  */
-/** Return `history.state` as a plain key-value record when it is an object, else `{}`. */
-function currentStateObject(): Record<string, unknown> {
-  const state = globalThis.history?.state;
-  return state !== null && typeof state === "object" ? (state as Record<string, unknown>) : {};
-}
-
 export function browserHistory(): HistorySource {
   const set = listenerSet(
     () => globalThis.addEventListener?.("popstate", onPop),

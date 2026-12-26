@@ -383,16 +383,19 @@ export class CdpConnection {
    * Resolve on the next `event`. Register before sending the command that causes it.
    *
    * @param event The CDP event (`Domain.event`).
-   * @param options Optional abort signal to cancel the wait immediately (freeing its timer).
+   * @param options Optional abort signal (or `{ signal }`) to cancel the wait immediately (freeing its timer).
    * @returns Its params.
    */
-  once(event: string, options?: { readonly signal?: AbortSignal }): Promise<unknown> {
+  once(
+    event: string,
+    options?: AbortSignal | { readonly signal?: AbortSignal },
+  ): Promise<unknown> {
     if (this.#state === "closed") {
       return Promise.reject(
         this.#closedReason ?? new Error(`${PREFIX} the DevTools connection closed.`),
       );
     }
-    const signal = options?.signal;
+    const signal = options instanceof AbortSignal ? options : options?.signal;
     if (signal?.aborted) {
       return Promise.reject(
         signal.reason instanceof Error

@@ -120,6 +120,22 @@ export async function checkForUpdates(config: UpdatesConfig = {}): Promise<Updat
   }
 }
 
+/** Per-host single-flight tracking for `applyUpdates()` (avoids cross-test lock leakage). */
+const activeApplies = new WeakSet<object>();
+const WEB_FLIGHT_KEY = Symbol.for("denext.updates.webApplyActive");
+const webFlightSlot = globalThis as Record<symbol, boolean | undefined>;
+
+function hostFlightKey(platform: RuntimePlatform): object | null {
+  const g = globalThis as { Capacitor?: unknown; __denext?: unknown };
+  if (platform === "ios" || platform === "android") {
+    return typeof g.Capacitor === "object" && g.Capacitor !== null ? g.Capacitor : null;
+  }
+  if (platform === "desktop") {
+    return typeof g.__denext === "object" && g.__denext !== null ? g.__denext : null;
+  }
+  return null;
+}
+
 /**
  * Install every update on offer, reporting each step to `onProgress`: on a phone the new UI, on
  * Deno Desktop the whole app (or, when no newer app is on offer, the UI overlay), in a browser
@@ -144,22 +160,6 @@ export async function checkForUpdates(config: UpdatesConfig = {}): Promise<Updat
  * if (result.restartRequired) showRestartPrompt();
  * ```
  */
-/** Per-host single-flight tracking for `applyUpdates()` (avoids cross-test lock leakage). */
-const activeApplies = new WeakSet<object>();
-const WEB_FLIGHT_KEY = Symbol.for("denext.updates.webApplyActive");
-const webFlightSlot = globalThis as Record<symbol, boolean | undefined>;
-
-function hostFlightKey(platform: RuntimePlatform): object | null {
-  const g = globalThis as { Capacitor?: unknown; __denext?: unknown };
-  if (platform === "ios" || platform === "android") {
-    return typeof g.Capacitor === "object" && g.Capacitor !== null ? g.Capacitor : null;
-  }
-  if (platform === "desktop") {
-    return typeof g.__denext === "object" && g.__denext !== null ? g.__denext : null;
-  }
-  return null;
-}
-
 export function applyUpdates(
   config: UpdatesConfig = {},
   onProgress: UpdateProgressListener = () => {},
