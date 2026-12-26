@@ -80,13 +80,19 @@ function fieldsOf(corpus: Corpus, c: DocChunk) {
   ];
 }
 
-/** Build (once) and return the BM25 index over the corpus. */
+/** Build (once) and return the BM25 index over the corpus (evicting a transient failure). */
 function ensureIndex(): Promise<{ idx: Bm25; corpus: Corpus }> {
-  index ??= loadCorpus().then((corpus) => {
-    const idx = new Bm25();
-    for (const c of corpus.chunks) idx.add(c.id, fieldsOf(corpus, c));
-    return { idx, corpus };
-  });
+  if (!index) {
+    const pending = loadCorpus().then((corpus) => {
+      const idx = new Bm25();
+      for (const c of corpus.chunks) idx.add(c.id, fieldsOf(corpus, c));
+      return { idx, corpus };
+    });
+    index = pending;
+    pending.catch(() => {
+      if (index === pending) index = null;
+    });
+  }
   return index;
 }
 

@@ -167,13 +167,36 @@ export async function createTestApp(
     handed = [];
     await Promise.all(bodies.map((b) => b && !b.locked ? b.cancel().catch(() => {}) : undefined));
   };
-  let closed: Promise<void> | undefined;
-  const closeOnce = () => (closed ??= releaseBodies().then(close));
+  let state: "open" | "closing" | "closed" = "open";
+  let closing: Promise<void> | undefined;
+  const closeOnce = () => {
+    if (closing) return closing;
+    state = "closing";
+    closing = (async () => {
+      try {
+        await releaseBodies();
+      } finally {
+        try {
+          await close();
+        } finally {
+          state = "closed";
+        }
+      }
+    })();
+    return closing;
+  };
   return Object.assign(async (request: Request) => {
+    if (state !== "open") {
+      throw new Error(`denext/testing: TestApp is ${state} and can no longer handle requests`);
+    }
     const response = await handler(request);
     if (response.body) {
-      if (handed.length >= 256) handed = handed.filter((ref) => ref.deref() !== undefined);
-      handed.push(new WeakRef(response.body));
+      if (state !== "open") {
+        if (!response.body.locked) await response.body.cancel().catch(() => {});
+      } else {
+        if (handed.length >= 256) handed = handed.filter((ref) => ref.deref() !== undefined);
+        handed.push(new WeakRef(response.body));
+      }
     }
     return response;
   }, {

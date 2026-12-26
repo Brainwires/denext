@@ -33,6 +33,7 @@ const TEARDOWN_SIGNALS: Deno.Signal[] = Deno.build.os === "windows"
   ? ["SIGINT", "SIGBREAK"]
   : ["SIGINT", "SIGTERM"];
 let signalHandler: (() => void) | null = null;
+let exitingPromise: Promise<void> | null = null;
 
 /**
  * The command that prints the pid LISTENing on `port`: `lsof`, or on Windows PowerShell's
@@ -71,24 +72,28 @@ async function chromiumPid(browser: Browser): Promise<number | null> {
   }
 }
 
-async function teardownAndExit(): Promise<void> {
-  const tracked = [...liveBrowsers];
-  // Graceful close (whole Chromium tree), bounded so a broken CDP link can't hang us.
-  await Promise.allSettled(tracked.map((t) =>
-    Promise.race([
-      t.browser.close(),
-      new Promise((res) => setTimeout(res, 2500)),
-    ]).catch(() => {})
-  ));
-  // Fallback: anything whose graceful close didn't finish — hard-kill the main pid.
-  for (const t of tracked) {
-    if (t.pid !== null) {
-      try {
-        Deno.kill(t.pid, "SIGKILL");
-      } catch { /* already gone */ }
+function teardownAndExit(): Promise<void> {
+  if (exitingPromise) return exitingPromise;
+  exitingPromise = (async () => {
+    const tracked = [...liveBrowsers];
+    // Graceful close (whole Chromium tree), bounded so a broken CDP link can't hang us.
+    await Promise.allSettled(tracked.map((t) =>
+      Promise.race([
+        t.browser.close(),
+        new Promise((res) => setTimeout(res, 2500)),
+      ]).catch(() => {})
+    ));
+    // Fallback: anything whose graceful close didn't finish — hard-kill the main pid.
+    for (const t of tracked) {
+      if (t.pid !== null) {
+        try {
+          Deno.kill(t.pid, "SIGKILL");
+        } catch { /* already gone */ }
+      }
     }
-  }
-  Deno.exit(130);
+    Deno.exit(130);
+  })();
+  return exitingPromise;
 }
 
 function ensureSignalHandler(): void {
@@ -151,17 +156,24 @@ export async function launchManagedBrowser(extraArgs: string[] = []): Promise<Br
     args: [...ciBrowserArgs(), ...extraArgs],
     path,
   });
-  const tracked: TrackedBrowser = { browser, pid: await chromiumPid(browser) };
+  // Register before `chromiumPid` so a signal during PID lookup still tears Chromium down.
+  const tracked: TrackedBrowser = { browser, pid: null };
   liveBrowsers.add(tracked);
   ensureSignalHandler();
-  // De-register on the normal `close()` so the set (and the signal handler) don't outlive
-  // the browser; a double close is still harmless.
+  // De-register AFTER `originalClose` completes (and make `close()` idempotent), so a signal
+  // arriving mid-close still finds and cleans up Chromium.
   const originalClose = browser.close.bind(browser);
-  (browser as { close: () => Promise<void> }).close = async () => {
-    liveBrowsers.delete(tracked);
-    removeSignalHandlerIfIdle();
-    await closePages(browser);
-    await originalClose();
-  };
+  let closing: Promise<void> | null = null;
+  (browser as { close: () => Promise<void> }).close = () =>
+    closing ??= (async () => {
+      try {
+        await closePages(browser);
+        await originalClose();
+      } finally {
+        liveBrowsers.delete(tracked);
+        removeSignalHandlerIfIdle();
+      }
+    })();
+  tracked.pid = await chromiumPid(browser);
   return browser;
 }

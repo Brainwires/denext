@@ -87,7 +87,11 @@ export async function renderComponent(
   }
   // deno-lint-ignore no-explicit-any
   const screen = await render(h(Component as any, props ?? {}));
-  return clampHtml(screen.html());
+  try {
+    return clampHtml(screen.html());
+  } finally {
+    await screen.unmount();
+  }
 }
 
 /** Which side of the server/client boundary a module renders on. */
