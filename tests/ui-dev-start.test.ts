@@ -138,14 +138,12 @@ Deno.test("a dev child that cannot be spawned is reported on the stream and in t
     const line = String(seen.find((e) => e.type === "dev-output")?.line);
     assert(line.startsWith("denext dev failed: "), line);
     assertStringIncludes(devLogText(dir), "denext dev failed: ");
-    // The address poll is still waiting for a dev.json: give it one so it ends.
+    // The address poll is cancelled automatically when the child fails to spawn — no leaked timer
+    // and no bogus dev-ready even if a dev.json appears afterwards.
     await Deno.mkdir(join(dir, ".denext"));
     await Deno.writeTextFile(join(dir, ".denext", "dev.json"), DEV_JSON);
-    await waitFor(() => seen.some((e) => e.type === "dev-ready"), {
-      timeoutMs: 10_000,
-      intervalMs: 25,
-      label: "dev-ready event",
-    });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assertEquals(seen.some((e) => e.type === "dev-ready"), false);
   } finally {
     clearDevLog(dir);
     await Deno.remove(dir, { recursive: true });

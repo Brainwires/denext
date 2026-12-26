@@ -253,26 +253,58 @@ export async function runDeno(args: string[], opts: RunDenoOptions): Promise<Pro
   const abortGroup = () => killGroup(child.pid);
   if (grouped) opts.signal?.addEventListener("abort", abortGroup, { once: true });
   try {
-    return await runChild(child, opts);
+    return await runChild(child, opts, grouped);
   } finally {
     opts.signal?.removeEventListener("abort", abortGroup);
   }
 }
 
+/** Kill `child` and drain its streams/status when setup fails before the read loop starts. */
+async function cleanupChild(child: Deno.ChildProcess, grouped: boolean): Promise<void> {
+  if (grouped && Deno.build.os !== "windows") killGroup(child.pid);
+  try {
+    child.kill("SIGKILL");
+  } catch { /* already exited */ }
+  await Promise.allSettled([
+    child.stdout.cancel(),
+    child.stderr.cancel(),
+    child.status,
+  ]);
+}
+
 /** {@linkcode runDeno} once `child` is spawned. */
-async function runChild(child: Deno.ChildProcess, opts: RunDenoOptions): Promise<ProcResult> {
-  if (opts.stdin !== undefined) await writeStdin(child, opts.stdin);
+async function runChild(
+  child: Deno.ChildProcess,
+  opts: RunDenoOptions,
+  grouped: boolean,
+): Promise<ProcResult> {
+  if (opts.stdin !== undefined) {
+    try {
+      await writeStdin(child, opts.stdin);
+    } catch (error) {
+      await cleanupChild(child, grouped);
+      throw error;
+    }
+  }
   const streaming = opts.onLine !== undefined;
   const stdout = sinkOf(streaming);
   const stderr = sinkOf(streaming);
   const watch = opts.jsonDocument === undefined ? undefined : new DocumentWatch(opts.jsonDocument);
-  const reads = Promise.all([
-    child.status,
-    pump(child.stdout, child.status, stdout, opts.onLine, watch),
-    pump(child.stderr, child.status, stderr, opts.onLine, watch, false),
-  ]);
-  const ended = await Promise.race([reads, watch?.settled ?? new Promise<never>(() => {})]);
-  watch?.stop();
+  const stdoutPump = pump(child.stdout, child.status, stdout, opts.onLine, watch);
+  const stderrPump = pump(child.stderr, child.status, stderr, opts.onLine, watch, false);
+  const reads = Promise.all([child.status, stdoutPump, stderrPump]);
+  const allSettled = Promise.allSettled([child.status, stdoutPump, stderrPump]);
+  let ended: [{ code: number }, void, void] | "settled";
+  try {
+    ended = await Promise.race([reads, watch?.settled ?? new Promise<never>(() => {})]);
+  } catch (error) {
+    // `onLine` threw mid-stream: kill the child and wait for all pipe pumps and `child.status`
+    // to settle (not `reads`, which already rejected on the first failure).
+    await killTree(child, allSettled);
+    throw error;
+  } finally {
+    watch?.stop();
+  }
   if (ended !== "settled") return result(ended[0].code, stdout.text(), stderr.text());
   // Exited in the same turn: its own status stands.
   const exited = await Promise.race([child.status, Promise.resolve(null)]);
@@ -285,6 +317,13 @@ async function runChild(child: Deno.ChildProcess, opts: RunDenoOptions): Promise
   return result(0, stdout.text(), stderr.text());
 }
 
+/** Explicit lifecycle of {@linkcode DocumentWatch}. */
+type WatchState =
+  | { readonly phase: "disabled" }
+  | { readonly phase: "watching"; readonly timer: ReturnType<typeof setTimeout> | undefined }
+  | { readonly phase: "settled" }
+  | { readonly phase: "stopped" };
+
 /**
  * The silence watch of a {@linkcode JsonDocumentChild}: each chunk restarts it, and when it runs
  * out with a complete document on stdout, {@linkcode settled} resolves.
@@ -293,8 +332,7 @@ class DocumentWatch {
   readonly #graceMs: number;
   readonly #onSettled: (line: string) => void;
   readonly #stdout: string[] = [];
-  #quiet: ReturnType<typeof setTimeout> | undefined;
-  #watching: boolean;
+  #state: WatchState;
   #settle: (v: "settled") => void = () => {};
   /** Resolves once a complete document has been followed by the grace's silence. */
   readonly settled = new Promise<"settled">((r) => this.#settle = r);
@@ -302,23 +340,32 @@ class DocumentWatch {
   constructor(options: JsonDocumentChild) {
     this.#graceMs = options.graceMs ?? childExitGraceMs();
     this.#onSettled = options.onSettled ?? writeStderr;
-    this.#watching = Number.isFinite(this.#graceMs);
+    this.#state = Number.isFinite(this.#graceMs) && this.#graceMs >= 0
+      ? { phase: "watching", timer: undefined }
+      : { phase: "disabled" };
   }
 
   /** A chunk arrived (`text` is stdout's, `undefined` stderr's). */
   chunk(text: string | undefined): void {
+    if (this.#state.phase !== "watching") return;
     if (text !== undefined) this.#stdout.push(text);
-    if (!this.#watching) return;
-    clearTimeout(this.#quiet);
-    this.#quiet = setTimeout(() => {
-      if (completeDocument(this.#stdout.join(""))) this.#settle("settled");
+    clearTimeout(this.#state.timer);
+    const timer = setTimeout(() => {
+      if (this.#state.phase !== "watching" || this.#state.timer !== timer) return;
+      this.#state = { phase: "watching", timer: undefined };
+      if (completeDocument(this.#stdout.join(""))) {
+        this.#state = { phase: "settled" };
+        this.#settle("settled");
+      }
     }, this.#graceMs);
+    this.#state = { phase: "watching", timer };
   }
 
-  /** The outcome is decided: no more timers. */
+  /** The outcome is decided: no more timers or retained output. */
   stop(): void {
-    this.#watching = false;
-    clearTimeout(this.#quiet);
+    if (this.#state.phase === "watching") clearTimeout(this.#state.timer);
+    this.#state = { phase: "stopped" };
+    this.#stdout.length = 0;
   }
 
   /** Report the killed child. */
@@ -465,8 +512,15 @@ function sinkOf(streaming: boolean): Sink {
 /** Feed the child its program, then close the pipe so it stops reading. */
 async function writeStdin(child: Deno.ChildProcess, input: string): Promise<void> {
   const writer = child.stdin.getWriter();
-  await writer.write(new TextEncoder().encode(input));
-  await writer.close();
+  try {
+    await writer.write(new TextEncoder().encode(input));
+    await writer.close();
+  } catch (error) {
+    await writer.abort().catch(() => {});
+    throw error;
+  } finally {
+    writer.releaseLock();
+  }
 }
 
 /** Assemble a {@linkcode ProcResult} (its `json()` never throws). */

@@ -286,7 +286,15 @@ function toScheduledJobs(
 // ── discovery ────────────────────────────────────────────────────────────────
 
 const listCache = new Map<string, { at: number; base: string; state: Listing }>();
-const inFlight = new Map<string, Promise<Listing>>();
+const inFlight = new Map<string, { epoch: number; promise: Promise<Listing> }>();
+let cacheEpoch = 0;
+
+/** Drop cached listings and advance the epoch so pre-write discoveries never stamp the cache. */
+function invalidateListCache(): void {
+  cacheEpoch++;
+  listCache.clear();
+  inFlight.clear();
+}
 
 /**
  * Lengthen (or shorten) how long the discovery child may take, clearing the cached listing so
@@ -301,7 +309,7 @@ const inFlight = new Map<string, Promise<Listing>>();
 export function setCronDiscoveryBudget(ms: number): number {
   const previous = discoveryBudgetMs;
   discoveryBudgetMs = ms;
-  listCache.clear();
+  invalidateListCache();
   return previous;
 }
 
@@ -434,18 +442,24 @@ async function readState(dir: string, offline: boolean, readOnly: boolean): Prom
  * and only while the config it was read from is the one on disk.
  */
 function listingFor(dir: string, offline: boolean, base: string): Promise<Listing> {
-  const key = `${offline}:${dir}`;
-  const cached = listCache.get(key);
+  const cacheKey = `${offline}:${dir}`;
+  const epoch = cacheEpoch;
+  const cached = listCache.get(cacheKey);
   if (cached && cached.base === base && Date.now() - cached.at < LIST_TTL_MS) {
     return Promise.resolve(cached.state);
   }
-  const pending = inFlight.get(key);
-  if (pending) return pending;
+  const flightKey = `${offline}:${dir}:${base}`;
+  const pending = inFlight.get(flightKey);
+  if (pending && pending.epoch === epoch) return pending.promise;
   const started = discover(dir, offline).then((state) => {
-    if (state.error === undefined) listCache.set(key, { at: Date.now(), base, state });
+    if (state.error === undefined && cacheEpoch === epoch) {
+      listCache.set(cacheKey, { at: Date.now(), base, state });
+    }
     return state;
-  }).finally(() => inFlight.delete(key));
-  inFlight.set(key, started);
+  }).finally(() => {
+    if (inFlight.get(flightKey)?.promise === started) inFlight.delete(flightKey);
+  });
+  inFlight.set(flightKey, { epoch, promise: started });
   return started;
 }
 
@@ -1561,7 +1575,7 @@ async function applyWrite(
   }
   // The listing carries both `configScheduled` and `history`, so it is stale the moment the file
   // changes — without this a write appears not to have worked until the TTL expires.
-  listCache.clear();
+  invalidateListCache();
   return null;
 }
 

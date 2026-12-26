@@ -22,8 +22,24 @@ const CRON_PREVIEW = ${JSON.stringify(UI_CRON_PREVIEW_PATH)};
 const NAV_TOGGLE = ${JSON.stringify(NAV_TOGGLE_ID)};
 const csrf = document.querySelector('meta[name="denext-csrf"]')?.content ?? "";
 
+/** Explicit panel lifecycle: "idle" | "navigating" | "submitting" | "streaming". */
+let panelPhase = "idle";
+/** Active SSE reader for an in-flight streaming run, cancelled on navigation or panel swap. */
+let activeStream = null;
+/** The URL of the panel currently on screen (used to restore the address bar if popstate is guarded). */
+let currentHref = location.href;
+
+/** Cancel any active streamed-output reader so navigating away releases the stream and child. */
+function cancelStream() {
+  const reader = activeStream;
+  activeStream = null;
+  if (panelPhase === "streaming") panelPhase = "idle";
+  if (reader) reader.cancel().catch(() => {});
+}
+
 /** Replace the current panel with a server-rendered fragment (parsed, never innerHTML'd). */
 function swapPanel(markup) {
+  cancelStream();
   const parsed = new DOMParser().parseFromString(markup, "text/html");
   const next = parsed.querySelector("#panel");
   const current = document.querySelector("#panel");
@@ -82,22 +98,34 @@ function restoreAnchor(anchor) {
 
 /** Stream a task's output into the panel's <pre class="out"> as it arrives. */
 async function streamInto(response, sink) {
+  cancelStream();
   const reader = response.body?.getReader();
   if (!reader) return;
+  activeStream = reader;
+  panelPhase = "streaming";
   const decoder = new TextDecoder();
   let buffer = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const frames = buffer.split("\\n\\n");
-    buffer = frames.pop() ?? "";
-    for (const frame of frames) {
-      for (const line of frame.split("\\n")) {
-        if (!line.startsWith("data: ")) continue;
-        sink.append(document.createTextNode(line.slice(6) + "\\n"));
-        sink.scrollTop = sink.scrollHeight;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done || activeStream !== reader) break;
+      buffer += decoder.decode(value, { stream: true });
+      const frames = buffer.split("\\n\\n");
+      buffer = frames.pop() ?? "";
+      for (const frame of frames) {
+        for (const line of frame.split("\\n")) {
+          if (!line.startsWith("data: ")) continue;
+          sink.append(document.createTextNode(line.slice(6) + "\\n"));
+          sink.scrollTop = sink.scrollHeight;
+        }
       }
+    }
+  } catch {
+    /* cancelled on navigation or aborted stream */
+  } finally {
+    if (activeStream === reader) {
+      activeStream = null;
+      if (panelPhase === "streaming") panelPhase = "idle";
     }
   }
 }
@@ -166,7 +194,7 @@ function scheduleRefresh() {
   const seconds = Number(document.querySelector("#panel [data-refresh]")?.getAttribute("data-refresh"));
   if (!(seconds > 0)) return;
   refreshTimer = setTimeout(() => {
-    if (document.visibilityState !== "visible") {
+    if (document.visibilityState !== "visible" || dirtyForm() || panelPhase !== "idle") {
       scheduleRefresh();
       return;
     }
@@ -178,9 +206,8 @@ function scheduleRefresh() {
 /** The newest panel asked for, so a slow answer can never land on top of a newer one. */
 let showSeq = 0;
 
-/** The newest preview asked for, so a slow answer can never land on top of a newer one. */
-let previewSeq = 0;
-let previewTimer = null;
+/** Per-input debounce timer and request sequence so editing two cron rows never cancels or drops either. */
+const previewState = new WeakMap();
 
 /**
  * Ask the server what the expression in \`field\` means, and put its answer beside the field.
@@ -191,13 +218,15 @@ function previewCron(field) {
   const row = field.closest(".field");
   const block = row && row.querySelector("[data-cron-preview]");
   if (!block) return;
-  const seq = ++previewSeq;
+  const st = previewState.get(field) ?? { timer: null, seq: 0 };
+  const seq = ++st.seq;
+  previewState.set(field, st);
   fetch(CRON_PREVIEW + "?expr=" + encodeURIComponent(field.value), {
     headers: { accept: "text/html-fragment" },
   })
     .then((response) => (response.ok ? response.text() : null))
     .then((markup) => {
-      if (markup === null || seq !== previewSeq) return;
+      if (markup === null || previewState.get(field)?.seq !== seq || !field.isConnected) return;
       const next = new DOMParser().parseFromString(markup, "text/html")
         .querySelector("[data-cron-preview]");
       const current = row.querySelector("[data-cron-preview]");
@@ -209,8 +238,13 @@ function previewCron(field) {
 document.addEventListener("input", (event) => {
   const field = event.target;
   if (!field || field.name !== "cron") return;
-  clearTimeout(previewTimer);
-  previewTimer = setTimeout(() => previewCron(field), 250);
+  const st = previewState.get(field) ?? { timer: null, seq: 0 };
+  clearTimeout(st.timer);
+  st.timer = setTimeout(() => {
+    st.timer = null;
+    if (field.isConnected) previewCron(field);
+  }, 250);
+  previewState.set(field, st);
 });
 
 document.addEventListener("input", (event) => markDirty(event.target));
@@ -227,6 +261,8 @@ document.addEventListener("click", (event) => {
 async function submit(form, submitter) {
   const body = new FormData(form, submitter instanceof HTMLElement ? submitter : undefined);
   body.set(CSRF_FIELD, csrf);
+  cancelStream();
+  panelPhase = "submitting";
   setBusy(form, true);
   try {
     const response = await fetch(form.action, {
@@ -256,6 +292,7 @@ async function submit(form, submitter) {
     }
   } finally {
     setBusy(form, false);
+    if (panelPhase === "submitting") panelPhase = "idle";
   }
 }
 
@@ -311,17 +348,21 @@ function markCurrent() {
  */
 async function show(href, push, keepFocus, anchor) {
   const seq = ++showSeq;
+  cancelStream();
+  panelPhase = "navigating";
   setBusy(null, true);
   let response;
   try {
     response = await fetch(href, { headers: { accept: "text/html-fragment" } });
   } catch {
+    if (seq === showSeq && panelPhase === "navigating") panelPhase = "idle";
     setBusy(null, false);
     location.href = href;
     return;
   }
   const type = response.headers.get("content-type") || "";
   if (!response.ok || type.indexOf("text/html") === -1) {
+    if (seq === showSeq && panelPhase === "navigating") panelPhase = "idle";
     setBusy(null, false);
     location.href = href;
     return;
@@ -338,6 +379,7 @@ async function show(href, push, keepFocus, anchor) {
     ? { name: focused.name, start: focused.selectionStart, end: focused.selectionEnd }
     : null;
   swapPanel(markup);
+  if (panelPhase === "navigating") panelPhase = "idle";
   if (restore) {
     const again = document.querySelector('#panel [name="' + restore.name + '"]');
     if (again) {
@@ -348,6 +390,7 @@ async function show(href, push, keepFocus, anchor) {
     }
   }
   if (push) history.pushState(null, "", href);
+  currentHref = location.href;
   markCurrent();
   closeNav();
   if (title) document.title = decodeURIComponent(title);
@@ -458,8 +501,19 @@ document.addEventListener("click", (event) => {
   show(link.href, true).catch((error) => console.error("denext ui:", error));
 });
 
-// Back and forward: the browser has already changed the address, so only the panel is behind.
+// Back and forward: guard dirty forms just like link clicks, restoring the current URL until confirmed.
 globalThis.addEventListener("popstate", () => {
+  if (dirtyForm()) {
+    const target = location.href;
+    history.pushState(null, "", currentHref);
+    pending = target;
+    const dialog = guardDialog();
+    if (typeof dialog.showModal === "function") dialog.showModal();
+    else dialog.setAttribute("open", "");
+    return;
+  }
+  closeGuard();
+  currentHref = location.href;
   show(location.href, false).catch((error) => console.error("denext ui:", error));
 });
 
@@ -495,12 +549,16 @@ document.addEventListener("submit", (event) => {
  * task just finished producing, exit line and all, the moment it was worth reading.
  */
 async function refresh() {
+  if (dirtyForm() || panelPhase === "navigating" || panelPhase === "streaming") return;
+  const seq = showSeq;
   const response = await fetch(location.pathname + location.search, {
     headers: { accept: "text/html-fragment" },
   });
-  if (!response.ok) return;
+  if (!response.ok || seq !== showSeq || dirtyForm() || panelPhase === "streaming") return;
+  const markup = await response.text();
+  if (seq !== showSeq || dirtyForm() || panelPhase === "streaming") return;
   const streamed = document.querySelector("#panel pre.out")?.textContent ?? "";
-  swapPanel(await response.text());
+  swapPanel(markup);
   const sink = document.querySelector("#panel pre.out");
   if (sink && streamed !== "" && sink.textContent === "") sink.textContent = streamed;
 }

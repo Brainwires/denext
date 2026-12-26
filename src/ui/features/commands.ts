@@ -149,10 +149,19 @@ let budgetMs = DEFAULT_BUDGET_MS;
  * running waits on the SAME promise, so eight concurrent `/api/commands` calls spawn one
  * subprocess, not eight. Dropped the moment it settles.
  */
-const inFlight = new Map<string, Promise<UiCommandList>>();
+const inFlight = new Map<string, { epoch: number; promise: Promise<UiCommandList> }>();
 
 /** The last SUCCESSFUL listing per directory, reused for {@linkcode LIST_TTL_MS}. */
 const listCache = new Map<string, { at: number; list: UiCommandList }>();
+
+/** Monotonic epoch bumped whenever the runner or budget changes so stale runs never stamp cache. */
+let cacheEpoch = 0;
+
+function invalidateListCache(): void {
+  cacheEpoch++;
+  listCache.clear();
+  inFlight.clear();
+}
 
 /**
  * Swap the subprocess runner, clearing the cached listing (a new runner answers differently).
@@ -165,7 +174,7 @@ const listCache = new Map<string, { at: number; list: UiCommandList }>();
 export function setCommandRunner(next: UiCommandRunner): UiCommandRunner {
   const previous = runner;
   runner = next;
-  listCache.clear();
+  invalidateListCache();
   return previous;
 }
 
@@ -180,7 +189,7 @@ export function setCommandRunner(next: UiCommandRunner): UiCommandRunner {
 export function setCommandBudget(ms: number): number {
   const previous = budgetMs;
   budgetMs = ms;
-  listCache.clear();
+  invalidateListCache();
   return previous;
 }
 
@@ -273,15 +282,18 @@ function cacheable(list: UiCommandList): boolean {
  */
 export function listCommands(dir: string, offline = false): Promise<UiCommandList> {
   const key = `${offline}:${dir}`;
+  const epoch = cacheEpoch;
   const cached = listCache.get(key);
   if (cached && Date.now() - cached.at < LIST_TTL_MS) return Promise.resolve(cached.list);
   const pending = inFlight.get(key);
-  if (pending) return pending;
+  if (pending && pending.epoch === epoch) return pending.promise;
   const started = discover(dir, offline).then((list) => {
-    if (cacheable(list)) listCache.set(key, { at: Date.now(), list });
+    if (cacheable(list) && cacheEpoch === epoch) listCache.set(key, { at: Date.now(), list });
     return list;
-  }).finally(() => inFlight.delete(key));
-  inFlight.set(key, started);
+  }).finally(() => {
+    if (inFlight.get(key)?.promise === started) inFlight.delete(key);
+  });
+  inFlight.set(key, { epoch, promise: started });
   return started;
 }
 
@@ -947,7 +959,7 @@ function editRows(ctx: UiContext, info: UiCommandInfo, list: UiCommandList, read
 function streamRun(ctx: UiContext, verb: string, argv: string[]): Response {
   return sseProcess(
     (line, signal) => runner(argv, { cwd: ctx.dir, onLine: line, signal }),
-    { settled: (code) => code !== null && announce(ctx, verb, code) },
+    { signal: ctx.signal, settled: (code) => code !== null && announce(ctx, verb, code) },
   );
 }
 
