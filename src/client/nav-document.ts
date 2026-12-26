@@ -53,6 +53,8 @@ export interface NavHost {
     | ((islands?: IslandPayload[], signalState?: Record<string, unknown>) => void)
     | null;
   getRootlessPrepare: () => (() => void) | null;
+  /** Claim a monotonic navigation token shared with `navigation.ts`; returns `isCurrent()`. */
+  claimNavToken?: () => () => boolean;
 }
 
 type GlobalWin = {
@@ -167,10 +169,13 @@ interface RouteResponse {
 }
 
 const prefetchCache = new Map<string, PrefetchEntry>();
+let prefetchGen = 0;
 
 /** Clear all cached prefetch entries (called by `router.refresh()`). */
 export function clearPrefetchCache(): void {
+  prefetchGen++;
   prefetchCache.clear();
+  prefetchQueue.length = 0;
 }
 
 /** Read a still-fresh entry (touching it for LRU); evicts a TTL-expired one. */
@@ -284,12 +289,15 @@ let prefetchInflight = 0;
 function pumpPrefetches(): void {
   while (prefetchInflight < MAX_PREFETCH_INFLIGHT && prefetchQueue.length > 0) {
     const { href, key, origin, fetchFn } = prefetchQueue.shift()!;
+    const gen = prefetchGen;
     prefetchInflight++;
     fetchRoute(href, origin, false, "", undefined, fetchFn)
       .then(({ body, flight, iso }) => {
-        prefetchStore(key, body, flight, iso);
+        if (gen === prefetchGen) prefetchStore(key, body, flight, iso);
       })
-      .catch(() => prefetchCache.delete(key))
+      .catch(() => {
+        if (gen === prefetchGen) prefetchCache.delete(key);
+      })
       .finally(() => {
         prefetchInflight--;
         pumpPrefetches();
@@ -320,7 +328,7 @@ export function prefetchDocument(
 // ---- Soft navigation orchestration -----------------------------------------
 
 let navAbort: AbortController | null = null;
-let pendingSignal = "";
+let fallbackNavToken = 0;
 let shownSignal = "";
 
 /**
@@ -330,9 +338,8 @@ let shownSignal = "";
 export function triggerAccessSignal(status: string): Promise<void> | void {
   if (typeof location === "undefined") return;
   if (shownSignal === status + location.href) return;
-  pendingSignal = status;
   shownSignal = status + location.href;
-  return navigateDocument(location.href, { history: false });
+  return navigateDocument(location.href, { history: false }, status);
 }
 
 /**
@@ -365,12 +372,11 @@ async function navigateSameOrigin(
   isCurrent: () => boolean,
   abortSignal?: AbortSignal,
   fetchFn: typeof fetch = fetch,
+  signal = "",
 ): Promise<void> {
-  const signal = pendingSignal;
-  pendingSignal = "";
   if (!signal) shownSignal = "";
   const loaded = await loadRoute(url, origin, signal, abortSignal, fetchFn);
-  if (!isCurrent()) return;
+  if (!isCurrent() || abortSignal?.aborted) return;
   if (!loaded) {
     if (typeof location !== "undefined") location.href = href;
     return;
@@ -401,12 +407,13 @@ export async function navigateLoaded(
   options: NavigateOptions,
   isCurrent: () => boolean,
   fetchFn: typeof fetch = fetch,
+  signal = "",
 ): Promise<string> {
   const url = canonicalRoute(abs);
   navAbort?.abort();
   const ac = typeof AbortController < "u" ? (navAbort = new AbortController()) : null;
   try {
-    await navigateSameOrigin(url, origin, href, options, isCurrent, ac?.signal, fetchFn);
+    await navigateSameOrigin(url, origin, href, options, isCurrent, ac?.signal, fetchFn, signal);
     return url.href;
   } finally {
     if (navAbort === ac) navAbort = null;
@@ -414,11 +421,14 @@ export async function navigateLoaded(
 }
 
 /**
- * Perform a soft navigation to `href` directly (used by internal triggers like access signals).
+ * Perform a soft navigation to `href` directly (used by internal triggers like access signals
+ * and `router.refresh()`). Shares `navigation.ts`'s `navToken` so an aborting navigation never
+ * falls through to a hard reload.
  */
 export async function navigateDocument(
   href: string,
   options: NavigateOptions = {},
+  signal = "",
 ): Promise<void> {
   if (typeof location === "undefined") return;
   const withBase = host.withBase ?? ((p: string) => p);
@@ -433,12 +443,16 @@ export async function navigateDocument(
   const blocker = host.getSoftNavBlocker?.();
   if (blocker && options.history !== false && blocker(href)) return;
 
+  const isCurrent = host.claimNavToken ? host.claimNavToken() : (() => {
+    const tok = ++fallbackNavToken;
+    return () => tok === fallbackNavToken;
+  })();
   host.setNavigatingHref?.(href);
   try {
-    const committed = await navigateLoaded(abs, origin, href, options, () => true);
-    host.setCommittedHref?.(committed);
+    const committed = await navigateLoaded(abs, origin, href, options, isCurrent, fetch, signal);
+    if (isCurrent()) host.setCommittedHref?.(committed);
   } finally {
-    host.setNavigatingHref?.(null);
+    if (isCurrent()) host.setNavigatingHref?.(null);
   }
 }
 

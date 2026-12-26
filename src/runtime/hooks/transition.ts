@@ -40,9 +40,15 @@ function whenTransitionsFlushed(host: TransitionHost, onComplete: () => void): v
  */
 function runTransition(host: TransitionHost, cb: () => unknown, onComplete: () => void): void {
   activeTransitions++;
+  let completed = false;
   const complete = () => {
-    onComplete();
-    if (--activeTransitions === 0) runSettled();
+    if (completed) return;
+    completed = true;
+    try {
+      onComplete();
+    } finally {
+      if (--activeTransitions === 0) runSettled();
+    }
   };
   host.begin();
   let result: unknown;
@@ -70,12 +76,15 @@ function runTransition(host: TransitionHost, cb: () => unknown, onComplete: () =
   if (result != null && typeof (result as { then?: unknown }).then === "function") {
     // Never force-settle a stuck one: the dev watchdog warns instead.
     const disarm = host.beginAsync();
+    let settled = false;
     const settle = () => {
+      if (settled) return;
+      settled = true;
       host.endAsync();
       disarm?.();
       whenTransitionsFlushed(host, complete);
     };
-    (result as Promise<unknown>).then(settle, (err) => {
+    Promise.resolve(result).then(settle, (err) => {
       settle();
       // The async transition has no render boundary to catch a rejection; keep it
       // visible (unhandled) rather than swallowing it, as React does.
@@ -83,8 +92,7 @@ function runTransition(host: TransitionHost, cb: () => unknown, onComplete: () =
     });
     return;
   }
-  if (host.inFlight()) host.whenFlushed(complete);
-  else queueMicrotask(complete);
+  whenTransitionsFlushed(host, complete);
 }
 
 /**

@@ -30,7 +30,7 @@ import type { VNode, VNodeChildren } from "./types.ts";
 import { isThenable } from "../runtime/suspense.ts";
 import { setDispatcher } from "../runtime/hooks.ts";
 import { isPostpone } from "../runtime/postpone.ts";
-import { beginSignalCollection, endSignalCollection } from "../runtime/signal-state.ts";
+import { beginSignalCollection } from "../runtime/signal-state.ts";
 import type { ClientRefInfo } from "../runtime/client-reference.ts";
 import {
   beginServerInsertCollection,
@@ -203,9 +203,20 @@ class PPRFlightRenderer extends PprVNodeRenderer<Dual> implements IslandRenderer
   protected override snapshotPass(): () => void {
     const restore = super.snapshotPass();
     const islands = this.islands.length;
+    const insideIsland = this.insideIsland;
+    const effectsCount = this.effects.count;
+    const head = this.head;
+    const headTags = head?.tags.length ?? 0;
+    const headTitle = head?.title;
     return () => {
       restore();
       this.islands.length = islands;
+      this.insideIsland = insideIsland;
+      this.effects.count = effectsCount;
+      if (head) {
+        head.tags.length = headTags;
+        head.title = headTitle;
+      }
     };
   }
 
@@ -286,7 +297,7 @@ export async function prerenderToShellFlight(
     options.resumable ?? false,
   );
   const prev = setDispatcher(renderer.dispatcher);
-  beginSignalCollection();
+  const finishSignals = beginSignalCollection();
   // Hoist `useServerInsertedHTML` (CSS-in-JS) markup produced in the static shell into
   // <head> before it flushes, matching the streaming/buffered Flight paths.
   const sink = beginServerInsertCollection();
@@ -298,25 +309,27 @@ export async function prerenderToShellFlight(
     postponedIds: [],
     dynamic,
   });
+  let signalsClosed = false;
   try {
     const dual = await renderer.resolveChildren(node, []);
     flushServerInsertedHTML(sink.inserted, options.head ?? null);
     await flushSettledHead(sink.settled, options.head ?? null, dual.html);
     let flight = dual.flight;
     if (Array.isArray(flight) && flight.length === 1) flight = flight[0];
+    signalsClosed = true;
     return {
       shell: dual.html,
       flight,
       islands: renderer.islands,
-      signalState: endSignalCollection(),
+      signalState: finishSignals(),
       postponedIds: renderer.postponedIds,
       dynamic: false,
     };
   } catch (err) {
-    endSignalCollection(); // reset the module collector on any throw
     if (isPostpone(err)) return { ...empty(true), postponedBy: err.api };
     throw err;
   } finally {
+    if (!signalsClosed) finishSignals();
     setDispatcher(prev);
     sink.end();
   }

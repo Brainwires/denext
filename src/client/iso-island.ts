@@ -72,15 +72,21 @@ interface Chunk {
 /** The chunk behind each `isoIslandChunk` stand-in. */
 const chunks = /* @__PURE__ */ new WeakMap<object, Chunk>();
 
-/** Import a chunk once; settles with the component recorded (or the error). */
+/** Import a chunk once; evicts rejected promises so a later retry can reload cleanly. */
 function loadChunk(chunk: Chunk): Promise<unknown> {
-  return chunk.promise ??= chunk.load().then(
-    (C) => (chunk.C = C),
-    (error) => {
-      chunk.error = error;
-      throw error;
-    },
-  );
+  if (!chunk.promise) {
+    chunk.error = undefined;
+    const p = chunk.load().then(
+      (C) => (chunk.C = C),
+      (error) => {
+        if (chunk.promise === p) chunk.promise = undefined;
+        chunk.error = error;
+        throw error;
+      },
+    );
+    chunk.promise = p;
+  }
+  return chunk.promise;
 }
 
 /**
@@ -99,7 +105,11 @@ export function isoIslandChunk(
   const Island = (props: Record<string, unknown>): VNode => {
     const f = currentFiber!;
     idTransparent(f);
-    if (chunk.error !== undefined) throw chunk.error;
+    if (chunk.error !== undefined) {
+      const err = chunk.error;
+      chunk.error = undefined;
+      throw err;
+    }
     if (chunk.C === undefined) {
       const p = loadChunk(chunk);
       if (isHydrating) {
@@ -179,18 +189,19 @@ function IsoIsland(type: unknown, props: Record<string, unknown>): VNode {
   // A first render while the page hydrates keeps the server DOM until the trigger; one on the
   // client alone (a navigation, a conditional mount) has nothing to keep.
   const [phase, setPhase] = useState(() => (isHydrating ? KEPT : LIVE));
-  // A split island mounted on the client alone renders once its chunk lands.
+  // A split island mounted on the client alone renders once its chunk lands (or surfaces its error).
+  const [loadErr, setLoadErr] = useState<unknown>(undefined);
   const [, setLoaded] = useState(false);
   const box = useRef<Element | null>(null);
   useLayoutEffect(() => {
     const el = box.current;
-    if (phase === KEPT && el) return arm(el, s, param, chunk, setPhase);
-    return chunk && importNow(chunk, () => setLoaded(true));
+    if (phase === KEPT && el) return arm(el, s, param, chunk, setPhase, setLoadErr);
+    return chunk && importNow(chunk, () => setLoaded(true), setLoadErr);
   }, []);
   return h(
     "div",
     { ...isoIslandProps(s, param), ref: box, [FOREIGN_PROP]: FOREIGN[phase] },
-    content(phase, s, chunk, type, rest),
+    content(phase, s, chunk, type, rest, loadErr),
   );
 }
 
@@ -201,13 +212,14 @@ function content(
   chunk: Chunk | undefined,
   type: unknown,
   rest: Record<string, unknown>,
+  loadErr: unknown,
 ): VNode | null {
   if (phase === KEPT) {
     prefetch(s, chunk);
     return null;
   }
   if (!chunk) return h(type as never, rest);
-  if (chunk.error !== undefined) throw chunk.error;
+  if (loadErr !== undefined) throw loadErr;
   return chunk.C === undefined ? null : h(chunk.C as never, rest);
 }
 
@@ -221,11 +233,17 @@ function prefetch(s: HydrationStrategy, chunk: Chunk | undefined): void {
 }
 
 /** A split island mounted on the client alone: import its chunk now, `done` once it settles. */
-function importNow(chunk: Chunk, done: () => void): (() => void) | undefined {
+function importNow(
+  chunk: Chunk,
+  done: () => void,
+  onError: (err: unknown) => void,
+): (() => void) | undefined {
   if (chunk.C !== undefined) return;
   let mounted = true;
-  const settle = () => void (mounted && done());
-  loadChunk(chunk).then(settle, settle);
+  loadChunk(chunk).then(
+    () => void (mounted && done()),
+    (err) => void (mounted && onError(err)),
+  );
   return () => void (mounted = false);
 }
 
@@ -240,15 +258,25 @@ function arm(
   param: string | undefined,
   chunk: Chunk | undefined,
   setPhase: (phase: number) => void,
+  setLoadErr: (err: unknown) => void,
 ): () => void {
   let mounted = true;
   let registering = true;
-  const go = (phase: number) => {
+  const go = (phase: number, err?: unknown) => {
     waiting.delete(el);
-    if (mounted) flushSync(() => setPhase(phase));
     const held = w.held;
     w.held = null;
-    if (held) { for (const e of held) replay(e); }
+    if (!mounted) return;
+    flushSync(() => {
+      if (err !== undefined) setLoadErr(err);
+      setPhase(phase);
+    });
+    if (held && isAttached(el)) {
+      for (const e of held) {
+        if (!mounted || !isAttached(el)) break;
+        replay(e);
+      }
+    }
   };
   const hydrated = () => go(s === "only" ? LIVE : HYDRATE);
   // A trigger that fires while registering (`load`, `only`, a media query already matching)
@@ -258,7 +286,9 @@ function arm(
   const hydrate = (): void | Promise<void> => {
     if (started) return;
     started = true;
-    if (chunk && chunk.C === undefined) return loadChunk(chunk).then(hydrated, () => go(LIVE));
+    if (chunk && chunk.C === undefined) {
+      return loadChunk(chunk).then(hydrated, (err) => go(LIVE, err));
+    }
     return registering ? queueMicrotask(hydrated) : hydrated();
   };
   const w: Waiting = { el, wake: hydrate, held: null };
@@ -271,6 +301,7 @@ function arm(
   registering = false;
   return () => {
     mounted = false;
+    w.held = null;
     waiting.delete(el);
     queueMicrotask(dropDetachedLazyIslands);
   };
@@ -350,13 +381,18 @@ function listenEarly(el: Element): void {
   }
 }
 
+/** True unless a live DOM element explicitly reports `isConnected === false`. */
+function isAttached(node: { isConnected?: boolean }): boolean {
+  return node.isConnected !== false;
+}
+
 /**
  * Dispatch a copy of a held event on its target. A held `submit` that nothing cancels on replay
  * submits the form (a synthetic `submit` event doesn't).
  */
 function replay(e: Event): void {
-  const t = e.target as EventTarget | null;
-  if (!t || typeof t.dispatchEvent !== "function") return;
+  const t = e.target as (EventTarget & { isConnected?: boolean }) | null;
+  if (!t || !isAttached(t) || typeof t.dispatchEvent !== "function") return;
   let copy: Event;
   try {
     copy = new (e.constructor as typeof Event)(e.type, e);

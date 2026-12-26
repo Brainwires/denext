@@ -126,7 +126,7 @@ export interface ScopeCheckpoint {
 }
 
 /** Snapshot the current id scope (taken before an error boundary renders its children). */
-export function checkpointScope(ids: IdHolder): ScopeCheckpoint {
+function checkpointScope(ids: IdHolder): ScopeCheckpoint {
   const scope = ids.scope;
   return { scope, count: scope.count, local: scope.local };
 }
@@ -459,7 +459,9 @@ export function renderHostDual(
   const tag = hostTagOf(node);
   // A server-authored `<button onClick={fn}>`: the function is dropped from Flight below and
   // never reaches the browser — say so in dev instead of rendering an inert button.
-  if (r.insideIsland === false) warnDroppedFunctionProps(`<${tag}>`, props);
+  if (r.insideIsland === false && !isInsideIsland(scopes)) {
+    warnDroppedFunctionProps(`<${tag}>`, props);
+  }
   const attrs = hostAttrs(props, tag, resumable);
   const children = hostChildren(tag, props);
   if (hoistsToHead(head, tag)) {
@@ -963,7 +965,7 @@ export async function renderClientIsland(
   }
   const parsed = parseStrategy(props, ref.moduleHydrate);
   const rest = parsed.rest;
-  const wasInside = r.insideIsland;
+  const wasInside = r.insideIsland || isInsideIsland(scopes);
   // A top-level island's props were authored by a Server Component: a plain function among
   // them is dropped by the serialization below (Next's "Event handlers cannot be passed to
   // Client Component props") — warn in dev. Inside another island the props are client code's
@@ -981,14 +983,15 @@ export async function renderClientIsland(
     () => invokeComponent(resolveComponentType(type), rest) as VNodeChild | Promise<VNodeChild>,
   );
   const ranEffect = r.effects.count > effectsBefore;
+  const prevInside = r.insideIsland;
   r.insideIsland = true; // this island's subtree + children are "inside" it
-  const htmlDual = await withIslandProvider(
-    ref,
-    rest,
-    prefix,
-    scopes,
-    () => r.renderChild(rendered, scopes, head),
-  );
+  let htmlDual: Dual;
+  try {
+    const childScopes = islandChildScopes(ref, rest, prefix, scopes);
+    htmlDual = await r.renderChild(rendered, childScopes, head);
+  } finally {
+    r.insideIsland = prevInside;
+  }
   const strategy = pickIslandStrategy(parsed.strategy, r.resumable, ranEffect, htmlDual.html);
   // A nested island that is not carved contributes no Flight of its own: the enclosing
   // island's hydration re-renders it from client code, and its children were authored by
@@ -996,7 +999,7 @@ export async function renderClientIsland(
   // (radix's forwardRef `Dialog.Content`, a module-private helper) as a server component,
   // outside its provider. The parent discards this Flight anyway.
   if (!strategy && wasInside) return { html: htmlDual.html, flight: null };
-  const flight = await islandFlightInside(r, ref.id, rest, prefix, scopes, wasInside);
+  const flight = await islandFlightInside(r, ref.id, rest, prefix, scopes, prevInside);
   if (!strategy) return { html: htmlDual.html, flight };
   const carved = await inIslandProviders(r, flight, scopes);
   carveIsland(r, node, { id: prefix, strategy, param: parsed.param, flight: carved }, wasInside);
@@ -1005,6 +1008,15 @@ export async function renderClientIsland(
 
 /** The provider-scope key of an enclosing {@link ClientRefInfo.islandProvider} reference. */
 const ISLAND_PROVIDER_FRAME: unique symbol = /* @__PURE__ */ Symbol("denext.islandProviderFrame");
+/** Per-branch scope marker indicating this subtree is rendering inside a client island. */
+const INSIDE_ISLAND: unique symbol = /* @__PURE__ */ Symbol("denext.insideIsland");
+
+function isInsideIsland(scopes: ProviderScope[]): boolean {
+  for (let i = scopes.length - 1; i >= 0; i--) {
+    if (scopes[i].get(INSIDE_ISLAND) === true) return true;
+  }
+  return false;
+}
 
 /** An enclosing context-provider reference, as an island carved beneath it re-emits it. */
 interface IslandProviderFrame {
@@ -1017,26 +1029,24 @@ interface IslandProviderFrame {
 }
 
 /**
- * Render an island's subtree; when the island is a context provider
- * ({@link ClientRefInfo.islandProvider}), with a frame in the provider scopes naming it, so an
- * island carved beneath it can carry it ({@link inIslandProviders}).
+ * Derive an immutable child scope array for an island's subtree — carrying the per-branch
+ * `INSIDE_ISLAND` marker and, when the island is a context provider
+ * ({@link ClientRefInfo.islandProvider}), its provider frame so carved descendants inherit it
+ * without mutating the parent `scopes` array across `await`.
  */
-async function withIslandProvider(
+function islandChildScopes(
   ref: ClientRefInfo,
   props: Record<string, unknown>,
   prefix: string,
   scopes: ProviderScope[],
-  render: () => Dual | Promise<Dual>,
-): Promise<Dual> {
-  if (!ref.islandProvider) return await render();
-  const { children: _children, ...rest } = props;
-  const frame: IslandProviderFrame = { refId: ref.id, props: rest, prefix };
-  scopes.push(new Map([[ISLAND_PROVIDER_FRAME, frame]]));
-  try {
-    return await render();
-  } finally {
-    scopes.pop();
+): ProviderScope[] {
+  const frameMap: ProviderScope = new Map([[INSIDE_ISLAND, true]]);
+  if (ref.islandProvider) {
+    const { children: _children, ...rest } = props;
+    const frame: IslandProviderFrame = { refId: ref.id, props: rest, prefix };
+    frameMap.set(ISLAND_PROVIDER_FRAME, frame);
   }
+  return [...scopes, frameMap];
 }
 
 /**

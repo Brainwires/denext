@@ -38,13 +38,17 @@ const TERMINAL = new Set(["denied", "no-policy", "limit", "bad-message"]);
 export function applyViewError(v: ViewSlot, error: LiveError, label: string): void {
   if (error.code === "gone") {
     v.dead = true;
+    v.live = false;
     if (!v.refreshed) {
       v.refreshed = true;
       refreshLiveRoute();
     }
     return;
   }
-  if (TERMINAL.has(error.code)) v.dead = true;
+  if (TERMINAL.has(error.code)) {
+    v.dead = true;
+    v.live = false;
+  }
   console.warn(`denext ${label} ${v.view}: ${error.reason ?? error.code}`);
 }
 
@@ -72,7 +76,10 @@ export function viewExtension<V extends ViewSlot>(
         sendLiveFrame(mountFrame(vid, v));
       }
     },
-    active: () => views.size > 0,
+    active: () => {
+      for (const v of views.values()) if (!v.dead) return true;
+      return false;
+    },
     closed() {
       for (const v of views.values()) v.live = false;
     },

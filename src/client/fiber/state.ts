@@ -126,20 +126,7 @@ export function rootHandleOf(fiber: Fiber): RootHandle | null {
  * (profiler-runtime.ts), which commitRoot runs to fire onRender. Null until then.
  */
 export let profilerCommit: ((root: Fiber) => void) | null = null;
-/** Raised by beginWork when a Suspense boundary changed Offscreen state this render. */
-let anyOffscreen = false;
 
 export function noteProfiler(fire: (root: Fiber) => void): void {
   profilerCommit = fire;
-}
-
-export function noteOffscreen(): void {
-  anyOffscreen = true;
-}
-
-/** Consume the Offscreen flag: true (once) if a boundary changed Offscreen state. */
-export function takeOffscreen(): boolean {
-  if (!anyOffscreen) return false;
-  anyOffscreen = false;
-  return true;
 }

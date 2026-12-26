@@ -191,6 +191,10 @@ function navHost(): NavHost {
     retainRoot,
     getResumabilityReboot: () => resumabilityReboot,
     getRootlessPrepare: () => rootlessPrepare,
+    claimNavToken: () => {
+      const token = ++navToken;
+      return () => token === navToken;
+    },
   };
 }
 

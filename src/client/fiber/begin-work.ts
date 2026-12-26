@@ -42,7 +42,7 @@ import {
   StrictBit,
   UnderProfilerBit,
 } from "./fiber.ts";
-import { noteOffscreen, notePortalTarget, noteProfiler } from "./state.ts";
+import { notePortalTarget, noteProfiler } from "./state.ts";
 import { listenOn } from "./events.ts";
 import { getSingletonSupport } from "./singleton-support.ts";
 import { fragmentRuntimeLoad } from "./fragment-ref-support.ts";
@@ -101,14 +101,11 @@ function canSkipComponentRender(
 function hooksUnchanged(hooks: HookCell[]): boolean {
   for (const cell of hooks) {
     if (!("rendered" in cell)) continue;
-    if (!("committed" in cell) || !Object.is(evalCell(cell, renderLanes), cell.committed)) {
+    const next = evalCell(cell, renderLanes);
+    if (
+      !("committed" in cell) || !Object.is(next, cell.committed) || !Object.is(next, cell.rendered)
+    ) {
       return false;
-    }
-  }
-  for (const cell of hooks) {
-    if ("rendered" in cell && cell.q?.length) {
-      cell.base = cell.wb;
-      cell.q = cell.wq;
     }
   }
   return true;
@@ -119,11 +116,25 @@ function ownUpdateIsNoop(wip: Fiber, current: Fiber | null): boolean {
   const forced = (bits & ForceRenderBit) !== 0;
   const fromState = (bits & StateUpdateBit) !== 0;
   wip.bits &= ~(ForceRenderBit | StateUpdateBit);
-  if (current) current.bits &= ~(ForceRenderBit | StateUpdateBit);
   // Only an update that state setters scheduled can be a no-op; a lane pending for any other
   // reason (a suspended child's retry, a retained hidden-subtree lane) is real work.
   if (forced || !fromState || !current) return false;
-  return !wip.hooks || hooksUnchanged(wip.hooks);
+  if (wip.hooks) {
+    if (!hooksUnchanged(wip.hooks)) return false;
+    let hasQueued = false;
+    for (const cell of wip.hooks) {
+      if (cell.hasWv) cell.hasWv = false;
+      if ("rendered" in cell && cell.q?.length) hasQueued = true;
+    }
+    if (hasQueued) {
+      for (const cell of wip.hooks) {
+        if ("rendered" in cell) cell.rendered = cell.committed;
+      }
+      wip.bits |= DidRenderBit;
+    }
+  }
+  wip.flags |= Rendered;
+  return true;
 }
 
 function beginComponent(wip: Fiber, hasOwnUpdate: boolean): Fiber | null {
@@ -279,7 +290,6 @@ export const offscreenBeginDeps = {
   normalize: normalizeChildrenScoped,
   reconcile: reconcileChildren,
   lanes: () => renderLanes,
-  note: noteOffscreen,
 };
 
 /** Reveal an offscreen boundary's preserved children (delegates to `offscreen-runtime.ts`). */

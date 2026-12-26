@@ -5,7 +5,12 @@
 // intrinsic elements, and correct HTML escaping. Hooks resolve through a
 // read-only SSR dispatcher (state is initial-only; effects don't run).
 
-import { renderScope, type SettledHeadCallback } from "../runtime/render-scope.ts";
+import {
+  beginFallbackRender,
+  markClassRendered,
+  renderScope,
+  type SettledHeadCallback,
+} from "../runtime/render-scope.ts";
 import { ssrStateSlot } from "./render-phase.ts";
 import { invokeFunctionComponent, serverOwnerStack } from "./server-owner.ts";
 import { FRAGMENT, PORTAL, type VNode, type VNodeChild, type VNodeChildren } from "./types.ts";
@@ -30,7 +35,6 @@ import { DNX_H_ATTR, isQrl } from "../runtime/qrl.ts";
 import "../runtime/class-flag.ts";
 import { classComponentsDisabledError, isClassComponent } from "../compat/class-detect.ts";
 import { renderClassToVNode } from "../compat/class-instance.ts";
-import { markClassRendered } from "../runtime/render-scope.ts";
 import { isComponentType } from "../runtime/react-brands.ts";
 import {
   aliasedAttrName,
@@ -529,6 +533,7 @@ export async function renderToString(
   node: VNodeChildren,
   options: RenderOptions = {},
 ): Promise<string> {
+  const endFallback = beginFallbackRender();
   const ctx = renderCtx(options, false);
   const prev = setDispatcher(ctx.dispatcher);
   // Collect `useServerInsertedHTML` callbacks during this render pass; they run AFTER the
@@ -544,6 +549,7 @@ export async function renderToString(
   } finally {
     setDispatcher(prev);
     sink.end();
+    endFallback();
   }
 }
 
@@ -556,6 +562,7 @@ export async function renderToString(
  * Suspense boundary (that needs `renderToReadableStream` or `await renderToString`).
  */
 export function renderToStringSync(node: VNodeChildren, options: RenderOptions = {}): string {
+  const endFallback = beginFallbackRender();
   const ctx = renderCtx(options, true);
   const prev = setDispatcher(ctx.dispatcher);
   try {
@@ -572,6 +579,7 @@ export function renderToStringSync(node: VNodeChildren, options: RenderOptions =
     return ctx.out.join("");
   } finally {
     setDispatcher(prev);
+    endFallback();
   }
 }
 
@@ -712,7 +720,13 @@ function renderFragmentInto(props: Props, ctx: RenderCtx): void | Promise<void> 
     | undefined;
   if (!providerInfo) return renderChildrenInto(props.children, ctx);
   ctx.scopes.push(new Map([[providerInfo.id, providerInfo.value]]));
-  const pending = renderChildrenInto(props.children, ctx);
+  let pending: void | Promise<void>;
+  try {
+    pending = renderChildrenInto(props.children, ctx);
+  } catch (err) {
+    ctx.scopes.pop();
+    throw err;
+  }
   if (isThenable(pending)) {
     return (pending as Promise<void>).finally(() => {
       ctx.scopes.pop();
@@ -777,8 +791,12 @@ function restoreBoundary(b: BoundaryRender): void {
  */
 function renderFallbackSync(b: BoundaryRender): string {
   enterBoundary(b);
-  const fb = renderToStr(b.props.fallback as VNodeChildren, b.ctx);
-  restoreBoundary(b);
+  let fb: string | Promise<string>;
+  try {
+    fb = renderToStr(b.props.fallback as VNodeChildren, b.ctx);
+  } finally {
+    restoreBoundary(b);
+  }
   if (isThenable(fb)) {
     (fb as Promise<unknown>).catch(() => {});
     throw new Error(
@@ -810,7 +828,10 @@ function attemptBoundary(b: BoundaryRender): string | Promise<string> {
   try {
     r = renderToStr(b.props.children, b.ctx);
   } catch (err) {
-    if (!isThenable(err)) throw err;
+    if (!isThenable(err)) {
+      restoreBoundary(b);
+      throw err;
+    }
     b.suspended = true;
     return suspendedSync(b, err) ?? (err as Promise<unknown>).then(() => retryBoundary(b));
   }

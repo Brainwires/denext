@@ -15,6 +15,7 @@ const FORCE_RENDER_BIT = 1;
 const SHOWING_FALLBACK_BIT = 128;
 const OFFSCREEN_BIT = 256;
 const HIDDEN_BIT = 512;
+const OFFSCREEN_CHANGE = 512;
 
 /** Helpers injected from `begin-work.ts` and `commit.ts` when installing the offscreen runtime. */
 export interface OffscreenDeps {
@@ -30,12 +31,12 @@ export interface OffscreenDeps {
   ): void;
   /** Read the current render lanes. */
   lanes(): number;
-  /** Flag that a boundary changed Offscreen state this commit (`noteOffscreen`). */
-  note(): void;
   /** Collect DOM nodes under a fiber (`collectDom`). */
   collectDom(fiber: Fiber, out: (Element | Text)[]): void;
   /** Route an effect teardown/setup error to the nearest error boundary. */
   onEffectError(fiber: Fiber, error: unknown): void;
+  /** Queue a passive-phase reconnect for a disconnected passive hook cell. */
+  schedulePassive(fiber: Fiber, cell: HookCell): void;
   /** Toggle a class instance's visibility (`componentWillUnmount` / `componentDidMount`). */
   setClassVisible(fiber: Fiber, reveal: boolean): void;
   /** Detach a host fiber's ref. */
@@ -56,32 +57,70 @@ export interface OffscreenRuntime {
   applyOffscreenVisibility(f: Fiber): void;
 }
 
-/**
- * Prior `style` attribute of each element hidden by Offscreen, so reveal restores it
- * exactly (`null` means the element had no `style` attribute before it was hidden).
- * Lazily allocated on first use so this module has zero top-level side effects and
- * tree-shakes cleanly out of startup chunks when unused.
- */
-let offscreenPrevStyle: WeakMap<Element, string | null> | undefined;
+interface SavedDisplay {
+  /** Prior `display` property value (when `style.setProperty` is supported), else `null` for attr mode. */
+  val: string | null;
+  prio: string;
+}
 
-function prevStyleMap(): WeakMap<Element, string | null> {
-  return (offscreenPrevStyle ??= new WeakMap<Element, string | null>());
+const HIDDEN_CSS = "display:none !important";
+
+/**
+ * Prior `display` style of each element hidden by Offscreen, so reveal restores only `display`
+ * without clobbering style updates applied while hidden.
+ */
+let offscreenPrevStyle: WeakMap<Element, SavedDisplay> | undefined;
+
+function prevStyleMap(): WeakMap<Element, SavedDisplay> {
+  return (offscreenPrevStyle ??= new WeakMap<Element, SavedDisplay>());
+}
+
+function hasFullStyleApi(st: CSSStyleDeclaration | undefined): st is CSSStyleDeclaration {
+  return st != null && typeof st.setProperty === "function" &&
+    typeof st.getPropertyValue === "function" &&
+    typeof st.getPropertyPriority === "function" &&
+    typeof st.removeProperty === "function";
 }
 
 function hideElement(el: Element): void {
+  const map = prevStyleMap();
+  const st = (el as HTMLElement).style;
+  if (hasFullStyleApi(st)) {
+    const curVal = st.getPropertyValue("display");
+    const curPrio = st.getPropertyPriority("display");
+    if (map.has(el) && curVal === "none" && curPrio === "important") return;
+    map.set(el, { val: curVal, prio: curPrio });
+    st.setProperty("display", "none", "important");
+    return;
+  }
   const prev = el.getAttribute("style");
-  prevStyleMap().set(el, prev);
+  if (map.has(el) && prev != null && prev.includes(HIDDEN_CSS)) return;
   const trimmed = prev?.trim() ?? "";
-  const base = trimmed === "" ? "" : (trimmed.endsWith(";") ? trimmed : trimmed + ";");
-  el.setAttribute("style", base + "display:none !important");
+  const addedSep = trimmed !== "" && !trimmed.endsWith(";");
+  if (!map.has(el)) map.set(el, { val: null, prio: addedSep ? ";" : "" });
+  const base = trimmed === "" ? "" : (addedSep ? trimmed + ";" : trimmed);
+  el.setAttribute("style", base + HIDDEN_CSS);
 }
 
 function restoreElement(el: Element): void {
   const map = prevStyleMap();
   const prev = map.get(el);
-  if (prev == null) el.removeAttribute("style");
-  else el.setAttribute("style", prev);
   map.delete(el);
+  if (!prev) return;
+  const st = (el as HTMLElement).style;
+  if (prev.val !== null && hasFullStyleApi(st)) {
+    if (prev.val) st.setProperty("display", prev.val, prev.prio);
+    else st.removeProperty("display");
+    if (!st.cssText) el.removeAttribute("style");
+    return;
+  }
+  const cur = el.getAttribute("style");
+  if (cur == null) return;
+  const needle = prev.prio + HIDDEN_CSS;
+  const stripped = cur.includes(needle) ? cur.replace(needle, "") : cur.replace(HIDDEN_CSS, "");
+  const next = stripped.replace(/^;\s*/, "").trim();
+  if (next === "") el.removeAttribute("style");
+  else el.setAttribute("style", next);
 }
 
 function stillHidden(hidden: Element[] | undefined, dom: (Element | Text)[]): Element[] {
@@ -118,6 +157,10 @@ export function createOffscreenRuntime(d: OffscreenDeps): OffscreenRuntime {
 
   function reconnectCell(fiber: Fiber, cell: HookCell): void {
     if (cell.disconnected !== true) return;
+    if (cell.passive) {
+      d.schedulePassive(fiber, cell);
+      return;
+    }
     cell.disconnected = false;
     try {
       cell.reconnect!(cell);
@@ -171,8 +214,10 @@ export function createOffscreenRuntime(d: OffscreenDeps): OffscreenRuntime {
       if (first) setSubtreeVisible(c, false);
     }
     const els = stillHidden(x.hiddenEls, dom);
+    const seen = new Set<Element>(els);
+    for (const el of els) hideElement(el);
     for (const n of dom) {
-      if (n.nodeType !== 1 || offscreenPrevStyle?.has(n as Element)) continue;
+      if (n.nodeType !== 1 || seen.has(n as Element)) continue;
       hideElement(n as Element);
       els.push(n as Element);
     }
@@ -202,7 +247,7 @@ export function createOffscreenRuntime(d: OffscreenDeps): OffscreenRuntime {
     }
     wip.bits &= ~OFFSCREEN_BIT;
     if (wip.ext) wip.ext.primaryCount = undefined;
-    d.note();
+    wip.flags |= OFFSCREEN_CHANGE;
   }
 
   function beginSuspenseOffscreen(wip: Fiber): Fiber | null {
@@ -216,7 +261,7 @@ export function createOffscreenRuntime(d: OffscreenDeps): OffscreenRuntime {
       if (i < primaryCount) c.bits |= HIDDEN_BIT;
       else c.bits &= ~HIDDEN_BIT;
     }
-    d.note();
+    wip.flags |= OFFSCREEN_CHANGE;
     return wip.child;
   }
 

@@ -52,12 +52,25 @@ export interface Qrl<E = Event> {
   readonly denextCapture?: readonly unknown[];
 }
 
-// The captured lexical scope in effect for the handler currently running. Set
-// synchronously by the qrl callable immediately before it invokes the loaded fn,
-// and read synchronously at the top of that fn via `capturedScope()` (the Qwik
-// contract: capture is consumed at handler entry, not across an await). Restored
-// after the call so nested/re-entrant handlers don't leak scope to one another.
-let currentScope: readonly unknown[] | undefined;
+// Active captured lexical scopes, keyed by invocation entry so nested handlers restore the
+// enclosing scope and out-of-order concurrent async completions never leak a stale scope.
+const scopeStack: Array<{ capture: readonly unknown[] | undefined }> = [];
+
+/** Run `fn(event)` with `capture` on the scope stack, removing this invocation's entry on exit. */
+async function invokeWithScope<E>(
+  fn: (event: E) => unknown,
+  event: E,
+  capture: readonly unknown[] | undefined,
+): Promise<void> {
+  const entry = { capture };
+  scopeStack.push(entry);
+  try {
+    await fn(event);
+  } finally {
+    const idx = scopeStack.lastIndexOf(entry);
+    if (idx !== -1) scopeStack.splice(idx, 1);
+  }
+}
 
 /**
  * Read the captured lexical scope inside an extracted qrl handler segment. The
@@ -70,13 +83,14 @@ let currentScope: readonly unknown[] | undefined;
  * @throws If called outside a running qrl handler (no scope is in effect).
  */
 export function capturedScope<T extends readonly unknown[] = readonly unknown[]>(): T {
-  if (currentScope === undefined) {
+  const top = scopeStack.length > 0 ? scopeStack[scopeStack.length - 1].capture : undefined;
+  if (top === undefined) {
     throw new Error(
       "capturedScope() called outside a qrl handler — it is only valid at the " +
         "top of a build-extracted handler segment.",
     );
   }
-  return currentScope as T;
+  return top as T;
 }
 
 // Map of qrl id → loader, populated when a `qrl(...)` runs. A serialized `{$:"e"}`
@@ -120,13 +134,7 @@ export function qrl<E = Event>(
   registry().set(id, loader as () => Promise<HandlerFn<unknown>>);
   const ref = async (event: E): Promise<void> => {
     const fn = await loader();
-    const prev = currentScope;
-    currentScope = capture;
-    try {
-      await fn(event);
-    } finally {
-      currentScope = prev;
-    }
+    await invokeWithScope(fn, event, capture);
   };
   return Object.assign(ref, {
     denextQrlId: id,
@@ -159,13 +167,7 @@ export function qrlStub<E = Event>(id: string, capture?: readonly unknown[]): Qr
       return;
     }
     const fn = await loader();
-    const prev = currentScope;
-    currentScope = capture;
-    try {
-      await fn(event as unknown);
-    } finally {
-      currentScope = prev;
-    }
+    await invokeWithScope(fn, event as unknown, capture);
   };
   return Object.assign(ref, {
     denextQrlId: id,

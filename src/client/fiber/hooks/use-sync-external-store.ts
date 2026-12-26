@@ -54,12 +54,14 @@ function storeSubscriptionEffect(
   return {
     run() {
       cell.reconnect = mount;
+      cell.passive = true;
       cell.deps = [subscribe];
       // Inside a hidden <Activity>: subscribe on reveal, not now (see `parkingEffects`).
       if (host.parking()) {
         cell.disconnected = true;
         return;
       }
+      cell.disconnected = false;
       mount();
     },
     cleanup() {
@@ -87,10 +89,13 @@ export function clientUseSyncExternalStore<T>(
 ): T {
   const inst = host.fiber();
   const cell = host.cell(HK_STORE);
-  cell.owner = inst;
-  cell.snap = getSnapshot;
   const value = host.hydrating() && getServerSnapshot ? getServerSnapshot() : getSnapshot();
-  cell.value = value;
+  // Stage owner, snapshot getter, and value until commit so an abandoned transition render
+  // never corrupts the live subscriber's committed snapshot comparison.
+  cell.wo = inst;
+  cell.ws = getSnapshot;
+  cell.wv = value;
+  cell.hasWv = true;
   if (subscribeChanged(cell.deps, subscribe)) {
     host.passive(inst, storeSubscriptionEffect(host, cell, subscribe));
   }

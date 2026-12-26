@@ -533,17 +533,25 @@ interface ContextBridge {
   __denextCurrentRequestContext?: () => { memo?: Map<unknown, Map<string, unknown>> } | undefined;
 }
 
+/** One shared in-flight GET/HEAD request, refcounted across attached callers' AbortSignals. */
+interface InflightEntry {
+  promise: Promise<unknown>;
+  abort: AbortController;
+  refs: number;
+  settled: boolean;
+}
+
 /**
  * Where in-flight GET/HEAD promises live: the client's own table in the browser; during SSR
  * the current request's memo (so two users' requests can never share a promise); nowhere
  * (dedupe off) on the server outside a request.
  */
-function inflightTable(local: Map<string, Promise<unknown>>): Map<string, Promise<unknown>> | null {
+function inflightTable(local: Map<string, InflightEntry>): Map<string, InflightEntry> | null {
   const bridge = (globalThis as ContextBridge).__denextCurrentRequestContext;
   if (!bridge) return local;
   const memo = bridge()?.memo;
   if (!memo) return null;
-  let table = memo.get(INFLIGHT_MEMO_KEY) as Map<string, Promise<unknown>> | undefined;
+  let table = memo.get(INFLIGHT_MEMO_KEY) as Map<string, InflightEntry> | undefined;
   if (!table) memo.set(INFLIGHT_MEMO_KEY, table = new Map());
   return table;
 }
@@ -554,36 +562,85 @@ function inflightKey(pattern: string, method: HttpMethod, opts: ApiRequestOption
   return stableKey([method, pattern, opts.params, opts.query, opts.body, headers]);
 }
 
+/** Attach one caller (with optional AbortSignal) to a refcounted in-flight entry. */
+function attachInflight(
+  table: Map<string, InflightEntry>,
+  key: string,
+  entry: InflightEntry,
+  signal: AbortSignal | undefined,
+): Promise<unknown> {
+  entry.refs++;
+  if (!signal) return entry.promise;
+  return new Promise<unknown>((resolve, reject) => {
+    let done = false;
+    const onAbort = () => {
+      if (done) return;
+      done = true;
+      entry.refs--;
+      if (entry.refs === 0 && !entry.settled) {
+        if (table.get(key) === entry) table.delete(key);
+        entry.abort.abort(signal.reason);
+      }
+      reject(signal.reason ?? new DOMException("aborted", "AbortError"));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    entry.promise.then(
+      (v) => {
+        if (done) return;
+        done = true;
+        signal.removeEventListener("abort", onAbort);
+        resolve(v);
+      },
+      (e) => {
+        if (done) return;
+        done = true;
+        signal.removeEventListener("abort", onAbort);
+        reject(e);
+      },
+    );
+  });
+}
+
 /** Run one call through the in-flight table (GET/HEAD only; a settled entry is removed). */
 function deduped(
-  local: Map<string, Promise<unknown>>,
+  local: Map<string, InflightEntry>,
   pattern: string,
   method: HttpMethod,
   opts: ApiRequestOptions,
-  run: () => Promise<unknown>,
+  run: (signal: AbortSignal) => Promise<unknown>,
 ): Promise<unknown> {
+  if (opts.signal?.aborted) {
+    return Promise.reject(opts.signal.reason ?? new DOMException("aborted", "AbortError"));
+  }
   const table = inflightTable(local);
-  if (!table) return run();
+  if (!table) return run(opts.signal ?? new AbortController().signal);
   const key = inflightKey(pattern, method, opts);
-  const existing = table.get(key);
-  if (existing) return existing;
-  const promise = run().finally(() => table.delete(key));
-  table.set(key, promise);
-  return promise;
+  let entry = table.get(key);
+  if (!entry) {
+    const abort = new AbortController();
+    const created: InflightEntry = { promise: null!, abort, refs: 0, settled: false };
+    created.promise = run(abort.signal).finally(() => {
+      created.settled = true;
+      if (table.get(key) === created) table.delete(key);
+    });
+    table.set(key, created);
+    entry = created;
+  }
+  return attachInflight(table, key, entry, opts.signal);
 }
 
 /** Run `run` through the in-flight table when dedupe applies (a GET/HEAD not opted out). */
 function maybeDeduped(
   dedupe: boolean,
-  local: Map<string, Promise<unknown>>,
+  local: Map<string, InflightEntry>,
   pattern: string,
   method: HttpMethod,
   opts: ApiRequestOptions,
-  run: () => Promise<unknown>,
+  run: (signal?: AbortSignal) => Promise<unknown>,
 ): Promise<unknown> {
   const readOnly = method === "GET" || method === "HEAD";
-  if (!dedupe || opts.dedupe === false || !readOnly) return run();
-  return deduped(local, pattern, method, opts, run);
+  if (!dedupe || opts.dedupe === false || !readOnly) return run(opts.signal);
+  return deduped(local, pattern, method, opts, (signal) => run(signal));
 }
 
 /**
@@ -613,15 +670,17 @@ export function createApiClient<S extends ApiSchema = RegisteredSchema>(
       maxItems: typeof batchOpt === "object" ? batchOpt.maxItems : undefined,
     })
     : null;
-  const local = new Map<string, Promise<unknown>>();
+  const local = new Map<string, InflightEntry>();
   return ((path: string, method: HttpMethod, opts: ApiRequestOptions = {}) => {
     // Batching is a browser optimization; a server-side call with a dispatcher goes in-process.
     const canBatch = batcher && batchable(method, opts, policy) &&
       !(isServerRuntime() && getApiDispatcher());
-    const run = () =>
-      canBatch
-        ? batchedRequest(batcher, path, method, opts, base)
-        : apiRequest(path, method, opts, base, options.fetch);
+    const run = (signal?: AbortSignal) => {
+      const effective = signal === opts.signal ? opts : { ...opts, signal };
+      return canBatch
+        ? batchedRequest(batcher, path, method, effective, base)
+        : apiRequest(path, method, effective, base, options.fetch);
+    };
     return maybeDeduped(dedupe, local, path, method, opts, run);
   }) as ApiClient<S>;
 }
@@ -646,7 +705,7 @@ function authenticatedClient<S extends ApiSchema>(
 ): ApiClient<S> {
   const base = options.base ?? "";
   const dedupe = options.dedupe ?? true;
-  const local = new Map<string, Promise<unknown>>();
+  const local = new Map<string, InflightEntry>();
   let refreshing: Promise<string | null | undefined> | null = null;
   const refreshOnce = (): Promise<string | null | undefined> => {
     if (!auth.refresh) return Promise.resolve(null);
@@ -657,10 +716,14 @@ function authenticatedClient<S extends ApiSchema>(
       });
     return refreshing;
   };
-  const call = async (path: string, method: HttpMethod, opts: ApiRequestOptions) => {
-    const token = await auth.getToken();
+  const callWithToken = async (
+    path: string,
+    method: HttpMethod,
+    opts: ApiRequestOptions,
+    token: string | null | undefined,
+  ) => {
     try {
-      return await apiRequest(path, method, withBearer(opts, token), base, options.fetch);
+      return await apiRequest(path, method, opts, base, options.fetch);
     } catch (error) {
       if (!isApiClientError(error) || error.status !== 401 || !auth.refresh) throw error;
       const current = await auth.getToken();
@@ -669,7 +732,18 @@ function authenticatedClient<S extends ApiSchema>(
       return await apiRequest(path, method, withBearer(opts, fresh), base, options.fetch);
     }
   };
-  return ((path: string, method: HttpMethod, opts: ApiRequestOptions = {}) => {
-    return maybeDeduped(dedupe, local, path, method, opts, () => call(path, method, opts));
+  return (async (path: string, method: HttpMethod, opts: ApiRequestOptions = {}) => {
+    if (opts.signal?.aborted) {
+      throw opts.signal.reason ?? new DOMException("aborted", "AbortError");
+    }
+    const token = await auth.getToken();
+    const authed = withBearer(opts, token);
+    return await maybeDeduped(dedupe, local, path, method, authed, (signal) =>
+      callWithToken(
+        path,
+        method,
+        signal === authed.signal ? authed : { ...authed, signal },
+        token,
+      ));
   }) as ApiClient<S>;
 }

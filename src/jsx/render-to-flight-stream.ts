@@ -17,7 +17,7 @@ import {
   flushSettledHead,
   type HeadCollector,
 } from "./render-to-string.ts";
-import { beginSignalCollection, endSignalCollection } from "../runtime/signal-state.ts";
+import { beginSignalCollection } from "../runtime/signal-state.ts";
 import { CLASS_MARKER_ID, takeClassRendered } from "../runtime/render-scope.ts";
 import type { ClientRefInfo } from "../runtime/client-reference.ts";
 import { serializeFlight } from "./render-to-html-flight.ts";
@@ -178,7 +178,7 @@ class StreamFlightRenderer extends VNodeRenderer<Dual> implements IslandRenderer
     head: HeadCollector | null,
   ): Promise<Dual> {
     const id = `dnx${this.id++}`;
-    const parentScope = this.ids.scope;
+    const parentScope = this.currentScope(scopes);
     const boundaryScope = enterScope(parentScope);
     // The id is captured in closure, so a rejected boundary still reports it (ok:false):
     // its shell fallback stays and the rest of the stream is unaffected. A control signal's
@@ -205,18 +205,16 @@ class StreamFlightRenderer extends VNodeRenderer<Dual> implements IslandRenderer
         return { id, html: "", flight: null, ok: false };
       });
     this.boundaries.track(id, render);
-    this.ids.scope = boundaryScope;
-    try {
-      const fallback = await this.renderChildren(props.fallback as VNodeChildren, scopes);
-      // The hole is a transient node type filled by fillFlightHoles before emit.
-      const hole = { $: "$", r: id } as FlightHole;
-      return {
-        html: this.boundaries.token(id, fallback.html),
-        flight: hole as unknown as FlightNode,
-      };
-    } finally {
-      this.ids.scope = parentScope;
-    }
+    const fallback = await this.renderChildren(
+      props.fallback as VNodeChildren,
+      this.withBranchScope(scopes, boundaryScope),
+    );
+    // The hole is a transient node type filled by fillFlightHoles before emit.
+    const hole = { $: "$", r: id } as FlightHole;
+    return {
+      html: this.boundaries.token(id, fallback.html),
+      flight: hole as unknown as FlightNode,
+    };
   }
 
   /**
@@ -322,11 +320,15 @@ class StreamFlightRenderer extends VNodeRenderer<Dual> implements IslandRenderer
    * Suspense holes drained) a hole consumed by `<Await>` is already settled, so this only
    * truly waits on a deferred field nothing rendered.
    */
-  async resolveValueHoles(): Promise<Map<string, FlightValue>> {
+  async resolveValueHoles(signal?: AbortSignal): Promise<Map<string, FlightValue>> {
+    if (signal?.aborted) return this.resolvedValues;
+    const aborted = signal ? abortedPromise(signal) : null;
     while (this.valueActive.size > 0) {
+      if (signal?.aborted) break;
       const batch = [...this.valueActive];
       this.valueActive.clear();
-      await Promise.all(batch);
+      if (aborted) await Promise.race([Promise.all(batch), aborted]);
+      else await Promise.all(batch);
     }
     return this.resolvedValues;
   }
@@ -423,7 +425,7 @@ export async function renderFlightShell(
 ): Promise<FlightShellRender> {
   const renderer = new StreamFlightRenderer(resumable);
   renderer.onHoleError = onHoleError;
-  beginSignalCollection();
+  const finishSignals = beginSignalCollection();
   // Hoist `useServerInsertedHTML` (CSS-in-JS) markup produced during the shell render
   // into <head> before it flushes — the client-boundary streaming counterpart of the
   // same collection in renderToHtmlFlight; otherwise styled-components/emotion styles
@@ -442,7 +444,7 @@ export async function renderFlightShell(
     const signal = renderer.boundaries.inlineSignal(shell.html);
     if (signal !== undefined) throw new InlineBoundarySignal(signal);
   } catch (err) {
-    endSignalCollection(); // reset the module collector even if the shell throws
+    finishSignals(); // reset the module collector even if the shell throws
     throw err;
   } finally {
     sink.end();
@@ -455,9 +457,9 @@ export async function renderFlightShell(
     async streamHoles(controller, encoder, signal, streamData = true) {
       try {
         await drainShellHoles(renderer, controller, encoder, signal, streamData);
-        return await finishFlightTail(renderer, shell.flight, streamData);
+        return await finishFlightTail(renderer, shell.flight, streamData, finishSignals, signal);
       } catch (err) {
-        endSignalCollection();
+        finishSignals();
         throw err;
       }
     },
@@ -535,18 +537,22 @@ async function finishFlightTail(
   renderer: StreamFlightRenderer,
   shellFlight: FlightNode,
   streamData: boolean,
+  finishSignals: () => Record<string, unknown>,
+  signal?: AbortSignal,
 ): Promise<Awaited<ReturnType<FlightShellRender["streamHoles"]>>> {
   let root = shellFlight;
   if (Array.isArray(root) && root.length === 1) root = root[0];
   let flight = fillFlightHoles(root, renderer.holes);
-  const resolvedValues = await renderer.resolveValueHoles();
+  const resolvedValues = signal?.aborted
+    ? renderer.resolvedValues
+    : await renderer.resolveValueHoles(signal);
   if (resolvedValues.size > 0) {
     flight = substituteValueHoles(flight, resolvedValues) as FlightNode;
   }
   // Streamed: the shell tree with only its inline boundaries filled (the client fills the
   // streamed ones from their chunks).
   if (streamData && inlinedRootFlight(flight) !== null) flight = renderer.fillInlined(root);
-  const signalState = endSignalCollection();
+  const signalState = finishSignals();
   return {
     flight,
     islands: renderer.islands.length > 0 ? renderer.islands : undefined,

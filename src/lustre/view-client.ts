@@ -56,6 +56,9 @@ export interface LustreViewHandle {
   unmount(): void;
 }
 
+/** Explicit lifecycle phase of a mounted Lustre view. */
+type LustreViewPhase = "mounting" | "live" | "resyncing" | "dead";
+
 interface ViewState extends LustreViewSpec {
   root: Element;
   Reconciler: LustreReconcilerClass;
@@ -66,6 +69,8 @@ interface ViewState extends LustreViewSpec {
   firstPaint: boolean;
   /** The instance id to resume with. */
   iid?: string;
+  /** Explicit lifecycle phase (drives resync/mount/dead guards). */
+  phase: LustreViewPhase;
   /** The server answered the current mount (events go out). */
   live: boolean;
   /** Refused for good: not re-mounted on reconnect. */
@@ -185,7 +190,7 @@ function mountView(vid: string, v: ViewState, vdom: unknown): void {
     event: serverEventData(event, include),
   });
   const dispatch = (_event: Event, data: unknown) => {
-    if (v.live && !v.dead && views.get(vid) === v) {
+    if (v.phase === "live" && v.live && !v.dead && views.get(vid) === v) {
       sendLiveFrame({ type: "lustre-event", vid, msg: data });
     }
   };
@@ -199,15 +204,26 @@ function mountView(vid: string, v: ViewState, vdom: unknown): void {
   v.root.dispatchEvent(new CustomEvent("lustre:mount"));
 }
 
+/** Request one whole-view resync and hold outbound events until `MOUNT` lands. */
+function requestResync(vid: string, v: ViewState): void {
+  if (v.phase === "resyncing" || v.phase === "dead" || v.dead) return;
+  v.phase = "resyncing";
+  v.live = false;
+  v.reconciler = null;
+  sendLiveFrame({ type: "lustre-resync", vid });
+}
+
 /** Apply one of the server's Lustre messages to the view. */
 function apply(vid: string, v: ViewState, body: Record<string, unknown>, iid: unknown): void {
   if (body.kind === MOUNT) {
     if (typeof iid === "string") v.iid = iid;
+    v.phase = "live";
     v.live = true;
     return mountView(vid, v, body.vdom);
   }
   if (body.kind === RECONCILE) {
-    if (!v.reconciler) return sendLiveFrame({ type: "lustre-resync", vid });
+    if (v.phase === "resyncing") return;
+    if (!v.reconciler) return requestResync(vid, v);
     return v.reconciler.push(body.patch);
   }
   if (body.kind === EMIT && typeof body.name === "string") {
@@ -219,14 +235,22 @@ function apply(vid: string, v: ViewState, body: Record<string, unknown>, iid: un
 function onFrame(msg: Extract<LiveServerMessage, { type: "lustre" }>): void {
   const v = views.get(msg.vid);
   const body = msg.msg as Record<string, unknown> | null;
-  if (!v || body === null || typeof body !== "object") return;
+  if (!v || v.dead || v.phase === "dead" || body === null || typeof body !== "object") return;
   try {
     apply(msg.vid, v, body, msg.iid);
   } catch (err) {
+    if (body.kind === MOUNT) {
+      // A failing MOUNT cannot recover by resyncing the exact same snapshot; mark dead.
+      console.warn(`denext lustre view ${v.view}: mount failed:`, (err as Error)?.message);
+      v.phase = "dead";
+      v.live = false;
+      v.dead = true;
+      v.reconciler = null;
+      return;
+    }
     // A patch that does not fit what is on screen: start over from the whole view.
     console.warn(`denext lustre view ${v.view}: resyncing:`, (err as Error)?.message);
-    v.reconciler = null;
-    sendLiveFrame({ type: "lustre-resync", vid: msg.vid });
+    requestResync(msg.vid, v);
   }
 }
 
@@ -234,6 +258,7 @@ function onError(msg: Extract<LiveServerMessage, { type: "error" }>): boolean {
   const v = msg.subId === undefined ? undefined : views.get(msg.subId);
   if (!v) return false;
   applyViewError(v, msg, "lustre view");
+  if (v.dead) v.phase = "dead";
   return true;
 }
 
@@ -271,6 +296,7 @@ export function mountLustreView(
     root,
     Reconciler,
     reconciler: null,
+    phase: "mounting",
     live: false,
     firstPaint: true,
     ...(insertMetadata ? { insertMetadata } : {}),

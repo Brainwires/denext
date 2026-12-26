@@ -164,44 +164,102 @@ function itemOf(p: Pending, id: number): BatchItem {
   return item;
 }
 
+/** Build a bounded timeout signal without throwing on non-finite/non-positive durations. */
+function chunkTimeoutSignal(ms: number): { signal: AbortSignal; clear: () => void } {
+  const bounded = Number.isFinite(ms)
+    ? Math.max(1, Math.min(Math.trunc(ms), 2_147_483_647))
+    : 30_000;
+  if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+    try {
+      return { signal: AbortSignal.timeout(bounded), clear: () => {} };
+    } catch { /* fall through to AbortController */ }
+  }
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(new DOMException("timed out", "TimeoutError")), bounded);
+  return { signal: ac.signal, clear: () => clearTimeout(timer) };
+}
+
 /** POST one chunk and settle each of its items. */
 async function runChunk(
   chunk: Pending[],
   fetchImpl: typeof fetch | undefined,
   base: string,
 ): Promise<void> {
-  const items: BatchItem[] = chunk.map(itemOf);
-  const body: BatchRequest = { v: 1, items };
-  const timeout = AbortSignal.timeout(Math.max(...chunk.map((p) => p.timeoutMs)));
-  let res: Response;
+  const live = chunk.filter((p) => !rejectIfAborted(p));
+  if (live.length === 0) return;
+  const settled = new Array<boolean>(live.length).fill(false);
+  const cleanups: Array<() => void> = [];
+  const resolveItem = (i: number, res: Response): void => {
+    if (settled[i]) return;
+    settled[i] = true;
+    live[i].resolve(res);
+  };
+  const rejectItem = (i: number, err: unknown): void => {
+    if (settled[i]) return;
+    settled[i] = true;
+    live[i].reject(err);
+  };
+  for (let i = 0; i < live.length; i++) {
+    const sig = live[i].signal;
+    if (!sig) continue;
+    const onAbort = () => rejectItem(i, sig.reason ?? new DOMException("aborted", "AbortError"));
+    sig.addEventListener("abort", onAbort, { once: true });
+    cleanups.push(() => sig.removeEventListener("abort", onAbort));
+  }
+  const { signal: timeout, clear: clearTimeoutSignal } = chunkTimeoutSignal(
+    Math.max(...live.map((p) => p.timeoutMs)),
+  );
   try {
-    res = await (fetchImpl ?? fetch)(base + API_BATCH_PATH, {
+    const items: BatchItem[] = live.map(itemOf);
+    const body: BatchRequest = { v: 1, items };
+    const res = await (fetchImpl ?? fetch)(base + API_BATCH_PATH, {
       method: "POST",
       headers: { "content-type": "application/json", [API_BATCH_HEADER]: "1" },
       body: JSON.stringify(body),
       credentials: "same-origin",
       signal: timeout,
     });
+    if (!res.ok) {
+      await settleWholeBatch(live, settled, res, resolveItem);
+      return;
+    }
+    const parsed = (await res.json().catch(() => null)) as BatchResponse | null;
+    const byId = new Map<number, BatchResult>();
+    for (const r of parsed?.r ?? []) if (typeof r?.id === "number") byId.set(r.id, r);
+    for (let id = 0; id < live.length; id++) {
+      if (settled[id]) continue;
+      if (live[id].signal?.aborted) {
+        rejectItem(id, live[id].signal!.reason ?? new DOMException("aborted", "AbortError"));
+        continue;
+      }
+      const r = byId.get(id);
+      resolveItem(id, r ? itemResponse(r) : new Response("batch item missing", { status: 502 }));
+    }
   } catch (err) {
-    for (const p of chunk) p.reject(err);
-    return;
+    for (let i = 0; i < live.length; i++) rejectItem(i, err);
+  } finally {
+    clearTimeoutSignal();
+    for (const off of cleanups) off();
   }
-  if (!res.ok) return settleWholeBatch(chunk, res);
-  const parsed = (await res.json().catch(() => null)) as BatchResponse | null;
-  const byId = new Map<number, BatchResult>();
-  for (const r of parsed?.r ?? []) if (typeof r?.id === "number") byId.set(r.id, r);
-  chunk.forEach((p, id) => {
-    if (rejectIfAborted(p)) return;
-    const r = byId.get(id);
-    p.resolve(r ? itemResponse(r) : new Response("batch item missing", { status: 502 }));
-  });
 }
 
-/** A batch-level failure: every item sees the batch's status and body. */
-async function settleWholeBatch(chunk: Pending[], res: Response): Promise<void> {
+/** A batch-level failure: every non-aborted item sees the batch's status and body. */
+async function settleWholeBatch(
+  chunk: Pending[],
+  settled: boolean[],
+  res: Response,
+  resolveItem: (i: number, r: Response) => void,
+): Promise<void> {
   const text = await res.text().catch(() => "");
-  for (const p of chunk) {
-    p.resolve(
+  for (let i = 0; i < chunk.length; i++) {
+    if (settled[i]) continue;
+    if (chunk[i].signal?.aborted) {
+      settled[i] = true;
+      chunk[i].reject(chunk[i].signal!.reason ?? new DOMException("aborted", "AbortError"));
+      continue;
+    }
+    resolveItem(
+      i,
       new Response(BODYLESS.has(res.status) ? null : text, {
         status: res.status,
         statusText: res.statusText,

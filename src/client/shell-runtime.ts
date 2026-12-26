@@ -47,10 +47,15 @@ const DEFAULT_MAX_HOLD_MS = 5000;
  */
 export function installShellSupport(options: ShellSupportOptions = {}): void {
   const g = shellGlobal();
-  const shell = g && !g.d && !g.ready
-    ? globalThis.document?.querySelector<HTMLElement>(`[${SHELL_ATTR}]`)
-    : null;
-  if (!g || !shell?.parentNode) return;
+  if (!g || g.d || g.ready) return;
+  const shell = globalThis.document?.querySelector<HTMLElement>(`[${SHELL_ATTR}]`);
+  if (!shell?.parentNode) {
+    // No shell element in the DOM to swap: mark done and drain any queued `shellReady()` waiters
+    // so callers awaiting `shellReady()` never hang forever.
+    g.d = 1;
+    for (const resolve of g.q?.splice(0) ?? []) resolve();
+    return;
+  }
   const ownStyle = shell.getAttribute("style");
   const stage = stageFor(shell, ownStyle);
   let observer: MutationObserver | undefined;

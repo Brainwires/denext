@@ -20,6 +20,7 @@ import {
 } from "../jsx/dom-attributes.ts";
 import type { FormStatusSignal } from "../runtime/form-status.ts";
 import { beginEventDispatch, endEventDispatch } from "./event-priority.ts";
+import { fiberForNode } from "./dom-fiber-map.ts";
 import { addSyntheticEventMembers, delegates } from "./fiber/events.ts";
 import { ERR_FORM_ACTIONS_OFF, reconcilerError } from "./fiber/errors.ts";
 import type { SvgRuntime } from "./svg-runtime.ts";
@@ -356,7 +357,7 @@ function setFormAction(
   if (!runFormAction) installFormActions().catch(() => {}); // a submit retries and reports it
   (el as ActionEl).__dnxFA = [action, onError, state];
   if (el.tagName == "FORM") return armForm(el as ArmedForm);
-  const arm = () => armForm((el as ActionEl).form);
+  const arm = () => armForm((el as ActionEl).form ?? (el.closest?.("form") as ArmedForm | null));
   queueMicrotask(arm);
   el.addEventListener("click", arm);
   (state.listeners ??= new Map()).set("submit", arm);
@@ -377,8 +378,10 @@ function armForm(form: ArmedForm | null | undefined): void {
  */
 function formSubmit(event: Event, form: ArmedForm): void {
   const submitter = (event as SubmitEvent).submitter as ActionEl | null;
-  const site = submitter?.__dnxFA ?? form.__dnxFA;
-  if (!site) return;
+  const raw = submitter?.__dnxFA ?? form.__dnxFA;
+  if (!raw) return;
+  const formState = fiberForNode(form) as HostState | undefined;
+  const site: FormActionSite = formState?.ext?.formStatus ? [raw[0], raw[1], formState] : raw;
   event.preventDefault();
   if (runFormAction) return runFormAction(event, form, site);
   let data: unknown;
