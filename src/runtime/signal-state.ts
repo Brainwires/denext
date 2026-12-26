@@ -8,7 +8,7 @@
 // module never enters the shared chunk unless the app actually uses signals), and
 // each `useSignal`/`useStore` adopts its value instead of recomputing the initializer.
 
-import { renderScope } from "./render-scope.ts";
+import { isRequestScoped, renderScope, resetFallbackScriptNonce } from "./render-scope.ts";
 
 /** The global the entry parks the adopted state on (set with no import). */
 const GLOBAL_KEY = "__denextSignalState";
@@ -20,15 +20,28 @@ const GLOBAL_KEY = "__denextSignalState";
  * Begin capturing signal values (server render). Pair with {@link endSignalCollection}, or
  * call the returned finisher — it is bound to the scope that began the collection, so a
  * caller that finishes LATER (after the request's async context is gone, e.g. a PPR resume
- * whose holes settle into the stream) still reads the right map.
+ * whose holes settle into the stream) still reads the right map. Nested calls stack cleanly
+ * and restore the outer collector on finish.
  */
 export function beginSignalCollection(): () => Record<string, unknown> {
   const scope = renderScope();
-  scope.signals = {};
+  const prev = scope.signals;
+  if (!isRequestScoped() && prev === null) resetFallbackScriptNonce();
+  const stack = (scope.signalStack ??= []);
+  stack.push(prev);
+  const bag: Record<string, unknown> = {};
+  scope.signals = bag;
+  let finished = false;
   return () => {
-    const out = scope.signals ?? {};
-    scope.signals = null;
-    return out;
+    if (finished) return bag;
+    finished = true;
+    if (scope.signals === bag) {
+      scope.signals = stack.length > 0 ? (stack.pop() ?? null) : null;
+    } else {
+      const idx = stack.lastIndexOf(bag);
+      if (idx !== -1) stack.splice(idx, 1);
+    }
+    return bag;
   };
 }
 
@@ -36,7 +49,8 @@ export function beginSignalCollection(): () => Record<string, unknown> {
 export function endSignalCollection(): Record<string, unknown> {
   const scope = renderScope();
   const out = scope.signals ?? {};
-  scope.signals = null;
+  const stack = scope.signalStack;
+  scope.signals = stack && stack.length > 0 ? (stack.pop() ?? null) : null;
   return out;
 }
 

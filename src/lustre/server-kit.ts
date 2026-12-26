@@ -100,8 +100,18 @@ export function lustreServerKit(modules: LustreServerModules): LustreServerKit {
         (onErrors.get(this) ?? console.error)(err);
       }
     }
+
+    shutdown(message: unknown): void {
+      if (stopped.has(this)) return;
+      stopped.add(this);
+      try {
+        super.send(message);
+      } catch (err) {
+        (onErrors.get(this) ?? console.error)(err);
+      }
+    }
   }
-  const asRuntime = (r: LustreServerRuntime) => r as unknown as LustreRuntimeInstance;
+  const asRuntime = (r: LustreServerRuntime) => r as unknown as GuardedRuntime;
   return {
     version: modules.version,
     island: modules.island,
@@ -116,24 +126,24 @@ export function lustreServerKit(modules: LustreServerModules): LustreServerKit {
       return runtime as unknown as LustreServerRuntime;
     },
     connect(runtime, onMessage) {
+      if (stopped.has(runtime)) return () => {};
       const callback = (message: unknown): undefined => {
+        if (stopped.has(runtime)) return;
         onMessage(modules.client_message_to_json(message));
       };
       asRuntime(runtime).send(modules.register_callback(callback));
       return () => asRuntime(runtime).send(modules.deregister_callback(callback));
     },
     receive(runtime, json) {
+      if (stopped.has(runtime)) return false;
       const decoded = modules.run(json, modules.runtime_message_decoder());
       if (!decoded.isOk()) return false;
       asRuntime(runtime).send((decoded as unknown as [unknown])[0]);
       return true;
     },
     stop(runtime) {
-      try {
-        asRuntime(runtime).send(modules.shutdown());
-      } finally {
-        stopped.add(runtime);
-      }
+      if (stopped.has(runtime)) return;
+      asRuntime(runtime).shutdown(modules.shutdown());
     },
   };
 }

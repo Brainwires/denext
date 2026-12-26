@@ -861,16 +861,32 @@ function cancelUnmoved(b: Boundary, root: Element | null): void {
   );
 }
 
+const rootCancelCount = /* @__PURE__ */ new WeakMap<HTMLElement, number>();
+
 /**
  * Cancel the root's own cross-fade when no mutation landed outside a boundary (as React does);
- * returns the undo, run when the transition finishes.
+ * refcounted across overlapping transitions and idempotent on undo.
  */
 function cancelRootCrossFade(root: HTMLElement | null, plan: Plan): () => void {
-  if (plan.rootAffected || root?.style?.getPropertyValue("view-transition-name") !== "") {
+  if (plan.rootAffected || !root?.style) return () => {};
+  const prev = rootCancelCount.get(root) ?? 0;
+  if (prev === 0 && root.style.getPropertyValue("view-transition-name") !== "") {
     return () => {};
   }
-  root.style.setProperty("view-transition-name", "none");
-  return () => root.style.removeProperty("view-transition-name");
+  rootCancelCount.set(root, prev + 1);
+  if (prev === 0) root.style.setProperty("view-transition-name", "none");
+  let undone = false;
+  return () => {
+    if (undone) return;
+    undone = true;
+    const next = (rootCancelCount.get(root) ?? 1) - 1;
+    if (next <= 0) {
+      rootCancelCount.delete(root);
+      root.style.removeProperty("view-transition-name");
+    } else {
+      rootCancelCount.set(root, next);
+    }
+  };
 }
 
 /**
@@ -888,21 +904,30 @@ function commitFailed(wipRoot: Fiber, error: unknown): void {
   else console.error("denext: a transition commit failed", error);
 }
 
-/** Hold `run` until the transition's update callback (or {@link flush}); returns the trigger. */
-function deferCommit(wipRoot: Fiber, run: () => void): () => void {
+/** Hold `run` until the transition's update callback (or {@link flush}); returns trigger + flushed probe. */
+function deferCommit(
+  wipRoot: Fiber,
+  run: () => void,
+  onEarlyFlush: () => void,
+): { commitNow: () => boolean; wasFlushed: () => boolean } {
   let committed = false;
-  const commitNow = () => {
-    if (committed) return;
+  let flushedEarly = false;
+  const apply = (early: boolean): boolean => {
+    if (committed) return false;
     committed = true;
-    if (deferred === commitNow) deferred = null;
+    if (early) flushedEarly = true;
+    if (deferred === flushEarly) deferred = null;
     try {
       run();
     } catch (error) {
       commitFailed(wipRoot, error);
     }
+    if (early) onEarlyFlush();
+    return true;
   };
-  deferred = commitNow;
-  return commitNow;
+  const flushEarly = () => void apply(true);
+  deferred = flushEarly;
+  return { commitNow: () => apply(false), wasFlushed: () => flushedEarly };
 }
 
 /**
@@ -945,19 +970,24 @@ function animateCommit(doc: VTDocument, wipRoot: Fiber, plan: Plan, run: () => v
   const before = stampOutgoing(plan, types, out, ev);
   const root = doc.documentElement as HTMLElement | null;
   const restoreRoot = cancelRootCrossFade(root, plan);
-  const commitNow = deferCommit(wipRoot, run);
+  const clearStamps = () => {
+    for (const el of out.els.splice(0)) setVT(el, null, null);
+    restoreRoot();
+  };
+  const { commitNow, wasFlushed } = deferCommit(wipRoot, run, clearStamps);
   startTransition(
     doc,
     types,
     () => {
-      commitNow();
+      if (!commitNow()) return;
       stampIncoming(plan, types, out, before, root, ev);
     },
-    ev.fire,
+    () => {
+      if (!wasFlushed()) ev.fire();
+    },
     () => {
       ev.cleanup();
-      for (const el of out.els) setVT(el, null, null);
-      restoreRoot();
+      clearStamps();
     },
   );
 }

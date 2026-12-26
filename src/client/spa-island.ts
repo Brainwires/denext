@@ -51,11 +51,14 @@ export interface SpaIslandProps {
 /** One import per loader (the loaders are module constants, so a list's islands share it). */
 const imports = new WeakMap<SpaIslandLoader, Promise<VNodeType>>();
 
-/** The component a loader resolves to (imported once). */
+/** The component a loader resolves to (imported once; evicts rejected promises for retry). */
 function load(loader: SpaIslandLoader): Promise<VNodeType> {
   let p = imports.get(loader);
   if (!p) {
-    p = loader() as Promise<VNodeType>;
+    p = (loader() as Promise<VNodeType>).catch((err) => {
+      if (imports.get(loader) === p) imports.delete(loader);
+      throw err;
+    });
     imports.set(loader, p);
   }
   return p;
@@ -85,10 +88,11 @@ const CLICK_GRACE_MS = 100;
 /** The longest a press holds the mount when no release reaches the page. */
 const PRESS_CAP_MS = 3000;
 
-/** A press in progress: `done` ends it (the click came, or the release's grace or the cap ran out). */
+/** A press in progress: `done` ends it; `repress` cancels any pending post-release grace timer. */
 interface Press {
   readonly ended: Promise<void>;
   readonly done: () => void;
+  readonly repress: () => void;
 }
 
 /** A listener target: the document, or (a test DOM without one) the placeholder's top ancestor. */
@@ -116,6 +120,10 @@ function startPress(el: Element): Press {
     clearTimeout(grace);
     grace = setTimeout(done, CLICK_GRACE_MS);
   };
+  const repress = (): void => {
+    clearTimeout(grace);
+    grace = undefined;
+  };
   const cap = setTimeout(done, PRESS_CAP_MS);
   function done(): void {
     clearTimeout(grace);
@@ -125,7 +133,7 @@ function startPress(el: Element): Press {
   }
   // Capture phase: a handler that stops the release's propagation still ends the press.
   for (const type of RELEASE_EVENTS) host.addEventListener(type, release, true);
-  return { ended, done };
+  return { ended, done, repress };
 }
 
 const indexIn = (list: ArrayLike<Node>, node: Node): number =>
@@ -197,12 +205,16 @@ function listenForInteraction(
     // the placeholder's top-level elements.
     held.current?.events.push([e, pathTo(el, target)]);
     if (e.type === "click") press.current?.done();
-    else if (PRESS_EVENTS.has(e.type) && !press.current) {
-      const p = startPress(el);
-      press.current = p;
-      void p.ended.then(() => {
-        if (press.current === p) press.current = null;
-      });
+    else if (PRESS_EVENTS.has(e.type)) {
+      if (press.current) {
+        press.current.repress();
+      } else {
+        const p = startPress(el);
+        press.current = p;
+        void p.ended.then(() => {
+          if (press.current === p) press.current = null;
+        });
+      }
     }
     void dispatchInteraction(target);
   };
@@ -248,7 +260,7 @@ export function SpaIsland(props: SpaIslandProps): VNode | null {
       live
         ? load(loader).then(
           async (C) => {
-            await press.current?.ended;
+            while (press.current) await press.current.ended;
             if (live) setLoaded({ C });
           },
           (error) => void (live && setLoaded({ error })),

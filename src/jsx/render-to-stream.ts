@@ -141,7 +141,7 @@ class StreamRenderer extends VNodeRenderer<string> {
     head: HeadCollector | null,
   ): Promise<string> {
     const id = `dnx${this.id++}`;
-    const parentScope = this.ids.scope;
+    const parentScope = this.currentScope(scopes);
     const boundaryScope = enterScope(parentScope);
     // Dev-only: time how long this boundary takes to resolve on the server.
     const t0 = this.collectTiming ? performance.now() : 0;
@@ -159,13 +159,12 @@ class StreamRenderer extends VNodeRenderer<string> {
         return { id, html: "", ok: false, ms: elapsed() };
       });
     this.active.add(this.boundaries.track(id, render));
-    this.ids.scope = boundaryScope;
-    try {
-      const fallback = await this.renderChildren(props.fallback as VNodeChildren, scopes, null);
-      return this.boundaries.token(id, fallback);
-    } finally {
-      this.ids.scope = parentScope;
-    }
+    const fallback = await this.renderChildren(
+      props.fallback as VNodeChildren,
+      this.withBranchScope(scopes, boundaryScope),
+      null,
+    );
+    return this.boundaries.token(id, fallback);
   }
 
   /**
@@ -252,7 +251,7 @@ class HoleQueue {
   private head = 0;
   private readonly seen = new WeakSet<PendingHole>();
   private pending = 0;
-  private wake: (() => void) | null = null;
+  private readonly waiters: Array<() => void> = [];
   private onIdle: (() => void) | null = null;
 
   /**
@@ -292,16 +291,20 @@ class HoleQueue {
   /** Resolves when a boundary settles (or none is left rendering). */
   next(): Promise<void> {
     if (this.head < this.ready.length || this.pending === 0) return Promise.resolve();
-    return new Promise((resolve) => (this.wake = resolve));
+    return new Promise((resolve) => void this.waiters.push(resolve));
   }
 
   private adopt(): void {
-    if (this.active.size > this.pending) {
-      for (const hole of this.active) {
-        if (this.seen.has(hole)) continue;
-        this.seen.add(hole);
-        this.pending++;
-        hole.then((settled) => this.settle(hole, settled));
+    const size = this.active.size;
+    if (size > 0) {
+      const first = this.active.values().next().value;
+      if (size !== this.pending || size < 64 || (first !== undefined && !this.seen.has(first))) {
+        for (const hole of this.active) {
+          if (this.seen.has(hole)) continue;
+          this.seen.add(hole);
+          this.pending++;
+          hole.then((settled) => this.settle(hole, settled));
+        }
       }
     }
     if (this.pending === 0) this.onIdle?.();
@@ -312,9 +315,7 @@ class HoleQueue {
     this.pending--;
     if (this.keep) this.ready.push(settled);
     this.adopt(); // the hole's own nested boundaries joined `active` while it rendered
-    const wake = this.wake;
-    this.wake = null;
-    wake?.();
+    for (const wake of this.waiters.splice(0)) wake();
   }
 }
 
@@ -336,12 +337,24 @@ function handledDeferred(): Deferred {
   return { promise, resolve, reject };
 }
 
-/** Reject `ready` with the abort reason when `signal` aborts (now or later). */
-function rejectOnAbort(signal: AbortSignal | undefined, ready: Deferred): void {
-  if (!signal) return;
-  const fire = () => ready.reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
-  if (signal.aborted) fire();
-  else signal.addEventListener("abort", fire, { once: true });
+/** Reject `shellReady` (if still pending) then `ready` when `signal` aborts; returns listener cleanup. */
+function rejectOnAbort(
+  signal: AbortSignal | undefined,
+  shellReady: Deferred,
+  ready: Deferred,
+): () => void {
+  if (!signal) return () => {};
+  const fire = () => {
+    const reason = signal.reason ?? new DOMException("Aborted", "AbortError");
+    shellReady.reject(reason);
+    ready.reject(reason);
+  };
+  if (signal.aborted) {
+    fire();
+    return () => {};
+  }
+  signal.addEventListener("abort", fire, { once: true });
+  return () => signal.removeEventListener("abort", fire);
 }
 
 /**
@@ -371,7 +384,7 @@ export function renderToReadableStream(
   const queue = new HoleQueue(streamed);
   const ready = handledDeferred();
   const shellReady = handledDeferred();
-  rejectOnAbort(options.signal, ready);
+  const cleanupAbort = rejectOnAbort(options.signal, shellReady, ready);
   // A boundary that never settles must not pin a pull past an abort (a client
   // disconnect / request deadline): every wait races the abort signal.
   const aborted = abortedPromise(options.signal);
@@ -417,6 +430,7 @@ export function renderToReadableStream(
     }
     if (heldClose) write(controller, heldClose);
     if (options.shellSuffix) write(controller, options.shellSuffix);
+    cleanupAbort();
     controller.close();
   };
 
@@ -460,11 +474,15 @@ export function renderToReadableStream(
         // inline); suspended ones stream unless they finish before the consumer reads.
         await renderer.boundaries.quiet();
         shell = rendered;
-        rendering.start(ready.resolve);
         shellReady.resolve();
+        rendering.start(() => {
+          cleanupAbort();
+          ready.resolve();
+        });
       } catch (err) {
-        ready.reject(err);
+        cleanupAbort();
         shellReady.reject(err);
+        ready.reject(err);
         controller.error(err);
       } finally {
         renderer.release();
@@ -479,11 +497,14 @@ export function renderToReadableStream(
         }
         await flushNext(controller);
       } catch (err) {
+        cleanupAbort();
         ready.reject(err); // a flush failure errors the stream; never leave allReady pending
         throw err;
       }
     },
     cancel() {
+      cleanupAbort();
+      shellReady.resolve();
       ready.resolve(); // the consumer gave up; rendering already ran on its own
     },
     // Nothing is produced ahead of a read: the shell is decided when the consumer first reads.

@@ -6,6 +6,7 @@ import { activeRoots, currentDocument, fiberToRoot } from "./state.ts";
 import type { RootHandle } from "./state.ts";
 import { walk } from "./fiber-utils.ts";
 import {
+  abandonConcurrent,
   concurrentHandle,
   duringRender,
   flushRoots,
@@ -164,17 +165,21 @@ function registerRoot(
  * held for a view transition's update callback — `root.render` returns with the DOM updated.
  */
 function renderInto(handle: RootHandle, vnode: VNode): void {
+  if (!duringRender) abandonConcurrent();
   handle.reveal = false;
   handle.pendingElement = vnode;
-  renderRoot(handle, SyncLane);
+  renderRoot(handle, SyncLane, false);
 }
 
 /** Unmount a root's whole tree, then drop the root from scheduling and DevTools. */
 function unmountRoot(handle: RootHandle): void {
   getViewTransitionSupport()?.flush(); // a commit awaiting its view transition lands first
-  if (concurrentHandle === handle) resetConcurrentState();
   handle.pendingLanes = NoLane;
   handle.pendingElement = null;
+  if (concurrentHandle === handle) {
+    abandonConcurrent(false);
+    resetConcurrentState();
+  }
   // Capture next sibling before commitDeletion severs fiber.sibling.
   for (let c = handle.current.child; c !== null;) {
     const next = c.sibling;
@@ -251,17 +256,18 @@ export function hydrateDocument(vnode: VNode, options?: RootOptions): Root {
 export function flushSync<T>(fn?: () => T): T | undefined {
   const result = fn ? fn() : undefined;
   reclaimTransitions();
+  const allowVT = fn === undefined;
   try {
-    flushRoots(SyncLane | TransitionLane);
+    flushRoots(SyncLane | TransitionLane, allowVT);
   } finally {
     runTransitionDone();
   }
   // A transition done-callback (e.g. clearing isPending) may schedule sync work.
-  flushRoots(SyncLane);
+  flushRoots(SyncLane, allowVT);
   // flushSync also drains passive effects synchronously (as React's does), and any
   // sync work they schedule, so the caller sees a fully settled tree.
   flushPassiveEffects();
-  flushRoots(SyncLane);
+  flushRoots(SyncLane, allowVT);
   return result;
 }
 

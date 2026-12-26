@@ -38,7 +38,8 @@ export function installFragmentRuntime(m: FragmentRuntime): void {
   fragmentRefs = m.fragmentRefCommit(updateRef, fiberForNode);
 }
 
-let mod: Promise<FragmentRuntime> | undefined;
+let loadedMod: FragmentRuntime | undefined;
+let loading: Promise<void> | undefined;
 
 /** The seam's no-op after a failed load: the render retries into a tree without the ref. */
 const failed: FragmentRefCommit = () => {};
@@ -61,15 +62,21 @@ const MAX_LOADS = 5;
  * @returns Resolves once the seam is filled.
  */
 export function loadFragmentRefs(): Promise<void> {
-  return (mod ??= importRuntime()).then((m) => {
+  if (loadedMod) {
+    installFragmentRuntime(loadedMod);
+    return Promise.resolve();
+  }
+  return (loading ??= importRuntime().then((m) => {
+    loadedMod = m;
+    loading = undefined;
     failures = 0;
     installFragmentRuntime(m);
   }, (err) => {
+    loading = undefined;
     console.error("denext: the Fragment-ref runtime failed to load:", err);
-    mod = undefined;
     retryAt = Date.now() + 1000 * 2 ** failures++; // 1 s, 2 s, 4 s, 8 s
     fragmentRefs = failed;
-  });
+  }));
 }
 
 /**
@@ -78,10 +85,11 @@ export function loadFragmentRefs(): Promise<void> {
  * that is gone for good is not fetched forever). `undefined` when the render goes on.
  */
 export function fragmentRuntimeLoad(): Promise<void> | undefined {
-  if (
-    fragmentRefs === null ||
-    (fragmentRefs === failed && failures < MAX_LOADS && Date.now() >= retryAt)
-  ) return loadFragmentRefs();
+  if (fragmentRefs === null) return loadFragmentRefs();
+  if (fragmentRefs === failed && failures < MAX_LOADS && Date.now() >= retryAt) {
+    fragmentRefs = null;
+    return loadFragmentRefs();
+  }
 }
 
 /**
@@ -94,7 +102,8 @@ export function __setFragmentRuntimeImportForTests(
   load: (() => Promise<FragmentRuntime>) | null,
 ): void {
   importRuntime = load ?? (() => import("./fragment-instance.ts"));
-  mod = undefined;
+  loadedMod = undefined;
+  loading = undefined;
   failures = 0;
   retryAt = 0;
 }

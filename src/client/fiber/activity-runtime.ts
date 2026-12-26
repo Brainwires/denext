@@ -19,12 +19,12 @@ import {
   HiddenBit,
   NoLane,
   OffscreenBit,
+  OffscreenChange,
   setBit,
   TransitionLane,
   Update,
 } from "./fiber.ts";
 import { reconcileChildren } from "./reconcile-children.ts";
-import { noteOffscreen } from "./state.ts";
 import { renderLanes, scheduleUpdateLane } from "./scheduler.ts";
 import { revealOffscreenChildren } from "./begin-work.ts";
 import { setActivitySupport } from "./activity-support.ts";
@@ -69,7 +69,7 @@ function beginHidden(wip: Fiber): Fiber | null {
   // Going hidden marks the commit's flagged paths, as a reveal does (a view transition exits it).
   if (!hasBit(wip.alternate, OffscreenBit)) wip.flags |= Update;
   wip.bits |= OffscreenBit;
-  noteOffscreen(); // so the commit pass hides the primary DOM + parks/disconnects effects
+  wip.flags |= OffscreenChange; // so the commit pass hides the primary DOM + parks/disconnects effects
   return wip.child;
 }
 

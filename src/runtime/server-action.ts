@@ -44,6 +44,13 @@ const scopedRegistries = /* @__PURE__ */ processShared(
   () => new Map<string, Map<string, ActionHandler>>(),
 );
 
+// Action ids last registered by `tagServerExports` per `(scope, moduleId)` so re-tagging an
+// edited module purges exports that were removed.
+const moduleActions = /* @__PURE__ */ processShared(
+  "serverModuleActions",
+  () => new Map<string, Set<string>>(),
+);
+
 /** The registry `scope` registers into: the global one for `""`. */
 function registryFor(scope: string): Map<string, ActionHandler> {
   if (!scope) return registry;
@@ -196,15 +203,35 @@ export function tagServerExports(
   exposed?: Iterable<string>,
 ): void {
   const reachable = exposed ? new Set(exposed) : null;
+  const modKey = scope ? `${scope}\0${moduleId}` : moduleId;
+  const currentIds = new Set<string>();
   for (const [name, value] of Object.entries(mod)) {
     // A `createChannel` export (an object, not a function): assign its id and register it.
     // It is NOT an action — a channel is never HTTP-callable, only subscribed to.
     if (isChannel(value)) {
       if (!value.denextChannelId) registerChannelIfLoaded(actionIdFor(moduleId, name), value);
     } else if (typeof value === "function") {
-      tagExport(value as ActionHandler, moduleId, name, scope, !reachable || reachable.has(name));
+      const id = tagExport(
+        value as ActionHandler,
+        moduleId,
+        name,
+        scope,
+        !reachable || reachable.has(name),
+      );
+      if (id) currentIds.add(id);
     }
   }
+  const prevIds = moduleActions.get(modKey);
+  if (prevIds) {
+    const reg = registryFor(scope);
+    for (const oldId of prevIds) {
+      if (currentIds.has(oldId)) continue;
+      reg.delete(oldId);
+      exposure.unreferenced.delete(oldId);
+      subscriptionDefs.delete(oldId);
+    }
+  }
+  moduleActions.set(modKey, currentIds);
 }
 
 /**
@@ -226,19 +253,20 @@ function tagExport(
   name: string,
   scope: string,
   referenced: boolean,
-): void {
+): string | null {
   const id = actionIdFor(moduleId, name);
   const key = `${moduleId}#${name}`;
   const tagged = existingTag(fn, id, key);
-  if (tagged === "foreign") return;
+  if (tagged === "foreign") return null;
   registerExport(scope, id, key, fn, referenced);
-  if (tagged === "current") return;
+  if (tagged === "current") return id;
   Object.defineProperty(fn, "denextActionId", { value: id, enumerable: false, configurable: true });
   autoTagged.set(fn, key);
   shared.decorateReference?.(fn, id);
   // A `defineSubscription` export: its definition is registered (and made live-readable).
   const def = (fn as { [SUBSCRIPTION_DEF]?: SubscriptionDef })[SUBSCRIPTION_DEF];
   if (def && registryFor(scope).has(id)) registerSubscription(id, def);
+  return id;
 }
 
 /**
@@ -306,10 +334,11 @@ export async function tagServerModules(
     [...servers].map(async ([moduleId, ref]) => {
       if (taggedServers.has(key(moduleId))) return;
       const mod = load ? await load(ref.url) : await detachedFromRequest(() => import(ref.url));
-      tagServerExports(mod as Record<string, unknown>, moduleId, scope, ref.exposed);
       // `forgetTaggedServers` ran while this module loaded: what loaded may be the pre-edit
-      // instance, so leave it untagged and let the next pass load the current one.
-      if (generation === shared.serverTagGeneration) taggedServers.add(key(moduleId));
+      // instance, so skip tagging it rather than overwriting fresher post-edit exports.
+      if (generation !== shared.serverTagGeneration) return;
+      tagServerExports(mod as Record<string, unknown>, moduleId, scope, ref.exposed);
+      taggedServers.add(key(moduleId));
     }),
   );
   const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");

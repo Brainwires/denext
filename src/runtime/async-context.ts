@@ -234,16 +234,38 @@ export function __asyncIter<T>(
           | ((a?: unknown) => IteratorResult<T | PromiseLike<T>> | Promise<IteratorResult<T>>)
           | undefined;
         if (!fn) {
-          return method === "next"
-            ? Promise.resolve({ value: undefined, done: true } as IteratorResult<T>)
-            : Promise.resolve({ value: arg, done: true } as IteratorResult<T>);
-        }
-        current = scope.ambient;
-        return Promise.resolve(fn.call(inner, arg)).then(
-          async (r) => {
+          current = scope.ambient;
+          return Promise.resolve(
+            (method === "next"
+              ? { value: undefined, done: true }
+              : { value: arg, done: true }) as IteratorResult<T>,
+          ).then((r) => {
             scope.ambient = current;
             current = scope.frame;
-            return { value: (await r.value) as T, done: r.done } as IteratorResult<T>;
+            return r;
+          });
+        }
+        current = scope.ambient;
+        let called: unknown;
+        try {
+          called = fn.call(inner, arg);
+        } catch (e) {
+          called = Promise.reject(e);
+        }
+        return Promise.resolve(called).then(
+          async (r) => {
+            const res = r as IteratorResult<T | PromiseLike<T>>;
+            let value: T;
+            try {
+              value = (await res.value) as T;
+            } catch (e) {
+              scope.ambient = current;
+              current = scope.frame;
+              throw e;
+            }
+            scope.ambient = current;
+            current = scope.frame;
+            return { value, done: res.done } as IteratorResult<T>;
           },
           (e) => {
             scope.ambient = current;
@@ -303,7 +325,14 @@ export function __asyncDelegate<T>(
         return Promise.resolve(step).then(
           async (r) => {
             const result = r as IteratorResult<T | PromiseLike<T>>;
-            const value = asyncInner ? result.value : await result.value;
+            let value: T;
+            try {
+              value = (asyncInner ? result.value : await result.value) as T;
+            } catch (e) {
+              scope.ambient = current;
+              current = scope.frame;
+              throw e;
+            }
             if (result.done) {
               scope.ambient = current; // the delegation ends: the body resumes in its frame
               current = scope.frame;

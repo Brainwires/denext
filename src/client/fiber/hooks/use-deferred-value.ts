@@ -33,13 +33,15 @@ export function clientUseDeferredValue<T>(host: ClientHookHost, value: T, initia
     cell.value = value;
     return value;
   }
-  // A transition render accepts the latest value; an urgent render where the
-  // value changed returns the previous value and schedules the catch-up
-  // transition (so the deferred update is time-sliced, not blocking).
+  // A transition render accepts the latest value (staged on `wv` until commit so an abandoned
+  // transition cannot leak into interrupting urgent renders); an urgent render where the value
+  // changed returns the last committed value and schedules the catch-up transition.
   if (host.inTransition()) {
-    cell.value = value;
+    cell.wv = value;
+    cell.hasWv = true;
     return value;
   }
+  cell.hasWv = false;
   if (!Object.is(value, cell.value)) host.deferUpdate(inst);
   return cell.value as T;
 }

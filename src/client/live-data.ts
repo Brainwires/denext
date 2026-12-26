@@ -63,7 +63,10 @@ export function useLive<A extends unknown[], R>(
   const [value, setValue] = useState<R | undefined>(options.initial);
   // Re-subscribe when the action, args, or tags change (compared structurally).
   const key = JSON.stringify([action.denextActionId, args, options.tags]);
+  const first = useRef(true);
   useEffect(() => {
+    if (first.current) first.current = false;
+    else setValue(options.initial);
     return subscribeLiveData(action.denextActionId, args, options.tags, (v, err) => {
       if (!err) setValue(v as R);
     });
@@ -120,8 +123,14 @@ export function usePresence<S>(
   const [selfId, setSelfId] = useState<string>("");
   const controls = useRef<{ update: (state: unknown) => void; leave: () => void } | null>(null);
   const initial = options.initialState;
+  const first = useRef(true);
 
   useEffect(() => {
+    if (first.current) first.current = false;
+    else {
+      setPeers([]);
+      setSelfId("");
+    }
     const handle = joinPresence(room, initial, (p, sid) => {
       setPeers(p);
       setSelfId(sid);

@@ -180,6 +180,8 @@ function usePipListeners(
 
   const onEnter = useRef((event: Event): void => {
     const win = (event as PictureInPictureEvent).pictureInPictureWindow;
+    const prevWin = pipWinRef.current;
+    if (prevWin && prevWin !== win) prevWin.removeEventListener("resize", onResize);
     setActive(videoRef.current);
     pipWinRef.current = win;
     setPipWindow(win);
@@ -202,6 +204,12 @@ function usePipListeners(
     if (prev) {
       prev.removeEventListener("enterpictureinpicture", onEnter);
       prev.removeEventListener("leavepictureinpicture", onLeave);
+      const win = pipWinRef.current;
+      if (win) {
+        win.removeEventListener("resize", onResize);
+        pipWinRef.current = null;
+        setPipWindow(null);
+      }
       if (active === prev) setActive(null);
     }
     videoRef.current = el;

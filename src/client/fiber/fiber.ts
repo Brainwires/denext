@@ -142,6 +142,13 @@ export interface HookCell {
   create?: () => (() => void) | void;
   /** Effect cell currently torn down by an Offscreen hide (awaiting reconnect). */
   disconnected?: boolean;
+  /** Effect cell is passive (`useEffect` / `useSyncExternalStore`) — reconnects in passive phase. */
+  passive?: boolean;
+  /** WIP value/snapshot/owner for `useDeferredValue`/`useSyncExternalStore` (promoted on commit). */
+  wv?: unknown;
+  hasWv?: boolean;
+  ws?: () => unknown;
+  wo?: Fiber;
   /**
    * Which hook produced this cell (a small `HK_*` tag). Recorded on every hook call
    * so the dev Fast Refresh guard can detect a hooks-shape change across an edit —
@@ -226,6 +233,8 @@ export const Rendered = 128;
  * ancestor `syncChildren` scans.
  */
 export const DirectChildSync = 256;
+/** A Suspense or Activity fiber changed Offscreen visibility this render (checked at commit). */
+export const OffscreenChange = 512;
 
 // ---- Priority lanes --------------------------------------------------------
 

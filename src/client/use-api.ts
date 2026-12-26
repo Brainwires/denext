@@ -26,7 +26,8 @@
 // doesn't use Live bundles none of it.
 
 import { isPostpone } from "../runtime/postpone.ts";
-import { useEffect } from "../runtime/hooks.ts";
+import { useEffect, useLayoutEffect } from "../runtime/hooks.ts";
+import { postTask } from "./fiber/post-task.ts";
 import { useId } from "../runtime/hooks/use-id.ts";
 import { useSyncExternalStore } from "../runtime/hooks/use-sync-external-store.ts";
 import { use } from "../runtime/suspense.ts";
@@ -109,6 +110,8 @@ interface Entry {
   key: string;
   /** Set when the last hook unmounted while a fetch was in flight. */
   orphan: boolean;
+  /** Bumped on settle and on live suspense reads so unmounted suspense fetches evict cleanly. */
+  settleRev: number;
 }
 
 interface Snapshot {
@@ -159,6 +162,7 @@ function entryFor(store: Map<string, Entry>, key: string): Entry {
       snapshot: null,
       key,
       orphan: false,
+      settleRev: 0,
     };
     store.set(key, e);
   }
@@ -172,7 +176,11 @@ function bump(e: Entry): void {
 }
 
 /** Start (or join) the fetch for an entry. */
-function startFetch(e: Entry, run: () => Promise<unknown>): Promise<unknown> {
+function startFetch(
+  e: Entry,
+  run: () => Promise<unknown>,
+  store: Map<string, Entry>,
+): Promise<unknown> {
   if (e.status === "pending" && e.promise) return e.promise;
   e.status = "pending";
   e.snapshot = null;
@@ -182,7 +190,18 @@ function startFetch(e: Entry, run: () => Promise<unknown>): Promise<unknown> {
     if (e.promise !== p) return;
     apply();
     bump(e);
-    if (e.orphan && e.refs <= 0) storeFor().delete(e.key);
+    if (e.refs <= 0) {
+      if (e.orphan) {
+        if (store.get(e.key) === e) store.delete(e.key);
+      } else if (store === browserStore) {
+        const rev = ++e.settleRev;
+        postTask(() => {
+          if (e.refs <= 0 && e.status !== "pending" && e.settleRev === rev) {
+            if (browserStore.get(e.key) === e) browserStore.delete(e.key);
+          }
+        });
+      }
+    }
   };
   const p: Promise<unknown> = run().then(
     (value) => {
@@ -283,30 +302,34 @@ export function useApi<
   const entry = entryFor(store, key);
   const client = options.client ?? defaultClient();
   const run = () => (client as (...a: unknown[]) => Promise<unknown>)(path, method, opts);
-  const start = () => startFetch(entry, run);
+  const start = () => startFetch(entry, run, store);
 
   // Ref count: the entry lives while a hook is mounted on it (or a fetch is in flight).
-  useEffect(() => {
+  // Layout effect runs synchronously at commit so suspense retries claim `refs` before the
+  // orphan-sweep postTask checks.
+  useLayoutEffect(() => {
     entry.refs++;
     entry.orphan = false;
     return () => {
       entry.refs--;
       if (entry.refs > 0) return;
-      if (entry.status !== "pending") store.delete(key);
-      else entry.orphan = true; // dropped when the in-flight fetch settles
+      if (entry.status !== "pending") {
+        if (store.get(key) === entry) store.delete(key);
+      } else entry.orphan = true; // dropped when the in-flight fetch settles
     };
   }, [entry]);
 
-  // Tag invalidation through the installed transport.
+  // Tag invalidation through the installed transport (skipped when disabled).
   const tagsKey = options.tags?.join("\0") ?? "";
   useEffect(() => {
-    if (!tagsKey) return;
+    if (!tagsKey || !enabled) return;
     if (!invalidationSource) return warnNoTransport();
     return invalidationSource(options.tags!, () => {
       entry.status = "idle";
+      entry.promise = null;
       if (entry.refs > 0) void start();
     });
-  }, [entry, tagsKey]);
+  }, [entry, tagsKey, enabled]);
 
   // Default mode: fetch on the client after mount.
   useEffect(() => {
@@ -323,7 +346,7 @@ export function useApi<
   const invalidate = () => {
     entry.status = "idle";
     entry.promise = null; // an in-flight response may no longer settle the entry
-    if (entry.refs > 0) void start();
+    if (enabled && entry.refs > 0) void start();
   };
 
   if (options.suspense && enabled) {
@@ -347,6 +370,7 @@ function suspend(entry: Entry, id: string, start: () => Promise<unknown>): unkno
   if (entry.status === "idle" && !adoptSeed(entry, id)) void start();
   if (entry.status === "idle") return use(entry.promise!);
   if (entry.status === "fulfilled") {
+    entry.settleRev++;
     if (isServer()) recordForClient(entry, id);
     return entry.value;
   }

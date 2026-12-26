@@ -40,6 +40,7 @@ function attachConcurrentRuntime(bridge: ConcurrentBridge): void {
   let transitionScheduled = false;
   let transitionTimer: ReturnType<typeof setTimeout> | undefined;
   let continuationScheduled = false;
+  let contGen = 0;
   let pendingKick = false;
   const transitionDoneCallbacks: Array<() => void> = [];
 
@@ -72,11 +73,18 @@ function attachConcurrentRuntime(bridge: ConcurrentBridge): void {
     else runTransitionDone();
   }
 
+  function cancelContinuation(): void {
+    contGen++;
+    continuationScheduled = false;
+  }
+
   function scheduleContinuation(): void {
     if (continuationScheduled) return;
     continuationScheduled = true;
+    const gen = ++contGen;
     if (bridge.cfg.manualSlicing) return; // pumped via __pumpForTests()
     bridge.wl!.postTask(() => {
+      if (gen !== contGen) return;
       continuationScheduled = false;
       resumeConcurrent();
     });
@@ -96,12 +104,14 @@ function attachConcurrentRuntime(bridge: ConcurrentBridge): void {
     }, 0);
   }
 
-  function abandonConcurrent(): void {
+  function abandonConcurrent(requeue = true): void {
     if (bridge.getWipRoot() === null) return;
     const handle = bridge.getHandle()!;
-    handle.pendingLanes |= TRANSITION_LANE;
+    cancelContinuation();
+    if (requeue) handle.pendingLanes |= TRANSITION_LANE;
     bridge.reset();
-    scheduleTransitionFlush();
+    if (requeue) scheduleTransitionFlush();
+    else settleTransitions();
   }
 
   function reclaimTransitions(): void {
@@ -110,6 +120,8 @@ function attachConcurrentRuntime(bridge: ConcurrentBridge): void {
       transitionTimer = undefined;
     }
     transitionScheduled = false;
+    pendingKick = false;
+    cancelContinuation();
     if (bridge.getWipRoot() !== null) {
       bridge.getHandle()!.pendingLanes |= TRANSITION_LANE;
       bridge.reset();
@@ -123,15 +135,18 @@ function attachConcurrentRuntime(bridge: ConcurrentBridge): void {
   }
 
   function clearConcurrentRender(): void {
+    cancelContinuation();
     bridge.setRefs(null, null);
   }
 
   function discardSuspendedTransition(rootHandle: RootHandle): void {
+    cancelContinuation();
     bridge.reset();
     if (anyRootHasLane(TRANSITION_LANE, rootHandle)) scheduleTransitionFlush();
   }
 
   function recoverFromConcurrentError(rootHandle: RootHandle): void {
+    cancelContinuation();
     rootHandle.pendingLanes &= ~TRANSITION_LANE;
     bridge.reset();
     settleTransitions();
@@ -279,9 +294,10 @@ function attachConcurrentRuntime(bridge: ConcurrentBridge): void {
     },
     endAsync: () => void asyncTransitionDepth--,
     active: () => transitionDepth > 0 || asyncTransitionDepth > 0,
-    inFlight: () => transitionScheduled || bridge.getHandle() !== null,
+    inFlight: () => transitionScheduled || pendingKick || bridge.getHandle() !== null,
     pending: () =>
-      transitionScheduled || bridge.getHandle() !== null || anyRootHasLane(TRANSITION_LANE),
+      transitionScheduled || pendingKick || bridge.getHandle() !== null ||
+      anyRootHasLane(TRANSITION_LANE),
     flush: scheduleTransitionFlush,
     whenFlushed: (cb) => void transitionDoneCallbacks.push(cb),
   };

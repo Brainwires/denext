@@ -164,7 +164,7 @@ function renderTree(handle: RootHandle, wipRoot: Fiber): boolean {
 }
 
 /** Render and commit `handle` synchronously for `lanes`, looping while render-phase updates arrive. */
-export function renderRoot(handle: RootHandle, lanes: number): void {
+export function renderRoot(handle: RootHandle, lanes: number, allowViewTransition = true): void {
   let guard = 0;
   do {
     // Flush pending passive effects before EACH render+commit iteration so the next
@@ -178,8 +178,9 @@ export function renderRoot(handle: RootHandle, lanes: number): void {
       throw updateDepthError(lastUpdateSourceName());
     }
     // A commit of only Transition work (or a Suspense reveal) may run in a view transition; a
-    // direct render (`root.render`, hydration) has no pending lane and is urgent.
-    const eligible = (handle.pendingLanes & lanes) === TransitionLane || handle.reveal === true;
+    // direct render (`root.render`, hydration, `flushSync`) is urgent and commits immediately.
+    const eligible = allowViewTransition &&
+      ((handle.pendingLanes & lanes) === TransitionLane || handle.reveal === true);
     handle.reveal = false;
     handle.pendingLanes &= ~lanes; // clear the lanes we're about to process
     setRenderLanes(lanes);

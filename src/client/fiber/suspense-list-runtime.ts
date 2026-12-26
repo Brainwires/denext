@@ -28,10 +28,6 @@ export function applySuspenseListPolicy(
   st.revealOrder = listPolicy.revealOrder;
   st.tail = listPolicy.tail;
   st.display = suspenseListDisplay;
-  // Freeze the persistent readiness so every member this render decides against
-  // one consistent state, then start a fresh roster of scheduling targets.
-  st.snapshot = [...st.ready];
-  st.members = [];
   // Tag the list's direct children; membership propagates one level to the
   // <Suspense> each renders (see reconcileChildren).
   let i = 0;
@@ -40,9 +36,16 @@ export function applySuspenseListPolicy(
     cx.listOwnerState = st;
     cx.listIndex = i++;
   }
-  // Record the child count so the collapsed/hidden tail can locate the leading
-  // boundary on the first render (when `snapshot` is still empty).
+  // Keep `ready` dense and truncated to the current child count so shrinking a list
+  // never wedges `"together"`/`"backwards"` on stale trailing entries and growing never
+  // leaves sparse holes that `Array.prototype.every` would skip.
   st.count = i;
+  st.ready.length = i;
+  for (let k = 0; k < i; k++) st.ready[k] = st.ready[k] === true;
+  // Freeze the persistent readiness so every member this render decides against
+  // one consistent state, then start a fresh roster of scheduling targets.
+  st.snapshot = st.ready.slice();
+  st.members = [];
 }
 
 /**

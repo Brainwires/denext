@@ -14,7 +14,7 @@
 
 import { Fragment, h } from "../jsx/jsx-runtime.ts";
 import type { VNode } from "../jsx/types.ts";
-import { renderScope } from "./render-scope.ts";
+import { renderScope, resetFallbackScriptNonce } from "./render-scope.ts";
 
 /** When a {@link Script} runs relative to page parsing/interactivity. */
 export type ScriptStrategy =
@@ -46,6 +46,7 @@ const slot = globalThis as {
  */
 export function setScriptWorkers(value: ScriptWorkersSlot | undefined): void {
   slot.__denextScriptWorkers = value;
+  resetFallbackScriptNonce();
 }
 
 /**

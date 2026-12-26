@@ -331,6 +331,7 @@ export function createMvuEngine<Model, Msg>(
   let model = opts.init[0];
   const initEffects = opts.init[1] ?? [];
   let running = false;
+  let runId = 0;
   let ctrl = new AbortController();
   const timers = new Set<ReturnType<typeof setTimeout>>();
   const active = new Map<string, ActiveSub<Msg>>();
@@ -350,35 +351,46 @@ export function createMvuEngine<Model, Msg>(
     queue.push(msg);
     if (draining) return;
     draining = true;
-    const effects: Effect<Msg>[] = [];
-    const processed: Msg[] = [];
+    const id = runId;
     try {
-      while (queue.length > 0) {
-        const next = queue.shift() as Msg;
-        let result: Next<Model, Msg>;
-        try {
-          result = opts.update()(next, model);
-        } catch (err) {
-          if (opts.onUpdateError) opts.onUpdateError(err, next);
-          else fail(err);
-          continue;
+      while (running && id === runId && queue.length > 0) {
+        const effects: Effect<Msg>[] = [];
+        const processed: Msg[] = [];
+        while (running && id === runId && queue.length > 0) {
+          const next = queue.shift() as Msg;
+          let result: Next<Model, Msg>;
+          try {
+            result = opts.update()(next, model);
+          } catch (err) {
+            if (opts.onUpdateError) opts.onUpdateError(err, next);
+            else fail(err);
+            continue;
+          }
+          if (!running || id !== runId) return;
+          model = result[0];
+          processed.push(next);
+          if (result[1]) effects.push(...result[1]);
         }
-        model = result[0];
-        processed.push(next);
-        if (result[1]) effects.push(...result[1]);
+        if (processed.length === 0 || !running || id !== runId) continue;
+        opts.onChange?.(model, processed);
+        if (!running || id !== runId) return;
+        syncSubscriptions();
+        if (!running || id !== runId) return;
+        runEffects(effects);
       }
     } finally {
       draining = false;
     }
-    if (processed.length === 0) return;
-    opts.onChange?.(model, processed);
-    syncSubscriptions();
-    runEffects(effects);
   };
 
   /** Turn an effect outcome into a dispatch, or report it when no message handles it. */
-  const settle = (toMsg: ((v: never) => Msg) | undefined, value: unknown, isError: boolean) => {
-    if (!running) return;
+  const settle = (
+    toMsg: ((v: never) => Msg) | undefined,
+    value: unknown,
+    isError: boolean,
+    expectedRunId = runId,
+  ) => {
+    if (!running || expectedRunId !== runId) return;
     if (toMsg) {
       let msg: Msg;
       try {
@@ -396,8 +408,9 @@ export function createMvuEngine<Model, Msg>(
     err: ((e: never) => Msg) | undefined,
   ): void => {
     if (!running) return;
+    const id = runId;
     if (host.maxPending !== undefined && pending >= host.maxPending) {
-      return settle(err, new Error("too many pending effects"), true);
+      return settle(err, new Error("too many pending effects"), true, id);
     }
     pending++;
     const runWork = host.run ? () => host.run!(work) : work;
@@ -408,9 +421,11 @@ export function createMvuEngine<Model, Msg>(
       started = Promise.reject(e);
     }
     started.then(
-      (v) => settle(ok, v, false),
-      (e) => settle(err, e, true),
-    ).finally(() => pending--);
+      (v) => settle(ok, v, false, id),
+      (e) => settle(err, e, true, id),
+    ).finally(() => {
+      if (id === runId && pending > 0) pending--;
+    });
   };
 
   const runFetch = (e: FetchEffect<Msg>, signal: AbortSignal): void => {
@@ -434,16 +449,22 @@ export function createMvuEngine<Model, Msg>(
     if (host.maxPending !== undefined && timers.size >= host.maxPending) {
       return fail(new Error("too many pending effects"));
     }
+    const id = runId;
     const t = setTimeout(() => {
       timers.delete(t);
-      dispatch(e.msg);
+      if (running && id === runId) dispatch(e.msg);
     }, Math.max(0, Number(e.ms) || 0));
     timers.add(t);
   };
 
   /** Each effect kind's runner. */
   const runners: { [K in Effect<Msg>["kind"]]: (e: Extract<Effect<Msg>, { kind: K }>) => void } = {
-    dispatch: (e) => queueMicrotask(() => dispatch(e.msg)),
+    dispatch: (e) => {
+      const id = runId;
+      queueMicrotask(() => {
+        if (running && id === runId) dispatch(e.msg);
+      });
+    },
     delay: runDelay,
     fetch: (e) => runFetch(e, ctrl.signal),
     task: (e) => {
@@ -469,20 +490,25 @@ export function createMvuEngine<Model, Msg>(
   };
 
   const startSub = (s: Subscription<Msg>, entry: ActiveSub<Msg>): () => void => {
+    const id = runId;
     if (s.kind === "interval") {
       const ms = Math.max(host.minIntervalMs ?? 16, Number(s.ms) || 0);
-      const t = setInterval(() => dispatch((entry.latest as IntervalSubscription<Msg>).msg), ms);
+      const t = setInterval(() => {
+        if (running && id === runId) dispatch((entry.latest as IntervalSubscription<Msg>).msg);
+      }, ms);
       return () => clearInterval(t);
     }
-    const id = channelIdOf(s.channel);
-    if (!id || !host.channel) {
-      fail(new Error(id ? "channel subscriptions are not available here" : "channel has no id"));
+    const chId = channelIdOf(s.channel);
+    if (!chId || !host.channel) {
+      fail(new Error(chId ? "channel subscriptions are not available here" : "channel has no id"));
       return () => {};
     }
-    return host.channel(id, s.key, (payload) => {
+    return host.channel(chId, s.key, (payload) => {
       const latest = entry.latest as ChannelSubscription<Msg>;
-      settle(latest.msg as (v: never) => Msg, payload, false);
-    }, fail);
+      settle(latest.msg as (v: never) => Msg, payload, false, id);
+    }, (error) => {
+      if (running && id === runId) fail(error);
+    });
   };
 
   /** The model's subscriptions, deduplicated by key (`null` when `subscriptions` threw). */
@@ -517,16 +543,20 @@ export function createMvuEngine<Model, Msg>(
     if (!running) return;
     const wanted = wantedSubs();
     if (!wanted) return;
-    for (const [key, s] of wanted) {
-      const existing = active.get(key);
-      if (existing) existing.latest = s;
-      else open(key, s);
-    }
     for (const key of refused) if (!wanted.has(key)) refused.delete(key);
-    for (const [key, entry] of active) {
+    // Close dropped subscriptions BEFORE opening new ones so a 1-for-1 swap at `maxSubscriptions`
+    // frees the old slot instead of tripping the cap.
+    for (const [key, entry] of [...active]) {
       if (wanted.has(key)) continue;
       active.delete(key);
       entry.stop();
+      if (!running) return;
+    }
+    for (const [key, s] of wanted) {
+      if (!running) return;
+      const existing = active.get(key);
+      if (existing) existing.latest = s;
+      else open(key, s);
     }
   };
 
@@ -537,6 +567,8 @@ export function createMvuEngine<Model, Msg>(
     dispatch,
     start() {
       if (running) return;
+      runId++;
+      pending = 0;
       running = true;
       ctrl = new AbortController();
       syncSubscriptions();
@@ -544,7 +576,9 @@ export function createMvuEngine<Model, Msg>(
     },
     stop() {
       if (!running) return;
+      runId++;
       running = false;
+      pending = 0;
       queue.length = 0;
       ctrl.abort(new DOMException("program stopped", "AbortError"));
       for (const t of timers) clearTimeout(t);
