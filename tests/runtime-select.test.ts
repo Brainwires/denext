@@ -799,11 +799,14 @@ Deno.test("activeRuntimeRelease: a child follows its parent's marker + integrity
       o,
     );
     assertEquals(forged.version, NEWEST);
-    // The parent fell back to the bundled pins (or their rollback).
-    for (const marker of [BUNDLED, ROLLBACK]) {
-      const r = activeRuntimeRelease(envOf({ DENEXT_TOOLCHAIN_ACTIVE: marker }), o);
-      assertEquals([r.source, r.toolchain], ["inherited", BUNDLED_RUNTIME.toolchain]);
-    }
+    // The parent fell back to the bundled pins (or their rollback — each returns its own pin).
+    const bundledR = activeRuntimeRelease(envOf({ DENEXT_TOOLCHAIN_ACTIVE: BUNDLED }), o);
+    assertEquals([bundledR.source, bundledR.toolchain], ["inherited", BUNDLED_RUNTIME.toolchain]);
+    const rollbackR = activeRuntimeRelease(envOf({ DENEXT_TOOLCHAIN_ACTIVE: ROLLBACK }), o);
+    assertEquals(
+      [rollbackR.source, rollbackR.version, rollbackR.toolchain.version],
+      ["inherited", ROLLBACK, ROLLBACK],
+    );
     // A broken selection with nothing handed down throws; handed down, the child still runs.
     await pinProject(project, { version: NEWER_PIN, integrity: top.integrity });
     assertThrows(() => activeRuntimeRelease(envOf(), o), RuntimeSelectError);

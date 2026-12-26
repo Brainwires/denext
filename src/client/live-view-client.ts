@@ -102,10 +102,10 @@ function show(vid: string, v: ViewState, flight: FlightNode[]): void {
 
 function flush(vid: string, v: ViewState, freshInit: boolean): void {
   const queued = v.queue.splice(0);
+  // A fresh server `init` (new `iid`) invalidated the old view's handler indices; drop queued events.
   if (freshInit) return;
   for (const e of queued) {
-    if (e.rev !== 0 && e.rev !== v.rev) continue;
-    send(vid, e.rev === 0 ? v.rev : e.rev, e.h, e.payload);
+    send(vid, v.rev, e.h, e.payload);
   }
 }
 

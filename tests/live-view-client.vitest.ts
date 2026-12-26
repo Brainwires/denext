@@ -128,11 +128,18 @@ describe("live view client", () => {
       const first = latest();
       first.open();
       first.server({ type: "error", code: "denied", subId: "v1", reason: "nope" });
+      // With only a dead view left, a drop does not keep the socket reconnecting.
       first.drop();
       vi.advanceTimersByTime(500);
+      expect(latest()).toBe(first);
+      // Even when another live view causes a reconnect, the refused view is not re-mounted.
+      const keepAlive = views.mountLiveView(spec, { onTree: () => {} });
       const second = latest();
+      expect(second).not.toBe(first);
       second.open();
-      expect(second.frames().some((f) => f.type === "view-mount")).toBe(false);
+      expect(second.frames().some((f) => f.type === "view-mount" && f.vid === "v1")).toBe(false);
+      expect(second.frames().some((f) => f.type === "view-mount" && f.vid === "v2")).toBe(true);
+      keepAlive.unmount();
     } finally {
       vi.useRealTimers();
     }

@@ -165,7 +165,12 @@ Deno.test("ensureGleamToolchain refuses a SHA-256 mismatch: nothing extracted or
     assertStringIncludes(err.message, "SHA-256 mismatch");
     const dir = join(f.root, "gleam", VERSION, TARGET);
     assertEquals(await Deno.stat(join(dir, "gleam")).catch(() => null), null);
-    const left = [...Deno.readDirSync(dir)].map((e) => e.name).filter((n) => !n.startsWith("."));
+    let left: string[] = [];
+    try {
+      left = [...Deno.readDirSync(dir)].map((e) => e.name).filter((n) => !n.startsWith("."));
+    } catch (e) {
+      if (!(e instanceof Deno.errors.NotFound)) throw e;
+    }
     assertEquals(left, []);
   } finally {
     await f.close();

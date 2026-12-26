@@ -94,16 +94,17 @@ const fiberSubs = new WeakMap<Fiber, FiberSignalSub>();
 const hookedFibers = new WeakSet<Fiber>();
 
 /** Install an unmount cleanup on `fiber` (without clobbering any existing ref) so unmount drops all signals immediately. */
-function attachUnmountHook(fiber: Fiber, sub: FiberSignalSub): void {
+function attachUnmountHook(fiber: Fiber, _sub: FiberSignalSub): void {
   if (hookedFibers.has(fiber)) return;
   hookedFibers.add(fiber);
+  const disposeCurrent = () => fiberSubs.get(fiber)?.dispose();
   const prevRef = fiber.attachedRef;
   const prevCleanup = fiber.refCleanup;
   if (prevRef == null) {
-    fiber.attachedRef = () => sub.dispose();
+    fiber.attachedRef = disposeCurrent;
   } else {
     fiber.refCleanup = () => {
-      sub.dispose();
+      disposeCurrent();
       if (typeof prevCleanup === "function") prevCleanup();
       else if (typeof prevRef === "function") (prevRef as (v: null) => void)(null);
       else if (typeof prevRef === "object") (prevRef as { current: unknown }).current = null;

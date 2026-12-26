@@ -414,28 +414,35 @@ async function watchedOutput(child: Deno.ChildProcess, w: Watch): Promise<Deno.C
   // being misclassified as stalled or fabricated as exit 0.
   const probed = w.denoLog !== undefined;
   let sample = "";
-  if (probed) {
-    const raced = await Promise.race([
-      sampleProcess(child.pid).then((s) => ({ kind: "sample" as const, s })),
-      child.status.then((status) => ({ kind: "exited" as const, status })),
-    ]);
-    if (raced.kind === "exited") {
-      await pipes.reads;
-      return commandOutput(raced.status, pipes.stdoutBytes(), pipes.stderrBytes());
+  if (ended === "settled") {
+    // For a settled child (complete JSON on stdout, waiting for natural exit), race sampling
+    // against exit so a non-zero exit during the probe isn't fabricated as exit 0.
+    if (probed) {
+      const raced = await Promise.race([
+        sampleProcess(child.pid).then((s) => ({ kind: "sample" as const, s })),
+        child.status.then((status) => ({ kind: "exited" as const, status })),
+      ]);
+      if (raced.kind === "exited") {
+        await pipes.reads;
+        return commandOutput(raced.status, pipes.stdoutBytes(), pipes.stderrBytes());
+      }
+      sample = raced.s;
     }
-    sample = raced.s;
-  }
-  const alreadyExited = await Promise.race([
-    child.status.then((status) => status),
-    Promise.resolve(null),
-  ]);
-  if (alreadyExited !== null) {
-    await pipes.reads;
-    return commandOutput(alreadyExited, pipes.stdoutBytes(), pipes.stderrBytes());
+    const alreadyExited = await Promise.race([
+      child.status.then((status) => status),
+      Promise.resolve(null),
+    ]);
+    if (alreadyExited !== null) {
+      await pipes.reads;
+      return commandOutput(alreadyExited, pipes.stdoutBytes(), pipes.stderrBytes());
+    }
+  } else if (probed) {
+    // Already past `deadlineMs`: collect diagnostic sample before killing and reporting stall.
+    sample = await sampleProcess(child.pid);
   }
   const { killedAt, killed, status } = await killAndWait(child, pipes.reads);
-  // If the child exited on its own right as we attempted to kill it, preserve its real status.
-  if (!killed && status !== null) {
+  // If a settled child exited on its own right as we attempted to kill it, preserve its real status.
+  if (ended === "settled" && !killed && status !== null) {
     return commandOutput(status, pipes.stdoutBytes(), pipes.stderrBytes());
   }
   const report = probed

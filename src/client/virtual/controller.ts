@@ -1431,26 +1431,32 @@ export class VirtualController<T> {
     this.#lastWrite = { raw, t: now() };
     clearTimeout(this.#smoothTimer);
     this.#smoothTimer = undefined;
+    const side = a.offset === "scrollTop" ? "top" : "left";
+    const sc = this.#mode === "window" ? null : (this.#scroller as HTMLElement | null);
+    if (this.#mode !== "window" && !sc) {
+      this.#smoothWrite = false;
+      return;
+    }
     if (smooth) {
       this.#smoothWrite = true;
       // Fallback if a smooth scroll emits neither `scroll` nor `scrollend` (e.g. already there).
-      this.#smoothTimer = setTimeout(() => {
-        this.#smoothTimer = undefined;
-        if (!this.#mounted) return;
-        this.#settleSmooth();
-      }, REST_MS);
+      // Only arm while mounted so `#cleanup` is guaranteed to clear it on unmount.
+      if (this.#mounted) {
+        this.#smoothTimer = setTimeout(() => {
+          this.#smoothTimer = undefined;
+          if (!this.#mounted) return;
+          this.#settleSmooth();
+        }, REST_MS);
+      }
     } else {
       this.#smoothWrite = false;
     }
-    const side = a.offset === "scrollTop" ? "top" : "left";
     if (this.#mode === "window") {
       const scrollTo = (globalThis as { scrollTo?: (o: ScrollToOptions) => void }).scrollTo;
       if (typeof scrollTo === "function") scrollTo.call(globalThis, { [side]: value, behavior });
       return;
     }
-    const sc = this.#scroller as HTMLElement | null;
-    if (!sc) return;
-    if (smooth && typeof sc.scrollTo === "function") sc.scrollTo({ [side]: value, behavior });
+    if (smooth && typeof sc!.scrollTo === "function") sc!.scrollTo({ [side]: value, behavior });
     else (sc as unknown as Record<string, number>)[a.offset] = value;
   }
 

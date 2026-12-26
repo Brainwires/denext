@@ -205,6 +205,7 @@ export function useClientRouteData(o: ClientRouteDataOptions): ClientRouteData {
       if (!live || controller.signal.aborted) return;
       if (outcome.kind === "redirect") {
         navigate(outcome.to);
+        setState({ data: undefined, fallback: false });
         return;
       }
       if (outcome.kind === "error") {
