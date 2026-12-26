@@ -309,6 +309,48 @@ async function loaderArgs(params: Record<string, string>): Promise<LoaderFunctio
 /** Per-request memo key for the route middleware that ran ({@link runRouteMiddleware}). */
 const MIDDLEWARE_MEMO = Symbol.for("denext.remix.middlewareMemo");
 
+/** Per-call header token marking an internal stand-in / thrown action Response (never sent out). */
+const INTERNAL_RESPONSE_MARKER = "x-denext-remix-internal-response";
+
+/** Explicit per-route middleware outcome in {@link MIDDLEWARE_MEMO}. */
+type MiddlewareMemoEntry =
+  | { status: "running"; promise: Promise<void> }
+  | { status: "passed" }
+  | { status: "failed"; promise: Promise<never> };
+
+/** Cancel an unused downstream response body when a middleware replaces the response. */
+function cancelReplacedBody(pending: Promise<Response> | undefined, replacement: Response): void {
+  if (!pending) return;
+  pending.then((prev) => {
+    if (prev !== replacement && prev.body && !prev.body.locked) {
+      prev.body.cancel().catch(() => {});
+    }
+  }).catch(() => {});
+}
+
+/** Return a copy of `headers` without the internal response marker header. */
+function headersWithoutMarker(headers: Headers): Headers {
+  const copy = new Headers(headers);
+  copy.delete(INTERNAL_RESPONSE_MARKER);
+  return copy;
+}
+
+/** Tag a `Response` with a per-call internal marker token (cloning only if headers are immutable). */
+function tagInternalResponse(res: Response, token: string): Response {
+  try {
+    res.headers.set(INTERNAL_RESPONSE_MARKER, token);
+    return res;
+  } catch {
+    const headers = new Headers(res.headers);
+    headers.set(INTERNAL_RESPONSE_MARKER, token);
+    return new Response(res.body, {
+      status: res.status,
+      statusText: res.statusText,
+      headers,
+    });
+  }
+}
+
 /**
  * Run a route's middleware chain ahead of its loader, each route's middleware once per request
  * and parents first — the fallback for a render the page request middleware
@@ -329,12 +371,23 @@ async function runRouteMiddleware(
   for (const route of chain) {
     const fns = route.middleware;
     if (!fns?.length) continue;
-    let run = ran?.get(route.id);
-    if (!run) {
-      const after = previous;
-      run = after.then(() => runRouteMiddlewareOf(fns, request, params));
-      ran?.set(route.id, run);
+    const entry = ran?.get(route.id);
+    if (entry?.status === "passed") continue;
+    if (entry?.status === "failed") {
+      await entry.promise;
+      continue;
     }
+    if (entry?.status === "running") {
+      previous = entry.promise;
+      continue;
+    }
+    const after = previous;
+    const run = after.then(() => runRouteMiddlewareOf(fns, request, params));
+    ran?.set(route.id, { status: "running", promise: run });
+    run.then(
+      () => ran?.set(route.id, { status: "passed" }),
+      () => ran?.set(route.id, { status: "failed", promise: run as Promise<never> }),
+    );
     previous = run;
   }
   await previous;
@@ -347,7 +400,10 @@ async function runRouteMiddlewareOf(
   params: Record<string, string>,
 ): Promise<void> {
   const context = await loadContext(request, params);
-  const standIn = new Response(null);
+  const standInToken = `standin:${crypto.randomUUID()}`;
+  const standIn = new Response(null, {
+    headers: { [INTERNAL_RESPONSE_MARKER]: standInToken },
+  });
   let response: Response;
   try {
     response = await composeMiddleware(fns, { request, params, context }, () => {
@@ -358,15 +414,23 @@ async function runRouteMiddlewareOf(
     // this chain sees the same one; a Response body can be read only once).
     return await unwrapThrown(thrown);
   }
-  if (response !== standIn) return await unwrapThrown(response);
-  applyResponseInit({ headers: standIn.headers });
+  const isStandIn = response === standIn ||
+    (response.headers.get(INTERNAL_RESPONSE_MARKER) === standInToken &&
+      response.status === 200 && response.body === null);
+  if (!isStandIn) {
+    try {
+      response.headers.delete(INTERNAL_RESPONSE_MARKER);
+    } catch { /* immutable headers */ }
+    return await unwrapThrown(response);
+  }
+  applyResponseInit({ headers: headersWithoutMarker(response.headers) });
 }
 
 /** The request's map of route id → its middleware's outcome ({@link runRouteMiddleware}). */
-function middlewareMemo(): Map<string, Promise<void>> | undefined {
+function middlewareMemo(): Map<string, MiddlewareMemoEntry> | undefined {
   const memo = currentContext()?.memo;
   if (!memo) return undefined;
-  let ran = memo.get(MIDDLEWARE_MEMO) as Map<string, Promise<void>> | undefined;
+  let ran = memo.get(MIDDLEWARE_MEMO) as Map<string, MiddlewareMemoEntry> | undefined;
   if (!ran) memo.set(MIDDLEWARE_MEMO, ran = new Map());
   return ran;
 }
@@ -401,7 +465,7 @@ export function remixRequestMiddleware(chain: readonly RouteMiddleware[]): PageR
     const ids = chain.filter((route) => route.middleware?.length).map((route) => route.id);
     const ran = middlewareMemo();
     // The chain runs here: the loaders of this render don't run it again.
-    for (const id of ids) ran?.set(id, Promise.resolve());
+    for (const id of ids) ran?.set(id, { status: "passed" });
     const dispatch = async (i: number): Promise<Response> => {
       if (i >= entries.length) return await render();
       let pending: Promise<Response> | undefined;
@@ -411,14 +475,19 @@ export function remixRequestMiddleware(chain: readonly RouteMiddleware[]): PageR
       };
       try {
         const result = await entries[i].fn({ request, params, context }, next);
-        if (result instanceof Response) return sanitizeRedirectResponse(result);
+        if (result instanceof Response) {
+          cancelReplacedBody(pending, result);
+          return sanitizeRedirectResponse(result);
+        }
         return await (pending ?? next());
       } catch (thrown) {
         if (pending) return await afterNextThrow(pending, thrown, recover);
         // Before `next()`: the routes from this one inward fail as its loader would.
         const failed = Promise.resolve().then(() => unwrapThrown(thrown));
         failed.catch(() => {}); // read by the render's loaders
-        for (const id of ids.slice(ids.indexOf(entries[i].id))) ran?.set(id, failed);
+        for (const id of ids.slice(ids.indexOf(entries[i].id))) {
+          ran?.set(id, { status: "failed", promise: failed });
+        }
         return await render();
       }
     };
@@ -432,7 +501,9 @@ async function afterNextThrow(
   thrown: unknown,
   recover: (error: unknown) => Promise<Response>,
 ): Promise<Response> {
-  pending.then((res) => res.body?.cancel()).catch(() => {});
+  pending.then((res) => {
+    if (res.body && !res.body.locked) res.body.cancel().catch(() => {});
+  }).catch(() => {});
   if (isResponse(thrown)) return sanitizeRedirectResponse(thrown);
   return await recover(thrown);
 }
@@ -604,6 +675,8 @@ async function runActionInMiddleware(
   middleware: readonly RouteMiddleware[],
   args: ActionFunctionArgs,
 ): Promise<unknown> {
+  const standInToken = `standin:${crypto.randomUUID()}`;
+  const thrownToken = `thrown:${crypto.randomUUID()}`;
   let standIn: Response | undefined;
   let value: unknown;
   let thrownResponse: Response | undefined;
@@ -613,18 +686,29 @@ async function runActionInMiddleware(
       result = await action(args);
     } catch (thrown) {
       if (!isResponse(thrown)) throw thrown;
-      return thrownResponse = thrown;
+      thrownResponse = tagInternalResponse(thrown, thrownToken);
+      return thrownResponse;
     }
     if (isResponse(result)) return result;
     const init = result instanceof DataWithResponseInit ? result.init ?? undefined : undefined;
     value = result instanceof DataWithResponseInit ? result.data : result;
-    return standIn = new Response(null, init);
+    const headers = new Headers(init?.headers);
+    headers.set(INTERNAL_RESPONSE_MARKER, standInToken);
+    return standIn = new Response(null, { ...init, headers });
   });
-  if (response === thrownResponse) return await unwrapThrown(response);
-  if (response !== standIn) return await unwrap(response);
+  const marker = response.headers.get(INTERNAL_RESPONSE_MARKER);
+  if (response === thrownResponse || marker === thrownToken) {
+    try {
+      response.headers.delete(INTERNAL_RESPONSE_MARKER);
+    } catch { /* immutable headers */ }
+    return await unwrapThrown(response);
+  }
+  if (response !== standIn && marker !== standInToken) {
+    return await unwrap(response);
+  }
   applyResponseInit({
     status: response.status === 200 ? undefined : response.status,
-    headers: response.headers,
+    headers: headersWithoutMarker(response.headers),
   });
   return value;
 }
@@ -830,10 +914,25 @@ async function resolveRouteRender(
   loaderToken: string | undefined;
   formAction: ((fd: FormData) => Promise<unknown>) | undefined;
 }> {
+  // Always enforce the route's middleware BEFORE any `shouldRevalidate` shortcut so a
+  // pre-`next()` auth redirect or error response parked in `MIDDLEWARE_MEMO` is never bypassed.
+  if (options.middleware?.length) {
+    try {
+      await runRouteMiddleware(
+        options.middleware,
+        loaderRequest(currentContext()),
+        options.params,
+      );
+    } catch (thrown) {
+      if (isResponse(thrown)) return await unwrapThrown(thrown);
+      if (!isControlSignal(thrown)) setErrorStatus(500);
+      throw thrown;
+    }
+  }
   const kept = keptLoaderData(options);
   const loaderData = kept.kept
     ? kept.data
-    : await runLoaderOnce(options.id, options.loader, options.params, options.middleware);
+    : await runLoaderOnce(options.id, options.loader, options.params);
   const authBinding = revalidationAuthBinding(currentContext()?.request);
   const loaderToken = options.shouldRevalidate
     ? signRevalidationToken(options.id, options.params, loaderData, undefined, authBinding)
@@ -1319,16 +1418,19 @@ export function isSession(value: unknown): value is Session {
     typeof s.has === "function" && typeof s.id === "string";
 }
 
+const sessionIdSetters = new WeakMap<Session, (nextId: string) => void>();
+
 /**
  * Remix `createSession` — build a standalone {@link Session} over `initialData` (flash
  * values live under a reserved prefix, read once then cleared). The session-storage
  * factories build their sessions through this.
  */
 export function createSession(initialData: SessionData = {}, id = ""): Session {
+  let sessionId = id;
   const map = new Map(Object.entries(initialData));
-  return {
+  const session: Session = {
     get id() {
-      return id;
+      return sessionId;
     },
     get data() {
       return Object.fromEntries(map) as SessionData;
@@ -1342,10 +1444,23 @@ export function createSession(initialData: SessionData = {}, id = ""): Session {
       map.delete(fk); // flash values are read once
       return value;
     },
-    set: (name, value) => void map.set(name, value),
-    flash: (name, value) => void map.set(flashKey(name), value),
-    unset: (name) => void map.delete(name),
+    set(name, value) {
+      map.delete(flashKey(name));
+      map.set(name, value);
+    },
+    flash(name, value) {
+      map.delete(name);
+      map.set(flashKey(name), value);
+    },
+    unset(name) {
+      map.delete(name);
+      map.delete(flashKey(name));
+    },
   };
+  sessionIdSetters.set(session, (nextId) => {
+    sessionId = nextId;
+  });
+  return session;
 }
 
 /** A Remix session storage — read a session from a request, commit/destroy it to a cookie. */
@@ -1416,11 +1531,18 @@ export function createSessionStorage(strategy: SessionIdStorageStrategy): Sessio
     async commitSession(session, options) {
       let id = session.id;
       if (id) await strategy.updateData(id, session.data, expiresFrom(options));
-      else id = await strategy.createData(session.data, expiresFrom(options));
+      else {
+        id = await strategy.createData(session.data, expiresFrom(options));
+        sessionIdSetters.get(session)?.(id);
+      }
       return await c.serialize(id, options);
     },
     async destroySession(session, options) {
-      if (session.id) await strategy.deleteData(session.id);
+      const id = session.id;
+      if (id) {
+        await strategy.deleteData(id);
+        sessionIdSetters.get(session)?.("");
+      }
       return await c.serialize("", expiredOptions(options));
     },
   };

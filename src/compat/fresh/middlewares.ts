@@ -347,6 +347,16 @@ function requestContext(): RequestContext | undefined {
  * @param options The policy.
  * @returns The middleware.
  */
+/** Per-request memo key storing `fr.token` (set in `context.ts` without a static server import). */
+const CONTINUE_TOKEN_KEY = Symbol.for("denext.fresh.continueToken");
+
+/** Verify `res` carries this request's actual `CONTINUE_HEADER` UUID token (prevents CSP bypass). */
+function isVerifiedContinue(rc: RequestContext | undefined, res: Response): boolean {
+  if (!rc) return false;
+  const expected = rc.memo.get(CONTINUE_TOKEN_KEY)?.get("token");
+  return typeof expected === "string" && res.headers.get(CONTINUE_HEADER) === expected;
+}
+
 export function csp<State>(options: CSPOptions = {}): Mw<State> {
   const reportOnly = options.reportOnly === true;
   const reportTo = options.reportTo;
@@ -355,25 +365,39 @@ export function csp<State>(options: CSPOptions = {}): Mw<State> {
   if (directives.useNonce) setElementHook(inlineNonce);
   return async (ctx) => {
     const before = requestContext();
-    const nonce = directives.useNonce && before ? mintNonce() : undefined;
-    if (nonce) NONCES.set(before!, nonce);
-    const res = await ctx.next();
+    const existingNonce = before ? NONCES.get(before) : undefined;
+    const mintedHere = directives.useNonce && before !== undefined && existingNonce === undefined;
+    const nonce = directives.useNonce && before ? (existingNonce ?? mintNonce()) : undefined;
+    if (mintedHere && nonce) NONCES.set(before!, nonce);
+    let res: Response;
+    try {
+      res = await ctx.next();
+    } catch (err) {
+      if (mintedHere && before) NONCES.delete(before);
+      throw err;
+    }
     const rc = requestContext();
-    const attachDirectly = !res.headers.has(CONTINUE_HEADER) || !rc;
+    const verifiedContinue = isVerifiedContinue(rc, res);
+    const attachDirectly = !verifiedContinue || !rc;
     if (!attachDirectly) {
-      // The page renders after this middleware: adjust the policy denext computes for it.
+      // The page renders after this middleware: compose with any inner `csp()` transform.
+      const prevTransform = rc.cspTransform;
       rc.cspTransform = (policy) => {
-        const merged = mergeDirectives(policy, directives, nonce);
+        const base = prevTransform ? prevTransform(policy) : policy;
+        const merged = mergeDirectives(base, directives, nonce);
         if (!reportOnly) return merged;
-        // Report-only: denext's own policy stays enforced; the merged one is only reported.
+        // Report-only: denext's own (and any inner) enforced policy stays enforced;
+        // the merged one is only reported.
         rc.outgoingHeaders.set(header, merged);
-        return policy;
+        return base;
       };
       if (!reportTo) return res;
     }
     const headers = new Headers(res.headers);
     if (reportTo) headers.set("reporting-endpoints", `csp-endpoint="${reportTo}"`);
-    if (attachDirectly) headers.set(header, mergeDirectives(undefined, directives, nonce));
+    if (attachDirectly) {
+      headers.set(header, mergeDirectives(headers.get(header) ?? undefined, directives, nonce));
+    }
     return cloneResponse(res, headers);
   };
 }

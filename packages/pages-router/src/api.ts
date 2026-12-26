@@ -293,11 +293,13 @@ class ResponseBuilder implements ApiResponse {
   }
 
   status(code: number): ApiResponse {
+    if (this.#finished || this.#writer) return this;
     this.statusCode = code;
     return this;
   }
 
   setHeader(name: string, value: string | number | string[]): ApiResponse {
+    if (this.#finished || this.#writer) return this;
     if (Array.isArray(value)) {
       // Node semantics: an array is one header per element — mandatory for `Set-Cookie`,
       // which a browser will NOT split on commas (a joined value is one broken cookie).
@@ -313,18 +315,32 @@ class ResponseBuilder implements ApiResponse {
     return this.#headers.get(name);
   }
 
+  #assertNotStreaming(method: string): void {
+    if (this.#writer) {
+      throw new Error(
+        `@denext/pages-router: cannot call res.${method}() after res.write() has started streaming`,
+      );
+    }
+  }
+
   #jsonBody(value: unknown): void {
+    // Serialize BEFORE touching headers so a circular/BigInt error never leaves half-mutated headers.
+    const serialized = JSON.stringify(value);
     if (!this.#headers.has("content-type")) this.#headers.set("content-type", "application/json");
-    this.#body = JSON.stringify(value);
+    this.#body = serialized;
   }
 
   json(value: unknown): ApiResponse {
+    this.#assertNotStreaming("json");
+    if (this.#finished) return this;
     this.#jsonBody(value);
     this.finish();
     return this;
   }
 
   send(value: unknown): ApiResponse {
+    this.#assertNotStreaming("send");
+    if (this.#finished) return this;
     if (value != null && typeof value === "object" && !(value instanceof Uint8Array)) {
       this.#jsonBody(value);
     } else {
@@ -342,12 +358,15 @@ class ResponseBuilder implements ApiResponse {
       this.#closeStream();
       return this;
     }
+    if (this.#finished) return this;
     if (value != null) this.#body = value as BodyInit;
     this.finish();
     return this;
   }
 
   redirect(statusOrUrl: number | string, url?: string): ApiResponse {
+    this.#assertNotStreaming("redirect");
+    if (this.#finished) return this;
     const [code, rawLocation] = typeof statusOrUrl === "number"
       ? [statusOrUrl, url ?? "/"]
       : [307, statusOrUrl];
@@ -370,11 +389,13 @@ class ResponseBuilder implements ApiResponse {
   }
 
   setPreviewData(data: unknown, options?: { maxAge?: number }): ApiResponse {
+    if (this.#finished || this.#writer) return this;
     this.previewAction = { kind: "set", data, maxAge: options?.maxAge };
     return this;
   }
 
   clearPreviewData(): ApiResponse {
+    if (this.#finished || this.#writer) return this;
     this.previewAction = { kind: "clear" };
     return this;
   }

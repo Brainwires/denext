@@ -50,7 +50,7 @@
  * @module
  */
 
-import { runtimePlatform } from "../mobile/bridge.ts";
+import { type RuntimePlatform, runtimePlatform } from "../mobile/bridge.ts";
 import type {
   UpdateProgressListener,
   UpdatesCheck,
@@ -144,11 +144,50 @@ export async function checkForUpdates(config: UpdatesConfig = {}): Promise<Updat
  * if (result.restartRequired) showRestartPrompt();
  * ```
  */
+/** Per-host single-flight tracking for `applyUpdates()` (avoids cross-test lock leakage). */
+const activeApplies = new WeakSet<object>();
+const WEB_FLIGHT_KEY = Symbol.for("denext.updates.webApplyActive");
+const webFlightSlot = globalThis as Record<symbol, boolean | undefined>;
+
+function hostFlightKey(platform: RuntimePlatform): object | null {
+  const g = globalThis as { Capacitor?: unknown; __denext?: unknown };
+  if (platform === "ios" || platform === "android") {
+    return typeof g.Capacitor === "object" && g.Capacitor !== null ? g.Capacitor : null;
+  }
+  if (platform === "desktop") {
+    return typeof g.__denext === "object" && g.__denext !== null ? g.__denext : null;
+  }
+  return null;
+}
+
 export function applyUpdates(
   config: UpdatesConfig = {},
   onProgress: UpdateProgressListener = () => {},
 ): Promise<UpdatesResult> {
-  return runApply(config, guarded(onProgress));
+  const safeProgress = guarded(onProgress);
+  const platform = runtimePlatform();
+  const hostKey = hostFlightKey(platform);
+  const alreadyBusy = platform === "web"
+    ? Boolean(webFlightSlot[WEB_FLIGHT_KEY])
+    : hostKey !== null && activeApplies.has(hostKey);
+  if (alreadyBusy) {
+    const target = platform === "web" ? "web" : "ui";
+    const message = "an update is already in progress";
+    safeProgress({ target, stage: "failed", error: message, code: "busy" });
+    return Promise.resolve({
+      platform,
+      applied: [],
+      restartRequired: false,
+      needsStoreUpdate: false,
+      failures: [{ target, code: "busy", message }],
+    });
+  }
+  if (platform === "web") webFlightSlot[WEB_FLIGHT_KEY] = true;
+  else if (hostKey !== null) activeApplies.add(hostKey);
+  return runApply(config, safeProgress).finally(() => {
+    if (platform === "web") webFlightSlot[WEB_FLIGHT_KEY] = false;
+    else if (hostKey !== null) activeApplies.delete(hostKey);
+  });
 }
 
 /** The listener, with its throws contained (a broken progress bar must not stop an update). */

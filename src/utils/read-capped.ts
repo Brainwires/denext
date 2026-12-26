@@ -40,30 +40,58 @@ export async function readCapped(
   options: ReadCappedOptions = {},
 ): Promise<string | null | typeof TIMED_OUT> {
   if (!request.body) return "";
-  const signals = [request.signal, options.signal].filter((s): s is AbortSignal => !!s);
-  const signal = AbortSignal.any([
-    ...signals,
-    AbortSignal.timeout(options.totalMs ?? READ_CAPPED_TOTAL_MS),
-  ]);
+  const totalMs = options.totalMs ?? READ_CAPPED_TOTAL_MS;
+  const idleMs = options.idleMs ?? READ_CAPPED_IDLE_MS;
+  const controller = new AbortController();
+  const externalSignals = [request.signal, options.signal].filter((s): s is AbortSignal => !!s);
+  const onExternalAbort = () => controller.abort();
+  for (const s of externalSignals) {
+    if (s.aborted) {
+      controller.abort();
+      break;
+    }
+    s.addEventListener("abort", onExternalAbort, { once: true });
+  }
+  const totalTimer = controller.signal.aborted
+    ? undefined
+    : setTimeout(() => controller.abort(), totalMs);
+
   const reader = request.body.getReader();
   const decoder = new TextDecoder();
   let text = "";
   let size = 0;
-  for (;;) {
-    const step = await nextChunk(reader, signal, options.idleMs ?? READ_CAPPED_IDLE_MS);
-    if (step === TIMED_OUT) {
-      await reader.cancel().catch(() => {});
-      return TIMED_OUT;
+  let finished = false;
+  try {
+    for (;;) {
+      const step = await nextChunk(reader, controller.signal, idleMs);
+      if (step === TIMED_OUT) {
+        await reader.cancel().catch(() => {});
+        finished = true;
+        return TIMED_OUT;
+      }
+      if (step.done) {
+        finished = true;
+        break;
+      }
+      size += step.value.byteLength;
+      if (size > max) {
+        await reader.cancel().catch(() => {});
+        finished = true;
+        return null;
+      }
+      text += decoder.decode(step.value, { stream: true });
     }
-    if (step.done) break;
-    size += step.value.byteLength;
-    if (size > max) {
+    return text + decoder.decode();
+  } finally {
+    if (totalTimer !== undefined) clearTimeout(totalTimer);
+    for (const s of externalSignals) s.removeEventListener("abort", onExternalAbort);
+    if (!finished) {
       await reader.cancel().catch(() => {});
-      return null;
     }
-    text += decoder.decode(step.value, { stream: true });
+    try {
+      reader.releaseLock();
+    } catch { /* stream already released or errored */ }
   }
-  return text + decoder.decode();
 }
 
 /** The next read, or {@link TIMED_OUT} once `idleMs` passes or `signal` aborts first. */
@@ -80,8 +108,16 @@ function nextChunk(
     onAbort.resolve = () => resolve(TIMED_OUT);
     signal.addEventListener("abort", onAbort.resolve, { once: true });
   });
-  return Promise.race([reader.read(), stop]).finally(() => {
-    clearTimeout(timer);
+  const readPromise: Promise<ReadableStreamReadResult<Uint8Array> | typeof TIMED_OUT> = reader
+    .read()
+    .catch((err) => {
+      if (signal.aborted) return TIMED_OUT;
+      throw err;
+    });
+  // Suppress unhandled rejection if `stop` wins the race before `reader.read()` rejects.
+  readPromise.catch(() => {});
+  return Promise.race([readPromise, stop]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
     signal.removeEventListener("abort", onAbort.resolve);
   });
 }

@@ -43,11 +43,18 @@ let nodeStreamLoad: Promise<NodeStreamModule> | undefined;
 function loadNodeStream(): Promise<NodeStreamModule> {
   const spec = "node:stream"; // variable specifier → esbuild leaves it a runtime import
   // A shared, memoized load: created outside any request so it never carries one.
-  return (nodeStreamLoad ??= detachedFromRequest(() =>
-    import(spec).then((m) => (nodeStream = m as NodeStreamModule))
-  ));
+  if (!nodeStreamLoad) {
+    const p = detachedFromRequest(() =>
+      import(spec).then((m) => (nodeStream = m as NodeStreamModule))
+    );
+    nodeStreamLoad = p;
+    p.catch(() => {
+      if (nodeStreamLoad === p) nodeStreamLoad = undefined;
+    });
+  }
+  return nodeStreamLoad;
 }
-void loadNodeStream();
+void loadNodeStream().catch(() => {});
 
 /** The React version denext reports for compatibility (aligned with `react`'s
  * reported 19.2 surface). */
@@ -130,16 +137,16 @@ export async function renderToReadableStream(
   // error. Attaching a no-op handler marks the promise handled while a consumer
   // that DOES `await allReady` still observes the rejection through its own handler.
   ready.promise.catch(() => {});
-  // The source's `allReady` tracks RENDERING (not flushing): it rejects with the abort
-  // reason when the signal aborts before every boundary rendered — reported once here.
-  source.allReady.then(ready.resolve, (reason) => {
-    options.onError?.(reason);
-    ready.reject(reason);
-  });
-
   // Set when the consumer cancels `out` (e.g. client disconnect): a pull in flight then
   // stops quietly rather than treating the closed controller as a render error.
   const state = { cancelled: false };
+  // The source's `allReady` tracks RENDERING (not flushing): it rejects with the abort
+  // reason when the signal aborts before every boundary rendered — reported once here.
+  source.allReady.then(ready.resolve, (reason) => {
+    if (!state.cancelled) options.onError?.(reason);
+    ready.reject(reason);
+  });
+
   const out = new ReadableStream<Uint8Array>({
     pull: (c) => pullSource(reader, c, source.allReady, state),
     cancel(reason) {
@@ -298,8 +305,8 @@ export function renderToPipeableStream(
   options: RenderToPipeableStreamOptions = {},
 ): PipeableStream {
   const controller = new AbortController();
-  linkAbort(controller, options.signal);
-  const shell = startPipeableRender(node, options, controller.signal);
+  const unlinkAbort = linkAbort(controller, options.signal);
+  const shell = startPipeableRender(node, options, controller.signal, unlinkAbort);
   let piped = false;
   return {
     pipe<T extends Writable>(destination: T): T {
@@ -313,15 +320,21 @@ export function renderToPipeableStream(
     },
     abort(reason?: unknown): void {
       controller.abort(reason);
+      unlinkAbort();
     },
   };
 }
 
 /** Forward an external abort signal (already aborted, or when it fires) to `controller`. */
-function linkAbort(controller: AbortController, external: AbortSignal | undefined): void {
-  if (!external) return;
-  if (external.aborted) controller.abort(external.reason);
-  else external.addEventListener("abort", () => controller.abort(external.reason), { once: true });
+function linkAbort(controller: AbortController, external: AbortSignal | undefined): () => void {
+  if (!external) return () => {};
+  if (external.aborted) {
+    controller.abort(external.reason);
+    return () => {};
+  }
+  const onAbort = () => controller.abort(external.reason);
+  external.addEventListener("abort", onAbort, { once: true });
+  return () => external.removeEventListener("abort", onAbort);
 }
 
 /**
@@ -334,15 +347,23 @@ function startPipeableRender(
   node: VNodeChildren,
   options: RenderToPipeableStreamOptions,
   signal: AbortSignal,
+  unlinkAbort: () => void,
 ): Promise<ReactDOMServerReadableStream> {
   const shell = renderToReadableStream(node, { signal, onError: options.onError }).then(
     (stream) => {
       options.onShellReady?.();
       // `allReady` rejects on abort (already reported through onError): a no-op handler.
-      stream.allReady.then(() => options.onAllReady?.(), () => {});
+      stream.allReady.then(
+        () => {
+          unlinkAbort();
+          options.onAllReady?.();
+        },
+        () => unlinkAbort(),
+      );
       return stream;
     },
     (error) => {
+      unlinkAbort();
       options.onShellError?.(error);
       throw error;
     },
@@ -366,13 +387,19 @@ function destinationGate(
   signal: AbortSignal,
   onClosed: () => void,
 ): DestinationGate {
-  let closed = false;
+  const alreadyClosed = Boolean(
+    destination.destroyed ||
+      destination.writableEnded ||
+      (destination as { closed?: boolean }).closed,
+  );
+  let closed = alreadyClosed;
   let waiter: { resolve: () => void; reject: (reason: unknown) => void } | null = null;
   const release = () => {
     waiter?.resolve();
     waiter = null;
   };
   const onClose = () => {
+    if (closed) return;
     closed = true;
     onClosed();
     release();
@@ -381,10 +408,12 @@ function destinationGate(
     waiter?.reject(signal.reason);
     waiter = null;
   };
-  destination.on("drain", release);
-  destination.on("close", onClose);
-  destination.on("error", onClose);
-  signal.addEventListener("abort", onAbort);
+  if (!alreadyClosed) {
+    destination.on("drain", release);
+    destination.on("close", onClose);
+    destination.on("error", onClose);
+    signal.addEventListener("abort", onAbort);
+  }
   return {
     get closed() {
       return closed;
@@ -420,6 +449,10 @@ async function pumpInto(
     reader.cancel().catch(() => {}); // the client went away: stop flushing
   });
   try {
+    if (gate.closed) {
+      reader.cancel().catch(() => {});
+      return;
+    }
     for (;;) {
       const { done, value } = await reader.read();
       if (done || gate.closed) break;
@@ -468,11 +501,14 @@ export function renderToStaticNodeStream(
   }
   let bytes: Uint8Array | undefined;
   let offset = 0;
+  let failed = false;
   return new mod.Readable({
     read(this: Readable) {
+      if (failed) return;
       try {
         bytes ??= new TextEncoder().encode(renderToStringSync(node));
       } catch (error) {
+        failed = true;
         options.onError?.(error);
         this.destroy(toError(error));
         return;

@@ -302,6 +302,7 @@ export function lean(options: LeanPluginOptions = {}): DenextPlugin {
   ];
 
   let lastReport: LeanVerificationReport | null = null;
+  let reportGen = 0;
 
   return {
     name: "@denext/lean",
@@ -310,6 +311,7 @@ export function lean(options: LeanPluginOptions = {}): DenextPlugin {
 
       ctx.addPrepareStep(
         async ({ projectRoot }) => {
+          const gen = ++reportGen;
           const report = await verifyLeanProject({
             projectRoot,
             dir: options.dir,
@@ -318,7 +320,7 @@ export function lean(options: LeanPluginOptions = {}): DenextPlugin {
             allowAxioms: options.allowAxioms,
             host: options.host,
           });
-          lastReport = report;
+          if (gen === reportGen) lastReport = report;
           if (!report.configured) return;
 
           if (!report.ok) {
@@ -351,29 +353,45 @@ export function lean(options: LeanPluginOptions = {}): DenextPlugin {
       );
 
       ctx.addBuildStep(async ({ emitFile }) => {
-        if (strictForMode && lastReport && lastReport.configured && !lastReport.ok) {
-          const summary = lastReport.diagnostics.map(formatLeanDiagnostic).join("\n");
+        let report = lastReport;
+        // If `prepareStep` was skipped or crashed before setting `lastReport`, run verification
+        // now so the strict build gate can never be silently bypassed.
+        if (report === null) {
+          const gen = ++reportGen;
+          report = await verifyLeanProject({
+            projectRoot: ctx.projectRoot,
+            dir: options.dir,
+            lake: options.lake,
+            strict: strictForMode,
+            allowAxioms: options.allowAxioms,
+            host: options.host,
+          });
+          if (gen === reportGen) lastReport = report;
+        }
+        if (strictForMode && report.configured && !report.ok) {
+          const summary = report.diagnostics.map(formatLeanDiagnostic).join("\n");
           throw new LeanVerificationError(
-            lastReport.diagnostics.find((d) => d.severity === "error")?.code ?? "build_failed",
+            report.diagnostics.find((d) => d.severity === "error")?.code ?? "build_failed",
             `denext lean: build blocked by failed Lean verification:\n${summary}`,
-            lastReport,
+            report,
           );
         }
-        if (!options.attestation || !lastReport || !lastReport.configured) return;
+        // Never emit an attestation artifact when verification did not pass.
+        if (!options.attestation || !report.configured || !report.ok) return;
         const fileName = typeof options.attestation === "string"
           ? options.attestation
           : "lean-attestation.json";
         const payload = {
           schemaVersion: 1,
-          verified: lastReport.ok,
-          sourceHash: lastReport.sourceHash,
-          leanVersion: lastReport.leanVersion,
-          checkedAt: lastReport.checkedAt,
-          theorems: lastReport.theorems.map((t) => ({
+          verified: report.ok,
+          sourceHash: report.sourceHash,
+          leanVersion: report.leanVersion,
+          checkedAt: report.checkedAt,
+          theorems: report.theorems.map((t) => ({
             qualifiedName: t.qualifiedName,
             axioms: t.axioms ?? [],
           })),
-          kernels: lastReport.kernels.map((k) => ({
+          kernels: report.kernels.map((k) => ({
             name: k.name,
             leanDecl: k.leanDecl,
             file: k.file,

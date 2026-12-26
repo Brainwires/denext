@@ -55,6 +55,8 @@ export function renderToPipeableStream(
   const passThrough = new PassThrough();
   const controller = new AbortController();
   let aborted = false;
+  let finished = false;
+  let pumping = false;
   const reportError = options.onError ?? console.error;
 
   const { stream, shellReady } = createPreactStream(vnode, {
@@ -66,6 +68,7 @@ export function renderToPipeableStream(
   });
 
   const pump = async () => {
+    pumping = true;
     const reader = stream.getReader();
     try {
       for (;;) {
@@ -75,8 +78,9 @@ export function renderToPipeableStream(
           return;
         }
         if (done) {
-          options.onAllReady?.();
+          finished = true;
           passThrough.end();
+          options.onAllReady?.();
           return;
         }
         passThrough.write(value);
@@ -84,6 +88,7 @@ export function renderToPipeableStream(
     } catch (err) {
       reader.cancel().catch(() => {});
       if (!aborted && !passThrough.destroyed) {
+        finished = true;
         passThrough.destroy(err instanceof Error ? err : new Error(String(err)));
       }
     }
@@ -96,15 +101,17 @@ export function renderToPipeableStream(
     void pump();
   }, (error) => {
     if (aborted) return;
+    finished = true;
     passThrough.destroy();
     options.onShellError?.(error);
   });
 
   return {
     abort(reason = new Error("The render was aborted by the server without a reason.")) {
-      if (aborted || passThrough.writableEnded || passThrough.destroyed) return;
+      if (aborted || finished || passThrough.writableEnded || passThrough.destroyed) return;
       aborted = true;
       controller.abort(reason);
+      if (!pumping) stream.cancel(reason).catch(() => {});
       passThrough.end();
       options.onError?.(reason);
     },

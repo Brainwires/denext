@@ -50,10 +50,10 @@ let loader: RequestConfigLoader | null = null;
 const localeByRequest = new WeakMap<RequestContext, string>();
 let fallbackLocale: string | null = null;
 
-/** Read the active locale for the current request (or the module fallback). */
+/** Read the active locale for the current request (never falls back across request boundaries). */
 function activeLocale(): string | null {
   const ctx = currentContext();
-  if (ctx && localeByRequest.has(ctx)) return localeByRequest.get(ctx)!;
+  if (ctx) return localeByRequest.get(ctx) ?? null;
   return fallbackLocale;
 }
 

@@ -22,6 +22,7 @@ import type { DenextPlugin, PluginContext } from "@denext/denext/server";
 import { buildContent } from "./build.ts";
 import { createContentCommand } from "./command.ts";
 import type { MarkdownOptions } from "./markdown.ts";
+import { clearContentCache } from "./runtime.ts";
 
 export { buildContent } from "./build.ts";
 export type { ContentBuildContext, ContentBuildReport, ContentDiagnostic } from "./build.ts";
@@ -56,6 +57,7 @@ async function runAndReport(
 ): Promise<void> {
   const report = await buildContent({ projectRoot, outDir, markdown });
   if (!report.configured) return; // no content.config.ts — nothing to do
+  clearContentCache();
   if (report.diagnostics.length > 0) {
     console.error(
       `denext content: ${report.diagnostics.length} invalid entr(ies) (dropped from the store):`,

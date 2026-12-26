@@ -144,7 +144,7 @@ async function serveIsr(
   // Cache miss AFTER already seeded or explicitly invalidated via `res.revalidate()`:
   // render live instead of re-seeding the stale build-time disk artifact.
   if (st.seeded.has(key)) {
-    return await renderLiveIsr(cache, pathname, revalidate, target);
+    return await renderLiveIsr(st, cache, pathname, revalidate, target);
   }
   const seedBody = await loadSeed();
   if (seedBody === null) return null;
@@ -155,16 +155,21 @@ async function serveIsr(
 
 /** Render live after an on-demand invalidation and store the fresh 200 entry. */
 async function renderLiveIsr(
+  st: HandlerState,
   cache: PageCache,
   pathname: string,
   revalidate: number,
   target: IsrTarget,
 ): Promise<Response> {
+  const gen = (st.keyGeneration.get(target.key) ?? 0) + 1;
+  st.keyGeneration.set(target.key, gen);
   const res = await target.regen();
   if (res.status !== 200) return res;
   const body = await res.text();
-  const nextStale = Date.now() + revalidate * 1000;
-  await storeIsrEntry(cache, target.key, pathname, body, nextStale, "live");
+  if ((st.keyGeneration.get(target.key) ?? 0) === gen) {
+    const nextStale = Date.now() + revalidate * 1000;
+    await storeIsrEntry(cache, target.key, pathname, body, nextStale, "live");
+  }
   return target.respond(body);
 }
 
@@ -206,15 +211,24 @@ async function regenerate(
   target: IsrTarget,
 ): Promise<void> {
   const { key, regen, pair } = target;
+  const gen = st.keyGeneration.get(key) ?? 0;
   const nextStale = Date.now() + revalidate * 1000;
   try {
     const res = await regen();
+    // If `res.revalidate()` or a live render bumped `keyGeneration` while this background
+    // regen was in flight, never overwrite the fresher cache state.
+    if ((st.keyGeneration.get(key) ?? 0) !== gen) {
+      await res.body?.cancel().catch(() => {});
+      return;
+    }
     const ok = res.status === 200;
     const body = ok ? await res.text() : stale.body;
+    if ((st.keyGeneration.get(key) ?? 0) !== gen) return;
     await cache.set(key, { ...stale, body, status: 200, path: pathname, staleAt: nextStale });
     if (ok && pair) await refreshPairedEntry(st, cache, pathname, nextStale, pair);
   } catch (err) {
     console.error("@denext/pages-router: ISR regen failed for", pathname, err);
+    if ((st.keyGeneration.get(key) ?? 0) !== gen) return;
     try {
       await cache.set(key, { ...stale, staleAt: nextStale });
     } catch { /* cache down — nothing to do */ }
@@ -231,10 +245,16 @@ async function refreshPairedEntry(
   staleAt: number,
   pair: { key: string; regen: () => Promise<Response> },
 ): Promise<void> {
+  const pairGen = st.keyGeneration.get(pair.key) ?? 0;
   try {
     const res = await pair.regen();
+    if ((st.keyGeneration.get(pair.key) ?? 0) !== pairGen) {
+      await res.body?.cancel().catch(() => {});
+      return;
+    }
     if (res.status !== 200) return;
     const body = await res.text();
+    if ((st.keyGeneration.get(pair.key) ?? 0) !== pairGen) return;
     st.seeded.add(pair.key);
     await storeIsrEntry(cache, pair.key, pathname, body, staleAt, "pair-regen");
   } catch { /* best-effort; pair will refresh on its own next request */ }

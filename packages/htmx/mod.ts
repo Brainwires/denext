@@ -44,7 +44,12 @@ import { renderToString } from "@denext/denext";
 import { join } from "@std/path";
 import type { HtmxAttributes } from "./types.ts";
 import { htmxCommand } from "./command.ts";
-import { HTMX_RUNTIME_PATH, HTMX_VERSION } from "./constants.ts";
+import {
+  HTMX_BYTE_SIZE,
+  HTMX_INTEGRITY_SHA256,
+  HTMX_RUNTIME_PATH,
+  HTMX_VERSION,
+} from "./constants.ts";
 
 // Re-export the denext types referenced by this package's public API (and their
 // transitively-referenced members) so the generated docs are self-contained —
@@ -106,15 +111,46 @@ export interface HtmxOptions {
   path?: string;
 }
 
-/** Read the vendored htmx runtime bytes (works from a local checkout and from JSR). */
+/** Read and verify the vendored htmx runtime bytes (works from a local checkout and from JSR). */
 let runtimeBytes: Uint8Array | null = null;
-async function readRuntime(): Promise<Uint8Array> {
-  if (runtimeBytes) return runtimeBytes;
-  // `fetch` of the resolved asset URL works for both `file://` (local/dev) and
-  // `https://jsr.io/...` (published) — Deno resolves import.meta-relative URLs for both.
-  const res = await fetch(new URL("./vendor/htmx.min.js", import.meta.url));
-  runtimeBytes = new Uint8Array(await res.arrayBuffer());
-  return runtimeBytes;
+let runtimeLoad: Promise<Uint8Array> | null = null;
+
+async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", bytes as BufferSource);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function readRuntime(): Promise<Uint8Array> {
+  if (runtimeBytes) return Promise.resolve(runtimeBytes);
+  if (runtimeLoad) return runtimeLoad;
+  const p = (async () => {
+    // `fetch` of the resolved asset URL works for both `file://` (local/dev) and
+    // `https://jsr.io/...` (published) — Deno resolves import.meta-relative URLs for both.
+    const url = new URL("./vendor/htmx.min.js", import.meta.url);
+    const res = await fetch(url);
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      throw new Error(`@denext/htmx: failed to load vendored runtime (${res.status} from ${url})`);
+    }
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (bytes.byteLength !== HTMX_BYTE_SIZE) {
+      throw new Error(
+        `@denext/htmx: vendored runtime size mismatch (got ${bytes.byteLength}, expected ${HTMX_BYTE_SIZE})`,
+      );
+    }
+    const actualSha = await sha256Hex(bytes);
+    if (actualSha !== HTMX_INTEGRITY_SHA256) {
+      throw new Error(
+        `@denext/htmx: vendored runtime SHA-256 mismatch (got ${actualSha}, expected ${HTMX_INTEGRITY_SHA256})`,
+      );
+    }
+    runtimeBytes = bytes;
+    return bytes;
+  })().finally(() => {
+    if (runtimeLoad === p) runtimeLoad = null;
+  });
+  runtimeLoad = p;
+  return p;
 }
 
 /** Write the runtime under `dir` at `fileName` (a core without `emitFile`). */

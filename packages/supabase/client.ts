@@ -161,17 +161,18 @@ const SupabaseContext = createContext<SupabaseContextValue>({
 function resolveActiveUser(
   session: SupabaseSession | null,
   fallbackUser: SupabaseUser | null,
+  allowFallback: boolean,
 ): SupabaseUser | null {
-  return session ? session.user : fallbackUser;
+  return session ? session.user : (allowFallback ? fallbackUser : null);
 }
 
 function subscribeAuthState(
   client: SupabaseWasmClient,
-  onSession: (nextSession: SupabaseSession | null) => void,
+  onEvent: (event: string, nextSession: SupabaseSession | null) => void,
 ): () => void {
   const auth = client.auth();
   try {
-    const sub = auth.onAuthStateChange((_event, nextSession) => onSession(nextSession));
+    const sub = auth.onAuthStateChange((event, nextSession) => onEvent(event, nextSession));
     return () => {
       try {
         sub.unsubscribe();
@@ -206,6 +207,18 @@ export function SupabaseProvider(props: SupabaseProviderProps): VNode {
     let cancelled = false;
     let activeClient: SupabaseWasmClient | null = null;
     let unsubscribe: (() => void) | null = null;
+    // Allow SSR `fallbackUser` only until a real session or explicit `SIGNED_OUT` arrives.
+    let allowFallback = true;
+
+    // Clear any previously exposed client BEFORE creating/recreating the WASM handle so
+    // consumers can never call into a freed WASM instance.
+    setState({
+      client: null,
+      session: null,
+      user: fallbackUser,
+      loading: true,
+      error: null,
+    });
 
     createBrowserClient({
       url: props.url,
@@ -219,12 +232,15 @@ export function SupabaseProvider(props: SupabaseProviderProps): VNode {
         return;
       }
       try {
-        unsubscribe = subscribeAuthState(client, (nextSession) => {
+        unsubscribe = subscribeAuthState(client, (event, nextSession) => {
           if (cancelled) return;
+          if (event === "SIGNED_OUT" || nextSession !== null) {
+            allowFallback = false;
+          }
           setState({
             client,
             session: nextSession,
-            user: resolveActiveUser(nextSession, fallbackUser),
+            user: resolveActiveUser(nextSession, fallbackUser, allowFallback),
             loading: false,
             error: null,
           });
@@ -237,15 +253,23 @@ export function SupabaseProvider(props: SupabaseProviderProps): VNode {
     }).catch((err: unknown) => {
       if (cancelled) return;
       const error = err instanceof Error ? err : new Error(String(err));
-      setState((prev) => ({ ...prev, loading: false, error }));
+      setState({
+        client: null,
+        session: null,
+        user: allowFallback ? fallbackUser : null,
+        loading: false,
+        error,
+      });
     });
 
     return () => {
       cancelled = true;
+      setState((prev) => (prev.client === activeClient ? { ...prev, client: null } : prev));
       try {
         unsubscribe?.();
       } finally {
         activeClient?.free?.();
+        activeClient = null;
       }
     };
   }, [props.url, props.anonKey, props.wasmPath]);

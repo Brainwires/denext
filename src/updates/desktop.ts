@@ -40,7 +40,7 @@ type Found =
   | { readonly kind: "skip" }
   | { readonly kind: "current" }
   | { readonly kind: "update"; readonly update: AvailableUpdate }
-  | { readonly kind: "superseded" }
+  | { readonly kind: "superseded"; readonly fallback?: AvailableUpdate }
   | { readonly kind: "failed"; readonly failure: UpdateFailure };
 
 /** A string field, or `fallback`. */
@@ -123,8 +123,9 @@ async function checkAll(
  * overlays of another bundle at launch anyway). The overlay becomes `superseded`.
  */
 function supersede(map: Map<DesktopTarget, Found>): Map<DesktopTarget, Found> {
-  if (map.get("app")?.kind === "update" && map.get("ui")?.kind === "update") {
-    map.set("ui", { kind: "superseded" });
+  const ui = map.get("ui");
+  if (map.get("app")?.kind === "update" && ui?.kind === "update") {
+    map.set("ui", { kind: "superseded", fallback: ui.update });
   }
   return map;
 }
@@ -192,7 +193,17 @@ async function install(
   } catch (err) {
     return { kind: "failed", failure: failureOf(target, err) };
   }
-  if (staged?.state !== "ready") return { kind: "current" };
+  if (staged?.state === "up-to-date") return { kind: "current" };
+  if (staged?.state !== "ready") {
+    return {
+      kind: "failed",
+      failure: {
+        target,
+        code: typeof staged?.state === "string" ? staged.state : "failed",
+        message: `unexpected download state: ${String(staged?.state ?? "unknown")}`,
+      },
+    };
+  }
   const version = str(staged.version, update.version);
   onProgress({ target, stage: "ready", version });
   onProgress({ target, stage: "applying", version });
@@ -237,6 +248,8 @@ export async function applyDesktop(
   const stop = forwardProgress(runId, onProgress);
   const applied: AvailableUpdate[] = [];
   let restartRequired = false;
+  let uiFallback: AvailableUpdate | null = null;
+  let appFailed = false;
   try {
     for (const [target, f] of map) {
       const outcome: Installed | Found = f.kind === "update"
@@ -249,9 +262,12 @@ export async function applyDesktop(
           onProgress({ target, stage: "done", version: outcome.update.version });
           break;
         case "relaunching":
-          // The app is quitting to swap itself: nothing after this runs.
+          // Stop progress forwarding before entering the terminal relaunch wait so no
+          // listener leaks while the process exits.
+          stop();
           return await new Promise<never>(() => {});
         case "failed":
+          if (target === "app") appFailed = true;
           failures.push(outcome.failure);
           onProgress({
             target,
@@ -261,7 +277,8 @@ export async function applyDesktop(
           });
           break;
         case "superseded":
-          // The full-app update below brings its own UI.
+          // Hold the UI update as a fallback in case the full-app update below fails.
+          if (target === "ui" && outcome.fallback) uiFallback = outcome.fallback;
           onProgress({ target, stage: "up-to-date", code: "superseded" });
           break;
         case "current":
@@ -269,6 +286,24 @@ export async function applyDesktop(
           // Nothing newer, or a target this app does not update (no config for it).
           onProgress({ target, stage: "up-to-date" });
           break;
+      }
+    }
+    // If the full-app update failed, fall back to installing the UI overlay that was on offer
+    // rather than losing it to a premature `superseded` state.
+    if (appFailed && uiFallback) {
+      const fallbackOutcome = await install("ui", uiFallback, runId, onProgress);
+      if (fallbackOutcome.kind === "applied") {
+        applied.push(fallbackOutcome.update);
+        restartRequired ||= fallbackOutcome.restart;
+        onProgress({ target: "ui", stage: "done", version: fallbackOutcome.update.version });
+      } else if (fallbackOutcome.kind === "failed") {
+        failures.push(fallbackOutcome.failure);
+        onProgress({
+          target: "ui",
+          stage: "failed",
+          error: fallbackOutcome.failure.message,
+          code: fallbackOutcome.failure.code,
+        });
       }
     }
   } finally {

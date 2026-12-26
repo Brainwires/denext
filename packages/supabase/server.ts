@@ -293,24 +293,74 @@ export async function createServerClient(
     throw err;
   }
 
+  let disposed = false;
+  const authHandles = new Set<SupabaseWasmAuthClient>();
+  const ensureLive = () => {
+    if (disposed) {
+      throw new Error("@denext/supabase/server: server client has been disposed");
+    }
+  };
+
   return {
-    client,
-    ssr,
-    auth: () => ssr.auth(),
-    initializeSession: () => ssr.initializeSession(),
-    verifiedUser: () => ssr.verifiedUser(),
-    verifiedClaims: () => ssr.verifiedClaims(),
-    hydrationSession: (includeAccessToken = false) => ssr.hydrationSession(includeAccessToken),
-    handlePkceCallback: (query, defaultNext = "/") => ssr.handlePkceCallback(query, defaultNext),
-    setCookieHeaders: () => ssr.setCookieHeaders(),
-    cookieWrites: () => ssr.cookieWrites(),
+    get client() {
+      ensureLive();
+      return client;
+    },
+    get ssr() {
+      ensureLive();
+      return ssr;
+    },
+    auth() {
+      ensureLive();
+      const handle = ssr.auth();
+      authHandles.add(handle);
+      return handle;
+    },
+    initializeSession() {
+      ensureLive();
+      return ssr.initializeSession();
+    },
+    verifiedUser() {
+      ensureLive();
+      return ssr.verifiedUser();
+    },
+    verifiedClaims() {
+      ensureLive();
+      return ssr.verifiedClaims();
+    },
+    hydrationSession(includeAccessToken = false) {
+      ensureLive();
+      return ssr.hydrationSession(includeAccessToken);
+    },
+    handlePkceCallback(query, defaultNext = "/") {
+      ensureLive();
+      return ssr.handlePkceCallback(query, defaultNext);
+    },
+    setCookieHeaders() {
+      ensureLive();
+      return ssr.setCookieHeaders();
+    },
+    cookieWrites() {
+      ensureLive();
+      return ssr.cookieWrites();
+    },
     applyHeaders(headers: Headers) {
+      ensureLive();
       for (const raw of ssr.setCookieHeaders()) headers.append("set-cookie", raw);
     },
     applyToResponse(response: Response) {
+      ensureLive();
       return appendCookiesToResponse(response, ssr.setCookieHeaders());
     },
     dispose() {
+      if (disposed) return;
+      disposed = true;
+      for (const h of authHandles) {
+        try {
+          h.free?.();
+        } catch { /* best-effort cleanup */ }
+      }
+      authHandles.clear();
       try {
         client.free?.();
       } finally {

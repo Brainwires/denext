@@ -67,8 +67,9 @@ interface Chunk {
   children: VNodeChildren;
 }
 
-/** A region's updates, over the children (`base`) they were applied to. */
+/** A region's updates, over the page generation & base children they were applied to. */
 interface RegionState {
+  gen: number;
   base: VNodeChildren;
   chunks: Chunk[];
 }
@@ -86,6 +87,53 @@ interface ActiveRegion {
 
 const ACTIVE = new Map<string, ActiveRegion>();
 let updates = 0;
+/** Incremented on every non-partial full-page navigation so regions reset across pages. */
+let pageGen = 0;
+/** True while `pushNavigation()` calls `emit()` so partial nav does not bump `pageGen`. */
+let inPartialEmit = false;
+
+function isVNodeLike(v: object): v is VNode {
+  return "type" in v && "props" in v;
+}
+
+function sameProps(
+  pa: Record<string, unknown>,
+  pb: Record<string, unknown>,
+  depth: number,
+): boolean {
+  const ka = Object.keys(pa);
+  if (ka.length !== Object.keys(pb).length) return false;
+  for (const k of ka) {
+    if (!Object.hasOwn(pb, k)) return false;
+    const eq = k === "children" ? sameChildren(pa[k], pb[k], depth + 1) : Object.is(pa[k], pb[k]);
+    if (!eq) return false;
+  }
+  return true;
+}
+
+/** Structural equality for VNode children so parent re-renders preserve partial regions. */
+function sameChildren(a: unknown, b: unknown, depth = 0): boolean {
+  if (Object.is(a, b)) return true;
+  if (depth > 16 || typeof a !== "object" || typeof b !== "object" || a === null || b === null) {
+    return false;
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length &&
+      a.every((item, idx) => sameChildren(item, b[idx], depth + 1));
+  }
+  if (!isVNodeLike(a) || !isVNodeLike(b)) return false;
+  if (a.type !== b.type || a.key !== b.key) return false;
+  return sameProps(
+    (a.props ?? {}) as Record<string, unknown>,
+    (b.props ?? {}) as Record<string, unknown>,
+    depth,
+  );
+}
+
+/** Whether `state` still applies to the current page generation & base children. */
+function matchesBase(state: RegionState, base: VNodeChildren): boolean {
+  return state.gen === pageGen && sameChildren(state.base, base);
+}
 
 /** A region's content with one update merged in, the way `mode` says. */
 function merged(
@@ -95,10 +143,14 @@ function merged(
   children: VNodeChildren,
   key: string | null,
 ): RegionState {
-  const current = prev && prev.base === base ? prev.chunks : [{ key: "", children: base }];
-  if (mode === "replace") return { base, chunks: [{ key: key ?? "", children }] };
+  const current = prev && matchesBase(prev, base) ? prev.chunks : [{ key: "", children: base }];
+  if (mode === "replace") return { gen: pageGen, base, chunks: [{ key: key ?? "", children }] };
   const chunk = { key: key ?? `u${++updates}`, children };
-  return { base, chunks: mode === "append" ? [...current, chunk] : [chunk, ...current] };
+  return {
+    gen: pageGen,
+    base,
+    chunks: mode === "append" ? [...current, chunk] : [chunk, ...current],
+  };
 }
 
 /**
@@ -113,12 +165,13 @@ export function Partial(props: PartialProps): VNode {
   const [state, setState] = useState<RegionState | null>(null);
   const latest = useRef(props);
   latest.current = props;
-  const shown = state && state.base === props.children ? state : null;
+  const shown = state && matchesBase(state, props.children) ? state : null;
   const committed = useRef(shown);
   committed.current = shown;
   useEffect(() => {
     installPartialNavigation();
-    const canRestore = (s: RegionState | null) => s === null || s.base === latest.current.children;
+    const canRestore = (s: RegionState | null) =>
+      s === null || matchesBase(s, latest.current.children);
     const region: ActiveRegion = {
       apply: (mode, children, key) =>
         setState((prev) => merged(prev, latest.current.children, mode, children, key)),
@@ -277,6 +330,8 @@ function mergeStylesheet(head: HTMLHeadElement, attrs: [string, string][]): Prom
   const loaded = new Promise<void>((resolve) => {
     const done = () => {
       clearTimeout(timer);
+      link.removeEventListener?.("load", done);
+      link.removeEventListener?.("error", done);
       resolve();
     };
     const timer = setTimeout(done, STYLESHEET_WAIT_MS);
@@ -487,21 +542,56 @@ interface PartialRequest {
   transition?: boolean;
 }
 
+/** Monotonic navigation token and active AbortController so overlapping fetches cannot race. */
+let partialNavSeq = 0;
+let activePartialController: AbortController | null = null;
+
+/** Cancel any in-flight partial navigation and advance the monotonic token. */
+function beginPartialNav(): { token: number; controller: AbortController } {
+  activePartialController?.abort();
+  const controller = new AbortController();
+  activePartialController = controller;
+  return { token: ++partialNavSeq, controller };
+}
+
 /**
  * Fetch a partial request and apply its partials. An answer with no partials follows the redirect
  * it took, else navigates the whole page instead (a link or a GET form), as a full load would.
+ * Returns `true` when this navigation committed, `false` when superseded or redirected away.
  */
-async function fetchPartials(req: PartialRequest): Promise<void> {
+async function fetchPartials(req: PartialRequest): Promise<boolean> {
+  const { token, controller } = beginPartialNav();
   const partial = new URL(req.partial);
   partial.searchParams.set(PARTIAL_SEARCH_PARAM, "true");
-  const res = await fetch(partial, { ...req.init, headers: { "x-denext-nav": "1" } });
-  if (loadedElsewhere(res)) return;
+  let res: Response;
+  try {
+    res = await fetch(partial, {
+      ...req.init,
+      signal: controller.signal,
+      headers: { "x-denext-nav": "1" },
+    });
+  } catch (err) {
+    if (token !== partialNavSeq || controller.signal.aborted) return false;
+    throw err;
+  }
+  if (token !== partialNavSeq || controller.signal.aborted) {
+    void res.body?.cancel();
+    return false;
+  }
+  if (loadedElsewhere(res)) return false;
   const url = landedUrl(req.url, res);
   const answer = await readAnswer(res);
-  if (answer && answer.found.length > 0) return commitAnswer(req, url, answer);
-  if (res.redirected) location.href = url.href;
-  else if (req.navigate && req.init?.method !== "post") await navigate(url.href);
-  else throw new Error(`denext/fresh: no <Partial> in the answer from ${partial.pathname}`);
+  if (token !== partialNavSeq || controller.signal.aborted) return false;
+  if (answer && answer.found.length > 0) return await commitAnswer(req, url, answer, token);
+  if (res.redirected) {
+    location.href = url.href;
+    return false;
+  }
+  if (req.navigate && req.init?.method !== "post") {
+    await navigate(url.href);
+    return false;
+  }
+  throw new Error(`denext/fresh: no <Partial> in the answer from ${partial.pathname}`);
 }
 
 /**
@@ -540,29 +630,48 @@ function sameOrigin(url: URL): boolean {
  * Commit an answer: record the regions and head of the entry a push leaves, merge its head
  * (waiting for new stylesheets), swap the regions (in a view transition when asked), then the history entry.
  */
-async function commitAnswer(req: PartialRequest, url: URL, answer: PartialAnswer): Promise<void> {
+async function commitAnswer(
+  req: PartialRequest,
+  url: URL,
+  answer: PartialAnswer,
+  token: number,
+): Promise<boolean> {
+  if (token !== partialNavSeq) return false;
   // The entry a push leaves is recorded before the head merges: its title and metas as it showed.
   const entry = markEntry();
   if (req.navigate && !req.replace && url.href !== location.href) remember(entry);
   await Promise.all(mergeHead(answer.head));
+  if (token !== partialNavSeq) return false;
   await swap(() => {
+    if (token !== partialNavSeq) return;
     applyFound(answer.found);
     if (answer.title) document.title = answer.title;
   }, req.transition === true);
-  pushNavigation(req, url);
+  if (token !== partialNavSeq) return false;
+  pushNavigation(req, url, entry);
+  return true;
 }
 
 /** A navigation's history entry (a new URL only) and the location hooks' update. */
-function pushNavigation(req: PartialRequest, url: URL): void {
+function pushNavigation(req: PartialRequest, url: URL, fromEntry: string): void {
   if (!req.navigate) return;
-  if (url.href === location.href) return emit();
-  if (req.replace) history.replaceState(entryState(currentEntry!), "", url.href);
+  const emitPartial = () => {
+    inPartialEmit = true;
+    try {
+      emit();
+    } finally {
+      inPartialEmit = false;
+    }
+  };
+  if (url.href === location.href) return emitPartial();
+  const baseEntry = currentEntry ?? fromEntry;
+  if (req.replace) history.replaceState(entryState(baseEntry), "", url.href);
   else {
     // As Fresh does: the entry left keeps its scroll position, the new one starts at the top.
-    history.replaceState(entryState(currentEntry!, scrollPosition()), "", location.href);
+    history.replaceState(entryState(baseEntry, scrollPosition()), "", location.href);
     history.pushState(entryState(currentEntry = newEntryId(), { x: 0, y: 0 }), "", url.href);
   }
-  emit();
+  emitPartial();
 }
 
 /** The window's scroll position. */
@@ -678,6 +787,10 @@ function claimPop(href: string, event: Event): boolean {
   const state = (event as PopStateEvent).state;
   const id = entryOf(state);
   if (id === null) return false;
+  // Supersede any in-flight partial fetch before restoring or re-fetching the popped entry.
+  activePartialController?.abort();
+  activePartialController = null;
+  partialNavSeq++;
   if (currentEntry !== null && entryOf(history.state) !== currentEntry) remember(currentEntry);
   const snap = SNAPSHOTS.get(id);
   if (snap) {
@@ -689,7 +802,9 @@ function claimPop(href: string, event: Event): boolean {
   currentEntry = id;
   const url = new URL(href);
   void fetchPartials({ url, partial: url, navigate: false }).then(
-    () => restoreScroll(state),
+    (committed) => {
+      if (committed) restoreScroll(state);
+    },
     () => navigate(href, { history: false, scroll: false }),
   );
   return true;
@@ -712,6 +827,7 @@ function installPopClaim(): void {
 
 /** The link a click inside a client-nav subtree claimed, until denext's navigation asks. */
 let claimed: { href: string; partial: string | null; transition: boolean } | null = null;
+let claimedTimer: ReturnType<typeof setTimeout> | undefined;
 
 /**
  * A click on a same-origin link in a client-nav subtree: claim it. denext's own link handling
@@ -719,15 +835,26 @@ let claimed: { href: string; partial: string | null; transition: boolean } | nul
  * before it navigates; the blocker answers the claimed link with a partial navigation instead.
  */
 function onClickCapture(e: MouseEvent): void {
+  if (
+    e.defaultPrevented ||
+    (e.button !== undefined && e.button !== 0) ||
+    e.metaKey || e.ctrlKey || e.shiftKey || e.altKey
+  ) {
+    return;
+  }
   const a = (e.target as Element | null)?.closest?.("a");
   const raw = a?.getAttribute("href");
   if (!a || raw == null || raw.startsWith("#") || !clientNavEnabled(a)) return;
+  if (claimedTimer !== undefined) clearTimeout(claimedTimer);
   claimed = {
     href: a.href,
     partial: a.getAttribute(PARTIAL_ATTR),
     transition: viewTransitionFor(a),
   };
-  setTimeout(() => (claimed = null), 0);
+  claimedTimer = setTimeout(() => {
+    claimed = null;
+    claimedTimer = undefined;
+  }, 0);
 }
 
 /** denext's soft-nav blocker: a claimed link navigates by its partials. */
@@ -735,12 +862,18 @@ function partialLinkBlocker(href: string): boolean {
   const link = claimed;
   if (link === null || link.href !== href) return false;
   claimed = null;
+  if (claimedTimer !== undefined) {
+    clearTimeout(claimedTimer);
+    claimedTimer = undefined;
+  }
   const url = new URL(href);
   const partial = new URL(link.partial ?? href, location.href);
   if (!sameOrigin(partial) || !sameOrigin(url)) return false;
   void fetchPartials({ url, partial, navigate: true, transition: link.transition })
     .then(
-      () => scrollTo({ left: 0, top: 0, behavior: "instant" }),
+      (committed) => {
+        if (committed) scrollTo({ left: 0, top: 0, behavior: "instant" });
+      },
       () => (location.href = href), // the fetch failed: load the page in full
     );
   return true;
@@ -757,7 +890,12 @@ function onClick(e: MouseEvent): void {
   if (partial === null || !clientNavEnabled(button)) return;
   const url = new URL(partial, location.href);
   if (!sameOrigin(url)) return;
-  void fetchPartials({ url, partial: url, navigate: false, transition: viewTransitionFor(button) });
+  void fetchPartials({
+    url,
+    partial: url,
+    navigate: false,
+    transition: viewTransitionFor(button),
+  }).catch(() => {});
 }
 
 /** A form submission a partial request takes: its method, partial URL and action URL. */
@@ -805,11 +943,13 @@ function onSubmit(e: SubmitEvent): void {
   const transition = viewTransitionFor(submitter) || viewTransitionFor(form);
   if (method === "post") {
     const init = { method: "post", body: data };
-    void fetchPartials({ url, partial, navigate: true, replace: true, init, transition });
+    void fetchPartials({ url, partial, navigate: true, replace: true, init, transition })
+      .catch(() => {});
     return;
   }
   for (const [k, v] of data) if (typeof v === "string") partial.searchParams.append(k, v);
-  void fetchPartials({ url, partial, navigate: true, replace: true, transition });
+  void fetchPartials({ url, partial, navigate: true, replace: true, transition })
+    .catch(() => {});
 }
 
 let installed = false;
@@ -825,6 +965,11 @@ function installPartialNavigation(): void {
   installPopClaim();
   // Any other navigation (the router's own) moves to an entry this did not mark, or re-marks it.
   subscribeLocation(() => {
+    if (inPartialEmit) return;
+    pageGen++;
+    activePartialController?.abort();
+    activePartialController = null;
+    partialNavSeq++;
     if (entryOf(history.state) !== currentEntry) currentEntry = entryOf(history.state);
   });
 }

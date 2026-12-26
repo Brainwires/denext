@@ -72,17 +72,22 @@ interface PendingCall {
  *
  * @param options Worker executable path and timeout configuration.
  */
+interface WorkerInstance {
+  readonly child: Deno.ChildProcess;
+  readonly writer: WritableStreamDefaultWriter<Uint8Array>;
+  readonly pending: Map<number, PendingCall>;
+  readerDone: Promise<void>;
+  dead: boolean;
+}
+
 export function createLeanWorkerKernel(options: LeanWorkerKernelOptions): LeanKernelClient {
   const timeoutMs = options.timeoutMs ?? 5000;
-  let child: Deno.ChildProcess | null = null;
-  let writer: WritableStreamDefaultWriter<Uint8Array> | null = null;
-  let readerDone: Promise<void> | null = null;
+  let current: WorkerInstance | null = null;
   let nextId = 1;
   let closed = false;
-  const pending = new Map<number, PendingCall>();
   const encoder = new TextEncoder();
 
-  function failAll(err: Error): void {
+  function failAll(pending: Map<number, PendingCall>, err: Error): void {
     for (const [id, p] of pending) {
       clearTimeout(p.timer);
       pending.delete(id);
@@ -90,11 +95,11 @@ export function createLeanWorkerKernel(options: LeanWorkerKernelOptions): LeanKe
     }
   }
 
-  function ensureStarted(): void {
+  function ensureStarted(): WorkerInstance {
     if (closed) {
       throw new LeanRuntimeError("worker_exited", "Lean worker client has been closed");
     }
-    if (child) return;
+    if (current && !current.dead) return current;
     const cmd = new Deno.Command(options.executable, {
       args: [...(options.args ?? [])],
       ...(options.cwd ? { cwd: options.cwd } : {}),
@@ -102,9 +107,9 @@ export function createLeanWorkerKernel(options: LeanWorkerKernelOptions): LeanKe
       stdout: "piped",
       stderr: "piped",
     });
-    child = cmd.spawn();
-    writer = child.stdin.getWriter();
-
+    const child = cmd.spawn();
+    const writer = child.stdin.getWriter();
+    const pending = new Map<number, PendingCall>();
     const reader = child.stdout.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
@@ -131,7 +136,15 @@ export function createLeanWorkerKernel(options: LeanWorkerKernelOptions): LeanKe
       }
     }
 
-    readerDone = (async () => {
+    const inst: WorkerInstance = {
+      child,
+      writer,
+      pending,
+      readerDone: Promise.resolve(),
+      dead: false,
+    };
+    current = inst;
+    inst.readerDone = (async () => {
       try {
         while (true) {
           const { value, done } = await reader.read();
@@ -144,30 +157,38 @@ export function createLeanWorkerKernel(options: LeanWorkerKernelOptions): LeanKe
           }
         }
       } catch (err) {
-        failAll(new LeanRuntimeError("protocol_error", `Lean worker stream error: ${String(err)}`));
+        failAll(
+          pending,
+          new LeanRuntimeError("protocol_error", `Lean worker stream error: ${String(err)}`),
+        );
       } finally {
-        const w = writer;
-        writer = null;
-        if (w) await w.close().catch(() => {});
-        const c = child;
-        child = null;
-        if (c) await c.status.catch(() => {});
-        failAll(new LeanRuntimeError("worker_exited", "Lean worker process exited unexpectedly"));
+        // Atomically detach this worker (both child & writer) before awaiting teardown so
+        // concurrent `call()`s spawn a fresh worker and never touch this dying worker or its
+        // `pending` map.
+        inst.dead = true;
+        if (current === inst) current = null;
+        failAll(
+          pending,
+          new LeanRuntimeError("worker_exited", "Lean worker process exited unexpectedly"),
+        );
+        await writer.close().catch(() => {});
+        await child.status.catch(() => {});
       }
     })();
 
     // Drain stderr silently so the child never blocks on a full pipe.
     child.stderr.cancel().catch(() => {});
+    return inst;
   }
 
   return {
     async call<TIn, TOut>(kernelName: string, input: TIn): Promise<TOut> {
-      ensureStarted();
+      const inst = ensureStarted();
       const id = nextId++;
       const payload = JSON.stringify({ id, kernel: kernelName, input }) + "\n";
       return await new Promise<TOut>((resolve, reject) => {
         const timer = setTimeout(() => {
-          pending.delete(id);
+          inst.pending.delete(id);
           reject(
             new LeanRuntimeError(
               "timeout",
@@ -175,41 +196,33 @@ export function createLeanWorkerKernel(options: LeanWorkerKernelOptions): LeanKe
             ),
           );
         }, timeoutMs);
-        pending.set(id, {
+        inst.pending.set(id, {
           resolve: (v) => resolve(v as TOut),
           reject,
           timer,
         });
-        writer!.write(encoder.encode(payload)).catch((err) => {
+        inst.writer.write(encoder.encode(payload)).catch((err) => {
           clearTimeout(timer);
-          pending.delete(id);
+          inst.pending.delete(id);
           reject(new LeanRuntimeError("protocol_error", String(err)));
         });
       });
     },
     async close(): Promise<void> {
       closed = true;
-      failAll(new LeanRuntimeError("worker_exited", "Lean worker client closed"));
-      if (writer) {
-        const w = writer;
-        writer = null;
-        await w.close().catch(() => {});
+      const inst = current;
+      current = null;
+      if (!inst) return;
+      inst.dead = true;
+      failAll(inst.pending, new LeanRuntimeError("worker_exited", "Lean worker client closed"));
+      await inst.writer.close().catch(() => {});
+      try {
+        inst.child.kill("SIGTERM");
+      } catch {
+        // already exited
       }
-      if (child) {
-        const c = child;
-        child = null;
-        try {
-          c.kill("SIGTERM");
-        } catch {
-          // already exited
-        }
-        await c.status.catch(() => {});
-      }
-      if (readerDone) {
-        const done = readerDone;
-        readerDone = null;
-        await done;
-      }
+      await inst.child.status.catch(() => {});
+      await inst.readerDone;
     },
   };
 }

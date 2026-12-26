@@ -109,9 +109,12 @@ async function matchApi(
     const onRevalidate = async (path: string): Promise<void> => {
       const stripped = stripBase(st, path.split(/[?#]/, 1)[0]) ?? path.split(/[?#]/, 1)[0];
       const norm = stripped.length > 1 && stripped.endsWith("/") ? stripped.slice(0, -1) : stripped;
-      // Mark both HTML and soft-nav JSON keys as superseded so the next request renders live
-      // rather than re-seeding the stale build-time disk files.
-      for (const k of isrKeys(norm)) st.seeded.add(k);
+      // Mark both HTML and soft-nav JSON keys as superseded and bump their generation so any
+      // in-flight background `regenerate()` cannot overwrite the fresher revalidation.
+      for (const k of isrKeys(norm)) {
+        st.seeded.add(k);
+        st.keyGeneration.set(k, (st.keyGeneration.get(k) ?? 0) + 1);
+      }
       await (st.opts.pageCache ? st.opts.pageCache.revalidatePath(norm) : revalidatePath(norm));
     };
     return await runApiRoute(mod, request, params, url, onRevalidate);

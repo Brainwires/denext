@@ -397,7 +397,10 @@ export function graphql(options: GraphqlOptions): DenextPlugin {
       }
 
       const wsDeps = socketDeps(options.websocket, {
-        getYoga: () => getYoga(),
+        getYoga: () => {
+          if (stale) reload();
+          return getYoga();
+        },
         maxBodyBytes,
         acquire: () => connections.acquire(),
       });
@@ -727,7 +730,24 @@ function endOnAbort<T>(source: AsyncIterable<T>, signal: AbortSignal): AsyncIter
   else signal.addEventListener("abort", onAbort, { once: true });
   const release = () => signal.removeEventListener("abort", onAbort);
   const wrapped: AsyncIterableIterator<T> = {
-    next: () => (signal.aborted ? ended : Promise.race([it.next(), ended])),
+    next: () => {
+      if (signal.aborted) {
+        release();
+        return ended;
+      }
+      const step = it.next();
+      step.catch(() => {});
+      return Promise.race([step, ended]).then(
+        (res) => {
+          if (res.done) release();
+          return res;
+        },
+        (err) => {
+          release();
+          throw err;
+        },
+      );
+    },
     return: (value?: unknown) => {
       release();
       return it.return ? it.return(value) : Promise.resolve(done);
@@ -745,10 +765,13 @@ function endOnAbort<T>(source: AsyncIterable<T>, signal: AbortSignal): AsyncIter
 function once<T>(fn: () => Promise<T>): () => Promise<T> {
   let p: Promise<T> | null = null;
   return () => {
-    p ??= fn().catch((err) => {
-      p = null;
-      throw err;
-    });
+    if (!p) {
+      const pending = fn().catch((err) => {
+        if (p === pending) p = null;
+        throw err;
+      });
+      p = pending;
+    }
     return p;
   };
 }

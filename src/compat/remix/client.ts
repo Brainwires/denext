@@ -102,16 +102,32 @@ function subscribeActionData(listener: () => void): () => void {
 
 /** Remix navigation states. */
 export type NavigationState = "idle" | "loading" | "submitting";
-interface NavState {
+type NavMachine =
+  | { state: "idle" }
+  | {
+    state: "submitting";
+    id: number;
+    formData: FormData;
+    formAction: string;
+    formMethod: string;
+  };
+let navMachine: NavMachine = { state: "idle" };
+let navSubmissionSeq = 0;
+let navStateSnapshot: {
   state: NavigationState;
   formData?: FormData;
   formAction?: string;
   formMethod?: string;
-}
-let navState: NavState = { state: "idle" };
+} = { state: "idle" };
 const navListeners = new Set<() => void>();
-function setNavState(next: NavState): void {
-  navState = next;
+function setNavMachine(next: NavMachine): void {
+  navMachine = next;
+  navStateSnapshot = next.state === "idle" ? { state: "idle" } : {
+    state: next.state,
+    formData: next.formData,
+    formAction: next.formAction,
+    formMethod: next.formMethod,
+  };
   for (const l of navListeners) l();
 }
 function subscribeNav(listener: () => void): () => void {
@@ -132,8 +148,8 @@ const mountedMatches = new Map<
   string,
   { params: Record<string, string>; data: unknown; token?: string }
 >();
-/** Set by a submission so the revalidation right after it carries the form context. One-shot. */
-let pendingFormContext: { method: string; action: string } | null = null;
+/** Set by a submission so the revalidation right after it carries the form context. Scoped by `from`. */
+let pendingFormContext: { id: number; method: string; action: string; from: string } | null = null;
 
 /**
  * Build the soft-nav revalidation request from the mounted routes: the ids being offered, the
@@ -199,9 +215,11 @@ export function buildRevalidationRequest(
 if (isBrowser) {
   setNavRequestProvider(() => {
     const from = typeof location !== "undefined" ? location.pathname + location.search : "";
-    const req = buildRevalidationRequest(mountedMatches, from, pendingFormContext);
-    pendingFormContext = null; // one-shot: only the revalidation immediately after a submit
-    return req;
+    const matched = pendingFormContext && pendingFormContext.from === from
+      ? { method: pendingFormContext.method, action: pendingFormContext.action }
+      : null;
+    pendingFormContext = null; // one-shot: consumed or dropped if location changed
+    return buildRevalidationRequest(mountedMatches, from, matched);
   });
 }
 
@@ -487,7 +505,11 @@ function sameOriginPath(href: string): string {
  * (backed by denext's global soft-navigation signal). Idle otherwise.
  */
 export function useNavigation(): Navigation {
-  const submission = useSyncExternalStore(subscribeNav, () => navState, () => navState);
+  const submission = useSyncExternalStore(
+    subscribeNav,
+    () => navStateSnapshot,
+    () => navStateSnapshot,
+  );
   const navHref = useSyncExternalStore(subscribeNavigating, getNavigatingHref, () => null);
   // A submission takes precedence and stays "submitting" through its own revalidation.
   if (submission.state !== "idle") return submission;
@@ -547,22 +569,36 @@ async function runRouteAction(
   router: { refresh: () => void },
 ): Promise<unknown> {
   if (!route?.formAction) return undefined;
-  setNavState({ state: "submitting", formData, formAction: route.id, formMethod: "post" });
+  const id = ++navSubmissionSeq;
+  setNavMachine({
+    state: "submitting",
+    id,
+    formData,
+    formAction: route.id,
+    formMethod: "post",
+  });
   try {
     const result = await route.formAction(formData);
+    // Ignore stale results if a newer submission superseded this one.
+    if (navSubmissionSeq !== id) return result;
     setActionData(route.id, result);
-    // The revalidation right after a submit carries the form context, so a route's
-    // `shouldRevalidate` can decide based on `formMethod`/`formAction` (Remix parity).
+    // The revalidation right after a submit carries the form context, scoped to the current
+    // URL so an unrelated navigation cannot hijack it.
     if (isBrowser) {
+      const from = typeof location !== "undefined" ? location.pathname + location.search : "";
       pendingFormContext = {
+        id,
         method: "post",
         action: typeof location !== "undefined" ? location.pathname : "",
+        from,
       };
     }
     router.refresh();
     return result;
   } finally {
-    setNavState({ state: "idle" });
+    if (navMachine.state === "submitting" && navMachine.id === id) {
+      setNavMachine({ state: "idle" });
+    }
   }
 }
 
@@ -626,12 +662,14 @@ function firstLoaderData(items: Iterable<unknown>): unknown {
  * route answers with JSON (returned as-is); a page route answers with a Flight payload,
  * from which the target route's `loaderData` is extracted. Returns `undefined` on error.
  */
-async function fetchRouteData(href: string): Promise<unknown> {
+async function fetchRouteData(href: string, signal?: AbortSignal): Promise<unknown> {
   try {
     const res = await fetch(href, {
       headers: { "x-denext-nav": "1", "accept": "application/json" },
       credentials: "same-origin",
+      signal,
     });
+    if (signal?.aborted) return undefined;
     if (res.headers.get("x-denext-flight") === "1") return findLoaderData(await res.json());
     const type = res.headers.get("content-type") ?? "";
     if (type.includes("application/json")) return await res.json();
@@ -670,6 +708,7 @@ export interface FetcherSnapshot<T = unknown> {
 }
 
 const fetcherRegistry = new Map<string, FetcherSnapshot>();
+const fetcherOwners = new Map<string, Map<symbol, Omit<FetcherSnapshot, "key">>>();
 const fetchersListeners = new Set<() => void>();
 let fetchersSnapshot: FetcherSnapshot[] = [];
 
@@ -677,6 +716,45 @@ let fetchersSnapshot: FetcherSnapshot[] = [];
 function publishFetchers(): void {
   fetchersSnapshot = [...fetcherRegistry.values()].filter((f) => f.state !== "idle");
   for (const l of fetchersListeners) l();
+}
+
+/** Derive the aggregate snapshot for a shared fetcher key across all mounted owners. */
+function syncOwnedFetcherKey(key: string): void {
+  const owners = fetcherOwners.get(key);
+  if (!owners || owners.size === 0) {
+    fetcherOwners.delete(key);
+    if (fetcherRegistry.delete(key)) publishFetchers();
+    return;
+  }
+  let chosen: Omit<FetcherSnapshot, "key"> | undefined;
+  for (const snap of owners.values()) {
+    if (snap.state !== "idle") chosen = snap;
+    else if (!chosen) chosen = snap;
+  }
+  if (!chosen || (chosen.state === "idle" && chosen.data === undefined && !chosen.formData)) {
+    if (fetcherRegistry.delete(key)) publishFetchers();
+    return;
+  }
+  fetcherRegistry.set(key, { key, ...chosen });
+  publishFetchers();
+}
+
+function setOwnedFetcherSnapshot(
+  key: string,
+  owner: symbol,
+  snap: Omit<FetcherSnapshot, "key">,
+): void {
+  let owners = fetcherOwners.get(key);
+  if (!owners) fetcherOwners.set(key, owners = new Map());
+  owners.set(owner, snap);
+  syncOwnedFetcherKey(key);
+}
+
+function releaseOwnedFetcherSnapshot(key: string, owner: symbol): void {
+  const owners = fetcherOwners.get(key);
+  if (!owners) return;
+  owners.delete(owner);
+  syncOwnedFetcherKey(key);
 }
 
 /** The active (non-idle) fetcher snapshots — the value {@link useFetchers} exposes. @internal */
@@ -732,66 +810,110 @@ async function postToAction(
   action: string,
   method: string | undefined,
   fd: FormData,
+  signal?: AbortSignal,
 ): Promise<unknown> {
-  const r = await fetch(action, { method: method ?? "post", body: fd, credentials: "same-origin" });
+  const r = await fetch(action, {
+    method: method ?? "post",
+    body: fd,
+    credentials: "same-origin",
+    signal,
+  });
+  if (signal?.aborted) return undefined;
   if (r.redirected) {
     navigate(sameOriginPath(r.url));
     return undefined;
   }
   return r.headers.get("content-type")?.includes("json") ? await r.json() : await r.text();
 }
+
+type FetcherMachine<T> =
+  | { state: "idle"; data: T | undefined; formData?: undefined }
+  | { state: "submitting"; data: T | undefined; formData: FormData }
+  | { state: "loading"; data: T | undefined; formData?: undefined };
+
 export function useFetcher<T = unknown>(opts?: { key?: string }): Fetcher<T> {
   const route = useContext(RouteContext);
   const router = useRouter();
-  const [state, setState] = useState<NavigationState>("idle");
-  const [data, setData] = useState<T | undefined>(undefined);
-  const [formData, setFormData] = useState<FormData | undefined>(undefined);
+  const [machine, setMachine] = useState<FetcherMachine<T>>({ state: "idle", data: undefined });
   // A stable key for the app-wide registry (Remix `fetcher.key`), kept across renders. A
   // caller-supplied `key` is honored as the registry key; otherwise one is generated.
   const keyRef = useRef<string>("");
   if (!keyRef.current) keyRef.current = opts?.key ?? `f${++fetcherKeySeq}`;
   const key = keyRef.current;
-  // Publish this fetcher's live snapshot while active; withdraw it on unmount.
+  const ownerRef = useRef<symbol | null>(null);
+  if (!ownerRef.current) ownerRef.current = Symbol("fetcher");
+  const owner = ownerRef.current;
+  const reqIdRef = useRef(0);
+  const controllerRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
+  // Track mount/unmount cleanly: abort any in-flight request and release this owner's refcount.
   useEffect(() => {
-    setFetcherSnapshot(key, { state, data, formData });
-    return () => setFetcherSnapshot(key, { state: "idle", data: undefined });
-    // eslint-disable-next-line -- publish on every state/data/formData transition
-  }, [key, state, data, formData]);
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      controllerRef.current?.abort();
+      controllerRef.current = null;
+      releaseOwnedFetcherSnapshot(key, owner);
+    };
+  }, [key, owner]);
+  // Publish this owner's live snapshot while active.
+  useEffect(() => {
+    setOwnedFetcherSnapshot(key, owner, {
+      state: machine.state,
+      data: machine.data,
+      formData: machine.formData,
+    });
+  }, [key, owner, machine.state, machine.data, machine.formData]);
   const submit = useCallback(
     (
       target: HTMLFormElement | FormData | Record<string, string>,
       options?: { method?: string; action?: string },
     ) => {
       const fd = toFormData(target);
-      setFormData(fd);
-      setState("submitting");
+      controllerRef.current?.abort();
+      const controller = new AbortController();
+      controllerRef.current = controller;
+      const reqId = ++reqIdRef.current;
+      setMachine((prev) => ({ state: "submitting", data: prev.data, formData: fd }));
       const settle = (r: unknown) => {
-        setData(r as T | undefined);
-        setFormData(undefined);
-        setState("idle");
+        if (!mountedRef.current || reqIdRef.current !== reqId || controller.signal.aborted) return;
+        controllerRef.current = null;
+        setMachine({ state: "idle", data: r as T | undefined });
         router.refresh();
       };
       // Cross-route: POST to the target URL; same-route: run this route's bound Server
       // Action.
       const result = options?.action
-        ? postToAction(options.action, options.method, fd)
+        ? postToAction(options.action, options.method, fd, controller.signal)
         : Promise.resolve(route?.formAction?.(fd));
       result.then(settle).catch(() => settle(undefined));
     },
     [route, router],
   );
   const load = useCallback((href: string) => {
-    setState("loading");
-    fetchRouteData(href).then((d) => {
-      setData(d as T | undefined);
-      setState("idle");
+    controllerRef.current?.abort();
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    const reqId = ++reqIdRef.current;
+    setMachine((prev) => ({ state: "loading", data: prev.data }));
+    fetchRouteData(href, controller.signal).then((d) => {
+      if (!mountedRef.current || reqIdRef.current !== reqId || controller.signal.aborted) return;
+      controllerRef.current = null;
+      setMachine({ state: "idle", data: d as T | undefined });
     });
   }, []);
   const FetcherForm = useCallback(
     (props: FormProps) => h(Form, { ...props, __fetcherSubmit: submit } as FormProps),
     [submit],
   );
-  return { state, data, formData, submit, load, Form: FetcherForm };
+  return {
+    state: machine.state,
+    data: machine.data,
+    formData: machine.formData,
+    submit,
+    load,
+    Form: FetcherForm,
+  };
 }
 
 // ── Navigation blocking (Remix / react-router `useBlocker`) ───────────────────
@@ -825,54 +947,88 @@ export interface BlockerFunctionArgs {
  * is undone and re-applied on `proceed()`). A full page unload/refresh is still the browser's own
  * `beforeunload` prompt — add one where you need to guard a hard reload/close.
  */
+/** Currently registered blocker callback, so an unmounting blocker never clears a newer one. */
+let activeBlockerCallback: ((href: string) => boolean) | null = null;
+
+type BlockerMachine =
+  | { state: "unblocked" }
+  | { state: "blocked"; token: number; href: string }
+  | { state: "proceeding"; token: number; href: string };
+
 export function useBlocker(
   shouldBlock: boolean | ((args: BlockerFunctionArgs) => boolean),
 ): Blocker {
-  const [state, setState] = useState<BlockerState>("unblocked");
-  const pending = useRef<{ href: string } | null>(null);
-  const bypass = useRef(false);
+  const [machine, setMachine] = useState<BlockerMachine>({ state: "unblocked" });
+  const machineRef = useRef<BlockerMachine>(machine);
+  const tokenRef = useRef(0);
+  const bypassHrefRef = useRef<string | null>(null);
+  const transition = useCallback((next: BlockerMachine) => {
+    machineRef.current = next;
+    setMachine(next);
+  }, []);
   useEffect(() => {
+    if (shouldBlock === false && machineRef.current.state === "blocked") {
+      transition({ state: "unblocked" });
+    }
     const active = typeof shouldBlock === "function" ? shouldBlock : () => shouldBlock;
-    setSoftNavBlocker((href) => {
-      // A one-shot bypass lets `proceed()` navigate through the still-registered blocker.
-      if (bypass.current) {
-        bypass.current = false;
+    const handler = (href: string): boolean => {
+      // A scoped bypass lets `proceed()` navigate through the still-registered blocker
+      // synchronously without ever leaking across navigations.
+      if (bypassHrefRef.current !== null && bypassHrefRef.current === href) {
+        bypassHrefRef.current = null;
         return false;
       }
       const currentLocation = hrefToLocation(
         typeof location !== "undefined" ? location.href : "/",
       );
       if (!active({ currentLocation, nextLocation: hrefToLocation(href) })) return false;
-      pending.current = { href };
-      setState("blocked");
+      const token = ++tokenRef.current;
+      transition({ state: "blocked", token, href });
       return true; // veto
-    });
-    return () => setSoftNavBlocker(null);
-  }, [shouldBlock]);
+    };
+    activeBlockerCallback = handler;
+    setSoftNavBlocker(handler);
+    return () => {
+      if (activeBlockerCallback === handler) {
+        activeBlockerCallback = null;
+        setSoftNavBlocker(null);
+      }
+    };
+  }, [shouldBlock, transition]);
   const proceed = useCallback(() => {
-    const p = pending.current;
-    pending.current = null;
-    setState("proceeding");
-    bypass.current = true;
-    if (p) void navigate(p.href).finally(() => setState("unblocked"));
-    else {
-      bypass.current = false;
-      setState("unblocked");
+    const cur = machineRef.current;
+    if (cur.state !== "blocked") return;
+    const token = ++tokenRef.current;
+    transition({ state: "proceeding", token, href: cur.href });
+    let navPromise: Promise<void>;
+    bypassHrefRef.current = cur.href;
+    try {
+      navPromise = navigate(cur.href);
+    } finally {
+      // Always clear synchronously: `navigate()` calls the blocker synchronously before its
+      // first await, so a cross-origin/script/throwing URL can never leak bypass state.
+      bypassHrefRef.current = null;
     }
-  }, []);
+    void navPromise.finally(() => {
+      if (machineRef.current.state === "proceeding" && machineRef.current.token === token) {
+        transition({ state: "unblocked" });
+      }
+    });
+  }, [transition]);
   const reset = useCallback(() => {
-    pending.current = null;
-    setState("unblocked");
-  }, []);
-  if (state === "blocked") {
+    if (machineRef.current.state === "blocked") {
+      transition({ state: "unblocked" });
+    }
+  }, [transition]);
+  if (machine.state === "blocked") {
     return {
-      state,
+      state: machine.state,
       proceed,
       reset,
-      location: pending.current ? hrefToLocation(pending.current.href) : undefined,
+      location: hrefToLocation(machine.href),
     };
   }
-  return { state };
+  return { state: machine.state };
 }
 
 // ── Components ────────────────────────────────────────────────────────────────
