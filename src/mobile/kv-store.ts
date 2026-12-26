@@ -457,10 +457,13 @@ async function pickDriver(): Promise<KvDriver> {
 
 /** The page's backing, opened once (a failed open is retried on the next call). */
 function backing(): Promise<KvDriver> {
-  driver ??= pickDriver().catch((err) => {
-    driver = null;
-    throw err;
-  });
+  if (!driver) {
+    const opening = pickDriver().catch((err) => {
+      if (driver === opening) driver = null;
+      throw err;
+    });
+    driver = opening;
+  }
   return driver;
 }
 
@@ -612,7 +615,9 @@ function storeKey(name: string, d: KvDriver): Promise<string> {
   if (!key) {
     key = checkedKey(name, d);
     storeKeys.set(name, key);
-    key.catch(() => storeKeys.delete(name));
+    key.catch(() => {
+      if (storeKeys.get(name) === key) storeKeys.delete(name);
+    });
   }
   return key;
 }
@@ -795,7 +800,7 @@ export async function rekeyKeyValueStore(name = "default"): Promise<void> {
   const previous = storeKeys.get(name);
   const rotation = (async () => {
     // Let calls that already have the key finish before the store changes under them.
-    const current = await (previous ?? storeKey(name, d)).catch(() => null) ??
+    const current = (previous ? await previous.catch(() => null) : null) ??
       await checkedKey(name, d);
     return await rotate(name, d, current);
   })();

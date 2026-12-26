@@ -389,18 +389,33 @@ export function onFileTransfer(listener: (event: FileTransferEvent) => void): ()
 /** A transfer the page runs itself (no native plugin). */
 interface PageTransfer {
   info: FileTransferInfo;
-  /** Abort the current request; the reason says why (pause, cancel, the caller's signal). */
-  abort(reason: AbortWhy): void;
-  /** Continue a paused download. */
-  resume?(): void;
-  /** Cancel it while paused (no request is running): settle its promise. */
-  cancelPaused?(why: "cancel" | "caller"): void;
-  /** Pause it through its engine (else a pause aborts its request): whether it paused. */
+  /** Cancel the transfer (`caller` when the caller's signal aborted it); whether it took effect. */
+  cancel(why: "cancel" | "caller"): boolean;
+  /** Continue a paused download; whether it resumed. */
+  resume?(): boolean;
+  /** Pause a running download; resolves with whether it paused. */
   pause?(): Promise<boolean>;
 }
 
-/** Why a page transfer's request was aborted. */
-type AbortWhy = "pause" | "cancel" | "caller";
+/** Explicit lifecycle phase of a download, preventing concurrent pause/commit/discard races. */
+type DownloadPhase =
+  | { readonly kind: "running" }
+  | {
+    readonly kind: "pausing";
+    readonly promise: Promise<boolean>;
+    readonly resolve?: (paused: boolean) => void;
+  }
+  | { readonly kind: "committing"; readonly onPaused?: (paused: boolean) => void }
+  | { readonly kind: "paused" }
+  | {
+    readonly kind: "cancelling";
+    readonly why: "cancel" | "caller";
+    readonly onPaused?: (paused: boolean) => void;
+  }
+  | { readonly kind: "discarding"; readonly onPaused?: (paused: boolean) => void }
+  | { readonly kind: "done" }
+  | { readonly kind: "failed" }
+  | { readonly kind: "cancelled" };
 
 const pageTransfers = new Map<string, PageTransfer>();
 
@@ -605,11 +620,8 @@ abstract class SettlingDownload<T> implements PageTransfer {
   info: FileTransferInfo;
   /** The current request's controller (a new one per attempt). */
   protected controller = new AbortController();
-  /**
-   * Why the current request was stopped: a cancel overrides a pause still landing (its write in
-   * flight), which the aborted signal's first reason alone would lose.
-   */
-  protected why: AbortWhy | null = null;
+  /** Where the download is in its lifecycle. */
+  protected phase: DownloadPhase = { kind: "running" };
   #settle: Settle<T>;
   #onAbort = () => cancelPage(this.info.id, "caller");
 
@@ -626,6 +638,7 @@ abstract class SettlingDownload<T> implements PageTransfer {
     const { signal } = this.spec.options;
     pageTransfers.set(this.info.id, this);
     if (signal?.aborted) {
+      this.phase = { kind: "cancelled" };
       pageEvent(this, "cancelled", { state: "cancelled" });
       return this.fail(abortReason(signal));
     }
@@ -634,32 +647,48 @@ abstract class SettlingDownload<T> implements PageTransfer {
     void this.attempt(resume);
   }
 
-  abort(reason: AbortWhy): void {
-    if (reason !== "pause" || !this.why) this.why = reason;
-    this.controller.abort(reason);
+  cancel(why: "cancel" | "caller"): boolean {
+    switch (this.phase.kind) {
+      case "running":
+        this.phase = { kind: "cancelling", why };
+        this.controller.abort(why);
+        return true;
+      case "pausing":
+        this.phase = { kind: "cancelling", why, onPaused: this.phase.resolve };
+        this.controller.abort(why);
+        return true;
+      case "paused": {
+        this.phase = { kind: "cancelling", why };
+        const err = cancelError("downloadToFile", this.info.id, why, this.spec.options.signal);
+        void this.discard().then(() => {
+          this.phase = { kind: "cancelled" };
+          pageEvent(this, "cancelled", { state: "cancelled", resumable: false });
+          this.fail(err);
+        });
+        return true;
+      }
+      case "committing":
+      case "cancelling":
+      case "discarding":
+      case "done":
+      case "failed":
+      case "cancelled":
+        return false;
+    }
   }
 
-  resume(): void {
+  resume(): boolean {
+    if (this.phase.kind !== "paused") return false;
+    this.phase = { kind: "running" };
     this.controller = new AbortController();
-    this.why = null;
     pageEvent(this, "started", { state: "running" });
     void this.attempt(true);
-  }
-
-  cancelPaused(why: "cancel" | "caller"): void {
-    pageEvent(this, "cancelled", { state: "cancelled", resumable: false });
-    const err = cancelError("downloadToFile", this.info.id, why, this.spec.options.signal);
-    void this.discard().then(() => this.fail(err));
+    return true;
   }
 
   /** Drop what a cancelled download kept (its promise rejects once it is gone). */
   protected discard(): Promise<void> {
     return Promise.resolve();
-  }
-
-  /** Whether the current request was cancelled (by a cancel or the caller's signal). */
-  protected get cancelled(): boolean {
-    return this.why === "cancel" || this.why === "caller";
   }
 
   /** Reject the download's promise. */
@@ -679,9 +708,6 @@ abstract class SettlingDownload<T> implements PageTransfer {
 class PageDownload extends SettlingDownload<number> {
   #validator: string | null = null;
   #progress;
-  /** A pause asked for and not yet landed: whether the request stopped paused. */
-  #pausing: Promise<boolean> | null = null;
-  #onPaused: (paused: boolean) => void = () => {};
   /** Whether this download has opened its file (so a cancel or a failure has bytes to drop). */
   #opened = false;
 
@@ -698,6 +724,20 @@ class PageDownload extends SettlingDownload<number> {
     });
   }
 
+  /** The pending pause resolver carried by the current phase, if any. */
+  #pauseResolver(): ((paused: boolean) => void) | undefined {
+    switch (this.phase.kind) {
+      case "pausing":
+        return this.phase.resolve;
+      case "committing":
+      case "cancelling":
+      case "discarding":
+        return this.phase.onPaused;
+      default:
+        return undefined;
+    }
+  }
+
   /** The request: the rest of the file (a range) when bytes are kept and there is a validator. */
   #request(): Promise<Response> {
     const from = this.info.bytes;
@@ -712,12 +752,12 @@ class PageDownload extends SettlingDownload<number> {
   protected async attempt(): Promise<void> {
     try {
       const res = await this.#request();
+      if (this.phase.kind === "cancelling") throw this.phase.why;
       if (!res.ok) return await this.#httpError(res);
-      this.succeed(await this.#receive(res));
+      await this.#receive(res);
     } catch (err) {
       await this.#stopped(err);
     }
-    this.#paused(false);
   }
 
   /**
@@ -727,22 +767,20 @@ class PageDownload extends SettlingDownload<number> {
    */
   pause(): Promise<boolean> {
     if (this.sink.direct) return Promise.resolve(false);
-    if (!this.#pausing) {
-      this.#pausing = new Promise((resolve) => (this.#onPaused = resolve));
-      this.abort("pause");
-    }
-    return this.#pausing;
-  }
-
-  /** Answer a pending pause. */
-  #paused(paused: boolean): void {
-    this.#onPaused(paused);
-    this.#pausing = null;
+    if (this.phase.kind === "pausing") return this.phase.promise;
+    if (this.phase.kind !== "running") return Promise.resolve(false);
+    const { promise, resolve } = Promise.withResolvers<boolean>();
+    this.phase = { kind: "pausing", promise, resolve };
+    this.controller.abort("pause");
+    return promise;
   }
 
   async #httpError(res: Response): Promise<void> {
+    const onPaused = this.#pauseResolver();
+    this.phase = { kind: "discarding", onPaused };
     const body = await res.text().catch(() => "");
     await this.discard();
+    this.phase = { kind: "failed" };
     pageEvent(this, "failed", {
       state: "failed",
       status: res.status,
@@ -758,10 +796,11 @@ class PageDownload extends SettlingDownload<number> {
         body,
       }),
     );
+    onPaused?.(false);
   }
 
   /** Stream the body into the sink (appending when the answer continues the kept bytes). */
-  async #receive(res: Response): Promise<number> {
+  async #receive(res: Response): Promise<void> {
     const from = this.info.bytes;
     const start = from > 0 && continuesAt(res, from) ? from : 0;
     this.#validator = ifRangeValidator(res.headers);
@@ -784,18 +823,24 @@ class PageDownload extends SettlingDownload<number> {
     } finally {
       // A cancel lets go without committing; a pause or a failure keeps the bytes written (a
       // direct sink's writer drops them on close); the whole body is finished where it can be.
-      if (this.cancelled && writer.abort) await writer.abort();
-      else if (ended && writer.finish) {
+      if (this.phase.kind === "cancelling" && writer.abort) await writer.abort();
+      else if (ended && this.phase.kind !== "cancelling" && writer.finish) {
+        this.phase = { kind: "committing", onPaused: this.#pauseResolver() };
         await writer.finish();
         finished = true;
       } else await writer.close();
     }
     // A cancel landing during the last write or the close errored nothing (the body had all
     // arrived): it still cancels, unless the writer had already finished (committed) the file.
-    if (this.cancelled && !finished) throw this.why;
+    if (this.phase.kind === "cancelling" && !finished) throw this.phase.why;
     // Once the bytes are moving into place a cancel is too late: the download finishes.
+    if (this.phase.kind !== "committing") {
+      this.phase = { kind: "committing", onPaused: this.#pauseResolver() };
+    }
     await writing(() => this.sink.commit?.() ?? Promise.resolve());
     this.#opened = false;
+    const onPaused = this.#pauseResolver();
+    this.phase = { kind: "done" };
     this.#progress.flush(bytes, total ?? bytes);
     pageEvent(this, "done", {
       state: "done",
@@ -805,7 +850,8 @@ class PageDownload extends SettlingDownload<number> {
       headers: responseHeaders(res),
       file: `${this.spec.directory}/${this.spec.path}`,
     });
-    return bytes;
+    this.succeed(bytes);
+    onPaused?.(false);
   }
 
   /** A cancel or a failure drops what this download wrote (nothing when it never opened a file). */
@@ -821,23 +867,32 @@ class PageDownload extends SettlingDownload<number> {
 
   /** The request stopped: a pause, a cancel, or a failure. */
   async #stopped(err: unknown): Promise<void> {
-    const reason = this.why;
-    if (reason === "pause") {
+    const phase = this.phase;
+    if (phase.kind === "pausing") {
+      this.phase = { kind: "paused" };
       pageEvent(this, "paused", { state: "paused", resumable: this.#validator !== null });
-      return this.#paused(true);
+      phase.resolve?.(true);
+      return;
     }
-    if (reason === "cancel" || reason === "caller") {
-      pageEvent(this, "cancelled", { state: "cancelled", resumable: false });
+    if (phase.kind === "cancelling") {
       await this.discard();
-      return this.fail(
-        cancelError("downloadToFile", this.info.id, reason, this.spec.options.signal),
+      this.phase = { kind: "cancelled" };
+      pageEvent(this, "cancelled", { state: "cancelled", resumable: false });
+      this.fail(
+        cancelError("downloadToFile", this.info.id, phase.why, this.spec.options.signal),
       );
+      phase.onPaused?.(false);
+      return;
     }
+    const onPaused = this.#pauseResolver();
+    this.phase = { kind: "discarding", onPaused };
+    await this.discard();
+    this.phase = { kind: "failed" };
     // The bytes so far are dropped (the file it replaces is kept): it is not resumable.
     const { code, message } = attemptFailure(err, this.spec.url);
     pageEvent(this, "failed", { state: "failed", code, error: message, resumable: false });
-    await this.discard();
     this.fail(new FileTransferError(`downloadToFile: ${message}`, { code, id: this.info.id }));
+    onPaused?.(false);
   }
 }
 
@@ -915,7 +970,6 @@ function failedPatch(error: unknown): Partial<FileTransferEvent> {
  * resumed, cancelled). A pause keeps its promise pending until it is resumed or cancelled.
  */
 class TrackedDownload extends SettlingDownload<{ path: string }> {
-  #pausing = false;
   /** The current run, settled once its outcome (done, paused, cancelled, failed) is handled. */
   #run: Promise<void> = Promise.resolve();
 
@@ -931,21 +985,34 @@ class TrackedDownload extends SettlingDownload<{ path: string }> {
   /**
    * Pause through the engine, and answer once the run it stopped has settled here: the engine's
    * answer can arrive before its run's rejection, and a resume (or the end of a test) that came in
-   * between would find the transfer still running, its request still in flight. `false` when it
-   * finished, failed or was cancelled instead.
+   * between would find the transfer still running, its request still in flight. Concurrent calls
+   * share the in-flight pause so a second `engine.pause()` never clears the pausing phase. `false`
+   * when it finished, failed or was cancelled instead.
    */
-  async pause(): Promise<boolean> {
-    this.#pausing = true;
-    let paused = false;
-    try {
-      paused = await this.engine.pause(this.info.id);
-    } finally {
-      // Not paused (it had already settled, or the call failed): a later stop is not a pause.
-      if (!paused) this.#pausing = false;
-    }
-    if (!paused) return false;
-    await this.#run;
-    return this.info.state === "paused";
+  pause(): Promise<boolean> {
+    if (this.phase.kind === "pausing") return this.phase.promise;
+    if (this.phase.kind !== "running") return Promise.resolve(false);
+    const run = this.#run;
+    const { promise, resolve, reject } = Promise.withResolvers<boolean>();
+    this.phase = { kind: "pausing", promise };
+    void (async () => {
+      let paused = false;
+      try {
+        paused = await this.engine.pause(this.info.id);
+      } catch (err) {
+        if (this.phase.kind === "pausing") this.phase = { kind: "running" };
+        reject(err);
+        return;
+      }
+      if (!paused) {
+        if (this.phase.kind === "pausing") this.phase = { kind: "running" };
+        resolve(false);
+        return;
+      }
+      await run;
+      resolve(this.phase.kind === "paused");
+    })();
+    return promise;
   }
 
   /** A cancel while paused: the engine drops the partial file it kept, then the promise rejects. */
@@ -972,6 +1039,7 @@ class TrackedDownload extends SettlingDownload<{ path: string }> {
         resume,
       });
       const { bytes } = this.info;
+      this.phase = { kind: "done" };
       pageEvent(this, "done", {
         state: "done",
         bytes,
@@ -981,37 +1049,42 @@ class TrackedDownload extends SettlingDownload<{ path: string }> {
       this.succeed(done);
     } catch (err) {
       await this.#stopped(err);
-    } finally {
-      this.#pausing = false;
     }
   }
 
   /** The run stopped: a pause (the promise stays pending), a cancel, or a failure. */
   async #stopped(err: unknown): Promise<void> {
-    const pause = this.#pausing ? this.engine.paused(err) : undefined;
-    if (pause && !this.cancelled) {
-      pageEvent(this, "paused", { state: "paused", ...pause });
+    if (this.phase.kind === "pausing") {
+      const pause = this.engine.paused(err);
+      if (pause) {
+        this.phase = { kind: "paused" };
+        pageEvent(this, "paused", { state: "paused", ...pause });
+        return;
+      }
+    }
+    if (this.phase.kind === "cancelling") {
+      const { why } = this.phase;
+      // A cancel that landed while the pause was settling: the engine kept the partial file, which
+      // goes before the promise rejects.
+      if (this.engine.paused(err)) await this.discard();
+      this.phase = { kind: "cancelled" };
+      pageEvent(this, "cancelled", { state: "cancelled", resumable: false });
+      this.fail(cancelError("downloadToFile", this.info.id, why, this.spec.options.signal));
       return;
     }
-    // A cancel that landed while the pause was settling: the engine kept the partial file, which
-    // goes before the promise rejects.
-    if (pause) await this.discard();
     this.fail(this.#failure(err));
   }
 
   /** The error the download rejects with (its event sent; none when the engine is absent). */
   #failure(err: unknown): unknown {
-    const reason = this.why;
-    if (reason === "cancel" || reason === "caller") {
-      pageEvent(this, "cancelled", { state: "cancelled", resumable: false });
-      return cancelError("downloadToFile", this.info.id, reason, this.spec.options.signal);
-    }
     if (this.engine.absent(err)) {
+      this.phase = { kind: "failed" };
       if (pageTransfers.get(this.info.id) === this) pageTransfers.delete(this.info.id);
       return err;
     }
     const mapped = this.engine.error(err, this.info.id);
     const cancelled = mapped instanceof FileTransferError && mapped.code === "CANCELLED";
+    this.phase = { kind: cancelled ? "cancelled" : "failed" };
     if (cancelled) pageEvent(this, "cancelled", { state: "cancelled", resumable: false });
     else pageEvent(this, "failed", failedPatch(mapped));
     return mapped;
@@ -1213,10 +1286,7 @@ async function settleDesktopRecord(id: string, forget: boolean): Promise<boolean
 /** Cancel a page transfer; `caller` when the caller's own signal aborted it. */
 function cancelPage(id: string, why: "cancel" | "caller"): boolean {
   const t = pageTransfers.get(id);
-  if (!t || (t.info.state !== "running" && t.info.state !== "paused")) return false;
-  if (t.info.state === "paused") t.cancelPaused?.(why);
-  else t.abort(why);
-  return true;
+  return t ? t.cancel(why) : false;
 }
 
 /** What a page upload sends. */
@@ -1328,8 +1398,10 @@ class PageUpload implements PageTransfer {
     });
   }
 
-  abort(reason: AbortWhy): void {
-    this.#controller.abort(reason);
+  cancel(why: "cancel" | "caller"): boolean {
+    if (this.info.state !== "running") return false;
+    this.#controller.abort(why);
+    return true;
   }
 
   async run(): Promise<UploadFileResult> {
@@ -1537,10 +1609,8 @@ export async function fileTransfers(): Promise<FileTransferInfo[]> {
 export async function pauseFileTransfer(id: string): Promise<boolean> {
   const page = pageTransfers.get(id);
   if (page) {
-    if (page.info.kind !== "download" || page.info.state !== "running") return false;
-    if (page.pause) return await page.pause();
-    page.abort("pause");
-    return true;
+    if (page.info.kind !== "download" || !page.pause) return false;
+    return await page.pause();
   }
   const plugin = transferPlugin();
   return plugin ? (await plugin.pause({ id })).paused === true : false;
@@ -1567,9 +1637,8 @@ export async function pauseFileTransfer(id: string): Promise<boolean> {
 export async function resumeFileTransfer(id: string): Promise<boolean> {
   const page = pageTransfers.get(id);
   if (page) {
-    if (page.info.state !== "paused" || !page.resume) return false;
-    page.resume();
-    return true;
+    if (!page.resume) return false;
+    return page.resume();
   }
   const recorded = await resumeDesktopRecord(id);
   if (recorded !== undefined) return recorded;

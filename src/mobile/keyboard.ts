@@ -128,6 +128,16 @@ export interface ShellKeyboardReport {
   readonly animated: boolean;
 }
 
+/** Explicit phase of the iOS shell keyboard watcher, preserving pre-shrink `base` during linger. */
+type ShellKeyboardPhase =
+  | { readonly kind: "idle" }
+  | { readonly kind: "shown"; readonly height: number; readonly base: number }
+  | {
+    readonly kind: "lingering";
+    readonly base: number;
+    readonly timer: ReturnType<typeof setTimeout>;
+  };
+
 /**
  * The keyboard in the iOS shell with `@capacitor/keyboard`. The plugin takes the keyboard's
  * notifications away from WebKit, so the visual viewport does not move; it reports the keyboard
@@ -145,67 +155,92 @@ function watchShellReports(
   onReport: (report: ShellKeyboardReport) => void,
 ): () => void {
   let mode = "native"; // the plugin's default until it says otherwise
-  let height = 0;
-  let base = 0;
-  let unwatch = () => {};
-  let linger: ReturnType<typeof setTimeout> | undefined;
+  let phase: ShellKeyboardPhase = { kind: "idle" };
+  let stopWatch = () => {};
   const size = (): number => {
     const el = resizedElement(mode);
     return el ? el.getBoundingClientRect().height : num(globalThis.innerHeight);
   };
-  const shrunk = (): number => (mode === "none" ? 0 : Math.max(0, base - size()));
+  const shrunk = (): number =>
+    mode === "none" || phase.kind === "idle" ? 0 : Math.max(0, phase.base - size());
   const report = (animated: boolean) => {
     const by = shrunk();
+    const height = phase.kind === "shown" ? phase.height : 0;
     const px = Math.max(0, Math.round(height - by));
     onReport({ px, height, resized: Math.round(by), animated });
   };
+  const toIdle = () => {
+    if (phase.kind === "lingering") clearTimeout(phase.timer);
+    phase = { kind: "idle" };
+    stopWatch();
+  };
   const resized = () => {
     report(false);
-    if (height === 0 && shrunk() < 0.5) unwatch(); // the shell grew the app back
+    if (phase.kind === "lingering" && shrunk() < 0.5) toIdle(); // the shell grew the app back
   };
-  const watch = () => {
-    unwatch();
+  const startWatch = () => {
+    stopWatch();
     const g = globalThis as { addEventListener?: unknown; removeEventListener?: unknown };
     const stopStyle = watchStyle(resizedElement(mode), resized);
     const listens = typeof g.addEventListener === "function";
     if (listens) globalThis.addEventListener("resize", resized);
-    unwatch = () => {
+    stopWatch = () => {
       stopStyle();
       if (listens) globalThis.removeEventListener("resize", resized);
-      if (linger !== undefined) clearTimeout(linger);
-      linger = undefined;
-      unwatch = () => {};
+      stopWatch = () => {};
     };
   };
   const offShow = listenerDisposer(plugin.addListener("keyboardWillShow", (info) => {
-    if (height === 0) {
-      base = size();
-      watch();
+    const nextHeight = Math.max(0, Math.round(num(info?.keyboardHeight)));
+    if (phase.kind === "idle") {
+      phase = { kind: "shown", height: nextHeight, base: size() };
+      startWatch();
+    } else if (phase.kind === "lingering") {
+      // Reopened before the shell grew the app back: preserve the pre-shrink `base` height.
+      clearTimeout(phase.timer);
+      phase = { kind: "shown", height: nextHeight, base: phase.base };
+    } else {
+      phase = { kind: "shown", height: nextHeight, base: phase.base };
     }
-    height = Math.max(0, Math.round(num(info?.keyboardHeight)));
     report(true);
   }));
   const offHide = listenerDisposer(plugin.addListener("keyboardWillHide", () => {
-    height = 0;
-    report(true);
-    // Until the shell grows the app back (bounded): what it gives back is reported too.
-    if (shrunk() < 0.5) unwatch();
-    else if (linger === undefined) linger = setTimeout(() => unwatch(), GROW_BACK_MS);
+    if (phase.kind === "idle") {
+      report(true);
+      return;
+    }
+    if (phase.kind === "lingering") {
+      report(true);
+      if (shrunk() < 0.5) toIdle();
+      return;
+    }
+    const { base } = phase;
+    const by = mode === "none" ? 0 : Math.max(0, base - size());
+    if (by < 0.5) {
+      phase = { kind: "idle" };
+      stopWatch();
+      onReport({ px: 0, height: 0, resized: 0, animated: true });
+    } else {
+      // Until the shell grows the app back (bounded): what it gives back is reported too.
+      const timer = setTimeout(() => toIdle(), GROW_BACK_MS);
+      phase = { kind: "lingering", base, timer };
+      report(true);
+    }
   }));
   let active = true;
   plugin.getResizeMode?.().then((result) => {
     if (!active || typeof result?.mode !== "string") return;
     mode = result.mode;
-    if (height === 0) return;
-    base = size(); // the shell resizes only after the animation: still the full size
-    watch();
+    if (phase.kind !== "shown") return;
+    phase = { kind: "shown", height: phase.height, base: size() };
+    startWatch();
   }, () => {});
   onReport({ px: 0, height: 0, resized: 0, animated: false });
   return () => {
     active = false;
     offShow();
     offHide();
-    unwatch();
+    toIdle();
   };
 }
 

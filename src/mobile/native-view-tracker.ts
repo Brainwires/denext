@@ -632,14 +632,19 @@ function framesEqual(env: TrackerEnv, prev: NativeViewFrame, next: NativeViewFra
     boxListsEqual(prev.passthrough, next.passthrough);
 }
 
+/** Single scheduled wake-up for {@linkcode NativeViewTracker}: at most one rAF or idle timer. */
+type ScheduleState =
+  | { readonly kind: "none" }
+  | { readonly kind: "raf"; readonly id: number }
+  | { readonly kind: "idle"; readonly id: number };
+
 /** Keeps every mounted slot's native view on its slot. */
 export class NativeViewTracker {
   readonly #entries = new Map<string, Entry>();
   readonly #scrollerIds: ScrollerIds = new WeakMap();
   readonly #stops: Array<() => void> = [];
   #hotUntil = 0;
-  #frame: number | undefined;
-  #timer: number | undefined;
+  #scheduled: ScheduleState = { kind: "none" };
 
   constructor(readonly plugin: NativeViewsPlugin, readonly env: TrackerEnv) {}
 
@@ -680,20 +685,22 @@ export class NativeViewTracker {
 
   /** The page moved: measure every frame for the next {@linkcode HOT_MS}. */
   kick(): void {
+    if (this.#entries.size === 0) return;
     this.#hotUntil = this.env.now() + HOT_MS;
-    if (this.#frame !== undefined) return;
-    if (this.#timer !== undefined) {
-      this.env.clearTimeout(this.#timer);
-      this.#timer = undefined;
-    }
-    this.#frame = this.env.raf(() => {
-      this.#frame = undefined;
+    if (this.#scheduled.kind === "raf") return;
+    this.#cancelScheduled();
+    const id = this.env.raf(() => {
+      if (this.#scheduled.kind === "raf" && this.#scheduled.id === id) {
+        this.#scheduled = { kind: "none" };
+      }
       this.tick();
     });
+    this.#scheduled = { kind: "raf", id };
   }
 
   /** Measure every slot, send what changed, and schedule the next measurement. */
   tick(): void {
+    if (this.#entries.size === 0) return;
     const now = this.env.now();
     const tickCache: TickReadCache = {
       viewport: this.env.viewport(),
@@ -748,16 +755,31 @@ export class NativeViewTracker {
   #schedule(now: number = this.env.now()): void {
     if (this.#entries.size === 0) return;
     if (now < this.#hotUntil) {
-      this.#frame = this.env.raf(() => {
-        this.#frame = undefined;
+      if (this.#scheduled.kind === "raf") return;
+      this.#cancelScheduled();
+      const id = this.env.raf(() => {
+        if (this.#scheduled.kind === "raf" && this.#scheduled.id === id) {
+          this.#scheduled = { kind: "none" };
+        }
         this.tick();
       });
+      this.#scheduled = { kind: "raf", id };
       return;
     }
-    this.#timer = this.env.setTimeout(() => {
-      this.#timer = undefined;
+    if (this.#scheduled.kind !== "none") return;
+    const id = this.env.setTimeout(() => {
+      if (this.#scheduled.kind === "idle" && this.#scheduled.id === id) {
+        this.#scheduled = { kind: "none" };
+      }
       this.tick();
     }, IDLE_MS);
+    this.#scheduled = { kind: "idle", id };
+  }
+
+  #cancelScheduled(): void {
+    if (this.#scheduled.kind === "raf") this.env.caf(this.#scheduled.id);
+    else if (this.#scheduled.kind === "idle") this.env.clearTimeout(this.#scheduled.id);
+    this.#scheduled = { kind: "none" };
   }
 
   #listen(): void {
@@ -773,10 +795,7 @@ export class NativeViewTracker {
 
   #stop(): void {
     for (const stop of this.#stops.splice(0)) stop();
-    if (this.#frame !== undefined) this.env.caf(this.#frame);
-    if (this.#timer !== undefined) this.env.clearTimeout(this.#timer);
-    this.#frame = undefined;
-    this.#timer = undefined;
+    this.#cancelScheduled();
     this.#hotUntil = 0;
   }
 }
