@@ -108,7 +108,9 @@ function mount(api: DenextDevtoolsApi, doc: Document): void {
     state,
     treePane: shell.treePane,
     detailPane: shell.detailPane,
-    render: () => renderPanel(ctx, shell),
+    render: () => {
+      if (state.open) renderPanel(ctx, shell);
+    },
     selectNode: (id) => {
       if (state.selected !== id) state.expanded.clear();
       state.selected = id;
@@ -148,6 +150,7 @@ function mount(api: DenextDevtoolsApi, doc: Document): void {
       shell.badge,
       shell.panel,
       hl.overlay,
+      ...(hl.flashOverlay ? [hl.flashOverlay] : []),
       hl.tip,
     );
   if (doc.body) attach();

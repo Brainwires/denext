@@ -12,6 +12,9 @@ const SIZE_STORAGE_KEY = "denext:devtools:size";
 
 type SizeMap = Partial<Record<TabId, PanelSize>>;
 
+/** In-memory fallback per `Storage` object when `setItem` throws (e.g. private browsing / quota). */
+const fallbackByStorage = new WeakMap<Storage, SizeMap>();
+
 function storage(): Storage | null {
   try {
     return (globalThis as { localStorage?: Storage }).localStorage ?? null;
@@ -22,19 +25,30 @@ function storage(): Storage | null {
 
 /** The remembered sizes (an empty map when storage is unavailable or holds junk). */
 function readSizes(): SizeMap {
+  const store = storage();
+  if (!store) return {};
   try {
-    const raw = storage()?.getItem(SIZE_STORAGE_KEY);
-    const parsed = raw ? JSON.parse(raw) : null;
-    return parsed && typeof parsed === "object" ? parsed as SizeMap : {};
+    const raw = store.getItem(SIZE_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" ? parsed as SizeMap : {};
+    }
   } catch {
-    return {};
+    return fallbackByStorage.get(store) ?? {};
   }
+  return fallbackByStorage.get(store) ?? {};
 }
 
 function writeSizes(sizes: SizeMap): void {
+  const store = storage();
+  if (!store) return;
   try {
-    storage()?.setItem(SIZE_STORAGE_KEY, JSON.stringify(sizes));
-  } catch { /* storage blocked — the toggle still works for this page */ }
+    store.setItem(SIZE_STORAGE_KEY, JSON.stringify(sizes));
+    fallbackByStorage.delete(store);
+  } catch {
+    // Storage write blocked (QuotaExceeded / private mode): keep the choice in memory for this page.
+    fallbackByStorage.set(store, { ...sizes });
+  }
 }
 
 /** The size the given tab is shown at. */

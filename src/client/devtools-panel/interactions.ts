@@ -6,7 +6,7 @@
 // the Meta key are ignored outright (Cmd+… belongs to the browser/OS on macOS), and only
 // Ctrl+Shift+D works while the panel is closed.
 
-import type { PanelCtx, TabId } from "./ctx.ts";
+import { abortDataRefreshes, type PanelCtx, type TabId } from "./ctx.ts";
 import type { HighlightUpdates } from "./highlight.ts";
 import { refreshTab } from "./render.ts";
 import { type Shell, TABS } from "./shell.ts";
@@ -39,19 +39,26 @@ export interface DataPoller {
  */
 export function createDataPoller(ctx: PanelCtx): DataPoller {
   let timer: ReturnType<typeof setInterval> | null = null;
+  let activeTab: TabId | null = null;
   const stop = (): void => {
-    if (timer === null) return;
-    clearInterval(timer);
-    timer = null;
+    if (timer !== null) {
+      clearInterval(timer);
+      timer = null;
+    }
+    activeTab = null;
+    if (!ctx.state.open) abortDataRefreshes(ctx);
   };
   const sync = (): void => {
     if (!ctx.state.open) return stop();
-    if (!POLLED_TABS.includes(ctx.state.tab)) {
+    const tab = ctx.state.tab;
+    if (!POLLED_TABS.includes(tab)) {
       stop();
       refreshTab(ctx); // one-shot for Routes; a no-op for the tabs with no endpoint
       return;
     }
-    if (timer !== null) return; // already polling this tab
+    if (timer !== null && activeTab === tab) return; // already polling THIS tab
+    if (timer !== null) clearInterval(timer);
+    activeTab = tab;
     refreshTab(ctx);
     timer = setInterval(() => refreshTab(ctx), POLL_MS);
   };
@@ -66,8 +73,9 @@ export interface InteractionDeps {
   highlightUpdates: HighlightUpdates;
 }
 
-/** Select a tab, then bring the data poller in line with it. */
+/** Select a tab, stopping the element picker when leaving Components, then sync the poller. */
 function selectTab(ctx: PanelCtx, deps: InteractionDeps, tab: TabId): void {
+  if (tab !== "components" && ctx.state.picking) deps.picker.stop();
   ctx.state.tab = tab;
   ctx.render();
   deps.poller.sync();
@@ -150,6 +158,7 @@ export function wireInteractions(ctx: PanelCtx, shell: Shell, deps: InteractionD
   shell.closeBtn.addEventListener("click", () => deps.setOpen(false));
   shell.sizeBtn.addEventListener("click", () => toggleSize(ctx));
   shell.badge.addEventListener("click", () => {
+    if (state.picking) deps.picker.stop();
     state.tab = "console";
     deps.setOpen(true);
   });

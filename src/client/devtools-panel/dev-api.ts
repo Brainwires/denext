@@ -40,8 +40,25 @@ function withQuery(path: string, params?: Record<string, string>): string {
   return qs ? `${path}?${qs}` : path;
 }
 
+/** Combine a caller's optional abort signal with the hard timeout signal. */
+function combinedSignal(signal?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(DEV_FETCH_TIMEOUT_MS);
+  if (!signal) return timeout;
+  const anyFn = (AbortSignal as { any?: (signals: AbortSignal[]) => AbortSignal }).any;
+  if (typeof anyFn === "function") return anyFn([timeout, signal]);
+  const ac = new AbortController();
+  const abort = () => ac.abort();
+  if (signal.aborted || timeout.aborted) {
+    ac.abort();
+  } else {
+    signal.addEventListener("abort", abort, { once: true });
+    timeout.addEventListener("abort", abort, { once: true });
+  }
+  return ac.signal;
+}
+
 /**
- * Read a dev endpoint as JSON, same-origin, with a hard timeout.
+ * Read a dev endpoint as JSON, same-origin, with a hard timeout and optional caller abort.
  *
  * 403 (cross-origin gate), 404 (endpoint absent — e.g. SPA dev) and a network failure all
  * map to `{ ok: false, reason: "unavailable" }`; any other non-2xx, or an unparseable
@@ -49,20 +66,22 @@ function withQuery(path: string, params?: Record<string, string>): string {
  *
  * @param path One of the `DEV_*_PATH` constants in this module.
  * @param params Optional query parameters.
+ * @param signal Optional caller abort signal (superseding a prior in-flight read).
  * @returns The parsed payload, or the reason it could not be read.
  */
 export async function devFetch<T>(
   path: string,
   params?: Record<string, string>,
+  signal?: AbortSignal,
 ): Promise<DevFetch<T>> {
   let res: Response;
   try {
     res = await fetch(withQuery(path, params), {
       headers: { accept: "application/json" },
-      signal: AbortSignal.timeout(DEV_FETCH_TIMEOUT_MS),
+      signal: combinedSignal(signal),
     });
   } catch {
-    return { ok: false, reason: "unavailable" }; // offline dev server / blocked request
+    return { ok: false, reason: "unavailable" }; // offline dev server / blocked or aborted request
   }
   if (res.status === 403 || res.status === 404) {
     await res.body?.cancel().catch(() => {});

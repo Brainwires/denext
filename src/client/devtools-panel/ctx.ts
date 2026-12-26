@@ -191,11 +191,32 @@ export function proportionalBar(
   return bar;
 }
 
+/** Per-tab-cache in-flight request token and abort controller (prevents out-of-order overwrites). */
+const inFlightReads = new WeakMap<DevTabCache<unknown>, { seq: number; ac: AbortController }>();
+
+/** Abort any in-flight dev-endpoint read for `cache`. */
+function abortCacheRead(cache: DevTabCache<unknown>): void {
+  const prev = inFlightReads.get(cache);
+  if (!prev) return;
+  inFlightReads.delete(cache);
+  prev.ac.abort();
+}
+
+/** Abort every in-flight data-tab read owned by `ctx` (e.g. when the panel closes). */
+export function abortDataRefreshes(ctx: PanelCtx): void {
+  abortCacheRead(ctx.state.network);
+  abortCacheRead(ctx.state.cache);
+  abortCacheRead(ctx.state.routes);
+  abortCacheRead(ctx.state.liveViews);
+  abortCacheRead(ctx.state.live);
+}
+
 /**
  * Read a dev endpoint into a tab's cache and re-render the panel.
  *
- * Shared by all three data tabs so they report an unreachable endpoint identically (and
- * exactly once per read). Never throws — a failure becomes `cache.error`.
+ * Shared by all data tabs so they report an unreachable endpoint identically (and
+ * supersede older in-flight reads via AbortController + monotonic sequence token). Never
+ * throws — a failure becomes `cache.error`.
  *
  * @param ctx The mounted panel context.
  * @param cache The tab's slot in {@link PanelState}.
@@ -208,15 +229,25 @@ export async function refreshDataTab<T>(
   path: string,
   params?: Record<string, string>,
 ): Promise<void> {
-  const res = await devFetch<T>(path, params);
+  const prev = inFlightReads.get(cache);
+  const seq = (prev?.seq ?? 0) + 1;
+  prev?.ac.abort();
+  const ac = new AbortController();
+  inFlightReads.set(cache, { seq, ac });
+  const wasOpen = ctx.state.open;
+  const res = await devFetch<T>(path, params, ac.signal);
+  // Drop stale or aborted completions so an older response cannot overwrite a newer probe.
+  if (inFlightReads.get(cache)?.seq !== seq || ac.signal.aborted) return;
   cache.loaded = true;
   if (res.ok) {
     cache.data = res.data;
     cache.error = null;
+    ctx.state.dataUnavailable = false;
   } else {
     cache.error = res.reason;
     if (res.reason === "unavailable") ctx.state.dataUnavailable = true;
   }
+  if (wasOpen && !ctx.state.open) return;
   ctx.render();
 }
 

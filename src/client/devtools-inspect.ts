@@ -854,10 +854,10 @@ interface CommitSample extends CommitSummary {
 /** Most recent commits kept for step-through (a bounded ring buffer). */
 const MAX_COMMITS = 200;
 const commitSamples: CommitSample[] = [];
-// Per-fiber timing for the CURRENT recording: the fiber's last self-render time, and the
-// commit tick it last rendered in (so a commit walk can tell rendered vs. bailed).
-const fiberSelfMs = new WeakMap<Fiber, number>();
-const fiberRenderTick = new WeakMap<Fiber, number>();
+// Per-fiber timing for the CURRENT recording: freshly allocated per profiling session so a
+// fiber rendered in recording 1 cannot collide with commit tick 1 of recording 2.
+let fiberSelfMs = new WeakMap<Fiber, number>();
+let fiberRenderTick = new WeakMap<Fiber, number>();
 let currentTick = 0;
 // Ids seen across the recording, for the mount-vs-update phase classification.
 const seenFiberIds = new Set<number>();
@@ -874,6 +874,8 @@ export function startProfiling(): void {
   profile.clear();
   commitSamples.length = 0;
   seenFiberIds.clear();
+  fiberSelfMs = new WeakMap<Fiber, number>();
+  fiberRenderTick = new WeakMap<Fiber, number>();
   currentTick = 1;
   ensureCommitObserver(); // so captureCommitSample runs even without a panel subscriber
   setRenderProfiler((type, ms, fiber) => {
@@ -916,6 +918,8 @@ export function resetProfile(): void {
   profile.clear();
   commitSamples.length = 0;
   seenFiberIds.clear();
+  fiberSelfMs = new WeakMap<Fiber, number>();
+  fiberRenderTick = new WeakMap<Fiber, number>();
 }
 
 /** Build a flame node for a component fiber, descending through non-component levels. */
@@ -1182,6 +1186,8 @@ export function disableRenderReasons(): void {
   if (reasonHolders > 0) reasonHolders--;
   if (!reasonsEnabled || reasonHolders > 0) return;
   reasonsEnabled = false;
+  renderReasons.clear();
+  reasonSnapshots.clear();
   maybeUninstallCommitObserver();
 }
 
@@ -1191,7 +1197,7 @@ export function disableRenderReasons(): void {
  * unknown, or it hasn't rendered since {@link enableRenderReasons}.
  */
 export function getRenderReason(fiberId: number): RenderReason | null {
-  if (!isDev()) return null;
+  if (!isDev() || !reasonsEnabled) return null;
   return renderReasons.get(fiberId) ?? null;
 }
 
