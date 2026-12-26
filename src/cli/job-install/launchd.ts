@@ -41,7 +41,13 @@ function dayIntervals(days: DaySelector): CalendarInterval[] {
     months.flatMap((m) => base.map((b) => (m === undefined ? b : { Month: m, ...b })));
   const byDom = (days.dom ?? []).map((d): CalendarInterval => ({ Day: d }));
   const byDow = (days.dow ?? []).map((w): CalendarInterval => ({ Weekday: w }));
-  if (days.either) return withMonth([...byDom, ...byDow]);
+  if (days.dom && days.dow) {
+    if (days.either) return withMonth([...byDom, ...byDow]);
+    // Intersection (AND): match only when BOTH Day and Weekday match (consistent with systemd).
+    return withMonth(
+      days.dom.flatMap((d) => days.dow!.map((w): CalendarInterval => ({ Day: d, Weekday: w }))),
+    );
+  }
   if (days.dom) return withMonth(byDom);
   if (days.dow) return withMonth(byDow);
   return withMonth([{}]);

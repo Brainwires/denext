@@ -91,6 +91,13 @@ export function withoutBlocks(text: string, projectId: string, slugs: readonly s
     }
     out.push(line);
   }
+  // Never silently wipe the rest of the user's crontab if a closing marker was edited or removed.
+  if (closing !== null) {
+    throw new Error(
+      `denext job install: unclosed managed crontab block (missing "${closing}"); ` +
+        "refusing to modify crontab to avoid deleting remaining entries",
+    );
+  }
   return out.join("\n");
 }
 

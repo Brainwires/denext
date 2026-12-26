@@ -91,30 +91,36 @@ export const dashboardCommand: CommandSpec = {
   run: async (ctx) => {
     const dir = projectDir(ctx);
     const controller = new AbortController();
-    installShutdown(controller);
-    const password = await dashboardPassword(dir);
-    const hostname = hostFlag(ctx);
-    const origins = typeof ctx.flags.origin === "string"
-      ? ctx.flags.origin.split(",").map((o) => o.trim()).filter(Boolean)
-      : [];
-    const logsUrl = env(LOGS_URL_ENV);
-    const appUrl = env(APP_URL_ENV);
-    const server = await startUiServer({
-      dir,
-      port: portFlag(ctx, DEFAULT_DASHBOARD_PORT),
-      strictPort: true,
-      hostname,
-      readOnly: ctx.flags["read-only"] === true,
-      dashboard: { password, origins },
-      ...(logsUrl && password ? { logs: { url: logsUrl, token: await relayToken(password) } } : {}),
-      ...(appUrl ? { app: { url: appUrl, key: await secretKey(dir) } } : {}),
-      signal: controller.signal,
-    });
-    const locked = password === null || password.length < DASH_MIN_PASSWORD;
-    if (ctx.global.json) {
-      console.log(JSON.stringify({ url: server.url, port: server.port, locked }));
-    } else if (!ctx.global.quiet) console.log(banner(server.url, dir, hostname, locked));
-    await server.finished;
+    const stopTrapping = installShutdown(controller);
+    try {
+      const password = await dashboardPassword(dir);
+      const locked = password === null || password.length < DASH_MIN_PASSWORD;
+      const hostname = hostFlag(ctx);
+      const origins = typeof ctx.flags.origin === "string"
+        ? ctx.flags.origin.split(",").map((o) => o.trim()).filter(Boolean)
+        : [];
+      const logsUrl = env(LOGS_URL_ENV);
+      const appUrl = env(APP_URL_ENV);
+      const server = await startUiServer({
+        dir,
+        port: portFlag(ctx, DEFAULT_DASHBOARD_PORT),
+        strictPort: true,
+        hostname,
+        readOnly: ctx.flags["read-only"] === true,
+        dashboard: { password, origins },
+        ...(logsUrl && !locked && password
+          ? { logs: { url: logsUrl, token: await relayToken(password) } }
+          : {}),
+        ...(appUrl ? { app: { url: appUrl, key: await secretKey(dir) } } : {}),
+        signal: controller.signal,
+      });
+      if (ctx.global.json) {
+        console.log(JSON.stringify({ url: server.url, port: server.port, locked }));
+      } else if (!ctx.global.quiet) console.log(banner(server.url, dir, hostname, locked));
+      await server.finished;
+    } finally {
+      stopTrapping();
+    }
   },
 };
 
@@ -122,26 +128,30 @@ export const dashboardLogsCommand: CommandSpec = {
   ...commandMeta("dashboard-logs"),
   run: async (ctx) => {
     const controller = new AbortController();
-    installShutdown(controller);
-    const password = env(PASSWORD_ENV);
-    const usable = password !== undefined && password.length >= DASH_MIN_PASSWORD;
-    const socket = typeof ctx.flags.socket === "string" && ctx.flags.socket
-      ? ctx.flags.socket
-      : "/var/run/docker.sock";
-    const relay = startLogsRelay({
-      hostname: hostFlag(ctx),
-      port: portFlag(ctx, DEFAULT_RELAY_PORT),
-      token: usable ? await relayToken(password) : null,
-      engine: socketGet(socket),
-      self: env("HOSTNAME") ?? "",
-      signal: controller.signal,
-    });
-    if (!ctx.global.quiet) {
-      console.log(
-        `denext dashboard-logs on port ${relay.port}` +
-          (usable ? "" : ` (locked: ${PASSWORD_ENV} is not set)`),
-      );
+    const stopTrapping = installShutdown(controller);
+    try {
+      const password = env(PASSWORD_ENV);
+      const usable = password !== undefined && password.length >= DASH_MIN_PASSWORD;
+      const socket = typeof ctx.flags.socket === "string" && ctx.flags.socket
+        ? ctx.flags.socket
+        : "/var/run/docker.sock";
+      const relay = startLogsRelay({
+        hostname: hostFlag(ctx),
+        port: portFlag(ctx, DEFAULT_RELAY_PORT),
+        token: usable ? await relayToken(password) : null,
+        engine: socketGet(socket),
+        self: env("HOSTNAME") ?? "",
+        signal: controller.signal,
+      });
+      if (!ctx.global.quiet) {
+        console.log(
+          `denext dashboard-logs on port ${relay.port}` +
+            (usable ? "" : ` (locked: ${PASSWORD_ENV} is not set)`),
+        );
+      }
+      await relay.finished;
+    } finally {
+      stopTrapping();
     }
-    await relay.finished;
   },
 };

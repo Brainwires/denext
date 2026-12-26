@@ -89,10 +89,21 @@ export function setEnvValues(
   return out + appended.join(eol) + eol;
 }
 
+/** Options for {@linkcode PreparedWrite.commit}. */
+export interface CommitWriteOptions {
+  /**
+   * Leave the staged temp file on disk if the rename fails (for recovery after an outside side
+   * effect such as `ALTER ROLE` has already succeeded). Defaults to `false` (remove on failure).
+   */
+  readonly keepOnFailure?: boolean;
+}
+
 /** A replacement written beside its file and not yet renamed over it. */
 export interface PreparedWrite {
+  /** The staged temp file's path on disk. */
+  readonly path: string;
   /** Rename it over the file. */
-  commit(): Promise<void>;
+  commit(options?: CommitWriteOptions): Promise<void>;
   /** Drop it, leaving the file as it was. */
   discard(): Promise<void>;
 }
@@ -112,7 +123,13 @@ export async function prepareWrite(path: string, text: string): Promise<Prepared
   const mode = await Deno.stat(target).then((s) => (s.mode ?? 0o600) & 0o777, () => 0o600);
   const suffix = crypto.getRandomValues(new Uint32Array(1))[0].toString(16);
   const tmp = join(dirname(target), `.${suffixName(target)}.${suffix}.tmp`);
-  const discard = () => Deno.remove(tmp).catch(() => {});
+  let state: "staged" | "committed" | "discarded" = "staged";
+  const removeTmp = () => Deno.remove(tmp).catch(() => {});
+  const discard = async () => {
+    if (state !== "staged") return;
+    state = "discarded";
+    await removeTmp();
+  };
   try {
     const file = await Deno.open(tmp, { write: true, createNew: true, mode: 0o600 });
     try {
@@ -127,11 +144,16 @@ export async function prepareWrite(path: string, text: string): Promise<Prepared
     throw error;
   }
   return {
-    commit: async () => {
+    path: tmp,
+    commit: async (options?: CommitWriteOptions) => {
+      if (state !== "staged") {
+        throw new Error(`staged write for ${target} is already ${state}`);
+      }
       try {
         await Deno.rename(tmp, target);
+        state = "committed";
       } catch (error) {
-        await discard();
+        if (!options?.keepOnFailure) await discard();
         throw error;
       }
     },

@@ -544,8 +544,11 @@ function runFlagTokens(argv: readonly string[], i: number): string[] {
 /** Record what one runtime flag (its {@linkcode runFlagTokens}) says about resolution. */
 function applyRunFlag(tokens: readonly string[], out: RunCommandLine): void {
   const name = flagName(tokens[0]);
-  if (name === "--no-config") out.noConfig = true;
-  else if (name === "--config" || name === "-c") {
+  if (name === "--no-config") {
+    out.noConfig = true;
+    out.config = undefined;
+  } else if (name === "--config" || name === "-c") {
+    out.noConfig = false;
     out.config = tokens[1] ?? (tokens[0].slice(name.length + 1) || undefined);
   } else if (RESOLUTION_FLAGS.has(name)) out.resolution.push(...tokens);
   else if (name === "--v8-flags") out.v8Flags.push(tokens[1] ?? tokens[0].slice(name.length + 1));

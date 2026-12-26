@@ -459,14 +459,47 @@ export async function squashAction(run: MigrationRun): Promise<void> {
     run.ctx.flags.local === true;
   if (updateHistory) {
     await confirmDestructive(run, "squash rewrites the database's migration history");
-    await rewriteHistory(run, chosen, last, text);
   }
+  // Snapshot affected local files in memory so we can stage the file edits and roll them back if
+  // the DB history rewrite fails (avoiding DB-before-files split brain).
+  const snapshots = new Map<string, string>();
+  const targetsToRemove: string[] = [];
   for (const file of chosen.slice(0, -1)) {
-    await Deno.remove(join(local.abs, file.name));
-    await removeIfExists(join(local.abs, file.name.replace(/\.sql$/, ".down.sql")));
+    const upPath = join(local.abs, file.name);
+    const downPath = join(local.abs, file.name.replace(/\.sql$/, ".down.sql"));
+    snapshots.set(upPath, await Deno.readTextFile(upPath));
+    targetsToRemove.push(upPath);
+    const downText = await Deno.readTextFile(downPath).catch(() => null);
+    if (downText !== null) {
+      snapshots.set(downPath, downText);
+      targetsToRemove.push(downPath);
+    }
   }
-  await removeIfExists(join(local.abs, last.name.replace(/\.sql$/, ".down.sql")));
-  await Deno.writeTextFile(join(local.abs, last.name), text);
+  const lastPath = join(local.abs, last.name);
+  const lastDownPath = join(local.abs, last.name.replace(/\.sql$/, ".down.sql"));
+  snapshots.set(lastPath, await Deno.readTextFile(lastPath));
+  const lastDownText = await Deno.readTextFile(lastDownPath).catch(() => null);
+  if (lastDownText !== null) {
+    snapshots.set(lastDownPath, lastDownText);
+    targetsToRemove.push(lastDownPath);
+  }
+  // Write the squashed file atomically first, then remove old files, then rewrite DB history
+  // transactionally; roll back local files if any step fails.
+  const tmpLast = `${lastPath}.${crypto.randomUUID()}.tmp`;
+  try {
+    await Deno.writeTextFile(tmpLast, text);
+    await Deno.rename(tmpLast, lastPath);
+    for (const p of targetsToRemove) await removeIfExists(p);
+    if (updateHistory) {
+      await rewriteHistory(run, chosen, last, text);
+    }
+  } catch (err) {
+    await Deno.remove(tmpLast).catch(() => {});
+    for (const [p, orig] of snapshots) {
+      await Deno.writeTextFile(p, orig).catch(() => {});
+    }
+    throw err;
+  }
   run.io.log(`Squashed ${chosen.length} migrations into ${local.dir}/${last.name}`);
 }
 
@@ -478,14 +511,14 @@ async function removeIfExists(path: string): Promise<void> {
   }
 }
 
-/** Replace the squashed migrations' rows with the squashed one's (all applied, or none). */
+/** Replace the squashed migrations' rows with the squashed one's atomically in a transaction. */
 async function rewriteHistory(
   run: MigrationRun,
   chosen: MigrationFile[],
   last: MigrationFile,
   text: string,
 ): Promise<void> {
-  await withHistory(run, false, async (history) => {
+  await withHistory(run, false, async (history, local, target) => {
     const applied = new Map((await history.applied()).map((row) => [row.key, row]));
     const rows = chosen.map((file) => applied.get(history.keyOf(file)));
     if (rows.every((row) => !row)) return;
@@ -495,9 +528,29 @@ async function rewriteHistory(
           "(denext migration up), then squash",
       );
     }
-    for (const row of rows) await history.forget(row!);
     const { up, down } = splitMigration(text);
-    await history.record({ ...last, up, ...(down ? { down } : {}) });
+    const recordEntry = { ...last, up, ...(down ? { down } : {}) };
+    if (target.dialect === "sqlite") {
+      const db = target.sqlite!;
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        for (const row of rows) await history.forget(row!);
+        await history.record(recordEntry);
+        db.exec("COMMIT");
+      } catch (err) {
+        try {
+          db.exec("ROLLBACK");
+        } catch { /* already rolled back */ }
+        throw err;
+      }
+    } else {
+      const sql = await keyed(target.sql!);
+      await sql.begin(async (tx) => {
+        const txHistory = await historyFor({ ...target, sql: tx }, local.dir, local.exists);
+        for (const row of rows) await txHistory.forget(row!);
+        await txHistory.record(recordEntry);
+      });
+    }
     run.io.log(`  history: ${chosen.length} rows → ${last.name}`);
   });
 }
@@ -608,14 +661,17 @@ async function dropAll(target: DbTarget, history: MigrationHistory): Promise<voi
       "SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND type IN ('view', 'table')",
     ).all() as { type: string; name: string }[];
     db.exec("PRAGMA foreign_keys = OFF");
-    for (const object of objects.sort((a) => (a.type === "view" ? -1 : 1))) {
-      db.exec(
-        `DROP ${object.type === "view" ? "VIEW" : "TABLE"} IF EXISTS "${
-          object.name.replaceAll('"', '""')
-        }"`,
-      );
+    try {
+      for (const object of objects.sort((a) => (a.type === "view" ? -1 : 1))) {
+        db.exec(
+          `DROP ${object.type === "view" ? "VIEW" : "TABLE"} IF EXISTS "${
+            object.name.replaceAll('"', '""')
+          }"`,
+        );
+      }
+    } finally {
+      db.exec("PRAGMA foreign_keys = ON");
     }
-    db.exec("PRAGMA foreign_keys = ON");
     return;
   }
   const sql = target.sql!;
@@ -651,6 +707,8 @@ export async function resetAction(
     await migrateUp(history, files, { to: to || undefined, includeAll: true }, (name) => {
       run.io.log(`  applied ${name}`);
     });
+    // Re-apply post-app backend migrations (e.g. realtime per-table triggers), matching `upAction`.
+    await applyBackendAfterApp(target, backendHooks(), false);
     if (run.ctx.flags["no-seed"] !== true) await seedTarget(run, target, history);
   });
 }

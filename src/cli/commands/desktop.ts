@@ -488,16 +488,21 @@ async function spawnDevWindow(o: {
   });
   // The renderer's port is picked now, after the build: a port released before a build of many
   // seconds is one another process can take before the window binds it.
-  const inspect = o.inspect?.();
-  const window = launchDesktopWindow(built, dir, {
-    ...launch.env,
-    ...inspect?.env,
-    [DESKTOP_DEV_URL_ENV]: devUrl,
-    ...(lan ? { [DESKTOP_DEV_LAN_ENV]: "1" } : {}),
-  });
-  return inspect?.protocol === "cdp" && inspect.endpoint
-    ? announceRendererPages(window, inspect.endpoint)
-    : window;
+  try {
+    const inspect = o.inspect?.();
+    const window = launchDesktopWindow(built, dir, {
+      ...launch.env,
+      ...inspect?.env,
+      [DESKTOP_DEV_URL_ENV]: devUrl,
+      ...(lan ? { [DESKTOP_DEV_LAN_ENV]: "1" } : {}),
+    });
+    return inspect?.protocol === "cdp" && inspect.endpoint
+      ? announceRendererPages(window, inspect.endpoint)
+      : window;
+  } catch (err) {
+    await removeScratch(built.scratch);
+    throw err;
+  }
 }
 
 /**
@@ -575,12 +580,25 @@ async function runDesktop(dir: string, entry: string, headless = false): Promise
       ? `  Starting the app headless (every window hidden)  ▸  ${built.exe}\n  Ctrl-C quits it.\n`
       : `  Opening the desktop window  ▸  ${built.exe}\n  Ctrl-C quits the app.\n`,
   );
-  const stopped = waitForShutdownSignal();
+  const listening = new AbortController();
+  const stopped = waitForShutdownSignal(listening.signal);
   // --headless: DENEXT_DESKTOP_HEADLESS for runDesktop, and no Dock icon from the first frame.
   const env = headless ? { ...launch.env, ...desktopHeadlessLaunchEnv() } : launch.env;
-  const window = launchDesktopWindow(built, dir, env);
-  const quit = await Promise.race([stopped.then(() => true), window.finished.then(() => false)]);
-  await window.stop();
+  let window: DesktopWindow & { readonly code: Promise<number> };
+  try {
+    window = launchDesktopWindow(built, dir, env);
+  } catch (err) {
+    listening.abort();
+    await removeScratch(built.scratch);
+    throw err;
+  }
+  let quit = false;
+  try {
+    quit = await Promise.race([stopped.then(() => true), window.finished.then(() => false)]);
+  } finally {
+    listening.abort();
+    await window.stop();
+  }
   // Quit from here (Ctrl-C) is a clean exit; otherwise the app's own exit code.
   Deno.exit(quit ? 0 : await window.code);
 }
