@@ -271,9 +271,16 @@ export async function prepareShimToolchain(workDir: string): Promise<NestBedTool
     await linkSiblingDir(join(sourceDir, sub), join(binDir, sub));
   }
 
+  const denoDir = join(workDir, "deno-dir");
+  await Deno.mkdir(denoDir, { recursive: true });
+
   const env: Record<string, string> = {
     ...Deno.env.toObject(),
     ...BED_ENV,
+    // Isolate DENO_DIR per bed run so stale host npm caches or Windows actions/cache tar
+    // archives (which corrupt NTFS directory junctions inside `deno_x_cache`) cannot poison
+    // `npx @nestjs/cli` or `npm install`.
+    DENO_DIR: denoDir,
     NO_COLOR: "1",
     CI: "true",
   };
