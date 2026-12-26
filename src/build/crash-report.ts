@@ -12,6 +12,7 @@
 
 import { fromFileUrl } from "@std/path";
 import { supportsCrashReports } from "./deno-version.ts";
+import { exitedOutput } from "./exited-output.ts";
 
 /** Turns crash reports on: `https://…` or `file:///abs/path.jsonl`. */
 export const CRASH_REPORT_URL_ENV = "DENEXT_CRASH_REPORT_URL";
@@ -210,15 +211,16 @@ export async function runSelftest(
     stdout: "null",
     stderr: "piped",
   }).spawn();
-  let timedOut = false;
+  let killed = false;
   const timer = setTimeout(() => {
-    timedOut = true;
     try {
       child.kill("SIGKILL");
+      killed = true;
     } catch { /* it exited meanwhile */ }
   }, timeoutMs);
   try {
-    const out = await child.output();
+    const out = await exitedOutput(child, { stdout: false, stderr: true });
+    const timedOut = killed && (out.signal !== null || !out.success);
     return { code: out.code, stderr: new TextDecoder().decode(out.stderr), timedOut };
   } finally {
     clearTimeout(timer);

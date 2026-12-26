@@ -141,6 +141,20 @@ export class NativeSnapshot {
     this.#saved.clear();
     await Deno.remove(join(this.root, BACKUP_DIR), { recursive: true }).catch(() => {});
   }
+
+  /** Synchronous twin of {@linkcode restore}, for signal-cleanup handlers. */
+  restoreSync(): void {
+    for (const [path, bytes] of this.#saved) {
+      try {
+        if (bytes) Deno.writeFileSync(path, bytes);
+        else Deno.removeSync(path);
+      } catch { /* best-effort during signal teardown */ }
+    }
+    this.#saved.clear();
+    try {
+      Deno.removeSync(join(this.root, BACKUP_DIR), { recursive: true });
+    } catch { /* already gone */ }
+  }
 }
 
 /** Whether `path` (absolute) is strictly inside `dir`. */

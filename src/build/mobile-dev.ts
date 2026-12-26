@@ -25,6 +25,7 @@
 // block each had at session start (recorded in the backup), then tries `cap copy` anyway.
 
 import { withDevPlatform } from "./platform-extensions.ts";
+import { acquireFileLock } from "./file-lock.ts";
 import { join, resolve } from "@std/path";
 import { commit, objectDeleteEdits } from "./config-edit.ts";
 import { parseModule } from "./swc-ast.ts";
@@ -505,19 +506,34 @@ async function writeIfChanged(file: string, original: string): Promise<boolean> 
  * @returns What changed.
  */
 async function restoreMobileDev(root: string): Promise<MobileDevRestore> {
+  const path = backupPath(root);
+  let raw: string;
+  try {
+    raw = await Deno.readTextFile(path);
+  } catch (err) {
+    if (err instanceof Deno.errors.NotFound) {
+      return { config: null, restored: [], scrubbed: await scrubNativeConfigs(root, []) };
+    }
+    throw err;
+  }
   let backup: unknown;
   try {
-    backup = JSON.parse(await Deno.readTextFile(backupPath(root)));
+    backup = JSON.parse(raw);
   } catch {
+    // Truncated / corrupt JSON left by a mid-write crash: remove it so `mobileDevBackupPresent()`
+    // does not stay wedged forever blocking release builds, and still scrub native configs.
+    console.warn(`denext: removing corrupt mobile dev backup at ${path}`);
+    await Deno.remove(path).catch(() => {});
     return { config: null, restored: [], scrubbed: await scrubNativeConfigs(root, []) };
   }
+  // Security validation (planted path outside project / wrong file): MUST reject, never swallow.
   const { files, native } = backupTargets(root, backup);
   const restored: string[] = [];
   for (const { file, original } of files) {
     if (await writeIfChanged(file, original)) restored.push(file);
   }
   const scrubbed = await scrubNativeConfigs(root, native);
-  await Deno.remove(backupPath(root));
+  await Deno.remove(path).catch(() => {});
   return { config: files[0].file, restored, scrubbed };
 }
 
@@ -616,7 +632,16 @@ async function applyDevSession(
   const native = await nativeOriginals(root);
   if (native.length > 0) backup.native = native;
   await Deno.mkdir(join(root, ".denext"), { recursive: true });
-  await Deno.writeTextFile(backupPath(root), JSON.stringify(backup));
+  // Atomic backup write (temp + rename) so a mid-write kill never leaves corrupt JSON behind.
+  const dest = backupPath(root);
+  const tmp = `${dest}.${crypto.randomUUID()}.tmp`;
+  await Deno.writeTextFile(tmp, JSON.stringify(backup));
+  try {
+    await Deno.rename(tmp, dest);
+  } catch (err) {
+    await Deno.remove(tmp).catch(() => {});
+    throw err;
+  }
   await Deno.writeTextFile(file, edited);
   if (plist) await Deno.writeTextFile(nativeJoin(root, IOS_INFO_PLIST), plist.edited);
   return plist !== null;
@@ -723,6 +748,12 @@ function nextSteps(server: MobileDevServer, ios: IosSession): string {
  */
 export async function runMobileDev(options: MobileDevOptions, deps: MobileDevDeps): Promise<void> {
   const root = resolve(options.cwd, options.dir ?? ".");
+  // Exclusive session lock so two concurrent `mobile dev` runs cannot clobber each other's backups.
+  using _sessionLock = await acquireFileLock(join(root, ".denext", "mobile-dev.lock"), {
+    mode: "exclusive",
+    rank: 0,
+    description: "mobile dev session",
+  });
   await loadNativeDirs(root);
   const healed = await restoreCapacitorConfig(root);
   if (healed) deps.log(`  restored ${healed} from an earlier session that did not exit cleanly`);
@@ -730,9 +761,8 @@ export async function runMobileDev(options: MobileDevOptions, deps: MobileDevDep
   if (!file) throw new Error(`no Capacitor project (capacitor.config.*) in ${root}`);
   // Before the config is edited or a server started: `cap copy` is the project's own CLI.
   await assertCapacitorCli(root);
-  // Listen for Ctrl-C from the start, so one pressed during `cap copy` still ends in a restore
-  // (rather than the default exit, which would leave the edited config for the next run); stop
-  // listening when the session ends, however it ends.
+  // Listen for Ctrl-C from the start, so one pressed during startup or `cap copy` still ends in a
+  // clean restore and shutdown.
   const listening = new AbortController();
   const stopped = deps.waitForStop(listening.signal);
   try {

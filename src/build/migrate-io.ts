@@ -8,6 +8,7 @@
 // check needs nothing beyond read permission. When the run ends, the overlay is compared with
 // the disk to produce the list of changes the real run would make.
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { dirname, join, resolve, SEPARATOR } from "@std/path";
 import { assertInsideProject } from "./project-confine.ts";
 
@@ -36,10 +37,10 @@ interface Overlay {
 let active: Overlay | null = null;
 
 /**
- * The project real writes are confined to while {@link confineWrites} runs, or null. Module
- * state for the same reason as {@link active}: the planners are sequential CLI steps.
+ * The project real writes are confined to while {@link confineWrites} runs, scoped per async call
+ * tree so concurrent confinements never clobber one another's `writeRoot`.
  */
-let writeRoot: string | null = null;
+const writeRootStorage = new AsyncLocalStorage<string>();
 
 /**
  * Run `fn` with every real write, move, removal and directory creation through {@link mfs}
@@ -52,19 +53,14 @@ let writeRoot: string | null = null;
  * @param fn The writes to confine.
  * @returns What `fn` returns.
  */
-export async function confineWrites<T>(root: string, fn: () => Promise<T>): Promise<T> {
-  const previous = writeRoot;
-  writeRoot = resolve(root);
-  try {
-    return await fn();
-  } finally {
-    writeRoot = previous;
-  }
+export function confineWrites<T>(root: string, fn: () => Promise<T>): Promise<T> {
+  return writeRootStorage.run(resolve(root), fn);
 }
 
 /** Refuse a real write that leaves the confined project (no-op outside {@link confineWrites}). */
 async function confined(path: string, entry = false): Promise<void> {
-  if (writeRoot !== null) await assertInsideProject(writeRoot, path, { entry });
+  const root = writeRootStorage.getStore();
+  if (root !== undefined) await assertInsideProject(root, path, { entry });
 }
 
 /** What a path is in the merged (overlay over disk) view. */
@@ -181,10 +177,25 @@ async function overlayReadBytes(o: Overlay, path: string): Promise<Uint8Array> {
   return await Deno.readFile(path);
 }
 
+/**
+ * Maintain bidirectional rename invariants: if `path` was the destination of an earlier move
+ * (`from → path`), overwriting or deleting `path` clears `movedTo` on `from` so `from`'s deletion
+ * is never silently dropped from `plannedChanges`.
+ */
+function unlinkMoveTarget(o: Overlay, path: string): void {
+  const existing = o.files.get(path);
+  if (existing?.kind !== "moved") return;
+  const src = o.files.get(existing.from);
+  if (src?.kind === "deleted" && src.movedTo === path) {
+    o.files.set(existing.from, { kind: "deleted" });
+  }
+}
+
 async function overlayRemove(o: Overlay, path: string): Promise<void> {
   const kind = await mergedKind(o, path);
   if (kind === "none") throw notFound(path);
   if (kind === "file") {
+    unlinkMoveTarget(o, path);
     o.files.set(path, { kind: "deleted" });
     return;
   }
@@ -196,14 +207,40 @@ async function overlayRemove(o: Overlay, path: string): Promise<void> {
 }
 
 async function overlayRename(o: Overlay, from: string, to: string): Promise<void> {
-  if ((await mergedKind(o, from)) !== "file") throw notFound(from);
+  const kind = await mergedKind(o, from);
+  if (kind === "none") throw notFound(from);
+  if (from === to) return;
+  if (kind === "dir") {
+    await markDirs(o, to);
+    for (const child of await mergedEntries(o, from)) {
+      await overlayRename(o, join(from, child.name), join(to, child.name));
+    }
+    o.dirs.delete(from);
+    o.removedDirs.add(from);
+    return;
+  }
   const e = o.files.get(from);
+  const origin = e?.kind === "moved" ? e.from : from;
   const moved: Entry = e?.kind === "text"
     ? { kind: "text", text: e.text }
-    : { kind: "moved", from: e?.kind === "moved" ? e.from : from };
+    : { kind: "moved", from: origin };
+  unlinkMoveTarget(o, to);
   await markDirs(o, dirname(to));
   o.files.set(to, moved);
-  o.files.set(from, { kind: "deleted", movedTo: to });
+  // If `from` was itself a move destination (`A → B`, now `B → C`), update `A`'s `movedTo` to `C`
+  // and mark `B` as deleted (no dangling `movedTo: C` on `B` unless `B` was the origin).
+  if (e?.kind === "moved") {
+    const origEntry = o.files.get(origin);
+    if (origEntry?.kind === "deleted") {
+      o.files.set(origin, { kind: "deleted", movedTo: to });
+    }
+    o.files.set(from, { kind: "deleted" });
+  } else if (moved.kind === "moved") {
+    o.files.set(from, { kind: "deleted", movedTo: to });
+  } else {
+    // Source held in-memory text (not a pure move): `to` becomes `text` and `from` is deleted.
+    o.files.set(from, { kind: "deleted" });
+  }
 }
 
 /**
@@ -226,6 +263,7 @@ export const mfs = {
       return await Deno.writeTextFile(path, text);
     }
     const abs = resolve(path);
+    unlinkMoveTarget(o, abs);
     await markDirs(o, dirname(abs));
     o.files.set(abs, { kind: "text", text });
   },

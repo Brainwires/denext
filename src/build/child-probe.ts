@@ -301,9 +301,9 @@ class WatchedPipes {
     clearTimeout(this.#quiet);
   }
 
-  /** stdout as read (`null`: not piped). */
+  /** stdout as read (`null`: not piped); snapshots the chunk array against concurrent reads. */
   stdoutBytes(): Uint8Array | null {
-    return this.#w.stdoutPiped ? joined(this.stdout) : null;
+    return this.#w.stdoutPiped ? joined([...this.stdout]) : null;
   }
 
   /** stderr as read, a probed child's without its debug records (`null`: not piped). */
@@ -311,7 +311,7 @@ class WatchedPipes {
     if (!this.#w.stderrPiped) return null;
     return this.#w.denoLog !== undefined
       ? new TextEncoder().encode(this.stderr.plain())
-      : joined(this.#stderrRaw);
+      : joined([...this.#stderrRaw]);
   }
 }
 
@@ -342,18 +342,30 @@ async function outcome(
  *
  * @returns When it was killed (`performance.now()`).
  */
-async function killAndWait(child: Deno.ChildProcess, reads: Promise<unknown>): Promise<number> {
+async function killAndWait(
+  child: Deno.ChildProcess,
+  reads: Promise<unknown>,
+): Promise<{ killedAt: number; killed: boolean; status: Deno.CommandStatus | null }> {
   const killedAt = performance.now();
+  let killed = false;
   try {
     child.kill("SIGKILL");
+    killed = true;
   } catch { /* exited meanwhile */ }
   let grace: ReturnType<typeof setTimeout> | undefined;
+  let status: Deno.CommandStatus | null = null;
+  const waited = Promise.all([
+    reads,
+    child.status.then((s) => {
+      status = s;
+    }),
+  ]);
   await Promise.race([
-    Promise.all([reads, child.status]),
+    waited,
     new Promise((r) => grace = setTimeout(r, 10_000)),
   ]);
   clearTimeout(grace);
-  return killedAt;
+  return { killedAt, killed, status };
 }
 
 /** A probed child's report: pid, CPU samples, output progress and the debug log's tail. */
@@ -397,10 +409,35 @@ async function watchedOutput(child: Deno.ChildProcess, w: Watch): Promise<Deno.C
     await pipes.reads;
     return commandOutput(ended, pipes.stdoutBytes(), pipes.stderrBytes());
   }
-  // Still running: sample it BEFORE the kill (when probed), then kill it and stop reading.
+  // Still running: sample it BEFORE the kill (when probed), racing against natural exit so a
+  // child that exits (including non-zero) during sampling keeps its real exit status instead of
+  // being misclassified as stalled or fabricated as exit 0.
   const probed = w.denoLog !== undefined;
-  const sample = probed ? await sampleProcess(child.pid) : "";
-  const killedAt = await killAndWait(child, pipes.reads);
+  let sample = "";
+  if (probed) {
+    const raced = await Promise.race([
+      sampleProcess(child.pid).then((s) => ({ kind: "sample" as const, s })),
+      child.status.then((status) => ({ kind: "exited" as const, status })),
+    ]);
+    if (raced.kind === "exited") {
+      await pipes.reads;
+      return commandOutput(raced.status, pipes.stdoutBytes(), pipes.stderrBytes());
+    }
+    sample = raced.s;
+  }
+  const alreadyExited = await Promise.race([
+    child.status.then((status) => status),
+    Promise.resolve(null),
+  ]);
+  if (alreadyExited !== null) {
+    await pipes.reads;
+    return commandOutput(alreadyExited, pipes.stdoutBytes(), pipes.stderrBytes());
+  }
+  const { killedAt, killed, status } = await killAndWait(child, pipes.reads);
+  // If the child exited on its own right as we attempted to kill it, preserve its real status.
+  if (!killed && status !== null) {
+    return commandOutput(status, pipes.stdoutBytes(), pipes.stderrBytes());
+  }
   const report = probed
     ? probeReport(child.pid, pipes, w, { started, killedAt, sample })
     : undefined;

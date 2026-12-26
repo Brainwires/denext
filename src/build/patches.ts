@@ -187,13 +187,30 @@ async function packageVersion(dir: string): Promise<string> {
   return String(pkg.version ?? "0.0.0");
 }
 
-/** Deno's cache dir (`deno info --json`), memoized. */
+/** Deno's cache dir (`deno info --json`), memoized (evicts on rejection so transient errors retry). */
 let denoDirPromise: Promise<string> | undefined;
 function denoDir(): Promise<string> {
-  return denoDirPromise ??= (async () => {
-    const out = await runToExit(denoExecutable(), { args: ["info", "--json"], stderr: "null" });
-    return String(JSON.parse(new TextDecoder().decode(out.stdout)).denoDir);
-  })();
+  if (denoDirPromise) return denoDirPromise;
+  const p = (async () => {
+    const out = await runToExit(denoExecutable(), { args: ["info", "--json"], stderr: "piped" });
+    if (!out.success) {
+      throw new Error(
+        `denext patch: \`deno info --json\` failed (${out.code}): ${
+          new TextDecoder().decode(out.stderr).trim()
+        }`,
+      );
+    }
+    const parsed = JSON.parse(new TextDecoder().decode(out.stdout)) as { denoDir?: unknown };
+    if (typeof parsed.denoDir !== "string" || !parsed.denoDir) {
+      throw new Error("denext patch: `deno info --json` did not report denoDir");
+    }
+    return parsed.denoDir;
+  })().catch((err) => {
+    if (denoDirPromise === p) denoDirPromise = undefined;
+    throw err;
+  });
+  denoDirPromise = p;
+  return p;
 }
 
 /**
@@ -708,21 +725,40 @@ export async function applyNpmPatch(
       `denext patch: ${entry.name} is ${version} but the patch was made against ${entry.version} — applying anyway`,
     );
   }
-  let outcome: ApplyOutcome = "already-applied";
+  // Stage every file diff in memory FIRST so a mid-patch failure never leaves `node_modules`
+  // half-patched.
+  type StagedOp =
+    | { kind: "delete"; path: string }
+    | { kind: "write"; path: string; content: string };
+  const ops: StagedOp[] = [];
   for (const diff of await readPatch(entry)) {
     const lexical = npmPatchTarget(projectDir, entry, diff.newPath);
     const path = await confinedRealTarget(installed, lexical, entry.name);
     if (diff.deleted) {
-      if (await removeIfPresent(path)) outcome = "applied";
+      if (await exists(path)) ops.push({ kind: "delete", path });
       continue;
     }
     const text = await readOr(path, "");
     if (fileDiffApplies(text, reverseFileDiff(diff))) continue; // already patched
-    await Deno.mkdir(dirname(path), { recursive: true });
-    await Deno.writeTextFile(path, applyFileDiff(text, diff));
-    outcome = "applied";
+    ops.push({ kind: "write", path, content: applyFileDiff(text, diff) });
   }
-  return outcome;
+  if (ops.length === 0) return "already-applied";
+  for (const op of ops) {
+    if (op.kind === "delete") {
+      await removeIfPresent(op.path);
+    } else {
+      await Deno.mkdir(dirname(op.path), { recursive: true });
+      const tmp = `${op.path}.${crypto.randomUUID()}.tmp`;
+      await Deno.writeTextFile(tmp, op.content);
+      try {
+        await Deno.rename(tmp, op.path);
+      } catch (err) {
+        await Deno.remove(tmp).catch(() => {});
+        throw err;
+      }
+    }
+  }
+  return "applied";
 }
 
 /** Undo an npm patch in `node_modules` (best effort: a file the reverse doesn't fit is left). */
@@ -892,6 +928,9 @@ async function materializeDenextPatch(
   );
   const entries = new Map<string, string>();
   const files: string[] = [];
+  const planned: Array<{ rel: string; text: string }> = [];
+  // Compute and validate ALL patched files in memory before touching disk so a failing hunk
+  // never leaves `patches/denext/` half-materialized.
   for (const diff of await readPatch(entry)) {
     if (diff.created || diff.deleted) {
       throw new Error(
@@ -911,16 +950,42 @@ async function materializeDenextPatch(
     ) {
       throw new Error(`denext patch: framework patch names ${JSON.stringify(rel)}, outside denext`);
     }
-    const out = await confinedRealTarget(
+    // Validate confinement of the destination path inside `materializedRootReal`.
+    await confinedRealTarget(
       materializedRootReal,
       join(materializedRootReal, rel),
       DENEXT_PATCH_NAME,
     );
     const patched = applyFileDiff(await pristineFrameworkFile(root, rel), diff);
-    await Deno.mkdir(dirname(out), { recursive: true });
-    await Deno.writeTextFile(out, await absolutizeImports(patched, root + rel));
+    const text = await absolutizeImports(patched, root + rel);
+    planned.push({ rel, text });
     entries.set(root + rel, `${MANAGED_PREFIX}${rel}`);
     files.push(rel);
+  }
+  // Stage into a sibling directory and swap atomically so stale files from older patches are pruned.
+  await Deno.mkdir(patchesDir, { recursive: true });
+  const stage = join(patchesDir, `.${MATERIALIZED_DIR}-stage-${crypto.randomUUID()}`);
+  try {
+    await Deno.mkdir(stage, { recursive: true });
+    for (const { rel, text } of planned) {
+      const dest = join(stage, rel);
+      await Deno.mkdir(dirname(dest), { recursive: true });
+      await Deno.writeTextFile(dest, text);
+    }
+    const aside = join(patchesDir, `.${MATERIALIZED_DIR}-old-${crypto.randomUUID()}`);
+    const hadOld = await exists(materializedRootReal);
+    if (hadOld) await Deno.rename(materializedRootReal, aside);
+    try {
+      await Deno.rename(stage, materializedRootReal);
+    } catch (err) {
+      if (hadOld && !(await exists(materializedRootReal))) {
+        await Deno.rename(aside, materializedRootReal).catch(() => {});
+      }
+      throw err;
+    }
+    if (hadOld) await Deno.remove(aside, { recursive: true }).catch(() => {});
+  } finally {
+    await Deno.remove(stage, { recursive: true }).catch(() => {});
   }
   const importMapChanged = await updateManagedImports(projectDir, entries);
   return { files, importMapChanged };

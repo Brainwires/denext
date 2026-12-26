@@ -463,8 +463,25 @@ async function install(slot: Slot, options: FastlaneToolchainOptions): Promise<v
   try {
     const stamp = await installInto(slot, tmp, options);
     await Deno.writeTextFile(join(tmp, STAMP), JSON.stringify(stamp, null, 2) + "\n");
-    await Deno.remove(slot.dir, { recursive: true }).catch(() => {});
-    await renameRetrying(tmp, slot.dir);
+    const existing = await Deno.lstat(slot.dir).catch(() => null);
+    if (!existing) {
+      await renameRetrying(tmp, slot.dir);
+    } else {
+      const aside = join(slot.parent, `.stale-${crypto.randomUUID()}`);
+      await renameRetrying(slot.dir, aside);
+      let swapped = false;
+      try {
+        await renameRetrying(tmp, slot.dir);
+        swapped = true;
+      } catch (err) {
+        if (!(await Deno.lstat(slot.dir).catch(() => null))) {
+          await renameRetrying(aside, slot.dir).catch(() => {});
+        }
+        throw err;
+      } finally {
+        if (swapped) await Deno.remove(aside, { recursive: true }).catch(() => {});
+      }
+    }
   } finally {
     await Deno.remove(tmp, { recursive: true }).catch(() => {});
   }
@@ -504,20 +521,29 @@ async function ensureFastlaneToolchainInTask(
     using _shared = await acquireCacheLock(slot.root, "shared", descr);
     if (await slotVerdict(slot, false) === "ok") return done(true);
   }
-  using _write = await acquireCacheLock(slot.root, "mutate", descr);
-  // Re-check once granted: the process this one waited on may have installed it.
-  const verdict = await slotVerdict(slot, true);
-  if (verdict === "ok") return done(true);
-  if (verdict === "bad") {
-    (options.log ?? ((l: string) => console.error(l)))(
-      `  denext: the cached fastlane at ${slot.dir} does not match its pin; re-installing.`,
-    );
+  let mode: "download" | "mutate" = (await Deno.lstat(slot.dir).catch(() => null)) !== null
+    ? "mutate"
+    : "download";
+  for (;;) {
+    using _write = await acquireCacheLock(slot.root, mode, descr);
+    // Re-check once granted: the process this one waited on may have installed it.
+    const verdict = await slotVerdict(slot, true);
+    if (verdict === "ok") return done(true);
+    if (mode === "download" && verdict !== "missing") {
+      mode = "mutate";
+      continue;
+    }
+    if (verdict === "bad") {
+      (options.log ?? ((l: string) => console.error(l)))(
+        `  denext: the cached fastlane at ${slot.dir} does not match its pin; re-installing.`,
+      );
+    }
+    await install(slot, options);
+    if (await slotVerdict(slot, false) !== "ok") {
+      throw new Error(`denext: the fastlane at ${slot.dir} did not verify after install`);
+    }
+    return done(false);
   }
-  await install(slot, options);
-  if (await slotVerdict(slot, false) !== "ok") {
-    throw new Error(`denext: the fastlane at ${slot.dir} did not verify after install`);
-  }
-  return done(false);
 }
 
 /**

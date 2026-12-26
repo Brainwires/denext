@@ -1084,10 +1084,19 @@ function seamsOf(o: ResolveRuntimeAsyncOptions): AsyncSeams {
   };
 }
 
-/** The index this machine holds (no network): the current one, else an expired one (still authentic). */
-async function heldChannel(s: AsyncSeams): Promise<RuntimeChannel | null> {
+/**
+ * The index this machine holds (no network): `fresh` is only a current, non-expired index (used
+ * for `DENEXT_RUNTIME` lock resolution so expired indexes are never trusted for downloads), while
+ * `metadata` also includes an expired authentic index for yanked/compat metadata and fallback.
+ */
+async function heldChannels(
+  s: AsyncSeams,
+): Promise<{ fresh: RuntimeChannel | null; metadata: RuntimeChannel | null }> {
   const loaded = await s.loadChannel("cache-only").catch(() => null);
-  return loaded?.channel ?? loaded?.expired ?? null;
+  return {
+    fresh: loaded?.channel ?? null,
+    metadata: loaded?.channel ?? loaded?.expired ?? null,
+  };
 }
 
 /** The entries of `channel` by version. */
@@ -1180,9 +1189,12 @@ export async function resolveRuntimeRelease(
 ): Promise<RuntimeRelease> {
   const s = seamsOf(options);
   if (s.env(PIN_FILE_ENV)) return resolveRuntimeReleaseSync(options);
-  const held = await heldChannel(s);
-  const entries = entriesOf(held);
-  const envLock = await prefetchEnvLock(options, s, entries);
+  const { fresh, metadata } = await heldChannels(s);
+  const freshEntries = entriesOf(fresh);
+  const envLock = await prefetchEnvLock(options, s, freshEntries);
+  // Merge any freshly fetched entry into metadata entries for sync resolution.
+  const entries = entriesOf(metadata);
+  for (const [k, v] of freshEntries) entries.set(k, v);
   const projectFetchError = await prefetchLocks(options, s);
   const release = resolveRuntimeReleaseSync({
     ...options,
@@ -1193,7 +1205,7 @@ export async function resolveRuntimeRelease(
     ...(projectFetchError ? { projectFetchError } : {}),
   });
   if (!options.revocations) return release;
-  return await revocationFallback(release, options, s, held);
+  return await revocationFallback(release, options, s, fresh ?? metadata);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1282,7 +1294,18 @@ async function fallbackScope(o: ResolveRuntimeAsyncOptions, s: AsyncSeams): Prom
   };
 }
 
-/** A revoked selected release: the newest installed safe release, else the bundled pins. */
+/** First bundled release (primary, then rollback) not revoked for `scope`, else primary. */
+function bundledFallback(bundled: RuntimePins, scope: FallbackScope): RuntimeRelease {
+  for (const pins of bundledReleases(bundled)) {
+    const ver = pins.toolchain.version;
+    if (ver === null || !revokedHere(scope.list, ver, scope.triple, scope.components)) {
+      return bundledRelease(pins);
+    }
+  }
+  return bundledRelease(bundled);
+}
+
+/** A revoked selected release: the newest installed safe release, else a safe bundled pin. */
 async function revocationFallback(
   release: RuntimeRelease,
   o: ResolveRuntimeAsyncOptions,
@@ -1295,7 +1318,7 @@ async function revocationFallback(
   const { hit } = decideRevocation(scope.list, subjects);
   if (!hit) return release;
   const alt = installedAlternative(channel, release.version, scope, s);
-  const fallback = alt ?? bundledRelease(s.bundled);
+  const fallback = alt ?? bundledFallback(s.bundled, scope);
   const notices = s.env(REVOCATION_NOTICED_ENV) === "1" ? [] : [
     `${revocationNotice(hit, scope.triple, fallback.version)} \`denext runtime upgrade\` moves ` +
     "to a release that is not revoked.",
@@ -1350,7 +1373,12 @@ export function activeRuntimeRelease(
 ): RuntimeRelease {
   const bundled = options.bundled ?? BUNDLED_RUNTIME;
   if (env(PIN_FILE_ENV)) return resolveRuntimeReleaseSync({ ...options, env });
-  if (remembered && env === processEnv && !options.projectDir) return remembered;
+  if (
+    remembered && env === processEnv && !options.projectDir && !options.cacheRoot &&
+    !options.bundled && !options.compat
+  ) {
+    return remembered;
+  }
   const marker = env(ACTIVE_ENV);
   let own: RuntimeRelease | null = null;
   let failure: unknown = null;
@@ -1362,9 +1390,13 @@ export function activeRuntimeRelease(
   if (own && (!marker || own.version === marker)) return own;
   const inherited = inheritedRelease(env, bundled, options.cacheRoot);
   if (inherited) return inherited;
-  // The parent fell back to the bundled pins (or their rollback) from a revoked selection.
-  if (marker && bundledReleases(bundled).some((p) => p.toolchain.version === marker)) {
-    return bundledRelease(bundled, "inherited");
+  // The parent fell back to the bundled pins (or their rollback) from a revoked selection:
+  // return the MATCHED entry (not index 0, which may be the revoked primary!).
+  const matchedBundled = marker
+    ? bundledReleases(bundled).find((p) => p.toolchain.version === marker)
+    : undefined;
+  if (matchedBundled) {
+    return bundledRelease(matchedBundled, "inherited");
   }
   if (own) return own;
   throw failure;
