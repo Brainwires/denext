@@ -204,7 +204,12 @@ export async function loadServerCanvasKit(
     );
   }
 
-  const cacheKey = `${resolved.dir}::${options.fontPath ?? "<default>"}`;
+  const fontKey = options.fontPath === null
+    ? "<none>"
+    : options.fontPath === undefined
+    ? "<default>"
+    : options.fontPath;
+  const cacheKey = `${resolved.dir}::${fontKey}`;
   let pending = serverCache.get(cacheKey);
   if (!pending) {
     pending = (async () => {
@@ -281,8 +286,11 @@ export async function renderSkiaToImage(options: RenderSkiaImageOptions): Promis
     }
     return new Uint8Array(encoded);
   } finally {
-    snapshot?.delete();
-    surface.delete();
+    try {
+      snapshot?.delete();
+    } finally {
+      surface.delete();
+    }
   }
 }
 

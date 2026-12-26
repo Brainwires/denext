@@ -334,6 +334,28 @@ function stepStringLiteral(
 }
 
 /**
+ * Match a Lean 4 character literal starting at index `i` (`source[i] === "'"`), avoiding identifier
+ * primes (`x'`, `foo'`). Returns the index after the closing `'`, or `-1` if not a char literal.
+ */
+function matchCharLiteralEnd(source: string, i: number): number {
+  // Identifier prime: preceded by an identifier character or another prime.
+  if (i > 0 && /[A-Za-z0-9_?!']/.test(source[i - 1])) return -1;
+  if (i + 1 >= source.length) return -1;
+  const first = source[i + 1];
+  if (first === "'" || first === "\n") return -1;
+  if (first === "\\") {
+    // Escaped char literal: `'\\''`, `'\\n'`, `'\\x22'`, `'\\u0022'`, etc.
+    let j = i + 2;
+    while (j < source.length && source[j] !== "'" && source[j] !== "\n") {
+      j++;
+      if (j - i > 10) return -1;
+    }
+    return j < source.length && source[j] === "'" ? j + 1 : -1;
+  }
+  return i + 2 < source.length && source[i + 2] === "'" ? i + 3 : -1;
+}
+
+/**
  * Strip Lean block comments (`/- ... -/`) and line comments (`-- ...`) for safe token scanning,
  * preserving line counts so diagnostics keep exact 1-based line numbers.
  */
@@ -366,6 +388,16 @@ function stripLeanCommentsPreserveLines(source: string): string {
       inString = true;
       out.push('"');
       i++;
+    } else if (ch === "'") {
+      const end = matchCharLiteralEnd(source, i);
+      if (end !== -1) {
+        // Blank interior of char literal so `'"'` cannot toggle `inString` and hide `sorry`/`axiom`.
+        out.push("'", " ".repeat(end - i - 2), "'");
+        i = end;
+      } else {
+        out.push(ch);
+        i++;
+      }
     } else {
       out.push(ch);
       i++;

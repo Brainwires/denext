@@ -57,18 +57,22 @@ const CONFIG_FILES = [
   "content.config.mjs",
 ];
 
-/** Find + import the app's `content.config.ts`. Returns null when the app has none. */
+let configImportSeq = 0;
+
+/** Find + import the app's `content.config.ts` (cache-busted so dev edits reload). Returns null when absent. */
 export async function discoverContentConfig(
   projectRoot: string,
 ): Promise<{ config: ContentConfig; configPath: string } | null> {
   for (const name of CONFIG_FILES) {
     const path = join(projectRoot, name);
+    let stat: Deno.FileInfo;
     try {
-      await Deno.stat(path);
+      stat = await Deno.stat(path);
     } catch {
       continue;
     }
-    const mod = await import(toFileUrl(path).href) as { default?: ContentConfig };
+    const bust = `${stat.mtime?.getTime() ?? Date.now()}-${++configImportSeq}`;
+    const mod = await import(`${toFileUrl(path).href}?t=${bust}`) as { default?: ContentConfig };
     const config = mod.default;
     if (!config || typeof config !== "object" || !("collections" in config)) {
       throw new Error(
@@ -297,7 +301,15 @@ export async function buildContent(ctx: ContentBuildContext): Promise<ContentBui
   }
 
   await Deno.mkdir(ctx.outDir, { recursive: true }).catch(() => {});
-  await Deno.writeTextFile(join(ctx.outDir, "content-data.json"), JSON.stringify(store));
+  const dataPath = join(ctx.outDir, "content-data.json");
+  const tmpDataPath = join(ctx.outDir, `.content-data.${crypto.randomUUID()}.tmp`);
+  try {
+    await Deno.writeTextFile(tmpDataPath, JSON.stringify(store));
+    await Deno.rename(tmpDataPath, dataPath);
+  } catch (err) {
+    await Deno.remove(tmpDataPath).catch(() => {});
+    throw err;
+  }
   await Deno.writeTextFile(
     join(ctx.outDir, "content.ts"),
     generateContentTypes(ctx.outDir, configPath),

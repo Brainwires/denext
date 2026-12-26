@@ -169,14 +169,13 @@ export function importTrail(
   maxDepth: number,
 ): ImportTrail {
   let pending: SeenImport[] = [];
+  let drainChain: Promise<void> = Promise.resolve();
   const importers = new Map<string, Array<{ from: string; specifier: string }>>();
-  return {
-    note(seen) {
-      if (isAppModule(seen.importer, cwd)) pending.push(seen);
-    },
-    async trace(target) {
-      const batch = pending;
-      pending = [];
+  const flush = (): Promise<void> => {
+    const batch = pending;
+    if (batch.length === 0) return drainChain;
+    pending = [];
+    const next = drainChain.then(async () => {
       const resolved = await Promise.all(batch.map((seen) => resolve(seen).catch(() => null)));
       batch.forEach((seen, i) => {
         const to = resolved[i];
@@ -185,6 +184,16 @@ export function importTrail(
         list.push({ from: seen.importer, specifier: seen.specifier });
         importers.set(to, list);
       });
+    });
+    drainChain = next.catch(() => {});
+    return next;
+  };
+  return {
+    note(seen) {
+      if (isAppModule(seen.importer, cwd)) pending.push(seen);
+    },
+    async trace(target) {
+      await flush();
       return traceTo({ importers }, target, cwd, maxDepth);
     },
   };

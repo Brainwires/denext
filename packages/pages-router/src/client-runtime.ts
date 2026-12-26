@@ -237,6 +237,7 @@ export function bootstrapPages(opts: { App: PageComponent | null }): void {
  */
 async function completeFallback(): Promise<void> {
   if (!root) return;
+  const seq = navSeq;
   const href = globalThis.location.href;
   let data: DataResponse;
   try {
@@ -244,6 +245,7 @@ async function completeFallback(): Promise<void> {
       headers: { [DATA_HEADER]: "1" },
       credentials: "same-origin",
     });
+    if (seq !== navSeq) return;
     if (
       !res.ok || !res.headers.get("content-type")?.includes("application/json")
     ) {
@@ -252,9 +254,11 @@ async function completeFallback(): Promise<void> {
     }
     data = await res.json() as DataResponse;
   } catch {
+    if (seq !== navSeq) return;
     globalThis.location.reload();
     return;
   }
+  if (seq !== navSeq) return;
   if (data.redirect) {
     hardNavigate(data.redirect.destination);
     return;
@@ -373,8 +377,14 @@ interface Nav {
 
 /** Shallow navigation: keep the current page + props, swap only the query/asPath. */
 function shallowNavigate(nav: Nav): boolean {
+  ++navSeq; // supersede any in-flight soft nav or fallback completion
   routerEvents.emit("routeChangeStart", nav.asPath, nav.meta);
-  current = { ...current, query: queryFromSearch(nav.target.searchParams), asPath: nav.asPath };
+  current = {
+    ...current,
+    query: queryFromSearch(nav.target.searchParams),
+    asPath: nav.asPath,
+    isFallback: false,
+  };
   root!.render(buildTree(current));
   commitHistory(nav);
   routerEvents.emit("routeChangeComplete", nav.asPath, nav.meta);
@@ -393,11 +403,13 @@ async function fetchRouteData(nav: Nav, seq: number): Promise<DataResponse | nul
       headers: { [DATA_HEADER]: "1" },
       credentials: "same-origin",
     });
+    if (seq !== navSeq) return cancelNav(nav);
     if (!res.ok || !res.headers.get("content-type")?.includes("application/json")) {
       return failNav(nav);
     }
     data = await res.json() as DataResponse;
   } catch (cause) {
+    if (seq !== navSeq) return cancelNav(nav);
     return failNav(nav, cause);
   }
   if (seq !== navSeq) return cancelNav(nav); // a later navigation won the race — drop this one
@@ -415,6 +427,10 @@ async function ensureRouteChunk(nav: Nav, data: DataResponse, seq: number): Prom
     try {
       await import(withBase(data.entryUrl));
     } catch (cause) {
+      if (seq !== navSeq) {
+        cancelNav(nav);
+        return false;
+      }
       failNav(nav, cause);
       return false;
     }

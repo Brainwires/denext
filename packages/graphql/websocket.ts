@@ -128,6 +128,7 @@ function serve(
 ): void {
   const peerId = crypto.randomUUID();
   const ops = new Map<string, Operation>();
+  const drainingOps = new Set<Operation>();
   let identity = initial;
   let initReceived = false;
   let acknowledged = false;
@@ -136,6 +137,7 @@ function serve(
   const stopAll = () => {
     clearTimeout(initTimer);
     for (const op of ops.values()) stopOperation(op);
+    for (const op of drainingOps) stopOperation(op);
     ops.clear();
   };
   const close = (code: number, reason: string) => {
@@ -165,7 +167,9 @@ function serve(
     release();
     stopAll();
   };
-  socket.onerror = () => release();
+  // Close the socket & stop operations BEFORE releasing the limiter slot so a socket error
+  // can never leave a live socket running without a limiter slot.
+  socket.onerror = () => close(1011, "Socket error");
 
   const onInit = (payload: unknown) => {
     if (initReceived) return close(4429, "Too many initialisation requests");
@@ -196,7 +200,7 @@ function serve(
       return close(4400, "Invalid message received");
     }
     if (ops.has(id)) return close(4409, `Subscriber for ${id} already exists`);
-    if (ops.size >= deps.maxOperations) {
+    if (ops.size + drainingOps.size >= deps.maxOperations) {
       return send({ type: "error", id, payload: [{ message: "Too many operations" }] });
     }
     const op: Operation = { controller: new AbortController(), stopped: false };
@@ -208,6 +212,7 @@ function serve(
     )
       .finally(() => {
         if (ops.get(id) === op) ops.delete(id);
+        drainingOps.delete(op);
       });
   };
 
@@ -230,7 +235,9 @@ function serve(
         if (typeof msg.id !== "string") return close(4400, "Invalid message received");
         const op = ops.get(msg.id);
         if (op) {
+          // Keep the operation counted against `maxOperations` until `runOperation` unwinds.
           ops.delete(msg.id);
+          drainingOps.add(op);
           stopOperation(op);
         }
         return;
@@ -375,15 +382,28 @@ async function runOperation(
     }
     const iterator = result[Symbol.asyncIterator]();
     op.iterator = iterator;
-    while (!op.stopped) {
-      const step = await iterator.next();
-      if (step.done) {
-        break;
+    let onAbort: (() => void) | null = null;
+    const aborted = new Promise<IteratorResult<unknown>>((resolve) => {
+      onAbort = () =>
+        resolve({ value: undefined, done: true });
+      if (op.controller.signal.aborted) onAbort();
+      else op.controller.signal.addEventListener("abort", onAbort, { once: true });
+    });
+    try {
+      while (!op.stopped) {
+        const nextPromise = iterator.next();
+        nextPromise.catch(() => {});
+        const step = await Promise.race([nextPromise, aborted]);
+        if (op.stopped || step.done) {
+          break;
+        }
+        emit({ type: "next", id, payload: step.value });
+        await drained(op, socket);
       }
-      emit({ type: "next", id, payload: step.value });
-      await drained(op, socket);
+      emit({ type: "complete", id });
+    } finally {
+      if (onAbort) op.controller.signal.removeEventListener("abort", onAbort);
     }
-    emit({ type: "complete", id });
   } catch {
     emit({ type: "error", id, payload: [{ message: "Unexpected error." }] });
   } finally {

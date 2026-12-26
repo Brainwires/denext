@@ -156,6 +156,11 @@ export interface HandlerState {
   readonly seeded: Set<string>;
   /** In-memory cache of build-time prerendered `props.json` / `index.html` by pathname. */
   readonly prerenderCache: Map<string, PrerenderDiskEntry>;
+  /**
+   * Monotonic per-key invalidation generation bumped by `res.revalidate()` and live renders so
+   * an in-flight background `regenerate()` started earlier cannot overwrite fresher content.
+   */
+  readonly keyGeneration: Map<string, number>;
 }
 
 /** Create the shared state for one handler. */
@@ -166,6 +171,7 @@ export function createHandlerState(opts: HandlerOptions): HandlerState {
     regenerating: new Set(),
     seeded: new Set(),
     prerenderCache: new Map(),
+    keyGeneration: new Map(),
   };
 }
 

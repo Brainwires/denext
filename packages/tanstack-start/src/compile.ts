@@ -283,7 +283,16 @@ export function startBuild(opts: StartBuildOptions): StartBuild {
   let mocksLoaded: Promise<StartMocks> | undefined;
   const mocking: Mocking | null = protection.behavior === "mock"
     ? {
-      mocks: () => (mocksLoaded ??= (opts.mocks ?? (() => loadStartMocks(opts.projectRoot)))()),
+      mocks: () => {
+        if (!mocksLoaded) {
+          const p = (opts.mocks ?? (() => loadStartMocks(opts.projectRoot)))();
+          mocksLoaded = p;
+          p.catch(() => {
+            if (mocksLoaded === p) mocksLoaded = undefined;
+          });
+        }
+        return mocksLoaded;
+      },
       code: async (path) => compiled.get(path) ?? await Deno.readTextFile(path),
     }
     : null;

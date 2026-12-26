@@ -69,25 +69,34 @@ export async function fromChannel<T>(
 ): Promise<AsyncIterableIterator<T>> {
   const cap = Math.max(1, options.buffer ?? 64);
   const queue: T[] = [];
-  let wake: (() => void) | null = null;
+  const waiters: Array<() => void> = [];
   let done = false;
   let stop: (() => void) | null = null;
+
+  const wakeAll = () => {
+    while (waiters.length > 0) waiters.shift()!();
+  };
+  const wakeOne = () => {
+    waiters.shift()?.();
+  };
 
   const finish = () => {
     if (done) return;
     done = true;
-    stop?.();
+    const unsub = stop;
+    stop = null;
+    unsub?.();
     options.signal?.removeEventListener("abort", finish);
-    wake?.();
+    wakeAll();
   };
   try {
-    stop = await tapChannelAuthorized<T>(channel, key, {
+    const unsub = await tapChannelAuthorized<T>(channel, key, {
       peerId: currentPeer(),
       onPayload: (payload) => {
         if (done) return;
         if (queue.length >= cap) queue.shift();
         queue.push(payload);
-        wake?.();
+        wakeOne();
       },
       // Access ended (revoke / failed re-check): nothing still queued is delivered.
       onEnd: () => {
@@ -95,6 +104,10 @@ export async function fromChannel<T>(
         finish();
       },
     });
+    // If `onEnd` (or abort) already transitioned to `done` before `tapChannelAuthorized`
+    // resolved, clean up the returned unsubscribe callback immediately instead of leaking it.
+    if (done) unsub();
+    else stop = unsub;
   } catch (err) {
     if (err instanceof ChannelAccessError) {
       throw createGraphQLError("Not authorized to subscribe to this channel", {
@@ -103,15 +116,19 @@ export async function fromChannel<T>(
     }
     throw err;
   }
-  if (options.signal?.aborted) finish();
-  else options.signal?.addEventListener("abort", finish, { once: true });
+  if (done) {
+    // Already ended before signal registration.
+  } else if (options.signal?.aborted) {
+    finish();
+  } else {
+    options.signal?.addEventListener("abort", finish, { once: true });
+  }
 
   const next = async (): Promise<IteratorResult<T>> => {
     while (queue.length === 0 && !done) {
       await new Promise<void>((resolve) => {
-        wake = resolve;
+        waiters.push(resolve);
       });
-      wake = null;
     }
     if (queue.length) return { value: queue.shift() as T, done: false };
     return { value: undefined as never, done: true };

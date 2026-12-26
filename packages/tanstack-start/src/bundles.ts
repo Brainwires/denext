@@ -222,26 +222,55 @@ export function createBundles(
     (ctx.mode === "prod" ? await readServerRecord(serverRecord, app) : null) ??
       await buildServer();
 
+  let gen = 0;
   let server: Promise<(path: string) => Promise<unknown>> | undefined;
   let built: Promise<string> | undefined;
-  return {
-    async loadServerEntry() {
-      server ??= serverModules().then((moduleMap) =>
+  let bundleChain: Promise<void> = Promise.resolve();
+  const serializedBundle = (): Promise<void> => {
+    const next = bundleChain.then(() => bundle());
+    bundleChain = next.catch(() => {});
+    return next;
+  };
+  let serverChain: Promise<unknown> = Promise.resolve();
+  const serializedServerModules = (): Promise<Map<string, string>> => {
+    const next = serverChain.then(() => serverModules());
+    serverChain = next.catch(() => {});
+    return next;
+  };
+  const loadServerEntry = async (): Promise<never> => {
+    const myGen = gen;
+    if (!server) {
+      const pending = serializedServerModules().then((moduleMap) =>
         createNextCompatServerLoader(ctx.load, { moduleMap })
       ).catch((err) => {
-        server = undefined; // a failed build is retried by the next request
+        if (server === pending) server = undefined; // only evict this failed attempt
         throw err;
       });
-      return (await server)(app.serverEntry) as never;
-    },
-    client: () =>
-      built ??= (ctx.mode === "prod" ? Promise.resolve() : bundle())
+      server = pending;
+    }
+    const loader = await server;
+    if (myGen !== gen) return await loadServerEntry();
+    return await loader(app.serverEntry) as never;
+  };
+  const client = async (): Promise<string> => {
+    const myGen = gen;
+    if (!built) {
+      const pending = (ctx.mode === "prod" ? Promise.resolve() : serializedBundle())
         .then(() => app.clientDir)
         .catch((err) => {
-          built = undefined;
+          if (built === pending) built = undefined;
           throw err;
-        }),
-    bundle,
+        });
+      built = pending;
+    }
+    const dir = await built;
+    if (myGen !== gen) return await client();
+    return dir;
+  };
+  return {
+    loadServerEntry,
+    client,
+    bundle: serializedBundle,
     clientGraph: () => lastClient?.clientGraph() ?? null,
     forgetServerBuild: () => Deno.remove(serverRecord).catch(() => {}),
     async prebuildServer() {
@@ -249,6 +278,7 @@ export function createBundles(
       await writeServerRecord(serverRecord, app, moduleMap.get(app.serverEntry));
     },
     reset() {
+      gen++;
       server = undefined;
       built = undefined;
     },
