@@ -43,10 +43,36 @@ const INDEX_KEY = "denext-expo-file-system";
 let index: Map<string, IndexEntry> | undefined;
 let contents: Map<string, Uint8Array> | undefined;
 let queue: Promise<void> | undefined;
+/** Per-URI overwrite/delete version: bumped by operations that replace or remove a URI. */
+let overwriteVersions: Map<string, number> | undefined;
+/** Per-URI mutation version: bumped by every mutation (including appends) to guard async caches. */
+let mutationVersions: Map<string, number> | undefined;
 
 /** The content cache, created on first use (nothing runs at import time). */
 function cacheMap(): Map<string, Uint8Array> {
   return contents ??= new Map();
+}
+
+/** Current overwrite/delete version for `uri`. */
+function versionOf(uri: string): number {
+  return overwriteVersions?.get(uri) ?? 0;
+}
+
+/** Current mutation version for `uri`. */
+function mutationOf(uri: string): number {
+  return mutationVersions?.get(uri) ?? 0;
+}
+
+/** Bump `uri`'s mutation version (and overwrite version unless `appendOnly`). */
+function bumpVersion(uri: string, appendOnly = false): { version: number; mutation: number } {
+  const mMap = mutationVersions ??= new Map();
+  const mutation = (mMap.get(uri) ?? 0) + 1;
+  mMap.set(uri, mutation);
+  if (appendOnly) return { version: versionOf(uri), mutation };
+  const vMap = overwriteVersions ??= new Map();
+  const version = (vMap.get(uri) ?? 0) + 1;
+  vMap.set(uri, version);
+  return { version, mutation };
 }
 
 /** The index, loaded from `localStorage` on first use. */
@@ -180,8 +206,9 @@ export function writeBytes(uri: string, bytes: Uint8Array): Promise<void> {
     );
   }
   ensureParents(uri, true);
+  const { version } = bumpVersion(uri);
   remember(uri, bytes);
-  return enqueue(() => persist(uri, bytes));
+  return enqueue(() => versionOf(uri) === version ? persist(uri, bytes) : Promise.resolve());
 }
 
 /**
@@ -195,11 +222,15 @@ function deferredWrite(
   extra?: Uint8Array,
 ): Promise<void> {
   ensureParents(uri, true);
+  const appendOnly = extra !== undefined && uri === source;
+  const { version, mutation } = bumpVersion(uri, appendOnly);
   record(uri, { dir: false, size, mtime: Date.now() });
   return enqueue(async () => {
+    if (versionOf(uri) !== version) return;
     const base = await readBacking(source);
+    if (versionOf(uri) !== version) return;
     const bytes = extra ? concat(base, extra) : base;
-    cacheMap().set(uri, bytes);
+    if (mutationOf(uri) === mutation) cacheMap().set(uri, bytes);
     await persist(uri, bytes);
   });
 }
@@ -227,6 +258,7 @@ function concat(a: Uint8Array, b: Uint8Array): Uint8Array {
 /** Index an empty folder at `uri`. */
 export function makeDir(uri: string, intermediates: boolean): void {
   ensureParents(uri, intermediates);
+  bumpVersion(uri);
   record(uri, { dir: true, size: 0, mtime: Date.now() });
 }
 
@@ -234,11 +266,16 @@ export function makeDir(uri: string, intermediates: boolean): void {
 export function remove(uri: string): void {
   for (const target of subtree(uri)) {
     const entry = entries().get(target);
+    const { version } = bumpVersion(target);
     entries().delete(target);
     cacheMap().delete(target);
     const where = backing(target);
     if (entry && !entry.dir && where) {
-      enqueue(() => deleteFile(where.rel, { directory: where.directory }).catch(() => {}));
+      enqueue(() =>
+        versionOf(target) === version
+          ? deleteFile(where.rel, { directory: where.directory }).catch(() => {})
+          : Promise.resolve()
+      );
     }
   }
   saveIndex();
@@ -266,9 +303,12 @@ export function copy(from: string, to: string): void {
 /** Copy a URI that is not a backed file (a `blob:` URL, `http(s):`) to the file `to`. */
 function copyExternal(from: string, to: string): void {
   ensureParents(to, true);
+  const { version } = bumpVersion(to);
   record(to, { dir: false, size: 0, mtime: Date.now() });
   enqueue(async () => {
+    if (versionOf(to) !== version) return;
     const bytes = new Uint8Array(await (await fetch(from)).arrayBuffer());
+    if (versionOf(to) !== version) return;
     remember(to, bytes);
     await persist(to, bytes);
   });
@@ -297,8 +337,9 @@ export async function readBytes(uri: string): Promise<Uint8Array> {
   if (known) return known;
   if (!backing(uri)) return new Uint8Array(await (await fetch(uri)).arrayBuffer());
   if (!stat(uri)) throw new Error(`File ${uri} does not exist`);
+  const mutation = mutationOf(uri);
   const bytes = await readBacking(uri);
-  cacheMap().set(uri, bytes);
+  if (mutationOf(uri) === mutation) cacheMap().set(uri, bytes);
   return bytes;
 }
 
@@ -347,4 +388,6 @@ export function resetFileSystemForTesting(): void {
   index = undefined;
   contents = undefined;
   queue = undefined;
+  overwriteVersions = undefined;
+  mutationVersions = undefined;
 }

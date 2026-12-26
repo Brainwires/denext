@@ -306,8 +306,8 @@ export class SQLiteDatabase {
   readonly nativeDatabase: null = null;
   readonly #db: SqliteDatabase;
   readonly #lock: Lock;
-  /** Inside an exclusive transaction's task: skip the lock that task holds. */
-  readonly #holdsLock: boolean;
+  /** Inside an exclusive transaction's task: skip the lock while the transaction is active. */
+  readonly #lockToken: { readonly active: boolean } | null;
 
   /** @internal Use {@linkcode openDatabaseAsync}. */
   constructor(
@@ -315,18 +315,20 @@ export class SQLiteDatabase {
     options: SQLiteOpenOptions,
     db: SqliteDatabase,
     lock: Lock = new Lock(),
-    holdsLock = false,
+    holdsLock: boolean | { readonly active: boolean } = false,
   ) {
     this.databasePath = databasePath;
     this.options = options;
     this.#db = db;
     this.#lock = lock;
-    this.#holdsLock = holdsLock;
+    this.#lockToken = typeof holdsLock === "boolean"
+      ? (holdsLock ? { active: true } : null)
+      : holdsLock;
   }
 
   /** Run `fn` in turn with any exclusive transaction. */
   #turn<T>(fn: () => Promise<T>): Promise<T> {
-    return this.#holdsLock ? fn() : this.#lock.run(fn);
+    return this.#lockToken?.active ? fn() : this.#lock.run(fn);
   }
 
   /** @internal Rows as columns + value arrays (the statement and tagged-query helpers). */
@@ -399,14 +401,25 @@ export class SQLiteDatabase {
    */
   withExclusiveTransactionAsync(task: (txn: SQLiteDatabase) => Promise<void>): Promise<void> {
     return this.#turn(async () => {
-      const txn = new SQLiteDatabase(this.databasePath, this.options, this.#db, this.#lock, true);
-      await this.#db.exec("BEGIN EXCLUSIVE");
+      const token = { active: true };
+      const txn = new SQLiteDatabase(
+        this.databasePath,
+        this.options,
+        this.#db,
+        this.#lock,
+        token,
+      );
       try {
-        await task(txn);
-        await this.#db.exec("COMMIT");
-      } catch (err) {
-        await this.#db.exec("ROLLBACK").catch(() => {});
-        throw err;
+        await this.#db.exec("BEGIN EXCLUSIVE");
+        try {
+          await task(txn);
+          await this.#db.exec("COMMIT");
+        } catch (err) {
+          await this.#db.exec("ROLLBACK").catch(() => {});
+          throw err;
+        }
+      } finally {
+        token.active = false;
       }
     });
   }
@@ -571,14 +584,32 @@ export function SQLiteProvider(props: SQLiteProviderProps): VNode | null {
   useEffect(() => {
     let cancelled = false;
     let opened: SQLiteDatabase | null = null;
+    let closed = false;
+    const closeOnce = (handle: SQLiteDatabase | null) => {
+      if (!handle || closed) return;
+      closed = true;
+      void handle.closeAsync().catch(() => {});
+    };
+    setDb(null);
+    setError(null);
     (async () => {
       if (assetSource) {
         throw new Error("SQLiteProvider: assetSource is not supported by denext's expo-sqlite");
       }
-      opened = await openDatabaseAsync(databaseName, props.options);
-      await props.onInit?.(opened);
-      if (!cancelled) setDb(opened);
+      const handle = await openDatabaseAsync(databaseName, props.options);
+      if (cancelled) {
+        closeOnce(handle);
+        return;
+      }
+      opened = handle;
+      await props.onInit?.(handle);
+      if (cancelled) {
+        closeOnce(handle);
+        return;
+      }
+      setDb(handle);
     })().catch((err) => {
+      closeOnce(opened);
       if (cancelled) return;
       const e = err instanceof Error ? err : new Error(String(err));
       if (props.onError) props.onError(e);
@@ -586,7 +617,7 @@ export function SQLiteProvider(props: SQLiteProviderProps): VNode | null {
     });
     return () => {
       cancelled = true;
-      void opened?.closeAsync().catch(() => {});
+      closeOnce(opened);
     };
   }, [databaseName]);
   if (error) throw error;

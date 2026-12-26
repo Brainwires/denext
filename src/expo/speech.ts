@@ -187,35 +187,53 @@ function voiceIndex(voices: readonly RawVoice[], options: SpeechOptions): number
   return undefined;
 }
 
-/** The utterances queued for the plugin (spoken one at a time), so `stop()` can drop them. */
-const nativeQueue = new Set<SpeechOptions>();
+/** Numeric utterance id counter so duplicate `SpeechOptions` objects never collide. */
+let nextUtteranceId = 0;
+
+/** Incremented on every `stop()` so callbacks from stopped utterances never fire or corrupt newer ones. */
+let stopGeneration = 0;
+
+/** The utterances queued for the plugin (spoken one at a time), keyed by utterance id. */
+const nativeQueue = new Map<number, { options: SpeechOptions; gen: number }>();
 
 /** The end of the plugin's queue: each utterance starts when the one before it settles. */
 let nativeTail: Promise<void> = Promise.resolve();
 
 /** Queue one utterance for the shell's plugin. */
 function speakNative(plugin: TextToSpeechPlugin, text: string, options: SpeechOptions): void {
-  nativeQueue.add(options);
-  nativeTail = nativeTail.then(() => speakNativeNow(plugin, text, options));
+  const id = ++nextUtteranceId;
+  const gen = stopGeneration;
+  nativeQueue.set(id, { options, gen });
+  nativeTail = nativeTail.then(() => speakNativeNow(plugin, id, gen, text, options));
 }
 
 /** Speak one queued utterance through the plugin, unless `stop()` dropped it. */
-async function speakNativeNow(plugin: TextToSpeechPlugin, text: string, options: SpeechOptions) {
-  if (!nativeQueue.has(options)) return;
+async function speakNativeNow(
+  plugin: TextToSpeechPlugin,
+  id: number,
+  gen: number,
+  text: string,
+  options: SpeechOptions,
+) {
+  const active = () => gen === stopGeneration && nativeQueue.has(id);
+  if (!active()) return;
   let disposeRange: (() => void) | undefined;
   try {
     const voices = typeof options.voice === "string" || options._voiceIndex !== undefined
       ? (await plugin.getSupportedVoices()).voices
       : [];
+    if (!active()) return;
     if (typeof options.onBoundary === "function") {
       const onBoundary = options.onBoundary as NativeBoundaryEventCallback;
       disposeRange = listenerDisposer(
         plugin.addListener("onRangeStart", (info) => {
+          if (!active()) return;
           onBoundary({ charIndex: info.start, charLength: info.end - info.start });
         }),
       );
     }
     options.onStart?.();
+    if (!active()) return;
     await plugin.speak({
       text,
       lang: options.language,
@@ -225,9 +243,9 @@ async function speakNativeNow(plugin: TextToSpeechPlugin, text: string, options:
       voice: voiceIndex(voices, options),
       queueStrategy: 1, // Add: never cut off another speaker (this queue is already serial).
     });
-    if (nativeQueue.delete(options)) options.onDone?.();
+    if (gen === stopGeneration && nativeQueue.delete(id)) options.onDone?.();
   } catch (err) {
-    if (nativeQueue.delete(options)) {
+    if (gen === stopGeneration && nativeQueue.delete(id)) {
       options.onError?.(err instanceof Error ? err : new Error(String(err)));
     }
   } finally {
@@ -236,7 +254,12 @@ async function speakNativeNow(plugin: TextToSpeechPlugin, text: string, options:
 }
 
 /** Speak through the Web Speech API. */
-async function speakWeb(s: SpeechSynthesis, text: string, options: SpeechOptions) {
+async function speakWeb(
+  s: SpeechSynthesis,
+  text: string,
+  options: SpeechOptions,
+  gen: number,
+) {
   const Utterance = (globalThis as {
     SpeechSynthesisUtterance?: new (text?: string) => SpeechSynthesisUtterance;
   }).SpeechSynthesisUtterance!;
@@ -247,22 +270,63 @@ async function speakWeb(s: SpeechSynthesis, text: string, options: SpeechOptions
   if (typeof options.language === "string") message.lang = options.language;
   if (typeof options.voice === "string" || options._voiceIndex !== undefined) {
     const voices = await webVoices(s);
+    if (gen !== stopGeneration) {
+      options.onStopped?.();
+      return;
+    }
     const i = voiceIndex(voices, options);
     if (i !== undefined) message.voice = voices[i];
   }
+  let stoppedFired = false;
+  const active = () => gen === stopGeneration;
   // deno-lint-ignore no-explicit-any
   const on = message as any;
-  if (options.onBoundary) on.onboundary = options.onBoundary;
-  if (options.onMark) on.onmark = options.onMark;
-  if (options.onPause) on.onpause = options.onPause;
-  if (options.onResume) on.onresume = options.onResume;
-  on.onstart = () => options.onStart?.();
-  on.onend = () => options.onDone?.();
+  if (options.onBoundary) {
+    const cb = options.onBoundary as SpeechEventCallback;
+    on.onboundary = function (this: SpeechSynthesisUtterance, ev: SpeechSynthesisEvent) {
+      if (active()) cb.call(this, ev);
+    };
+  }
+  if (options.onMark) {
+    const cb = options.onMark;
+    on.onmark = function (this: SpeechSynthesisUtterance, ev: SpeechSynthesisEvent) {
+      if (active()) cb.call(this, ev);
+    };
+  }
+  if (options.onPause) {
+    const cb = options.onPause;
+    on.onpause = function (this: SpeechSynthesisUtterance, ev: SpeechSynthesisEvent) {
+      if (active()) cb.call(this, ev);
+    };
+  }
+  if (options.onResume) {
+    const cb = options.onResume;
+    on.onresume = function (this: SpeechSynthesisUtterance, ev: SpeechSynthesisEvent) {
+      if (active()) cb.call(this, ev);
+    };
+  }
+  on.onstart = () => {
+    if (active()) options.onStart?.();
+  };
+  on.onend = () => {
+    if (active()) options.onDone?.();
+  };
   on.onerror = (event: { error?: string }) => {
     // A cancel (stop()) is reported as "canceled" / "interrupted": that is onStopped.
-    if (event?.error === "canceled" || event?.error === "interrupted") options.onStopped?.();
-    else options.onError?.(new Error(event?.error ?? "speech failed"));
+    if (event?.error === "canceled" || event?.error === "interrupted") {
+      if (!active()) {
+        if (stoppedFired) return;
+        stoppedFired = true;
+      }
+      options.onStopped?.();
+    } else if (active()) {
+      options.onError?.(new Error(event?.error ?? "speech failed"));
+    }
   };
+  if (gen !== stopGeneration) {
+    options.onStopped?.();
+    return;
+  }
   s.speak(message);
 }
 
@@ -285,12 +349,16 @@ export function speak(text: string, options: SpeechOptions = {}): void {
     speakNative(plugin, value, options);
     return;
   }
+  const gen = stopGeneration;
   const s = synth();
   if (s) {
-    speakWeb(s, value, options).catch((err) => options.onError?.(err));
+    speakWeb(s, value, options, gen).catch((err) => {
+      if (gen === stopGeneration) options.onError?.(err);
+    });
     return;
   }
-  queueMicrotask(() =>
+  queueMicrotask(() => {
+    if (gen !== stopGeneration) return;
     options.onError?.(
       unavailable(
         "expo-speech",
@@ -298,8 +366,8 @@ export function speak(text: string, options: SpeechOptions = {}): void {
         "There is no speech engine here: in the Android shell run `denext mobile add " +
           "text-to-speech`.",
       ),
-    )
-  );
+    );
+  });
 }
 
 /**
@@ -326,12 +394,13 @@ export function isSpeakingAsync(): Promise<boolean> {
 
 /** Stop speaking and drop the queue; each dropped utterance's `onStopped` is called. */
 export async function stop(): Promise<void> {
+  stopGeneration++;
   const plugin = speechPlugin();
   if (plugin) {
-    const stopped = [...nativeQueue];
+    const stopped = [...nativeQueue.values()];
     nativeQueue.clear();
     await plugin.stop();
-    for (const options of stopped) options.onStopped?.();
+    for (const { options } of stopped) options.onStopped?.();
     return;
   }
   synth()?.cancel();

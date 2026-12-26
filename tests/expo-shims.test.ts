@@ -397,12 +397,15 @@ Deno.test("expo-web-browser: maybeCompleteAuthSession completes only the auth-se
     opener: { postMessage: (m: unknown) => void posted.push(m) },
     close: () => {},
   });
-  // openAuthSessionAsync on the web remembers the redirect (the popup itself is not opened here).
+  // A failed/blocked openAuthSessionAsync cleans up REDIRECT_KEY rather than leaking it.
   await withGlobals({ localStorage, open: () => null, Capacitor: undefined }, async () => {
     await assertRejects(() =>
       WebBrowser.openAuthSessionAsync("https://auth.test/a", "https://app.test/cb")
     );
   });
+  assertEquals(store.has("denext-auth-session:redirect"), false);
+  // While an auth session is in progress, openAuthSessionAsync remembers the redirect in localStorage.
+  store.set("denext-auth-session:redirect", "https://app.test/cb");
   assertEquals(store.get("denext-auth-session:redirect"), "https://app.test/cb");
   // Not the popup: refused, whatever the URL.
   await withGlobals(page("https://app.test/cb?code=1", "x"), () => {

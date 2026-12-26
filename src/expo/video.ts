@@ -81,10 +81,19 @@ interface NativeLink {
   duration: number;
 }
 
+/** The exclusive backend a {@linkcode VideoPlayer} is currently bound to. */
+type VideoBackend =
+  | { kind: "none" }
+  | { kind: "web"; element: HTMLVideoElement; objectUrl?: string }
+  | { kind: "native"; link: NativeLink }
+  | { kind: "released" };
+
 /** What `VideoView` reaches inside a player (kept off the player's public API). */
 interface PlayerInternals {
-  /** The native view it is shown in, or null. */
-  link: NativeLink | null;
+  /** The active native view link, or null. */
+  nativeLink(): NativeLink | null;
+  /** Hand the player over to a native view (tearing down any web `<video>`), or detach it. */
+  setNative(command: NativeLink["command"] | null): void;
   /** Emit a player event. */
   emit<K extends keyof VideoPlayerEvents>(event: K, payload: VideoPlayerEvents[K]): void;
   /** Record and announce a status change. */
@@ -93,8 +102,6 @@ interface PlayerInternals {
   readonly views: Set<() => void>;
   /** The current source. */
   source(): VideoSource;
-  /** The `<video>`, when it was made. */
-  element(): HTMLVideoElement | undefined;
   /** Whether the app asked it to play (and it has not ended or been paused since). */
   wantPlaying: boolean;
 }
@@ -114,13 +121,16 @@ function sourceUri(source: VideoSource): string {
 
 /** A video player: an `HTMLVideoElement`, or the native video view it is shown in. */
 export class VideoPlayer {
-  #element?: HTMLVideoElement;
+  #backend: VideoBackend = { kind: "none" };
   #source: VideoSource = null;
-  #objectUrl?: string;
+  #loadGen = 0;
   #status: VideoPlayerStatus = "idle";
   #emitters = new Map<string, Emitter<unknown>>();
   #loop = false;
   #muted = false;
+  #volume = 1;
+  #playbackRate = 1;
+  #pendingTime = 0;
   /** How often `timeUpdate` fires, in seconds (0: never). */
   timeUpdateEventInterval = 0;
   /**
@@ -138,19 +148,19 @@ export class VideoPlayer {
     this.#source = source;
     const views = new Set<() => void>();
     (internals ??= new WeakMap()).set(this, {
-      link: null,
+      nativeLink: () => (this.#backend.kind === "native" ? this.#backend.link : null),
+      setNative: (command) => this.#setNative(command),
       emit: (event, payload) => this.#emitters.get(event)?.emit(payload),
       setStatus: (status) => this.#setStatus(status),
       views,
       source: () => this.#source,
-      element: () => this.#element,
       wantPlaying: false,
     });
   }
 
   /** The native view this player is shown in, or null. */
   get #link(): NativeLink | null {
-    return internalsOf(this).link;
+    return this.#backend.kind === "native" ? this.#backend.link : null;
   }
 
   /** Tell the views showing this player that a prop they send changed. */
@@ -158,18 +168,66 @@ export class VideoPlayer {
     for (const refresh of internalsOf(this).views) refresh();
   }
 
-  /** The player's `<video>` element (created on first use). */
+  /** Tear down a web `<video>` element and revoke any object URL it held. */
+  #teardownWeb(element: HTMLVideoElement, objectUrl?: string): void {
+    element.pause();
+    element.removeAttribute("src");
+    element.remove();
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  }
+
+  /** Switch to a native view (tearing down any web `<video>`), or detach from native. */
+  #setNative(command: NativeLink["command"] | null): void {
+    if (this.#backend.kind === "released") return;
+    if (!command) {
+      if (this.#backend.kind === "native") {
+        this.#pendingTime = this.#backend.link.time;
+        this.#backend = { kind: "none" };
+      }
+      return;
+    }
+    const inside = internalsOf(this);
+    let time = this.#pendingTime;
+    let retiring: { element: HTMLVideoElement; objectUrl?: string } | undefined;
+    if (this.#backend.kind === "web") {
+      time = this.#backend.element.currentTime;
+      retiring = { element: this.#backend.element, objectUrl: this.#backend.objectUrl };
+    } else if (this.#backend.kind === "native") {
+      time = this.#backend.link.time;
+    }
+    this.#loadGen++;
+    const link: NativeLink = { command, playing: false, time, duration: 0 };
+    // Switch backend before pausing the retiring `<video>` so its pause event is ignored.
+    this.#backend = { kind: "native", link };
+    if (retiring) this.#teardownWeb(retiring.element, retiring.objectUrl);
+    if (time > 0) command("seek", { seconds: time }).catch(() => {});
+    if (inside.wantPlaying) command("play").catch(() => {});
+  }
+
+  /** The player's `<video>` element (created on first use when not bound to a native view). */
   get element(): HTMLVideoElement {
-    if (this.#element) return this.#element;
+    if (this.#backend.kind === "web") return this.#backend.element;
+    if (this.#backend.kind === "native" || this.#backend.kind === "released") {
+      // Never start a web `<video>` alongside native AVPlayer or after release.
+      const inert = document.createElement("video");
+      inert.playsInline = true;
+      inert.muted = true;
+      return inert;
+    }
     const video = document.createElement("video");
     video.playsInline = true;
     video.preload = "metadata";
     video.loop = this.#loop;
     video.muted = this.#muted;
+    video.volume = this.#volume;
+    video.playbackRate = this.#playbackRate;
+    if (this.#pendingTime > 0) video.currentTime = this.#pendingTime;
     video.style.width = "100%";
     video.style.height = "100%";
-    const emit = <K extends keyof VideoPlayerEvents>(event: K, payload: VideoPlayerEvents[K]) =>
-      this.#emitters.get(event)?.emit(payload);
+    const isActiveWeb = () => this.#backend.kind === "web" && this.#backend.element === video;
+    const emit = <K extends keyof VideoPlayerEvents>(event: K, payload: VideoPlayerEvents[K]) => {
+      if (isActiveWeb()) this.#emitters.get(event)?.emit(payload);
+    };
     video.addEventListener(
       "play",
       () => emit("playingChange", { isPlaying: true, oldIsPlaying: false }),
@@ -179,12 +237,13 @@ export class VideoPlayer {
       () => emit("playingChange", { isPlaying: false, oldIsPlaying: true }),
     );
     video.addEventListener("ended", () => {
+      if (!isActiveWeb()) return;
       if (!video.loop) internalsOf(this).wantPlaying = false;
       emit("playToEnd", undefined);
     });
-    video.addEventListener("loadstart", () => this.#setStatus("loading"));
-    video.addEventListener("loadeddata", () => this.#setStatus("readyToPlay"));
-    video.addEventListener("error", () => this.#setStatus("error"));
+    video.addEventListener("loadstart", () => isActiveWeb() && this.#setStatus("loading"));
+    video.addEventListener("loadeddata", () => isActiveWeb() && this.#setStatus("readyToPlay"));
+    video.addEventListener("error", () => isActiveWeb() && this.#setStatus("error"));
     video.addEventListener("timeupdate", () =>
       emit("timeUpdate", {
         currentTime: video.currentTime,
@@ -192,8 +251,8 @@ export class VideoPlayer {
         currentOffsetFromLive: null,
         bufferedPosition: video.buffered.length ? video.buffered.end(video.buffered.length - 1) : 0,
       }));
-    this.#element = video;
-    this.#load(this.#source);
+    this.#backend = { kind: "web", element: video };
+    void this.#load(this.#source);
     return video;
   }
 
@@ -208,12 +267,15 @@ export class VideoPlayer {
     });
   }
 
-  /** Point the element at `source`. */
+  /** Point the web element at `source`, ignoring stale async completions. */
   async #load(source: VideoSource): Promise<void> {
-    const video = this.#element;
-    if (!video) return;
-    if (this.#objectUrl) URL.revokeObjectURL(this.#objectUrl);
-    this.#objectUrl = undefined;
+    const gen = ++this.#loadGen;
+    if (this.#backend.kind !== "web") return;
+    const video = this.#backend.element;
+    if (this.#backend.objectUrl) {
+      URL.revokeObjectURL(this.#backend.objectUrl);
+      this.#backend.objectUrl = undefined;
+    }
     const uri = typeof source === "string" ? source : source?.uri;
     if (!uri) {
       video.removeAttribute("src");
@@ -221,8 +283,15 @@ export class VideoPlayer {
       return;
     }
     if (backing(uri)) {
-      this.#objectUrl = await displayUrl(uri);
-      video.src = this.#objectUrl;
+      const url = await displayUrl(uri);
+      if (
+        gen !== this.#loadGen || this.#backend.kind !== "web" || this.#backend.element !== video
+      ) {
+        URL.revokeObjectURL(url);
+        return;
+      }
+      this.#backend.objectUrl = url;
+      video.src = url;
     } else {
       video.src = uri;
     }
@@ -235,9 +304,11 @@ export class VideoPlayer {
 
   /** Whether it is playing. */
   get playing(): boolean {
-    const link = this.#link;
-    if (link) return link.playing;
-    return this.#element ? !this.#element.paused && !this.#element.ended : false;
+    if (this.#backend.kind === "native") return this.#backend.link.playing;
+    if (this.#backend.kind === "web") {
+      return !this.#backend.element.paused && !this.#backend.element.ended;
+    }
+    return false;
   }
 
   /** Whether it is muted. */
@@ -246,7 +317,7 @@ export class VideoPlayer {
   }
   set muted(value: boolean) {
     this.#muted = value;
-    if (this.#element) this.#element.muted = value;
+    if (this.#backend.kind === "web") this.#backend.element.muted = value;
     this.#changed();
   }
 
@@ -256,48 +327,58 @@ export class VideoPlayer {
   }
   set loop(value: boolean) {
     this.#loop = value;
-    if (this.#element) this.#element.loop = value;
+    if (this.#backend.kind === "web") this.#backend.element.loop = value;
     this.#changed();
   }
 
   /** The volume, 0–1. */
   get volume(): number {
-    return this.element.volume;
+    return this.#backend.kind === "web" ? this.#backend.element.volume : this.#volume;
   }
   set volume(value: number) {
-    this.element.volume = value;
+    this.#volume = value;
+    if (this.#backend.kind === "web") this.#backend.element.volume = value;
   }
 
   /** The playback rate. */
   get playbackRate(): number {
-    return this.element.playbackRate;
+    return this.#backend.kind === "web" ? this.#backend.element.playbackRate : this.#playbackRate;
   }
   set playbackRate(value: number) {
-    this.element.playbackRate = value;
+    this.#playbackRate = value;
+    if (this.#backend.kind === "web") this.#backend.element.playbackRate = value;
   }
 
   /** The position in seconds. */
   get currentTime(): number {
-    return this.#link?.time ?? this.#element?.currentTime ?? 0;
+    if (this.#backend.kind === "native") return this.#backend.link.time;
+    if (this.#backend.kind === "web") return this.#backend.element.currentTime;
+    return this.#pendingTime;
   }
   set currentTime(value: number) {
+    if (this.#backend.kind === "released") return;
     const link = this.#link;
     if (link) {
       link.time = value;
       link.command("seek", { seconds: value }).catch(() => {});
-    } else this.element.currentTime = value;
+    } else if (this.#backend.kind === "web") {
+      this.#backend.element.currentTime = value;
+    } else {
+      this.#pendingTime = value;
+    }
   }
 
   /** The duration in seconds (0 until known). */
   get duration(): number {
     const link = this.#link;
     if (link) return link.duration;
-    const d = this.#element?.duration ?? 0;
+    const d = this.#backend.kind === "web" ? this.#backend.element.duration : 0;
     return Number.isFinite(d) ? d : 0;
   }
 
   /** Start or resume playback. */
   play(): void {
+    if (this.#backend.kind === "released") return;
     internalsOf(this).wantPlaying = true;
     const link = this.#link;
     if (link) link.command("play").catch(() => {});
@@ -309,7 +390,7 @@ export class VideoPlayer {
     internalsOf(this).wantPlaying = false;
     const link = this.#link;
     if (link) link.command("pause").catch(() => {});
-    else this.#element?.pause();
+    else if (this.#backend.kind === "web") this.#backend.element.pause();
   }
 
   /** Play `source` instead. */
@@ -319,10 +400,24 @@ export class VideoPlayer {
 
   /** Play `source` instead, resolving once it is set. */
   async replaceAsync(source: VideoSource): Promise<void> {
+    if (this.#backend.kind === "released") return;
     const oldSource = this.#source;
     this.#source = source;
-    this.element;
-    await this.#load(source);
+    if (this.#backend.kind === "web") {
+      const gen = this.#loadGen + 1;
+      await this.#load(source);
+      if (this.#loadGen !== gen) return;
+    } else {
+      this.#loadGen++;
+      if (!sourceUri(source)) this.#setStatus("idle");
+      if (this.#backend.kind === "native") {
+        this.#backend.link.time = 0;
+        this.#backend.link.duration = 0;
+        this.#backend.link.playing = false;
+      } else {
+        this.#pendingTime = 0;
+      }
+    }
     this.#changed();
     this.#emitters.get("sourceChange")?.emit({ source, oldSource });
   }
@@ -350,11 +445,14 @@ export class VideoPlayer {
 
   /** Stop and release the element. */
   release(): void {
-    this.#element?.pause();
-    this.#element?.removeAttribute("src");
-    this.#element?.remove();
-    if (this.#objectUrl) URL.revokeObjectURL(this.#objectUrl);
-    this.#element = undefined;
+    this.#loadGen++;
+    if (this.#backend.kind === "web") {
+      const { element, objectUrl } = this.#backend;
+      this.#backend = { kind: "released" };
+      this.#teardownWeb(element, objectUrl);
+    } else {
+      this.#backend = { kind: "released" };
+    }
   }
 }
 
@@ -438,26 +536,13 @@ const FILL = { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 };
 
 /** Hand the player over to the native view `command` (or back to its `<video>`, when null). */
 function linkNative(player: VideoPlayer, command: NativeLink["command"] | null): void {
-  const inside = internalsOf(player);
-  if (!command) {
-    inside.link = null;
-    return;
-  }
-  // Carry the `<video>`'s position and play state over, and silence it.
-  const element = inside.element();
-  const time = element?.currentTime ?? 0;
-  const playing = inside.wantPlaying;
-  element?.pause();
-  const link: NativeLink = { command, playing: false, time, duration: 0 };
-  inside.link = link;
-  if (time > 0) command("seek", { seconds: time }).catch(() => {});
-  if (playing) command("play").catch(() => {});
+  internalsOf(player).setNative(command);
 }
 
 /** A native video view event, as the player's own events. */
 function nativeEvent(player: VideoPlayer, name: string, data: unknown): void {
   const inside = internalsOf(player);
-  const link = inside.link;
+  const link = inside.nativeLink();
   const d = (data ?? {}) as { duration?: unknown; message?: unknown };
   if (name === "ready") {
     if (link && typeof d.duration === "number") link.duration = d.duration;

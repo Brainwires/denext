@@ -717,13 +717,24 @@ function startRecording(live: LiveCamera, options: CameraRecordingOptions): Reco
       reject((event as { error?: Error }).error ?? new Error("Recording failed"));
     };
   });
-  if (options.maxDuration) {
-    timer = setTimeout(
-      () => recorder.state !== "inactive" && recorder.stop(),
-      options.maxDuration * 1000,
-    );
+  try {
+    recorder.start(options.maxFileSize ? 1000 : progress.timeslice);
+    if (options.maxDuration) {
+      timer = setTimeout(
+        () => recorder.state !== "inactive" && recorder.stop(),
+        options.maxDuration * 1000,
+      );
+    }
+  } catch (err) {
+    clearTimeout(timer);
+    progress.stop();
+    recorder.ondataavailable = null;
+    recorder.onstop = null;
+    recorder.onerror = null;
+    recorder.onpause = null;
+    recorder.onresume = null;
+    throw err;
   }
-  recorder.start(options.maxFileSize ? 1000 : progress.timeslice);
   return { recorder, done };
 }
 
@@ -833,28 +844,41 @@ function applyTrackOptions(stream: MediaStream, torch: boolean, zoom: number | u
 
 /** The scanner surface: denext's full-screen scanner, reopened by a "Scan" button. */
 function ScannerView(props: CameraViewProps): VNode {
-  const { barcodeScannerSettings, onBarcodeScanned, onMountError, style, children } = props;
+  const {
+    barcodeScannerSettings,
+    onBarcodeScanned,
+    onMountError,
+    active = true,
+    style,
+    children,
+  } = props;
   const [attempt, setAttempt] = useState(0);
-  const [idle, setIdle] = useState(false);
+  const [phase, setPhase] = useState<"scanning" | "idle">(active ? "scanning" : "idle");
   const latest = useRef(onBarcodeScanned);
   latest.current = onBarcodeScanned;
+  const latestError = useRef(onMountError);
+  latestError.current = onMountError;
   const types = barcodeScannerSettings?.barcodeTypes?.join(",") ?? "";
   useEffect(() => {
-    let active = true;
-    setIdle(false);
+    if (!active) {
+      setPhase("idle");
+      return;
+    }
+    let current = true;
+    setPhase("scanning");
     const formats = types ? types.split(",").map((t) => FORMATS[t as BarcodeType]) : undefined;
     scanBarcode(formats ? { formats } : {}).then((code) => {
-      if (!active) return;
+      if (!current) return;
+      setPhase("idle");
       if (code) latest.current?.(toResult(code.value, code.format));
-      else setIdle(true);
     }, (err: Error) => {
-      if (!active) return;
-      setIdle(true);
-      onMountError?.({ message: err.message });
+      if (!current) return;
+      setPhase("idle");
+      latestError.current?.({ message: err.message });
     });
-    return () => void (active = false);
-  }, [types, attempt]);
-  const button = idle
+    return () => void (current = false);
+  }, [active, types, attempt]);
+  const button = phase === "idle"
     ? h("button", {
       type: "button",
       onClick: () => setAttempt((n) => n + 1),
@@ -943,8 +967,11 @@ export function CameraView(props: CameraViewProps): VNode {
     });
     return () => {
       running = false;
-      live.current.recording?.recorder.state !== "inactive" &&
-        live.current.recording?.recorder.stop();
+      if (live.current.recording && live.current.recording.recorder.state !== "inactive") {
+        try {
+          live.current.recording.recorder.stop();
+        } catch { /* ignore stop errors on unmount */ }
+      }
       for (const track of live.current.stream?.getTracks() ?? []) track.stop();
       live.current.stream = null;
     };
