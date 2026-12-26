@@ -522,6 +522,7 @@ export class VirtualController<T> {
   #scrollEnd = false;
   #settleTimer: ReturnType<typeof setTimeout> | undefined;
   #restTimer: ReturnType<typeof setTimeout> | undefined;
+  #smoothTimer: ReturnType<typeof setTimeout> | undefined;
   #targetTimer: ReturnType<typeof setTimeout> | undefined;
   /** The first window has painted (the overscan is added after it). */
   #painted = false;
@@ -576,7 +577,8 @@ export class VirtualController<T> {
   #smoothWrite = false;
   /** The current scroll session was started by the list's own write. */
   #sessionProgrammatic = false;
-  #trackers: ViewabilityTracker<T>[] = [];
+  #mainTracker: ViewabilityTracker<T> | undefined;
+  #pairTrackers: ViewabilityTracker<T>[] = [];
   /** Scroll restoration: `restoreKey`'s, or the automatic dev one (`dev`: see dev-restore.ts). */
   #restore: { entry: string; key: string; pending: boolean; dev: boolean } | undefined;
   #flip: { snap: FlipSnapshot; oldNear: Set<Key> } | undefined;
@@ -599,13 +601,13 @@ export class VirtualController<T> {
       indexAtPoint: (x, y) => this.indexAtPoint(x, y),
       keyAt: (index) => index >= 0 && index < this.itemCount() ? this.itemKeyAt(index) : undefined,
       recordInteraction: () => {
-        for (const t of this.#trackers) t.interact();
+        this.#interactTrackers();
         this.#notify();
       },
       getScrollableNode: () => this.#mode === "window" ? null : this.#scroller ?? this.root,
       getItemLayout: (index) => {
         if (!(index >= 0 && index < this.itemCount())) return undefined;
-        this.core.flushSeed();
+        this.#flushSeed();
         const line = this.lineOf(Math.floor(index));
         const tree = this.core.tree;
         return {
@@ -616,7 +618,7 @@ export class VirtualController<T> {
       },
       getScrollMetrics: () => {
         const core = this.core;
-        core.flushSeed();
+        this.#flushSeed();
         return {
           offset: core.v,
           viewport: core.vp,
@@ -745,6 +747,8 @@ export class VirtualController<T> {
       } else if (props.anchor === "end") core.initialEnd();
     }
     core.updateRange();
+    const maxPos = this.#cols === 1 ? core.tree.count : this.itemCount();
+    if (this.#pendingFocus !== null && this.#pendingFocus >= maxPos) this.#pendingFocus = null;
     this.#renderedFirst = core.range.first;
     this.#renderedDelta = core.delta;
   }
@@ -1209,15 +1213,31 @@ export class VirtualController<T> {
       for (const off of offs) off();
       clearTimeout(this.#settleTimer);
       clearTimeout(this.#restTimer);
+      clearTimeout(this.#smoothTimer);
       clearTimeout(this.#targetTimer);
       clearTimeout(this.#seedTimer);
+      this.#settleTimer = undefined;
+      this.#restTimer = undefined;
+      this.#smoothTimer = undefined;
+      this.#targetTimer = undefined;
       this.#seedTimer = undefined;
       for (const cancel of this.#afterPaints) cancel();
       this.#afterPaints.clear();
       // A cancelled one never ran: a later mount schedules it again.
       this.#paintScheduled = false;
       this.#progressScheduled = false;
-      for (const t of this.#trackers) t.dispose();
+      this.#progressStart = null;
+      this.#flip = undefined;
+      this.#touching = false;
+      this.#touchMoved = false;
+      this.#momentum = false;
+      this.#smoothWrite = false;
+      this.#sessionProgrammatic = false;
+      this.core.deferring = false;
+      this.#session = undefined;
+      this.#pendingFocus = null;
+      this.#mainTracker?.dispose();
+      for (const t of this.#pairTrackers) t.dispose();
       this.#cleanup = undefined;
       this.#mounted = false;
     };
@@ -1277,7 +1297,7 @@ export class VirtualController<T> {
     this.core.configure(this.#config(this.props));
     // Hints are applied after the commit (never in a render: see core's EAGER_HINT_LIMIT) — at
     // once without a layout engine (deterministic test mode), else in background slices.
-    if (sharedObserver() === undefined) this.core.flushSeed();
+    if (sharedObserver() === undefined) this.#flushSeed();
     this.#readMetrics();
     if (!this.#initialized) {
       this.#initialized = true;
@@ -1299,6 +1319,15 @@ export class VirtualController<T> {
     this.#scheduleProgress();
     this.#scheduleSeed();
     if (this.core.updateRange()) this.force();
+  }
+
+  /** Flush any pending background size hints synchronously and cancel the idle seed timer. */
+  #flushSeed(): void {
+    if (this.#seedTimer !== undefined) {
+      clearTimeout(this.#seedTimer);
+      this.#seedTimer = undefined;
+    }
+    this.core.flushSeed();
   }
 
   /** Apply the remaining size hints in background slices (after the first paint). */
@@ -1400,7 +1429,19 @@ export class VirtualController<T> {
     const behavior: ScrollBehavior = smooth ? "smooth" : "instant";
     const value = this.rtl ? -raw : raw;
     this.#lastWrite = { raw, t: now() };
-    if (smooth) this.#smoothWrite = true;
+    clearTimeout(this.#smoothTimer);
+    this.#smoothTimer = undefined;
+    if (smooth) {
+      this.#smoothWrite = true;
+      // Fallback if a smooth scroll emits neither `scroll` nor `scrollend` (e.g. already there).
+      this.#smoothTimer = setTimeout(() => {
+        this.#smoothTimer = undefined;
+        if (!this.#mounted) return;
+        this.#settleSmooth();
+      }, REST_MS);
+    } else {
+      this.#smoothWrite = false;
+    }
     const side = a.offset === "scrollTop" ? "top" : "left";
     if (this.#mode === "window") {
       const scrollTo = (globalThis as { scrollTo?: (o: ScrollToOptions) => void }).scrollTo;
@@ -1504,9 +1545,16 @@ export class VirtualController<T> {
     const t = now();
     const programmatic = this.#smoothWrite ||
       (t - this.#lastWrite.t < WRITE_ECHO_MS && Math.abs(raw - this.#lastWrite.raw) < 1);
+    if (this.#smoothTimer !== undefined) {
+      clearTimeout(this.#smoothTimer);
+      this.#smoothTimer = undefined;
+    }
     core.scroll(raw - core.lead, t);
     if (this.#touching) this.#touchMoved = true;
-    if (!programmatic) { for (const tr of this.#trackers) tr.interact(); }
+    if (!programmatic) {
+      this.#pendingFocus = null;
+      this.#interactTrackers();
+    }
     if (this.#momentum) this.#armSettle();
     else if (!this.#touching) this.#armRest();
     this.#applyLayout();
@@ -1521,11 +1569,20 @@ export class VirtualController<T> {
     this.#settle();
   };
 
-  readonly #onTouchStart = (): void => {
+  readonly #onTouchStart = (e: Event): void => {
+    // Multi-touch while already touching must not re-enter or write scroll offsets mid-gesture.
+    if (this.#touching) return;
+    const touches = (e as TouchEvent).touches;
+    if (touches && touches.length > 1) return;
     // A finger stops any fling: apply what is pending first (as the momentum shim does). It
-    // also takes the view back from a pending scroll target.
+    // also takes the view back from a pending scroll target or keyboard focus request.
     this.core.target = null;
+    this.#pendingFocus = null;
     clearTimeout(this.#targetTimer);
+    clearTimeout(this.#restTimer);
+    clearTimeout(this.#smoothTimer);
+    this.#restTimer = undefined;
+    this.#smoothTimer = undefined;
     this.#momentum = false;
     this.#touching = false;
     clearTimeout(this.#settleTimer);
@@ -1602,19 +1659,43 @@ export class VirtualController<T> {
   #armRest(): void {
     const scaled = this.core.scaled;
     const events = wantsScrollEvents(this.props);
-    if (!scaled && !events && !this.#smoothWrite) return;
+    if (!scaled && !events && !this.#smoothWrite && !this.core.target?.smooth) return;
     clearTimeout(this.#restTimer);
     this.#restTimer = setTimeout(() => {
+      this.#restTimer = undefined;
       this.core.rest();
+      if (this.core.target?.smooth) {
+        this.#settleSmooth();
+        return;
+      }
       if (scaled) this.#reconcile(true);
       this.#endSession();
     }, REST_MS);
+  }
+
+  /** Settle a smooth scroll after `scrollend` did not arrive (or quiet period elapsed). */
+  #settleSmooth(): void {
+    clearTimeout(this.#smoothTimer);
+    this.#smoothTimer = undefined;
+    const target = this.core.target;
+    if (target?.smooth) {
+      target.smooth = false;
+      this.#write(this.core.targetOffset(target), false);
+      this.#endSession();
+      this.#afterChange();
+      return;
+    }
+    this.#endSession();
   }
 
   /** The scroller came to rest: reconcile everything deferred. */
   #settle(): void {
     clearTimeout(this.#settleTimer);
     clearTimeout(this.#restTimer);
+    clearTimeout(this.#smoothTimer);
+    this.#settleTimer = undefined;
+    this.#restTimer = undefined;
+    this.#smoothTimer = undefined;
     this.#momentum = false;
     this.core.rest();
     const target = this.core.target;
@@ -1746,28 +1827,46 @@ export class VirtualController<T> {
 
   // ---- viewability -----------------------------------------------------------------------
 
+  /** Create one viewability tracker bound to this controller. */
+  #makeTracker(): ViewabilityTracker<T> {
+    return new ViewabilityTracker<T>({
+      itemAt: (i) => this.itemAt(i),
+      keyAt: (i) => this.itemKeyAt(i),
+      setTimeout: (fn, ms) => setTimeout(fn, ms),
+      clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+    });
+  }
+
+  /** Mark every active viewability tracker as having seen a user interaction. */
+  #interactTrackers(): void {
+    this.#mainTracker?.interact();
+    for (const t of this.#pairTrackers) t.interact();
+  }
+
   /** Report viewability changes to `onViewableItemsChanged` and each callback pair. */
   #viewability(): void {
     const p = this.props;
     const pairs = p.viewabilityConfigCallbackPairs ?? [];
     const main = p.onViewableItemsChanged;
-    const total = (main ? 1 : 0) + pairs.length;
-    if (total === 0) return;
-    while (this.#trackers.length < total) {
-      this.#trackers.push(
-        new ViewabilityTracker<T>({
-          itemAt: (i) => this.itemAt(i),
-          keyAt: (i) => this.itemKeyAt(i),
-          setTimeout: (fn, ms) => setTimeout(fn, ms),
-          clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
-        }),
-      );
+    if (!main && this.#mainTracker) {
+      this.#mainTracker.dispose();
+      this.#mainTracker = undefined;
+    }
+    if (this.#pairTrackers.length > pairs.length) {
+      for (let j = pairs.length; j < this.#pairTrackers.length; j++) {
+        this.#pairTrackers[j].dispose();
+      }
+      this.#pairTrackers.length = pairs.length;
+    }
+    if (!main && pairs.length === 0) return;
+    if (main && !this.#mainTracker) this.#mainTracker = this.#makeTracker();
+    while (this.#pairTrackers.length < pairs.length) {
+      this.#pairTrackers.push(this.#makeTracker());
     }
     const measure = () => ({ rows: this.#viewportRows(), vp: this.core.vp });
     const { rows, vp } = measure();
-    let k = 0;
-    if (main) {
-      this.#trackers[k++].update(
+    if (main && this.#mainTracker) {
+      this.#mainTracker.update(
         p.viewabilityConfig ?? {},
         rows,
         vp,
@@ -1777,7 +1876,7 @@ export class VirtualController<T> {
     }
     for (let j = 0; j < pairs.length; j++) {
       const idx = j;
-      this.#trackers[k++].update(
+      this.#pairTrackers[j].update(
         pairs[j].viewabilityConfig,
         rows,
         vp,
@@ -1863,7 +1962,7 @@ export class VirtualController<T> {
   }
 
   #applySnapshot(snap: RestoreSnapshot): void {
-    this.core.flushSeed();
+    this.#flushSeed();
     const n = this.core.tree.count;
     const hint = Math.max(0, Math.min(n - 1, snap.index));
     const index = scanOutward(hint, n, (i) => String(this.keyAt(i)) === snap.key);
@@ -2006,7 +2105,7 @@ export class VirtualController<T> {
 
   /** Scroll to virtual offset `v` (drops a pending target). */
   #jump(v: number, smooth: boolean): void {
-    this.core.flushSeed();
+    this.#flushSeed();
     this.core.target = null;
     // A jump leaves the end: stop holding the view there (the next scroll event re-checks).
     this.core.pinned = false;
@@ -2034,7 +2133,7 @@ export class VirtualController<T> {
     const core = this.core;
     const n = core.tree.count;
     if (n === 0) return;
-    core.flushSeed();
+    this.#flushSeed();
     const i = Math.max(0, Math.min(n - 1, Math.floor(index)));
     core.target = {
       index: i,
@@ -2049,7 +2148,7 @@ export class VirtualController<T> {
   scrollToEnd(smooth: boolean): void {
     const core = this.core;
     if (core.tree.count === 0 && core.tail === 0) return;
-    core.flushSeed();
+    this.#flushSeed();
     core.pinned = true;
     core.target = {
       index: core.tree.count - 1,
@@ -2127,11 +2226,12 @@ export class VirtualController<T> {
     return this.#cols === 1 ? line : this.#itemIndexOf(target);
   }
 
-  /** Focus left the list: stop keeping the row mounted. */
+  /** Focus left the list: stop keeping the row mounted and drop any pending focus move. */
   focusOut(related: unknown): void {
     if (related && this.rowKeyOf(related) !== undefined) return;
     if (related && this.root && (this.root as Node).contains?.(related as Node)) return;
     this.focusKey = null;
+    this.#pendingFocus = null;
   }
 
   /** Move focus to position `index` (a row, or an item in a grid), scrolling it into view. */
@@ -2150,6 +2250,11 @@ export class VirtualController<T> {
   #flushFocus(): void {
     const i = this.#pendingFocus;
     if (i === null) return;
+    const maxPos = this.#cols === 1 ? this.core.tree.count : this.itemCount();
+    if (i >= maxPos) {
+      this.#pendingFocus = null;
+      return;
+    }
     let el = this.elementOf(this.lineOf(i)) as HTMLElement | undefined;
     if (el && this.#cols > 1) {
       el = [...(el.children ?? [])].find((c) => c.getAttribute?.("data-vl-item") === String(i)) as

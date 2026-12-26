@@ -314,12 +314,26 @@ export class SizeTree {
   }
 
   /**
-   * Change the default size (the size of every row never estimated or measured). Offsets of
-   * uniform blocks move; O(n / B).
+   * Change the default size (the size of every row never estimated or measured). Updates
+   * uniform blocks and `RowState.Default` rows inside materialized full blocks; O(n / B + full).
    */
   setDefaultSize(size: number): void {
     if (!(size >= 0) || size === this.#def) return;
     this.#def = size;
+    for (let b = 0; b < this.#blocks.length; b++) {
+      const block = this.#blocks[b];
+      if (!isFull(block)) continue;
+      const [lo, hi] = this.#present(b);
+      let touched = false;
+      for (let p = lo; p < hi; p++) {
+        const r = p & BLOCK_MASK;
+        if (block.state[r] === RowState.Default) {
+          block.sizes[r] = size;
+          touched = true;
+        }
+      }
+      if (touched) block.prefix = null;
+    }
     this.#recomputeAllSums();
   }
 
