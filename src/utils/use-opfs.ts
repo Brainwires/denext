@@ -157,15 +157,30 @@ export function useDirectory(
   const [loading, setLoading] = useState(isSupported && !givenHandle);
   const [error, setError] = useState<Error | null>(null);
   const [tick, setTick] = useState(0);
-  const refresh = useCallback(() => setTick((t) => t + 1), []);
+  const [resolveTick, setResolveTick] = useState(0);
+  const dirRef = useRef<FileSystemDirectoryHandle | null>(dir);
+  dirRef.current = dir;
+  const refresh = useCallback(() => {
+    if (!dirRef.current && path != null) setResolveTick((t) => t + 1);
+    setTick((t) => t + 1);
+  }, [path]);
 
-  // Resolve a path to a handle (a handle is used directly).
+  // Resolve a path to a handle (a handle is used directly). Reset stale state on target change.
   useEffect(() => {
+    setError(null);
     if (givenHandle) {
       setDir(givenHandle);
+      setEntries([]);
+      setLoading(true);
       return;
     }
-    if (path == null || !isSupported) return;
+    setDir(null);
+    setEntries([]);
+    if (path == null || !isSupported) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
     let cancelled = false;
     navigator.storage.getDirectory()
       .then((root) => resolveDir(root, path, false))
@@ -173,6 +188,8 @@ export function useDirectory(
         (resolved) => void (cancelled || setDir(resolved)),
         (err) => {
           if (cancelled) return;
+          setDir(null);
+          setEntries([]);
           setError(toError(err));
           setLoading(false);
         },
@@ -180,7 +197,7 @@ export function useDirectory(
     return () => {
       cancelled = true;
     };
-  }, [path, givenHandle, isSupported]);
+  }, [path, givenHandle, isSupported, resolveTick]);
 
   // Read entries when the handle changes or a refresh ticks.
   useEffect(() => {
@@ -319,29 +336,59 @@ export function useFile(
   const [loading, setLoading] = useState(isSupported);
   const [error, setError] = useState<Error | null>(null);
   const [tick, setTick] = useState(0);
-  const refresh = useCallback(() => setTick((t) => t + 1), []);
+  const [resolveTick, setResolveTick] = useState(0);
+  const handleRef = useRef<FileSystemFileHandle | null>(handle);
+  handleRef.current = handle;
 
   // The parent directory is needed for `remove`; only known when a path is given.
+  // Track target identity & epoch synchronously so switching paths/handles can never delete
+  // the previous file or let an in-flight write/remove overwrite newer target state.
   const parentRef = useRef<{ parent: FileSystemDirectoryHandle; name: string } | null>(null);
+  const epochRef = useRef(0);
+  const targetRef = useRef<string | FileSystemFileHandle>(pathOrHandle);
+  if (targetRef.current !== pathOrHandle) {
+    targetRef.current = pathOrHandle;
+    parentRef.current = null;
+    epochRef.current++;
+  }
+
+  const refresh = useCallback(() => {
+    if (!handleRef.current && path != null) setResolveTick((t) => t + 1);
+    setTick((t) => t + 1);
+  }, [path]);
 
   // Resolve a path to a file handle (a handle is used directly).
   useEffect(() => {
+    parentRef.current = null;
+    setError(null);
     if (givenHandle) {
       setHandle(givenHandle);
+      setData(null);
+      setLoading(true);
       return;
     }
-    if (path == null || !isSupported) return;
+    setHandle(null);
+    setData(null);
+    if (path == null || !isSupported) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
     let cancelled = false;
+    const opEpoch = epochRef.current;
     navigator.storage.getDirectory()
       .then((root) => resolveFile(root, path, create))
       .then(
         (resolved) => {
-          if (cancelled) return;
+          if (cancelled || epochRef.current !== opEpoch) return;
           parentRef.current = { parent: resolved.parent, name: resolved.name };
           setHandle(resolved.handle);
         },
         (err) => {
-          if (cancelled) return;
+          if (cancelled || epochRef.current !== opEpoch) return;
+          parentRef.current = null;
+          setHandle(null);
+          setData(null);
           setError(toError(err));
           setLoading(false);
         },
@@ -349,7 +396,7 @@ export function useFile(
     return () => {
       cancelled = true;
     };
-  }, [path, givenHandle, isSupported, create]);
+  }, [path, givenHandle, isSupported, create, resolveTick]);
 
   // Read when the handle changes or a refresh ticks.
   useEffect(() => {
@@ -360,38 +407,52 @@ export function useFile(
   useFileSystemObserver(handle, refresh);
 
   const write = useCallback(async (contents: FileSystemWriteChunkType) => {
+    const opEpoch = epochRef.current;
     try {
       const target = await writableTarget(path, givenHandle);
       const writable = await target.handle.createWritable();
-      await writable.write(contents);
-      await writable.close();
+      try {
+        await writable.write(contents);
+        await writable.close();
+      } catch (writeErr) {
+        await (writable as { abort?: (r?: unknown) => Promise<void> }).abort?.(writeErr)
+          .catch(() => {});
+        throw writeErr;
+      }
+      if (epochRef.current !== opEpoch) return;
       // Adopt the (possibly just-created) handle so a write to a not-yet-existent file starts
       // reading it — with default `create:false` the resolve effect never produced a handle.
       if (target.parent && target.name) {
         parentRef.current = { parent: target.parent, name: target.name };
+      } else {
+        parentRef.current = null;
       }
       setHandle(target.handle);
-      refresh();
+      setTick((t) => t + 1);
     } catch (err) {
-      setError(toError(err));
+      if (epochRef.current === opEpoch) setError(toError(err));
       throw err;
     }
-  }, [path, givenHandle, refresh]);
+  }, [path, givenHandle]);
 
   const remove = useCallback(async () => {
-    const meta = await removalTarget(parentRef.current, path);
+    const opEpoch = epochRef.current;
+    const cached = path == null ? null : parentRef.current;
+    const meta = await removalTarget(cached, path);
     if (!meta) {
       throw new Error("useFile: remove() needs a path (a bare file handle has no parent).");
     }
     try {
       await meta.parent.removeEntry(meta.name);
+      if (epochRef.current !== opEpoch) return;
+      parentRef.current = null;
       // The file is gone — clear the contents and detach the handle, so the observer/read don't
       // fire on a now-dead handle and resurrect a spurious NotFound error.
       setData(null);
       setError(null);
       setHandle(null);
     } catch (err) {
-      setError(toError(err));
+      if (epochRef.current === opEpoch) setError(toError(err));
       throw err;
     }
   }, [path]);
