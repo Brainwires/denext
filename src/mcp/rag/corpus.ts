@@ -100,16 +100,22 @@ export function corpusModule(
   return local ? import(local) : import("@denext/docs-corpus");
 }
 
-/** Load (once) and index the shipped docs corpus. */
+/** Load (once) and index the shipped docs corpus (evicting a transient load failure). */
 export function loadCorpus(): Promise<Corpus> {
-  loaded ??= corpusModule().then(async (m) => {
-    const raw = await decodeCorpus(m.CORPUS_BROTLI_BASE64) as {
-      guide?: string;
-      pages: DocPage[];
-      chunks: DocChunk[];
-    };
-    return { ...build(raw), guide: raw.guide ?? "" };
-  });
+  if (!loaded) {
+    const pending = corpusModule().then(async (m) => {
+      const raw = await decodeCorpus(m.CORPUS_BROTLI_BASE64) as {
+        guide?: string;
+        pages: DocPage[];
+        chunks: DocChunk[];
+      };
+      return { ...build(raw), guide: raw.guide ?? "" };
+    });
+    loaded = pending;
+    pending.catch(() => {
+      if (loaded === pending) loaded = null;
+    });
+  }
   return loaded;
 }
 

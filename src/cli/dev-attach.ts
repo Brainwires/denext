@@ -186,15 +186,28 @@ function runningDevToken(project: string): string | undefined {
 export function waitForShutdownSignal(until?: AbortSignal): Promise<void> {
   return new Promise((done) => {
     if (until?.aborted) return;
+    let active = true;
+    const added: Deno.Signal[] = [];
     const remove = () => {
-      for (const signal of SHUTDOWN_SIGNALS) Deno.removeSignalListener(signal, handler);
+      if (!active) return;
+      active = false;
+      for (const signal of added) {
+        try {
+          Deno.removeSignalListener(signal, handler);
+        } catch { /* already removed */ }
+      }
       until?.removeEventListener("abort", remove);
     };
     const handler = () => {
       remove();
       done();
     };
-    for (const signal of SHUTDOWN_SIGNALS) Deno.addSignalListener(signal, handler);
+    for (const signal of SHUTDOWN_SIGNALS) {
+      try {
+        Deno.addSignalListener(signal, handler);
+        added.push(signal);
+      } catch { /* signal unsupported on this platform */ }
+    }
     until?.addEventListener("abort", remove, { once: true });
   });
 }

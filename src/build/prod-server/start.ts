@@ -19,10 +19,10 @@ import {
   installExitDeadline,
   serveWithPortFallback,
 } from "../../server/serve-utils.ts";
-import { type Instrumentation, runShutdownHook } from "../../server/instrumentation.ts";
+import { runShutdownHook } from "../../server/instrumentation.ts";
 import { serveTlsOptions } from "../../server/tls-certificates.ts";
 import { dirExists, type ProjectPaths, resolveProject } from "../paths.ts";
-import { createProdApp, prodLoader } from "./app.ts";
+import { createProdApp, type ProdBootResources, prodLoader } from "./app.ts";
 import { assetResolvers } from "./assets.ts";
 import { createProdHandler } from "./handler.ts";
 import {
@@ -90,7 +90,7 @@ async function buildHandler(
   clientDir: string,
   info: BuildInfo,
   load: ModuleLoader,
-  loaded: { instrumentation?: Instrumentation },
+  loaded: ProdBootResources,
   compile: StartupCompile | undefined,
 ) {
   const manifest = await scanRoutes(paths.appDir);
@@ -172,19 +172,30 @@ export async function startAppProdServer(
   // their teardown hooks before rethrowing — otherwise an embedded caller that starts
   // denext in-process leaks plugin-held resources on a failed boot. On the success path
   // teardown runs via `server.finished`.
-  const loaded: { instrumentation?: Instrumentation } = {};
-  // Once the server has drained: stop the supervised services in reverse start order (in-flight
-  // requests may have used them), then the plugin teardowns (a service may still use what a
-  // plugin holds open while it stops), then the app's own `onShutdown` (a pool a plugin was
-  // given stays open until the plugin is done with it).
-  const shutdown = async () => {
-    // A view parked as its socket closed may still be writing its snapshot to the view store
-    // (a plugin's shared store among them): let it land before anything is torn down.
-    await liveViewStoreSettled();
-    await stopServices();
-    await runPluginTeardown();
-    releaseDefaultCacheStore();
-    if (loaded.instrumentation) await runShutdownHook(loaded.instrumentation);
+  const loaded: ProdBootResources = {};
+  const uninstallLive = () => {
+    if (!loaded.liveHubInstalled) return;
+    loaded.liveHubInstalled = false;
+    uninstallLiveHub();
+  };
+  let shutdownPromise: Promise<void> | null = null;
+  // Ordered idempotent teardown: close Live WebSockets, stop scheduled jobs, let any startup
+  // cache sweep and parked LiveViews land, stop supervised services, run plugin teardowns,
+  // release the cache store, then run the app's own `onShutdown`.
+  const shutdown = (): Promise<void> => {
+    return shutdownPromise ??= (async () => {
+      uninstallLive();
+      loaded.disposeJobs?.();
+      loaded.disposeJobs = undefined;
+      await loaded.staleSweep?.catch(() => {});
+      // A view parked as its socket closed may still be writing its snapshot to the view store
+      // (a plugin's shared store among them): let it land before anything is torn down.
+      await liveViewStoreSettled();
+      await stopServices();
+      await runPluginTeardown();
+      releaseDefaultCacheStore();
+      if (loaded.instrumentation) await runShutdownHook(loaded.instrumentation);
+    })();
   };
   try {
     const handler = await buildHandler(paths, clientDir, info, load, loaded, compile);
@@ -208,18 +219,33 @@ export async function startAppProdServer(
       handler,
     );
     // Live WebSockets never close on their own, so a drain would always run to its deadline
-    // (and force-exit) with a single viewer connected: close them the moment shutdown begins.
-    options.signal?.addEventListener("abort", uninstallLiveHub, { once: true });
-    const cleanedUp = server.finished.then(shutdown);
-    // A handle nothing closes (an app's database pool, a timer, a socket) would keep the process
-    // alive after the drain for good: at the deadline, exit anyway.
-    if (options.exitAfterShutdown) {
-      options.signal?.addEventListener(
-        "abort",
-        () => installExitDeadline(server.finished, cleanedUp, shutdownDrainMs),
-        { once: true },
-      );
-    }
+    // (and force-exit) with a single viewer connected: close them the moment shutdown begins,
+    // whether via `options.signal` (including already-aborted) or direct `server.shutdown()`.
+    const rawFinished = server.finished;
+    const cleanedUp = rawFinished.then(() =>
+      shutdown().catch((err) => {
+        console.error("denext: shutdown failed:", err);
+      })
+    );
+    const onAbort = () => {
+      uninstallLive();
+      if (options.exitAfterShutdown) {
+        installExitDeadline(rawFinished, cleanedUp, shutdownDrainMs);
+      }
+    };
+    if (options.signal?.aborted) onAbort();
+    else options.signal?.addEventListener("abort", onAbort, { once: true });
+    const originalShutdown = server.shutdown.bind(server);
+    Object.defineProperty(server, "shutdown", {
+      value: () => {
+        uninstallLive();
+        return originalShutdown();
+      },
+      configurable: true,
+    });
+    // `server.finished` resolves only AFTER full teardown so callers (e.g. `serveEphemeral().close()`)
+    // never return while services, plugin teardowns, or cache stores are still draining.
+    Object.defineProperty(server, "finished", { value: cleanedUp, configurable: true });
     return server;
   } catch (err) {
     await shutdown();

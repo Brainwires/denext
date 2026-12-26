@@ -138,16 +138,29 @@ export function mayOwnPageStore(
   return kind === "memory" || (kind === "sqlite" && !explicitPath);
 }
 
+/** Resources booted during `createProdApp` so `startAppProdServer` can tear them down in order. */
+export interface ProdBootResources {
+  instrumentation?: Instrumentation;
+  disposeJobs?: () => void;
+  staleSweep?: Promise<void>;
+  liveHubInstalled?: boolean;
+}
+
 /**
- * Once, after startup and off the request path (the promise is not awaited): delete the page
- * cache's entries of other builds and older formats, which this build never reads (see
- * `PageCache`) but which would otherwise occupy the store until its eviction reached them.
- * `DENEXT_DEBUG_CACHE=1` logs the count.
+ * Once, after startup and off the request path: delete the page cache's entries of other builds
+ * and older formats, which this build never reads (see `PageCache`) but which would otherwise
+ * occupy the store until its eviction reached them. Returns the sweep promise so shutdown waits
+ * for it before releasing the cache store.
  */
-function sweepStalePagesAfterStartup(paths: ProjectPaths, info: BuildInfo): void {
+function sweepStalePagesAfterStartup(
+  paths: ProjectPaths,
+  info: BuildInfo,
+): Promise<void> | undefined {
   const buildId = info.buildId;
-  if (!buildId || !mayOwnPageStore(info, cacheStoreKind(), !!paths.config?.cache?.path)) return;
-  void Promise.resolve().then(() => sweepOtherBuildPages(buildId));
+  if (!buildId || !mayOwnPageStore(info, cacheStoreKind(), !!paths.config?.cache?.path)) {
+    return undefined;
+  }
+  return Promise.resolve().then(() => sweepOtherBuildPages(buildId)).then(() => {}, () => {});
 }
 
 /**
@@ -157,8 +170,7 @@ function sweepStalePagesAfterStartup(paths: ProjectPaths, info: BuildInfo): void
  * share/poison one cache; fails safe to in-memory) and `createApp`. Live Server
  * Components: the WebSocket hub is mounted only when the app has a Flight route (only
  * Flight routes can carry a `<Live>` boundary); the socket's own cookies still gate
- * every push. `loaded.instrumentation` receives the loaded instrumentation hooks, whose
- * `onShutdown` the server runs after its drain.
+ * every push. `loaded` receives booted resources so server shutdown tears them all down cleanly.
  */
 export async function createProdApp(
   paths: ProjectPaths,
@@ -167,7 +179,7 @@ export async function createProdApp(
   { flightRoutes, boundary }: FlightBoundary,
   assets: AssetResolvers,
   load: ModuleLoader,
-  loaded: { instrumentation?: Instrumentation } = {},
+  loaded: ProdBootResources = {},
 ): Promise<(request: Request) => Promise<Response>> {
   await timed("warmRouteModules", () => warmRouteModules(manifest, load));
   const middlewareRunner = await loadMiddleware(paths, load);
@@ -175,7 +187,7 @@ export async function createProdApp(
   const instrumentation = await loadInstrumentation(paths.instrumentationPath);
   loaded.instrumentation = instrumentation; // the server runs its `onShutdown` after the drain
   await runRegister(instrumentation);
-  const rules = await bootProdServices(paths, info, instrumentation);
+  const rules = await bootProdServices(paths, info, instrumentation, loaded);
   const appConfig = prodAppConfig(
     paths,
     manifest,
@@ -188,6 +200,7 @@ export async function createProdApp(
   const appHandler = createApp(appConfig);
   if (flightRoutes.size > 0) {
     installProdLiveHub(paths, appHandler, appConfig);
+    loaded.liveHubInstalled = true;
   }
   return appHandler;
 }
@@ -201,12 +214,16 @@ async function bootProdServices(
   paths: ProjectPaths,
   info: BuildInfo,
   instrumentation: Instrumentation,
+  loaded: ProdBootResources,
 ): Promise<ResolvedRules> {
-  // Discover jobs/ and register cron schedules (Deno.cron on Deploy, else a userland tick). The
-  // scheduler lives for the server process (created once here); the disposer is not retained.
+  // Discover jobs/ and register cron schedules (Deno.cron on Deploy, else a userland tick).
   // A compiled app's `.denext` is embedded and read-only: its state goes to the state dir.
   const stateDir = runtimeStateDir(paths.outDir);
-  await bootScheduledJobs(paths.projectDir, paths.config ?? undefined, stateDir);
+  loaded.disposeJobs = await bootScheduledJobs(
+    paths.projectDir,
+    paths.config ?? undefined,
+    stateDir,
+  );
   // Start the supervised services/ tree (a no-op without the directory). The drain stops it.
   await bootServices(paths.projectDir, {
     outDir: stateDir,
@@ -219,7 +236,7 @@ async function bootProdServices(
       ? paths.config.cache
       : { ...paths.config?.cache, path: join(stateDir, "cache.db") },
   );
-  sweepStalePagesAfterStartup(paths, info);
+  loaded.staleSweep = sweepStalePagesAfterStartup(paths, info);
   return rules;
 }
 

@@ -61,17 +61,30 @@ const DEFAULT_STREAM_MS = 120_000;
 /** The most streamed output kept for the reply. */
 const MAX_STREAM_CHARS = 200_000;
 
+type UiBridgeState =
+  | { readonly kind: "idle" }
+  | { readonly kind: "starting"; readonly promise: Promise<void>; readonly epoch: number }
+  | {
+    readonly kind: "ready";
+    readonly child: Deno.ChildProcess;
+    readonly drained: Promise<void>;
+    readonly cwd: string;
+    readonly origin: string;
+    readonly cookie: string;
+    readonly csrf: string;
+    readonly epoch: number;
+  };
+
 /** A running `denext ui` child and the session the bridge holds on it. */
 export class UiBridge {
-  #child: Deno.ChildProcess | null = null;
-  /** The child's stdout drain, done once the child has exited. */
-  #drained: Promise<void> = Promise.resolve();
-  #origin = "";
-  #cookie = "";
-  #csrf = "";
-  #starting: Promise<void> | null = null;
-  /** The child's working directory: an empty one of its own, removed once it has exited. */
-  #cwd: string | null = null;
+  #state: UiBridgeState = { kind: "idle" };
+  /** Incremented by `stop()` to cancel any in-flight `#start()` across awaits. */
+  #epoch = 0;
+  /** Child + cwd owned by an in-flight `#start()` (so `stop()` can tear them down immediately). */
+  #pendingChild: Deno.ChildProcess | null = null;
+  #pendingDrained: Promise<void> = Promise.resolve();
+  #pendingCwd: string | null = null;
+  #stopping: Promise<void> | null = null;
 
   constructor(
     private readonly dir: string,
@@ -81,47 +94,77 @@ export class UiBridge {
 
   /** The UI's origin once started (`http://127.0.0.1:<port>`). */
   get origin(): string {
-    return this.#origin;
+    return this.#state.kind === "ready" ? this.#state.origin : "";
   }
 
   /** Start the child and run the handshake, once. */
-  start(): Promise<void> {
-    return this.#starting ??= this.#start().catch(async (error) => {
-      this.#starting = null;
-      await this.stop();
+  async start(): Promise<void> {
+    if (this.#stopping) await this.#stopping;
+    if (this.#state.kind === "ready") return;
+    if (this.#state.kind === "starting") return await this.#state.promise;
+    const epoch = ++this.#epoch;
+    const promise = this.#start(epoch).catch(async (error) => {
+      if (this.#state.kind === "starting" && this.#state.epoch === epoch) {
+        this.#state = { kind: "idle" };
+      }
+      if (this.#epoch === epoch) await this.#stopResources();
       throw error;
     });
+    this.#state = { kind: "starting", promise, epoch };
+    return await promise;
   }
 
-  async #start(): Promise<void> {
+  async #start(epoch: number): Promise<void> {
     const [command, ...prefix] = this.argv();
     const flags = ["--no-open", "--port", "0", "--json"];
     if (this.options.readOnly) flags.push("--read-only");
     if (this.options.offline) flags.push("--offline");
     // Outside the project, so nothing Deno looks for in the working directory is the project's.
-    this.#cwd = await Deno.makeTempDir({ prefix: "denext-mcp-ui-" });
-    this.#child = new Deno.Command(command, {
+    const cwd = await Deno.makeTempDir({ prefix: "denext-mcp-ui-" });
+    if (this.#epoch !== epoch) {
+      await Deno.remove(cwd, { recursive: true }).catch(() => {});
+      throw new Error("denext ui bridge stopped");
+    }
+    this.#pendingCwd = cwd;
+    const child = new Deno.Command(command, {
       args: [...prefix, "ui", resolve(this.dir), ...flags],
-      cwd: this.#cwd,
+      cwd,
       stdin: "null",
       stdout: "piped",
       stderr: "null",
     }).spawn();
+    this.#pendingChild = child;
     // Drain whatever it prints after the launch record, so a full pipe never stalls it; until
     // then (or when it exits first), `stop()` cancels the pipe.
-    const stdout = this.#child.stdout;
-    const launch = await firstJsonLine(stdout, this.#child.status);
-    this.#drained = stdout.pipeTo(new WritableStream()).catch(() => {});
+    const stdout = child.stdout;
+    const launch = await firstJsonLine(stdout, child.status);
+    if (this.#epoch !== epoch) throw new Error("denext ui bridge stopped");
+    const drained = stdout.pipeTo(new WritableStream()).catch(() => {});
+    this.#pendingDrained = drained;
     const url = new URL(launch.url);
     if (url.hostname !== "127.0.0.1") throw new Error(`denext ui bound ${url.host}, not loopback`);
-    this.#origin = url.origin;
+    const origin = url.origin;
     // The handshake: the launch token, once, for the session cookie (a separate secret).
     const res = await fetch(url, { redirect: "manual" });
     await res.body?.cancel();
+    if (this.#epoch !== epoch) throw new Error("denext ui bridge stopped");
     const secret = cookieValue(res.headers.get("set-cookie"), UI_COOKIE);
     if (res.status !== 302 || secret === null) throw new Error("denext ui refused the handshake");
-    this.#cookie = `${UI_COOKIE}=${secret}`;
-    this.#csrf = await deriveCsrf(secret);
+    const cookie = `${UI_COOKIE}=${secret}`;
+    const csrf = await deriveCsrf(secret);
+    if (this.#epoch !== epoch) throw new Error("denext ui bridge stopped");
+    this.#pendingChild = null;
+    this.#pendingDrained = Promise.resolve();
+    this.#pendingCwd = null;
+    this.#state = { kind: "ready", child, drained, cwd, origin, cookie, csrf, epoch };
+    // Observe unexpected child crashes so subsequent requests restart cleanly.
+    void child.status.then(async () => {
+      if (this.#state.kind === "ready" && this.#state.epoch === epoch) {
+        this.#state = { kind: "idle" };
+        await drained.catch(() => {});
+        await Deno.remove(cwd, { recursive: true }).catch(() => {});
+      }
+    });
   }
 
   /**
@@ -132,12 +175,16 @@ export class UiBridge {
    */
   async request(call: UiCall): Promise<UiReply> {
     await this.start();
-    const url = new URL(`/api${call.path}`, this.#origin);
+    if (this.#state.kind !== "ready") {
+      throw new Error("denext ui bridge is not ready");
+    }
+    const { origin, cookie, csrf } = this.#state;
+    const url = new URL(`/api${call.path}`, origin);
     for (const [k, v] of Object.entries(call.query ?? {})) url.searchParams.set(k, v);
     const mutation = call.method !== "GET";
     const res = await fetch(url, {
       method: call.method,
-      headers: this.#headers(mutation),
+      headers: this.#headers(mutation, origin, cookie, csrf),
       body: mutation ? formBody(call.fields) : undefined,
       redirect: "manual",
     });
@@ -145,11 +192,11 @@ export class UiBridge {
   }
 
   /** The session cookie, and for a change the same-origin `Origin` and the CSRF token. */
-  #headers(mutation: boolean): Headers {
-    const headers = new Headers({ cookie: this.#cookie, accept: "application/json" });
+  #headers(mutation: boolean, origin: string, cookie: string, csrf: string): Headers {
+    const headers = new Headers({ cookie, accept: "application/json" });
     if (mutation) {
-      headers.set("origin", this.#origin);
-      headers.set(UI_CSRF_HEADER, this.#csrf);
+      headers.set("origin", origin);
+      headers.set(UI_CSRF_HEADER, csrf);
     }
     return headers;
   }
@@ -158,24 +205,34 @@ export class UiBridge {
    * Stop the child (idempotent), resolving once it has exited and its output pipe is closed — so
    * its working directory can be removed next (Windows refuses while a process holds it).
    */
-  async stop(): Promise<void> {
-    const child = this.#child;
-    this.#child = null;
-    if (!child) return await this.#removeCwd();
-    try {
-      child.kill("SIGTERM");
-    } catch { /* already gone */ }
-    await child.status;
-    // Unread (it exited before its launch record, or the handshake failed): close it.
-    if (!child.stdout.locked) await child.stdout.cancel().catch(() => {});
-    await this.#drained;
-    await this.#removeCwd();
+  stop(): Promise<void> {
+    this.#epoch++;
+    if (this.#stopping) return this.#stopping;
+    const run = this.#stopResources().finally(() => {
+      if (this.#stopping === run) this.#stopping = null;
+    });
+    this.#stopping = run;
+    return run;
   }
 
-  /** Remove the child's working directory, once it has exited. */
-  async #removeCwd(): Promise<void> {
-    const cwd = this.#cwd;
-    this.#cwd = null;
+  async #stopResources(): Promise<void> {
+    const prev = this.#state;
+    this.#state = { kind: "idle" };
+    const child = prev.kind === "ready" ? prev.child : this.#pendingChild;
+    const drained = prev.kind === "ready" ? prev.drained : this.#pendingDrained;
+    const cwd = prev.kind === "ready" ? prev.cwd : this.#pendingCwd;
+    this.#pendingChild = null;
+    this.#pendingDrained = Promise.resolve();
+    this.#pendingCwd = null;
+    if (child) {
+      try {
+        child.kill("SIGTERM");
+      } catch { /* already gone */ }
+      await child.status.catch(() => {});
+      // Unread (it exited before its launch record, or the handshake failed): close it.
+      if (!child.stdout.locked) await child.stdout.cancel().catch(() => {});
+      await drained.catch(() => {});
+    }
     if (cwd !== null) await Deno.remove(cwd, { recursive: true }).catch(() => {});
   }
 }
@@ -263,9 +320,13 @@ function cookieValue(header: string | null, name: string): string | null {
 async function readStream(res: Response, timeoutMs = DEFAULT_STREAM_MS): Promise<string> {
   const reader = res.body!.getReader();
   const decoder = new TextDecoder();
-  const timer = setTimeout(() => reader.cancel().catch(() => {}), timeoutMs);
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    reader.cancel().catch(() => {});
+  }, timeoutMs);
   let raw = "";
-  let stopped = false;
+  let errored = false;
   try {
     for (;;) {
       const { value, done } = await reader.read();
@@ -274,13 +335,14 @@ async function readStream(res: Response, timeoutMs = DEFAULT_STREAM_MS): Promise
       if (raw.length > MAX_STREAM_CHARS * 2) raw = raw.slice(-MAX_STREAM_CHARS);
     }
   } catch {
-    stopped = true;
+    errored = true;
   } finally {
     clearTimeout(timer);
   }
   const lines = raw.split("\n").filter((l) => l.startsWith("data: ")).map((l) => l.slice(6));
   const closed = lines.at(-1)?.startsWith("— ") === true;
-  if (!closed || stopped) lines.push(`— stopped by denext mcp after ${timeoutMs} ms`);
+  if (timedOut) lines.push(`— stopped by denext mcp after ${timeoutMs} ms`);
+  else if (errored || !closed) lines.push("— stream ended before completion");
   return lines.join("\n");
 }
 

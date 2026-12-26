@@ -83,6 +83,13 @@ function markActionIdSecretMismatch(): void {
   actionIdsDown ??= registerHealthCheck("action-ids", () => false);
 }
 
+/** Clear any prior mismatch health check once a valid action-id secret mode is installed. */
+function clearActionIdSecretMismatch(): void {
+  if (!actionIdsDown) return;
+  actionIdsDown();
+  actionIdsDown = null;
+}
+
 /** Bring the `action-ids` readiness check back up (tests). */
 export function resetActionIdHealthForTesting(): void {
   actionIdsDown?.();
@@ -113,10 +120,15 @@ interface ActionIdSecretRecord {
  */
 function installActionIdSecret(bm: ActionIdSecretRecord): void {
   if (typeof bm.actionIdSecret === "string" && bm.actionIdSecret) {
+    setLegacyActionIds(false);
+    clearActionIdSecretMismatch();
     installRecordedSecret(bm.actionIdSecret);
   } else if (bm.actionIdSecretEnv === true) {
+    setLegacyActionIds(false);
     installEnvSecret(typeof bm.actionIdSecretDigest === "string" ? bm.actionIdSecretDigest : null);
   } else {
+    setBuildActionIdSecret(null);
+    clearActionIdSecretMismatch();
     setLegacyActionIds(true);
   }
 }
@@ -142,7 +154,10 @@ function installRecordedSecret(secret: string): void {
 function installEnvSecret(digest: string | null): void {
   setBuildActionIdSecret(null);
   const env = actionIdSecretEnvValue();
-  if (env && (digest === null || actionIdSecretDigest(env) === digest)) return;
+  if (env && (digest === null || actionIdSecretDigest(env) === digest)) {
+    clearActionIdSecretMismatch();
+    return;
+  }
   markActionIdSecretMismatch();
   throw new ActionIdSecretError(
     `denext: this build minted its Server Action ids under ${ACTION_ID_SECRET_ENV}, which ` +

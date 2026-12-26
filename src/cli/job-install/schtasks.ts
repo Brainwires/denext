@@ -77,10 +77,16 @@ function monthDaySchedule(dom: readonly number[], months: readonly number[] | un
 
 /** The schedule elements a selector needs (two for Vixie's either-day rule). */
 function scheduleElements(days: DaySelector): string[] {
-  const out: string[] = [];
-  if (days.dom) out.push(monthDaySchedule(days.dom, days.month));
-  if (days.dow) out.push(weekdaySchedule(days.dow, days.month));
-  if (out.length > 0) return out;
+  if (days.dom && days.dow) {
+    if (days.either) {
+      return [monthDaySchedule(days.dom, days.month), weekdaySchedule(days.dow, days.month)];
+    }
+    throw new ScheduleTranslationError(
+      "Task Scheduler cannot express a day-of-month AND weekday intersection",
+    );
+  }
+  if (days.dom) return [monthDaySchedule(days.dom, days.month)];
+  if (days.dow) return [weekdaySchedule(days.dow, days.month)];
   if (days.month) {
     const all = Array.from({ length: 31 }, (_, i) => i + 1);
     return [monthDaySchedule(all, days.month)];
@@ -248,10 +254,14 @@ export const schtasksBackend: Backend = {
       const xmlPath = join(ctx.project.stateDir, "job-install", `${entry.slug}.xml`);
       await host.writeFile(xmlPath, utf16le(renderTaskXml(entry, ctx, userId)));
       const name = taskName(ctx.project.id, entry.slug);
-      const result = await host.run("schtasks", ["/Create", "/TN", name, "/XML", xmlPath, "/F"], {
-        mutates: true,
-      });
-      await host.remove(xmlPath);
+      let result;
+      try {
+        result = await host.run("schtasks", ["/Create", "/TN", name, "/XML", xmlPath, "/F"], {
+          mutates: true,
+        });
+      } finally {
+        await host.remove(xmlPath).catch(() => {});
+      }
       check(result, `schtasks /Create ${name}`);
     }
   },

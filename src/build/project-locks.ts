@@ -22,7 +22,15 @@
 import { isAbsolute, join, relative, resolve } from "@std/path";
 import { encodeHex } from "@std/encoding/hex";
 import type { CommandLocks } from "../cli/command.ts";
-import { acquireFileLock, type FileLock, lockGroup, type LockMode, lockTask } from "./file-lock.ts";
+import {
+  acquireFileLock,
+  envLockTimeoutMs,
+  type FileLock,
+  LOCK_TIMEOUT_ENV,
+  lockGroup,
+  type LockMode,
+  lockTask,
+} from "./file-lock.ts";
 
 /** The acquisition order of every denext lock (lower first). */
 export const LOCK_RANK = {
@@ -215,28 +223,105 @@ export const CACHE_DOWNLOAD_LOCK = ".package-cache";
 /** The mutate lock file in a cache root (Cargo's `.package-cache-mutate`). */
 export const CACHE_MUTATE_LOCK = ".package-cache-mutate";
 
-/** Each cache root's in-process queue: the turn the last caller waits on, by absolute path. */
-const cacheTurns = new Map<string, Promise<void>>();
+interface CacheWaiter {
+  readonly mode: CacheLockMode;
+  readonly admit: () => void;
+}
+
+interface CacheSlotState {
+  /** Current active mode (`"shared"` allows concurrent shared holders; `"download"`/`"mutate"` serialize in-process). */
+  activeMode: CacheLockMode | null;
+  activeCount: number;
+  readonly queue: CacheWaiter[];
+}
+
+/** Per-cache-root in-process FIFO admission state (shared-compatible, deadline-bounded). */
+const cacheSlots = new Map<string, CacheSlotState>();
+
+function cacheSlotFor(key: string): CacheSlotState {
+  let slot = cacheSlots.get(key);
+  if (!slot) {
+    slot = { activeMode: null, activeCount: 0, queue: [] };
+    cacheSlots.set(key, slot);
+  }
+  return slot;
+}
+
+function cacheModeConflicts(active: CacheLockMode, incoming: CacheLockMode): boolean {
+  return active !== "shared" || incoming !== "shared";
+}
+
+function admitCacheWaiters(key: string, slot: CacheSlotState): void {
+  while (slot.queue.length > 0) {
+    const head = slot.queue[0];
+    if (slot.activeMode !== null && cacheModeConflicts(slot.activeMode, head.mode)) break;
+    slot.queue.shift()!;
+    slot.activeMode = head.mode;
+    slot.activeCount++;
+    head.admit();
+  }
+  if (slot.activeCount === 0 && slot.queue.length === 0) cacheSlots.delete(key);
+}
 
 /**
- * Wait for this process's turn on cache root `root`, first come first served.
- *
- * @param root The cache root.
- * @returns Gives the turn to the next caller (idempotent).
+ * Wait for this process's turn on cache root `root`, first come first served, allowing
+ * concurrent `"shared"` readers while respecting `DENEXT_LOCK_TIMEOUT` (and propagating the
+ * remaining budget to OS lock acquisition).
  */
-async function cacheTurn(root: string): Promise<() => void> {
+async function cacheTurn(
+  root: string,
+  mode: CacheLockMode,
+  description: string,
+  timeoutMs: number | undefined,
+  deadline: number | undefined,
+): Promise<() => void> {
   const key = resolve(root);
-  const previous = cacheTurns.get(key) ?? Promise.resolve();
-  let done!: () => void;
-  const mine = new Promise<void>((r) => done = r);
-  cacheTurns.set(key, mine);
-  await previous;
+  const slot = cacheSlotFor(key);
+  const canEnterNow = slot.queue.length === 0 &&
+    (slot.activeMode === null || !cacheModeConflicts(slot.activeMode, mode));
+  if (canEnterNow) {
+    slot.activeMode = mode;
+    slot.activeCount++;
+  } else {
+    const { promise, resolve: admit, reject } = Promise.withResolvers<void>();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const waiter: CacheWaiter = {
+      mode,
+      admit: () => {
+        if (timer !== undefined) clearTimeout(timer);
+        admit();
+      },
+    };
+    slot.queue.push(waiter);
+    if (timeoutMs !== undefined && deadline !== undefined) {
+      const remaining = Math.max(0, deadline - Date.now());
+      timer = setTimeout(() => {
+        const at = slot.queue.indexOf(waiter);
+        if (at >= 0) {
+          slot.queue.splice(at, 1);
+          if (at === 0) admitCacheWaiters(key, slot);
+          else if (slot.activeCount === 0 && slot.queue.length === 0) cacheSlots.delete(key);
+        }
+        reject(
+          new Error(
+            `denext: gave up after ${timeoutMs / 1000}s waiting for cache lock on ${description} ` +
+              `(${key}); another task of this denext process holds it (${LOCK_TIMEOUT_ENV})`,
+          ),
+        );
+      }, remaining);
+    }
+    await promise;
+  }
   let given = false;
   return () => {
     if (given) return;
     given = true;
-    done();
-    if (cacheTurns.get(key) === mine) cacheTurns.delete(key);
+    slot.activeCount--;
+    if (slot.activeCount <= 0) {
+      slot.activeCount = 0;
+      slot.activeMode = null;
+    }
+    admitCacheWaiters(key, slot);
   };
 }
 
@@ -245,13 +330,9 @@ async function cacheTurn(root: string): Promise<() => void> {
  * file shared, `download` the download file exclusive, `mutate` both exclusive — mutate first,
  * then download (Cargo's order, rank 3 then 4).
  *
- * Within one process the callers on a root take turns (one Cargo process drives its cache from
- * one thread): an install in flight holds the download lock (rank 4), and a second task's read
- * (rank 3) waits for it — the OS locks can't keep two tasks of one process apart. So a caller
- * must not take a second lock on the same root while it holds one (it would wait for itself).
- * A function that holds a cache lock across its work runs as its own
- * {@linkcode lockTask} (`ensureCached`, `ensureDesktopRuntime`, …), so a concurrent task's
- * lower-rank lock on something else is no order violation.
+ * Within one process, concurrent `shared` readers coexist while `download` / `mutate` serialize
+ * in FIFO order with deadline propagation (`DENEXT_LOCK_TIMEOUT`) so a nested or stalled hold
+ * never deadlocks silently past the timeout.
  *
  * @param root The cache root (the lock files live in it).
  * @param mode The access wanted.
@@ -263,9 +344,12 @@ export async function acquireCacheLock(
   mode: CacheLockMode,
   description: string,
 ): Promise<Disposable & { release(): void }> {
-  const next = await cacheTurn(root);
+  const timeoutMs = envLockTimeoutMs();
+  const deadline = timeoutMs !== undefined ? Date.now() + timeoutMs : undefined;
+  const next = await cacheTurn(root, mode, description, timeoutMs, deadline);
   try {
-    const group = await cacheLocks(root, mode, description);
+    const remainingMs = deadline !== undefined ? Math.max(1, deadline - Date.now()) : undefined;
+    const group = await cacheLocks(root, mode, description, remainingMs);
     const release = () => {
       group.release();
       next();
@@ -282,18 +366,21 @@ async function cacheLocks(
   root: string,
   mode: CacheLockMode,
   description: string,
+  timeoutMs: number | undefined,
 ): Promise<Disposable & { release(): void }> {
   const mutate = (m: LockMode) =>
     acquireFileLock(join(root, CACHE_MUTATE_LOCK), {
       mode: m,
       rank: LOCK_RANK.cacheMutate,
       description,
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
     });
   const download = () =>
     acquireFileLock(join(root, CACHE_DOWNLOAD_LOCK), {
       mode: "exclusive",
       rank: LOCK_RANK.cacheDownload,
       description,
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
     });
   if (mode === "shared") return lockGroup([await mutate("shared")]);
   if (mode === "download") return lockGroup([await download()]);

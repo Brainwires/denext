@@ -20,7 +20,7 @@ import {
 } from "../platform-extensions.ts";
 import { watchProjectStructure } from "../platform-watch.ts";
 import { currentContext } from "../../server/request-context.ts";
-import type { DevState } from "./state.ts";
+import type { DevState, PlatformImportsEntry } from "./state.ts";
 
 /**
  * The current generation's platform redirects for `platform` (empty for a next-compat app,
@@ -79,30 +79,55 @@ export function watchPlatformFiles(
 }
 
 /** Import maps per target, each for the generation it was computed in. */
-type GenerationImports = Map<Platform, { gen: number; imports: PlatformImportMap }>;
+type GenerationImports = Map<Platform, PlatformImportsEntry>;
 
 /**
  * `cache`'s import map for `platform` when it is the current generation's, else `make`'s, written
  * into `<prefix>-<generation>-<platform>` under the session's platform-imports dir (the previous
- * generation's dir is removed).
+ * generation's dir is removed). Coalesces concurrent requests for the same generation and never
+ * commits a stale generation's imports under a newer generation number.
  */
 async function generationImports(
   st: DevState,
   cache: GenerationImports,
   platform: Platform,
   prefix: string,
-  make: (copyDir: string) => Promise<PlatformImportMap>,
+  make: (copyDir: string, gen: number) => Promise<PlatformImportMap>,
 ): Promise<PlatformImportMap> {
+  const gen = st.generation;
   const cached = cache.get(platform);
-  if (cached?.gen === st.generation) return cached.imports;
-  const root = join(st.paths.outDir, "platform-imports");
-  const imports = await make(join(root, `${prefix}-${st.generation}-${platform}`));
-  if (cached) {
-    await Deno.remove(join(root, `${prefix}-${cached.gen}-${platform}`), { recursive: true })
-      .catch(() => {});
+  if (cached?.gen === gen) {
+    return cached.phase === "ready" ? cached.imports : await cached.promise;
   }
-  cache.set(platform, { gen: st.generation, imports });
-  return imports;
+  const prevGen = cached?.phase === "ready" ? cached.gen : cached?.prevGen;
+  const root = join(st.paths.outDir, "platform-imports");
+  const copyDir = join(root, `${prefix}-${gen}-${platform}`);
+  const entryRef: { current?: Extract<PlatformImportsEntry, { phase: "building" }> } = {};
+  const promise = (async () => {
+    const imports = await make(copyDir, gen);
+    if (st.generation === gen && cache.get(platform) === entryRef.current) {
+      cache.set(platform, { gen, phase: "ready", imports });
+      if (prevGen !== undefined && prevGen !== gen) {
+        await Deno.remove(join(root, `${prefix}-${prevGen}-${platform}`), { recursive: true })
+          .catch(() => {});
+      }
+    } else if (st.generation !== gen) {
+      await Deno.remove(copyDir, { recursive: true }).catch(() => {});
+    }
+    return imports;
+  })().catch((err) => {
+    if (cache.get(platform) === entryRef.current) cache.delete(platform);
+    throw err;
+  });
+  const entry: Extract<PlatformImportsEntry, { phase: "building" }> = {
+    gen,
+    phase: "building",
+    promise,
+    prevGen,
+  };
+  entryRef.current = entry;
+  cache.set(platform, entry);
+  return await promise;
 }
 
 /**
@@ -118,13 +143,15 @@ export function devPlatformImports(
   st: DevState,
   platform: Platform = "web",
 ): Promise<PlatformImportMap> {
-  return generationImports(st, st.platformImports, platform, "dev", async (copyDir) => {
+  return generationImports(st, st.platformImports, platform, "dev", async (copyDir, gen) => {
     const imports = await platformImportMap(
       st.paths.projectDir,
       await devPlatformRedirects(st, platform),
       copyDir,
     );
-    if (platform === "web") setModuleGraphRedirects(st.paths.configPath, imports);
+    if (platform === "web" && st.generation === gen) {
+      setModuleGraphRedirects(st.paths.configPath, imports);
+    }
     return imports;
   });
 }

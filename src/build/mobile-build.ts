@@ -21,6 +21,7 @@
 // (app id, version, build number, SHA-256) that `denext mobile submit` reads.
 
 import { stabilizeSpmPluginPaths } from "./spm-plugin-paths.ts";
+import { cleanupOnSignal } from "./code-signing.ts";
 import { assertCapacitorCli, capCommand, capSubcommand } from "./capacitor-cli.ts";
 import { basename, join } from "@std/path";
 import { toPosixPath } from "./mobile-paths.ts";
@@ -904,6 +905,7 @@ export async function runMobileBuild(
   await assertPlanCapacitorCli(plan);
   const snapshot = new NativeSnapshot(plan.root);
   const exportFirst = plan.commands[0]?.args.includes("export") ? 1 : 0;
+  const stopSignalCleanup = cleanupOnSignal(() => snapshot.restoreSync());
   try {
     // The export runs before the flavor is applied (it builds the web UI, not the shell).
     for (const c of plan.commands.slice(0, exportFirst)) await runStep(c, deps);
@@ -911,6 +913,7 @@ export async function runMobileBuild(
     await runSyncAndNative(plan, plan.commands.slice(exportFirst), deps);
     if (plan.archive) await packageUnsignedIpa(plan, deps.run);
   } finally {
+    stopSignalCleanup();
     const edited = snapshot.files.length;
     if (edited) {
       await snapshot.restore();

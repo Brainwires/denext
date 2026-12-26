@@ -207,7 +207,20 @@ export async function buildTestHandler(
   const plugins = await testAppPlugins(paths, load);
   const cleanups: Cleanup[] = [() => plugins?.teardown()];
   const close = async () => {
-    for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+    const pending = cleanups.splice(0).reverse();
+    let firstError: unknown;
+    let hasError = false;
+    for (const cleanup of pending) {
+      try {
+        await cleanup();
+      } catch (err) {
+        if (!hasError) {
+          hasError = true;
+          firstError = err;
+        }
+      }
+    }
+    if (hasError) throw firstError;
   };
   try {
     const manifest = await scanRoutes(paths.appDir, { synthesizers: plugins?.synthesizers });

@@ -437,31 +437,73 @@ const SIGNAL_EXIT: Partial<Record<Deno.Signal, number>> = {
   SIGBREAK: 149,
 };
 
-/**
- * Run `cleanup` (synchronously) and exit when the process is interrupted or terminated, until the
- * returned function removes the listeners: a `finally` does not run when a signal ends the
- * process.
- *
- * @param cleanup What to undo.
- * @returns Removes the listeners.
- */
-export function cleanupOnSignal(cleanup: () => void): () => void {
+/** Central LIFO idempotent signal-cleanup registry (prevents double-run & sibling preemption). */
+interface SignalCleanupEntry {
+  readonly id: number;
+  readonly fn: () => void;
+  ran: boolean;
+}
+let nextCleanupId = 1;
+const signalCleanups: SignalCleanupEntry[] = [];
+const installedSignalListeners: [Deno.Signal, () => void][] = [];
+let handlingCleanupSignal = false;
+
+function installSignalRegistry(): void {
+  if (installedSignalListeners.length > 0) return;
   const signals: Deno.Signal[] = Deno.build.os === "windows"
     ? ["SIGINT", "SIGBREAK"]
     : ["SIGINT", "SIGTERM", "SIGHUP"];
-  const added: [Deno.Signal, () => void][] = [];
   for (const signal of signals) {
     const listener = () => {
-      cleanup();
+      if (handlingCleanupSignal) return;
+      handlingCleanupSignal = true;
+      // Run every registered cleanup in LIFO order, each at most once, before exiting.
+      for (const entry of [...signalCleanups].reverse()) {
+        if (entry.ran) continue;
+        entry.ran = true;
+        try {
+          entry.fn();
+        } catch { /* best-effort cleanup during signal teardown */ }
+      }
+      signalCleanups.length = 0;
+      uninstallSignalRegistry();
       Deno.exit(SIGNAL_EXIT[signal] ?? 1);
     };
     try {
       Deno.addSignalListener(signal, listener);
-      added.push([signal, listener]);
+      installedSignalListeners.push([signal, listener]);
     } catch { /* not a signal this platform delivers */ }
   }
+}
+
+function uninstallSignalRegistry(): void {
+  for (const [signal, listener] of installedSignalListeners) {
+    try {
+      Deno.removeSignalListener(signal, listener);
+    } catch { /* already removed */ }
+  }
+  installedSignalListeners.length = 0;
+}
+
+/**
+ * Run `cleanup` (synchronously) in LIFO order before exiting when the process is interrupted or
+ * terminated, until the returned idempotent function unregisters it: a `finally` does not run when
+ * a signal ends the process.
+ *
+ * @param cleanup What to undo.
+ * @returns Removes this cleanup entry (idempotent).
+ */
+export function cleanupOnSignal(cleanup: () => void): () => void {
+  const entry: SignalCleanupEntry = { id: nextCleanupId++, fn: cleanup, ran: false };
+  signalCleanups.push(entry);
+  installSignalRegistry();
+  let removed = false;
   return () => {
-    for (const [signal, listener] of added) Deno.removeSignalListener(signal, listener);
+    if (removed) return;
+    removed = true;
+    const idx = signalCleanups.findIndex((e) => e.id === entry.id);
+    if (idx >= 0) signalCleanups.splice(idx, 1);
+    if (signalCleanups.length === 0) uninstallSignalRegistry();
   };
 }
 
@@ -499,12 +541,22 @@ export async function withSigntoolCertificate<T>(
   }
   const { sha1, added } = parseImport(imported.stdout);
   const remove = powershellArgs(storeRemoveScript(added));
-  const stopCleanup = added.length > 0 ? cleanupOnSignal(() => runSync(remove)) : () => {};
+  let removedCert = false;
+  const stopCleanup = added.length > 0
+    ? cleanupOnSignal(() => {
+      if (removedCert) return;
+      removedCert = true;
+      runSync(remove);
+    })
+    : () => {};
   try {
     return await sign({ kind: "thumbprint", sha1 });
   } finally {
     stopCleanup();
-    if (added.length > 0) await run(remove, "");
+    if (added.length > 0 && !removedCert) {
+      removedCert = true;
+      await run(remove, "");
+    }
   }
 }
 

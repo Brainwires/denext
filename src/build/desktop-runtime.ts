@@ -986,21 +986,26 @@ async function ensureDesktopRuntimeInTask(
     using _shared = await acquireCacheLock(cacheRoot, "shared", RUNTIME_CACHE_DESCR);
     if (await plan.acceptable()) return resolved(true);
   }
-  const replacing = (await Deno.lstat(dir).catch(() => null)) !== null;
-  using _write = await acquireCacheLock(
-    cacheRoot,
-    replacing ? "mutate" : "download",
-    RUNTIME_CACHE_DESCR,
-  );
-  if (await plan.acceptable()) return resolved(true);
-  if (await readMarker(dir)) {
-    plan.log(
-      `  denext: the cached Deno Desktop runtime at ${dir} failed verification` +
-        `${options.attest === true ? " (or has no provenance check)" : ""}; re-downloading.`,
-    );
+  let mode: "download" | "mutate" = (await Deno.lstat(dir).catch(() => null)) !== null
+    ? "mutate"
+    : "download";
+  for (;;) {
+    using _write = await acquireCacheLock(cacheRoot, mode, RUNTIME_CACHE_DESCR);
+    if (await plan.acceptable()) return resolved(true);
+    // Escalate `"download"` → `"mutate"` if `dir` appeared before our lock was granted.
+    if (mode === "download" && (await Deno.lstat(dir).catch(() => null)) !== null) {
+      mode = "mutate";
+      continue;
+    }
+    if (await readMarker(dir)) {
+      plan.log(
+        `  denext: the cached Deno Desktop runtime at ${dir} failed verification` +
+          `${options.attest === true ? " (or has no provenance check)" : ""}; re-downloading.`,
+      );
+    }
+    await installRuntime(plan);
+    return resolved(false);
   }
-  await installRuntime(plan);
-  return resolved(false);
 }
 
 /** Options for {@linkcode renameRetrying} (test seams). */
@@ -1066,12 +1071,20 @@ async function installAtomically(
   if (await isValid()) return; // a racing packager won; use its verified tree
   const aside = join(versionDir, `.stale-${crypto.randomUUID()}`);
   await renameRetrying(dir, aside);
+  let removeAside = false;
   try {
     await renameRetrying(staged, dir);
+    removeAside = true;
   } catch (err) {
-    if (!(await Deno.lstat(dir).catch(() => null))) throw err; // else: lost a second race
+    if (await Deno.lstat(dir).catch(() => null)) {
+      removeAside = true; // lost a second race: `dir` exists now
+    } else {
+      // Restore the previous tree so a failed rename never leaves `dir` missing.
+      await renameRetrying(aside, dir).catch(() => {});
+      throw err;
+    }
   } finally {
-    await Deno.remove(aside, { recursive: true }).catch(() => {});
+    if (removeAside) await Deno.remove(aside, { recursive: true }).catch(() => {});
   }
 }
 
@@ -1523,24 +1536,33 @@ async function crossHostLaufeyDirInTask(
   const shim = join(versionDir, `${basename(rt.dir)}.cross-host`);
   const source = { sha256: marker.archive.sha256, runtimeDir: rt.dir, rename, full };
   const valid = () => crossHostIntact(shim, source);
-  using _lock = await acquireCacheLock(dirname(versionDir), "download", RUNTIME_CACHE_DESCR);
-  if (await valid()) return join(shim, "laufey");
-  log(
-    `  denext: cross-building — offering the ${rename.from} backend as ${rename.to}, the name ` +
-      "this host's `deno desktop` looks for (hard links into the verified runtime).",
-  );
-  const tmp = await Deno.makeTempDir({ dir: versionDir, prefix: ".tmp-" });
-  try {
-    const staged = join(tmp, "cross-host");
-    const files = await mirrorBackendDir(rt.dir, staged, rename);
-    const stamp: CrossHostStamp = { sha256: marker.archive.sha256, files };
-    await Deno.writeTextFile(join(staged, CROSS_HOST_STAMP), JSON.stringify(stamp) + "\n");
-    await installAtomically(staged, shim, versionDir, valid);
-  } finally {
-    await Deno.remove(tmp, { recursive: true }).catch(() => {});
+  let mode: "download" | "mutate" = (await Deno.lstat(shim).catch(() => null)) !== null
+    ? "mutate"
+    : "download";
+  for (;;) {
+    using _lock = await acquireCacheLock(dirname(versionDir), mode, RUNTIME_CACHE_DESCR);
+    if (await valid()) return join(shim, "laufey");
+    if (mode === "download" && (await Deno.lstat(shim).catch(() => null)) !== null) {
+      mode = "mutate";
+      continue;
+    }
+    log(
+      `  denext: cross-building — offering the ${rename.from} backend as ${rename.to}, the name ` +
+        "this host's `deno desktop` looks for (hard links into the verified runtime).",
+    );
+    const tmp = await Deno.makeTempDir({ dir: versionDir, prefix: ".tmp-" });
+    try {
+      const staged = join(tmp, "cross-host");
+      const files = await mirrorBackendDir(rt.dir, staged, rename);
+      const stamp: CrossHostStamp = { sha256: marker.archive.sha256, files };
+      await Deno.writeTextFile(join(staged, CROSS_HOST_STAMP), JSON.stringify(stamp) + "\n");
+      await installAtomically(staged, shim, versionDir, valid);
+    } finally {
+      await Deno.remove(tmp, { recursive: true }).catch(() => {});
+    }
+    if (!await valid()) throw new Error(`denext: the cross-host backend at ${shim} did not verify`);
+    return join(shim, "laufey");
   }
-  if (!await valid()) throw new Error(`denext: the cross-host backend at ${shim} did not verify`);
-  return join(shim, "laufey");
 }
 
 /**

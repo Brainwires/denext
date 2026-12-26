@@ -6,6 +6,7 @@ import { join } from "@std/path";
 import type { CommandContext } from "../command.ts";
 import { parseEnv } from "../../server/env.ts";
 import { runToExit } from "../../build/exited-output.ts";
+import { cleanupOnSignal } from "../../build/code-signing.ts";
 
 /** Options for {@linkcode StackIo.pipe}: what feeds `docker`'s stdin and where stdout goes. */
 export interface PipeOptions {
@@ -260,6 +261,12 @@ export function hiddenKey(bytes: number[], key: number | undefined): boolean {
 async function readHidden(prompt: string): Promise<string> {
   const encoder = new TextEncoder();
   await Deno.stderr.write(encoder.encode(prompt));
+  const restoreRaw = () => {
+    try {
+      Deno.stdin.setRaw(false);
+    } catch { /* already restored or closed */ }
+  };
+  const disarm = cleanupOnSignal(restoreRaw);
   Deno.stdin.setRaw(true);
   const bytes: number[] = [];
   const buf = new Uint8Array(1);
@@ -268,7 +275,8 @@ async function readHidden(prompt: string): Promise<string> {
       // the next key
     }
   } finally {
-    Deno.stdin.setRaw(false);
+    disarm();
+    restoreRaw();
     await Deno.stderr.write(encoder.encode("\n"));
   }
   return new TextDecoder().decode(new Uint8Array(bytes));
@@ -287,8 +295,16 @@ async function readSecretDefault(prompt: string): Promise<string> {
     if (await readHidden("Again: ") !== first) throw new Error("the two entries differ");
     return first;
   }
-  stdinLines ??= new Response(Deno.stdin.readable).text().then((t) => t.split(/\r?\n/));
-  const lines = await stdinLines;
+  const pending = (stdinLines ??= new Response(Deno.stdin.readable)
+    .text()
+    .then((t) => t.split(/\r?\n/)));
+  let lines: string[];
+  try {
+    lines = await pending;
+  } catch (error) {
+    if (stdinLines === pending) stdinLines = undefined;
+    throw error;
+  }
   const line = lines.shift();
   if (line === undefined || line === "") {
     throw new Error("no password on stdin (pipe one per line, or pass --generate)");

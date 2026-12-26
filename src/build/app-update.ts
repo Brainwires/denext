@@ -24,7 +24,8 @@
 // signature lives in xattrs (a script as the bundle executable) cannot be shipped this way.
 
 import { createHash } from "node:crypto";
-import { basename, join } from "@std/path";
+import { basename, dirname, join } from "@std/path";
+import { acquireFileLock } from "./file-lock.ts";
 import { fromBase64, otaPublicKeyOf, parseOtaPublicKey, toBase64 } from "./ota-signing.ts";
 import { importVerifyingKeyDer, signWithKey, verifyWithKey } from "./signing-algorithms.ts";
 import { checkArtifactVersion } from "./app-update-version.ts";
@@ -591,10 +592,12 @@ async function verifyExisting(
   key: CryptoKey,
   path: string,
   action: "merge into" | "re-sign" = "merge into",
+  pqcKey?: CryptoKey,
 ): Promise<AppUpdatePayload> {
   const publicKey = await publicKeyOf(key, path);
+  const pqcPublicKey = pqcKey ? await publicKeyOf(pqcKey, path) : undefined;
   try {
-    return await verifyAppUpdateEnvelope(existing.envelope, publicKey);
+    return await verifyAppUpdateEnvelope(existing.envelope, publicKey, pqcPublicKey);
   } catch (err) {
     throw new Error(
       `refusing to ${action} ${path}: ${err instanceof Error ? err.message : err} with this ` +
@@ -607,25 +610,29 @@ async function verifyExisting(
 /**
  * What the manifest already at `path` contributes: the payload of the SAME release (app +
  * version), so its other platforms carry over, and the sequence floor a new signature must not go
- * below. Both are taken only from a manifest that verifies against the public half of `key`:
- * re-signing an entry nobody verified would put this key's signature on whatever a writable output
- * directory (a CI cache, a shared bucket) was made to hold. A same-release manifest that does not
- * verify is an error; another release's is replaced, its sequence counted only when it verifies.
+ * below. Both are taken only from a manifest that verifies against the public half of `key` (and
+ * `pqcKey` when supplied): re-signing an entry nobody verified would put this key's signature on
+ * whatever a writable output directory (a CI cache, a shared bucket) was made to hold. A
+ * same-release manifest that does not verify is an error; another release's is replaced, its
+ * sequence counted only when it verifies.
  */
 async function readExistingRelease(
   path: string,
   key: CryptoKey,
   app: string,
   version: string,
+  pqcKey?: CryptoKey,
 ): Promise<{ same: AppUpdatePayload | null; floor: number | null; expiresAt?: string }> {
   const existing = await readManifestFile(path);
   if (existing === null) return { same: null, floor: null };
   if (existing.payload?.app === app && existing.payload.version === version) {
-    const same = await verifyExisting(existing, key, path);
+    const same = await verifyExisting(existing, key, path, "merge into", pqcKey);
     return { same, floor: sequenceOf(same), ...expiryOf(same) };
   }
   // Another release: replaced. Its sequence still bounds ours when it is genuinely ours.
-  const verified = await verifyExisting(existing, key, path).catch(() => null);
+  const verified = await verifyExisting(existing, key, path, "merge into", pqcKey).catch(() =>
+    null
+  );
   const floor = sequenceOf(verified);
   return {
     same: null,
@@ -729,7 +736,7 @@ function resolveSequence(explicit: number | undefined, floor: number | null, now
   return explicit;
 }
 
-/** Sign `payload` and write it to `manifest` (atomically: a temp file, then a rename). */
+/** Sign `payload` and write it to `manifest` (atomically: a unique temp file, then a rename). */
 async function writeManifest(
   manifest: string,
   payload: AppUpdatePayload,
@@ -737,9 +744,14 @@ async function writeManifest(
   pqcKey?: CryptoKey,
 ) {
   const envelope = await signAppUpdatePayload(payload, key, pqcKey);
-  const tmp = `${manifest}.tmp`;
+  const tmp = `${manifest}.${crypto.randomUUID()}.tmp`;
   await Deno.writeTextFile(tmp, JSON.stringify(envelope, null, 2) + "\n");
-  await Deno.rename(tmp, manifest);
+  try {
+    await Deno.rename(tmp, manifest);
+  } catch (err) {
+    await Deno.remove(tmp).catch(() => {});
+    throw err;
+  }
 }
 
 /**
@@ -764,7 +776,15 @@ export async function publishAppUpdate(
     appId: o.app,
     version: o.version,
   });
+  await Deno.mkdir(o.outDir, { recursive: true });
   const manifest = join(o.outDir, APP_UPDATE_MANIFEST_FILE);
+  // Lock the output dir across read-verify-pack-write so concurrent platform publishes never
+  // clobber each other's platform entries or share a temp file.
+  using _lock = await acquireFileLock(join(o.outDir, ".app-update.lock"), {
+    mode: "exclusive",
+    rank: 2,
+    description: "app-update manifest",
+  });
   // Another platform of the SAME release keeps its entry (and its notes / minVersion unless
   // given) — only once that manifest verifies against this signing key. Read before packing, so a
   // refusal leaves nothing behind.
@@ -773,11 +793,11 @@ export async function publishAppUpdate(
     o.key,
     o.app,
     o.version,
+    o.pqcKey,
   );
   const fresh = resolveFreshness(o, floor);
   const safeApp = o.app.replace(/[^A-Za-z0-9._-]/g, "_");
   const archiveName = `${safeApp}-${o.version}-${platform}.tar.gz`;
-  await Deno.mkdir(o.outDir, { recursive: true });
   const archive = join(o.outDir, archiveName);
   const { sha256, size } = await writeAppUpdateArchive(o.artifact, archive);
   const minVersion = o.minVersion ?? same?.minVersion;
@@ -832,9 +852,17 @@ export interface ResignAppUpdateOptions extends AppUpdateFreshnessOptions {
 export async function resignAppUpdate(
   o: ResignAppUpdateOptions,
 ): Promise<{ app: string; version: string; expiresAt: string; sequence: number }> {
+  const dir = dirname(o.manifest);
+  const existingPre = await readManifestFile(o.manifest);
+  if (existingPre === null) throw new Error(`no manifest at ${o.manifest} to re-sign`);
+  using _lock = await acquireFileLock(join(dir, ".app-update.lock"), {
+    mode: "exclusive",
+    rank: 2,
+    description: "app-update manifest",
+  });
   const existing = await readManifestFile(o.manifest);
   if (existing === null) throw new Error(`no manifest at ${o.manifest} to re-sign`);
-  const current = await verifyExisting(existing, o.key, o.manifest, "re-sign");
+  const current = await verifyExisting(existing, o.key, o.manifest, "re-sign", o.pqcKey);
   const fresh = resolveFreshness(o, sequenceOf(current));
   await writeManifest(o.manifest, { ...current, ...fresh }, o.key, o.pqcKey);
   return { app: current.app, version: current.version, ...fresh };

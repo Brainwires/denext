@@ -36,6 +36,7 @@ import type { DevBoundary, DevState } from "./state.ts";
 import { npmBoundaryByImporter } from "../npm-boundary.ts";
 import type { NpmBoundaryFinder } from "../module-graph.ts";
 import { broadcast, broadcastError } from "./reload.ts";
+import { trackBackground } from "./dev-endpoints.ts";
 import { holdRequestDeadline } from "../../server/request-context.ts";
 
 /**
@@ -105,8 +106,8 @@ async function scanManifest(st: DevState): Promise<RouteManifest> {
     st.lastEmittedManifest = manifest;
     // Per-rebuild build-dir lock (Cargo's watch model): a concurrent `denext build` writing the
     // same typed modules is waited out, not interleaved.
-    // Kept on the state (never awaited here) so a caller removing the project can let it land.
-    st.typedEmit = withBuildDirLock(
+    // Kept on the state and tracked in `st.background` so server shutdown waits for it to land.
+    const emit = withBuildDirLock(
       st.paths.projectDir,
       () =>
         emitTypedModules(manifest, { outDir: st.paths.outDir, configPath: st.paths.configPath }),
@@ -114,6 +115,8 @@ async function scanManifest(st: DevState): Promise<RouteManifest> {
       () => {},
       (err) => console.warn(`denext: typed modules not refreshed — ${err}`),
     );
+    st.typedEmit = emit;
+    trackBackground(st, emit);
   }
   return manifest;
 }
@@ -350,16 +353,28 @@ async function boundaryFor(st: DevState, platform: Platform): Promise<DevBoundar
   const m = await getManifest(st);
   if (await devBuildTarget(st, platform) === "web") return webBoundary(st);
   const compat = await isCompat(st);
+  const gen = st.generation;
   const cached = st.platformBoundaries.get(platform);
-  if (cached?.gen === st.generation) return await cached.boundary;
+  if (cached?.gen === gen) return await cached.boundary;
+  // Register the in-flight entry BEFORE any await (including `devPlatformImports`) so concurrent
+  // requests coalesce on one crawl, and guard rejection eviction on entry identity.
   const entry: { gen: number; boundary: Promise<DevBoundary>; value?: DevBoundary } = {
-    gen: st.generation,
+    gen,
     boundary: compat
       ? compatPlatformBoundary(st, m, platform)
-      : scanPlatformBoundary(st, m, platform, await devPlatformImports(st, platform)),
+      : devPlatformImports(st, platform).then((imports) =>
+        scanPlatformBoundary(st, m, platform, imports)
+      ),
   };
   st.platformBoundaries.set(platform, entry);
-  entry.boundary.then((value) => entry.value = value, () => st.platformBoundaries.delete(platform));
+  entry.boundary.then(
+    (value) => {
+      if (st.platformBoundaries.get(platform) === entry) entry.value = value;
+    },
+    () => {
+      if (st.platformBoundaries.get(platform) === entry) st.platformBoundaries.delete(platform);
+    },
+  );
   return await entry.boundary;
 }
 

@@ -81,23 +81,52 @@ interface Service {
   analyzeMetafile: typeof types.analyzeMetafile;
 }
 
-let longLivedService: Promise<Service> | undefined;
-let stopService: (() => Promise<void>) | undefined;
-/** The exit of a child being stopped: a concurrent {@linkcode stop} waits for it too. */
-let stopping: Promise<void> | undefined;
+type EsbuildState =
+  | { tag: "idle" }
+  | { tag: "starting"; promise: Promise<Service>; cancelRequested: boolean }
+  | {
+    tag: "running";
+    service: Service;
+    stop: () => Promise<void>;
+    closed: Promise<void>;
+  }
+  | { tag: "stopping"; closed: Promise<void> };
+
+let state: EsbuildState = { tag: "idle" };
 let initializeWasCalled = false;
 
 /** Start (once) the long-lived `esbuild --service` child and the channel over its pipes. */
-function ensureServiceIsRunning(): Promise<Service> {
-  if (!longLivedService) {
-    const starting = startService();
-    longLivedService = starting;
-    // A failed start (no binary, refused download) is not cached: the next call retries.
-    starting.catch(() => {
-      if (longLivedService === starting) longLivedService = undefined;
-    });
+async function ensureServiceIsRunning(): Promise<Service> {
+  for (;;) {
+    if (state.tag === "running") return state.service;
+    if (state.tag === "starting") return await state.promise;
+    if (state.tag === "stopping") {
+      await state.closed;
+      continue;
+    }
+    const starting: Extract<EsbuildState, { tag: "starting" }> = {
+      tag: "starting",
+      promise: undefined as unknown as Promise<Service>,
+      cancelRequested: false,
+    };
+    const promise = startService().then(
+      (running) => {
+        if (starting.cancelRequested) {
+          void running.stop();
+          throw new Error("The service was stopped");
+        }
+        if (state === starting) state = running;
+        return running.service;
+      },
+      (err) => {
+        if (state === starting) state = { tag: "idle" };
+        throw err;
+      },
+    );
+    starting.promise = promise;
+    state = starting;
+    return await promise;
   }
-  return longLivedService;
 }
 
 /** Refuse an `ESBUILD_BINARY_PATH` binary that is not esbuild {@linkcode ESBUILD_VERSION}. */
@@ -120,7 +149,7 @@ async function checkOverrideVersion(path: string): Promise<void> {
   }
 }
 
-async function startService(): Promise<Service> {
+async function startService(): Promise<Extract<EsbuildState, { tag: "running" }>> {
   const binary = await resolveEsbuildBinary();
   // The toolchain's binary is hash-pinned to ESBUILD_VERSION; an override is only as
   // good as its word, so ask it first and refuse with a message that names the variable.
@@ -135,11 +164,15 @@ async function startService(): Promise<Service> {
       cwd: defaultWD,
     })
   );
+  let isStopping = false;
+  // Settles once the child has exited and its pipes are closed.
+  const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
+  const runningRef: { current?: Extract<EsbuildState, { tag: "running" }> } = {};
   const { readFromStdout, afterClose, service } = common.createChannel({
     writeToStdin(bytes) {
       child.stdin!.write(bytes, (err) => {
         // Assume the service was stopped if we get an error writing to stdin.
-        if (err) afterClose(err);
+        if (err) onUnexpectedClose(err);
       });
     },
     readFileSync: (path, encoding) => readFileSync(path, encoding),
@@ -149,11 +182,20 @@ async function startService(): Promise<Service> {
   });
   const stdin = child.stdin!;
   const stdout = child.stdout!;
-  stdin.on("error", afterClose);
-  child.on("error", afterClose);
-  // Settles once the child has exited and its pipes are closed.
-  const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
+  const onUnexpectedClose = (err: Error | null) => {
+    afterClose(err);
+    // Transition running → idle so a crashed child never permanently bricks future builds.
+    if (runningRef.current !== undefined && state === runningRef.current) {
+      state = { tag: "idle" };
+      initializeWasCalled = false;
+    }
+  };
+  stdin.on("error", onUnexpectedClose);
+  child.on("error", onUnexpectedClose);
+  child.once("close", () => onUnexpectedClose(null));
   const stop = () => {
+    if (isStopping) return closed;
+    isStopping = true;
     // Fail the calls still waiting for an answer: with stdout destroyed its "end" never comes,
     // and a call left pending (its child unref'd once stopped) would never settle.
     afterClose(null);
@@ -164,26 +206,24 @@ async function startService(): Promise<Service> {
     if (child.exitCode === null && child.signalCode === null) child.ref();
     child.kill();
     initializeWasCalled = false;
-    longLivedService = undefined;
-    stopService = undefined;
-    stopping = closed;
+    const stoppingState: Extract<EsbuildState, { tag: "stopping" }> = { tag: "stopping", closed };
+    if (state === runningState) state = stoppingState;
     void closed.then(() => {
-      if (stopping === closed) stopping = undefined;
+      if (state === stoppingState) state = { tag: "idle" };
     });
     return closed;
   };
-  stopService = stop;
   stdout.on("data", (chunk: Uint8Array) => {
     try {
       readFromStdout(chunk);
     } catch (err) {
       // The version handshake (or a corrupt packet): fail every pending call instead of throwing
       // out of a stream callback, and drop the child.
-      afterClose(err as Error);
-      if (stopService === stop) stop();
+      onUnexpectedClose(err as Error);
+      void stop();
     }
   });
-  stdout.on("end", afterClose);
+  stdout.on("end", () => onUnexpectedClose(null));
 
   // Idle, the child and its pipes do not keep the process alive; a build in flight does.
   let refCount = 0;
@@ -195,11 +235,15 @@ async function startService(): Promise<Service> {
       if (++refCount === 1) child.ref();
     },
     unref() {
-      if (--refCount === 0) child.unref();
+      if (--refCount <= 0) {
+        refCount = 0;
+        // Never undo `child.ref()` once `stop()` has begun waiting for the child to exit.
+        if (!isStopping) child.unref();
+      }
     },
   };
 
-  return {
+  const api: Service = {
     build: (options: types.BuildOptions) =>
       new Promise<types.BuildResult>((resolve, reject) => {
         service.buildOrContext({
@@ -255,6 +299,14 @@ async function startService(): Promise<Service> {
         })
       ),
   };
+  const runningState: Extract<EsbuildState, { tag: "running" }> = {
+    tag: "running",
+    service: api,
+    stop,
+    closed,
+  };
+  runningRef.current = runningState;
+  return runningState;
 }
 
 /** esbuild's `build` (https://esbuild.github.io/api/#build). */
@@ -286,11 +338,23 @@ export const analyzeMetafile: typeof types.analyzeMetafile = (metafile, options)
  * awaits it before it ends.
  */
 export const stop: typeof types.stop = async () => {
-  const pending = longLivedService;
-  if (pending) await pending.catch(() => {});
-  await stopService?.();
-  // Another caller's stop() may have begun it (a dev server's shutdown): wait for that exit too.
-  await stopping;
+  initializeWasCalled = false;
+  for (;;) {
+    if (state.tag === "idle") return;
+    if (state.tag === "starting") {
+      state.cancelRequested = true;
+      await state.promise.catch(() => {});
+      continue;
+    }
+    if (state.tag === "running") {
+      await state.stop();
+      continue;
+    }
+    if (state.tag === "stopping") {
+      await state.closed;
+      continue;
+    }
+  }
 };
 
 const noSync = (name: string) => () => {
@@ -314,6 +378,12 @@ export const initialize: typeof types.initialize = async (options) => {
   if (options.wasmModule) throw new Error(`The "wasmModule" option only works in the browser`);
   if (options.worker) throw new Error(`The "worker" option only works in the browser`);
   if (initializeWasCalled) throw new Error('Cannot call "initialize" more than once');
-  await ensureServiceIsRunning();
+  // Claim synchronously before awaiting so concurrent `initialize()` calls cannot both pass.
   initializeWasCalled = true;
+  try {
+    await ensureServiceIsRunning();
+  } catch (err) {
+    initializeWasCalled = false;
+    throw err;
+  }
 };

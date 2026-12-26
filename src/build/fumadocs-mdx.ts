@@ -67,54 +67,69 @@ interface Pending {
   reject: (err: Error) => void;
 }
 
+type HostState =
+  | { kind: "stopped" }
+  | {
+    kind: "running";
+    child: Deno.ChildProcess;
+    writer: WritableStreamDefaultWriter<Uint8Array>;
+    stderr: string;
+    done: Promise<void>;
+  };
+
 /** One fumadocs compile host child + the request/response bookkeeping over its stdio. */
 class FumadocsHost {
-  #child: Deno.ChildProcess | null = null;
-  #writer: WritableStreamDefaultWriter<Uint8Array> | null = null;
+  #state: HostState = { kind: "stopped" };
   #pending = new Map<number, Pending>();
   #nextId = 1;
   #idle: ReturnType<typeof setTimeout> | undefined;
-  #stderr = "";
-  /** Settles once the current child has exited and its output has been read to the end. */
-  #done: Promise<void> = Promise.resolve();
+  /** Every exiting child's drain promise so a concurrent restart + dispose never loses one. */
+  #exiting = new Set<Promise<void>>();
 
   constructor(readonly install: FumadocsMdx) {}
 
   /** Compile the module at `fileUrl` (a `file://` URL carrying the fumadocs query). */
   request(fileUrl: string): Promise<string> {
-    this.#ensureChild();
+    const running = this.#ensureChild();
     const id = this.#nextId++;
     return new Promise<string>((resolve, reject) => {
       this.#pending.set(id, { resolve, reject });
-      this.#writer!.write(new TextEncoder().encode(JSON.stringify({ id, url: fileUrl }) + "\n"))
+      running.writer.write(new TextEncoder().encode(JSON.stringify({ id, url: fileUrl }) + "\n"))
         .catch((e) => this.#fail(id, e));
       this.#touch();
     });
   }
 
   /**
-   * Stop the child (pending requests reject). Resolves once it has exited and its output pipes
-   * are drained, so a caller that removes the app directory next (Windows refuses one a process
-   * still holds), or a test that ends, finds nothing left running.
+   * Stop the child (pending requests reject). Resolves once every child (including any
+   * previously exiting child) has exited and its output pipes are drained, so a caller that
+   * removes the app directory next (Windows refuses one a process still holds), or a test that
+   * ends, finds nothing left running.
    */
-  dispose(): Promise<void> {
+  async dispose(): Promise<void> {
     clearTimeout(this.#idle);
-    const child = this.#child;
-    this.#child = null;
-    if (!child) return this.#done;
-    this.#writer?.close().catch(() => {});
-    this.#writer = null;
-    // The idle child is unref'd; waiting for its exit must keep the event loop alive.
-    child.ref();
-    try {
-      child.kill();
-    } catch { /* already gone */ }
-    for (const [id] of this.#pending) this.#fail(id, new Error("fumadocs-mdx host disposed"));
-    return this.#done;
+    this.#idle = undefined;
+    if (this.#state.kind === "running") {
+      const { child, writer, done } = this.#state;
+      this.#state = { kind: "stopped" };
+      this.#exiting.add(done);
+      writer.close().catch(() => {});
+      // The idle child is unref'd; waiting for its exit must keep the event loop alive.
+      child.ref();
+      try {
+        child.kill();
+      } catch { /* already gone */ }
+      for (const [id] of [...this.#pending]) {
+        this.#fail(id, new Error("fumadocs-mdx host disposed"));
+      }
+    }
+    while (this.#exiting.size > 0) {
+      await Promise.allSettled([...this.#exiting]);
+    }
   }
 
-  #ensureChild(): void {
-    if (this.#child) return;
+  #ensureChild(): Extract<HostState, { kind: "running" }> {
+    if (this.#state.kind === "running") return this.#state;
     const { appDir, configName, loaderPath } = this.install;
     const child = new Deno.Command(denoExecutable(), {
       args: [
@@ -135,23 +150,35 @@ class FumadocsHost {
       stderr: "piped",
     }).spawn();
     child.unref();
-    this.#child = child;
-    this.#writer = child.stdin.getWriter();
-    this.#stderr = "";
+    const writer = child.stdin.getWriter();
+    const running: Extract<HostState, { kind: "running" }> = {
+      kind: "running",
+      child,
+      writer,
+      stderr: "",
+      done: Promise.resolve(),
+    };
     const stdout = this.#readLines(child.stdout, (line) => this.#onLine(line));
     const stderr = this.#readLines(child.stderr, (line) => {
-      this.#stderr = (this.#stderr + line + "\n").slice(-4000);
+      running.stderr = (running.stderr + line + "\n").slice(-4000);
     });
-    this.#done = Promise.all([child.status.catch(() => {}), stdout, stderr]).then(() => {});
-    child.status.then(() => {
-      if (this.#child !== child) return;
-      this.#child = null;
-      this.#writer = null;
-      const why = this.#stderr.trim() || "exited";
-      for (const [id] of this.#pending) {
+    const done = Promise.all([child.status.catch(() => {}), stdout, stderr]).then(() => {});
+    running.done = done;
+    this.#exiting.add(done);
+    void done.finally(() => this.#exiting.delete(done));
+    this.#state = running;
+    // Wait for `stderr` to drain before rejecting pending requests so diagnostics are preserved.
+    void Promise.all([child.status.catch(() => {}), stderr]).then(() => {
+      if (this.#state !== running) return;
+      this.#state = { kind: "stopped" };
+      clearTimeout(this.#idle);
+      this.#idle = undefined;
+      const why = running.stderr.trim() || "exited";
+      for (const [id] of [...this.#pending]) {
         this.#fail(id, new Error(`fumadocs-mdx compile host ${why}`));
       }
     });
+    return running;
   }
 
   async #readLines(stream: ReadableStream<Uint8Array>, onLine: (l: string) => void) {
@@ -190,11 +217,13 @@ class FumadocsHost {
     if (!p) return;
     this.#pending.delete(id);
     p.reject(err instanceof Error ? err : new Error(String(err)));
+    if (this.#state.kind === "running") this.#touch();
   }
 
   #touch(): void {
     clearTimeout(this.#idle);
-    if (this.#pending.size > 0) return;
+    this.#idle = undefined;
+    if (this.#pending.size > 0 || this.#state.kind !== "running") return;
     const timer = setTimeout(() => void this.dispose(), IDLE_MS);
     this.#idle = timer;
     Deno.unrefTimer(timer);
@@ -203,12 +232,13 @@ class FumadocsHost {
 
 const hosts = new Map<string, FumadocsHost>();
 
-/** The (lazily spawned, shared per app dir) compile host for `install`. */
+/** The (lazily spawned, shared per app dir + config + loader) compile host for `install`. */
 function fumadocsHost(install: FumadocsMdx): FumadocsHost {
-  let host = hosts.get(install.appDir);
+  const key = `${install.appDir}\0${install.configName}\0${install.loaderPath}`;
+  let host = hosts.get(key);
   if (!host) {
     host = new FumadocsHost(install);
-    hosts.set(install.appDir, host);
+    hosts.set(key, host);
   }
   return host;
 }

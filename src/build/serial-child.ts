@@ -33,6 +33,7 @@
 // hold open for its whole life) the write end of that child's stdout. Elsewhere pipes are created
 // close-on-exec and it spawns at once, as before.
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { join } from "@std/path";
 import { exitedOutput, type PipedStreams } from "./exited-output.ts";
 
@@ -87,14 +88,16 @@ export async function boundedOutput(
 ): Promise<Deno.CommandOutput> {
   let killed = false;
   const timer = !Number.isFinite(deadlineMs) ? undefined : setTimeout(() => {
-    killed = true;
     try {
       child.kill("SIGKILL");
+      killed = true;
     } catch { /* it exited meanwhile */ }
   }, deadlineMs);
   try {
     const out = await exitedOutput(child, piped);
-    if (killed) {
+    // Only classify as stalled when our kill actually ran AND terminated the child (not when the
+    // child exited cleanly right as the timer fired).
+    if (killed && (out.signal !== null || !out.success)) {
       const stderr = piped.stderr ? new TextDecoder().decode(out.stderr) : "";
       throw new ChildStallError(label, child.pid, deadlineMs, stderr);
     }
@@ -293,13 +296,20 @@ export function serialChild<T>(fn: () => Promise<T>): Promise<T> {
   return takeTurn(fn, true);
 }
 
+/** Tracks whether the current async call tree already holds a `serialChild` turn (prevents self-deadlock). */
+const inSerialTurn = new AsyncLocalStorage<boolean>();
+
 /** {@linkcode serialChild}'s turn; `count` adds it to {@linkcode serialChildTurns}. */
 function takeTurn<T>(fn: () => Promise<T>, count: boolean): Promise<T> {
+  if (inSerialTurn.getStore()) {
+    if (count) turns++;
+    return fn();
+  }
   const run = tail.then(async () => {
     if (count) turns++;
     const lock = await lockProcess();
     try {
-      return await fn();
+      return await inSerialTurn.run(true, fn);
     } finally {
       if (lock) {
         try {

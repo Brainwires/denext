@@ -59,8 +59,18 @@ function cssOnly(changedPaths: string[]): boolean {
  * ON an unbundled route that changed structurally (propagated to the route entry) needs a
  * full reload.
  */
-async function applyUnbundledChange(st: DevState, changedPaths: string[]): Promise<void> {
+async function applyUnbundledChange(
+  st: DevState,
+  changedPaths: string[],
+  depsInvalidated?: Promise<boolean>,
+): Promise<void> {
   const unbundled = getUnbundled(st);
+  // Await async dependency invalidation (e.g. expo-router route set change) BEFORE computing
+  // HMR vs reload so `refreshDeps()` observes the invalidated `npmBuiltSig`.
+  if (depsInvalidated && await depsInvalidated) {
+    broadcast(st, "reload");
+    return;
+  }
   const { updates, reload, unknownOnly } = unbundled.onChange(changedPaths);
   // React Native mode: an edit importing a name its dependency bundle lacks rebuilds it, and the
   // rebuild reloads the page — a hot-swap now would link against the old bundle.
@@ -120,20 +130,20 @@ function applyChanges(st: DevState, changedPaths: string[]): void {
   // React Native mode: a changed dependency manifest drops the dependency bundle (the reload
   // such an edit gets rebuilds it).
   const depsInvalidated = st.unbundled?.depsInvalidated(changedPaths);
-  if (depsInvalidated) {
-    trackBackground(st, Promise.resolve(depsInvalidated).then(() => {}));
-  }
-  if (cssOnly(changedPaths)) broadcast(st, "css");
-  else if (st.unbundledActive && refreshable(st, changedPaths)) {
+  if (cssOnly(changedPaths)) {
+    if (depsInvalidated) trackBackground(st, Promise.resolve(depsInvalidated).then(() => {}));
+    broadcast(st, "css");
+  } else if (st.unbundledActive && refreshable(st, changedPaths)) {
     trackBackground(
       st,
-      applyUnbundledChange(st, changedPaths).catch((err) => {
+      applyUnbundledChange(st, changedPaths, depsInvalidated).catch((err) => {
         if (st.options.signal?.aborted) return;
         console.warn(`denext: hot update failed, reloading — ${err}`);
         broadcast(st, "reload");
       }),
     );
   } else {
+    if (depsInvalidated) trackBackground(st, Promise.resolve(depsInvalidated).then(() => {}));
     // Bundled path: source-only edits Fast-Refresh (whole route entry); everything else
     // (assets/middleware/server) needs a full reload.
     broadcast(st, refreshable(st, changedPaths) ? "refresh" : "reload");

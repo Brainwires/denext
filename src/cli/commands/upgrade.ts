@@ -578,16 +578,22 @@ export async function runUpgrade(
     lookups,
   );
   const check = ctx.flags.check === true;
+  const shouldWrite = !check && ctx.flags["dry-run"] !== true;
   const changed = plan.ok && (plan.changed || stripped.length > 0);
-  const written = changed && !check && ctx.flags["dry-run"] !== true;
-  const changedFiles = plan.ok ? await applyToFiles(read, files, plan.steps, written) : [];
-  if (written) await writeAuthSources(dir, split);
+  const pinsWritten = changed && shouldWrite;
+  const changedFiles = plan.ok ? await applyToFiles(read, files, plan.steps, pinsWritten) : [];
+  if (pinsWritten) await writeAuthSources(dir, split);
   const repairs = await projectRepairs(
     dir,
     files.map((f) => f.path),
     plan.ok,
-    !check && ctx.flags["dry-run"] !== true,
+    shouldWrite,
   );
+  const repairsWritten = repairs.denoExclude?.written === true ||
+    repairs.jail?.action === "written" ||
+    repairs.editor?.written === true ||
+    repairs.retired.some((r) => r.written);
+  const written = pinsWritten || repairsWritten;
   const lock = written && await hasLockfile(dir) ? await refreshLock(dir) : undefined;
   const nativeTemplates = await nativeTemplatesBehind(dir);
   const runtimePin = await runtimePinNotice(dir, plan, options.channelEntries);
@@ -626,9 +632,9 @@ async function planWithAuthSplit(
   const first = await planUpgrade(files.map((f) => f.text).join("\n"), flags, lookups);
   const split = first.ok ? await authSplit(dir, files, first.steps) : null;
   if (!split) return { plan: first, split: null, auth: null };
-  files.splice(0, files.length, ...split.files);
   const plan = await planUpgrade(split.files.map((f) => f.text).join("\n"), flags, lookups);
   if (!plan.ok) return { plan, split, auth: null };
+  files.splice(0, files.length, ...split.files);
   const steps = plan.steps.map((s) => addedStep(s, split.floor));
   const to = steps.find((s) => s.name === "@denext/auth")?.to;
   const auth = to ? { ...split.migration, spec: authSpecifierFor(files[0].text, to) } : null;

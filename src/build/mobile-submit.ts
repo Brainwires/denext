@@ -15,6 +15,7 @@
 // directory for the upload and removed after).
 
 import { basename, dirname, join } from "@std/path";
+import { cleanupOnSignal } from "./code-signing.ts";
 import { importKey, signJwt } from "../server/push-send.ts";
 import type { BuildArtifact } from "./mobile-build.ts";
 import type { BuildCommand, BuildRunner } from "./mobile-build.ts";
@@ -153,20 +154,29 @@ function altoolCommand(ipa: string, creds: AscCredentials, keysDir: string): Bui
  */
 async function altoolKeysDir(
   creds: AscCredentials,
-): Promise<{ dir: string; cleanup: () => Promise<void> }> {
+): Promise<{ dir: string; cleanup: () => Promise<void>; cleanupSync: () => void }> {
   if (basename(creds.keyPath) === `AuthKey_${creds.keyId}.p8`) {
-    return { dir: dirname(creds.keyPath), cleanup: () => Promise.resolve() };
+    return {
+      dir: dirname(creds.keyPath),
+      cleanup: () => Promise.resolve(),
+      cleanupSync: () => {},
+    };
   }
   const dir = await Deno.makeTempDir({ prefix: "denext_asc_" });
-  const cleanup = () => Deno.remove(dir, { recursive: true });
+  const cleanup = () => Deno.remove(dir, { recursive: true }).catch(() => {});
+  const cleanupSync = () => {
+    try {
+      Deno.removeSync(dir, { recursive: true });
+    } catch { /* already gone */ }
+  };
   try {
     await Deno.chmod(dir, 0o700);
     await linkOrCopy(creds.keyPath, join(dir, `AuthKey_${creds.keyId}.p8`));
   } catch (err) {
-    await cleanup().catch(() => {});
+    await cleanup();
     throw err;
   }
-  return { dir, cleanup };
+  return { dir, cleanup, cleanupSync };
 }
 
 /** Symlink `target` at `path`, or copy it (owner-only) when the OS refuses the link. */
@@ -303,30 +313,36 @@ export async function playUpload(
     await playCall(doFetch, token, "DELETE", editUrl);
     return { editId };
   }
-  const kind = opts.artifact.endsWith(".apk") ? "apks" : "bundles";
-  const uploaded = await playCall(
-    doFetch,
-    token,
-    "POST",
-    `${PLAY_UPLOAD}/${encodeURIComponent(opts.packageName)}/edits/${
-      encodeURIComponent(editId)
-    }/${kind}?uploadType=media`,
-    await Deno.readFile(opts.artifact),
-    "application/octet-stream",
-  );
-  const versionCode = Number(uploaded.versionCode);
-  await playCall(
-    doFetch,
-    token,
-    "PUT",
-    `${editUrl}/tracks/${encodeURIComponent(opts.track)}`,
-    JSON.stringify({
-      track: opts.track,
-      releases: [{ versionCodes: [String(versionCode)], status: opts.status }],
-    }),
-  );
-  await playCall(doFetch, token, "POST", `${editUrl}:commit`);
-  return { editId, versionCode };
+  try {
+    const kind = opts.artifact.endsWith(".apk") ? "apks" : "bundles";
+    const uploaded = await playCall(
+      doFetch,
+      token,
+      "POST",
+      `${PLAY_UPLOAD}/${encodeURIComponent(opts.packageName)}/edits/${
+        encodeURIComponent(editId)
+      }/${kind}?uploadType=media`,
+      await Deno.readFile(opts.artifact),
+      "application/octet-stream",
+    );
+    const versionCode = Number(uploaded.versionCode);
+    await playCall(
+      doFetch,
+      token,
+      "PUT",
+      `${editUrl}/tracks/${encodeURIComponent(opts.track)}`,
+      JSON.stringify({
+        track: opts.track,
+        releases: [{ versionCodes: [String(versionCode)], status: opts.status }],
+      }),
+    );
+    await playCall(doFetch, token, "POST", `${editUrl}:commit`);
+    return { editId, versionCode };
+  } catch (err) {
+    // Clean up the uncommitted Google Play edit so failed uploads never leak open edits.
+    await playCall(doFetch, token, "DELETE", editUrl).catch(() => {});
+    throw err;
+  }
 }
 
 /** Dependencies of the submit runners (tests pass fakes). */
@@ -434,6 +450,7 @@ export async function submitIos(opts: SubmitIosOptions, deps: SubmitDeps): Promi
   };
   if (opts.dryRun || !ok || typeof creds === "string") return { ...report, uploaded: false };
   const keys = await altoolKeysDir(creds);
+  const stopCleanup = cleanupOnSignal(() => keys.cleanupSync());
   try {
     const { code } = await deps.run(altoolCommand(opts.artifact, creds, keys.dir));
     checks.push({
@@ -443,6 +460,7 @@ export async function submitIos(opts: SubmitIosOptions, deps: SubmitDeps): Promi
     });
     return { ...report, uploaded: code === 0 };
   } finally {
+    stopCleanup();
     await keys.cleanup();
   }
 }

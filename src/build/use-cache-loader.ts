@@ -109,6 +109,8 @@ export class DevCopies {
   #edited = new Set<string>();
   #written = new Map<string, Promise<void>>();
   #byModule = new Map<string, string[]>();
+  /** Per-copy serialized write/remove chain so eviction never races a revert to the same copy. */
+  #ops = new Map<string, Promise<void>>();
   #spell: (url: string) => string;
 
   /** @param projectDir The project root, as the loaders spell module URLs. */
@@ -134,10 +136,20 @@ export class DevCopies {
     return this.#edited.has(url);
   }
 
+  /** Whether `copy` is currently retained by any module's kept list. */
+  #isKept(copy: string): boolean {
+    for (const kept of this.#byModule.values()) {
+      if (kept.includes(copy)) return true;
+    }
+    return false;
+  }
+
   /**
    * Write `copy` (the copy of `moduleUrl` in `dir`) once per process through `write`, and keep
    * only the module's two most recently used copies. A copy used again (an edit reverted to
    * content an earlier copy has) becomes the newest, so it is not the next one dropped.
+   * Operations on the same copy path are serialized so an evicted copy's unlink never deletes a
+   * reverted live copy.
    */
   write(dir: string, moduleUrl: string, copy: string, write: () => Promise<void>): Promise<void> {
     const key = `${dir}\0${moduleUrl}`;
@@ -148,19 +160,38 @@ export class DevCopies {
     this.#byModule.set(key, kept);
     let done = this.#written.get(copy);
     if (!done) {
-      done = write();
-      this.#written.set(copy, done);
-      done.catch(() => this.#written.delete(copy));
+      const prev = this.#ops.get(copy) ?? Promise.resolve();
+      const run: Promise<void> = prev.catch(() => {}).then(() => write()).catch((err) => {
+        if (this.#written.get(copy) === run) {
+          this.#written.delete(copy);
+          const idx = kept.indexOf(copy);
+          if (idx !== -1) kept.splice(idx, 1);
+        }
+        throw err;
+      });
+      this.#written.set(copy, run);
+      const settled = run.catch(() => {});
+      this.#ops.set(copy, settled);
+      void settled.finally(() => {
+        if (this.#ops.get(copy) === settled) this.#ops.delete(copy);
+      });
+      done = run;
     }
     while (kept.length > 2) {
       const old = kept.shift()!;
-      const writing = this.#written.get(old);
+      if (this.#isKept(old)) continue;
+      const prev = this.#ops.get(old) ?? this.#written.get(old) ?? Promise.resolve();
       this.#written.delete(old);
-      // After its write settles: a copy dropped while still being written would otherwise be
-      // removed first (nothing there yet) and then written, left on disk for the session.
-      const remove = () => Deno.remove(old).catch(() => {});
-      if (writing) writing.then(remove, remove);
-      else remove();
+      // After its prior write settles, re-check membership in `kept`/`#written` before unlinking
+      // so reverting back to `old` before the unlink runs never deletes the live copy.
+      const removeOp = prev.catch(() => {}).then(async () => {
+        if (this.#isKept(old) || this.#written.has(old)) return;
+        await Deno.remove(old).catch(() => {});
+      });
+      this.#ops.set(old, removeOp);
+      void removeOp.finally(() => {
+        if (this.#ops.get(old) === removeOp) this.#ops.delete(old);
+      });
     }
     return done;
   }
@@ -347,14 +378,38 @@ class UseCacheCompiler {
     return stamp;
   }
 
-  /** `moduleUrl`'s source and local imports, read and parsed once. */
+  /** `moduleUrl`'s source and local imports, read and parsed once (evicts on rejection). */
   #node(moduleUrl: string): Promise<ModuleNode> {
     let node = this.#nodes.get(moduleUrl);
     if (!node) {
-      node = this.#readNode(moduleUrl);
-      this.#nodes.set(moduleUrl, node);
+      const run = this.#readNode(moduleUrl).catch((err) => {
+        if (this.#nodes.get(moduleUrl) === run) this.#nodes.delete(moduleUrl);
+        throw err;
+      });
+      this.#nodes.set(moduleUrl, run);
+      node = run;
     }
     return node;
+  }
+
+  #readAliases(): Promise<ImportAliases> {
+    if (this.#aliases) return this.#aliases;
+    const run = readImportAliases(this.opts.projectDir).catch((err) => {
+      if (this.#aliases === run) this.#aliases = null;
+      throw err;
+    });
+    this.#aliases = run;
+    return run;
+  }
+
+  #ensureCacheDir(): Promise<void> {
+    if (this.#dir) return this.#dir;
+    const run = Deno.mkdir(this.opts.cacheDir, { recursive: true }).catch((err) => {
+      if (this.#dir === run) this.#dir = null;
+      throw err;
+    });
+    this.#dir = run;
+    return run;
   }
 
   async #readNode(moduleUrl: string): Promise<ModuleNode> {
@@ -364,7 +419,7 @@ class UseCacheCompiler {
     } catch {
       return { source: null, imports: [], useCache: false }; // unreadable → the original
     }
-    const aliases = await (this.#aliases ??= readImportAliases(this.opts.projectDir));
+    const aliases = await this.#readAliases();
     const imports = await localImports(source, moduleUrl, aliases, this.opts.redirects ?? {});
     const useCache = this.opts.useCache !== false && source.includes("use cache");
     const foldsPlatform = this.#foldTarget() !== undefined && source.includes(PLATFORM_SPECIFIER);
@@ -422,12 +477,17 @@ class UseCacheCompiler {
     return this.#needs.get(target) ? this.#copyUrl(target) : target;
   }
 
-  /** Write `moduleUrl`'s copy, once. */
+  /** Write `moduleUrl`'s copy, once (evicting on rejection so transient errors never poison). */
   #write(moduleUrl: string, node: ModuleNode): Promise<void> {
     let done = this.#written.get(moduleUrl);
     if (!done) {
-      done = this.#writeCopy(moduleUrl, node.source!, node.imports, !!node.inlineActions);
-      this.#written.set(moduleUrl, done);
+      const run = this.#writeCopy(moduleUrl, node.source!, node.imports, !!node.inlineActions)
+        .catch((err) => {
+          if (this.#written.get(moduleUrl) === run) this.#written.delete(moduleUrl);
+          throw err;
+        });
+      this.#written.set(moduleUrl, run);
+      done = run;
     }
     return done;
   }
@@ -466,7 +526,7 @@ class UseCacheCompiler {
         projectDir: this.opts.projectDir,
       })).code
       : rewritten;
-    await (this.#dir ??= Deno.mkdir(this.opts.cacheDir, { recursive: true }));
+    await this.#ensureCacheDir();
     // The copy lives in the cache dir; its `import.meta` keeps naming the module it stands in for,
     // and a non-literal `import()` resolves a relative specifier against that module too.
     const copyUrl = this.#copyUrl(moduleUrl);
@@ -499,10 +559,18 @@ class UseCacheCompiler {
     }
     const graph = await this.#reach(moduleUrl);
     this.#decide(graph);
-    // Every copy the module's graph imports exists before it loads.
+    // Every copy the module's graph imports exists before it loads. Track readiness ONLY for
+    // `moduleUrl` itself (evicting on rejection) so a failing sibling in route A never poisons
+    // a shared healthy dependency B for an unrelated route D.
     const copied = [...graph].filter(([u]) => this.#needs.get(u));
-    const written = Promise.all(copied.map(([u, n]) => this.#write(u, n))).then(() => {});
-    for (const u of graph.keys()) if (!this.#ready.has(u)) this.#ready.set(u, written);
+    const written = Promise.all(copied.map(([u, n]) => this.#write(u, n))).then(
+      () => {},
+      (err) => {
+        if (this.#ready.get(moduleUrl) === written) this.#ready.delete(moduleUrl);
+        throw err;
+      },
+    );
+    this.#ready.set(moduleUrl, written);
     await written;
     return this.#effective(moduleUrl);
   }

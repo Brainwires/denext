@@ -123,25 +123,29 @@ export const uiCommand: CommandSpec = {
       throw err;
     });
     activeUiServers.add(server);
-    if (ctx.global.json) {
-      console.log(
-        JSON.stringify({
-          url: server.url,
-          port: server.port,
-          token: server.token,
-        }),
-      );
-    } else if (!ctx.global.quiet) {
-      console.log(uiBanner(server.url, options.dir, {
-        readOnly: options.readOnly === true,
-        offline: options.offline === true,
-      }));
-    }
-    if (ctx.flags["no-open"] !== true && !(await openBrowser(server.url))) {
-      console.log(`  Couldn't launch a browser — open ${server.url} yourself.`);
-    }
     try {
+      if (ctx.global.json) {
+        console.log(
+          JSON.stringify({
+            url: server.url,
+            port: server.port,
+            token: server.token,
+          }),
+        );
+      } else if (!ctx.global.quiet) {
+        console.log(uiBanner(server.url, options.dir, {
+          readOnly: options.readOnly === true,
+          offline: options.offline === true,
+        }));
+      }
+      if (ctx.flags["no-open"] !== true && !(await openBrowser(server.url))) {
+        console.log(`  Couldn't launch a browser — open ${server.url} yourself.`);
+      }
       await server.finished;
+    } catch (err) {
+      controller.abort();
+      await server.finished.catch(() => {});
+      throw err;
     } finally {
       activeUiServers.delete(server);
       stopTrapping(); // a server stopped another way than a signal leaves none trapped

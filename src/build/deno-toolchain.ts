@@ -1034,9 +1034,12 @@ async function install(
   if (slot.minGlibc !== undefined && slot.os === "linux") {
     await assertLinuxLibc(`denext's ${slot.what} ${version}`, slot.minGlibc, opts.host);
   }
-  await Deno.mkdir(dir, { recursive: true });
-  await sweepLeftovers(dir);
-  const scratch = await Deno.makeTempDir({ dir, prefix: ".tmp-" });
+  const parentDir = dirname(dir);
+  await Deno.mkdir(parentDir, { recursive: true });
+  await sweepLeftovers(parentDir);
+  const scratch = await Deno.makeTempDir({ dir: parentDir, prefix: ".tmp-" });
+  const staged = join(scratch, "slot");
+  await Deno.mkdir(staged, { recursive: true });
   try {
     const downloaded = join(scratch, artifact.file.replace(/[\\/]/g, "_"));
     const mb = artifact.size ? ` (${(artifact.size / 1024 / 1024).toFixed(1)} MB)` : "";
@@ -1047,17 +1050,35 @@ async function install(
     const os = slot.os;
     const { binary, extracted } = await binaryFrom(artifact, downloaded, scratch, exe);
     if (os !== "windows" && Deno.build.os !== "windows") await Deno.chmod(binary, 0o755);
-    // A stale stamp goes first: a crash between here and the new stamp leaves NO stamp, which
-    // the next run treats as missing (a fresh download), never as a verified binary.
-    await Deno.remove(join(dir, TOOLCHAIN_STAMP)).catch(() => {});
-    const esbuild = await installEsbuild(artifact, extracted, dir, os);
-    const tsgo = await installTsgo(TS_CHECK, artifact, extracted, dir, os);
-    const tsgoLsp = await installTsgo(TS_LSP, artifact, extracted, dir, os);
-    await renameRetrying(binary, join(dir, exe));
+    // Stage every binary and stamp into `staged`, then swap atomically into `dir` so no reader
+    // ever observes a partially overwritten toolchain directory.
+    const esbuild = await installEsbuild(artifact, extracted, staged, os);
+    const tsgo = await installTsgo(TS_CHECK, artifact, extracted, staged, os);
+    const tsgoLsp = await installTsgo(TS_LSP, artifact, extracted, staged, os);
+    await renameRetrying(binary, join(staged, exe));
     await writeStamp(
-      dir,
-      await stampFor(join(dir, exe), version, target, artifact, { esbuild, tsgo, tsgoLsp }),
+      staged,
+      await stampFor(join(staged, exe), version, target, artifact, { esbuild, tsgo, tsgoLsp }),
     );
+    const existing = await Deno.lstat(dir).catch(() => null);
+    if (!existing) {
+      await renameRetrying(staged, dir);
+    } else {
+      const aside = join(parentDir, `.stale-${crypto.randomUUID()}`);
+      await renameRetrying(dir, aside);
+      let swapped = false;
+      try {
+        await renameRetrying(staged, dir);
+        swapped = true;
+      } catch (err) {
+        if (!(await Deno.lstat(dir).catch(() => null))) {
+          await renameRetrying(aside, dir).catch(() => {});
+        }
+        throw err;
+      } finally {
+        if (swapped) await Deno.remove(aside, { recursive: true }).catch(() => {});
+      }
+    }
   } finally {
     await Deno.remove(scratch, { recursive: true }).catch(() => {});
   }
@@ -1112,25 +1133,34 @@ async function ensureCachedInTask(
     using _shared = await acquireCacheLock(root, "shared", descr);
     if (await cacheVerdict(dir, exe, version, target, artifact, false) === "ok") return true;
   }
-  const present = await cacheVerdict(dir, exe, version, target, artifact, false) !== "missing";
-  using _write = await acquireCacheLock(root, present ? "mutate" : "download", descr);
-  // Re-check once granted: the process this one waited on may have installed it.
-  const verdict = await cacheVerdict(dir, exe, version, target, artifact, true);
-  if (verdict === "ok") return true;
-  if (verdict === "rehashed") {
-    await restamp(dir, exe, version, target, artifact);
-    return true;
+  const initialVerdict = await cacheVerdict(dir, exe, version, target, artifact, false);
+  let mode: "download" | "mutate" = initialVerdict === "missing" ? "download" : "mutate";
+  for (;;) {
+    using _write = await acquireCacheLock(root, mode, descr);
+    // Re-check once granted: the process this one waited on may have installed it.
+    const verdict = await cacheVerdict(dir, exe, version, target, artifact, true);
+    if (verdict === "ok") return true;
+    // Escalate `"download"` → `"mutate"` if an existing dir/stamp appeared while waiting so we
+    // never overwrite/delete existing files while concurrent `"shared"` readers execute them.
+    if (mode === "download" && verdict !== "missing") {
+      mode = "mutate";
+      continue;
+    }
+    if (verdict === "rehashed") {
+      await restamp(dir, exe, version, target, artifact);
+      return true;
+    }
+    if (verdict === "bad") {
+      (options.log ?? ((l: string) => console.error(l)))(
+        `  denext: the cached ${slot.what} at ${dir} failed verification; re-downloading.`,
+      );
+    }
+    await install(slot, options);
+    if (await cacheVerdict(dir, exe, version, target, artifact, false) !== "ok") {
+      throw new Error(`denext: the ${slot.what} at ${dir} did not verify after install`);
+    }
+    return false;
   }
-  if (verdict === "bad") {
-    (options.log ?? ((l: string) => console.error(l)))(
-      `  denext: the cached ${slot.what} at ${dir} failed verification; re-downloading.`,
-    );
-  }
-  await install(slot, options);
-  if (await cacheVerdict(dir, exe, version, target, artifact, false) !== "ok") {
-    throw new Error(`denext: the ${slot.what} at ${dir} did not verify after install`);
-  }
-  return false;
 }
 
 /**

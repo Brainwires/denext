@@ -67,6 +67,7 @@ export async function startSpaProdServer(
   // never pull in the proxy module (and its `npm:ws` dependency) at all.
   const proxyCfg = paths.config?.spa?.proxy;
   const proxy = proxyCfg ? await import("../dev-proxy.ts") : undefined;
+  const wsScope = proxy?.createWsBridgeScope();
   const appLinks = createAppLinksHandler(paths.config?.appLinks);
   // Response compression (config `compress`, default on — the same rules as `createApp`):
   // the shell and uncompressed `public/` files are encoded per request; the precompressed
@@ -120,7 +121,7 @@ export async function startSpaProdServer(
     // here, as the local responses are: a LAN client would otherwise get it uncompressed. An
     // upgrade, an event stream or a body in another encoding passes through untouched.
     const res = proxyCfg && proxy && proxy.matchesProxyPrefix(url.pathname, proxyCfg.prefixes)
-      ? await proxy.proxyToBackend(request, url, proxyCfg)
+      ? await proxy.proxyToBackend(request, url, proxyCfg, {}, wsScope)
       : await serveUnderBase(request, url, secure);
     return encodings.length > 0 ? await compressOrPassThrough(request, res, encodings) : res;
   };
@@ -142,24 +143,34 @@ export async function startSpaProdServer(
     },
     handler,
   );
-  return proxy ? finishingAfterBridges(server, proxy, options.signal) : server;
+  return wsScope ? finishingAfterBridges(server, wsScope, options.signal) : server;
 }
 
 /**
  * The server with `spa.proxy`'s WebSocket bridges in its shutdown, as the App Router server
- * closes its Live sockets: when shutdown begins every bridge is closed (a bridged socket never
- * closes on its own, so the drain would wait on it), and `finished` resolves only once each
- * bridge's upstream socket has finished closing (`ws` holds a close timer until the backend
- * answers), so nothing the proxy opened outlives the server.
+ * closes its Live sockets: when shutdown begins (via `options.signal` OR direct
+ * `server.shutdown()`) every bridge belonging to THIS server is closed, and `finished` resolves
+ * only once each upstream socket has finished closing.
  */
 function finishingAfterBridges(
   server: Deno.HttpServer,
-  proxy: Pick<typeof import("../dev-proxy.ts"), "closeWsBridges" | "wsBridgesClosed">,
+  wsScope: import("../dev-proxy.ts").WsBridgeScope,
   signal: AbortSignal | undefined,
 ): Deno.HttpServer {
-  if (signal?.aborted) proxy.closeWsBridges();
-  else signal?.addEventListener("abort", () => proxy.closeWsBridges(), { once: true });
-  const finished = server.finished.then(() => proxy.wsBridgesClosed());
+  if (signal?.aborted) wsScope.close();
+  else signal?.addEventListener("abort", () => wsScope.close(), { once: true });
+  const originalShutdown = server.shutdown.bind(server);
+  Object.defineProperty(server, "shutdown", {
+    value: () => {
+      wsScope.close();
+      return originalShutdown();
+    },
+    configurable: true,
+  });
+  const finished = server.finished.then(() => {
+    wsScope.close();
+    return wsScope.closed();
+  });
   Object.defineProperty(server, "finished", { value: finished, configurable: true });
   return server;
 }
