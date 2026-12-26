@@ -178,15 +178,21 @@ function basePathPrefix(): string {
   return (readData().basePath ?? "").replace(/\/$/, "");
 }
 
-/** Put the stack's View Transition attributes on `<html>` (or remove them with `null`). */
-function markDocument(anim: string | null, dir?: "push" | "pop"): void {
+/** The `LayoutRt` that currently owns the `<html>` View Transition attributes, if any. */
+let activeVtOwner: LayoutRt | null = null;
+
+/** Put the stack's View Transition attributes on `<html>` (or remove them if `owner` owns them). */
+function markDocument(owner: LayoutRt, anim: string | null, dir?: "push" | "pop"): void {
   const root = document.documentElement;
   if (!root?.setAttribute) return;
   if (anim === null) {
+    if (activeVtOwner !== owner) return;
+    activeVtOwner = null;
     root.removeAttribute("data-dnx-stack-anim");
     root.removeAttribute("data-dnx-stack-dir");
     return;
   }
+  activeVtOwner = owner;
   root.setAttribute("data-dnx-stack-anim", anim);
   root.setAttribute("data-dnx-stack-dir", dir ?? "push");
 }
@@ -199,6 +205,13 @@ function nameScreen(el: HTMLElement | null | undefined, name: string | null): vo
 /** A value `children` never is, so the first render always takes the route. */
 const NONE: unique symbol = Symbol("none");
 
+/** Explicit pending navigation / pop transition owned by a {@linkcode StackLayout}. */
+type PendingTransition =
+  | { readonly kind: "idle" }
+  | { readonly kind: "intent"; readonly key: string; readonly routeIntent: RouteIntent }
+  | { readonly kind: "pop"; readonly animated: boolean; readonly targetKey: string }
+  | { readonly kind: "claimed"; readonly index: number; readonly animated: boolean };
+
 /** The layout's state that lives across renders outside React state. */
 interface LayoutRt {
   props: StackLayoutProps;
@@ -209,12 +222,8 @@ interface LayoutRt {
   model: StackModel | null;
   /** The `children` the last commit took. */
   children: unknown;
-  /** A `push` / `replace` from `useStackNavigation`, for the route it navigates to. */
-  intent: { key: string; kind: RouteIntent } | null;
-  /** A back to a kept screen, claimed from the router's popstate, for the next render. */
-  claim: { index: number; animated: boolean } | null;
-  /** Whether the next history pop animates (a gesture already did). */
-  popHow: { animated: boolean } | null;
+  /** Any in-flight navigator intent, history pop, or claimed popstate. */
+  pending: PendingTransition;
   /** A View Transition the router is running for a push or pop. */
   vt: { kind: "push" | "pop"; fromId: string } | null;
   vtCleanup: ReturnType<typeof setTimeout> | null;
@@ -270,18 +279,22 @@ function planModel(
   if (!model) {
     model = initialStack(route, initialAncestors(rt.props, route.href, rt.base, known));
   } else if (route.element !== rt.children) {
-    const intent = rt.intent?.key === route.key ? rt.intent.kind : "auto";
+    const intent = rt.pending.kind === "intent" && rt.pending.key === route.key
+      ? rt.pending.routeIntent
+      : "auto";
     model = applyRoute(model, route, intent, rt.props.maxDepth ?? 10).model;
     changed = true;
   }
-  const claim = rt.claim;
-  if (claim && claim.index < model.entries.length - 1) model = popToIndex(model, claim.index);
+  if (rt.pending.kind === "claimed" && rt.pending.index < model.entries.length - 1) {
+    model = popToIndex(model, rt.pending.index);
+  }
   return { model, changed };
 }
 
 /** How the view animates this render's change. */
 function animateMode(rt: LayoutRt): StackViewAnimate {
-  if (rt.claim) return rt.claim.animated ? "auto" : "none";
+  if (rt.pending.kind === "claimed") return rt.pending.animated ? "auto" : "none";
+  if (rt.pending.kind === "pop" && !rt.pending.animated) return "none";
   return rt.vt && viewTransitionsOn() ? "external" : "auto";
 }
 
@@ -347,7 +360,7 @@ function scheduleVtCleanup(
     rt.vtCleanup = null;
     nameScreen(a, null);
     nameScreen(b, null);
-    markDocument(null);
+    markDocument(rt, null);
   }, ms);
 }
 
@@ -371,6 +384,7 @@ function commitViewTransition(rt: LayoutRt, prev: StackModel | null, next: Stack
   const toEl = rt.handle?.section(top.id);
   nameScreen(toEl, VT_NAME);
   markDocument(
+    rt,
     ensureViewTransitionRules(opts.animation, rt.platform, opts.animationDuration),
     vt.kind,
   );
@@ -382,7 +396,6 @@ function commitLayout(
   rt: LayoutRt,
   model: StackModel,
   changed: boolean,
-  key: string,
   children: unknown,
 ): void {
   const prev = rt.model;
@@ -390,8 +403,8 @@ function commitLayout(
   if (prev === null) next = firstCommit(rt, next);
   rt.model = next;
   rt.children = children;
-  if (changed && rt.intent?.key === key) rt.intent = null;
-  rt.claim = null;
+  // Clear any pending intent/pop once a route commits (even if redirected) or a claim lands.
+  if (changed || rt.pending.kind === "claimed") rt.pending = { kind: "idle" };
   stampHistory(rt, next);
   commitViewTransition(rt, prev, next);
 }
@@ -413,14 +426,16 @@ function claimBack(rt: LayoutRt, event: Event): boolean {
   const m = rt.model;
   if (!m || typeof location === "undefined") return false;
   const target = currentHref();
-  if (!underBase(routeKey(target), rt.base)) return false;
+  if (!underBase(routeKey(target), rt.base)) {
+    if (rt.pending.kind === "pop") rt.pending = { kind: "idle" };
+    return false;
+  }
   const index = claimIndex(rt, m, (event as PopStateEvent).state, rt.getKey(target));
   const entry = index >= 0 ? m.entries[index] : undefined;
   if (!entry || entry.element === undefined) return false; // not kept: the router loads it
-  const how = rt.popHow;
-  rt.popHow = null;
+  const animatedFromPop = rt.pending.kind === "pop" ? rt.pending.animated : true;
   const uaAnimated = (event as { hasUAVisualTransition?: boolean }).hasUAVisualTransition === true;
-  rt.claim = { index, animated: (how?.animated ?? true) && !uaAnimated };
+  rt.pending = { kind: "claimed", index, animated: animatedFromPop && !uaAnimated };
   if (entry.title !== undefined) document.title = entry.title;
   const island = document.getElementById("__denext_data");
   if (island && entry.data !== undefined) island.textContent = entry.data;
@@ -440,25 +455,41 @@ function claimPop(_href: string, event: Event): boolean {
 /** What a navigation to `target` does to the stack: a push, a pop, or nothing to animate. */
 function classifyNav(rt: LayoutRt, m: StackModel, target: string): "push" | "pop" | null {
   const k = rt.getKey(target);
-  if (rt.intent?.key === k) return "push";
+  if (rt.pending.kind === "intent" && rt.pending.key === k) return "push";
   const top = m.entries[m.entries.length - 1];
   if (k === top.key) return null;
   return indexBelowTop(m, k) >= 0 ? "pop" : "push";
 }
 
+/** Clear an unconsumed View Transition name if a navigation aborted before committing. */
+function abortPendingVt(rt: LayoutRt): void {
+  const vt = rt.vt;
+  if (!vt) return;
+  rt.vt = null;
+  nameScreen(rt.handle?.section(vt.fromId), null);
+}
+
 /** A navigation starts (or settles): for a View Transition, name the outgoing screen. */
 function onNavigating(rt: LayoutRt): void {
   const nav = getNavigatingHref();
-  if (nav === null) return;
+  if (nav === null) {
+    // Navigation settled (or aborted/rejected): drop any unconsumed VT or intent/pop state.
+    abortPendingVt(rt);
+    if (rt.pending.kind === "intent" || rt.pending.kind === "pop") {
+      rt.pending = { kind: "idle" };
+    }
+    return;
+  }
   const target = toHref(nav);
   const m = rt.model;
   if (!m || !target || !viewTransitionsOn() || !underBase(routeKey(target), rt.base)) return;
   const kind = classifyNav(rt, m, target);
   if (!kind) return;
   const top = m.entries[m.entries.length - 1];
+  abortPendingVt(rt);
   rt.vt = { kind, fromId: top.id };
   if (rt.vtCleanup) clearTimeout(rt.vtCleanup);
-  markDocument(null);
+  markDocument(rt, null);
   nameScreen(rt.handle?.section(top.id), VT_NAME);
 }
 
@@ -468,7 +499,7 @@ function popTo(rt: LayoutRt, index: number, animated: boolean): void {
   if (!m) return;
   const n = m.entries.length - 1 - index;
   if (n <= 0 || index < 0) return;
-  rt.popHow = { animated };
+  rt.pending = { kind: "pop", animated, targetKey: m.entries[index].key };
   history.go(-n);
 }
 
@@ -486,8 +517,16 @@ function onStackClick(rt: LayoutRt, event: MouseEvent): void {
 function createApi(rt: LayoutRt): StackNavigatorApi {
   return stackNavigator({
     go: (target, kind) => {
-      rt.intent = { key: rt.getKey(toHref(target) || target), kind };
-      void navigate(target, kind === "replace" ? { replace: true } : {});
+      const pending: PendingTransition = {
+        kind: "intent",
+        key: rt.getKey(toHref(target) || target),
+        routeIntent: kind,
+      };
+      rt.pending = pending;
+      void Promise.resolve(navigate(target, kind === "replace" ? { replace: true } : {}))
+        .finally(() => {
+          if (rt.pending === pending) rt.pending = { kind: "idle" };
+        });
     },
     popTo: (index) => popTo(rt, index, true),
     depth: () => rt.model?.entries.length ?? 1,
@@ -511,10 +550,12 @@ function useLayoutListeners(rt: LayoutRt): void {
     root.addEventListener("click", onClick);
     return () => root.removeEventListener("click", onClick);
   }, []);
-  // Tidy the document on unmount.
+  // Tidy only our own View Transition state on unmount (never wipe a sibling stack's attributes).
   useEffect(() => () => {
     if (rt.vtCleanup) clearTimeout(rt.vtCleanup);
-    if (typeof document !== "undefined") markDocument(null);
+    rt.vtCleanup = null;
+    abortPendingVt(rt);
+    if (typeof document !== "undefined") markDocument(rt, null);
   }, []);
 }
 
@@ -537,9 +578,7 @@ function createLayoutRuntime(props: StackLayoutProps): LayoutRt {
     getKey: routeKey,
     model: null,
     children: NONE,
-    intent: null,
-    claim: null,
-    popHow: null,
+    pending: { kind: "idle" },
     vt: null,
     vtCleanup: null,
     handle: null,
@@ -608,7 +647,7 @@ export function StackLayout(props: StackLayoutProps): VNode {
     options: overrides.has(e.id) ? { ...e.options, ...overrides.get(e.id) } : e.options,
   }));
 
-  useLayoutEffect(() => commitLayout(rt, model, changed, key, children));
+  useLayoutEffect(() => commitLayout(rt, model, changed, children));
   useLayoutListeners(rt);
   useTabRegistration(rt, tab);
 

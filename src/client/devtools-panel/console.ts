@@ -224,6 +224,34 @@ function entryRow(ctx: PanelCtx, e: ConsoleEntry): HTMLElement {
   return row;
 }
 
+/** Scroll metrics snapshotted BEFORE `detailPane.replaceChildren()` resets scrollHeight/scrollTop. */
+const preClearScroll = new WeakMap<HTMLElement, { atBottom: boolean; scrollTop: number }>();
+
+type ScrollablePane = HTMLElement & {
+  scrollTop: number;
+  scrollHeight: number;
+  clientHeight: number;
+};
+
+/** Whether `pane` is currently scrolled to (within 40 px of) its bottom. */
+function isAtBottom(pane: ScrollablePane): boolean {
+  return !(pane.scrollHeight > 0) || pane.scrollHeight - pane.scrollTop - pane.clientHeight < 40;
+}
+
+/**
+ * Snapshot the Console pane's scroll position BEFORE `detailPane.replaceChildren()` clears
+ * its children (clearing collapses `scrollHeight` and resets `scrollTop` to 0).
+ *
+ * @param ctx The mounted panel context.
+ */
+export function captureConsoleScroll(ctx: PanelCtx): void {
+  const pane = ctx.detailPane as ScrollablePane;
+  preClearScroll.set(ctx.detailPane, {
+    atBottom: isAtBottom(pane),
+    scrollTop: typeof pane.scrollTop === "number" ? pane.scrollTop : 0,
+  });
+}
+
 /**
  * Draw the Console tab.
  *
@@ -231,6 +259,8 @@ function entryRow(ctx: PanelCtx, e: ConsoleEntry): HTMLElement {
  */
 export function renderConsoleTab(ctx: PanelCtx): void {
   const { doc, S, detailPane, state } = ctx;
+  const saved = preClearScroll.get(detailPane);
+  preClearScroll.delete(detailPane);
   const store = consoleStore();
   if (!store) {
     detailPane.append(
@@ -243,13 +273,8 @@ export function renderConsoleTab(ctx: PanelCtx): void {
     );
     return;
   }
-  const pane = detailPane as HTMLElement & {
-    scrollTop: number;
-    scrollHeight: number;
-    clientHeight: number;
-  };
-  const atBottom = !(pane.scrollHeight > 0) ||
-    pane.scrollHeight - pane.scrollTop - pane.clientHeight < 40;
+  const pane = detailPane as ScrollablePane;
+  const atBottom = saved ? saved.atBottom : isAtBottom(pane);
   detailPane.append(toolbar(ctx, store));
   const diag = diagnosisLine(ctx, store.diagnosis);
   if (diag) detailPane.append(diag);
@@ -277,4 +302,5 @@ export function renderConsoleTab(ctx: PanelCtx): void {
   }
   for (const e of shown.slice(-MAX_DRAWN)) detailPane.append(entryRow(ctx, e));
   if (atBottom && typeof pane.scrollHeight === "number") pane.scrollTop = pane.scrollHeight;
+  else if (saved && typeof pane.scrollTop === "number") pane.scrollTop = saved.scrollTop;
 }

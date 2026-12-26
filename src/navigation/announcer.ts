@@ -49,6 +49,9 @@ function region(d: Document): HTMLElement | null {
   return el;
 }
 
+/** Pending repeat-announcement timer per region element (cancelled if a newer message arrives). */
+const pendingTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
+
 /**
  * Announce `message` to screen readers now (the same text twice in a row is announced twice).
  * Nothing happens without a document or with an empty message.
@@ -61,9 +64,18 @@ export function announceRoute(message: string): void {
   if (!d || text === "") return;
   const el = region(d);
   if (!el) return;
+  const prev = pendingTimers.get(el);
+  if (prev !== undefined) {
+    clearTimeout(prev);
+    pendingTimers.delete(el);
+  }
   if (el.textContent === text) {
     el.textContent = "";
-    setTimeout(() => (el.textContent = text), DELAY_MS);
+    const timer = setTimeout(() => {
+      if (pendingTimers.get(el) === timer) pendingTimers.delete(el);
+      el.textContent = text;
+    }, DELAY_MS);
+    pendingTimers.set(el, timer);
   } else {
     el.textContent = text;
   }

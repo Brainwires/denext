@@ -178,6 +178,13 @@ interface Drag {
   readonly velocity: VelocityTracker;
 }
 
+/** Explicit lifecycle state of a {@linkcode SwipeableRow}. */
+type RowState =
+  | { readonly kind: "closed" }
+  | { readonly kind: "open"; readonly side: SwipeableRowSide }
+  | { readonly kind: "settling"; readonly target: SwipeableRowSide | null }
+  | { readonly kind: "full-swipe"; readonly side: SwipeableRowSide; readonly commit: () => void };
+
 /** The row's state that lives across renders outside React state (it changes every frame). */
 interface RowRt {
   props: SwipeableRowProps;
@@ -187,9 +194,11 @@ interface RowRt {
   readonly buttons: { leading: Array<HTMLElement | null>; trailing: Array<HTMLElement | null> };
   offset: number;
   side: SwipeableRowSide | null;
+  state: RowState;
   full: boolean;
   drag: Drag | null;
   suppressClick: boolean;
+  suppressTimer: ReturnType<typeof setTimeout> | null;
   timer: ReturnType<typeof setTimeout> | null;
   unlistenOutside: (() => void) | null;
 }
@@ -325,20 +334,68 @@ function setSide(rt: RowRt, side: SwipeableRowSide | null): void {
   rt.props.onOpenChange?.(side);
 }
 
+/** Clear any pending click-suppression guard. */
+function clearSuppressClick(rt: RowRt): void {
+  rt.suppressClick = false;
+  if (rt.suppressTimer) {
+    clearTimeout(rt.suppressTimer);
+    rt.suppressTimer = null;
+  }
+}
+
+/** Suppress the click synthesized right after a swipe, with a fallback timeout so it never sticks. */
+function armSuppressClick(rt: RowRt): void {
+  rt.suppressClick = true;
+  if (rt.suppressTimer) clearTimeout(rt.suppressTimer);
+  rt.suppressTimer = setTimeout(() => {
+    rt.suppressTimer = null;
+    rt.suppressClick = false;
+  }, 400);
+}
+
+/** If a committed full-swipe is in flight and interrupted, run its action once before moving on. */
+function flushFullSwipe(rt: RowRt): void {
+  if (rt.state.kind !== "full-swipe") return;
+  const { commit } = rt.state;
+  if (rt.timer) {
+    clearTimeout(rt.timer);
+    rt.timer = null;
+  }
+  rt.state = { kind: "closed" };
+  setFull(rt, false);
+  commit();
+}
+
 /** Open `side` (animated). */
 function openSide(rt: RowRt, side: SwipeableRowSide): void {
+  flushFullSwipe(rt);
+  if (!rt.root) return;
+  rt.drag = null;
   const width = sideWidth(rt, side);
   if (width <= 0) return;
   setFull(rt, false);
   setSide(rt, side);
-  animateTo(rt, side === "leading" ? width : -width);
+  rt.state = { kind: "settling", target: side };
+  animateTo(rt, side === "leading" ? width : -width, () => {
+    if (rt.state.kind === "settling" && rt.state.target === side) {
+      rt.state = { kind: "open", side };
+    }
+  });
 }
 
 /** Close the row (animated). */
 function closeRow(rt: RowRt): void {
+  flushFullSwipe(rt);
+  if (!rt.root) return;
+  rt.drag = null;
   setFull(rt, false);
   setSide(rt, null);
-  animateTo(rt, 0);
+  rt.state = { kind: "settling", target: null };
+  animateTo(rt, 0, () => {
+    if (rt.state.kind === "settling" && rt.state.target === null) {
+      rt.state = { kind: "closed" };
+    }
+  });
 }
 
 /** A full swipe: slide the content off, run the side's first action, then come back. */
@@ -346,11 +403,27 @@ function runFull(rt: RowRt, side: SwipeableRowSide): void {
   const action = rt.props[side]?.[0];
   const width = geometry(rt).rowWidth;
   setSide(rt, null);
-  animateTo(rt, side === "leading" ? width : -width, () => {
+  let fired = false;
+  const commit = () => {
+    if (fired) return;
+    fired = true;
     action?.onPress();
+  };
+  rt.state = { kind: "full-swipe", side, commit };
+  animateTo(rt, side === "leading" ? width : -width, () => {
+    rt.state = { kind: "settling", target: null };
+    commit();
     setFull(rt, false);
     // Still here (the action did not remove the row): come back closed.
-    if (rt.root) animateTo(rt, 0);
+    if (rt.root) {
+      animateTo(rt, 0, () => {
+        if (rt.state.kind === "settling" && rt.state.target === null) {
+          rt.state = { kind: "closed" };
+        }
+      });
+    } else {
+      rt.state = { kind: "closed" };
+    }
   });
 }
 
@@ -404,7 +477,9 @@ function inPanel(rt: RowRt, target: unknown): boolean {
 
 /** A pointer goes down: maybe the start of a swipe. */
 function onDown(rt: RowRt, e: RowPointer): void {
-  if (rt.drag || e.isPrimary === false || rt.props.disabled) return;
+  if (rt.drag || rt.state.kind === "full-swipe" || e.isPrimary === false || rt.props.disabled) {
+    return;
+  }
   if (e.pointerType === "mouse" && !rt.props.mouse) return;
   if (inPanel(rt, e.target)) return;
   const velocity = new VelocityTracker();
@@ -465,10 +540,10 @@ function onUp(rt: RowRt, e: RowPointer): void {
   if (!d || e.pointerId !== d.id) return;
   rt.drag = null;
   if (d.locked) {
-    rt.suppressClick = true;
+    armSuppressClick(rt);
     settle(rt, settleRow(rt.offset, d.velocity.velocity().x, geometry(rt)));
   } else if (rt.side !== null) {
-    rt.suppressClick = true;
+    armSuppressClick(rt);
     closeRow(rt);
   }
 }
@@ -495,7 +570,7 @@ function onCancel(rt: RowRt, e: RowPointer): void {
 /** A click right after a swipe (or the tap that closed the row) does not reach the content. */
 function onClickCapture(rt: RowRt, e: Event): void {
   if (!rt.suppressClick) return;
-  rt.suppressClick = false;
+  clearSuppressClick(rt);
   if (inPanel(rt, e.target)) return;
   e.preventDefault();
   e.stopPropagation();
@@ -529,6 +604,10 @@ function useRowListeners(rt: RowRt): void {
       root.removeEventListener("click", onClick, true);
       for (const off of unobserve) off();
       if (rt.timer) clearTimeout(rt.timer);
+      rt.timer = null;
+      clearSuppressClick(rt);
+      rt.drag = null;
+      rt.state = { kind: "closed" };
       rt.unlistenOutside?.();
       rt.unlistenOutside = null;
       if (openRow === rt) openRow = null;
@@ -583,7 +662,7 @@ function actionButton(
       "aria-label": action.accessibilityLabel ?? action.label,
       onClick: () => {
         action.onPress();
-        if (rt.props.closeOnAction !== false) closeRow(rt);
+        if (rt.props.closeOnAction !== false && rt.root) closeRow(rt);
       },
       onFocus: () => {
         if (rt.side !== side) openSide(rt, side);
@@ -655,9 +734,11 @@ function createRuntime(props: SwipeableRowProps): RowRt {
     buttons: { leading: [], trailing: [] },
     offset: 0,
     side: null,
+    state: { kind: "closed" },
     full: false,
     drag: null,
     suppressClick: false,
+    suppressTimer: null,
     timer: null,
     unlistenOutside: null,
   };
@@ -708,7 +789,7 @@ export function SwipeableRow(props: SwipeableRowProps): VNode {
     });
     return () => rowRef?.(null);
   }, []);
-  const claims = hasLeading(props);
+  const claims = hasLeading(props) || rt.side !== null;
   return h(
     props.as ?? "div",
     {

@@ -7,8 +7,14 @@
  * @module
  */
 
-/** Outstanding holds. */
-let holds = 0;
+/** Per-document hold count and the original own descriptor (if any) to restore on release. */
+interface DocumentHold {
+  count: number;
+  readonly ownDescriptor: PropertyDescriptor | undefined;
+}
+
+/** Outstanding holds, tracked per `Document` instance. */
+const holdsByDoc = new WeakMap<object, DocumentHold>();
 
 /** Whether this browser runs same-document View Transitions right now. */
 export function viewTransitionsOn(): boolean {
@@ -19,13 +25,17 @@ export function viewTransitionsOn(): boolean {
 /**
  * Hide `document.startViewTransition` (an own property shadowing the prototype's) until the
  * returned release runs, so the router's next commit lands directly. Nested holds release
- * together; each release is idempotent. A no-op where View Transitions are missing.
+ * together; each release is idempotent. Restores any pre-existing own property descriptor
+ * instead of deleting it. A no-op where View Transitions are missing.
  */
 export function suspendViewTransitions(): () => void {
   if (typeof document === "undefined") return () => {};
   const doc = document as unknown as Record<string, unknown>;
-  if (holds === 0) {
+  let state = holdsByDoc.get(doc);
+  if (!state) {
     if (typeof doc.startViewTransition !== "function") return () => {};
+    const ownDescriptor = Object.getOwnPropertyDescriptor(doc, "startViewTransition");
+    if (ownDescriptor && !ownDescriptor.configurable) return () => {};
     try {
       Object.defineProperty(doc, "startViewTransition", {
         value: undefined,
@@ -35,12 +45,23 @@ export function suspendViewTransitions(): () => void {
     } catch {
       return () => {};
     }
+    state = { count: 0, ownDescriptor };
+    holdsByDoc.set(doc, state);
   }
-  holds++;
+  state.count++;
+  const captured = state;
   let released = false;
   return () => {
     if (released) return;
     released = true;
-    if (--holds === 0) delete doc.startViewTransition;
+    if (holdsByDoc.get(doc) !== captured) return;
+    if (--captured.count === 0) {
+      holdsByDoc.delete(doc);
+      if (captured.ownDescriptor) {
+        Object.defineProperty(doc, "startViewTransition", captured.ownDescriptor);
+      } else {
+        delete doc.startViewTransition;
+      }
+    }
   };
 }
