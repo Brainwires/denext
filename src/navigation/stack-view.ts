@@ -261,12 +261,21 @@ export function attachEdgeSwipe(
     tracker.cancel();
     if (was) host.abort();
   };
-  return listenAll(el, {
+  const off = listenAll(el, {
     pointerdown: down,
     pointermove: move,
     pointerup: up,
     pointercancel: cancel,
   });
+  return () => {
+    off();
+    if (id !== null) {
+      id = null;
+      const was = tracker.tracking;
+      tracker.cancel();
+      if (was) host.abort();
+    }
+  };
 }
 
 /**
@@ -300,21 +309,50 @@ function applyGestureStyle(el: HTMLElement | null | undefined, style: GestureSty
 /** A Web Animation handle (what `playFrames` returns). */
 type Anim = { finished: Promise<unknown>; cancel(): void };
 
-/** The live gesture state (outside React state: it changes every frame). */
-interface GestureRun {
-  /** "swipe" (iOS edge) or "predictive" (Android back). */
-  readonly kind: "swipe" | "predictive";
-  /** The top screen's id and the one below. */
-  readonly topId: string;
-  readonly belowId: string;
-  progress: number;
-  edge: "left" | "right" | "none";
-  width: number;
-  /** Set once the pop has been handed to the owner (the next change must not animate). */
-  committed: boolean;
-  /** The fallback that restores the screens if a committed pop never lands. */
-  fallback?: ReturnType<typeof setTimeout>;
-}
+/** Which gesture is driving the stack. */
+type GestureKind = "swipe" | "predictive";
+
+/** Which edge a predictive-back gesture started from. */
+type GestureEdge = "left" | "right" | "none";
+
+/**
+ * Explicit motion state of {@linkcode StackView}: at most one push/pop animation or back
+ * gesture owns the screen transforms at any time, and each gesture moves strictly through
+ * `gesture-active` → `gesture-settling` → (`idle` | `gesture-awaiting-pop` → `idle`).
+ */
+type StackMotion =
+  | { readonly kind: "idle" }
+  | {
+    readonly kind: "animating";
+    readonly ids: readonly string[];
+    readonly anims: readonly Anim[];
+    readonly popped: readonly StackViewEntry[];
+  }
+  | {
+    readonly kind: "gesture-active";
+    readonly gesture: GestureKind;
+    readonly topId: string;
+    readonly belowId: string;
+    progress: number;
+    edge: GestureEdge;
+    width: number;
+  }
+  | {
+    readonly kind: "gesture-settling";
+    readonly gesture: GestureKind;
+    readonly topId: string;
+    readonly belowId: string;
+    readonly commit: boolean;
+    readonly anims: readonly Anim[];
+  }
+  | {
+    readonly kind: "gesture-awaiting-pop";
+    readonly gesture: GestureKind;
+    readonly topId: string;
+    readonly belowId: string;
+    readonly fallback: ReturnType<typeof setTimeout>;
+    readonly anims: readonly Anim[];
+  };
 
 /** The view's state that lives across renders outside React state. */
 interface StackRt {
@@ -332,11 +370,11 @@ interface StackRt {
   prev: readonly StackViewEntry[];
   /** Popped screens still drawn while they leave. */
   exiting: Map<string, StackViewEntry>;
-  /** The screens a running push/pop animation keeps visible. */
-  animating: { ids: string[] } | null;
+  /** Current animation or back-gesture phase. */
+  motion: StackMotion;
   /** Finished animations to cancel once the render that hides their screens committed. */
   cancelLater: Anim[];
-  gesture: GestureRun | null;
+  unmounted: boolean;
   root: HTMLElement | null;
   wasVisible: Set<string>;
   force: () => void;
@@ -370,6 +408,22 @@ function involvesSheet(
   return ends.some((e) => optionsOf(rt, e).presentation === "formSheet");
 }
 
+/** Screens kept mounted while their exit animation (or sheet slide-down) finishes. */
+function nextExiting(
+  rt: StackRt,
+  change: StackDiff | null,
+  willAnimate: boolean,
+  gestureDone: boolean,
+): Map<string, StackViewEntry> {
+  const exiting = new Map(rt.exiting);
+  if (change?.kind !== "pop" || gestureDone) return exiting;
+  for (const e of change.popped) {
+    if (e.element === undefined) continue;
+    if (willAnimate || optionsOf(rt, e).presentation === "formSheet") exiting.set(e.id, e);
+  }
+  return exiting;
+}
+
 /**
  * What this render draws (pure: the runtime only moves in the commit): the change since the
  * last commit, whether the view animates it, the screens still leaving, and the visible ones.
@@ -377,20 +431,17 @@ function involvesSheet(
 function planRender(rt: StackRt, animate: StackViewAnimate, revealed: string | null): RenderPlan {
   const entries = rt.props.entries;
   const change = diffEntries(rt.prev, entries);
-  const gestureDone = rt.gesture?.committed === true;
+  const awaitingPop = rt.motion.kind === "gesture-awaiting-pop" ? rt.motion : null;
+  const gestureDone = awaitingPop !== null && change?.kind === "pop" &&
+    change.fromId === awaitingPop.topId;
   const willAnimate = change !== null && animate === "auto" && !gestureDone &&
     !involvesSheet(rt, change, entries);
-  // Popped screens stay drawn while they leave: animated ones, and sheets (they slide away).
-  const exiting = new Map(rt.exiting);
-  if (change?.kind === "pop" && !gestureDone) {
-    for (const e of change.popped) {
-      const sheet = optionsOf(rt, e).presentation === "formSheet";
-      if (e.element !== undefined && (willAnimate || sheet)) exiting.set(e.id, e);
-    }
-  }
+  const exiting = nextExiting(rt, change, willAnimate, gestureDone);
   const visible = visibleIds(entries, (e) => optionsOf(rt, e));
   if (willAnimate) visible.add(change!.fromId);
-  for (const id of rt.animating?.ids ?? []) visible.add(id);
+  if (rt.motion.kind === "animating") {
+    for (const id of rt.motion.ids) visible.add(id);
+  }
   if (revealed) visible.add(revealed);
   return { entries, change, willAnimate, exiting, visible };
 }
@@ -462,8 +513,27 @@ function restoreScroll(rt: StackRt, visible: Set<string>): void {
   rt.wasVisible = new Set(visible);
 }
 
+/** Cancel every WAAPI animation owned by `motion` (and any pending fallback timer). */
+function cancelMotionResources(motion: StackMotion): void {
+  if (motion.kind === "animating") {
+    for (const a of motion.anims) a.cancel();
+  } else if (motion.kind === "gesture-settling") {
+    for (const a of motion.anims) a.cancel();
+  } else if (motion.kind === "gesture-awaiting-pop") {
+    clearTimeout(motion.fallback);
+    for (const a of motion.anims) a.cancel();
+  }
+}
+
 /** Animate a push or pop between the two screens' sections (Web Animations). */
 function runAnimation(rt: StackRt, change: StackDiff, entries: readonly StackViewEntry[]): void {
+  if (rt.motion.kind === "animating") {
+    const prev = rt.motion;
+    for (const a of prev.anims) a.cancel();
+    for (const e of prev.popped) {
+      if (!change.popped.some((p) => p.id === e.id)) rt.exiting.delete(e.id);
+    }
+  }
   const driver = change.kind === "push"
     ? entries.find((e) => e.id === change.toId)
     : change.popped[change.popped.length - 1];
@@ -476,20 +546,41 @@ function runAnimation(rt: StackRt, change: StackDiff, entries: readonly StackVie
     playFrames(rt.sections.get(change.toId), frames.incoming, timing),
     playFrames(rt.sections.get(change.fromId), frames.outgoing, timing),
   ].filter((a): a is Anim => a !== null);
-  const run = { ids: [change.fromId, change.toId] };
-  rt.animating = run;
+  const run: StackMotion = {
+    kind: "animating",
+    ids: [change.fromId, change.toId],
+    anims,
+    popped: change.popped,
+  };
+  rt.motion = run;
   let finished = false;
   const finish = () => {
-    if (finished) return;
+    if (finished || rt.unmounted) return;
     finished = true;
     // Even when a newer change superseded this run, its popped screens are done leaving.
     for (const e of change.popped) rt.exiting.delete(e.id);
-    rt.cancelLater.push(...anims);
-    if (rt.animating === run) rt.animating = null;
-    rt.force();
+    if (rt.motion === run) {
+      rt.cancelLater.push(...anims);
+      rt.motion = { kind: "idle" };
+      rt.force();
+    } else {
+      for (const a of anims) a.cancel();
+    }
   };
   if (anims.length === 0) finish();
   else Promise.all(anims.map((a) => a.finished)).then(finish, finish);
+}
+
+/** Clear inline gesture styles for a gesture motion and hide the revealed screen. */
+function clearGestureVisuals(
+  rt: StackRt,
+  topId: string,
+  belowId: string,
+  revealed: string | null,
+): void {
+  applyGestureStyle(rt.sections.get(topId), null);
+  applyGestureStyle(rt.sections.get(belowId), null);
+  if (revealed !== null) rt.setRevealed(null);
 }
 
 /** The commit: remember the entries, restore scroll, and animate (or settle a gesture). */
@@ -499,15 +590,16 @@ function commitRender(rt: StackRt, plan: RenderPlan, revealed: string | null): v
   for (const a of rt.cancelLater.splice(0)) a.cancel();
   restoreScroll(rt, plan.visible);
   if (!plan.change) return;
-  const g = rt.gesture;
-  if (g?.committed) {
-    // A gesture pop already moved the screens: clear its inline styles now the pop landed (and
-    // the fallback for a pop that never would).
-    clearTimeout(g.fallback);
-    rt.gesture = null;
-    applyGestureStyle(rt.sections.get(g.belowId), null);
-    if (revealed) rt.setRevealed(null);
-    return;
+  const m = rt.motion;
+  if (m.kind === "gesture-awaiting-pop") {
+    cancelMotionResources(m);
+    rt.motion = { kind: "idle" };
+    clearGestureVisuals(rt, m.topId, m.belowId, revealed);
+    if (plan.change.kind === "pop" && plan.change.fromId === m.topId) return;
+  } else if (m.kind === "gesture-active" || m.kind === "gesture-settling") {
+    cancelMotionResources(m);
+    rt.motion = { kind: "idle" };
+    clearGestureVisuals(rt, m.topId, m.belowId, revealed);
   }
   rt.exiting = plan.exiting; // animated pops until they finish; sheets until they slide away
   if (plan.willAnimate) runAnimation(rt, plan.change, plan.entries);
@@ -518,7 +610,7 @@ function gesturePair(rt: StackRt): { top: StackViewEntry; below: StackViewEntry 
   const list = rt.props.entries;
   const top = list[list.length - 1];
   const below = list[list.length - 2];
-  if (!top || !below || below.element === undefined || rt.animating || rt.gesture) return null;
+  if (!top || !below || below.element === undefined || rt.motion.kind !== "idle") return null;
   const o = optionsOf(rt, top);
   if (o.gestureEnabled === false || (o.presentation ?? "card") !== "card") return null;
   return { top, below };
@@ -527,61 +619,92 @@ function gesturePair(rt: StackRt): { top: StackViewEntry; below: StackViewEntry 
 /** Start a gesture between the top screen and the one below (revealing it). */
 function beginGesture(
   rt: StackRt,
-  kind: GestureRun["kind"],
+  gesture: GestureKind,
   pair: { top: StackViewEntry; below: StackViewEntry },
-  edge: GestureRun["edge"],
+  edge: GestureEdge,
   width: number,
 ): void {
-  rt.gesture = {
-    kind,
+  rt.motion = {
+    kind: "gesture-active",
+    gesture,
     topId: pair.top.id,
     belowId: pair.below.id,
     progress: 0,
     edge,
     width,
-    committed: false,
   };
   rt.setRevealed(pair.below.id);
 }
 
 /** Put the gesture's screens back and hide the one below. */
-function endGesture(rt: StackRt, g: GestureRun): void {
-  clearTimeout(g.fallback);
-  if (rt.gesture === g) rt.gesture = null;
-  applyGestureStyle(rt.sections.get(g.topId), null);
-  applyGestureStyle(rt.sections.get(g.belowId), null);
-  rt.setRevealed(null);
+function endGesture(
+  rt: StackRt,
+  expected: Extract<
+    StackMotion,
+    { kind: "gesture-active" | "gesture-settling" | "gesture-awaiting-pop" }
+  >,
+): void {
+  cancelMotionResources(expected);
+  if (rt.motion === expected) rt.motion = { kind: "idle" };
+  applyGestureStyle(rt.sections.get(expected.topId), null);
+  applyGestureStyle(rt.sections.get(expected.belowId), null);
+  if (!rt.unmounted) rt.setRevealed(null);
 }
 
-/** Hand the pop to the owner; if it never lands (refused), put the screens back. */
-function commitGesturePop(rt: StackRt, g: GestureRun, cleanup?: () => void): void {
-  g.committed = true;
-  rt.props.onPop(rt.props.entries.length - 2, { animated: false });
-  g.fallback = setTimeout(() => {
-    if (rt.gesture !== g) return;
-    cleanup?.();
-    endGesture(rt, g);
-  }, 1000);
+/** Hand the pop to the owner; if the stack already changed or the pop is refused, restore cleanly. */
+function commitGesturePop(
+  rt: StackRt,
+  settling: Extract<StackMotion, { kind: "gesture-settling" }>,
+  keepAnims: readonly Anim[] = [],
+): void {
+  if (rt.unmounted || rt.motion !== settling) {
+    for (const a of keepAnims) a.cancel();
+    return;
+  }
+  const list = rt.props.entries;
+  const topIdx = list.length - 1;
+  // Never pop the wrong screen if `entries` changed while the gesture was settling.
+  if (
+    topIdx < 1 ||
+    list[topIdx]?.id !== settling.topId ||
+    list[topIdx - 1]?.id !== settling.belowId
+  ) {
+    for (const a of keepAnims) a.cancel();
+    endGesture(rt, settling);
+    return;
+  }
+  const awaiting: Extract<StackMotion, { kind: "gesture-awaiting-pop" }> = {
+    kind: "gesture-awaiting-pop",
+    gesture: settling.gesture,
+    topId: settling.topId,
+    belowId: settling.belowId,
+    anims: keepAnims,
+    fallback: setTimeout(() => {
+      if (rt.motion !== awaiting) return;
+      endGesture(rt, awaiting);
+    }, 1000),
+  };
+  rt.motion = awaiting;
+  rt.props.onPop(topIdx - 1, { animated: false });
 }
 
 /** Play `anims` to their end, then run `done` (at once when there is nothing to play). */
-function afterAll(anims: Array<Anim | null>, done: () => void): void {
-  const live = anims.filter((a): a is Anim => a !== null);
-  if (live.length === 0) done();
-  else Promise.all(live.map((a) => a.finished)).then(done, done);
+function afterAll(anims: readonly Anim[], done: () => void): void {
+  if (anims.length === 0) done();
+  else Promise.all(anims.map((a) => a.finished)).then(done, done);
 }
 
 /** Finish a swipe: glide to the end (commit → pop) or back (cancel → restore). */
 function settleSwipe(
   rt: StackRt,
-  g: GestureRun,
+  active: Extract<StackMotion, { kind: "gesture-active" }>,
   commit: boolean,
   progress: number,
   velocityX: number,
 ): void {
-  const width = g.width;
-  const topEl = rt.sections.get(g.topId);
-  const belowEl = rt.sections.get(g.belowId);
+  const width = active.width;
+  const topEl = rt.sections.get(active.topId);
+  const belowEl = rt.sections.get(active.belowId);
   const target = commit ? 1 : 0;
   const distance = Math.abs(target - progress) * width;
   const speed = Math.max(Math.abs(velocityX), 0.8); // px/ms
@@ -594,12 +717,22 @@ function settleSwipe(
   const anims = [
     playFrames(topEl, [from.top, to.top], timing),
     playFrames(belowEl, [from.below, to.below], timing),
-  ];
+  ].filter((a): a is Anim => a !== null);
+  const settling: Extract<StackMotion, { kind: "gesture-settling" }> = {
+    kind: "gesture-settling",
+    gesture: active.gesture,
+    topId: active.topId,
+    belowId: active.belowId,
+    commit,
+    anims,
+  };
+  rt.motion = settling;
   afterAll(anims, () => {
-    for (const a of anims) a?.cancel();
-    if (!commit) return endGesture(rt, g);
+    for (const a of anims) a.cancel();
+    if (rt.unmounted || rt.motion !== settling) return;
+    if (!commit) return endGesture(rt, settling);
     if (rt.props.swipeHaptic) haptic("light").catch(() => {});
-    commitGesturePop(rt, g);
+    commitGesturePop(rt, settling);
   });
 }
 
@@ -612,21 +745,24 @@ function swipeHost(rt: StackRt): EdgeSwipeHost {
       if (pair) beginGesture(rt, "swipe", pair, "left", 1);
     },
     update: (progress, width) => {
-      const g = rt.gesture;
-      if (!g) return;
-      g.progress = progress;
-      g.width = width;
+      const m = rt.motion;
+      if (m.kind !== "gesture-active" || m.gesture !== "swipe") return;
+      m.progress = progress;
+      m.width = width;
       const f = swipeFrame(progress, width);
-      applyGestureStyle(rt.sections.get(g.topId), f.top);
-      applyGestureStyle(rt.sections.get(g.belowId), f.below);
+      applyGestureStyle(rt.sections.get(m.topId), f.top);
+      applyGestureStyle(rt.sections.get(m.belowId), f.below);
     },
     release: (decision, progress, velocityX) => {
-      const g = rt.gesture;
-      if (g) settleSwipe(rt, g, decision === "commit", progress, velocityX);
+      const m = rt.motion;
+      if (m.kind !== "gesture-active" || m.gesture !== "swipe") return;
+      settleSwipe(rt, m, decision === "commit", progress, velocityX);
     },
     abort: () => {
-      const g = rt.gesture;
-      if (g) settleSwipe(rt, g, false, g.progress, 0);
+      const m = rt.motion;
+      if (m.kind !== "gesture-active" || m.gesture !== "swipe") return;
+      if (rt.unmounted) endGesture(rt, m);
+      else settleSwipe(rt, m, false, m.progress, 0);
     },
   };
 }
@@ -649,7 +785,7 @@ function useEdgeSwipe(rt: StackRt, enabled: boolean): void {
 }
 
 /** A predictive-back gesture's start: reveal the screen below. */
-function predictiveStart(rt: StackRt, edge: GestureRun["edge"]): void {
+function predictiveStart(rt: StackRt, edge: GestureEdge): void {
   const pair = gesturePair(rt);
   if (!pair) return;
   const width = rt.root?.getBoundingClientRect?.().width ?? 360;
@@ -657,40 +793,66 @@ function predictiveStart(rt: StackRt, edge: GestureRun["edge"]): void {
 }
 
 /** A cancelled predictive back: spring the top screen back. */
-function predictiveCancel(rt: StackRt, g: GestureRun): void {
-  const topEl = rt.sections.get(g.topId);
-  const from = predictiveFrame(g.progress, g.edge, g.width).top;
+function predictiveCancel(
+  rt: StackRt,
+  active: Extract<StackMotion, { kind: "gesture-active" }>,
+): void {
+  const topEl = rt.sections.get(active.topId);
+  const from = predictiveFrame(active.progress, active.edge, active.width).top;
   applyGestureStyle(topEl, null);
   const a = playFrames(topEl, [from, { transform: "none" }], { duration: 200, easing: "ease-out" });
-  afterAll([a], () => {
-    a?.cancel();
-    endGesture(rt, g);
+  const anims = a ? [a] : [];
+  const settling: Extract<StackMotion, { kind: "gesture-settling" }> = {
+    kind: "gesture-settling",
+    gesture: "predictive",
+    topId: active.topId,
+    belowId: active.belowId,
+    commit: false,
+    anims,
+  };
+  rt.motion = settling;
+  afterAll(anims, () => {
+    for (const anim of anims) anim.cancel();
+    if (rt.unmounted || rt.motion !== settling) return;
+    endGesture(rt, settling);
   });
 }
 
 /** A committed predictive back: finish the exit, then pop (the back handler must not pop again). */
-function predictiveCommit(rt: StackRt, g: GestureRun): void {
-  g.committed = true;
-  const topEl = rt.sections.get(g.topId);
-  const from = predictiveFrame(g.progress, g.edge, g.width).top;
-  const to = { ...predictiveFrame(1, g.edge, g.width).top, opacity: 0 };
+function predictiveCommit(
+  rt: StackRt,
+  active: Extract<StackMotion, { kind: "gesture-active" }>,
+): void {
+  const topEl = rt.sections.get(active.topId);
+  const from = predictiveFrame(active.progress, active.edge, active.width).top;
+  const to = { ...predictiveFrame(1, active.edge, active.width).top, opacity: 0 };
   const a = playFrames(topEl, [from, to], { duration: 200, easing: "ease-in" });
-  afterAll([a], () => commitGesturePop(rt, g, () => a?.cancel()));
+  const anims = a ? [a] : [];
+  const settling: Extract<StackMotion, { kind: "gesture-settling" }> = {
+    kind: "gesture-settling",
+    gesture: "predictive",
+    topId: active.topId,
+    belowId: active.belowId,
+    commit: true,
+    anims,
+  };
+  rt.motion = settling;
+  afterAll(anims, () => commitGesturePop(rt, settling, anims));
 }
 
 /** One predictive-back event from `denext/mobile`. */
 function onPredictive(rt: StackRt, event: BackProgressEvent): void {
   if (event.type === "start") return predictiveStart(rt, event.edge);
-  const g = rt.gesture;
-  if (!g || g.kind !== "predictive") return;
+  const m = rt.motion;
+  if (m.kind !== "gesture-active" || m.gesture !== "predictive") return;
   if (event.type === "progress") {
-    g.progress = event.progress;
+    m.progress = event.progress;
     applyGestureStyle(
-      rt.sections.get(g.topId),
-      predictiveFrame(event.progress, g.edge, g.width).top,
+      rt.sections.get(m.topId),
+      predictiveFrame(event.progress, m.edge, m.width).top,
     );
-  } else if (event.type === "cancel") predictiveCancel(rt, g);
-  else predictiveCommit(rt, g);
+  } else if (event.type === "cancel") predictiveCancel(rt, m);
+  else predictiveCommit(rt, m);
 }
 
 /** Android: predictive back previews the pop; the back button pops. */
@@ -700,7 +862,13 @@ function useAndroidBack(rt: StackRt, canGoBack: boolean): void {
     android,
   ]);
   useBackHandler(() => {
-    if (rt.gesture?.kind === "predictive" && rt.gesture.committed) return true;
+    const m = rt.motion;
+    if (
+      (m.kind === "gesture-settling" && m.gesture === "predictive" && m.commit) ||
+      (m.kind === "gesture-awaiting-pop" && m.gesture === "predictive")
+    ) {
+      return true;
+    }
     const list = rt.props.entries;
     if (list.length < 2) return false;
     rt.props.onPop(list.length - 2, { animated: true });
@@ -901,9 +1069,9 @@ function createRuntime(props: StackViewProps): StackRt {
     nestedScroll: new Map(),
     prev: props.entries,
     exiting: new Map(),
-    animating: null,
+    motion: { kind: "idle" },
     cancelLater: [],
-    gesture: null,
+    unmounted: false,
     root: null,
     wasVisible: new Set(),
     force: () => {},
@@ -966,9 +1134,11 @@ export function StackView(props: StackViewProps): VNode {
     const onHandle = rt.props.onHandle;
     onHandle?.(ownerHandle(rt));
     return () => {
+      rt.unmounted = true;
       onHandle?.(null);
-      // Unmounted mid-gesture (a pop handed over that never landed): no fallback runs later.
-      clearTimeout(rt.gesture?.fallback);
+      for (const a of rt.cancelLater.splice(0)) a.cancel();
+      cancelMotionResources(rt.motion);
+      rt.motion = { kind: "idle" };
     };
   }, []);
   useStackAnnouncer(rt, props);

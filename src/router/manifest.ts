@@ -329,16 +329,22 @@ const WALK_READ_CONCURRENCY = 24;
 
 /** FIFO concurrency limiter for leaf filesystem operations (never held across recursion). */
 function createReadGate(limit: number): <T>(fn: () => Promise<T>) => Promise<T> {
+  const max = Math.max(1, Math.floor(limit));
   let active = 0;
   const waiters: Array<() => void> = [];
   return async <T>(fn: () => Promise<T>): Promise<T> => {
-    if (active >= limit) await new Promise<void>((r) => waiters.push(r));
-    active++;
+    if (active < max) {
+      active++;
+    } else {
+      await new Promise<void>((r) => waiters.push(r));
+      // Permit was transferred directly by the releasing holder; `active` stays unchanged.
+    }
     try {
       return await fn();
     } finally {
-      active--;
-      waiters.shift()?.();
+      const next = waiters.shift();
+      if (next) next();
+      else active--;
     }
   };
 }

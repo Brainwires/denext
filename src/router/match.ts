@@ -74,6 +74,7 @@ interface RouteIndex<T extends PatternRoute> {
 interface CachedPageIndex {
   length: number;
   first: PageRoute | undefined;
+  mid: PageRoute | undefined;
   last: PageRoute | undefined;
   normal: RouteIndex<PageRoute>;
   intercept: RouteIndex<PageRoute> | null;
@@ -82,6 +83,7 @@ interface CachedPageIndex {
 interface CachedApiIndex {
   length: number;
   first: ApiRoute | undefined;
+  mid: ApiRoute | undefined;
   last: ApiRoute | undefined;
   index: RouteIndex<ApiRoute>;
 }
@@ -327,10 +329,12 @@ function matchIndex<T extends PatternRoute>(
 
 function getPageIndex(routes: readonly PageRoute[]): CachedPageIndex {
   const cached = pageIndexCache.get(routes);
+  const mid = routes[routes.length >> 1];
   if (
     cached &&
     cached.length === routes.length &&
     cached.first === routes[0] &&
+    cached.mid === mid &&
     cached.last === routes[routes.length - 1]
   ) {
     return cached;
@@ -345,6 +349,7 @@ function getPageIndex(routes: readonly PageRoute[]): CachedPageIndex {
   const built: CachedPageIndex = {
     length: routes.length,
     first: routes[0],
+    mid,
     last: routes[routes.length - 1],
     normal: buildRouteIndex(routes, hasIntercept ? (r) => !r.intercept : undefined),
     intercept: hasIntercept ? buildRouteIndex(routes, (r) => !!r.intercept) : null,
@@ -355,10 +360,12 @@ function getPageIndex(routes: readonly PageRoute[]): CachedPageIndex {
 
 function getApiIndex(routes: readonly ApiRoute[]): CachedApiIndex {
   const cached = apiIndexCache.get(routes);
+  const mid = routes[routes.length >> 1];
   if (
     cached &&
     cached.length === routes.length &&
     cached.first === routes[0] &&
+    cached.mid === mid &&
     cached.last === routes[routes.length - 1]
   ) {
     return cached;
@@ -366,6 +373,7 @@ function getApiIndex(routes: readonly ApiRoute[]): CachedApiIndex {
   const built: CachedApiIndex = {
     length: routes.length,
     first: routes[0],
+    mid,
     last: routes[routes.length - 1],
     index: buildRouteIndex(routes),
   };
