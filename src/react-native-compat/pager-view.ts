@@ -142,12 +142,21 @@ function pagesOf(children: VNodeChildren): unknown[] {
 /** A scroll state, as `onPageScrollStateChanged` reports it. */
 type ScrollState = PageScrollStateChangedNativeEventData["pageScrollState"];
 
+/** Explicit scroll state machine for a {@linkcode PagerView}. */
+type PagerMachine =
+  | { readonly phase: "idle" }
+  | { readonly phase: "dragging"; scrolled: boolean }
+  | { readonly phase: "settling"; timer: ReturnType<typeof setTimeout> };
+
 /** The pager's scroll bookkeeping. */
 interface Tracking {
   selected: number;
-  state: ScrollState;
-  dragging: boolean;
-  timer: number | ReturnType<typeof setTimeout>;
+  machine: PagerMachine;
+}
+
+/** Cancel any pending settle timer on `machine`. */
+function clearSettleTimer(machine: PagerMachine): void {
+  if (machine.phase === "settling") clearTimeout(machine.timer);
 }
 
 /** Blur the focused element (`keyboardDismissMode: "on-drag"`). */
@@ -183,9 +192,7 @@ function usePagerScroll(
   const rtl = props.layoutDirection === "rtl";
   const tracking = useRef<Tracking>({
     selected: initialPage,
-    state: "idle",
-    dragging: false,
-    timer: 0,
+    machine: { phase: "idle" },
   });
 
   /** The page stride (a page plus the margin) and the current scroll position along it. */
@@ -197,11 +204,14 @@ function usePagerScroll(
     return { stride: size + pageMargin, pos };
   }, [vertical, pageMargin]);
 
-  const setState = useCallback((next: ScrollState) => {
+  const transition = useCallback((next: PagerMachine) => {
     const t = tracking.current;
-    if (t.state === next) return;
-    t.state = next;
-    latest.current.onPageScrollStateChanged?.({ nativeEvent: { pageScrollState: next } });
+    const prevPhase = t.machine.phase;
+    clearSettleTimer(t.machine);
+    t.machine = next;
+    if (prevPhase !== next.phase) {
+      latest.current.onPageScrollStateChanged?.({ nativeEvent: { pageScrollState: next.phase } });
+    }
   }, []);
 
   const select = useCallback((position: number) => {
@@ -227,10 +237,9 @@ function usePagerScroll(
 
   const settle = useCallback(() => {
     const { stride, pos } = measure();
-    tracking.current.dragging = false;
     if (stride > 0) select(Math.round(pos / stride));
-    setState("idle");
-  }, [measure, select, setState]);
+    transition({ phase: "idle" });
+  }, [measure, select, transition]);
 
   const onScroll = () => {
     const t = tracking.current;
@@ -242,20 +251,28 @@ function usePagerScroll(
         nativeEvent: { position, offset: Math.max(0, exact - position) },
       });
     }
-    if (!t.dragging) setState("settling");
-    clearTimeout(t.timer as number);
-    t.timer = setTimeout(settle, SETTLE_MS);
+    if (t.machine.phase === "dragging") {
+      t.machine.scrolled = true;
+      return;
+    }
+    transition({ phase: "settling", timer: setTimeout(settle, SETTLE_MS) });
   };
   const onDragStart = () => {
-    tracking.current.dragging = true;
-    setState("dragging");
+    if (tracking.current.machine.phase !== "dragging") {
+      transition({ phase: "dragging", scrolled: false });
+    }
     if (latest.current.keyboardDismissMode === "on-drag") blurActive();
   };
   const onDragEnd = () => {
-    tracking.current.dragging = false;
-    if (tracking.current.state === "dragging") setState("settling");
+    const m = tracking.current.machine;
+    if (m.phase !== "dragging") return;
+    if (!m.scrolled) {
+      transition({ phase: "idle" });
+      return;
+    }
+    transition({ phase: "settling", timer: setTimeout(settle, SETTLE_MS) });
   };
-  useEffect(() => () => clearTimeout(tracking.current.timer as number), []);
+  useEffect(() => () => clearSettleTimer(tracking.current.machine), []);
   return { scrollTo, settle, onScroll, onDragStart, onDragEnd };
 }
 
@@ -344,7 +361,9 @@ export function PagerView(props: PagerViewProps): VNode {
         onPointerDown: pager.onDragStart,
         onTouchStart: pager.onDragStart,
         onPointerUp: pager.onDragEnd,
+        onPointerCancel: pager.onDragEnd,
         onTouchEnd: pager.onDragEnd,
+        onTouchCancel: pager.onDragEnd,
         style: scrollerStyle(vertical, enabled, pageMargin),
       },
       ...pageViews(children),

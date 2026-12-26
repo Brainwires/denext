@@ -123,7 +123,7 @@ async function streamBody(id: number, res: Response): Promise<void> {
   let loaded = 0;
   for (;;) {
     const { done, value } = await reader.read();
-    if (done) break;
+    if (done || !inflight.has(id)) break;
     loaded += value.byteLength;
     emit(
       "didReceiveNetworkIncrementalData",
@@ -133,6 +133,7 @@ async function streamBody(id: number, res: Response): Promise<void> {
       total,
     );
   }
+  if (!inflight.has(id)) return;
   const tail = decoder.decode();
   if (tail) emit("didReceiveNetworkIncrementalData", id, tail, loaded, total);
 }
@@ -153,11 +154,12 @@ async function progressBody(
   for (;;) {
     if (!reader) break;
     const { done, value } = await reader.read();
-    if (done) break;
+    if (done || !inflight.has(id)) break;
     chunks.push(value);
     loaded += value.byteLength;
     emit("didReceiveNetworkDataProgress", id, loaded, total);
   }
+  if (!inflight.has(id)) return;
   const bytes = new Uint8Array(loaded);
   let at = 0;
   for (const chunk of chunks) {
@@ -174,9 +176,15 @@ async function progressBody(
 /** Read the whole body as `responseType` and report it. */
 async function wholeBody(id: number, res: Response, type: NetworkingResponseType): Promise<void> {
   if (type === "base64") {
-    emit("didReceiveNetworkData", id, toBase64(new Uint8Array(await res.arrayBuffer())));
-  } else if (type === "blob") emit("didReceiveNetworkData", id, await res.blob());
-  else emit("didReceiveNetworkData", id, await res.text());
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (inflight.has(id)) emit("didReceiveNetworkData", id, toBase64(bytes));
+  } else if (type === "blob") {
+    const blob = await res.blob();
+    if (inflight.has(id)) emit("didReceiveNetworkData", id, blob);
+  } else {
+    const text = await res.text();
+    if (inflight.has(id)) emit("didReceiveNetworkData", id, text);
+  }
 }
 
 /** Run request `id`. */
@@ -189,7 +197,8 @@ async function run(
   incremental: boolean,
   timeout: number,
 ): Promise<void> {
-  const controller = inflight.get(id)!;
+  const controller = inflight.get(id);
+  if (!controller) return;
   let timedOut = false;
   const timer = timeout > 0
     ? setTimeout(() => {
@@ -201,7 +210,9 @@ async function run(
     const body = await requestBody(data);
     if (!inflight.has(id)) return; // aborted while the body was read
     const res = await fetch(url, { ...init, body, signal: controller.signal });
+    if (!inflight.has(id)) return;
     emit("didReceiveNetworkResponse", id, res.status, headersOf(res), res.url || url);
+    if (!inflight.has(id)) return;
     if (incremental && responseType === "text") await streamBody(id, res);
     else if (incremental) await progressBody(id, res, responseType);
     else await wholeBody(id, res, responseType);
