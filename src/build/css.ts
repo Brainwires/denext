@@ -264,62 +264,107 @@ function styleFilesOf(specifiers: readonly string[], order: "sorted" | "import")
   return order === "import" ? [...found] : [...found].sort();
 }
 
+interface ShimStripLease {
+  count: number;
+  original: string;
+  stripped: string;
+  releaseGuard: () => void;
+}
+
+/** Active `stripCssShims` leases keyed by resolved `configPath`, plus per-path serialization. */
+const activeShimStrips = new Map<string, ShimStripLease>();
+const shimStripOps = new Map<string, Promise<void>>();
+
+/** Serialize state transitions on `configPath` so concurrent strip/restore calls never interleave. */
+function withShimStripOp<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const prev = shimStripOps.get(key) ?? Promise.resolve();
+  const next = prev.catch(() => {}).then(fn);
+  const tail = next.then(() => {}, () => {});
+  shimStripOps.set(key, tail);
+  void tail.finally(() => {
+    if (shimStripOps.get(key) === tail) shimStripOps.delete(key);
+  });
+  return next;
+}
+
 /**
  * Temporarily remove css→shim import-map entries (values under `css-shims/`) from a
- * `deno.json`, returning a function that restores the original file verbatim. A no-op
- * (returns a no-op restore) when the config has no such entries or can't be read.
+ * `deno.json`, returning a function that restores the original file verbatim once the last
+ * concurrent caller for `configPath` finishes. A no-op when the config has no such entries or
+ * can't be read.
  */
 async function stripCssShims(configPath: string): Promise<() => Promise<void>> {
-  let original: string;
-  try {
-    original = await Deno.readTextFile(configPath);
-  } catch {
-    return () => Promise.resolve();
-  }
-  let cfg: { imports?: Record<string, string> } & Record<string, unknown>;
-  try {
-    // Parse as JSONC — a `deno.json` may carry comments / trailing commas, and a
-    // plain `JSON.parse` throwing on those used to silently no-op here, leaving the
-    // css→shim redirects in place so `deno info` resolved every `.css` to its empty
-    // shim and the build shipped with NO stylesheets and no warning.
-    cfg = parseJsonc(original) as typeof cfg;
-  } catch (err) {
-    // Even JSONC failed — warn LOUDLY rather than silently emitting empty CSS.
-    console.warn(
-      `denext: could not parse ${configPath} to strip CSS shims (${
-        err instanceof Error ? err.message : String(err)
-      }); route stylesheets may not be extracted. Ensure the config is valid JSON/JSONC.`,
+  const key = resolve(configPath);
+  const acquired = await withShimStripOp(key, async (): Promise<boolean> => {
+    const existing = activeShimStrips.get(key);
+    if (existing) {
+      existing.count++;
+      return true;
+    }
+    let original: string;
+    try {
+      original = await Deno.readTextFile(configPath);
+    } catch {
+      return false;
+    }
+    let cfg: { imports?: Record<string, string> } & Record<string, unknown>;
+    try {
+      // Parse as JSONC — a `deno.json` may carry comments / trailing commas, and a
+      // plain `JSON.parse` throwing on those used to silently no-op here, leaving the
+      // css→shim redirects in place so `deno info` resolved every `.css` to its empty
+      // shim and the build shipped with NO stylesheets and no warning.
+      cfg = parseJsonc(original) as typeof cfg;
+    } catch (err) {
+      // Even JSONC failed — warn LOUDLY rather than silently emitting empty CSS.
+      console.warn(
+        `denext: could not parse ${configPath} to strip CSS shims (${
+          err instanceof Error ? err.message : String(err)
+        }); route stylesheets may not be extracted. Ensure the config is valid JSON/JSONC.`,
+      );
+      return false;
+    }
+    const imports = cfg?.imports;
+    if (!imports || typeof imports !== "object") return false;
+    const kept = Object.fromEntries(
+      Object.entries(imports).filter(([k, v]) => !isInjectedCssShimEntry(k, v)),
     );
-    return () => Promise.resolve();
-  }
-  const imports = cfg?.imports;
-  if (!imports || typeof imports !== "object") return () => Promise.resolve();
-  const kept = Object.fromEntries(
-    Object.entries(imports).filter(([k, v]) => !isInjectedCssShimEntry(k, v)),
-  );
-  if (Object.keys(kept).length === Object.keys(imports).length) {
-    return () => Promise.resolve(); // nothing to strip
-  }
-  cfg.imports = kept;
-  // Written as plain JSON for the crawl window; the restore rewrites the ORIGINAL
-  // text verbatim, so any comments/formatting in a JSONC config are preserved. Both writes
-  // are recorded as denext's own (and skipped when the file already holds that content), so
-  // the SPA dev watcher — which watches the project root when the entry lives there — does
-  // not take them for edits and rebuild in a loop.
-  const stripped = JSON.stringify(cfg, null, 2) + "\n";
-  await writeManagedFile(configPath, stripped);
-  // Put the original back only while the file still holds OUR stripped copy: another run may
-  // have restored (or re-injected) the config meanwhile, and writing `original` over that
-  // would resurrect redirects whose backup is already gone — the leak this guards against.
-  const release = guardRestore(() => {
-    if (readTextSync(configPath) !== stripped) return;
-    recordSelfWrite(configPath, original);
-    Deno.writeTextFileSync(configPath, original);
+    if (Object.keys(kept).length === Object.keys(imports).length) {
+      return false; // nothing to strip
+    }
+    cfg.imports = kept;
+    // Written as plain JSON for the crawl window; the restore rewrites the ORIGINAL
+    // text verbatim, so any comments/formatting in a JSONC config are preserved. Both writes
+    // are recorded as denext's own (and skipped when the file already holds that content), so
+    // the SPA dev watcher — which watches the project root when the entry lives there — does
+    // not take them for edits and rebuild in a loop.
+    const stripped = JSON.stringify(cfg, null, 2) + "\n";
+    await writeManagedFile(configPath, stripped);
+    // Put the original back only while the file still holds OUR stripped copy: another run may
+    // have restored (or re-injected) the config meanwhile, and writing `original` over that
+    // would resurrect redirects whose backup is already gone — the leak this guards against.
+    const releaseGuard = guardRestore(() => {
+      if (readTextSync(configPath) !== stripped) return;
+      recordSelfWrite(configPath, original);
+      Deno.writeTextFileSync(configPath, original);
+    });
+    activeShimStrips.set(key, { count: 1, original, stripped, releaseGuard });
+    return true;
   });
-  return async () => {
-    release();
-    if ((await Deno.readTextFile(configPath).catch(() => null)) !== stripped) return;
-    await writeManagedFile(configPath, original);
+  if (!acquired) return () => Promise.resolve();
+  let released = false;
+  return () => {
+    if (released) return Promise.resolve();
+    released = true;
+    return withShimStripOp(key, async () => {
+      const lease = activeShimStrips.get(key);
+      if (!lease) return;
+      lease.count--;
+      if (lease.count > 0) return;
+      activeShimStrips.delete(key);
+      lease.releaseGuard();
+      if ((await Deno.readTextFile(configPath).catch(() => null)) !== lease.stripped) return;
+      await writeManagedFile(configPath, lease.original);
+    });
   };
 }
 
@@ -898,6 +943,12 @@ export async function injectAppConfigRedirects(
   outDir: string,
   redirects: Record<string, string>,
 ): Promise<void> {
+  const bak = appConfigBackupPath(outDir);
+  // If a prior crashed run left a backup behind, restore it first so we never clobber the true
+  // original `deno.json` with an already-injected copy.
+  if ((await Deno.readTextFile(bak).catch(() => null)) !== null) {
+    await restoreAppConfig(configPath, outDir);
+  }
   const original = await Deno.readTextFile(configPath);
   const appCfg = JSON.parse(original) as { imports?: Record<string, string> };
   appCfg.imports ??= {};
@@ -910,7 +961,6 @@ export async function injectAppConfigRedirects(
   }
   if (!changed) return; // nothing to inject → nothing to restore
   await ensureDir(outDir);
-  const bak = appConfigBackupPath(outDir);
   await Deno.remove(bak).catch(() => {}); // symlink-clobber guard
   await Deno.writeTextFile(bak, original);
   await Deno.writeTextFile(configPath, JSON.stringify(appCfg, null, 2) + "\n");
