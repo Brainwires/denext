@@ -756,19 +756,33 @@ export function createOsPowerMonitorBackend(
       let lastBattery: PowerBatteryState | undefined;
       let lastThermal: PowerThermalState | undefined;
       let stopped = false;
+      let polling = false;
+      let pending = false;
 
       const tick = async () => {
         if (stopped) return;
-        const [battery, thermal] = await Promise.all([getBatteryState(), getThermalState()]);
-        if (stopped) return;
-        if (lastBattery !== undefined && battery !== lastBattery) {
-          emit("battery-state-change", battery);
+        if (polling) {
+          pending = true;
+          return;
         }
-        lastBattery = battery;
-        if (lastThermal !== undefined && thermal !== lastThermal) {
-          emit("thermal-state-change", thermal);
+        polling = true;
+        try {
+          do {
+            pending = false;
+            const [battery, thermal] = await Promise.all([getBatteryState(), getThermalState()]);
+            if (stopped) return;
+            if (lastBattery !== undefined && battery !== lastBattery) {
+              emit("battery-state-change", battery);
+            }
+            lastBattery = battery;
+            if (lastThermal !== undefined && thermal !== lastThermal) {
+              emit("thermal-state-change", thermal);
+            }
+            lastThermal = thermal;
+          } while (pending && !stopped);
+        } finally {
+          polling = false;
         }
-        lastThermal = thermal;
       };
 
       const id = setInterval(() => void tick(), pollMs);
@@ -879,6 +893,7 @@ export function createPowerMonitor(backend?: PowerMonitorBackend): PowerMonitor 
     if (totalListeners() === 0 && unsubBackend !== undefined) {
       const stop = unsubBackend;
       unsubBackend = undefined;
+      screenLocked = false;
       stop();
     }
   };

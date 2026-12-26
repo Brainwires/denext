@@ -421,7 +421,9 @@ export async function handleDesktopAuthSession(
 
   let servers: Deno.HttpServer[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
   try {
+    if (request.signal?.aborted) return fail(499, "cancelled", "the sign-in was cancelled");
     let onCallback: (url: string) => void = () => {};
     const bound = bindCallbackListener(
       redirectUri,
@@ -433,17 +435,31 @@ export async function handleDesktopAuthSession(
     servers = bound.servers;
     openSessionKey = parsed.session;
     const callbackUrl = await new Promise<string | null | typeof CANCELLED>((resolve) => {
-      cancelOpen = () => resolve(CANCELLED);
+      let settled = false;
+      const finish = (value: string | null | typeof CANCELLED) => {
+        if (settled) return;
+        settled = true;
+        resolve(value);
+      };
+      if (request.signal?.aborted) {
+        finish(CANCELLED);
+        return;
+      }
+      cancelOpen = () => finish(CANCELLED);
       // The starting page going away (a reload, a navigation) drops its request: end its session.
-      request.signal?.addEventListener("abort", () => resolve(CANCELLED), { once: true });
-      onCallback = resolve;
+      onAbort = () => finish(CANCELLED);
+      request.signal?.addEventListener("abort", onAbort, { once: true });
+      onCallback = finish;
       const rewrittenAuth = new URL(authParsed.href);
       rewrittenAuth.searchParams.set("redirect_uri", bound.redirect);
 
-      timer = setTimeout(() => resolve(null), timeoutMs ?? DEFAULT_TIMEOUT_MS);
+      timer = setTimeout(() => finish(null), timeoutMs ?? DEFAULT_TIMEOUT_MS);
 
       // Fire-and-forget: never surface the (secret-bearing) auth URL through a rejection.
-      Promise.resolve().then(() => openBrowser(rewrittenAuth.href)).catch(() => {});
+      Promise.resolve().then(() => {
+        if (settled || request.signal?.aborted) return;
+        return openBrowser(rewrittenAuth.href);
+      }).catch(() => {});
     });
 
     if (callbackUrl === null) {
@@ -453,6 +469,7 @@ export async function handleDesktopAuthSession(
     return Response.json({ url: callbackUrl });
   } finally {
     if (timer !== undefined) clearTimeout(timer);
+    if (onAbort) request.signal?.removeEventListener("abort", onAbort);
     cancelOpen = undefined;
     openSessionKey = undefined;
     await shutdownAll(servers);

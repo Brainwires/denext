@@ -178,6 +178,21 @@ export interface SidecarSupervisor extends SidecarHandle {
   release(): void;
 }
 
+/** In-flight launch tracked so `release()` preserves detached instances even if `stop()` follows. */
+interface InflightLaunch {
+  readonly done: Promise<void>;
+  disposition: "stop" | "detach";
+}
+
+/** Explicit supervisor control phase preventing `restart()` from resurrecting after `stop()`/`release()`. */
+type SupervisorPhase =
+  | { readonly kind: "idle" }
+  | { readonly kind: "running" }
+  | { readonly kind: "stopping"; readonly done: Promise<void> }
+  | { readonly kind: "restarting"; readonly done: Promise<void>; readonly stopDone: Promise<void> }
+  | { readonly kind: "stopped" }
+  | { readonly kind: "released"; readonly stopDone?: Promise<void> };
+
 /** A failure that ended a start or a run: why, and what to report. */
 type Outcome =
   | { readonly kind: "ready" }
@@ -349,10 +364,8 @@ export function createSidecarSupervisor(options: SidecarSupervisorOptions): Side
   let watchdogTimer: SidecarTimer | undefined;
   let cancelReadiness: (() => void) | undefined;
   let started = 0;
-  let stopping: Promise<void> | undefined;
-  let restarting: Promise<void> | undefined;
-  let launching: Promise<void> | undefined;
-  let released = false;
+  let phase: SupervisorPhase = { kind: "idle" };
+  let launching: InflightLaunch | undefined;
   let warnedNoPidLimits = false;
 
   const notifyListeners = (): void => {
@@ -577,10 +590,11 @@ export function createSidecarSupervisor(options: SidecarSupervisorOptions): Side
   /** Dispose an instance whose launch settled after a newer generation or stop/release. */
   const cleanupSupersededLaunch = async (
     inst: SidecarInstance,
+    flight: InflightLaunch,
     finishLaunch: () => void,
   ): Promise<void> => {
     try {
-      if (released) {
+      if (flight.disposition === "detach") {
         // Released while launching a detached sidecar: leave it running and keep its record.
         inst.detach?.();
       } else {
@@ -748,7 +762,7 @@ export function createSidecarSupervisor(options: SidecarSupervisorOptions): Side
   /** One start: launch, then race readiness against the end and the timeout. */
   const launchOnce = (isRestart: boolean): void => {
     const gen = ++generation;
-    released = false;
+    phase = { kind: "running" };
     started++;
     instanceValues = undefined;
     set({
@@ -759,10 +773,10 @@ export function createSidecarSupervisor(options: SidecarSupervisorOptions): Side
     const signal = deferred<void>();
     const line = deferred<void>();
     const launchDone = deferred<void>();
-    const thisLaunch = launchDone.promise;
-    launching = thisLaunch;
+    const flight: InflightLaunch = { done: launchDone.promise, disposition: "stop" };
+    launching = flight;
     const finishLaunch = () => {
-      if (launching === thisLaunch) launching = undefined;
+      if (launching === flight) launching = undefined;
       launchDone.resolve();
     };
     void (async () => {
@@ -786,16 +800,15 @@ export function createSidecarSupervisor(options: SidecarSupervisorOptions): Side
         endedBeforeReady(gen, { error: err instanceof Error ? err.message : String(err) });
         return;
       }
-      if (gen !== generation) return await cleanupSupersededLaunch(inst, finishLaunch);
+      if (gen !== generation) return await cleanupSupersededLaunch(inst, flight, finishLaunch);
       adopt(inst);
       finishLaunch();
       await superviseAdopted(inst, gen, signal.promise, line.promise);
     })();
   };
 
-  const stop = (): Promise<void> => {
-    if (stopping) return stopping;
-    released = false;
+  /** Stop the current instance or wait for an in-flight launch to settle. */
+  const beginStop = (): Promise<void> => {
     generation++;
     clearTimers();
     const inst = instance;
@@ -807,30 +820,55 @@ export function createSidecarSupervisor(options: SidecarSupervisorOptions): Side
         return Promise.resolve();
       }
       set({ state: "stopping" });
-      stopping = inflight.then(() => {
-        stopping = undefined;
+      return inflight.done.then(() => {
+        if (phase.kind === "released" && detached) return;
         if (status.state !== "idle" && status.state !== "failed") set({ state: "stopped" });
       });
-      return stopping;
     }
     set({ state: "stopping" });
-    stopping = inst.stop(graceMs).then(async () => {
+    return inst.stop(graceMs).then(async () => {
       const exit = await inst.exited;
-      stopping = undefined;
+      if (phase.kind === "released" && detached) return;
       set({ state: "stopped", lastExit: exit });
     }, (err) => {
       // A detached sidecar that could not be ended: the reason, as a failure.
-      stopping = undefined;
       const error = err instanceof Error ? err.message : String(err);
       set({ state: "failed", lastExit: { error } });
       throw err;
     });
-    return stopping;
+  };
+
+  const stop = (): Promise<void> => {
+    if (phase.kind === "released") return phase.stopDone ?? Promise.resolve();
+    if (phase.kind === "stopping") return phase.done;
+    if (phase.kind === "restarting") {
+      // Cancel the pending restart so it never resurrects after this stop settles.
+      const done = phase.stopDone;
+      phase = { kind: "stopping", done };
+      return done;
+    }
+    const raw = beginStop();
+    const done = raw.finally(() => {
+      if (phase.kind === "stopping" && phase.done === done) phase = { kind: "stopped" };
+    });
+    phase = { kind: "stopping", done };
+    return done;
   };
 
   const release = (): void => {
-    if (!detached) return void stop().catch(() => {});
-    released = true;
+    if (phase.kind === "released") return;
+    if (!detached) {
+      const stopDone = phase.kind === "stopping"
+        ? phase.done
+        : phase.kind === "restarting"
+        ? phase.stopDone
+        : beginStop();
+      phase = { kind: "released", stopDone };
+      void stopDone.catch(() => {});
+      return;
+    }
+    phase = { kind: "released" };
+    if (launching) launching.disposition = "detach";
     generation++;
     clearTimers();
     const inst = instance;
@@ -850,16 +888,36 @@ export function createSidecarSupervisor(options: SidecarSupervisorOptions): Side
   };
 
   const restart = (): Promise<void> => {
-    if (restarting) return restarting;
-    const run = (async () => {
-      await stop();
+    if (phase.kind === "restarting") return phase.done;
+    const stopDone = phase.kind === "stopping"
+      ? phase.done
+      : phase.kind === "released"
+      ? (phase.stopDone ?? Promise.resolve())
+      : beginStop();
+    const { promise: done, resolve, reject } = Promise.withResolvers<void>();
+    const restarting: Extract<SupervisorPhase, { kind: "restarting" }> = {
+      kind: "restarting",
+      done,
+      stopDone,
+    };
+    phase = restarting;
+    void (async () => {
+      try {
+        await stopDone;
+      } catch (err) {
+        if (phase === restarting) phase = { kind: "stopped" };
+        reject(err);
+        return;
+      }
+      if (phase !== restarting) {
+        resolve();
+        return;
+      }
       set({ state: "stopped", attempts: 0 });
       launchOnce(true);
-    })().finally(() => {
-      if (restarting === run) restarting = undefined;
-    });
-    restarting = run;
-    return run;
+      resolve();
+    })();
+    return done;
   };
 
   return {

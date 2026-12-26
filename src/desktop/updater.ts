@@ -282,6 +282,7 @@ const STATE_FILE = "state.json";
 const BOOTING_FILE = "booting.json";
 const VERSIONS_DIR = "versions";
 const STAGING_PREFIX = "staging-";
+const STAGING_IN_PROGRESS_SUFFIX = ".tmp";
 const BUNDLE_FILE = "bundle.json";
 
 const pointerPath = (dir: string) => join(dir, CURRENT_FILE);
@@ -1775,7 +1776,8 @@ export async function prepareDesktopUpdate(
   assertNotDowngrade(manifest, await readState(dir), bundle);
 
   const staging = stagingDir(dir, manifest.version);
-  await removeDir(staging); // start clean; a stale partial staging must not survive
+  const inProgress = `${staging}${STAGING_IN_PROGRESS_SUFFIX}`;
+  await removeDir(inProgress); // start clean; a stale partial staging must not survive
   try {
     const activePointer = await readPointer(dir);
     const reuse = await currentOverlayHashes(dir);
@@ -1785,18 +1787,21 @@ export async function prepareDesktopUpdate(
         config,
         deltaManifest,
         dir,
-        staging,
+        inProgress,
         activePointer?.version,
         reuse,
         file,
       );
     }
-    // Persist the verified manifest next to the files so apply/serve can read the version.
-    const manifestDest = safeJoin(staging, OTA_MANIFEST_PATH)!;
+    // Persist the verified manifest next to the files, then promote staging atomically so
+    // `desktopUpdateStatus` never observes a half-downloaded staging directory.
+    const manifestDest = safeJoin(inProgress, OTA_MANIFEST_PATH)!;
     await Deno.mkdir(dirname(manifestDest), { recursive: true });
     await Deno.writeTextFile(manifestDest, JSON.stringify(manifest));
+    await removeDir(staging);
+    await Deno.rename(inProgress, staging);
   } catch (err) {
-    await removeDir(staging); // discard staging on ANY failure — never a partial apply
+    await removeDir(inProgress); // discard staging on ANY failure — never a partial apply
     throw err;
   }
   return {
@@ -1880,11 +1885,15 @@ export async function applyDesktopUpdate(
     } satisfies UpdaterState,
   );
 
-  // Invariant 6: atomic pointer swap. The old active version becomes the rollback target.
+  // Invariant 6: atomic pointer swap. Preserve the last CONFIRMED version as the rollback target:
+  // when applying over an unconfirmed trial (`old.pending`), keep `old.previous` so a failed trial
+  // never rolls back to an unconfirmed version (nor marks it confirmed).
   const old = await readPointer(dir);
-  const previous = old
-    ? { version: old.version, sequence: old.sequence }
-    : { version: null, sequence: null };
+  const previous = !old
+    ? { version: null, sequence: null }
+    : old.pending
+    ? (old.previous ?? { version: null, sequence: null })
+    : { version: old.version, sequence: old.sequence };
   await writeJsonAtomic(
     pointerPath(dir),
     {
@@ -2097,11 +2106,20 @@ export async function resolveDesktopUiDir(
  * version pending and the next {@linkcode resolveDesktopUiDir} rolls it back. Best effort: it
  * never throws.
  */
-export async function desktopBooted(config: DesktopUpdaterConfig): Promise<void> {
+export async function desktopBooted(
+  config: DesktopUpdaterConfig,
+  runningVersion?: string,
+): Promise<void> {
   try {
     const dir = dataDirOf(config);
     const pointer = await readPointer(dir);
+    const marker = await readBooting(dir);
     if (pointer?.pending) {
+      // Only confirm a trial that actually started booting (`booting.json` matches the pending
+      // pointer, and if the caller passed its running version, that matches too). Otherwise a late
+      // `desktopBooted()` from the previous launch could confirm an unbooted trial.
+      if (marker?.version !== pointer.version) return;
+      if (runningVersion !== undefined && runningVersion !== pointer.version) return;
       // Write the confirmed pointer FIRST, then drop the marker: a crash between the two leaves
       // a confirmed pointer with a stale marker, which the next resolve simply removes.
       await writeJsonAtomic(
@@ -2112,6 +2130,8 @@ export async function desktopBooted(config: DesktopUpdaterConfig): Promise<void>
           previous: null,
         } satisfies Pointer,
       );
+      await removeFile(bootingPath(dir));
+      return;
     }
     await removeFile(bootingPath(dir));
   } catch {
@@ -2129,10 +2149,19 @@ export async function desktopUpdateStatus(
   let staged: string | null = null;
   try {
     for await (const entry of Deno.readDir(dir)) {
-      if (entry.isDirectory && entry.name.startsWith(STAGING_PREFIX)) {
-        staged = entry.name.slice(STAGING_PREFIX.length);
-        break;
+      if (!entry.isDirectory || !entry.name.startsWith(STAGING_PREFIX)) continue;
+      if (entry.name.endsWith(STAGING_IN_PROGRESS_SUFFIX)) continue;
+      const version = entry.name.slice(STAGING_PREFIX.length);
+      // Real 64-hex version staging directories are only complete once their manifest is written.
+      if (/^[0-9a-f]{64}$/.test(version)) {
+        const manifest = await readJson(
+          join(dir, entry.name, OTA_MANIFEST_PATH),
+          isOtaManifest,
+        );
+        if (!manifest || manifest.version !== version) continue;
       }
+      staged = version;
+      break;
     }
   } catch {
     // No data dir yet.

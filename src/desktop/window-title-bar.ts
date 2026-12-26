@@ -303,7 +303,7 @@ function attachWebViewPointerDrag(el: HTMLElement, isActive: () => boolean): () 
   let pending: [number, number] | undefined;
 
   const flushPosition = () => {
-    if (!isActive() || inFlight || !pending) return;
+    if (!isActive() || !drag || inFlight || !pending) return;
     const [x, y] = pending;
     pending = undefined;
     inFlight = true;
@@ -318,13 +318,17 @@ function attachWebViewPointerDrag(el: HTMLElement, isActive: () => boolean): () 
     if (ev.button !== 0 || isInteractiveTarget(ev.target)) return;
     const current: NonNullable<typeof drag> = { id: ev.pointerId, sx: ev.screenX, sy: ev.screenY };
     drag = current;
+    pending = undefined;
     el.setPointerCapture?.(ev.pointerId);
     void desktopRpc<{ bounds?: { x: number; y: number } | null }>(WINDOW_CAP, "state", {}).then(
       (s) => {
-        if (drag === current && s?.bounds) current.origin = s.bounds;
+        if (isActive() && drag === current && s?.bounds) current.origin = s.bounds;
       },
       () => {
-        if (drag === current) drag = undefined;
+        if (drag === current) {
+          drag = undefined;
+          pending = undefined;
+        }
       },
     );
   };
