@@ -624,6 +624,7 @@ function passkeyMethods(
   | "getPasskey"
   | "listPasskeys"
   | "updatePasskey"
+  | "renamePasskey"
   | "deletePasskey"
   | "createPasskeyChallenge"
   | "usePasskeyChallenge"
@@ -645,6 +646,12 @@ function passkeyMethods(
       const record = state.passkeys.get(id);
       if (!record || record.signCount !== fromSignCount) return false;
       state.passkeys.set(id, { ...record, ...update });
+      return true;
+    },
+    renamePasskey(id, name) {
+      const record = state.passkeys.get(id);
+      if (!record) return false;
+      state.passkeys.set(id, { ...record, name });
       return true;
     },
     deletePasskey(id) {

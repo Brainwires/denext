@@ -95,7 +95,10 @@ export async function verifyAccessTokenSession(
   // An SSO user's session its identity provider did not start is dead at every use, as at refresh.
   if (user && snapshot && !snapshotAllowed(user, snapshot)) throw sessionNotFound();
   const verified: VerifiedAccessToken = { claims, pending, user };
-  if (Array.isArray(snapshot?.amr)) verified.storedAmr = snapshotMethods(snapshot);
+  if (Array.isArray(snapshot?.amr)) {
+    verified.storedAmr = snapshotMethods(snapshot);
+    verified.storedAuthTime = snapshotAuthTime(snapshot);
+  }
   return verified;
 }
 
@@ -151,6 +154,8 @@ export interface VerifiedAccessToken {
   user?: AdapterUser;
   /** The stored session's `amr` methods (never the hook-writable claim), when there is one. */
   storedAmr?: string[];
+  /** The newest `timestamp` from the stored session's `amr` entries (never the hook-writable claim). */
+  storedAuthTime?: number;
 }
 
 /** What a session family's stored snapshot says about its session. */
@@ -167,6 +172,17 @@ function familySnapshot(raw: string): FamilySnapshot {
   } catch {
     return {};
   }
+}
+
+function snapshotAuthTime(snapshot: FamilySnapshot): number {
+  if (!Array.isArray(snapshot.amr)) return 0;
+  let max = 0;
+  for (const entry of snapshot.amr) {
+    if (!entry || typeof entry !== "object") continue;
+    const ts = Number((entry as { timestamp?: unknown }).timestamp);
+    if (Number.isFinite(ts) && ts > max) max = ts;
+  }
+  return max;
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -249,16 +265,18 @@ export async function sessionFromJwtBearer(
   const keys = installedSupabaseKeys();
   if (!keys) return undefined;
   try {
-    const { claims, pending, user: stored, storedAmr } = await verifyAccessTokenSession(
-      keys,
-      token,
-      config,
-    );
+    const { claims, pending, user: stored, storedAmr, storedAuthTime } =
+      await verifyAccessTokenSession(
+        keys,
+        token,
+        config,
+      );
     if (claims.role !== "authenticated") return undefined;
     const session = sessionFromClaims(claims);
     if (stored) session.user.emailVerified = isVerified(stored.emailVerified);
-    // How the session started is the stored family's word, not the (hook-writable) claim's.
+    // How and when the session started is the stored family's word, not the (hook-writable) claim's.
     if (storedAmr) session.amr = storedAmr;
+    if (storedAuthTime !== undefined) session.authTime = storedAuthTime;
     // A session still owing its second factor fails closed in `auth()`, as a cookie one does.
     if (pending) session.mfaPending = true;
     return session;

@@ -456,6 +456,7 @@ function passkeyMethods(
   | "getPasskey"
   | "listPasskeys"
   | "updatePasskey"
+  | "renamePasskey"
   | "deletePasskey"
   | "createPasskeyChallenge"
   | "usePasskeyChallenge"
@@ -489,6 +490,8 @@ function passkeyMethods(
           "WHERE id = $4 AND sign_count = $5 RETURNING id",
         [update.signCount, update.backedUp, update.lastUsedAt, id, fromSignCount],
       ),
+    renamePasskey: (id, name) =>
+      db.one(`UPDATE ${passkeys} SET name = $1 WHERE id = $2 RETURNING id`, [name, id]),
     deletePasskey: (id) => db.run(`DELETE FROM ${passkeys} WHERE id = $1`, [id]),
     async createPasskeyChallenge(record) {
       await db.upsert("auth_passkey_challenges", toRow(PASSKEY_CHALLENGE_MAP, record), ["hash"]);

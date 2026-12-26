@@ -255,11 +255,18 @@ function clientMethods(db: OAuthServerSql): Pick<
       await db.rows(`UPDATE ${t()} SET data = ? WHERE id = ?`, [JSON.stringify(client), client.id]);
     },
     async deleteOAuthClient(id) {
+      // Delete the client row first so a concurrent code exchange checking `getOAuthClient`
+      // after `linkOAuthSession` sees it gone, while `RETURNING session_id` catches every link
+      // written before the delete.
+      await db.rows(`DELETE FROM ${t()} WHERE id = ?`, [id]);
       for (const table of ["auth_oauth_authorizations", "auth_oauth_consents"]) {
         await db.rows(`DELETE FROM ${db.table(table)} WHERE client_id = ?`, [id]);
       }
-      await db.rows(`DELETE FROM ${db.table("auth_oauth_sessions")} WHERE client_id = ?`, [id]);
-      await db.rows(`DELETE FROM ${t()} WHERE id = ?`, [id]);
+      const deleted = await db.rows(
+        `DELETE FROM ${db.table("auth_oauth_sessions")} WHERE client_id = ? RETURNING session_id`,
+        [id],
+      );
+      return deleted.map((row) => String(row.session_id));
     },
   };
 }

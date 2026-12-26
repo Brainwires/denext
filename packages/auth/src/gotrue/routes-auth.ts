@@ -759,11 +759,13 @@ async function resendEmailConfirmation(
 ): Promise<void> {
   const user = nonSsoUser(await ctx.adapter.getUserByEmail(email));
   if (!user || user.emailVerified !== undefined) return;
+  // Unauthenticated `/resend` does not prove knowledge of the stored password: never bind `pw`,
+  // or a squatter could overwrite a passwordless `/otp` or contested-signup token and preserve
+  // their squatted (or unusable contested) password on confirmation.
   const issued = await issueOtp(ctx, "email", email, {
     action: "signup",
     userId: user.id,
     redirectTo,
-    pw: await credentialFingerprint(ctx, user.id),
   });
   await sendAuthEmail(ctx, { email, action: "signup", issued, redirectTo, user });
 }
@@ -772,10 +774,10 @@ async function resendEmailConfirmation(
 async function resendSmsConfirmation(ctx: GoTrueContext, phone: string): Promise<void> {
   const user = nonSsoUser(await ctx.adapter.getUserByPhone?.(phone));
   if (!user || user.phoneVerified !== undefined) return;
+  // Same rule as email resend: never bind `pw` on an unauthenticated resend.
   const issued = await issueOtp(ctx, "sms", phone, {
     action: "signup",
     userId: user.id,
-    pw: await credentialFingerprint(ctx, user.id),
   });
   await sendAuthSms(ctx, { phone, otp: issued.otp, type: "signup", user });
 }

@@ -43,6 +43,8 @@ export interface NativeMfaPending {
   isNewUser: boolean;
   /** When the first factor was proven, epoch seconds. */
   authTime: number;
+  /** When the first factor was proven, epoch milliseconds (for same-second `sessionsValidAfter`). */
+  authTimeMs?: number;
   /** Wrong codes still allowed. */
   attemptsLeft: number;
   /** When the pending sign-in ends, epoch seconds. */
@@ -140,12 +142,14 @@ export function newNativeMfaPending(
   enroll = false,
   amr?: string[],
 ): NativeMfaPending {
-  const now = nowSeconds();
+  const nowMs = Date.now();
+  const now = Math.floor(nowMs / 1000);
   return {
     user,
     provider,
     isNewUser,
     authTime: now,
+    authTimeMs: nowMs,
     attemptsLeft: NATIVE_MFA_ATTEMPTS,
     expiresAt: now + NATIVE_MFA_TTL,
     ...(enroll ? { enroll: true as const } : {}),

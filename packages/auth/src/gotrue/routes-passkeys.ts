@@ -65,11 +65,9 @@ function listItem(record: PasskeyRecord): Record<string, unknown> {
  */
 async function registrant(ctx: GoTrueContext): Promise<CallerUser> {
   const caller = await requireUser(ctx, { allowPending: true });
-  const authTime = Array.isArray(caller.claims.amr)
-    ? Math.max(
-      ...caller.claims.amr.map((entry) => Number((entry as { timestamp?: number }).timestamp ?? 0)),
-    )
-    : 0;
+  // Read authentication freshness from the stored session family's `amr` timestamps, never the
+  // custom-access-token-hook-writable `claims.amr`.
+  const authTime = caller.storedAuthTime ?? 0;
   const options = resolveAuthOptions(ctx.config);
   const session = { user: { id: caller.user.id }, provider: "", expiresAt: 0, authTime };
   if (!recentlyAuthenticated(options, session)) {
@@ -77,6 +75,9 @@ async function registrant(ctx: GoTrueContext): Promise<CallerUser> {
   }
   if (caller.user.email && !isVerified(caller.user.emailVerified)) {
     throw new GoTrueError(403, "email_not_confirmed", "Email not confirmed");
+  }
+  if (caller.user.phone && !isVerified(caller.user.phoneVerified)) {
+    throw new GoTrueError(403, "phone_not_confirmed", "Phone not confirmed");
   }
   // A passkey signs in at `aal2`: a session that has not passed the user's second factor must
   // not be able to plant one (nor remove one).
@@ -226,7 +227,7 @@ async function ownPasskey(ctx: GoTrueContext, userId: string): Promise<PasskeyRe
   return record;
 }
 
-/** `PATCH /passkeys/:id`: rename. */
+/** `PATCH /passkeys/:id`: rename atomically without touching `signCount` or deleting the key. */
 export async function updatePasskey(ctx: GoTrueContext): Promise<Response> {
   const { user } = await requireUser(ctx);
   const record = await ownPasskey(ctx, user.id);
@@ -234,10 +235,14 @@ export async function updatePasskey(ctx: GoTrueContext): Promise<Response> {
   const name = labelOf(body.friendly_name);
   if (!name) throw fail.validation("friendly_name is required");
   const { store } = requireRelyingParty(ctx);
-  const renamed = { ...record, name };
-  await store.deletePasskey(record.id);
-  await store.createPasskey(renamed);
-  return ok(listItem(renamed));
+  if (!store.renamePasskey) {
+    throw new GoTrueError(500, "unexpected_failure", "the adapter cannot rename passkeys");
+  }
+  if (!(await store.renamePasskey(record.id, name))) {
+    throw new GoTrueError(404, "not_found", "Passkey not found");
+  }
+  const fresh = await store.getPasskey(record.id);
+  return ok(listItem(fresh ?? { ...record, name }));
 }
 
 /** `DELETE /passkeys/:id`: needs a recent sign-in (a stolen session must not strip it). */

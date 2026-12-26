@@ -135,6 +135,8 @@ export interface CallerUser {
    * that); `false` for a token with no stored session.
    */
   ssoSession: boolean;
+  /** The newest `timestamp` in the stored session's `amr` (never the hook-writable JWT claim). */
+  storedAuthTime?: number;
 }
 
 /**
@@ -162,7 +164,10 @@ export async function requireUser(
 ): Promise<CallerUser> {
   const token = bearerOf(ctx.request);
   if (!token || !looksLikeJwt(token)) throw fail.noAuthorization();
-  const { claims, pending, user: stored, storedAmr } = await verifiedCaller(ctx, token);
+  const { claims, pending, user: stored, storedAmr, storedAuthTime } = await verifiedCaller(
+    ctx,
+    token,
+  );
   if (claims.role !== "authenticated") throw fail.badJwt("invalid JWT: not a user token");
   if (claims.client_id !== undefined && !options.allowOAuthClient) {
     throw fail.badJwt("invalid JWT: an OAuth client's token cannot call this endpoint");
@@ -175,7 +180,14 @@ export async function requireUser(
     throw new GoTrueError(403, "insufficient_aal", "AAL2 session is required");
   }
   const sessionId = typeof claims.session_id === "string" ? claims.session_id : undefined;
-  return { claims, user, sessionId, pending, ssoSession: ssoStarted(storedAmr ?? []) };
+  return {
+    claims,
+    user,
+    sessionId,
+    pending,
+    ssoSession: ssoStarted(storedAmr ?? []),
+    ...(storedAuthTime !== undefined ? { storedAuthTime } : {}),
+  };
 }
 
 /** The caller's verified token, its refusals as GoTrue's errors. */

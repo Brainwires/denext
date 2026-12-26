@@ -43,6 +43,7 @@ export type GoTrueErrorCode =
   | "over_request_rate_limit"
   | "over_sms_send_rate_limit"
   | "phone_exists"
+  | "phone_not_confirmed"
   | "phone_provider_disabled"
   | "provider_disabled"
   | "reauthentication_needed"

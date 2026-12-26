@@ -173,11 +173,11 @@ async function finishSpLogout(
   }
 }
 
-/** Who a LogoutRequest ended: the user, and the cookie `sid`s when it named them exactly. */
-interface EndedSessions {
-  userId: string;
-  sids?: string[];
-}
+/** Who a LogoutRequest ended: all sessions of the user, specific stored sessions, or specific stateless `sid`s. */
+type EndedSessions =
+  | { scope: "all_user_sessions"; userId: string }
+  | { scope: "stored_sessions"; userId: string; sessionIds: string[] }
+  | { scope: "stateless_sids"; userId: string; sids: string[] };
 
 /**
  * End the sessions a NameID started at `providerId`: the recorded ones its SessionIndexes name
@@ -196,23 +196,23 @@ async function endSamlSessions(
     providerAccountId: nameId,
   });
   if (!user) return null;
-  if (await endStoredSessions(ctx, providerId, nameId, user.id, sessionIndexes)) {
-    return { userId: user.id };
-  }
+  const sessionIds = await endStoredSessions(ctx, providerId, nameId, user.id, sessionIndexes);
+  if (sessionIds) return { scope: "stored_sessions", userId: user.id, sessionIds };
   if (ctx.options.revocableCookies) {
     const sids = await revokedCookieSids(ctx, providerId, nameId, sessionIndexes);
-    if (sids) return { userId: user.id, sids };
+    if (sids) return { scope: "stateless_sids", userId: user.id, sids };
   }
   await endUserSessions(adapter, user.id);
-  return { userId: user.id };
+  return { scope: "all_user_sessions", userId: user.id };
 }
 
 /**
  * Delete the store-backed sessions of `userId` that a NameID's recorded SAML sign-ins started and
- * the SessionIndexes name (all of them with none). `true` only when every named SessionIndex
- * matched a record (or none were named and there was a record): a session the records don't know
- * (never recorded — recording is best effort — or pruned) fails closed, the caller ending every
- * session of the user instead. `false` too when there is no store or no record.
+ * the SessionIndexes name (all of them with none). Returns the deleted store `sessionIds` only
+ * when every named SessionIndex matched a record (or none were named and there was a record): a
+ * session the records don't know (never recorded — recording is best effort — or pruned) fails
+ * closed (`null`), the caller ending every session of the user instead. `null` too when there is
+ * no store or no record.
  */
 async function endStoredSessions(
   ctx: AuthRouteContext,
@@ -220,24 +220,28 @@ async function endStoredSessions(
   nameId: string,
   userId: string,
   sessionIndexes: string[],
-): Promise<boolean> {
+): Promise<string[] | null> {
   const records = samlSessionStoreOf(ctx.options.adapter);
   const sessions = ctx.options.sessionStore;
-  if (!records || !sessions) return false;
+  if (!records || !sessions) return null;
   const mine = (await records.listSsoSessions(providerId, nameId)).filter((r) =>
     r.sessionId.startsWith(COOKIE_SESSION_PREFIX) && r.userId === userId
   );
   const matched = new Set<string>();
+  const deleted: string[] = [];
   for (const record of mine) {
     const named = !sessionIndexes.length ||
       (record.sessionIndex !== undefined && sessionIndexes.includes(record.sessionIndex));
     if (!named) continue;
-    await sessions.delete(record.sessionId.slice(COOKIE_SESSION_PREFIX.length));
+    const sessionId = record.sessionId.slice(COOKIE_SESSION_PREFIX.length);
+    await sessions.delete(sessionId);
+    deleted.push(sessionId);
     if (record.sessionIndex !== undefined) matched.add(record.sessionIndex);
   }
-  return sessionIndexes.length
+  const resolved = sessionIndexes.length
     ? sessionIndexes.every((index) => matched.has(index))
     : mine.length > 0;
+  return resolved ? deleted : null;
 }
 
 /** {@linkcode revokeCookieSessions}, with an adapter failure logged and read as unresolved. */
@@ -277,7 +281,14 @@ function endedHere(
   ) {
     return false;
   }
-  return !ended.sids || (current.sid !== undefined && ended.sids.includes(current.sid));
+  switch (ended.scope) {
+    case "all_user_sessions":
+      return true;
+    case "stored_sessions":
+      return current.sessionId !== undefined && ended.sessionIds.includes(current.sessionId);
+    case "stateless_sids":
+      return current.sid !== undefined && ended.sids.includes(current.sid);
+  }
 }
 
 /** An IdP-initiated LogoutRequest: verify it, end the sessions, answer a LogoutResponse. */

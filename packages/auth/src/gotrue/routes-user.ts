@@ -54,7 +54,7 @@ export async function getUser(ctx: GoTrueContext): Promise<Response> {
 
 /** Whether a `PUT /user` body changes the password, the email or the phone. */
 function changesCredentials(user: AdapterUser, body: Record<string, unknown>): boolean {
-  if (typeof body.password === "string" && body.password !== "") return true;
+  if (typeof body.password === "string") return true;
   const email = normalizeEmail(str(body, "email"));
   if (email && email !== user.email?.toLowerCase()) return true;
   const phone = normalizePhone(str(body, "phone"));
@@ -99,11 +99,10 @@ export async function putUser(ctx: GoTrueContext): Promise<Response> {
   }
   const body = await readJson(ctx);
   let user = caller.user;
+  const email = normalizeEmail(str(body, "email"));
+  const phone = normalizePhone(str(body, "phone"));
   if (changesCredentials(user, body)) await requireAalForCredentials(ctx, caller);
-  if (
-    user.isAnonymous && typeof body.password === "string" && body.password !== "" &&
-    !str(body, "email") && !str(body, "phone")
-  ) {
+  if (user.isAnonymous && typeof body.password === "string" && !email && !phone) {
     throw new GoTrueError(
       422,
       "validation_failed",
@@ -117,6 +116,31 @@ export async function putUser(ctx: GoTrueContext): Promise<Response> {
       "Updating email, phone, password of a SSO account only possible via SSO",
     );
   }
+  // Pre-validate address changes before mutating metadata or persisting a password (e.g. an
+  // anonymous conversion supplying an already-taken email must not persist a password on throw).
+  if (email && email !== user.email?.toLowerCase()) {
+    const taken = await ctx.adapter.getUserByEmail(email);
+    if (taken && taken.id !== user.id) {
+      throw new GoTrueError(
+        422,
+        "email_exists",
+        "A user with this email address has already been registered",
+      );
+    }
+  }
+  if (phone && phone !== user.phone) {
+    const taken = await ctx.adapter.getUserByPhone?.(phone);
+    if (taken && taken.id !== user.id) {
+      throw new GoTrueError(
+        422,
+        "phone_exists",
+        "A user with this phone number has already been registered",
+      );
+    }
+    if (!ctx.options.phoneAutoconfirm && !canSendSms(ctx)) {
+      throw new GoTrueError(400, "phone_provider_disabled", "Phone logins are disabled");
+    }
+  }
   const data = obj(body, "data");
   if (data) {
     user = await updateAccount(ctx, {
@@ -128,7 +152,7 @@ export async function putUser(ctx: GoTrueContext): Promise<Response> {
     user = await changePassword(ctx, caller, user, body.password, str(body, "nonce"));
   }
   const newEmail = await changeEmail(ctx, user, body);
-  await changePhone(ctx, user, normalizePhone(str(body, "phone")));
+  await changePhone(ctx, user, phone);
   const fresh = (await ctx.adapter.getUser(user.id)) ?? user;
   const json = await userJson(ctx.adapter, fresh, {
     factors: await factorsJson(ctx.config, fresh.id),

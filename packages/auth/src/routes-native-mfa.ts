@@ -82,8 +82,10 @@ async function mfaCaller(ctx: AuthRouteContext): Promise<Caller | Response | nul
   const live = await pendingSessionLive(ctx.config, {
     user: pending.user,
     provider: pending.provider,
+    amr: pending.amr ?? ["ext"],
     expiresAt: pending.expiresAt,
     authTime: pending.authTime,
+    ...(typeof pending.authTimeMs === "number" ? { authTimeMs: pending.authTimeMs } : {}),
   });
   return live ? { native, pending, fields } : invalidGrant();
 }
@@ -142,7 +144,8 @@ async function spendCodeCheck(ctx: AuthRouteContext, caller: Caller): Promise<Re
 
 /** The second factor passed: start the native session and fire `signIn`; the tokens. */
 function signInNative(ctx: AuthRouteContext, caller: Caller, method: string) {
-  return finishNativeSignIn(ctx, caller.native, caller.pending, [method]);
+  const added = method === "hwk" || method === "sms" ? [method, "mfa"] : [method];
+  return finishNativeSignIn(ctx, caller.native, caller.pending, added);
 }
 
 /**

@@ -271,6 +271,8 @@ export async function confirmEmailChangeHalf(
     await row(half === "current" ? "new" : "current"),
   );
   if (!other) return false;
+  // Clean up our own marker so a completed change leaves no stale half behind.
+  await ctx.adapter.useVerificationToken!(await row(half));
   return (await ctx.adapter.useVerificationToken!(await row("apply"))) !== undefined;
 }
 

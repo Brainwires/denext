@@ -254,19 +254,24 @@ async function handleConfirm(ctx: AuthRouteContext): Promise<Response | null> {
 async function freshFactor(
   ctx: AuthRouteContext,
   session: AuthSession,
-  code: string,
+  fields: { code: string; challengeId?: string; factorId?: string },
 ): Promise<boolean | Response> {
-  if (!code) return hasFreshFactor(ctx.options, session);
+  if (!fields.code) return hasFreshFactor(ctx.options, session);
   const limited = await spendAttempt(ctx, session);
   if (limited) return limited;
-  return (await verifySecondFactor(ctx.config, { userId: session.user.id, code })).ok;
+  return (await verifySecondFactor(ctx.config, {
+    userId: session.user.id,
+    code: fields.code,
+    ...(fields.challengeId ? { challengeId: fields.challengeId } : {}),
+    ...(fields.factorId ? { factorId: fields.factorId } : {}),
+  })).ok;
 }
 
 /** `POST {basePath}/mfa/disable` — remove the factor, given a fresh second factor. */
 async function handleDisable(ctx: AuthRouteContext): Promise<Response | null> {
   const session = await mfaCaller(ctx, (s) => !s.mfaPending);
   if (!session || session instanceof Response) return session;
-  const fresh = await freshFactor(ctx, session, (await readMfaFields(ctx)).code);
+  const fresh = await freshFactor(ctx, session, await readMfaFields(ctx));
   if (fresh instanceof Response) return fresh;
   if (!fresh) return json({ error: "a fresh second factor is required" }, 403);
   await disableTotp(ctx.config, session.user.id);

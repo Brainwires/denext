@@ -6,6 +6,7 @@
  * @module
  */
 
+import { sha256Hex } from "@denext/denext/auth-kit";
 import type { AdapterUser } from "../adapter.ts";
 import { isSsoUser, preserveSsoStatus } from "../sso-user.ts";
 import {
@@ -247,6 +248,9 @@ export async function adminDeleteFactor(ctx: GoTrueContext): Promise<Response> {
   const factor = (await store?.listMfaFactors(user.id))?.find((f) => f.id === ctx.params.factor);
   if (!store || !factor) throw new GoTrueError(404, "mfa_factor_not_found", "Factor not found");
   await store.deleteMfaFactor(factor.id);
+  if (factor.type === "webauthn" && factor.secret) {
+    await ctx.adapter.deletePasskey?.(factor.secret);
+  }
   return ok(factorJson(factor));
 }
 
@@ -294,6 +298,9 @@ export async function adminGenerateLink(ctx: GoTrueContext): Promise<Response> {
     userId: target.user.id,
     redirectTo,
     ...(target.newValue ? { newValue: target.newValue } : {}),
+    ...(target.changeId ? { changeId: target.changeId } : {}),
+    ...(target.half ? { half: target.half } : {}),
+    ...(target.oldValue ? { oldValue: target.oldValue } : {}),
     // A new account's own sign-up confirmation keeps the password the admin set for it.
     ...(target.bindPassword ? { pw: await credentialFingerprint(ctx, target.user.id) } : {}),
   });
@@ -319,6 +326,9 @@ async function linkTarget(
   address: string;
   verificationType: string;
   newValue?: string;
+  changeId?: string;
+  half?: "current" | "new";
+  oldValue?: string;
   /** The code is the new account's sign-up confirmation, bound to the password set with it. */
   bindPassword?: boolean;
 }> {
@@ -376,6 +386,48 @@ async function linkTarget(
       const user = known();
       const newEmail = normalizeEmail(str(body, "new_email"));
       if (!newEmail) throw fail.validation("new_email is required");
+      const taken = await ctx.adapter.getUserByEmail(newEmail);
+      if (taken && taken.id !== user.id) {
+        throw new GoTrueError(
+          422,
+          "email_exists",
+          "A user with this email address has already been registered",
+        );
+      }
+      const current = user.email?.toLowerCase();
+      const twoAddress = ctx.options.secureEmailChange !== false &&
+        !!current && user.emailVerified !== undefined;
+      if (type === "email_change_current") {
+        if (!twoAddress || !current) {
+          throw fail.validation(
+            "email_change_current requires secure email change and a confirmed email",
+          );
+        }
+        const changeId = await sha256Hex(`admin-email-change:${user.id}:${current}:${newEmail}`);
+        return {
+          user,
+          kind: "email_change",
+          address: current,
+          verificationType: "email_change",
+          newValue: newEmail,
+          oldValue: current,
+          half: "current",
+          changeId,
+        };
+      }
+      if (twoAddress && current) {
+        const changeId = await sha256Hex(`admin-email-change:${user.id}:${current}:${newEmail}`);
+        return {
+          user,
+          kind: "email_change",
+          address: newEmail,
+          verificationType: "email_change",
+          newValue: newEmail,
+          oldValue: current,
+          half: "new",
+          changeId,
+        };
+      }
       return {
         user,
         kind: "email_change",

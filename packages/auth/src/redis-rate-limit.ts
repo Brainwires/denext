@@ -26,6 +26,16 @@ export type RedisRateLimitStoreOptions = RedisConnectionOptions;
 
 const DEFAULT_PREFIX = "denext:ratelimit:";
 
+/**
+ * Atomic decrement script: only decrements when the window hash still exists, has not passed
+ * `now`, and has `c > 0`. Never recreates an expired key or overwrites a newer window's TTL.
+ */
+const DECREMENT_LUA = "local r = redis.call('HGET', KEYS[1], 'r') " +
+  "if not r or tonumber(r) <= tonumber(ARGV[1]) then return 0 end " +
+  "local c = tonumber(redis.call('HGET', KEYS[1], 'c') or '0') " +
+  "if c <= 0 then return 0 end " +
+  "return redis.call('HINCRBY', KEYS[1], 'c', -1)";
+
 /** A window from an `HMGET c r` reply, or `undefined` when there is none or it closed. */
 function windowOf(reply: RedisReply, now: number): RateLimitWindow | undefined {
   if (!Array.isArray(reply) || reply[0] == null || reply[1] == null) return undefined;
@@ -48,6 +58,7 @@ export function redisRateLimitStore(
   const { client: redis, owned } = resolveRedis(options, "redisRateLimitStore");
   const p = options.prefix ?? DEFAULT_PREFIX;
   const keyOf = (key: string) => `${p}${key}`;
+  let evalSupported = true;
   /** Start a fresh window at 1 (the open one's reset time already passed). */
   const restart = async (k: string, resetAt: number): Promise<RateLimitWindow> => {
     await redis.transaction([
@@ -83,11 +94,36 @@ export function redisRateLimitStore(
     },
     async decrement(key) {
       const k = keyOf(key);
-      const window = windowOf(await redis.command("HMGET", k, "c", "r"), Date.now());
+      const now = Date.now();
+      if (evalSupported) {
+        try {
+          await redis.command("EVAL", DECREMENT_LUA, 1, k, now);
+          return;
+        } catch (error) {
+          if (error instanceof Error && /unknown command/i.test(error.message)) {
+            evalSupported = false;
+          } else {
+            throw error;
+          }
+        }
+      }
+      // Fallback for servers without EVAL: use `PEXPIREAT ... NX` so an old `resetAt` can NEVER
+      // overwrite a newer window's TTL (wiping an active lockout), and check inside the same
+      // transaction whether the window rolled over so a new window is never under-counted either.
+      const window = windowOf(await redis.command("HMGET", k, "c", "r"), now);
       if (!window || window.count <= 0) return;
-      // PEXPIREAT again: should the key have gone meanwhile, the hash HINCRBY recreates still
-      // expires with the window (reads clamp its count at 0).
-      await redis.transaction([["HINCRBY", k, "c", -1], ["PEXPIREAT", k, window.resetAt]]);
+      const replies = await redis.transaction([
+        ["HMGET", k, "c", "r"],
+        ["HINCRBY", k, "c", -1],
+        ["PEXPIREAT", k, window.resetAt, "NX"],
+      ]);
+      const live = windowOf(replies[0], Date.now());
+      if (live && live.resetAt !== window.resetAt) {
+        await redis.transaction([
+          ["HINCRBY", k, "c", 1],
+          ["PEXPIREAT", k, live.resetAt, "NX"],
+        ]);
+      }
     },
     async close() {
       if (owned) await redis.close();

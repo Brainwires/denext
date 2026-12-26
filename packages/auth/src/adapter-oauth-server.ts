@@ -73,8 +73,11 @@ export interface OAuthAuthorizationRecord {
   nonce?: string;
   /** The PKCE S256 challenge. */
   codeChallenge: string;
-  /** `pending` → `approved` (a code was issued) or `denied`; `approved` → `used`. */
-  status: "pending" | "approved" | "denied" | "used";
+  /**
+   * `pending` → `approved` (a code was issued) or `denied`; `approved` → `exchanging` → `used`
+   * (or `replayed` when a concurrent replay hits the exchange before it settles).
+   */
+  status: "pending" | "approved" | "denied" | "exchanging" | "used" | "replayed";
   /** SHA-256 (hex) of the authorization code, once approved. */
   codeHash?: string;
   /** The session family the code was exchanged for (revoked when the code is replayed). */
@@ -145,8 +148,11 @@ export interface OAuthServerAdapter {
   ): MaybePromise<{ clients: OAuthClientRecord[]; total: number }>;
   /** Replace a stored client (a no-op for an unknown id). */
   updateOAuthClient?(client: OAuthClientRecord): MaybePromise<void>;
-  /** Delete a client with its authorizations, consents and session links. */
-  deleteOAuthClient?(id: string): MaybePromise<void>;
+  /**
+   * Delete a client with its authorizations, consents and session links, optionally returning
+   * the session ids whose links were removed so callers can revoke them after the delete.
+   */
+  deleteOAuthClient?(id: string): MaybePromise<void | string[]>;
   /** Store a new authorization request (expired ones may be reclaimed on the way). */
   createOAuthAuthorization?(record: OAuthAuthorizationRecord): MaybePromise<void>;
   /** An authorization request by id, exactly as stored (expired ones included). */
