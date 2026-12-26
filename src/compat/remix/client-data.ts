@@ -114,37 +114,40 @@ async function responseBody(res: Response): Promise<unknown> {
   return type.includes("json") ? await res.json() : await res.text();
 }
 
+/** Pure settled outcome of a client loader/action before side effects (navigation/state) run. */
+type SettledOutcome =
+  | { kind: "data"; data: unknown }
+  | { kind: "redirect"; to: string }
+  | { kind: "error"; value: unknown };
+
 /**
- * A client loader/action result as route data: a `data()` wrapper unwraps, a redirect
- * `Response` navigates (the data is `undefined`), any other `Response` yields its body.
+ * Pure settlement for a client loader/action return value: a `data()` wrapper unwraps, a
+ * redirect `Response` resolves to `{ kind: "redirect", to }` (never triggering side effects
+ * before liveness is verified), any other `Response` yields its body.
  */
-async function settleResult(value: unknown): Promise<unknown> {
-  if (value instanceof DataWithResponseInit) return value.data;
-  if (!(value instanceof Response)) return value;
+async function resolveResult(value: unknown): Promise<SettledOutcome> {
+  if (value instanceof DataWithResponseInit) return { kind: "data", data: value.data };
+  if (!(value instanceof Response)) return { kind: "data", data: value };
   const to = redirectTarget(value);
-  if (to === null) return await responseBody(value);
-  navigate(to);
-  return undefined;
+  if (to !== null) return { kind: "redirect", to };
+  return { kind: "data", data: await responseBody(value) };
 }
 
 /**
- * A thrown client loader error as the route error: a thrown `Response` becomes the error
- * response `isRouteErrorResponse` recognizes; a thrown redirect navigates instead (null).
+ * Pure settlement for a thrown client loader error: a thrown `Response` becomes the error
+ * response `isRouteErrorResponse` recognizes, or `{ kind: "redirect", to }` for 3xx.
  */
-async function settleError(error: unknown): Promise<{ value: unknown } | null> {
-  if (!(error instanceof Response)) return { value: error };
+async function resolveError(error: unknown): Promise<SettledOutcome> {
+  if (!(error instanceof Response)) return { kind: "error", value: error };
   const to = redirectTarget(error);
-  if (to !== null) {
-    navigate(to);
-    return null;
-  }
+  if (to !== null) return { kind: "redirect", to };
   const value = {
     status: error.status,
     statusText: error.statusText,
     data: await responseBody(error),
     __remixErrorResponse: true,
   };
-  return { value };
+  return { kind: "error", value };
 }
 
 /** The `serverLoader` / `serverAction` of a route without one: RR's error. */
@@ -168,8 +171,8 @@ function hydrates(o: ClientRouteDataOptions): boolean {
 interface LoadState {
   data: unknown;
   fallback: boolean;
-  /** A client loader failure, rethrown during render to reach the route's ErrorBoundary. */
-  error?: { value: unknown };
+  /** A client loader failure scoped to the `(loaderData, paramsKey)` run that produced it. */
+  error?: { value: unknown; loaderData: unknown; paramsKey: string };
 }
 
 /**
@@ -198,29 +201,51 @@ export function useClientRouteData(o: ClientRouteDataOptions): ClientRouteData {
     if (initial && !mountedByNavigation.current && !hydrate) return;
     let live = true;
     const controller = new AbortController();
+    const applyOutcome = (outcome: SettledOutcome) => {
+      if (!live || controller.signal.aborted) return;
+      if (outcome.kind === "redirect") {
+        navigate(outcome.to);
+        return;
+      }
+      if (outcome.kind === "error") {
+        setState({
+          data: undefined,
+          fallback: false,
+          error: { value: outcome.value, loaderData: o.loaderData, paramsKey },
+        });
+        return;
+      }
+      setState({ data: outcome.data, fallback: false });
+    };
     loadOnce(o, controller.signal).then(
-      (data) => live && setState({ data, fallback: false }),
-      async (thrown) => {
-        const error = await settleError(thrown);
-        if (live && error) setState({ data: undefined, fallback: false, error });
-      },
+      applyOutcome,
+      async (thrown) => applyOutcome(await resolveError(thrown)),
     );
     return () => {
       live = false;
       controller.abort();
     };
   }, [o.loaderData, paramsKey]);
-  if (state.error) throw state.error.value;
+  if (
+    state.error &&
+    state.error.paramsKey === paramsKey &&
+    Object.is(state.error.loaderData, o.loaderData)
+  ) {
+    throw state.error.value;
+  }
   return { data: o.clientLoader ? state.data : o.loaderData, fallback: state.fallback };
 }
 
 /** One client load: the route's `clientLoader`, or (SPA mode without one) its server data. */
-async function loadOnce(o: ClientRouteDataOptions, signal: AbortSignal): Promise<unknown> {
-  if (!o.clientLoader) return o.loaderData;
+async function loadOnce(
+  o: ClientRouteDataOptions,
+  signal: AbortSignal,
+): Promise<SettledOutcome> {
+  if (!o.clientLoader) return { kind: "data", data: o.loaderData };
   const serverLoader = <T>() =>
     o.hasServerLoader ? Promise.resolve(o.loaderData as T) : missingServer("loader", o.id);
   const request = new Request(currentUrl(), { signal });
-  return await settleResult(await o.clientLoader({ request, params: o.params, serverLoader }));
+  return await resolveResult(await o.clientLoader({ request, params: o.params, serverLoader }));
 }
 
 /**
@@ -246,6 +271,13 @@ export function useClientRouteAction(
     const request = new Request(currentUrl(), { method: "POST", body: formData });
     const runServer = <T>() =>
       serverAction ? serverAction(formData) as Promise<T> : missingServer("action", id);
-    return await settleResult(await clientAction({ request, params, serverAction: runServer }));
+    const outcome = await resolveResult(
+      await clientAction({ request, params, serverAction: runServer }),
+    );
+    if (outcome.kind === "redirect") {
+      navigate(outcome.to);
+      return undefined;
+    }
+    return outcome.kind === "data" ? outcome.data : undefined;
   }, [id, serverAction, paramsKey, clientAction]);
 }

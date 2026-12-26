@@ -79,6 +79,22 @@ export interface FreshModule {
 /** The Fresh state of each request, keyed by its denext request context. */
 const requests = new WeakMap<object, FreshRequest>();
 
+/** Per-request memo key storing `fr.token` so browser-safe middleware (`csp`) can verify continue responses. */
+const CONTINUE_TOKEN_KEY = Symbol.for("denext.fresh.continueToken");
+
+/** Associate a `ctx.render()` / `ctx.renderNotFound()` stand-in Response with its exact outcome. */
+const responseOutcomes = new WeakMap<
+  Response,
+  { outcome: FreshOutcome; explicitStatus: boolean }
+>();
+
+/** Look up the outcome attached to a `ctx.render()` / `ctx.renderNotFound()` stand-in Response. */
+export function outcomeOf(
+  res: Response,
+): { outcome: FreshOutcome; explicitStatus: boolean } | undefined {
+  return responseOutcomes.get(res);
+}
+
 /**
  * The Fresh state of the current request: the one the middleware created, else a new one built
  * from the request (a request no middleware ran for, such as an export render).
@@ -92,7 +108,10 @@ export function freshRequest(v1 = false): FreshRequest {
   if (existing) return existing;
   const request = rc?.request ?? new Request("http://localhost/");
   const fr = createFreshRequest(request, v1);
-  if (rc) requests.set(rc, fr);
+  if (rc) {
+    requests.set(rc, fr);
+    rc.memo.set(CONTINUE_TOKEN_KEY, new Map([["token", fr.token]]));
+  }
   return fr;
 }
 
@@ -111,7 +130,10 @@ export function createFreshRequest(request: Request, v1: boolean): FreshRequest 
   };
   fr.ctx = new Context(request, fr, v1);
   const rc = currentContext();
-  if (rc) requests.set(rc, fr);
+  if (rc) {
+    requests.set(rc, fr);
+    rc.memo.set(CONTINUE_TOKEN_KEY, new Map([["token", fr.token]]));
+  }
   return fr;
 }
 
@@ -260,12 +282,13 @@ export class Context<State = Record<string, unknown>, Data = unknown> {
    * @returns The response the page renders as.
    */
   render(value?: unknown, init?: ResponseInit): Promise<Response> {
-    if (!this.#v1 && (value === null || isElement(value))) {
-      this.#fr.outcome = { kind: "vnode", vnode: value as VNode | null };
-    } else {
-      this.#fr.outcome = { kind: "page", data: value };
-    }
-    return Promise.resolve(continueResponse(this.#fr, init?.status, init?.headers));
+    const outcome: FreshOutcome = !this.#v1 && (value === null || isElement(value))
+      ? { kind: "vnode", vnode: value as VNode | null }
+      : { kind: "page", data: value };
+    this.#fr.outcome = outcome;
+    const res = continueResponse(this.#fr, init?.status, init?.headers);
+    responseOutcomes.set(res, { outcome, explicitStatus: init?.status !== undefined });
+    return Promise.resolve(res);
   }
 
   /**
@@ -274,8 +297,11 @@ export class Context<State = Record<string, unknown>, Data = unknown> {
    * @returns The response the not-found page renders as.
    */
   renderNotFound(): Promise<Response> {
-    this.#fr.outcome = { kind: "error", error: new HttpError(404), status: 404 };
-    return Promise.resolve(continueResponse(this.#fr, 404));
+    const outcome: FreshOutcome = { kind: "error", error: new HttpError(404), status: 404 };
+    this.#fr.outcome = outcome;
+    const res = continueResponse(this.#fr, 404);
+    responseOutcomes.set(res, { outcome, explicitStatus: true });
+    return Promise.resolve(res);
   }
 
   /**

@@ -84,18 +84,19 @@ interface FiberSignalSub {
   fiber: Fiber;
   readonly signals: Set<Signal<unknown>>;
   readonly renderSignals: Set<Signal<unknown>>;
-  unmountHooked: boolean;
   disposed: boolean;
   dispose(): void;
 }
 
 /** Component subscriptions keyed by either buffer of a fiber pair. */
 const fiberSubs = new WeakMap<Fiber, FiberSignalSub>();
+/** Per-fiber-buffer unmount hook tracking so double-buffer swaps never drop unmount cleanup. */
+const hookedFibers = new WeakSet<Fiber>();
 
 /** Install an unmount cleanup on `fiber` (without clobbering any existing ref) so unmount drops all signals immediately. */
 function attachUnmountHook(fiber: Fiber, sub: FiberSignalSub): void {
-  if (sub.unmountHooked) return;
-  sub.unmountHooked = true;
+  if (hookedFibers.has(fiber)) return;
+  hookedFibers.add(fiber);
   const prevRef = fiber.attachedRef;
   const prevCleanup = fiber.refCleanup;
   if (prevRef == null) {
@@ -119,7 +120,6 @@ function fiberSubOf(fiber: Fiber): FiberSignalSub {
       fiber,
       signals: new Set(),
       renderSignals: new Set(),
-      unmountHooked: false,
       disposed: false,
       dispose() {
         if (this.disposed) return;
@@ -172,6 +172,7 @@ function flushPendingRenders(): void {
   const renders = pendingRenders;
   pendingRenders = spareRenders ?? new Set();
   spareRenders = null;
+  batchDepth++;
   try {
     for (const sub of renders) {
       if (!sub.disposed) rerender(sub.fiber);
@@ -179,6 +180,7 @@ function flushPendingRenders(): void {
   } finally {
     renders.clear();
     spareRenders = renders;
+    batchDepth--;
   }
 }
 
@@ -189,27 +191,49 @@ function flushPendingEffects(): void {
   pendingEffects = spareEffects ?? new Set();
   spareEffects = null;
   batchDepth++;
+  let firstError: unknown;
+  let hasError = false;
   try {
-    for (const e of effects) e._runIfChanged();
+    for (const e of effects) {
+      try {
+        e._runIfChanged();
+      } catch (err) {
+        if (!hasError) {
+          firstError = err;
+          hasError = true;
+        }
+      }
+    }
   } finally {
     effects.clear();
     spareEffects = effects;
     batchDepth--;
   }
+  if (hasError) throw firstError;
 }
 
 /** Run the queued effects and re-renders (the outermost batch closed). */
 function flush(): void {
   let rounds = 0;
+  let firstError: unknown;
+  let hasError = false;
   while (pendingEffects.size > 0 || pendingRenders.size > 0) {
     if (++rounds > MAX_FLUSH_ROUNDS) {
       pendingEffects.clear();
       pendingRenders.clear();
       throw new Error("denext/signals: effects kept changing the signals they read (a cycle)");
     }
-    flushPendingRenders();
-    flushPendingEffects();
+    try {
+      flushPendingRenders();
+      flushPendingEffects();
+    } catch (err) {
+      if (!hasError) {
+        firstError = err;
+        hasError = true;
+      }
+    }
   }
+  if (hasError) throw firstError;
 }
 
 // ── Signal ───────────────────────────────────────────────────────────────────
@@ -327,6 +351,7 @@ export class Signal<T = unknown> {
 
   /** @internal Record this signal as a source of `comp` for its current evaluation epoch. */
   _trackComputation(comp: Computation): void {
+    if (comp instanceof EffectImpl && comp._disposed) return;
     const slot = comp._sources.get(this as Signal<unknown>);
     if (slot !== undefined) {
       slot.v = this._version;
@@ -542,6 +567,7 @@ class ComputedImpl<T> extends Signal<T> implements Computation {
   _seen = 0;
   _fn: () => T;
   _dirty = true;
+  _evaluating = false;
   _initialized = false;
   _hasError = false;
   _error: unknown = undefined;
@@ -552,8 +578,14 @@ class ComputedImpl<T> extends Signal<T> implements Computation {
   }
 
   override get value(): T {
-    this._refresh();
-    this._track();
+    if (this._evaluating) {
+      throw new Error("denext/signals: cycle detected in computed");
+    }
+    try {
+      this._refresh();
+    } finally {
+      if (evaluating !== this) this._track();
+    }
     if (this._hasError) throw this._error;
     return this._value;
   }
@@ -563,18 +595,25 @@ class ComputedImpl<T> extends Signal<T> implements Computation {
   }
 
   override peek(): T {
+    if (this._evaluating) {
+      throw new Error("denext/signals: cycle detected in computed");
+    }
     this._refresh();
     if (this._hasError) throw this._error;
     return this._value;
   }
 
   _refresh(): void {
-    if (!this._dirty) return;
-    if (this._initialized && !this._hasError && !sourcesChanged(this)) {
-      this._dirty = false;
-      return;
+    if (this._evaluating) {
+      throw new Error("denext/signals: cycle detected in computed");
     }
+    if (!this._dirty) return;
+    this._evaluating = true;
     try {
+      if (this._initialized && !this._hasError && !sourcesChanged(this)) {
+        this._dirty = false;
+        return;
+      }
       const next = evaluate(this, this._fn);
       this._dirty = false;
       if (this._hasError || !this._initialized || !Object.is(next, this._value)) {
@@ -588,9 +627,12 @@ class ComputedImpl<T> extends Signal<T> implements Computation {
       this._dirty = false;
       this._hasError = true;
       this._error = err;
+      this._value = undefined as T;
       this._initialized = true;
       this._version++;
       throw err;
+    } finally {
+      this._evaluating = false;
     }
   }
 
@@ -630,8 +672,16 @@ class EffectImpl implements Computation {
   }
 
   _run(): void {
+    if (this._disposed) return;
     this._runCleanup();
+    if (this._disposed) return;
     const result = evaluate(this, this._fn);
+    if (this._disposed) {
+      for (const source of this._sources.keys()) source._untarget(this);
+      this._sources.clear();
+      if (typeof result === "function") untracked(result as () => void);
+      return;
+    }
     if (typeof result === "function") this._cleanup = result as () => void;
   }
 

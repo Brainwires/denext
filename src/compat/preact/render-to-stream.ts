@@ -96,15 +96,35 @@ class PreactBoundaries {
     this.marker = `\u0000dnx-pb:${a.toString(16)}${b.toString(16)}:`;
   }
 
-  open(id: string, scopes: ProviderScope[]): ProviderScope[] {
-    const slot = { fallback: "", settled: null, suspended: false } as BoundarySlot;
+  openAndTrack(
+    id: string,
+    scopes: ProviderScope[],
+    startRender: (holeScopes: ProviderScope[]) => Promise<SettledHole>,
+  ): Promise<SettledHole> {
+    const holeScopes = [...scopes, new Map([[PREACT_BOUNDARY, id]])];
+    let done!: Promise<SettledHole>;
+    const slot: BoundarySlot = {
+      get done() {
+        return done;
+      },
+      set done(p: Promise<SettledHole>) {
+        done = p;
+      },
+      fallback: "",
+      settled: null,
+      suspended: false,
+    };
     this.slots.set(id, slot);
     this.inFlight.add(slot);
-    return [...scopes, new Map([[PREACT_BOUNDARY, id]])];
-  }
-
-  track(id: string, render: Promise<SettledHole>): Promise<SettledHole> {
-    const slot = this.slots.get(id)!;
+    let render: Promise<SettledHole>;
+    try {
+      render = startRender(holeScopes);
+    } catch (err) {
+      this.releaseSlot(slot);
+      slot.settled = { id, html: "", ok: false };
+      slot.done = Promise.resolve(slot.settled);
+      throw err;
+    }
     slot.done = render.then(async (settled) => {
       this.releaseSlot(slot);
       if (slot.suspended) await nextMacrotask();
@@ -177,13 +197,34 @@ class PreactBoundaries {
   }
 }
 
-class PreactStreamRenderer extends VNodeRenderer<string> {
-  private nextId = 0;
-  readonly active = new Set<Promise<SettledHole>>();
-  readonly boundaries = new PreactBoundaries();
+interface PreactSharedState {
+  nextId: number;
+  readonly active: Set<Promise<SettledHole>>;
+  readonly boundaries: PreactBoundaries;
+}
 
-  constructor(private readonly onHoleError?: (error: unknown) => void) {
-    super();
+class PreactStreamRenderer extends VNodeRenderer<string> {
+  readonly shared: PreactSharedState;
+
+  constructor(
+    private readonly onHoleError?: (error: unknown) => void,
+    shared?: PreactSharedState,
+    idPrefix = "",
+  ) {
+    super(idPrefix);
+    this.shared = shared ?? {
+      nextId: 0,
+      active: new Set<Promise<SettledHole>>(),
+      boundaries: new PreactBoundaries(),
+    };
+  }
+
+  get active(): Set<Promise<SettledHole>> {
+    return this.shared.active;
+  }
+
+  get boundaries(): PreactBoundaries {
+    return this.shared.boundaries;
   }
 
   renderChildren(children: VNodeChildren, scopes: ProviderScope[]): string | Promise<string> {
@@ -236,12 +277,19 @@ class PreactStreamRenderer extends VNodeRenderer<string> {
     fallback: VNodeChildren,
     scopes: ProviderScope[],
   ): Promise<string> {
-    const parentScope = this.ids.scope;
-    this.ids.scope = boundaryScope;
+    // Isolate each fallback in its own child renderer/IdScope so concurrent async fallbacks
+    // never clobber `this.ids.scope` across `await`.
+    const child = new PreactStreamRenderer(
+      this.onHoleError,
+      this.shared,
+      scopePrefix(boundaryScope),
+    );
+    child.ids.scope = boundaryScope;
     try {
-      return this.boundaries.recordFallback(id, await this.renderChildren(fallback, scopes));
+      const html = await child.renderChildren(fallback, scopes);
+      return this.boundaries.recordFallback(id, html);
     } finally {
-      this.ids.scope = parentScope;
+      child.release();
     }
   }
 
@@ -249,24 +297,27 @@ class PreactStreamRenderer extends VNodeRenderer<string> {
     props: Record<string, unknown>,
     scopes: ProviderScope[],
   ): Promise<string> {
-    const id = `dnx${this.nextId++}`;
+    const id = `dnx${this.shared.nextId++}`;
     const boundaryScope = enterScope(this.ids.scope);
-    const holeScope = rootScope(scopePrefix(boundaryScope));
-    const holeScopes = this.boundaries.open(id, scopes);
-    const render: Promise<SettledHole> = this
-      .resolve(props.children as VNodeChildren, holeScopes, holeScope)
-      .then(
-        (html) => {
-          this.release();
-          return { id, html, ok: true };
-        },
-        (err) => {
-          this.release();
-          this.onHoleError?.(err);
-          return { id, html: "", ok: false };
-        },
-      );
-    this.active.add(this.boundaries.track(id, render));
+    const holePrefix = scopePrefix(boundaryScope);
+    const holeScope = rootScope(holePrefix);
+    const done = this.boundaries.openAndTrack(id, scopes, (holeScopes) => {
+      const holeRenderer = new PreactStreamRenderer(this.onHoleError, this.shared, holePrefix);
+      return holeRenderer
+        .resolve(props.children as VNodeChildren, holeScopes, holeScope)
+        .then(
+          (html) => {
+            holeRenderer.release();
+            return { id, html, ok: true };
+          },
+          (err) => {
+            holeRenderer.release();
+            this.onHoleError?.(err);
+            return { id, html: "", ok: false };
+          },
+        );
+    });
+    this.active.add(done);
     return this.renderFallbackInScope(id, boundaryScope, props.fallback as VNodeChildren, scopes);
   }
 
@@ -335,11 +386,49 @@ export function createPreactStream(
       onAbort = null;
     }
   };
+  type StreamPhase =
+    | "rendering-shell"
+    | "shell-ready"
+    | "streaming-holes"
+    | "closed"
+    | "cancelled"
+    | "aborted"
+    | "errored";
+  const st: {
+    phase: StreamPhase;
+    streamFinished: boolean;
+    allReadyFinished: boolean;
+  } = {
+    phase: "rendering-shell",
+    streamFinished: false,
+    allReadyFinished: false,
+  };
+  const currentPhase = (): StreamPhase => st.phase;
+  const maybeCleanupAbort = () => {
+    const p = currentPhase();
+    if (
+      (st.streamFinished && st.allReadyFinished) ||
+      p === "cancelled" ||
+      p === "aborted" ||
+      p === "errored"
+    ) {
+      cleanupAbort();
+    }
+  };
+  const abortReason = () => signal?.reason ?? new DOMException("Aborted", "AbortError");
+
   if (signal) {
     onAbort = () => {
       onAbort = null;
+      const p = currentPhase();
+      const wasRenderingShell = p === "rendering-shell";
+      if (p !== "closed" && p !== "cancelled" && p !== "errored") {
+        st.phase = "aborted";
+      }
       stopped.resolve(undefined);
-      allReady.reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+      const reason = abortReason();
+      if (wasRenderingShell) shellReady.reject(reason);
+      allReady.reject(reason);
     };
     if (signal.aborted) onAbort();
     else signal.addEventListener("abort", onAbort, { once: true });
@@ -349,30 +438,41 @@ export function createPreactStream(
   const streamed = new Set<Promise<SettledHole>>();
   let shell: string | null = null;
   let heldClose = "";
-  let cancelled = false;
-  let closed = false;
 
   const trackAllReady = async () => {
-    while (renderer.active.size > 0 && !cancelled && !signal?.aborted) {
+    while (
+      renderer.active.size > 0 &&
+      currentPhase() !== "cancelled" &&
+      currentPhase() !== "aborted" &&
+      !signal?.aborted
+    ) {
       await Promise.race([takeSettled(renderer.active), aborted]);
     }
-    cleanupAbort();
-    if (!signal?.aborted) allReady.resolve();
+    st.allReadyFinished = true;
+    maybeCleanupAbort();
+    if (currentPhase() !== "aborted" && !signal?.aborted) allReady.resolve();
   };
 
   const write = (controller: ReadableStreamDefaultController<Uint8Array>, text: string) =>
     controller.enqueue(encoder.encode(text));
 
   const finish = (controller: ReadableStreamDefaultController<Uint8Array>) => {
-    if (closed || cancelled) return;
-    closed = true;
+    const p = currentPhase();
+    if (p === "closed" || p === "cancelled" || p === "errored" || st.streamFinished) return;
+    st.streamFinished = true;
+    if (p !== "aborted") st.phase = "closed";
     if (heldClose) write(controller, heldClose);
     controller.close();
-    cleanupAbort();
+    maybeCleanupAbort();
   };
 
   const flushShell = (controller: ReadableStreamDefaultController<Uint8Array>, raw: string) => {
-    if (cancelled) return;
+    const p = currentPhase();
+    if (p === "cancelled" || p === "errored" || p === "closed") return;
+    if (p === "aborted" || signal?.aborted) {
+      finish(controller);
+      return;
+    }
     const body = renderer.boundaries.expand(raw, streamed);
     const runtime = streamed.size > 0 ? swapScript(options.nonce) : "";
     const doc = runtime ? splitDocumentTail(body) : null;
@@ -383,35 +483,92 @@ export function createPreactStream(
       write(controller, `${body}${runtime}`);
     }
     if (streamed.size === 0) finish(controller);
+    else st.phase = "streaming-holes";
   };
 
   const flushNext = async (controller: ReadableStreamDefaultController<Uint8Array>) => {
-    if (cancelled || signal?.aborted) {
-      if (!cancelled) finish(controller);
+    const p0 = currentPhase();
+    if (p0 === "cancelled" || p0 === "errored" || p0 === "closed") return;
+    if (p0 === "aborted" || signal?.aborted) {
+      finish(controller);
       return;
     }
-    while (streamed.size > 0 && !cancelled && !signal?.aborted) {
+    while (
+      streamed.size > 0 &&
+      currentPhase() !== "cancelled" &&
+      currentPhase() !== "aborted" &&
+      !signal?.aborted
+    ) {
       const hole = await Promise.race([takeSettled(streamed), aborted]);
-      if (cancelled || signal?.aborted) break;
+      if (currentPhase() === "cancelled" || currentPhase() === "aborted" || signal?.aborted) break;
       if (!hole) break;
       if (hole.ok) {
         write(controller, `<template data-dnx-r="${hole.id}">${hole.html}</template>`);
         return;
       }
     }
-    if (!cancelled) finish(controller);
+    if (currentPhase() !== "cancelled" && currentPhase() !== "errored") finish(controller);
   };
 
   const readable = new ReadableStream<Uint8Array>({
     async start(controller) {
       try {
-        const rendered = await renderer.resolve(vnode, []);
-        await renderer.boundaries.waitShellPass();
+        if (currentPhase() === "aborted" || signal?.aborted) {
+          const reason = abortReason();
+          st.allReadyFinished = true;
+          st.streamFinished = true;
+          cleanupAbort();
+          shellReady.reject(reason);
+          allReady.reject(reason);
+          controller.error(reason);
+          return;
+        }
+        const renderPromise = renderer.resolve(vnode, []);
+        renderPromise.catch(() => {});
+        const rendered = await Promise.race([renderPromise, aborted]);
+        if (currentPhase() === "cancelled") {
+          st.allReadyFinished = true;
+          st.streamFinished = true;
+          cleanupAbort();
+          return;
+        }
+        if (currentPhase() === "aborted" || signal?.aborted || rendered === undefined) {
+          const reason = abortReason();
+          st.allReadyFinished = true;
+          st.streamFinished = true;
+          cleanupAbort();
+          shellReady.reject(reason);
+          allReady.reject(reason);
+          controller.error(reason);
+          return;
+        }
+        await Promise.race([renderer.boundaries.waitShellPass(), aborted]);
+        if (currentPhase() === "cancelled") {
+          st.allReadyFinished = true;
+          st.streamFinished = true;
+          cleanupAbort();
+          return;
+        }
+        if (currentPhase() === "aborted" || signal?.aborted) {
+          const reason = abortReason();
+          st.allReadyFinished = true;
+          st.streamFinished = true;
+          cleanupAbort();
+          shellReady.reject(reason);
+          allReady.reject(reason);
+          controller.error(reason);
+          return;
+        }
         shell = rendered;
+        st.phase = "shell-ready";
         shellReady.resolve();
         void trackAllReady();
       } catch (err) {
+        st.allReadyFinished = true;
+        st.streamFinished = true;
         cleanupAbort();
+        if (currentPhase() === "cancelled") return;
+        st.phase = "errored";
         options.onError?.(err);
         allReady.reject(err);
         shellReady.reject(err);
@@ -430,7 +587,9 @@ export function createPreactStream(
       await flushNext(controller);
     },
     cancel() {
-      cancelled = true;
+      st.phase = "cancelled";
+      st.streamFinished = true;
+      st.allReadyFinished = true;
       cleanupAbort();
       stopped.resolve(undefined);
       allReady.resolve();

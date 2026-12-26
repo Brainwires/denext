@@ -62,15 +62,26 @@ function shallowEqual(a: unknown, b: unknown): boolean {
   return true;
 }
 
-/** Apply queued setState partials onto the current state, returning the next state. */
-function applyPendingState(c: Any, i: ClassInternals, props: Any): Any {
+/** Compute the next state from queued setState partials without draining them yet. */
+function computePendingState(c: Any, i: ClassInternals, props: Any): {
+  next: Any;
+  consumed: number;
+} {
   let next = c.state;
-  for (const partial of i.pendingState) {
+  const consumed = i.pendingState.length;
+  for (let idx = 0; idx < consumed; idx++) {
+    const partial = i.pendingState[idx];
     const delta = typeof partial === "function" ? partial(next, props) : partial;
     if (delta != null) next = { ...next, ...delta };
   }
-  i.pendingState.length = 0;
-  return next;
+  return { next, consumed };
+}
+
+/** Tag class lifecycle effects so `setClassVisible(true)` only strips class update effects. */
+const CLASS_LIFECYCLE_EFFECT = Symbol("denext.classLifecycleEffect");
+function tagClassEffect(fn: () => void): () => void {
+  (fn as unknown as Record<symbol, boolean>)[CLASS_LIFECYCLE_EFFECT] = true;
+  return fn;
 }
 
 /** Run and clear queued setState/forceUpdate callbacks. */
@@ -118,10 +129,14 @@ function renderClassInstance(inst: ReconcilerInstance): ClassRenderResult {
   }
 
   const i = internals(c);
+  // Keep `i.inst` pointing at the active work-in-progress fiber after double-buffer swaps.
+  i.inst = inst;
   const prevProps = c.props;
   const prevState = c.state;
+  const prevForced = i.forced;
 
-  let nextState = applyPendingState(c, i, nextProps);
+  const { next: pendingNext, consumed } = computePendingState(c, i, nextProps);
+  let nextState = pendingNext;
   const gdsfp = Ctor.getDerivedStateFromProps;
   if (typeof gdsfp === "function") {
     const derived = gdsfp(nextProps, nextState);
@@ -129,9 +144,12 @@ function renderClassInstance(inst: ReconcilerInstance): ClassRenderResult {
   }
 
   if (!isMount && !i.forced && bailsOut(c, nextProps, nextState, prevProps, prevState)) {
+    i.pendingState.splice(0, consumed);
     c.props = nextProps;
     c.state = nextState;
-    flushCallbacks(i);
+    if (i.pendingCallbacks.length > 0) {
+      (inst.pendingEffects ??= []).push(tagClassEffect(() => flushCallbacks(i)));
+    }
     // A bailed class still swaps a changed ref, as React's finishClassComponent marks it first.
     queueRef(inst, c);
     return { vnode: null, bailed: true };
@@ -143,9 +161,20 @@ function renderClassInstance(inst: ReconcilerInstance): ClassRenderResult {
   x.__prevProps = prevProps;
   x.__prevState = prevState;
 
-  const vnode = c.render();
+  let vnode: unknown;
+  try {
+    vnode = c.render();
+  } catch (err) {
+    // Restore pre-render props/state/forced and retain queued `pendingState` when render
+    // throws or suspends so an aborted render never corrupts the instance.
+    c.props = prevProps;
+    c.state = prevState;
+    i.forced = prevForced;
+    throw err;
+  }
+  i.pendingState.splice(0, consumed);
   (inst.pendingEffects ??= []).push(
-    isMount ? mountEffect(c, i) : updateEffect(inst, c, i),
+    tagClassEffect(isMount ? mountEffect(c, i) : updateEffect(inst, c, i)),
   );
   queueRef(inst, c);
   return { vnode, bailed: false };
@@ -197,10 +226,12 @@ function setRef(s: HostState, ref: Any, c: unknown): void {
 /** Detach the attached ref: its returned cleanup, else a `null` call / `.current = null`. */
 function detachClassRef(s: HostState): void {
   const old = s.attachedRef as Any;
-  if (typeof s.refCleanup === "function") s.refCleanup();
+  const cleanup = s.refCleanup;
+  // Clear before invoking so a throwing cleanup can never be double-invoked.
+  s.refCleanup = s.attachedRef = undefined;
+  if (typeof cleanup === "function") cleanup();
   else if (typeof old === "function") old(null);
   else if (old != null) old.current = null;
-  s.refCleanup = s.attachedRef = undefined;
 }
 
 /** The instance's class fields, allocating the fiber's extension on first use. */
@@ -220,6 +251,7 @@ function bailsOut(c: Any, nextProps: Any, nextState: Any, prevProps: Any, prevSt
 function mountEffect(c: Any, i: ClassInternals): () => void {
   return () => {
     i.mounted = true;
+    i.phase = "mounted";
     if (typeof c.componentDidMount === "function") c.componentDidMount();
     flushCallbacks(i);
   };
@@ -250,11 +282,20 @@ function captureSnapshot(inst: ReconcilerInstance): void {
  * instance runs it: one already hidden (or mounted hidden) has none to undo.
  */
 function unmountClassInstance(inst: ReconcilerInstance): void {
+  disappearClassInstance(inst, "unmounted");
+}
+
+function disappearClassInstance(inst: ReconcilerInstance, nextPhase: "hidden" | "unmounted"): void {
   // The ref detaches BEFORE `componentWillUnmount`, as React's deletion / disappear does.
   detachClassRef(refState(inst));
   const c = inst.ext?.classInstance as Any;
-  if (!c || !internals(c).mounted) return;
-  internals(c).mounted = false;
+  if (!c) return;
+  const i = internals(c);
+  if (!i) return;
+  const wasMounted = i.mounted;
+  i.mounted = false;
+  i.phase = nextPhase;
+  if (!wasMounted) return;
   if (typeof c.componentWillUnmount === "function") c.componentWillUnmount();
 }
 
@@ -265,10 +306,19 @@ function unmountClassInstance(inst: ReconcilerInstance): void {
  * `componentDidMount` alone then, never the `componentDidUpdate` that render queued.
  */
 function setClassVisible(inst: ReconcilerInstance, visible: boolean): void {
+  if (!visible) return disappearClassInstance(inst, "hidden");
   const c = inst.ext?.classInstance as Any;
-  if (!visible) return unmountClassInstance(inst);
-  inst.pendingEffects = undefined;
-  if (!internals(c).mounted) mountEffect(c, internals(c))();
+  if (!c) return;
+  const i = internals(c);
+  if (!i) return;
+  i.inst = inst;
+  if (inst.pendingEffects) {
+    const remaining = inst.pendingEffects.filter(
+      (fn) => !(fn as unknown as Record<symbol, boolean>)[CLASS_LIFECYCLE_EFFECT],
+    );
+    inst.pendingEffects = remaining.length > 0 ? remaining : undefined;
+  }
+  if (!i.mounted) mountEffect(c, i)();
   setRef(refState(inst), (inst.vnode.props as Any)?.ref, c);
 }
 
@@ -296,8 +346,9 @@ function handleClassError(
     // (no state change) still handles the error, as in React.
     const derived = Ctor.getDerivedStateFromError(error);
     const i = internals(c);
+    i.inst = inst;
     if (derived != null) i.pendingState.push(derived);
-    getClassScheduleUpdate()(i.inst as Any);
+    getClassScheduleUpdate()(inst as Any);
     handled = true;
   }
   if (typeof c.componentDidCatch === "function") {

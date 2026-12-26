@@ -56,7 +56,16 @@ export async function composeMiddleware(
       return pending = dispatch(i + 1);
     };
     const result = await fns[i](args, next);
-    if (result instanceof Response) return result;
+    if (result instanceof Response) {
+      if (pending) {
+        pending.then((prev) => {
+          if (prev !== result && prev.body && !prev.body.locked) {
+            prev.body.cancel().catch(() => {});
+          }
+        }).catch(() => {});
+      }
+      return result;
+    }
     return await (pending ?? next());
   };
   return await dispatch(0);
