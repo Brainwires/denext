@@ -26,6 +26,7 @@ import {
   devOriginAllowed,
   devStateResponse,
   openInEditorResponse,
+  trackBackground,
 } from "./dev-endpoints.ts";
 import {
   devCacheResponse,
@@ -304,6 +305,7 @@ export function createDevHandler(st: DevState, appHandler: RequestHandler): Requ
   // first render, so no early page renders the main-thread fallback.
   const partytown = preparePartytown(st.paths.config, st.paths.projectDir, devPartytownDir(st))
     .catch((err) => console.warn(`denext: could not publish Partytown: ${err}`));
+  trackBackground(st, partytown.then(() => {}));
   const handle = devRequestHandler(st, appHandler);
   // A shell's `?__denext_platform=ios` is pinned in a cookie, so the page's module, Flight and
   // navigation requests resolve that target's platform files too. Outside every lock task: the

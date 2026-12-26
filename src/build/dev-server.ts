@@ -61,12 +61,20 @@ function serveDev(st: DevState, handler: (request: Request) => Promise<Response>
   // `options.signal` abort (the usual Ctrl-C stop under a controller), so `.denext/dev.json`
   // doesn't linger pointing at a dead server. Idempotent — safe to run on both paths.
   const cleanup = () => {
+    st.stopped = true;
+    st.disposeJobs?.();
+    st.disposeJobs = null;
     restoreConsole?.();
     removeDevInfo(paths.outDir);
   };
   options.signal?.addEventListener("abort", cleanup, { once: true });
   // The supervised services stop first (reverse start order), then the plugin teardowns.
-  const tornDown = server.finished.then(() => stopServices()).then(() => {
+  const tornDown = server.finished.then(() => {
+    st.stopped = true;
+    st.disposeJobs?.();
+    st.disposeJobs = null;
+    return stopServices();
+  }).then(() => {
     runPluginTeardown();
     releaseDefaultCacheStore();
     cleanup();

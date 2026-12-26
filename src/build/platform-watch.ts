@@ -164,18 +164,24 @@ export function watchProjectStructure(
   const arm = () => {
     if (stopped) return;
     const top = scannedTopDirs(root);
-    if (top.join("\n") === dirs) return;
-    dirs = top.join("\n");
+    const nextDirs = top.join("\n");
+    if (nextDirs === dirs) return;
     try {
       folders?.close();
     } catch { /* already closed */ }
     folders = null;
-    if (top.length === 0) return;
+    if (top.length === 0) {
+      dirs = "";
+      return;
+    }
     try {
       folders = Deno.watchFs(top, { recursive: true });
     } catch {
+      // Reset `dirs` so the next `arm()` retries instead of staying permanently blind.
+      dirs = "";
       return; // a folder vanished between the listing and the watch: the root event re-arms
     }
+    dirs = nextDirs;
     void consume(folders, report);
   };
   arm();
