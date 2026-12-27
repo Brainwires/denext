@@ -78,9 +78,13 @@ import { exists, walk } from "@std/fs";
 import { join, relative, resolve } from "@std/path";
 import { bumpVersion, REPO_ROOT, VERSION_RE } from "./bump-version.ts";
 import {
+  type CarryForwardDeps,
+  type CiVerdict,
   desktopCiVerdict,
   desktopWindowVerdict,
   e2eVerdict,
+  formatReleaseGateTable,
+  type GateEntry,
   nativePluginsVerdict,
   releaseCiHint,
   releaseCiVerdict,
@@ -451,16 +455,19 @@ function unreleasedEntries(text: string, marker: string): number {
 }
 
 async function main(): Promise<void> {
-  const { version, dry, confirmed, fullGate, resumeFrom, regate } = parseReleaseArgs();
+  const { version, dry, confirmed, fullGate, resumeFrom, regate, noCarryForward } =
+    parseReleaseArgs();
   const branch = await capture("git", "rev-parse", "--abbrev-ref", "HEAD");
   const tag = `v${version}`;
-  if (dry) return await dryRun(version, tag, branch);
+  if (dry) return await dryRun(version, tag, branch, noCarryForward);
   const target = { version, tag, branch };
   const resume = resumeFrom ?? await detectResume(target, realPublishDeps(REPO_ROOT));
-  if (resume) return await resumeRelease(target, resume, { confirmed, regate, fullGate });
+  if (resume) {
+    return await resumeRelease(target, resume, { confirmed, regate, fullGate, noCarryForward });
+  }
   await checkPreconditions(tag, branch);
   const base = await capture("git", "rev-parse", "HEAD");
-  await checkCi(branch, false, base);
+  await checkCi(branch, false, base, noCarryForward);
   await warnRevocationExpiry();
   await warnChannelExpiry();
   const runtimeRefusal = await checkBundledRuntime(version);
@@ -474,9 +481,14 @@ async function main(): Promise<void> {
 }
 
 /** `--dry`: preview steps 1–2 regardless of tree state; skip the gate; write nothing. */
-async function dryRun(version: string, tag: string, branch: string): Promise<void> {
+async function dryRun(
+  version: string,
+  tag: string,
+  branch: string,
+  noCarryForward = false,
+): Promise<void> {
   console.log(`\n=== Releasing denext ${version}  (dry run) ===\n`);
-  await checkCi(branch, true, await capture("git", "rev-parse", "HEAD"));
+  await checkCi(branch, true, await capture("git", "rev-parse", "HEAD"), noCarryForward);
   await warnRevocationExpiry();
   await warnChannelExpiry();
   const runtimeRefusal = await checkBundledRuntime(version);
@@ -534,6 +546,7 @@ function parseReleaseArgs(): {
   fullGate: boolean;
   resumeFrom: PublishStep | undefined;
   regate: boolean;
+  noCarryForward: boolean;
 } {
   const flags = new Set(Deno.args.filter((a) => a.startsWith("--")));
   const version = Deno.args.find((a, i) =>
@@ -542,7 +555,7 @@ function parseReleaseArgs(): {
   if (!version) {
     die(
       "usage: deno task release <version> [--confirm] [--dry] [--full-gate] " +
-        "[--resume-from <step> [--regate]]",
+        "[--no-carry-forward] [--resume-from <step> [--regate]]",
     );
   }
   if (!VERSION_RE.test(version!)) die(`"${version}" is not a valid semver (e.g. 2.0.0-rc.5)`);
@@ -559,6 +572,7 @@ function parseReleaseArgs(): {
     fullGate: flags.has("--full-gate"),
     resumeFrom,
     regate: flags.has("--regate"),
+    noCarryForward: flags.has("--no-carry-forward"),
   };
 }
 
@@ -570,7 +584,7 @@ function parseReleaseArgs(): {
 async function resumeRelease(
   target: { version: string; tag: string; branch: string },
   step: PublishStep,
-  opts: { confirmed: boolean; regate: boolean; fullGate: boolean },
+  opts: { confirmed: boolean; regate: boolean; fullGate: boolean; noCarryForward?: boolean },
 ): Promise<void> {
   console.log(`\n=== Resuming the release of denext ${target.version} at step "${step}" ===\n`);
   if (step === "commit") {
@@ -664,11 +678,11 @@ async function currentGateState(version: string, step: PublishStep): Promise<Gat
 async function requireGatePass(
   target: { version: string; tag: string; branch: string },
   step: PublishStep,
-  opts: { regate: boolean; fullGate: boolean },
+  opts: { regate: boolean; fullGate: boolean; noCarryForward?: boolean },
 ): Promise<void> {
   const current = await currentGateState(target.version, step);
   if (opts.regate) {
-    await checkCi(target.branch, false, current.base);
+    await checkCi(target.branch, false, current.base, opts.noCarryForward);
     const runtimeRefusal = await checkBundledRuntime(target.version);
     if (runtimeRefusal) die(`0c. ${runtimeRefusal}`);
     await checkCorpus(target.version);
@@ -926,25 +940,36 @@ async function checkPreviousReleaseMerged(): Promise<void> {
  * (scripts/release-ci.ts). A real run aborts
  * otherwise; `--dry` reports and goes on.
  */
-async function checkCi(branch: string, dry: boolean, sha: string): Promise<void> {
-  const verdicts = await Promise.all(
-    [
-      releaseCiVerdict,
-      desktopCiVerdict,
-      e2eVerdict,
-      desktopWindowVerdict,
-      nativePluginsVerdict,
-    ].map((check) =>
-      check(sha).catch((err: Error) => ({
+async function checkCi(
+  branch: string,
+  dry: boolean,
+  sha: string,
+  strict = false,
+): Promise<void> {
+  const carryForward: CarryForwardDeps | undefined = strict ? { strict: true } : undefined;
+  const checks: Array<[string, () => Promise<CiVerdict>]> = [
+    ["ci.yml", () => releaseCiVerdict(sha)],
+    ["desktop-ci.yml", () => desktopCiVerdict(sha, undefined, carryForward)],
+    ["e2e.yml", () => e2eVerdict(sha)],
+    ["desktop-window.yml", () => desktopWindowVerdict(sha, undefined, carryForward)],
+    ["native-plugins.yml", () => nativePluginsVerdict(sha, undefined, carryForward)],
+  ];
+  const entries: GateEntry[] = await Promise.all(
+    checks.map(async ([workflow, check]) => ({
+      workflow,
+      verdict: await check().catch((err: Error): CiVerdict => ({
         ok: false,
         reason: `could not ask GitHub (needs the GitHub CLI, logged in): ${err.message}`,
-        run: undefined,
-      }))
-    ),
+      })),
+    })),
   );
-  const lines = verdicts.map((v) => `${v.reason}${v.run ? ` — ${v.run.url}` : ""}`);
-  if (verdicts.every((v) => v.ok)) return console.log(`0. CI: ${lines.join("\n   ")}`);
-  const message = `CI gate: ${lines.join("\n  ")}\n  ${releaseCiHint(branch)}`;
+  const table = formatReleaseGateTable(entries)
+    .split("\n")
+    .map((l) => `   ${l}`)
+    .join("\n");
+  if (entries.every((e) => e.verdict.ok)) return console.log(`0. CI:\n${table}`);
+  const needed = entries.filter((e) => !e.verdict.ok).map((e) => e.workflow);
+  const message = `CI gate:\n${table}\n  ${releaseCiHint(branch, needed)}`;
   if (dry) return console.log(`0. ${message}\n   (a real run stops here)`);
   die(`${message}\nrelease aborted BEFORE any change.`);
 }

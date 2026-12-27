@@ -271,6 +271,7 @@
     "bench:pages": "deno run -A --v8-flags=--expose-gc --config deno.json bench/pages/run.ts",
     "bench:fiber-memory": "deno run -A --v8-flags=--expose-gc --config deno.json bench/fiber-memory/run.ts",
     "test": "deno run -A scripts/test-run.ts --ignore=tests/e2e/,tests/migration-bed/",
+    "test:affected": "deno run -A scripts/affected-tests.ts",
     "test:unit": "deno run -A scripts/test-run.ts --ignore=tests/e2e/,tests/migration-bed/,tests/integration/",
     "test:integration": "deno run -A scripts/test-run.ts tests/integration/",
     "test:stress": "deno run -A scripts/test-stress.ts",
@@ -308,6 +309,7 @@
     "doc-lint": "deno run -A scripts/doc-lint.ts",
     "release-check": "deno task check && deno task doc-lint && deno publish --dry-run",
     "bump": "deno run --allow-read --allow-write scripts/bump-version.ts",
+    "release:gate": "deno run -A scripts/release-gate.ts",
     "release": "deno run -A scripts/release.ts"
   },
   "compilerOptions": {

@@ -194,6 +194,21 @@ jobs:
         # The toolchain's checker: native TypeScript 7, as `denext check` and the dev overlay run it.
         run: deno check cli.ts mod.ts
 
+      - name: Unit tests (affected on development push)
+        # Fast feedback on intermediate `development` pushes (release-ci.ts never counts a
+        # `development` push run — PRs, `main` and release dispatches run the full suite below).
+        # Falls back to the full suite automatically if a global/config file changed or `before`
+        # is unavailable.
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/development' }}
+        run: |
+          before="${{ github.event.before }}"
+          if [ -n "$before" ] && ! [[ "$before" =~ ^0+$ ]]; then
+            git fetch --no-tags --depth=2 origin "$before" || true
+          fi
+          deno task test:affected --base "$before"
+        env:
+          DENEXT_TEST_GLEAM: ${{ steps.gleam-pin.outputs.path }}/gleam
+
       - name: Unit tests
         # Includes the security suites (security / safe-fetch / nextjs-cve-parity).
         # Excludes tests/e2e/ (real headless Chromium; `deno task test:e2e`) and
@@ -201,6 +216,7 @@ jobs:
         # --unstable-kv enables the Deno KV cache-store tests.
         # DENEXT_TEST_GLEAM: the pinned Gleam installed above, so the suites that compile real
         # Gleam run (and fail, rather than skip, if that install is broken).
+        if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/development') }}
         run: deno task test:unit
         env:
           DENEXT_TEST_GLEAM: ${{ steps.gleam-pin.outputs.path }}/gleam

@@ -3,25 +3,35 @@
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import {
+  CARRY_FORWARD_PIN_PATHS,
+  CARRY_FORWARD_WORKFLOWS,
   type CiJob,
   type CiRun,
+  defaultGitLastTouch,
   DESKTOP_CI_JOBS,
   DESKTOP_WINDOW_JOBS,
   desktopCiVerdict,
   desktopWindowVerdict,
   E2E_JOBS,
   e2eVerdict,
+  evaluateReleaseGate,
+  formatGateStatus,
+  formatReleaseGateTable,
   GATED_WORKFLOWS,
   NATIVE_PLUGINS_JOBS,
   nativePluginsVerdict,
+  parseWorkflowPushPaths,
   RELEASE_CI_JOBS,
   releaseCiHint,
   releaseCiVerdict,
   RUNTIME_COMPAT_JOBS,
   RUNTIME_COMPAT_MIN_LEGS,
   runtimeCompatVerdict,
+  toGitPathspec,
   unmetCiJobs,
+  workflowClosurePaths,
 } from "../scripts/release-ci.ts";
+import { parseGateArgs, runReleaseGate } from "../scripts/release-gate.ts";
 import { revocationResignDue } from "../src/build/runtime-revocations.ts";
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
@@ -557,4 +567,253 @@ Deno.test("runtime compat proof: its jobs are runtime-compat.yml's, and publish 
     new URL("../scripts/runtime-channel.ts", import.meta.url),
   );
   assertStringIncludes(publish, "runtimeCompatVerdict(view.jobs");
+});
+
+const ANCESTOR = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+/** Fake `gh` keyed by `(workflow, commit)` so HEAD and ancestor commits can return distinct runs. */
+function fakeGhByCommit(
+  runsByKey: Record<string, CiRun[]>,
+  jobsOf: Record<number, CiJob[]>,
+) {
+  const calls: string[][] = [];
+  const gh = (args: string[]) => {
+    calls.push(args);
+    if (args[1] === "list") {
+      const wf = args[args.indexOf("--workflow") + 1];
+      const sha = args[args.indexOf("--commit") + 1];
+      return Promise.resolve(runsByKey[`${wf}@${sha}`] ?? []);
+    }
+    return Promise.resolve({ jobs: jobsOf[Number(args[2])] ?? [] });
+  };
+  return { gh, calls };
+}
+
+Deno.test("carry-forward: passes when no closure input changed since a green ancestor", async () => {
+  const { gh } = fakeGhByCommit(
+    {
+      [`desktop-ci.yml@${ANCESTOR}`]: [
+        run(10, "push", "2026-10-06T10:00:00Z", "completed", ANCESTOR),
+      ],
+      [`desktop-window.yml@${ANCESTOR}`]: [
+        run(11, "workflow_dispatch", "2026-10-06T10:00:00Z", "completed", ANCESTOR),
+      ],
+      [`native-plugins.yml@${ANCESTOR}`]: [
+        run(12, "push", "2026-10-06T10:00:00Z", "completed", ANCESTOR),
+      ],
+    },
+    {
+      10: desktopJobs("success"),
+      11: namedJobs(DESKTOP_WINDOW_JOBS, "success"),
+      12: namedJobs(NATIVE_PLUGINS_JOBS, "success"),
+    },
+  );
+  const deps = { gitLastTouch: () => Promise.resolve(ANCESTOR) };
+
+  const dci = await desktopCiVerdict(SHA, gh, deps);
+  assert(dci.ok, dci.reason);
+  assertEquals(dci.carriedForwardFrom, ANCESTOR);
+  assertEquals(dci.run?.databaseId, 10);
+  assertStringIncludes(
+    dci.reason,
+    `desktop-ci.yml push run carried forward from ${ANCESTOR.slice(0, 12)}`,
+  );
+
+  const dwin = await desktopWindowVerdict(SHA, gh, deps);
+  assert(dwin.ok, dwin.reason);
+  assertEquals(dwin.carriedForwardFrom, ANCESTOR);
+  assertStringIncludes(
+    dwin.reason,
+    `desktop-window.yml workflow_dispatch run carried forward from ${ANCESTOR.slice(0, 12)}`,
+  );
+
+  const nplug = await nativePluginsVerdict(SHA, gh, deps);
+  assert(nplug.ok, nplug.reason);
+  assertEquals(nplug.carriedForwardFrom, ANCESTOR);
+  assertStringIncludes(
+    nplug.reason,
+    `native-plugins.yml push run carried forward from ${ANCESTOR.slice(0, 12)}`,
+  );
+
+  // `strict: true` refuses carry-forward and demands exact HEAD.
+  const strict = await desktopCiVerdict(SHA, gh, { ...deps, strict: true });
+  assert(!strict.ok);
+  assertEquals(strict.carriedForwardFrom, undefined);
+  assertStringIncludes(strict.reason, `no desktop-ci.yml run of ${SHA}`);
+});
+
+Deno.test("carry-forward: a red run on HEAD is NEVER masked by a green ancestor", async () => {
+  const { gh } = fakeGhByCommit(
+    {
+      [`desktop-ci.yml@${SHA}`]: [run(20, "push", "2026-10-06T12:00:00Z", "completed", SHA)],
+      [`desktop-ci.yml@${ANCESTOR}`]: [
+        run(10, "push", "2026-10-06T10:00:00Z", "completed", ANCESTOR),
+      ],
+    },
+    {
+      20: desktopJobs("success", { "desktop tests (ubuntu-latest)": "failure" }),
+      10: desktopJobs("success"),
+    },
+  );
+  let gitCalled = false;
+  const verdict = await desktopCiVerdict(SHA, gh, {
+    gitLastTouch: () => {
+      gitCalled = true;
+      return Promise.resolve(ANCESTOR);
+    },
+  });
+  assert(!verdict.ok, "red run on HEAD must fail");
+  assertEquals(gitCalled, false, "must not even consult git when HEAD already has a finished run");
+  assertEquals(verdict.carriedForwardFrom, undefined);
+  assertEquals(verdict.run?.databaseId, 20);
+  assertStringIncludes(verdict.reason, "desktop tests (ubuntu-latest): failure");
+});
+
+Deno.test("carry-forward: a red or missing run on lastTouch fails cleanly naming both commits", async () => {
+  const redAncestor = fakeGhByCommit(
+    {
+      [`desktop-window.yml@${ANCESTOR}`]: [
+        run(30, "push", "2026-10-06T10:00:00Z", "completed", ANCESTOR),
+      ],
+    },
+    {
+      30: namedJobs(DESKTOP_WINDOW_JOBS, "success", { "window test (macos-arm64)": "failure" }),
+    },
+  );
+  const red = await desktopWindowVerdict(SHA, redAncestor.gh, {
+    gitLastTouch: () => Promise.resolve(ANCESTOR),
+  });
+  assert(!red.ok);
+  assertStringIncludes(red.reason, SHA);
+  assertStringIncludes(red.reason, ANCESTOR.slice(0, 12));
+  assertStringIncludes(red.reason, "window test (macos-arm64): failure");
+
+  const missingAncestor = fakeGhByCommit({}, {});
+  const none = await nativePluginsVerdict(SHA, missingAncestor.gh, {
+    gitLastTouch: () => Promise.resolve(ANCESTOR),
+  });
+  assert(!none.ok);
+  assertStringIncludes(none.reason, SHA);
+  assertStringIncludes(none.reason, ANCESTOR.slice(0, 12));
+});
+
+Deno.test("carry-forward: runtime pin bump or workflow edit invalidates carry-forward", async () => {
+  // Every carry-forward workflow's closure ALWAYS includes its own YAML and both runtime pins.
+  for (const wf of CARRY_FORWARD_WORKFLOWS) {
+    const closure = await workflowClosurePaths(wf);
+    assert(closure !== null && closure.length > 0, `${wf} must have a non-empty closure`);
+    assert(closure.includes(`.github/workflows/${wf}`), `${wf} closure includes its own YAML`);
+    for (const pin of CARRY_FORWARD_PIN_PATHS) {
+      assert(closure.includes(pin), `${wf} closure includes runtime pin ${pin}`);
+    }
+  }
+
+  // Simulate HEAD touching `src/build/deno-toolchain-pin.json` (or workflow YAML): gitLastTouch
+  // receives those paths in `paths` and returns `SHA` (HEAD itself), so carry-forward refuses.
+  for (
+    const touched of [
+      "src/build/deno-toolchain-pin.json",
+      "src/build/desktop-runtime-pin.json",
+      ".github/workflows/native-plugins.yml",
+    ]
+  ) {
+    const { gh } = fakeGhByCommit(
+      {
+        [`native-plugins.yml@${ANCESTOR}`]: [
+          run(40, "push", "2026-10-06T10:00:00Z", "completed", ANCESTOR),
+        ],
+      },
+      { 40: namedJobs(NATIVE_PLUGINS_JOBS, "success") },
+    );
+    const verdict = await nativePluginsVerdict(SHA, gh, {
+      gitLastTouch: (_sha, paths) => Promise.resolve(paths.includes(touched) ? SHA : ANCESTOR),
+    });
+    assert(!verdict.ok, `touching ${touched} must invalidate carry-forward`);
+    assertEquals(verdict.carriedForwardFrom, undefined);
+    assertStringIncludes(verdict.reason, `no native-plugins.yml run of ${SHA}`);
+  }
+});
+
+Deno.test("carry-forward: parsing real workflow YAML paths works with real git log pathspecs", async () => {
+  assertEquals(toGitPathspec("src/desktop/**"), ":(glob)src/desktop/**");
+  assertEquals(toGitPathspec("src/build/desktop*.ts"), ":(glob)src/build/desktop*.ts");
+  assertEquals(toGitPathspec("!src/desktop/ignored.ts"), ":(exclude,glob)src/desktop/ignored.ts");
+  assertEquals(parseWorkflowPushPaths("on:\n  workflow_dispatch: {}\n"), null);
+
+  for (const wf of CARRY_FORWARD_WORKFLOWS) {
+    const closure = await workflowClosurePaths(wf);
+    assert(closure !== null && closure.length >= 5, `${wf} parsed closure`);
+    const lastTouch = await defaultGitLastTouch("HEAD", closure);
+    assert(
+      lastTouch !== null && /^[0-9a-f]{40}$/.test(lastTouch),
+      `${wf}: real git log returned valid commit SHA (got ${String(lastTouch)})`,
+    );
+  }
+});
+
+Deno.test("release gate: evaluates all 5 workflows, formats table, and dispatches only missing", async () => {
+  // ci.yml passes on HEAD; desktop-ci, desktop-window, native-plugins carry forward from ANCESTOR;
+  // e2e.yml has no run on HEAD -> ONLY e2e.yml needs dispatching!
+  const { gh } = fakeGhByCommit(
+    {
+      [`ci.yml@${SHA}`]: [run(1, "workflow_dispatch", "2026-10-06T12:00:00Z", "completed", SHA)],
+      [`desktop-ci.yml@${ANCESTOR}`]: [
+        run(2, "push", "2026-10-06T10:00:00Z", "completed", ANCESTOR),
+      ],
+      [`desktop-window.yml@${ANCESTOR}`]: [
+        run(3, "push", "2026-10-06T10:00:00Z", "completed", ANCESTOR),
+      ],
+      [`native-plugins.yml@${ANCESTOR}`]: [
+        run(4, "push", "2026-10-06T10:00:00Z", "completed", ANCESTOR),
+      ],
+    },
+    {
+      1: jobs("success"),
+      2: desktopJobs("success"),
+      3: namedJobs(DESKTOP_WINDOW_JOBS, "success"),
+      4: namedJobs(NATIVE_PLUGINS_JOBS, "success"),
+    },
+  );
+  const carryForward = { gitLastTouch: () => Promise.resolve(ANCESTOR) };
+  const entries = await evaluateReleaseGate(SHA, gh, carryForward);
+  assertEquals(entries.map((e) => e.workflow), [...GATED_WORKFLOWS]);
+  assertEquals(formatGateStatus(entries[0].verdict), "PASS (HEAD)");
+  assertEquals(formatGateStatus(entries[1].verdict), `CARRIED FORWARD (${ANCESTOR.slice(0, 12)})`);
+  assertEquals(formatGateStatus(entries[2].verdict), "NEEDS RUN");
+
+  const table = formatReleaseGateTable(entries);
+  assertStringIncludes(table, "PASS (HEAD)");
+  assertStringIncludes(table, `CARRIED FORWARD (${ANCESTOR.slice(0, 12)})`);
+  assertStringIncludes(table, "NEEDS RUN");
+
+  // releaseCiHint with only missing workflows dispatches ONLY e2e.yml.
+  const partialHint = releaseCiHint("development", ["e2e.yml"]);
+  assertStringIncludes(partialHint, "gh workflow run e2e.yml --ref development");
+  assert(!partialHint.includes("desktop-ci.yml"), "must not dispatch satisfied workflows");
+
+  // scripts/release-gate.ts --dispatch triggers ONLY missing workflows.
+  const dispatched: Array<[string, string]> = [];
+  const result = await runReleaseGate(
+    { sha: SHA, branch: "development", dispatch: true, strict: false },
+    {
+      gh,
+      carryForward,
+      dispatchWorkflow: (wf, br) => {
+        dispatched.push([wf, br]);
+        return Promise.resolve();
+      },
+    },
+  );
+  assertEquals(result.ok, false);
+  assertEquals(result.needed, ["e2e.yml"]);
+  assertEquals(result.dispatched, ["e2e.yml"]);
+  assertEquals(dispatched, [["e2e.yml", "development"]]);
+
+  assertEquals(parseGateArgs(["--dispatch", "--branch", "main", "--no-carry-forward"]), {
+    dispatch: true,
+    branch: "main",
+    sha: undefined,
+    strict: true,
+    json: false,
+  });
 });
