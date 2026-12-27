@@ -380,30 +380,20 @@ function cliTsgo(where: string, t: Loose, name: string): PinTsgo | undefined {
   return { version, sha256, treeSha256 };
 }
 
-/** One denort archive entry, checked like {@linkcode cliArtifact} (a zip holding `denort[.exe]`). */
-function denortArtifact(ctx: ReleaseCtx, target: string, a: Loose): DenortPinArtifact {
-  const where = `denort ${target}`;
+/** One denort or denort-slim archive entry, checked like {@linkcode cliArtifact} (a zip holding `denort[.exe]`). */
+function denortZipArtifact(
+  ctx: ReleaseCtx,
+  name: string,
+  prefix: string,
+  target: string,
+  a: Loose,
+): DenortPinArtifact {
+  const where = `${name} ${target}`;
   const binary = target.includes("windows") ? "denort.exe" : "denort";
   if (a?.binary !== undefined && a.binary !== binary) {
     fail(`${where}: binary ${a.binary}, expected ${binary}`);
   }
-  return checkedArtifact(ctx, where, `${DENORT_PREFIX}${ctx.version}-${target}.zip`, "zip", a);
-}
-
-/** One slim denort archive entry (a zip holding slim `denort[.exe]`). */
-function denortSlimArtifact(ctx: ReleaseCtx, target: string, a: Loose): DenortPinArtifact {
-  const where = `denort_slim ${target}`;
-  const binary = target.includes("windows") ? "denort.exe" : "denort";
-  if (a?.binary !== undefined && a.binary !== binary) {
-    fail(`${where}: binary ${a.binary}, expected ${binary}`);
-  }
-  return checkedArtifact(
-    ctx,
-    where,
-    `${DENORT_SLIM_PREFIX}${ctx.version}-${target}.zip`,
-    "zip",
-    a,
-  );
+  return checkedArtifact(ctx, where, `${prefix}${ctx.version}-${target}.zip`, "zip", a);
 }
 
 /**
@@ -508,7 +498,7 @@ export function toolchainPinFromRelease(
     "denort",
     m.denort,
     DENORT_PREFIX,
-    denortArtifact,
+    (c, t, a) => denortZipArtifact(c, "denort", DENORT_PREFIX, t, a),
     DENORT_SLIM_PREFIX,
   );
   const denortSlim = sectionPin(
@@ -516,7 +506,7 @@ export function toolchainPinFromRelease(
     "denort_slim",
     m.denort_slim,
     DENORT_SLIM_PREFIX,
-    denortSlimArtifact,
+    (c, t, a) => denortZipArtifact(c, "denort_slim", DENORT_SLIM_PREFIX, t, a),
   );
   if (!targets) {
     if (denort || denortSlim) fail("the manifest has a denort section but no cli section");
