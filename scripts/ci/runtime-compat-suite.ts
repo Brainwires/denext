@@ -97,6 +97,14 @@ export const RUNTIME_COMPAT_EXCLUDED: Readonly<Record<string, readonly CompatExc
         "(fixed in 4.32.0)",
     },
   ],
+  "5.1": [
+    {
+      file: "tests/node-ecosystem-matrix.test.ts",
+      reason:
+        "5.1.1 shipped with site/app/docs/node-scorecard/data.json still recording denextVersion " +
+        "5.1.0, failing its release-time metadata check on any runtime (fixed in 5.2.0)",
+    },
+  ],
 };
 
 /**
