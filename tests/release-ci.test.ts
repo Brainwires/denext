@@ -891,8 +891,34 @@ Deno.test("carry-forward: carries forward from a green ancestor C2 between lastT
   assertStringIncludes(red.reason, C2.slice(0, 12));
   assertStringIncludes(red.reason, "ios: failure");
 
-  // Real git sanity: HEAD~1 is an ancestor of HEAD, HEAD is NOT an ancestor of HEAD~1.
-  assertEquals(await defaultGitIsAncestor("HEAD", "HEAD"), true);
-  assertEquals(await defaultGitIsAncestor("HEAD~1", "HEAD"), true);
-  assertEquals(await defaultGitIsAncestor("HEAD", "HEAD~1"), false);
+  // Real git sanity in an isolated 2-commit temp repo (works identically in shallow CI clones
+  // where the workspace's own `HEAD~1` is absent).
+  const tmpRepo = await Deno.makeTempDir({ prefix: "denext-release-ci-anc-" });
+  try {
+    const git = async (...args: string[]) => {
+      const out = await new Deno.Command("git", {
+        args: ["-c", "user.name=Test", "-c", "user.email=test@denext.invalid", ...args],
+        cwd: tmpRepo,
+        stdout: "piped",
+        stderr: "piped",
+      }).output();
+      assert(out.success, `git ${args.join(" ")} failed`);
+      return new TextDecoder().decode(out.stdout).trim();
+    };
+    await git("init", "-q");
+    await Deno.writeTextFile(`${tmpRepo}/a.txt`, "one\n");
+    await git("add", "a.txt");
+    await git("commit", "-q", "-m", "c1");
+    const first = await git("rev-parse", "HEAD");
+    await Deno.writeTextFile(`${tmpRepo}/a.txt`, "two\n");
+    await git("add", "a.txt");
+    await git("commit", "-q", "-m", "c2");
+    const second = await git("rev-parse", "HEAD");
+
+    assertEquals(await defaultGitIsAncestor(second, second, tmpRepo), true);
+    assertEquals(await defaultGitIsAncestor(first, second, tmpRepo), true);
+    assertEquals(await defaultGitIsAncestor(second, first, tmpRepo), false);
+  } finally {
+    await Deno.remove(tmpRepo, { recursive: true });
+  }
 });

@@ -203,9 +203,9 @@ jobs:
         run: |
           before="${{ github.event.before }}"
           if [ -n "$before" ] && ! [[ "$before" =~ ^0+$ ]]; then
-            git fetch --no-tags --depth=2 origin "$before" || true
+            git fetch --no-tags --depth=1 origin "$before" || true
           fi
-          deno task test:affected --base "$before"
+          deno task test:affected --unit --base "$before"
         env:
           DENEXT_TEST_GLEAM: ${{ steps.gleam-pin.outputs.path }}/gleam
 

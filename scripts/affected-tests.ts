@@ -182,11 +182,12 @@ export const WORKSPACE_ALIASES: Readonly<Record<string, string>> = loadWorkspace
  * @param path Repo-relative path.
  * @param includeE2e Include e2e and migration-bed suites (default: false).
  */
-export function isTestFile(path: string, includeE2e = false): boolean {
+export function isTestFile(path: string, includeE2e = false, unitOnly = false): boolean {
   const norm = normalizePosix(path);
   if (!/^(?:tests|packages\/[^/]+\/tests)\/.*\.(?:test|vitest)\.ts$/.test(norm)) return false;
   if (/\/fixtures\//.test(norm)) return false;
   if (!includeE2e && /^tests\/(?:e2e|migration-bed)\//.test(norm)) return false;
+  if (unitOnly && norm.startsWith("tests/integration/")) return false;
   return true;
 }
 
@@ -281,15 +282,16 @@ export interface AffectedResult {
 export function buildModuleGraphFromSources(
   files: ReadonlyMap<string, string>,
   aliases: Readonly<Record<string, string>> = WORKSPACE_ALIASES,
-  options: { readonly includeE2e?: boolean } = {},
+  options: { readonly includeE2e?: boolean; readonly unitOnly?: boolean } = {},
 ): ModuleGraph {
   const includeE2e = options.includeE2e ?? false;
+  const unitOnly = options.unitOnly ?? false;
   const reverseDeps = new Map<string, Set<string>>();
   const allTests: string[] = [];
 
   for (const [rawFile, src] of files) {
     const file = normalizePosix(rawFile);
-    if (isTestFile(file, includeE2e)) allTests.push(file);
+    if (isTestFile(file, includeE2e, unitOnly)) allTests.push(file);
     for (const spec of importSpecifiers(src)) {
       const target = resolveSpecifier(file, spec, aliases, files);
       if (!target || target === file) continue;
@@ -338,9 +340,10 @@ async function readFilesBatched(
  */
 export async function buildModuleGraph(
   root: string = ROOT,
-  options: { readonly includeE2e?: boolean } = {},
+  options: { readonly includeE2e?: boolean; readonly unitOnly?: boolean } = {},
 ): Promise<ModuleGraph> {
   const includeE2e = options.includeE2e ?? false;
+  const unitOnly = options.unitOnly ?? false;
   const aliases = root === ROOT ? WORKSPACE_ALIASES : await loadWorkspaceAliases(root);
   const skip: RegExp[] = [
     /[/\\](?:\.git|node_modules|\.deno|\.denext|coverage)(?:[/\\]|$)/,
@@ -350,6 +353,9 @@ export async function buildModuleGraph(
   ];
   if (!includeE2e) {
     skip.push(/[/\\]tests[/\\](?:e2e|migration-bed)(?:[/\\]|$)/);
+  }
+  if (unitOnly) {
+    skip.push(/[/\\]tests[/\\]integration(?:[/\\]|$)/);
   }
 
   const relPaths: string[] = [];
@@ -373,7 +379,7 @@ export async function buildModuleGraph(
   );
 
   const sources = await readFilesBatched(root, relPaths);
-  return buildModuleGraphFromSources(sources, aliases, { includeE2e });
+  return buildModuleGraphFromSources(sources, aliases, { includeE2e, unitOnly });
 }
 
 /**
@@ -551,7 +557,10 @@ export async function gitChangedFiles(
 /** Like {@linkcode gitChangedFiles}, but returns `null` when `base` cannot be diffed (safe CI fallback). */
 async function gitChangedFilesOrNull(base: string, root: string): Promise<string[] | null> {
   if (ZERO_SHA.test(base)) return null;
-  const branchDiff = await gitLinesChecked(["diff", "--name-only", `${base}...HEAD`], root);
+  // Prefer merge-base diff (`base...HEAD`); fall back to two-dot diff (`base..HEAD`) when a shallow
+  // CI checkout has both commits fetched at depth=1 without a shared merge base in local history.
+  const branchDiff = await gitLinesChecked(["diff", "--name-only", `${base}...HEAD`], root) ??
+    await gitLinesChecked(["diff", "--name-only", `${base}..HEAD`], root);
   if (branchDiff === null) return null;
   const [worktreeDiff, untracked] = await Promise.all([
     gitLinesChecked(["diff", "--name-only", "HEAD"], root),
@@ -565,6 +574,7 @@ export interface AffectedCliArgs {
   readonly print: boolean;
   readonly json: boolean;
   readonly includeE2e: boolean;
+  readonly unitOnly: boolean;
   readonly base: string;
   readonly files: string[];
   readonly passThrough: string[];
@@ -574,6 +584,7 @@ interface MutableCliArgs {
   print: boolean;
   json: boolean;
   includeE2e: boolean;
+  unitOnly: boolean;
   base: string;
   files: string[];
 }
@@ -590,6 +601,7 @@ function consumeAffectedFlag(state: MutableCliArgs, own: readonly string[], idx:
   if (a === "--print") state.print = true;
   else if (a === "--json") state.json = true;
   else if (a === "--include-e2e") state.includeE2e = true;
+  else if (a === "--unit") state.unitOnly = true;
   else if (a === "--base" && own[idx + 1]) {
     state.base = own[idx + 1];
     return idx + 1;
@@ -600,7 +612,7 @@ function consumeAffectedFlag(state: MutableCliArgs, own: readonly string[], idx:
   } else if (a.startsWith("--files=")) pushCsvFiles(state.files, a.slice("--files=".length));
   else if (a === "--help" || a === "-h") {
     console.log(
-      "usage: deno task test:affected [--print] [--json] [--files a,b,c] " +
+      "usage: deno task test:affected [--print] [--json] [--unit] [--files a,b,c] " +
         "[--base <ref>] [--include-e2e] [-- <test-run args...>]",
     );
     Deno.exit(0);
@@ -618,6 +630,7 @@ export function parseAffectedArgs(args: readonly string[]): AffectedCliArgs {
     print: false,
     json: false,
     includeE2e: false,
+    unitOnly: false,
     base: "origin/development",
     files: [],
   };
@@ -640,7 +653,10 @@ if (import.meta.main) {
     ? parsed.files.map((p) => relative(ROOT, join(ROOT, p)).replaceAll("\\", "/"))
     : await gitChangedFilesOrNull(parsed.base, ROOT);
 
-  const graph = await buildModuleGraph(ROOT, { includeE2e: parsed.includeE2e });
+  const graph = await buildModuleGraph(ROOT, {
+    includeE2e: parsed.includeE2e,
+    unitOnly: parsed.unitOnly,
+  });
   const result: AffectedResult = changed === null
     ? {
       mode: "all",
