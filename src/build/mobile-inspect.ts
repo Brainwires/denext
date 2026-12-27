@@ -12,6 +12,8 @@
 // Chrome remote debugging of Android WebViews (USB debugging, chrome://inspect):
 //   https://developer.chrome.com/docs/devtools/remote-debugging/webviews
 
+import { adbDevices } from "@denext/drive/targets";
+
 /** Which platform's steps (`all`: both). */
 export type InspectPlatform = "ios" | "android" | "all";
 
@@ -109,22 +111,6 @@ async function openIos(run: InspectRunner, os: HostOs): Promise<string> {
   return code === 0
     ? "  iOS: opened Safari; pick Develop → <your device> → the app's page."
     : "  iOS: could not open Safari; open it and use the Develop menu.";
-}
-
-/**
- * The device serials `adb devices` lists as `device`, and the unauthorised ones.
- *
- * @param stdout `adb devices`'s output.
- * @returns The ready and the unauthorised serials.
- */
-export function adbDevices(stdout: string): { ready: string[]; unauthorized: string[] } {
-  const rows = stdout.split("\n").slice(1).map((l) => l.trim().split(/\s+/)).filter((r) =>
-    r.length >= 2
-  );
-  return {
-    ready: rows.filter((r) => r[1] === "device").map((r) => r[0]),
-    unauthorized: rows.filter((r) => r[1] === "unauthorized").map((r) => r[0]),
-  };
 }
 
 /** Android: list devices with adb, then open chrome://inspect. */

@@ -6,9 +6,13 @@ export type CdpEventListener = (params: unknown) => void;
 
 /** Minimal CDP transport interface shared by WebSocket connections and test mocks. */
 export interface CdpTransport {
+  /** Send a CDP command and resolve with its result object. */
   send<T = Record<string, unknown>>(method: string, params?: unknown): Promise<T>;
+  /** Subscribe to a CDP event; returns an unsubscribe callback. */
   on?(event: string, listener: CdpEventListener): () => void;
+  /** Resolve once with the next matching CDP event payload. */
   once?(event: string): Promise<unknown>;
+  /** Close the underlying transport and reject any inflight commands. */
   close(): void | Promise<void>;
 }
 
@@ -159,6 +163,7 @@ export class WebSocketCdpTransport implements CdpTransport {
     }
   }
 
+  /** Send a CDP command and await its response within the configured timeout. */
   send<T = Record<string, unknown>>(method: string, params?: unknown): Promise<T> {
     if (this.#state === "closed") {
       return Promise.reject(new Error("denext drive: CDP connection closed."));
@@ -197,6 +202,7 @@ export class WebSocketCdpTransport implements CdpTransport {
     });
   }
 
+  /** Register a persistent listener for a CDP event; returns an unsubscribe function. */
   on(event: string, listener: CdpEventListener): () => void {
     if (this.#state === "closed") return () => {};
     let set = this.#subscribers.get(event);
@@ -211,6 +217,7 @@ export class WebSocketCdpTransport implements CdpTransport {
     };
   }
 
+  /** Close the WebSocket and fail all inflight commands immediately. */
   close(): void {
     this.#terminate(true);
   }

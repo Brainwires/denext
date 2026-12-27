@@ -14,7 +14,8 @@ import {
   isDriveAction,
   isDriveTarget,
   normalizeDrivePrefer,
-} from "../../drive/mod.ts";
+} from "@denext/drive";
+import { adbRunner } from "../../profile/android.ts";
 
 /**
  * Parse a positional target token for `tap` / `type` (`@e1`, `role:name`, `x,y`, or CSS selector).
@@ -127,6 +128,7 @@ function buildDriveOptions(
     waitMs: flagNumber(flags, "wait"),
     limit,
     prefer: buildPreferFromFlags(flags),
+    ...(target === "android" ? { targetDeps: { adb: adbRunner() } } : {}),
   };
 }
 

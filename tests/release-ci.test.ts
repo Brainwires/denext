@@ -7,6 +7,7 @@ import {
   CARRY_FORWARD_WORKFLOWS,
   type CiJob,
   type CiRun,
+  defaultGitIsAncestor,
   defaultGitLastTouch,
   DESKTOP_CI_JOBS,
   DESKTOP_WINDOW_JOBS,
@@ -816,4 +817,82 @@ Deno.test("release gate: evaluates all 5 workflows, formats table, and dispatche
     strict: true,
     json: false,
   });
+});
+
+Deno.test("carry-forward: carries forward from a green ancestor C2 between lastTouch C1 and HEAD", async () => {
+  const C0 = "0000000000000000000000000000000000000000"; // before lastTouch (stale!)
+  const C1 = "1111111111111111111111111111111111111111"; // lastTouch (no run on C1)
+  const C2 = "2222222222222222222222222222222222222222"; // C1 < C2 < HEAD (green dispatch!)
+  const OTHER = "9999999999999999999999999999999999999999"; // sibling branch, NOT an ancestor of HEAD
+
+  const order: readonly string[] = [C0, C1, C2, SHA];
+  const isAncestor = (a: string, b: string): Promise<boolean> => {
+    const ia = order.indexOf(a);
+    const ib = order.indexOf(b);
+    return Promise.resolve(ia !== -1 && ib !== -1 && ia <= ib);
+  };
+
+  // Fake gh supporting both `--commit <sha>` and recent completed runs (no `--commit`).
+  const makeGh = (recentRuns: CiRun[], jobsOf: Record<number, CiJob[]>) => (args: string[]) => {
+    if (args[1] === "list") {
+      const ci = args.indexOf("--commit");
+      if (ci !== -1) {
+        const commit = args[ci + 1];
+        return Promise.resolve(recentRuns.filter((r) => r.headSha === commit));
+      }
+      return Promise.resolve(recentRuns);
+    }
+    return Promise.resolve({ jobs: jobsOf[Number(args[2])] ?? [] });
+  };
+
+  // Sibling branch run (newer) and pre-lastTouch run (older) must be skipped; C2 wins.
+  const ghGreen = makeGh(
+    [
+      run(103, "workflow_dispatch", "2026-10-06T14:00:00Z", "completed", OTHER),
+      run(102, "workflow_dispatch", "2026-10-06T12:00:00Z", "completed", C2),
+      run(101, "push", "2026-10-06T09:00:00Z", "completed", C0),
+    ],
+    {
+      103: namedJobs(NATIVE_PLUGINS_JOBS, "success"),
+      102: namedJobs(NATIVE_PLUGINS_JOBS, "success"),
+      101: namedJobs(NATIVE_PLUGINS_JOBS, "success"),
+    },
+  );
+  const verdict = await nativePluginsVerdict(SHA, ghGreen, {
+    gitLastTouch: () => Promise.resolve(C1),
+    gitIsAncestor: isAncestor,
+  });
+  assert(verdict.ok, verdict.reason);
+  assertEquals(verdict.carriedForwardFrom, C2);
+  assertEquals(verdict.run?.databaseId, 102);
+  assertStringIncludes(
+    verdict.reason,
+    `native-plugins.yml workflow_dispatch run carried forward from ${C2.slice(0, 12)}`,
+  );
+  assertEquals(formatGateStatus(verdict), `CARRIED FORWARD (${C2.slice(0, 12)})`);
+
+  // A red run on C2 fails cleanly naming C2 (never falling back to an older green run on C0).
+  const ghRed = makeGh(
+    [
+      run(202, "workflow_dispatch", "2026-10-06T12:00:00Z", "completed", C2),
+      run(201, "push", "2026-10-06T09:00:00Z", "completed", C0),
+    ],
+    {
+      202: namedJobs(NATIVE_PLUGINS_JOBS, "success", { ios: "failure" }),
+      201: namedJobs(NATIVE_PLUGINS_JOBS, "success"),
+    },
+  );
+  const red = await nativePluginsVerdict(SHA, ghRed, {
+    gitLastTouch: () => Promise.resolve(C1),
+    gitIsAncestor: isAncestor,
+  });
+  assert(!red.ok);
+  assertEquals(red.carriedForwardFrom, undefined);
+  assertStringIncludes(red.reason, C2.slice(0, 12));
+  assertStringIncludes(red.reason, "ios: failure");
+
+  // Real git sanity: HEAD~1 is an ancestor of HEAD, HEAD is NOT an ancestor of HEAD~1.
+  assertEquals(await defaultGitIsAncestor("HEAD", "HEAD"), true);
+  assertEquals(await defaultGitIsAncestor("HEAD~1", "HEAD"), true);
+  assertEquals(await defaultGitIsAncestor("HEAD", "HEAD~1"), false);
 });

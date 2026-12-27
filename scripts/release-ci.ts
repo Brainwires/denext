@@ -24,7 +24,8 @@
 // Input-closure carry-forward: for the path-filtered workflows (`desktop-ci.yml`,
 // `desktop-window.yml`, `native-plugins.yml`), when no finished run exists on HEAD, we ask git for
 // the latest commit `<= HEAD` touching any path in that workflow's `on.push.paths` filter (plus the
-// workflow YAML itself and the runtime pins). If that commit has a green finished run, the verdict
+// workflow YAML itself and the runtime pins). If that commit — or any newer ancestor commit between
+// it and HEAD (guaranteeing an empty closure diff to HEAD) — has a green finished run, the verdict
 // carries forward. A red run on HEAD is never masked by an older green run.
 
 import { fromFileUrl, join } from "@std/path";
@@ -293,14 +294,37 @@ export function toGitPathspec(pattern: string): string {
  */
 export type GitLastTouch = (sha: string, paths: readonly string[]) => Promise<string | null>;
 
+/** Whether `ancestor` is an ancestor of (or equal to) `descendant` in git history. */
+export type GitIsAncestor = (ancestor: string, descendant: string) => Promise<boolean>;
+
 /** Injectable dependencies and flags controlling input-closure carry-forward. */
 export interface CarryForwardDeps {
   /** Custom git last-touch resolver (tests pass a pure fake with zero git dependency). */
   readonly gitLastTouch?: GitLastTouch;
+  /** Custom git ancestry check (`git merge-base --is-ancestor`). */
+  readonly gitIsAncestor?: GitIsAncestor;
   /** Custom workflow closure-paths resolver (default: reads `.github/workflows/<workflow>`). */
   readonly closurePaths?: (workflow: string) => Promise<readonly string[] | null>;
   /** When true, require a finished run on exact `HEAD` (disables carry-forward). */
   readonly strict?: boolean;
+}
+
+/**
+ * Default {@linkcode GitIsAncestor} backed by `git merge-base --is-ancestor <ancestor> <descendant>`.
+ */
+export async function defaultGitIsAncestor(
+  ancestor: string,
+  descendant: string,
+  root: string = REPO_ROOT,
+): Promise<boolean> {
+  if (ancestor === descendant) return true;
+  const out = await new Deno.Command("git", {
+    args: ["merge-base", "--is-ancestor", ancestor, descendant],
+    cwd: root,
+    stdout: "null",
+    stderr: "null",
+  }).output().catch(() => null);
+  return out?.success === true;
 }
 
 /**
@@ -429,12 +453,55 @@ async function runJobs(run: CiRun, gh: GhJson): Promise<CiJob[]> {
   }).jobs;
 }
 
+/** `workflow`'s recent finished push/dispatch runs across all commits, newest first. */
+async function recentWorkflowRuns(workflow: string, gh: GhJson): Promise<CiRun[]> {
+  const runs = await gh([
+    "run",
+    "list",
+    "--workflow",
+    workflow,
+    "--status",
+    "completed",
+    "--limit",
+    "20",
+    "--json",
+    "databaseId,event,headSha,status,conclusion,createdAt,url",
+  ]) as CiRun[];
+  return runs
+    .filter((run) => COUNTED_EVENTS.includes(run.event) && run.status === "completed")
+    .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+/**
+ * Find the newest finished push/dispatch run of `workflow` on `lastTouch` or any ancestor commit
+ * between `lastTouch` and `sha` (`lastTouch <= run.headSha <= sha`, guaranteeing an empty closure
+ * diff between `run.headSha` and `sha`).
+ */
+async function findQualifyingAncestorRun(
+  workflow: string,
+  sha: string,
+  lastTouch: string,
+  gh: GhJson,
+  isAncestor: GitIsAncestor,
+): Promise<CiRun | undefined> {
+  const [onLastTouch] = await workflowRuns(workflow, lastTouch, gh);
+  if (onLastTouch) return onLastTouch;
+  for (const run of await recentWorkflowRuns(workflow, gh)) {
+    if (!run.headSha) continue;
+    if (await isAncestor(run.headSha, sha) && await isAncestor(lastTouch, run.headSha)) {
+      return run;
+    }
+  }
+  return undefined;
+}
+
 /**
  * The verdict on `workflow`'s newest finished push or dispatch run of `sha`: it must have every
  * `required` job green and no other job failed. When `carryForward` is enabled (and not `strict`)
- * and no finished run exists on `sha`, checks the latest commit `<= sha` touching the workflow's
- * input closure and carries forward a green run from there. A run on `sha` itself always decides
- * directly — a red run on HEAD is never masked by an older green run.
+ * and no finished run exists on `sha`, checks `lastTouch` (the latest commit `<= sha` touching the
+ * workflow's input closure) and any newer ancestor commit between `lastTouch` and `sha`, carrying
+ * forward a green run from there. A run on `sha` itself always decides directly — a red run on
+ * HEAD is never masked by an older green run.
  */
 async function carryForwardVerdict(
   workflow: string,
@@ -447,21 +514,28 @@ async function carryForwardVerdict(
   if (!paths || paths.length === 0) return null;
   const lastTouch = await (deps?.gitLastTouch ?? defaultGitLastTouch)(sha, paths);
   if (!lastTouch || lastTouch === sha) return null;
-  const short = lastTouch.slice(0, 12);
-  const [ancestorRun] = await workflowRuns(workflow, lastTouch, gh);
+  const ancestorRun = await findQualifyingAncestorRun(
+    workflow,
+    sha,
+    lastTouch,
+    gh,
+    deps?.gitIsAncestor ?? defaultGitIsAncestor,
+  );
   if (!ancestorRun) {
     return {
       ok: false,
-      reason: `no ${workflow} run of ${sha} (or last closure touch ${short}) has finished ` +
-        `(push or dispatch)`,
+      reason: `no ${workflow} run of ${sha} (or last closure touch ${lastTouch.slice(0, 12)}) ` +
+        `has finished (push or dispatch)`,
     };
   }
+  const sourceSha = ancestorRun.headSha;
+  const short = sourceSha.slice(0, 12);
   const verdict = jobsVerdict(
     workflow,
     ancestorRun,
     await runJobs(ancestorRun, gh),
     required,
-    lastTouch,
+    sourceSha,
   );
   if (verdict.ok) {
     return {
@@ -469,12 +543,13 @@ async function carryForwardVerdict(
       reason: `${workflow} ${ancestorRun.event} run carried forward from ${short} ` +
         `(no closure inputs changed since)`,
       run: ancestorRun,
-      carriedForwardFrom: lastTouch,
+      carriedForwardFrom: sourceSha,
     };
   }
+  const label = sourceSha === lastTouch ? `last closure touch ${short}` : `ancestor ${short}`;
   return {
     ok: false,
-    reason: `no ${workflow} run on ${sha}; last closure touch ${short} failed (${verdict.reason})`,
+    reason: `no ${workflow} run on ${sha}; ${label} failed (${verdict.reason})`,
     run: ancestorRun,
   };
 }

@@ -184,7 +184,7 @@ export const WORKSPACE_ALIASES: Readonly<Record<string, string>> = loadWorkspace
  */
 export function isTestFile(path: string, includeE2e = false): boolean {
   const norm = normalizePosix(path);
-  if (!/^tests\/.*\.(?:test|vitest)\.ts$/.test(norm)) return false;
+  if (!/^(?:tests|packages\/[^/]+\/tests)\/.*\.(?:test|vitest)\.ts$/.test(norm)) return false;
   if (/\/fixtures\//.test(norm)) return false;
   if (!includeE2e && /^tests\/(?:e2e|migration-bed)\//.test(norm)) return false;
   return true;

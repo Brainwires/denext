@@ -58,6 +58,7 @@ on:
       - "lightningcss-v*" # @denext/lightningcss
       - "swc-v*" # @denext/swc
       - "docs-corpus-v*" # @denext/docs-corpus
+      - "drive-v*" # @denext/drive
       - "lean-v*" # @denext/lean
       - "supabase-v*" # @denext/supabase
 
@@ -126,6 +127,7 @@ jobs:
             lightningcss-v*) cfg=packages/lightningcss/deno.json ;;
             swc-v*)          cfg=packages/swc/deno.json ;;
             docs-corpus-v*)  cfg=packages/docs-corpus/deno.json ;;
+            drive-v*)        cfg=packages/drive/deno.json ;;
             lean-v*)         cfg=packages/lean/deno.json ;;
             supabase-v*)     cfg=packages/supabase/deno.json ;;
             v*)              cfg=deno.json ;;

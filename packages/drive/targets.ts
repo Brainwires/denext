@@ -1,18 +1,150 @@
 // Target resolution for `denext drive <web|desktop|android|ios>`:
 //   - web:     CDP WebSocket URL or local Chromium DevTools endpoint (`/json/list`)
 //   - desktop: Deno Desktop `--inspect-renderer` CEF/WebView2 CDP endpoint
-//   - android: `adb forward` to `@webview_devtools_remote_<pid>` (reusing `src/profile/android.ts`)
+//   - android: `adb forward` to `@webview_devtools_remote_<pid>`
 //   - ios:     WebKit Inspector / `ios-webkit-debug-proxy` endpoint adapter
 
-import { adbDevices } from "../build/mobile-inspect.ts";
-import {
-  type AdbRunner,
-  adbRunner,
-  assertAndroidPackage,
-  devtoolsSockets,
-  type DevtoolsTarget,
-  pickPage,
-} from "../profile/android.ts";
+/** Runs `adb` with `args` and resolves its exit code and output (tests pass a fake). */
+export type AdbRunner = (
+  args: readonly string[],
+) => Promise<{ code: number; stdout: string; stderr?: string }>;
+
+/** One entry of a DevTools `/json/list` answer (the fields read). */
+export interface DevtoolsTarget {
+  /** Target identifier reported by the DevTools endpoint. */
+  id: string;
+  /** Target kind (e.g. `"page"`, `"worker"`). */
+  type: string;
+  /** Document title, if reported. */
+  title?: string;
+  /** Page URL. */
+  url: string;
+  /** Absent while another DevTools client is attached to the page. */
+  webSocketDebuggerUrl?: string;
+  /** A WebView page's JSON-encoded `{ attached, visible, empty, … }`. */
+  description?: string;
+}
+
+const ANDROID_PACKAGE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/;
+const DEFAULT_ADB_TIMEOUT_MS = 60_000;
+
+/**
+ * The device serials `adb devices` lists as `device`, and the unauthorised ones.
+ *
+ * @param stdout `adb devices`'s output.
+ * @returns The ready and the unauthorised serials.
+ */
+export function adbDevices(stdout: string): { ready: string[]; unauthorized: string[] } {
+  const rows = stdout.split("\n").slice(1).map((l) => l.trim().split(/\s+/)).filter((r) =>
+    r.length >= 2
+  );
+  return {
+    ready: rows.filter((r) => r[1] === "device").map((r) => r[0]),
+    unauthorized: rows.filter((r) => r[1] === "unauthorized").map((r) => r[0]),
+  };
+}
+
+/**
+ * Refuse a package that is not a Java package name. `adb shell pidof <package>` joins its
+ * arguments into one command line the device's `sh` parses, so anything else (`;`, `$(…)`,
+ * spaces) would run on the device.
+ *
+ * @param pkg The `--package` flag or the Capacitor config's appId.
+ * @param prefix Error message prefix.
+ * @throws {Error} When `pkg` is not a package name.
+ */
+export function assertAndroidPackage(pkg: string, prefix = "denext drive android:"): void {
+  if (ANDROID_PACKAGE.test(pkg)) return;
+  throw new Error(
+    `${prefix} ${JSON.stringify(pkg)} is not an Android package name (letters, digits and _ ` +
+      "in two or more dot-separated parts, each starting with a letter, such as com.example.app)",
+  );
+}
+
+/**
+ * The abstract DevTools socket names in `/proc/net/unix` (without the leading `@`).
+ *
+ * @param procNetUnix The file's content.
+ * @returns The unique names ending in `devtools_remote` or `devtools_remote_<pid>`.
+ */
+export function devtoolsSockets(procNetUnix: string): string[] {
+  const names = new Set<string>();
+  for (const line of procNetUnix.split("\n")) {
+    const last = line.trim().split(/\s+/).pop() ?? "";
+    if (/^@[\w.]*devtools_remote(_\d+)?$/.test(last)) names.add(last.slice(1));
+  }
+  return [...names];
+}
+
+/**
+ * The page to attach to: a `page` target that can take a client, the attached + visible
+ * WebView page first.
+ *
+ * @param targets The `/json/list` answer.
+ * @param prefix Error message prefix.
+ * @returns The target.
+ * @throws {Error} No page, or every page already has a DevTools client.
+ */
+export function pickPage(
+  targets: readonly DevtoolsTarget[],
+  prefix = "denext drive:",
+): DevtoolsTarget {
+  const pages = targets.filter((t) => t.type === "page");
+  if (pages.length === 0) throw new Error(`${prefix} the WebView lists no page.`);
+  const free = pages.filter((t) => t.webSocketDebuggerUrl);
+  if (free.length === 0) {
+    throw new Error(
+      `${prefix} another DevTools client is attached to the page; close its chrome://inspect ` +
+        "window and run again.",
+    );
+  }
+  const shown = (t: DevtoolsTarget) => {
+    try {
+      const d = JSON.parse(t.description ?? "{}") as { attached?: boolean; visible?: boolean };
+      return d.attached === true && d.visible !== false;
+    } catch {
+      return false;
+    }
+  };
+  return free.find(shown) ?? free[0];
+}
+
+/**
+ * Default {@linkcode AdbRunner} invoking the `adb` binary (`$ADB` when set) with a timeout.
+ *
+ * @param adb The binary.
+ * @param timeoutMs Deadline per invocation in ms.
+ */
+export function defaultAdbRunner(
+  adb: string = (() => {
+    try {
+      return Deno.env.get("ADB") || "adb";
+    } catch {
+      return "adb";
+    }
+  })(),
+  timeoutMs: number = DEFAULT_ADB_TIMEOUT_MS,
+): AdbRunner {
+  return async (args) => {
+    const signal = AbortSignal.timeout(timeoutMs);
+    let out: Deno.CommandOutput;
+    try {
+      out = await new Deno.Command(adb, {
+        args: [...args],
+        signal,
+        stdout: "piped",
+        stderr: "piped",
+      }).output();
+    } catch {
+      throw new Error(
+        `denext drive android: ${adb} is not on the PATH (install the Android SDK ` +
+          "platform-tools, or point $ADB at adb).",
+      );
+    }
+    const dec = new TextDecoder();
+    return { code: out.code, stdout: dec.decode(out.stdout), stderr: dec.decode(out.stderr) };
+  };
+}
 
 /** Supported `denext drive` targets. */
 export type DriveTarget = "web" | "desktop" | "android" | "ios";
@@ -22,6 +154,7 @@ export const DRIVE_TARGETS: readonly DriveTarget[] = ["web", "desktop", "android
 
 /** Options for resolving a drive target into an attachable debugger endpoint. */
 export interface TargetResolveOptions {
+  /** Target platform to resolve. */
   readonly target: DriveTarget;
   /** Explicit `ws://` / `wss://` or `http://host:port` DevTools endpoint. */
   readonly cdpUrl?: string;
@@ -37,18 +170,27 @@ export interface TargetResolveOptions {
 
 /** Injectable I/O dependencies for hermetic unit tests. */
 export interface TargetResolveDeps {
+  /** Custom HTTP `fetch` implementation for `/json/list` discovery. */
   readonly fetch?: typeof fetch;
+  /** Custom `adb` runner for Android target discovery and port forwarding. */
   readonly adb?: AdbRunner;
+  /** Custom environment variable reader. */
   readonly env?: (name: string) => string | undefined;
 }
 
 /** Resolved debugger endpoint ready for `WebSocketCdpTransport.open()`. */
 export interface ResolvedDriveTarget {
+  /** Resolved target platform. */
   readonly target: DriveTarget;
+  /** WebSocket debugger URL to open. */
   readonly wsUrl: string;
+  /** Inspector wire protocol (`"cdp"` or `"webkit"`). */
   readonly protocol: "cdp" | "webkit";
+  /** Human-readable label describing the attached target. */
   readonly label: string;
+  /** Current page URL, if known. */
   readonly pageUrl?: string;
+  /** Optional teardown hook (e.g. removing an `adb forward` rule). */
   readonly cleanup?: () => Promise<void>;
 }
 
@@ -121,72 +263,71 @@ function rewriteWsHostPort(wsUrl: string, host: string, port: number): string {
   return url.href;
 }
 
-async function resolveWebTarget(
-  opts: TargetResolveOptions,
+async function resolveCdpTarget(
+  target: "web" | "desktop",
+  rawUrl: string | undefined,
+  defaultPort: number,
   fetchFn: typeof fetch,
   timeoutMs: number,
+  formatError: (base: string, detail: string) => string,
 ): Promise<ResolvedDriveTarget> {
-  if (opts.cdpUrl) {
-    const parsed = assertLoopbackDebuggerUrl(opts.cdpUrl, CDP_INPUT_PROTOCOLS, "cdpUrl");
+  if (rawUrl) {
+    const parsed = assertLoopbackDebuggerUrl(rawUrl, CDP_INPUT_PROTOCOLS, "cdpUrl");
     if (parsed.protocol === "ws:" || parsed.protocol === "wss:") {
-      return { target: "web", wsUrl: opts.cdpUrl, protocol: "cdp", label: `web (${opts.cdpUrl})` };
+      return { target, wsUrl: rawUrl, protocol: "cdp", label: `${target} (${rawUrl})` };
     }
   }
-  const base = opts.cdpUrl ?? `http://127.0.0.1:${opts.port ?? 9222}`;
+  const base = rawUrl ?? `http://127.0.0.1:${defaultPort}`;
   let page: DevtoolsTarget;
   try {
-    const targets = await resolveHttpTargets(base, fetchFn, timeoutMs);
-    page = pickPage(targets);
+    page = pickPage(await resolveHttpTargets(base, fetchFn, timeoutMs));
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
-    throw new Error(
-      `denext drive web: could not attach to ${base} (${detail}). ` +
-        "Start Chromium with `--remote-debugging-port=9222` or pass `--cdp-url <ws://...|http://...>`.",
-    );
+    throw new Error(formatError(base, detail));
   }
   assertLoopbackDebuggerUrl(page.webSocketDebuggerUrl!, CDP_WS_PROTOCOLS, "webSocketDebuggerUrl");
   return {
-    target: "web",
+    target,
     wsUrl: page.webSocketDebuggerUrl!,
     protocol: "cdp",
-    label: `web (${page.url || base})`,
+    label: `${target} (${page.url || base})`,
     pageUrl: page.url,
   };
 }
 
-async function resolveDesktopTarget(
+function resolveWebTarget(
+  opts: TargetResolveOptions,
+  fetchFn: typeof fetch,
+  timeoutMs: number,
+): Promise<ResolvedDriveTarget> {
+  return resolveCdpTarget(
+    "web",
+    opts.cdpUrl,
+    opts.port ?? 9222,
+    fetchFn,
+    timeoutMs,
+    (base, detail) =>
+      `denext drive web: could not attach to ${base} (${detail}). ` +
+      "Start Chromium with `--remote-debugging-port=9222` or pass `--cdp-url <ws://...|http://...>`.",
+  );
+}
+
+function resolveDesktopTarget(
   opts: TargetResolveOptions,
   fetchFn: typeof fetch,
   envFn: (name: string) => string | undefined,
   timeoutMs: number,
 ): Promise<ResolvedDriveTarget> {
-  const raw = opts.cdpUrl ?? envFn("DENEXT_DESKTOP_CDP_URL");
-  if (raw) {
-    const parsed = assertLoopbackDebuggerUrl(raw, CDP_INPUT_PROTOCOLS, "cdpUrl");
-    if (parsed.protocol === "ws:" || parsed.protocol === "wss:") {
-      return { target: "desktop", wsUrl: raw, protocol: "cdp", label: `desktop (${raw})` };
-    }
-  }
-  const base = raw ?? `http://127.0.0.1:${opts.port ?? 9223}`;
-  let page: DevtoolsTarget;
-  try {
-    const targets = await resolveHttpTargets(base, fetchFn, timeoutMs);
-    page = pickPage(targets);
-  } catch (err) {
-    const detail = err instanceof Error ? err.message : String(err);
-    throw new Error(
+  return resolveCdpTarget(
+    "desktop",
+    opts.cdpUrl ?? envFn("DENEXT_DESKTOP_CDP_URL"),
+    opts.port ?? 9223,
+    fetchFn,
+    timeoutMs,
+    (base, detail) =>
       `denext drive desktop: no CEF/WebView2 renderer inspector found at ${base} (${detail}). ` +
-        "Launch your desktop app with `denext desktop dev --inspect-renderer=9223` or pass `--cdp-url`.",
-    );
-  }
-  assertLoopbackDebuggerUrl(page.webSocketDebuggerUrl!, CDP_WS_PROTOCOLS, "webSocketDebuggerUrl");
-  return {
-    target: "desktop",
-    wsUrl: page.webSocketDebuggerUrl!,
-    protocol: "cdp",
-    label: `desktop (${page.url || base})`,
-    pageUrl: page.url,
-  };
+      "Launch your desktop app with `denext desktop dev --inspect-renderer=9223` or pass `--cdp-url`.",
+  );
 }
 
 type CheckedAdbRun = (args: readonly string[]) => Promise<string>;
@@ -380,7 +521,12 @@ export async function resolveDriveTarget(
     case "desktop":
       return await resolveDesktopTarget(options, fetchFn, envFn, timeoutMs);
     case "android":
-      return await resolveAndroidTarget(options, fetchFn, deps.adb ?? adbRunner(), timeoutMs);
+      return await resolveAndroidTarget(
+        options,
+        fetchFn,
+        deps.adb ?? defaultAdbRunner(),
+        timeoutMs,
+      );
     case "ios":
       return await resolveIosTarget(options, fetchFn, envFn, timeoutMs);
   }

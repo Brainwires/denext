@@ -224,4 +224,17 @@ Deno.test("module graph: builds real repository graph in <2s and selects focused
   assertEquals(gqlRes.mode, "affected");
   assert(gqlRes.tests.includes("tests/graphql.test.ts"));
   assert(gqlRes.skippedPercent > 95);
+
+  // Extracted workspace package tests (`packages/drive/tests/*`) are discovered cleanly:
+  // editing `packages/drive/actions.ts` selects `packages/drive/tests/drive.test.ts`, while
+  // editing `src/client/mod.ts` skips `packages/drive/tests/drive.test.ts` completely.
+  assertEquals(isTestFile("packages/drive/tests/drive.test.ts"), true);
+  assertEquals(isTestFile("packages/drive/actions.ts"), false);
+  const driveRes = computeAffectedTests(["packages/drive/actions.ts"], graph);
+  assertEquals(driveRes.mode, "affected");
+  assert(driveRes.tests.includes("packages/drive/tests/drive.test.ts"));
+  assert(driveRes.skippedPercent > 95);
+
+  const clientRes = computeAffectedTests(["src/client/mod.ts"], graph);
+  assert(!clientRes.tests.includes("packages/drive/tests/drive.test.ts"));
 });

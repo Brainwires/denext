@@ -17,15 +17,19 @@
 // `setWebContentsDebuggingEnabled`), https://chromedevtools.github.io/devtools-protocol/ (the
 // /json/list endpoint and the domains used), and adb's `forward` (tcp:0 prints the chosen port).
 
-import { adbDevices } from "../build/mobile-inspect.ts";
+import {
+  adbDevices,
+  type AdbRunner,
+  assertAndroidPackage as assertAndroidPackageWithPrefix,
+  devtoolsSockets,
+  type DevtoolsTarget,
+  pickPage as pickPageWithPrefix,
+} from "@denext/drive/targets";
 import { runToExit } from "../build/exited-output.ts";
 import { profilePage } from "./core.ts";
 import type { ProfileOptions, ProfileResult } from "./types.ts";
 
-/** Runs `adb` with `args` and resolves its exit code and output (tests pass a fake). */
-export type AdbRunner = (
-  args: readonly string[],
-) => Promise<{ code: number; stdout: string; stderr?: string }>;
+export { type AdbRunner, devtoolsSockets, type DevtoolsTarget };
 
 /** Options for an on-device run: the profile options plus which device and app. */
 export interface AndroidProfileOptions extends ProfileOptions {
@@ -43,18 +47,6 @@ export interface AndroidProfileDeps {
   run?: AdbRunner;
   /** Fetches the forwarded `/json/list` (default: `fetch`). */
   fetch?: typeof fetch;
-}
-
-/** One entry of a DevTools `/json/list` answer (the fields read). */
-export interface DevtoolsTarget {
-  id: string;
-  type: string;
-  title?: string;
-  url: string;
-  /** Absent while another DevTools client is attached to the page. */
-  webSocketDebuggerUrl?: string;
-  /** A WebView page's JSON-encoded `{ attached, visible, empty, … }`. */
-  description?: string;
 }
 
 /** How long one `adb` invocation may run before it is killed (ms). */
@@ -97,9 +89,6 @@ export function adbRunner(
 
 const PREFIX = "denext profile --android:";
 
-/** A Java package name, the only shape an Android application id takes (`com.example.app`). */
-const ANDROID_PACKAGE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/;
-
 /**
  * Refuse a package that is not a Java package name. `adb shell pidof <package>` joins its
  * arguments into one command line the device's `sh` parses, so anything else (`;`, `$(…)`,
@@ -109,11 +98,7 @@ const ANDROID_PACKAGE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/;
  * @throws {Error} When `pkg` is not a package name.
  */
 export function assertAndroidPackage(pkg: string): void {
-  if (ANDROID_PACKAGE.test(pkg)) return;
-  throw new Error(
-    `${PREFIX} ${JSON.stringify(pkg)} is not an Android package name (letters, digits and _ ` +
-      "in two or more dot-separated parts, each starting with a letter, such as com.example.app)",
-  );
+  assertAndroidPackageWithPrefix(pkg, PREFIX);
 }
 
 /** Run adb and return its stdout, or throw with its stderr. */
@@ -124,21 +109,6 @@ async function adb(run: AdbRunner, args: readonly string[]): Promise<string> {
     throw new Error(`${PREFIX} \`adb ${args.join(" ")}\` failed${why ? `: ${why}` : ""}`);
   }
   return out.stdout;
-}
-
-/**
- * The abstract DevTools socket names in `/proc/net/unix` (without the leading `@`).
- *
- * @param procNetUnix The file's content.
- * @returns The unique names ending in `devtools_remote` or `devtools_remote_<pid>`.
- */
-export function devtoolsSockets(procNetUnix: string): string[] {
-  const names = new Set<string>();
-  for (const line of procNetUnix.split("\n")) {
-    const last = line.trim().split(/\s+/).pop() ?? "";
-    if (/^@[\w.]*devtools_remote(_\d+)?$/.test(last)) names.add(last.slice(1));
-  }
-  return [...names];
 }
 
 /** The device to profile: `serial` when given (and ready), else the single ready one. */
@@ -201,24 +171,7 @@ async function pickSocket(
  * @throws {Error} No page, or every page already has a DevTools client.
  */
 export function pickPage(targets: readonly DevtoolsTarget[]): DevtoolsTarget {
-  const pages = targets.filter((t) => t.type === "page");
-  if (pages.length === 0) throw new Error(`${PREFIX} the WebView lists no page.`);
-  const free = pages.filter((t) => t.webSocketDebuggerUrl);
-  if (free.length === 0) {
-    throw new Error(
-      `${PREFIX} another DevTools client is attached to the page; close its chrome://inspect ` +
-        "window and run again.",
-    );
-  }
-  const shown = (t: DevtoolsTarget) => {
-    try {
-      const d = JSON.parse(t.description ?? "{}") as { attached?: boolean; visible?: boolean };
-      return d.attached === true && d.visible !== false;
-    } catch {
-      return false;
-    }
-  };
-  return free.find(shown) ?? free[0];
+  return pickPageWithPrefix(targets, PREFIX);
 }
 
 /** A pending CDP command. */

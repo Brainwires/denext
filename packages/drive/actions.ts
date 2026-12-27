@@ -25,39 +25,64 @@ export function isDriveAction(value: string): value is DriveAction {
 
 /** One node in the semantic/accessible DOM tree returned by `tree`. */
 export interface DriveTreeNode {
+  /** Snapshot reference token (e.g. `@e1`). */
   readonly ref: string;
+  /** Lowercase HTML tag name. */
   readonly tag: string;
+  /** ARIA or implicit semantic role. */
   readonly role: string;
+  /** Computed accessible name. */
   readonly name: string;
+  /** Generated CSS selector for this node. */
   readonly selector: string;
+  /** Whether the node is interactive. */
   readonly interactive: boolean;
+  /** Whether the node is disabled. */
   readonly disabled?: boolean;
+  /** Current form control value, when applicable. */
   readonly value?: string;
+  /** Checked state for checkboxes and radio inputs. */
   readonly checked?: boolean;
+  /** Indentation depth in the semantic tree. */
   readonly depth: number;
+  /** Rounded viewport bounding rectangle in CSS pixels. */
   readonly rect: {
+    /** Left offset in CSS pixels. */
     readonly x: number;
+    /** Top offset in CSS pixels. */
     readonly y: number;
+    /** Box width in CSS pixels. */
     readonly width: number;
+    /** Box height in CSS pixels. */
     readonly height: number;
   };
 }
 
 /** Result of the `tree` action. */
 export interface DriveTreeResult {
+  /** Action discriminator (`"tree"`). */
   readonly action: "tree";
+  /** Current page URL. */
   readonly url: string;
+  /** Current document title. */
   readonly title: string;
+  /** Captured semantic/accessible tree nodes. */
   readonly nodes: readonly DriveTreeNode[];
+  /** Human- and agent-readable plain-text representation of the tree. */
   readonly formatted: string;
 }
 
 /** Result of the `screenshot` action. */
 export interface DriveScreenshotResult {
+  /** Action discriminator (`"screenshot"`). */
   readonly action: "screenshot";
+  /** Captured image encoding format. */
   readonly format: "png" | "jpeg" | "webp";
+  /** Base64-encoded image payload. */
   readonly base64: string;
+  /** Decoded image size in bytes. */
   readonly byteLength: number;
+  /** Output file path if written to disk. */
   readonly outPath?: string;
 }
 
@@ -79,70 +104,107 @@ export interface ElementLocator {
 
 /** Result of the `tap` action. */
 export interface DriveTapResult {
+  /** Action discriminator (`"tap"`). */
   readonly action: "tap";
+  /** Always `true` when the tap succeeded. */
   readonly tapped: true;
+  /** Viewport X coordinate tapped in CSS pixels. */
   readonly x: number;
+  /** Viewport Y coordinate tapped in CSS pixels. */
   readonly y: number;
+  /** Human-readable label of the tapped target. */
   readonly target: string;
 }
 
 /** Result of the `type` action. */
 export interface DriveTypeResult {
+  /** Action discriminator (`"type"`). */
   readonly action: "type";
+  /** Exact text inserted. */
   readonly typed: string;
+  /** Character length of {@linkcode typed}. */
   readonly length: number;
+  /** Whether the target input was cleared before typing. */
   readonly cleared: boolean;
+  /** Whether Enter was pressed after typing. */
   readonly submitted: boolean;
+  /** Human-readable label of the focused target element, if any. */
   readonly target?: string;
 }
 
 /** Inspected component node returned by `state`. */
 export interface DriveComponentState {
+  /** DevTools fiber/component identifier. */
   readonly id: number;
+  /** Component display name. */
   readonly name: string;
+  /** Serialized component props. */
   readonly props?: unknown;
+  /** Serialized hook state entries. */
   readonly hooks?: unknown;
+  /** Source file location metadata, if available. */
   readonly source?: unknown;
 }
 
 /** Result of the `state` action. */
 export interface DriveStateResult {
+  /** Action discriminator (`"state"`). */
   readonly action: "state";
+  /** Whether `window.__denextDevtools` was available on the page. */
   readonly available: boolean;
+  /** Explanation when {@linkcode available} is `false`. */
   readonly reason?: string;
+  /** Matching inspected component entries. */
   readonly components: readonly DriveComponentState[];
 }
 
 /** One console or runtime exception entry returned by `logs`. */
 export interface DriveLogEntry {
+  /** Origin of the log entry (`"console"`, `"exception"`, or `"log"`). */
   readonly source: "console" | "exception" | "log";
+  /** Severity level (e.g. `"log"`, `"warn"`, `"error"`). */
   readonly level: string;
+  /** Formatted message text. */
   readonly text: string;
+  /** Event timestamp, if supplied by the browser. */
   readonly timestamp?: number;
+  /** Script or resource URL associated with the entry. */
   readonly url?: string;
+  /** Source line number associated with the entry. */
   readonly lineNumber?: number;
 }
 
 /** Result of the `logs` action. */
 export interface DriveLogsResult {
+  /** Action discriminator (`"logs"`). */
   readonly action: "logs";
+  /** Number of entries returned. */
   readonly count: number;
+  /** Captured log entries. */
   readonly entries: readonly DriveLogEntry[];
 }
 
 /** Preferences applied by `prefer`. */
 export interface DrivePreferOptions {
+  /** Emulated `prefers-color-scheme` media feature. */
   readonly colorScheme?: "light" | "dark";
+  /** Emulated `prefers-reduced-motion` media feature. */
   readonly reducedMotion?: "reduce" | "no-preference";
+  /** Emulated viewport width in CSS pixels. */
   readonly width?: number;
+  /** Emulated viewport height in CSS pixels. */
   readonly height?: number;
+  /** Whether to emulate a mobile device viewport. */
   readonly mobile?: boolean;
+  /** Device pixel ratio override. */
   readonly deviceScaleFactor?: number;
 }
 
 /** Result of the `prefer` action. */
 export interface DrivePreferResult {
+  /** Action discriminator (`"prefer"`). */
   readonly action: "prefer";
+  /** Echo of the applied preference options. */
   readonly applied: DrivePreferOptions;
 }
 

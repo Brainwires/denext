@@ -5,7 +5,7 @@
 // - D4: src/desktop/bridge.ts (createPageTracker "releasing" phase serializes pageB RPCs behind pageA teardown)
 // - D5: src/desktop/updater.ts (booting.json verification in desktopBooted, previous preservation, skip in-progress staging)
 // - D6: src/desktop/sidecar-supervisor.ts & src/desktop/sidecar-detached-child.ts (SupervisorPhase, timer leaks, ending guard, firstAttach ordering)
-// - DR1: src/drive/protocol.ts (TransportState, sync socket.send throw cleanup, premature close in openCdpSocket)
+// - DR1: packages/drive/protocol.ts (TransportState, sync socket.send throw cleanup, premature close in openCdpSocket)
 
 import { assert, assertEquals, assertRejects } from "@std/assert";
 import { join } from "@std/path";
@@ -50,7 +50,7 @@ import {
   runDetachedSidecarChild,
 } from "../src/desktop/sidecar-detached-child.ts";
 import { connectDetachedControl, newDetachedKey } from "../src/desktop/sidecar-detached.ts";
-import { WebSocketCdpTransport } from "../src/drive/protocol.ts";
+import { WebSocketCdpTransport } from "@denext/drive/protocol";
 import { waitFor } from "./helpers/wait-for.ts";
 
 // ── D1: window-lifecycle.ts ──────────────────────────────────────────────────────────────────
@@ -820,7 +820,7 @@ Deno.test("D6 sidecar-detached-child: ending guard skips idle timer on disconnec
   }
 });
 
-// ── DR1: src/drive/protocol.ts ───────────────────────────────────────────────────────────────
+// ── DR1: packages/drive/protocol.ts ──────────────────────────────────────────────────────────
 
 class FakeCdpWebSocket extends EventTarget {
   sendImpl: (data: string) => void = () => {};

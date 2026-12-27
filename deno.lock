@@ -2496,6 +2496,12 @@
           "jsr:@std/yaml@1"
         ]
       },
+      "packages/drive": {
+        "dependencies": [
+          "jsr:@std/encoding@1",
+          "jsr:@std/path@1"
+        ]
+      },
       "packages/effect": {
         "dependencies": [
           "jsr:@denext/denext@^5.2.1",

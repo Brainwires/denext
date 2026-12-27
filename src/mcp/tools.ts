@@ -49,7 +49,8 @@ import {
   isDriveAction,
   isDriveTarget,
   normalizeDrivePrefer,
-} from "../drive/mod.ts";
+} from "@denext/drive";
+import { adbRunner } from "../profile/android.ts";
 import { IMPORT_RULES, lookupImport } from "./next-denext-map.ts";
 import { type DocsKind, formatHits, searchDocs } from "./rag/search.ts";
 import { readDocs } from "./rag/read.ts";
@@ -176,6 +177,7 @@ function parseDriveToolOptions(
     port: optNum(args.port),
     serial: optStr(args.serial),
     package: optStr(args.package),
+    ...(target === "android" ? { targetDeps: { adb: adbRunner() } } : {}),
     interactiveOnly: args.interactiveOnly === true,
     maxNodes: limit,
     outPath,

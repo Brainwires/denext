@@ -28,9 +28,22 @@ export async function sources(
   return out;
 }
 
-/** The test files under `tests/` that run in the parallel suites (not e2e / migration-bed). */
-export function parallelSuiteFiles(): Promise<Map<string, string>> {
-  return sources("tests", [/[/\\](?:e2e|migration-bed|fixtures)[/\\]/]);
+/** The test files under `tests/` and `packages/*\/tests/` that run in the parallel suites (not e2e / migration-bed). */
+export async function parallelSuiteFiles(): Promise<Map<string, string>> {
+  const out = await sources("tests", [/[/\\](?:e2e|migration-bed|fixtures)[/\\]/]);
+  for await (const entry of Deno.readDir(join(ROOT, "packages"))) {
+    if (!entry.isDirectory) continue;
+    const pkgTests = `packages/${entry.name}/tests`;
+    try {
+      if (!(await Deno.stat(join(ROOT, pkgTests))).isDirectory) continue;
+    } catch {
+      continue;
+    }
+    for (const [rel, text] of await sources(pkgTests, [/[/\\]fixtures[/\\]/])) {
+      out.set(rel, text);
+    }
+  }
+  return out;
 }
 
 /** The repo's own import-map aliases (`denext/server` → `src/server/mod.ts`). */

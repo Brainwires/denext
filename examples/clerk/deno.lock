@@ -3316,6 +3316,12 @@
         ]
       },
       "jsr:@denext/docs-corpus@5.2.1": {},
+      "jsr:@denext/drive@5.2.1": {
+        "dependencies": [
+          "jsr:@std/encoding@1",
+          "jsr:@std/path@1"
+        ]
+      },
       "jsr:@denext/effect@0.2.0": {
         "dependencies": [
           "jsr:@denext/denext@^5.2.1",
