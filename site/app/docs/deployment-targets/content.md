@@ -529,7 +529,7 @@ beside it. It embeds:
 - any paths you list in `compile.include` (data files the app reads at run
   time, or a module that only a computed `import()` reaches).
 
-**Lean `denort-slim` binaries (`3.0.0-denext.54+`).** When the compiled module graph does not
+**Lean `denort-slim` binaries.** When the compiled module graph does not
 reference optional runtime extensions (WebGPU, FFI, WebRTC, Deno KV, cron, telemetry), `deno compile`
 automatically links the lean `denort-slim` runtime instead of full `denort`, trimming ~15–20 MB off
 the raw executable with no API changes. Pass `--no-slim` (or set `DENO_COMPILE_SLIM=0`) to force the

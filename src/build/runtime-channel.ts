@@ -577,6 +577,9 @@ function toolchainArtifacts(pin: DenoToolchainPin): [string, DenoToolchainArtifa
     ...Object.entries(pin.denort ?? {}).map(([k, a]) =>
       [`denort ${k}`, a] as [string, DenoToolchainArtifact]
     ),
+    ...Object.entries(pin.denortSlim ?? {}).map(([k, a]) =>
+      [`denortSlim ${k}`, a] as [string, DenoToolchainArtifact]
+    ),
   ];
 }
 

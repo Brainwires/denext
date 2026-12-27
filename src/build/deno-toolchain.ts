@@ -202,6 +202,11 @@ export interface DenoToolchainPin {
    */
   readonly denort?: Readonly<Record<string, DenoToolchainArtifact>>;
   /**
+   * The release's slim `denort` zips (holding slim `denort[.exe]` without optional extensions such
+   * as WebGPU/FFI/Canvas/WebRTC), keyed like `targets`; absent before 3.0.0-denext.54.
+   */
+  readonly denortSlim?: Readonly<Record<string, DenoToolchainArtifact>>;
+  /**
    * The previous pin, run instead of this one when the signed revoked-runtimes list revokes this
    * one for the host (src/build/runtime-revocations.ts). Never nests another `rollback`.
    */
@@ -217,6 +222,7 @@ export interface DenoToolchainRollback {
   readonly minGlibc?: string;
   readonly targets: Readonly<Record<string, DenoToolchainArtifact>>;
   readonly denort?: Readonly<Record<string, DenoToolchainArtifact>>;
+  readonly denortSlim?: Readonly<Record<string, DenoToolchainArtifact>>;
 }
 
 /** The toolchain denext pins (see the module header). */
