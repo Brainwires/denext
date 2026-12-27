@@ -5118,6 +5118,35 @@ async function withOverlay(view: WebViewHandle, tile: HTMLElement, open: () => P
           (capability <code>isolatedProcess</code>) for strict per-tab process isolation.
         </li>
         <li>
+          <strong>
+            Background media autoplay gating, playback suspension &amp; native background color.
+          </strong>{" "}
+          Pass{" "}
+          <code>
+            autoplayPolicy: &quot;user-gesture&quot; | &quot;no-audio&quot; | &quot;allow&quot;
+          </code>{" "}
+          (default <code>&quot;allow&quot;</code>; capability <code>autoplayPolicy</code>) to{" "}
+          <code>createWebView()</code>{" "}
+          to pre-load restored background tabs without multiple media tabs autoplaying audio on top
+          of each other (mapped to macOS WKWebView{" "}
+          <code>mediaTypesRequiringUserActionForPlayback</code>, Windows WebView2{" "}
+          <code>--autoplay-policy=document-user-gesture-required</code>, Linux WebKitGTK{" "}
+          <code>WebKitWebsitePolicies</code>, and CEF). Call{" "}
+          <code>view.pauseAllMediaPlayback()</code> or{" "}
+          <code>view.setMediaPlaybackSuspended(true | false)</code> (capability{" "}
+          <code>mediaPlaybackSuspension</code>, macOS 12+ WKWebView) to silence a pre-warmed view
+          while hidden and resume cleanly when foregrounded. Pass <code>backgroundColor</code>{" "}
+          (<code>&quot;#rgb&quot;</code>, <code>&quot;#rrggbb&quot;</code>,{" "}
+          <code>&quot;#rrggbbaa&quot;</code>, or <code>&quot;transparent&quot;</code>; capability
+          {" "}
+          <code>backgroundColor</code>) to paint the native blank canvas before first paint and
+          between cross-document navigations (WKWebView <code>underPageBackgroundColor</code> /{" "}
+          <code>drawsBackground</code>, WebView2 <code>put_DefaultBackgroundColor</code>, WebKitGTK
+          {" "}
+          <code>webkit_web_view_set_background_color</code>, and CEF{" "}
+          <code>CefBrowserSettings.background_color</code>), eliminating dark-mode white flashes.
+        </li>
+        <li>
           <strong>Giving the keyboard back.</strong> <code>view.blur()</code> (capability{" "}
           <code>blur</code>) moves the keyboard from the view to the app&apos;s page if the view has
           it, without activating the app or raising or reordering a window (
@@ -5189,6 +5218,23 @@ view.on("focus-change", ({ focused }) => tile.classList.toggle("focused", focuse
     },
   },
 };`}
+      </Code>
+      <Code lang="ts">
+        {`// Pre-warm a restored background tab in dark mode without audio autoplay or white flash.
+const caps = await webViewCapabilities();
+const bgTab = await createWebView({
+  url: "https://video.example/watch",
+  bounds: { x: 0, y: 0, width: 1200, height: 800 },
+  visible: false,
+  autoplayPolicy: caps.autoplayPolicy ? "user-gesture" : undefined,
+  backgroundColor: caps.backgroundColor ? "#0d1015" : undefined,
+});
+if (caps.mediaPlaybackSuspension) {
+  await bgTab.setMediaPlaybackSuspended(true);
+  // Later, when the user activates the tab:
+  await bgTab.setVisible(true);
+  await bgTab.setMediaPlaybackSuspended(false);
+}`}
       </Code>
       <Code lang="ts">
         {`// desktop.ts: a view the backend owns

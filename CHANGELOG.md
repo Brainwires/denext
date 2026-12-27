@@ -8,6 +8,16 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **Embedded Child WebView Autoplay Gating, Native Background Color & Media Playback Suspension (`denext/desktop/window`)**: Added `autoplayPolicy?: "allow" | "user-gesture" | "no-audio"` and `backgroundColor?: string` (`"#rgb"`, `"#rrggbb"`, `"#rrggbbaa"`, `"transparent"`) to `CreateWebViewOptions`, `pauseAllMediaPlayback()` and `setMediaPlaybackSuspended(boolean)` to `WebViewHandle`, and `autoplayPolicy` / `backgroundColor` / `mediaPlaybackSuspension` to `WebViewCapabilities` (backed by Laufey v0.20.0 API 73 across macOS WKWebView, Windows WebView2, Linux WebKitGTK, and CEF).
+- **Standalone `@denext/drive` Workspace Package**: Extracted the CDP UI driver (`packages/drive/`) with zero imports into core `src/` and isolated tests (`packages/drive/tests/drive.test.ts`).
+- **Fast Affected-Test Runner & Input-Closure Release Gate**: Added reverse-dependency module-graph selection (`deno task test:affected [--unit]`) for fast `development` push CI (~95 s `check` job) and input-closure ancestor carry-forward (`deno task release:gate [--dispatch]`) in `scripts/release-ci.ts`.
+
+### Fixed
+
+- **6-Wave Explicit State-Machine Refactoring**: Replaced implicit boolean/timer state machines across auth/backend/server, fiber/SSR/client, build/dev/CLI/MCP, desktop/mobile/UI, navigation/virtualization, and compat layers with explicit discriminated transitions and regression tests.
+
 ## [5.2.1] - 2026-12-24
 
 ### Fixed
