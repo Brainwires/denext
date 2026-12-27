@@ -245,6 +245,8 @@ export function webViewHandle(
       const out = await ops.call("isMuted", {}) as { muted?: unknown } | null;
       return out?.muted === true;
     },
+    pauseAllMediaPlayback: () => act("pauseAllMediaPlayback"),
+    setMediaPlaybackSuspended: (suspended) => act("setMediaPlaybackSuspended", { suspended }),
     togglePictureInPicture: async () => {
       const out = await ops.call("togglePictureInPicture", {}) as { pip?: unknown } | null;
       return out?.pip === true;

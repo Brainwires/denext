@@ -70,6 +70,7 @@ import type {
   ClearBrowsingDataOptions,
   ClearBrowsingDataResult,
   CreateWebViewOptions,
+  WebViewAutoplayPolicy,
   WebViewBounds,
   WebViewCapabilities,
   WebViewCaptureClip,
@@ -137,6 +138,10 @@ const MAX_USER_AGENT_CHARS = 1024;
 const MAX_COORD = 1e7;
 /** A partition name (the runtime's rule). */
 const PARTITION = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
+/** Valid `autoplayPolicy` values. */
+const AUTOPLAY_POLICIES: readonly WebViewAutoplayPolicy[] = ["allow", "user-gesture", "no-audio"];
+/** A native canvas background color: `"transparent"` or strict ASCII hex `#RGB`/`#RRGGBB`/`#RRGGBBAA`. */
+const BACKGROUND_COLOR = /^(?:transparent|#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8}))$/i;
 /** The engines the runtime names. */
 const ENGINES: ReadonlySet<string> = new Set(["cef", "wkwebview", "webview2", "webkitgtk"]);
 /** The runtime's `WebViewError` codes, as the bridge's. */
@@ -213,6 +218,9 @@ interface RuntimeWebView extends EventTarget {
   setSuspended?(suspended: boolean): Promise<boolean>;
   isSuspended?(): boolean;
   setNowPlaying?(metadata: WebViewNowPlaying | null): void;
+  // Media playback suspension (macOS 12+ WKWebView).
+  pauseAllMediaPlayback?(): Promise<void> | void;
+  setMediaPlaybackSuspended?(suspended: boolean): Promise<void> | void;
 }
 
 /** The runtime's web view options (`BrowserWindow.prototype.createWebView`'s argument). */
@@ -268,6 +276,9 @@ const FEATURES: ReadonlyArray<readonly [keyof WebViewCapabilities, readonly stri
   ["captureClip", []],
   ["cookies", []],
   ["isolatedProcess", []],
+  ["autoplayPolicy", []],
+  ["backgroundColor", []],
+  ["mediaPlaybackSuspension", ["pauseAllMediaPlayback", "setMediaPlaybackSuspended"]],
 ];
 
 /** `Deno.desktop.clearBrowsingData`'s argument (the runtime's shape). */
@@ -469,7 +480,21 @@ function userAgentOf(value: unknown): string {
   return value;
 }
 
-/** The popup, download and permission policies, checked (only those given). */
+/** `backgroundColor`, checked and normalized (`"transparent"`, `#rrggbb`, or `#rrggbbaa`). */
+function backgroundColorOf(value: unknown): string {
+  if (typeof value !== "string" || !BACKGROUND_COLOR.test(value)) {
+    throw invalid(
+      'backgroundColor must be "transparent" or a hex color (#rgb, #rrggbb, or #rrggbbaa)',
+    );
+  }
+  const lower = value.toLowerCase();
+  if (lower.length === 4) {
+    return `#${lower[1]}${lower[1]}${lower[2]}${lower[2]}${lower[3]}${lower[3]}`;
+  }
+  return lower;
+}
+
+/** The popup, download, permission, context menu, and autoplay policies, checked (only those given). */
 function policiesOf(o: Record<string, unknown>): Partial<RuntimeWebViewOptions> {
   const allowPopups = oneOf(o.allowPopups, "allowPopups", [
     "deny",
@@ -479,11 +504,13 @@ function policiesOf(o: Record<string, unknown>): Partial<RuntimeWebViewOptions> 
   ]);
   const downloads = oneOf(o.downloads, "downloads", ["deny", "ask", "browser", "app"]);
   const contextMenu = oneOf(o.contextMenu, "contextMenu", ["native", "app"]);
+  const autoplayPolicy = oneOf(o.autoplayPolicy, "autoplayPolicy", AUTOPLAY_POLICIES);
   return {
     ...(allowPopups ? { allowPopups } : {}),
     ...(downloads ? { downloads } : {}),
     ...permissionsOf(o.permissions),
     ...(contextMenu ? { contextMenu } : {}),
+    ...(autoplayPolicy ? { autoplayPolicy } : {}),
     ...(o.forwardKeys !== undefined ? { forwardKeys: forwardKeysOf(o.forwardKeys) } : {}),
   };
 }
@@ -650,6 +677,9 @@ function createOptionsOf(raw: unknown): RuntimeWebViewOptions {
     ...(blockThirdPartyCookies !== undefined ? { blockThirdPartyCookies } : {}),
     ...(globalPrivacyControl !== undefined ? { globalPrivacyControl } : {}),
     ...(isolatedProcess !== undefined ? { isolatedProcess } : {}),
+    ...(o.backgroundColor !== undefined
+      ? { backgroundColor: backgroundColorOf(o.backgroundColor) }
+      : {}),
   };
 }
 
@@ -909,6 +939,9 @@ function capabilitiesOf(h: HostState): WebViewCapabilities {
     captureClip: false,
     cookies: false,
     isolatedProcess: false,
+    autoplayPolicy: false,
+    backgroundColor: false,
+    mediaPlaybackSuspension: false,
   };
   if (!supported) return out;
   const engine = caps.engine;
@@ -1590,6 +1623,21 @@ const VIEW_METHODS: Readonly<Record<string, ViewMethod>> = {
     if (typeof a.muted !== "boolean") throw invalid("muted must be a boolean");
     const fn = member(entry, "setMuted", "mute or unmute audio");
     run(entry, "mute or unmute audio", (v) => fn.call(v, a.muted));
+    return null;
+  },
+  pauseAllMediaPlayback: async (_h, entry) => {
+    const fn = member(entry, "pauseAllMediaPlayback", "pause media playback");
+    await runAsync(entry, "pause media playback", (v) => Promise.resolve(fn.call(v)));
+    return null;
+  },
+  setMediaPlaybackSuspended: async (_h, entry, a) => {
+    if (typeof a.suspended !== "boolean") throw invalid("suspended must be a boolean");
+    const fn = member(entry, "setMediaPlaybackSuspended", "suspend or resume media playback");
+    await runAsync(
+      entry,
+      "suspend or resume media playback",
+      (v) => Promise.resolve(fn.call(v, a.suspended)),
+    );
     return null;
   },
   setSuspended: async (_h, entry, a) => {

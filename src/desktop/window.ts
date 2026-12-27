@@ -96,6 +96,7 @@ export {
   setWebViewPrivacyPolicy,
   type WebViewAnchor,
   type WebViewAttachment,
+  type WebViewAutoplayPolicy,
   type WebViewBounds,
   type WebViewCapabilities,
   webViewCapabilities,

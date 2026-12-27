@@ -40,6 +40,22 @@ export interface WebViewBounds {
   height: number;
 }
 
+/**
+ * Media autoplay policy for an embedded web view ({@linkcode CreateWebViewOptions.autoplayPolicy}):
+ *
+ * - `"allow"` (default): allow media autoplay without a user gesture (backwards compatible;
+ *   WKWebView `WKAudiovisualMediaTypeNone`, WebView2 default autoplay, WebKitGTK
+ *   `WEBKIT_AUTOPLAY_ALLOW`).
+ * - `"user-gesture"`: require a user gesture before any audio or video playback starts (WKWebView
+ *   `WKAudiovisualMediaTypeAll`, WebView2 `--autoplay-policy=user-gesture-required`, WebKitGTK
+ *   `WEBKIT_AUTOPLAY_DENY`).
+ * - `"no-audio"`: allow muted/silent video autoplay, but require a user gesture for audible media
+ *   (WKWebView `WKAudiovisualMediaTypeAudio`, WebView2
+ *   `--autoplay-policy=document-user-activation-required`, WebKitGTK
+ *   `WEBKIT_AUTOPLAY_ALLOW_WITHOUT_SOUND`).
+ */
+export type WebViewAutoplayPolicy = "allow" | "user-gesture" | "no-audio";
+
 /** What {@linkcode createWebView} opens. */
 export interface CreateWebViewOptions {
   /**
@@ -129,6 +145,28 @@ export interface CreateWebViewOptions {
    * process (only `window.opener` popups share).
    */
   isolatedProcess?: boolean;
+  /**
+   * Media autoplay policy for this view (default `"allow"` for backwards compatibility):
+   * `"allow"` permits autoplay, `"user-gesture"` blocks all audio/video autoplay until a user
+   * gesture (WKWebView `WKAudiovisualMediaTypeAll`, WebView2
+   * `--autoplay-policy=user-gesture-required`, WebKitGTK `WEBKIT_AUTOPLAY_DENY`), and `"no-audio"`
+   * permits muted video autoplay while requiring a user gesture for audible media (WKWebView
+   * `WKAudiovisualMediaTypeAudio`, WebView2
+   * `--autoplay-policy=document-user-activation-required`, WebKitGTK
+   * `WEBKIT_AUTOPLAY_ALLOW_WITHOUT_SOUND`). Passed through after validation; engines or runtimes
+   * where `webViewCapabilities().autoplayPolicy` is `false` ignore it rather than rejecting
+   * creation.
+   */
+  autoplayPolicy?: WebViewAutoplayPolicy;
+  /**
+   * Native blank-canvas background color for this view before the first paint and across
+   * cross-document navigations, eliminating bright-white unrendered canvas flashes. Accepts
+   * `"#rgb"`, `"#rrggbb"`, `"#rrggbbaa"`, or `"transparent"` (case-insensitive, e.g. `"#0d1015"`
+   * or `"transparent"`); normalized to lowercase (`#rgb` expanded to `#rrggbb`) before reaching
+   * the native backend. Passed through after validation; engines or runtimes where
+   * `webViewCapabilities().backgroundColor` is `false` ignore it rather than rejecting creation.
+   */
+  backgroundColor?: string;
 }
 
 /**
@@ -952,6 +990,15 @@ export interface WebViewCapabilities {
   cookies: boolean;
   /** Whether strict per-tab process isolation (`isolatedProcess: true`) is supported. */
   isolatedProcess: boolean;
+  /** Whether creation-time media autoplay gating (`autoplayPolicy`) is supported. */
+  autoplayPolicy: boolean;
+  /** Whether creation-time native blank-canvas background color (`backgroundColor`) is supported. */
+  backgroundColor: boolean;
+  /**
+   * Whether native media playback pausing & suspension (`pauseAllMediaPlayback`,
+   * `setMediaPlaybackSuspended`) are supported (e.g. macOS 12+ WKWebView).
+   */
+  mediaPlaybackSuspension: boolean;
 }
 
 /** A web view (from {@linkcode createWebView}, or `win.createWebView` in `desktop.ts`). */
@@ -1061,6 +1108,18 @@ export interface WebViewHandle {
   setMuted(muted: boolean): Promise<void>;
   /** Whether audio playback is currently muted in this view. */
   isMuted(): Promise<boolean>;
+  /**
+   * Pause all active HTML media playback (`<audio>` / `<video>`) in this view (macOS 12+
+   * WKWebView `pauseAllMediaPlayback`; rejects `unsupported` where
+   * `webViewCapabilities().mediaPlaybackSuspension` is `false`).
+   */
+  pauseAllMediaPlayback(): Promise<void>;
+  /**
+   * Suspend (`true`) or resume (`false`) all HTML media playback in this view (macOS 12+ WKWebView
+   * `setAllMediaPlaybackSuspended`; rejects `unsupported` where
+   * `webViewCapabilities().mediaPlaybackSuspension` is `false`).
+   */
+  setMediaPlaybackSuspended(suspended: boolean): Promise<void>;
   /** Toggle Picture-in-Picture mode for the active video in this view. */
   togglePictureInPicture(): Promise<boolean>;
   /** Query the current media playback, mute, PiP, and MediaSession state. */
@@ -1444,6 +1503,9 @@ export async function webViewCapabilities(): Promise<WebViewCapabilities> {
     captureClip: flag("captureClip"),
     cookies: flag("cookies"),
     isolatedProcess: flag("isolatedProcess"),
+    autoplayPolicy: flag("autoplayPolicy"),
+    backgroundColor: flag("backgroundColor"),
+    mediaPlaybackSuspension: flag("mediaPlaybackSuspension"),
   };
 }
 
