@@ -573,7 +573,7 @@ jobs:
   # token, a GitHub outage) never touches the release itself, and re-running it is idempotent.
   package-managers:
     needs: [runners, release]
-    if: ${{ !cancelled() && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-v') && !contains(github.ref_name, '-') && needs.release.result == 'success' }}
+    if: ${{ !cancelled() && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-') && needs.release.result == 'success' }}
     # Scopes package-manager tokens (HOMEBREW_TAP_TOKEN, NIX_REPO_TOKEN, …) to v* tags only.
     environment: release
     # The runners job's pick (`~release`): the runner `release` had, else ubuntu-latest.

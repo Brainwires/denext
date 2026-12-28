@@ -6955,6 +6955,8 @@
   "denext/deploy": [
     "DEPLOY_MANIFEST_FILE:variable",
     "DEPLOY_MANIFEST_VERSION:variable",
+    "DenextCloudManifest:interface",
+    "DenextCloudPresetOptions:interface",
     "DenoDeployPresetOptions:interface",
     "DeployAdapter:interface",
     "DeployAssetGroup:interface",
@@ -6982,6 +6984,7 @@
     "GenericHostPresetOptions:interface",
     "StaticPresetOptions:interface",
     "defineDeployAdapter:function",
+    "denextCloud:function",
     "denoDeploy:function",
     "docker:function",
     "fly:function",
