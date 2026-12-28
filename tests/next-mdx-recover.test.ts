@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "@std/assert";
-import { join, toFileUrl } from "@std/path";
+import { fromFileUrl, join, toFileUrl } from "@std/path";
 import { resolveNextMdx } from "../src/build/next-mdx-recover.ts";
 
 // resolveNextMdx runs the app's own next.config with `@next/mdx` swapped for denext's
@@ -155,10 +155,12 @@ async function recoverWithoutWrite(
       `const r = await resolveNextMdx(${JSON.stringify(baseUrl)}, "./next.config.mjs");\n` +
       `console.log(JSON.stringify(r === undefined ? "undefined" : "options"));\n`,
   );
+  const repoConfig = fromFileUrl(new URL("../deno.json", import.meta.url));
   const out = await new Deno.Command(Deno.execPath(), {
     args: [
       "run",
       "--no-prompt",
+      `--config=${repoConfig}`,
       "--allow-read",
       "--allow-env",
       `--allow-write=${join(dir, ".denext")}`,

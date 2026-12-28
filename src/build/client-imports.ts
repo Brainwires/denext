@@ -19,6 +19,7 @@
 import { dirname, extname, fromFileUrl, join, relative, resolve, toFileUrl } from "@std/path";
 import { canonicalPath } from "./canonical-path.ts";
 import { frameworkFileUrl, frameworkRootUrl } from "./framework-root.ts";
+import { workspaceImportsSync } from "./workspace-imports.ts";
 import { actionIdFor } from "../runtime/server-action.ts";
 // Stubs carry the build's salted ids (installs the minter).
 import "../server/action-ids.ts";
@@ -151,17 +152,46 @@ async function readBarrelSource(url: string): Promise<string | null> {
   }
 }
 
+const URL_SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+
+/** Resolve one barrel re-export specifier to a concrete module URL, or `null` when bare & unmapped. */
+function resolveBarrelSpecifier(
+  spec: string,
+  barrelUrl: string,
+  workspaceMap: Readonly<Record<string, string>>,
+): string | null {
+  if (
+    spec.startsWith("./") || spec.startsWith("../") || spec.startsWith("/") ||
+    URL_SCHEME.test(spec)
+  ) {
+    return new URL(spec, barrelUrl).href;
+  }
+  const mapped = workspaceMap[spec];
+  if (mapped) return mapped;
+  if (!barrelUrl.startsWith("file://")) {
+    try {
+      const resolved = import.meta.resolve(spec);
+      if (URL_SCHEME.test(resolved)) return resolved;
+    } catch {
+      // Unresolvable bare specifier — fall back to keeping the barrel import.
+    }
+  }
+  return null;
+}
+
 /** Add one `export { … } from "./…"` declaration's value re-exports into `map`. */
 function collectBarrelSpecifiers(
   item: Node,
   barrelUrl: string,
+  workspaceMap: Readonly<Record<string, string>>,
   map: Map<string, BarrelTarget>,
 ): void {
   if (
     item.type !== "ExportNamedDeclaration" || item.typeOnly ||
     item.source?.type !== "StringLiteral"
   ) return;
-  const targetUrl = new URL(item.source.value, barrelUrl).href;
+  const targetUrl = resolveBarrelSpecifier(item.source.value as string, barrelUrl, workspaceMap);
+  if (!targetUrl) return;
   for (const spec of item.specifiers ?? []) {
     if (spec.type !== "ExportSpecifier" || spec.isTypeOnly) continue;
     const orig = spec.orig?.value as string | undefined;
@@ -171,13 +201,16 @@ function collectBarrelSpecifiers(
 }
 
 /** Parse one framework barrel (`mod.ts` or `src/client/mod.ts`) into its value re-export map. */
-async function parseBarrelExports(barrelUrl: string): Promise<BarrelExportMap> {
+async function parseBarrelExports(
+  barrelUrl: string,
+  workspaceMap: Readonly<Record<string, string>>,
+): Promise<BarrelExportMap> {
   const map = new Map<string, BarrelTarget>();
   const source = await readBarrelSource(barrelUrl);
   if (!source) return map;
   const parsed = await parseModule(source);
   if (!parsed) return map;
-  for (const item of parsed.body) collectBarrelSpecifiers(item, barrelUrl, map);
+  for (const item of parsed.body) collectBarrelSpecifiers(item, barrelUrl, workspaceMap, map);
   return map;
 }
 
@@ -195,11 +228,18 @@ export function frameworkBarrelMaps(): Promise<{
   readonly client: BarrelExportMap;
   readonly clientRuntime: BarrelExportMap;
 }> {
-  return cachedBarrels ??= Promise.all([
-    parseBarrelExports(frameworkFileUrl("mod.ts")),
-    parseBarrelExports(frameworkFileUrl("src/client/mod.ts")),
-    parseBarrelExports(frameworkFileUrl("src/client/client-runtime.ts")),
-  ]).then(([root, client, clientRuntime]) => ({ root, client, clientRuntime }));
+  if (!cachedBarrels) {
+    const cfgUrl = frameworkFileUrl("deno.json");
+    const workspaceMap = cfgUrl.startsWith("file://")
+      ? workspaceImportsSync(fromFileUrl(cfgUrl)).imports
+      : {};
+    cachedBarrels = Promise.all([
+      parseBarrelExports(frameworkFileUrl("mod.ts"), workspaceMap),
+      parseBarrelExports(frameworkFileUrl("src/client/mod.ts"), workspaceMap),
+      parseBarrelExports(frameworkFileUrl("src/client/client-runtime.ts"), workspaceMap),
+    ]).then(([root, client, clientRuntime]) => ({ root, client, clientRuntime }));
+  }
+  return cachedBarrels;
 }
 
 /** Whether an import-map target resolves to the denext framework barrel `expectedUrl`. */

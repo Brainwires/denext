@@ -30,6 +30,8 @@ const ALLOWED = new Set([
   "site/app/docs/jobs/page.tsx",
   "site/app/docs/tasks/page.tsx",
   "site/app/docs/changelog/content.md",
+  // `packages/ui/routes.ts` (`POST /tasks/run` → `runTask`) runs Deno's `deno task`, not 3.x jobs.
+  "packages/ui/routes.ts",
 ]);
 
 /** The prose a reader learns denext from. */

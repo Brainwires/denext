@@ -1099,6 +1099,8 @@ export const DENEXT_SERVER_SUBPATHS: ReadonlySet<string> = new Set([
   "denext/testing",
   // The `denext ui` form components, rendered to HTML on the server (plugin pages, project verbs).
   "denext/ui-kit",
+  // The `@denext/ui` package's server/CLI host seam (never imported by browser code).
+  "denext/ui-host",
   "denext/cli",
   "denext/cli/command",
   "denext/plugin-kit",
