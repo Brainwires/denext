@@ -13,7 +13,7 @@
  */
 
 import { runtimePlatform } from "./bridge.ts";
-import { desktopOnlyError } from "./desktop-branch.ts";
+import { desktopOnlyError, loadDesktopNative } from "./desktop-branch.ts";
 import type { PickedHandle } from "./filesystem.ts";
 
 /**
@@ -43,7 +43,7 @@ function checkItem(fn: string, item: ShellItem): { path: string } | { handle: Pi
 /** The desktop module, or the `unavailable` rejection off desktop. */
 async function desktop(fn: string) {
   if (runtimePlatform() !== "desktop") throw desktopOnlyError(fn);
-  return await import("../desktop/native.ts");
+  return await loadDesktopNative();
 }
 
 /**

@@ -21,6 +21,8 @@ import {
 } from "./internal.ts";
 import { DynamicColorIOS, type DynamicColorIOSTuple } from "./platform-color.ts";
 import { runtimePlatform } from "../mobile/bridge.ts";
+import { type DesktopWindowModule, loadDesktopWindow } from "../mobile/desktop-branch.ts";
+import "../desktop/register-bridge.ts";
 
 /** Which desktop package a {@linkcode createDesktopView} stands in for (their key semantics differ). */
 export type DesktopFlavor = "windows" | "macos";
@@ -190,8 +192,8 @@ function domFiles(event: Event, withUri = false): DesktopDraggedFile[] {
 }
 
 /** The window module, loaded only in a Deno Desktop window. */
-function desktopWindow(): Promise<typeof import("../desktop/window.ts")> {
-  return import("../desktop/window.ts");
+function desktopWindow(): Promise<DesktopWindowModule> {
+  return loadDesktopWindow();
 }
 
 /** Whether the window delivers native drops (cached for the page). */

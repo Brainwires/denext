@@ -9,7 +9,7 @@
  * @module
  */
 
-import { type DesktopNative, onDesktop } from "./desktop-branch.ts";
+import { type DesktopNative, loadDesktopNative, onDesktop } from "./desktop-branch.ts";
 
 /** How many taken-but-undelivered items are kept for the next subscriber (oldest dropped). */
 const MAX_LEFTOVER = 64;
@@ -43,14 +43,14 @@ export function desktopQueueAttach<T>(
     };
     // After the subscribing call returns, so its caller has the unsubscribe in hand.
     queueMicrotask(() => deliver(leftover.splice(0)));
-    void import("../desktop/native.ts").then((desktop) => {
+    void loadDesktopNative().then((desktop) => {
       if (!live) return;
       const drain = () => {
         chain = chain.then(() => take(desktop).then(deliver, () => {}));
       };
       stop = desktop.onDesktopQueue(cap, drain);
       drain();
-    });
+    }, () => {});
     return () => {
       live = false;
       stop();

@@ -9,9 +9,9 @@
  * @module
  */
 
-import { h } from "../../jsx/jsx-runtime.ts";
-import type { VNode } from "../../jsx/types.ts";
-import { useEffect, useRef, useState } from "../../runtime/hooks.ts";
+import { h } from "@denext/runtime/jsx-runtime";
+import type { VNode } from "@denext/runtime/jsx-types";
+import { useEffect, useRef, useState } from "@denext/runtime/hooks";
 import type { VirtualListHandle, VirtualListKey } from "./types.ts";
 
 /** Options of {@linkcode useVirtualReorder}. */

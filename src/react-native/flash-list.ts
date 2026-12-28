@@ -30,8 +30,8 @@ import {
   useState,
 } from "../runtime/hooks.ts";
 import { useReducer } from "../runtime/hooks/use-reducer.ts";
-import { VirtualMasonry, type VirtualMasonryHandle } from "../client/virtual/virtual-masonry.ts";
-import type { VirtualListBlankArea } from "../client/virtual/types.ts";
+import { VirtualMasonry, type VirtualMasonryHandle } from "@denext/virtual/virtual-masonry";
+import type { VirtualListBlankArea } from "@denext/virtual/types";
 import { type CoreHandle, CoreList, type EngineOptions, slotElement } from "./lists/virtualized.ts";
 import { expandPackedTokens, packedRowRender, type Packing, rowOfItem } from "./lists/grid.ts";
 import { resolveStyle } from "./lists/style.ts";

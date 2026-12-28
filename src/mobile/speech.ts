@@ -14,7 +14,7 @@
  */
 
 import { nativePlugin } from "./plugin.ts";
-import { onDesktop } from "./desktop-branch.ts";
+import { loadDesktopBridgeClient, onDesktop } from "./desktop-branch.ts";
 
 /** How to speak. */
 export interface SpeakOptions {
@@ -109,7 +109,7 @@ export async function speak(text: string, options: SpeakOptions = {}): Promise<v
   const s = synth();
   if (s) return await speakWeb(s, text, options);
   if (onDesktop()) {
-    const { desktopRpc } = await import("../desktop/bridge-client.ts");
+    const { desktopRpc } = await loadDesktopBridgeClient();
     await desktopRpc("textToSpeech", "speak", { text, ...options }, { timeoutMs: false });
     return;
   }
@@ -127,7 +127,7 @@ export async function stopSpeaking(): Promise<void> {
   const s = synth();
   if (s) return s.cancel();
   if (onDesktop()) {
-    const { desktopRpc } = await import("../desktop/bridge-client.ts");
+    const { desktopRpc } = await loadDesktopBridgeClient();
     await desktopRpc("textToSpeech", "stop", {}).catch(() => {});
   }
 }

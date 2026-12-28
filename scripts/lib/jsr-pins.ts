@@ -19,6 +19,7 @@ export const RUNTIME_MEMBERS: readonly string[] = [
   "og",
   "photon",
   "runtime",
+  "virtual",
 ];
 
 /** One pinned member: its JSR name, the version a release would pin, and its release tag. */

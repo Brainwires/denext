@@ -11,8 +11,12 @@
 import { useEffect, useRef } from "../runtime/hooks.ts";
 import { createFanout, type Fanout } from "./link-routing.ts";
 import { listenerDisposer, type ListenerHandle, nativePlugin } from "./plugin.ts";
-import { onDesktop, viaDesktop } from "./desktop-branch.ts";
-import type { DesktopDockEntry } from "../desktop/native.ts";
+import {
+  type DesktopDockEntry,
+  loadDesktopNative,
+  onDesktop,
+  viaDesktop,
+} from "./desktop-branch.ts";
 
 /** One home-screen quick action. */
 export interface QuickAction {
@@ -190,7 +194,7 @@ export async function setQuickActions(actions: readonly QuickActionEntry[]): Pro
 function onDesktopDock(callback: (id: string) => void): () => void {
   let stop: (() => void) | undefined;
   let active = true;
-  import("../desktop/native.ts").then((d) => {
+  loadDesktopNative().then((d) => {
     if (active) stop = d.onDesktopDockMenu(callback);
   }, () => {});
   return () => {

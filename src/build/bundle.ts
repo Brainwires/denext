@@ -59,6 +59,7 @@ import {
   pinLinkedEntryModules,
 } from "./app-framework-root.ts";
 import { VERSION } from "../version.ts";
+import { workspaceImportsSync } from "./workspace-imports.ts";
 
 /**
  * Read a text file under the framework root: `Deno.readTextFile` for a local checkout,
@@ -134,10 +135,17 @@ export async function readFrameworkJson(
  */
 export async function frameworkImports(): Promise<Record<string, string>> {
   const cfg = await readFrameworkJson("deno.json");
-  return absolutizeAgainstUrl(
-    (cfg.imports ?? {}) as Record<string, string>,
-    frameworkFileUrl("deno.json"),
-  );
+  const baseUrl = frameworkFileUrl("deno.json");
+  const workspace = baseUrl.startsWith("file://")
+    ? workspaceImportsSync(fromFileUrl(baseUrl)).imports
+    : {};
+  return {
+    ...workspace,
+    ...absolutizeAgainstUrl(
+      (cfg.imports ?? {}) as Record<string, string>,
+      baseUrl,
+    ),
+  };
 }
 
 /**

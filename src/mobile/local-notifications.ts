@@ -19,7 +19,7 @@
 
 import { useEffect, useRef } from "../runtime/hooks.ts";
 import { nativePlatform } from "./bridge.ts";
-import { onDesktop, viaDesktop } from "./desktop-branch.ts";
+import { loadDesktopNative, onDesktop, viaDesktop } from "./desktop-branch.ts";
 import { createFanout, type Fanout } from "./link-routing.ts";
 import { listenerDisposer, type ListenerHandle, nativePlugin } from "./plugin.ts";
 import { deliverTap, type PushTap, type PushTapOptions } from "./push.ts";
@@ -650,7 +650,7 @@ function desktopTapFanout(): Fanout<LocalNotificationTap> {
   return createFanout<LocalNotificationTap>((emit) => {
     let stop: (() => void) | undefined;
     let active = true;
-    import("../desktop/native.ts").then((d) => {
+    loadDesktopNative().then((d) => {
       if (active) stop = d.onDesktopNotificationTap((t) => emit(fromDesktopTap(t)));
     }, () => {});
     return () => {

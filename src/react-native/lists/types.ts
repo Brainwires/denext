@@ -10,13 +10,9 @@
 
 import type { VNode, VNodeChild, VNodeType } from "../../jsx/types.ts";
 import type { Ref } from "../../runtime/hooks.ts";
-import type {
-  ViewabilityConfig,
-  ViewToken,
-  VirtualListScrollEvent,
-} from "../../client/virtual/types.ts";
+import type { ViewabilityConfig, ViewToken, VirtualListScrollEvent } from "@denext/virtual/types";
 
-export type { ViewabilityConfig, ViewToken } from "../../client/virtual/types.ts";
+export type { ViewabilityConfig, ViewToken } from "@denext/virtual/types";
 
 /** A React Native style: an object, a `StyleSheet.create` entry, an array of them, or falsy. */
 export type RNStyle = unknown;

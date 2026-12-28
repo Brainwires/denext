@@ -9,6 +9,7 @@
  */
 
 import { isNativeShell, runtimePlatform } from "./bridge.ts";
+import { loadDesktopAuthSession } from "./desktop-branch.ts";
 import { nativePlugin } from "./plugin.ts";
 
 /**
@@ -664,7 +665,7 @@ async function openDesktopAuthSession(
   options: AuthSessionOptions,
   timeoutMs: number | undefined,
 ): Promise<AuthSessionResult> {
-  const desktop = await import("../desktop/auth-session.ts");
+  const desktop = await loadDesktopAuthSession();
   if (desktop.usesSchemeCallback(target, options)) {
     return await desktop.startDesktopSchemeAuthSession(target, { ...options, timeoutMs });
   }

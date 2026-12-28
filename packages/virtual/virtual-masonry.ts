@@ -9,10 +9,10 @@
  * @module
  */
 
-import { h } from "../../jsx/jsx-runtime.ts";
-import type { VNode, VNodeChild } from "../../jsx/types.ts";
-import { type Ref, useImperativeHandle, useLayoutEffect, useRef } from "../../runtime/hooks.ts";
-import { useReducer } from "../../runtime/hooks/use-reducer.ts";
+import { h } from "@denext/runtime/jsx-runtime";
+import type { VNode, VNodeChild } from "@denext/runtime/jsx-types";
+import { type Ref, useImperativeHandle, useLayoutEffect, useRef } from "@denext/runtime/hooks";
+import { useReducer } from "@denext/runtime/hooks/use-reducer";
 import { EdgeTracker } from "./edges.ts";
 import { MasonryLayout } from "./masonry.ts";
 import { defaultKey, px, slot } from "./shared.ts";

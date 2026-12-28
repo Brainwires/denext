@@ -1,1010 +1,5162 @@
 {
-  "packages/auth/mod.ts": [100, 0, 0],
-  "packages/auth/next-auth/adapter.ts": [95, 89, 98],
-  "packages/auth/next-auth/client-state.ts": [100, 100, 100],
-  "packages/auth/next-auth/config.ts": [90, 87, 91],
-  "packages/auth/next-auth/csrf.ts": [100, 100, 100],
-  "packages/auth/next-auth/flows.ts": [95, 85, 100],
-  "packages/auth/next-auth/handlers.ts": [95, 86, 100],
-  "packages/auth/next-auth/index.ts": [92, 88, 86],
-  "packages/auth/next-auth/instance.ts": [100, 100, 100],
-  "packages/auth/next-auth/jwt.ts": [93, 76, 100],
-  "packages/auth/next-auth/middleware.ts": [99, 90, 100],
-  "packages/auth/next-auth/next.ts": [100, 0, 0],
-  "packages/auth/next-auth/pages.ts": [100, 100, 100],
-  "packages/auth/next-auth/providers/apple.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/auth0.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/azure-ad.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/bungie.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/cognito.ts": [100, 100, 100],
-  "packages/auth/next-auth/providers/credentials.ts": [96, 81, 100],
-  "packages/auth/next-auth/providers/descope.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/discord.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/dribbble.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/dropbox.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/email-http.ts": [100, 100, 100],
-  "packages/auth/next-auth/providers/email-shared.ts": [100, 100, 100],
-  "packages/auth/next-auth/providers/email.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/eventbrite.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/eveonline.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/facebook.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/forwardemail.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/foursquare.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/fusionauth.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/generated.ts": [99, 94, 100],
-  "packages/auth/next-auth/providers/github.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/gitlab.ts": [100, 100, 100],
-  "packages/auth/next-auth/providers/google.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/hubspot.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/kakao.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/keycloak.ts": [100, 100, 100],
-  "packages/auth/next-auth/providers/line.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/linkedin.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/loops.ts": [100, 100, 100],
-  "packages/auth/next-auth/providers/mailgun.ts": [100, 100, 100],
-  "packages/auth/next-auth/providers/mattermost.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/microsoft-entra-id.ts": [100, 100, 100],
-  "packages/auth/next-auth/providers/netsuite.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/nextcloud.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/nodemailer.ts": [100, 100, 100],
-  "packages/auth/next-auth/providers/notion.ts": [100, 71, 100],
-  "packages/auth/next-auth/providers/okta.ts": [100, 100, 100],
-  "packages/auth/next-auth/providers/passkey.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/postmark.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/reddit.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/resend.ts": [93, 50, 100],
-  "packages/auth/next-auth/providers/salesforce.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/sendgrid.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/shared.ts": [95, 81, 100],
-  "packages/auth/next-auth/providers/slack.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/spotify.ts": [100, 50, 100],
-  "packages/auth/next-auth/providers/tiktok.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/todoist.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/trakt.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/twitch.ts": [100, 50, 100],
-  "packages/auth/next-auth/providers/twitter.ts": [100, 50, 100],
-  "packages/auth/next-auth/providers/vk.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/webauthn-shared.ts": [100, 83, 100],
-  "packages/auth/next-auth/providers/webauthn.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/webex.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/workos.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/zitadel.ts": [100, 0, 100],
-  "packages/auth/next-auth/providers/zoom.ts": [100, 71, 100],
-  "packages/auth/next-auth/react.ts": [91, 85, 100],
-  "packages/auth/next-auth/session.ts": [95, 89, 100],
-  "packages/auth/next-auth/state.ts": [100, 88, 100],
-  "packages/auth/next-auth/token.ts": [85, 85, 100],
-  "packages/auth/next-auth/v4.ts": [97, 88, 100],
-  "packages/auth/next-auth/webauthn.ts": [100, 96, 100],
-  "packages/auth/src/adapter-link.ts": [100, 98, 100],
-  "packages/auth/src/adapter-oauth-server.ts": [100, 50, 100],
-  "packages/auth/src/adapter-rows.ts": [98, 94, 100],
-  "packages/auth/src/api-token.ts": [92, 90, 100],
-  "packages/auth/src/backend-postgres.ts": [94, 75, 100],
-  "packages/auth/src/backup-codes.ts": [100, 100, 100],
-  "packages/auth/src/ban.ts": [100, 100, 100],
-  "packages/auth/src/bearer-header.ts": [100, 88, 100],
-  "packages/auth/src/bearer.ts": [95, 93, 100],
-  "packages/auth/src/captcha.ts": [100, 96, 100],
-  "packages/auth/src/cbor.ts": [99, 98, 100],
-  "packages/auth/src/command.ts": [97, 72, 50],
-  "packages/auth/src/crl.ts": [98, 94, 100],
-  "packages/auth/src/deno-kv-stores.ts": [99, 91, 100],
-  "packages/auth/src/discovery.ts": [96, 96, 100],
-  "packages/auth/src/email.ts": [98, 94, 100],
-  "packages/auth/src/events.ts": [100, 100, 100],
-  "packages/auth/src/factors.ts": [96, 91, 100],
-  "packages/auth/src/fido-mds.ts": [96, 91, 100],
-  "packages/auth/src/flow.ts": [95, 87, 100],
-  "packages/auth/src/gotrue/access.ts": [97, 95, 100],
-  "packages/auth/src/gotrue/accounts.ts": [91, 89, 100],
-  "packages/auth/src/gotrue/context.ts": [93, 90, 100],
-  "packages/auth/src/gotrue/custom-providers.ts": [90, 80, 100],
-  "packages/auth/src/gotrue/errors.ts": [100, 100, 100],
-  "packages/auth/src/gotrue/factors.ts": [100, 90, 100],
-  "packages/auth/src/gotrue/go-template.ts": [99, 98, 100],
-  "packages/auth/src/gotrue/handler.ts": [95, 89, 92],
-  "packages/auth/src/gotrue/keccak.ts": [100, 100, 100],
-  "packages/auth/src/gotrue/otp.ts": [92, 79, 100],
-  "packages/auth/src/gotrue/pkce.ts": [89, 87, 100],
-  "packages/auth/src/gotrue/routes-admin.ts": [95, 90, 100],
-  "packages/auth/src/gotrue/routes-auth.ts": [95, 91, 100],
-  "packages/auth/src/gotrue/routes-factors.ts": [94, 88, 100],
-  "packages/auth/src/gotrue/routes-oauth-clients.ts": [87, 78, 100],
-  "packages/auth/src/gotrue/routes-oauth-server.ts": [88, 80, 100],
-  "packages/auth/src/gotrue/routes-oauth.ts": [91, 82, 100],
-  "packages/auth/src/gotrue/routes-passkeys.ts": [91, 78, 100],
-  "packages/auth/src/gotrue/routes-slo.ts": [94, 88, 100],
-  "packages/auth/src/gotrue/routes-sso-admin.ts": [97, 94, 100],
-  "packages/auth/src/gotrue/routes-sso.ts": [97, 91, 100],
-  "packages/auth/src/gotrue/routes-user.ts": [87, 85, 100],
-  "packages/auth/src/gotrue/routes-web3.ts": [93, 89, 100],
-  "packages/auth/src/gotrue/secp256k1.ts": [93, 77, 100],
-  "packages/auth/src/gotrue/session.ts": [92, 83, 100],
-  "packages/auth/src/gotrue/smtp-mail.ts": [91, 86, 92],
-  "packages/auth/src/gotrue/sso-metadata.ts": [94, 90, 100],
-  "packages/auth/src/gotrue/sso-providers.ts": [96, 92, 100],
-  "packages/auth/src/gotrue/sso-refresh.ts": [96, 85, 100],
-  "packages/auth/src/gotrue/user.ts": [98, 84, 100],
-  "packages/auth/src/gotrue/web3.ts": [94, 89, 100],
-  "packages/auth/src/gotrue/webauthn-factors.ts": [89, 75, 100],
-  "packages/auth/src/hasher.ts": [100, 0, 100],
-  "packages/auth/src/jwks-cache.ts": [97, 95, 100],
-  "packages/auth/src/jwt.ts": [96, 94, 100],
-  "packages/auth/src/memory-adapter-oauth-server.ts": [97, 89, 100],
-  "packages/auth/src/memory-adapter.ts": [97, 95, 100],
-  "packages/auth/src/memory-sso.ts": [99, 95, 100],
-  "packages/auth/src/mfa.ts": [97, 88, 100],
-  "packages/auth/src/mod.ts": [98, 93, 100],
-  "packages/auth/src/native-idtoken.ts": [89, 69, 100],
-  "packages/auth/src/native-mfa.ts": [96, 72, 100],
-  "packages/auth/src/native.ts": [95, 89, 100],
-  "packages/auth/src/oauth.ts": [100, 100, 100],
-  "packages/auth/src/ocsp.ts": [97, 89, 100],
-  "packages/auth/src/options.ts": [99, 96, 100],
-  "packages/auth/src/passkey-ceremony.ts": [97, 88, 100],
-  "packages/auth/src/passkeys.ts": [94, 88, 100],
-  "packages/auth/src/phone.ts": [100, 100, 100],
-  "packages/auth/src/postgres-adapter.ts": [98, 95, 98],
-  "packages/auth/src/postgres-rate-limit.ts": [100, 100, 100],
-  "packages/auth/src/postgres-schema.ts": [100, 100, 100],
-  "packages/auth/src/postgres-session-store.ts": [100, 100, 100],
-  "packages/auth/src/providers-email.ts": [100, 100, 100],
-  "packages/auth/src/providers-phone.ts": [100, 100, 100],
-  "packages/auth/src/providers-presets.ts": [99, 95, 100],
-  "packages/auth/src/providers-saml.ts": [100, 87, 100],
-  "packages/auth/src/providers.ts": [100, 96, 100],
-  "packages/auth/src/rate-limit.ts": [100, 100, 100],
-  "packages/auth/src/redis-rate-limit.ts": [97, 96, 100],
-  "packages/auth/src/redis-session-store.ts": [100, 96, 100],
-  "packages/auth/src/reseal.ts": [98, 95, 100],
-  "packages/auth/src/revocation.ts": [100, 100, 100],
-  "packages/auth/src/route-table.ts": [99, 98, 100],
-  "packages/auth/src/routes-account.ts": [91, 90, 100],
-  "packages/auth/src/routes-anonymous.ts": [96, 89, 100],
-  "packages/auth/src/routes-credentials.ts": [99, 96, 100],
-  "packages/auth/src/routes-email.ts": [95, 93, 95],
-  "packages/auth/src/routes-mfa.ts": [96, 90, 100],
-  "packages/auth/src/routes-native-mfa.ts": [86, 76, 92],
-  "packages/auth/src/routes-native-passkeys.ts": [94, 90, 94],
-  "packages/auth/src/routes-native.ts": [96, 82, 100],
-  "packages/auth/src/routes-oauth.ts": [95, 95, 96],
-  "packages/auth/src/routes-passkeys.ts": [93, 88, 100],
-  "packages/auth/src/routes-passwordless.ts": [93, 90, 100],
-  "packages/auth/src/routes-phone.ts": [89, 81, 92],
-  "packages/auth/src/routes-saml-slo.ts": [95, 92, 100],
-  "packages/auth/src/routes-saml.ts": [91, 77, 100],
-  "packages/auth/src/routes-session.ts": [100, 95, 100],
-  "packages/auth/src/routes-shared.ts": [97, 95, 100],
-  "packages/auth/src/routes-tokens.ts": [94, 93, 100],
-  "packages/auth/src/routes.ts": [100, 100, 100],
-  "packages/auth/src/saml-revocation.ts": [97, 86, 100],
-  "packages/auth/src/saml-sessions.ts": [100, 92, 100],
-  "packages/auth/src/saml/binding.ts": [99, 94, 100],
-  "packages/auth/src/saml/c14n.ts": [100, 100, 100],
-  "packages/auth/src/saml/common.ts": [100, 97, 100],
-  "packages/auth/src/saml/dsig.ts": [97, 93, 100],
-  "packages/auth/src/saml/encrypted-id.ts": [97, 96, 100],
-  "packages/auth/src/saml/errors.ts": [100, 0, 100],
-  "packages/auth/src/saml/keys.ts": [97, 93, 100],
-  "packages/auth/src/saml/logout.ts": [98, 97, 100],
-  "packages/auth/src/saml/metadata.ts": [98, 95, 100],
-  "packages/auth/src/saml/mod.ts": [100, 0, 0],
-  "packages/auth/src/saml/request.ts": [100, 100, 100],
-  "packages/auth/src/saml/response.ts": [99, 98, 100],
-  "packages/auth/src/saml/x509.ts": [98, 95, 100],
-  "packages/auth/src/saml/xml.ts": [99, 99, 100],
-  "packages/auth/src/saml/xmlenc.ts": [97, 91, 100],
-  "packages/auth/src/session-store.ts": [98, 96, 100],
-  "packages/auth/src/session.ts": [95, 93, 100],
-  "packages/auth/src/sid-revocation.ts": [100, 98, 92],
-  "packages/auth/src/sign-in-tail.ts": [100, 93, 100],
-  "packages/auth/src/sms.ts": [96, 90, 100],
-  "packages/auth/src/smtp-message.ts": [100, 97, 100],
-  "packages/auth/src/smtp.ts": [97, 93, 100],
-  "packages/auth/src/sql-adapter-oauth-server.ts": [98, 82, 100],
-  "packages/auth/src/sqlite-adapter.ts": [97, 90, 99],
-  "packages/auth/src/sqlite-migrations.ts": [90, 85, 100],
-  "packages/auth/src/sqlite-session-store.ts": [98, 89, 100],
-  "packages/auth/src/sso-user.ts": [100, 91, 100],
-  "packages/auth/src/totp-seal.ts": [100, 96, 100],
-  "packages/auth/src/totp.ts": [99, 97, 100],
-  "packages/auth/src/types.ts": [100, 100, 100],
-  "packages/auth/src/verification.ts": [92, 85, 100],
-  "packages/auth/src/webauthn-attestation.ts": [96, 79, 100],
-  "packages/auth/src/webauthn-der.ts": [99, 93, 100],
-  "packages/auth/src/webauthn.ts": [95, 94, 100],
-  "packages/auth/src/x509-chain.ts": [94, 85, 100],
-  "packages/avif/mod.ts": [100, 95, 100],
-  "packages/backend/client.ts": [100, 97, 100],
-  "packages/backend/mod.ts": [94, 91, 97],
-  "packages/backend/server.ts": [100, 0, 0],
-  "packages/backend/src/admin.ts": [93, 89, 100],
-  "packages/backend/src/command-io.ts": [100, 100, 100],
-  "packages/backend/src/data-root.ts": [100, 100, 100],
-  "packages/backend/src/db-action.ts": [100, 100, 100],
-  "packages/backend/src/db-command.ts": [95, 95, 94],
-  "packages/backend/src/db-inspect.ts": [100, 100, 100],
-  "packages/backend/src/db-lint.ts": [95, 94, 70],
-  "packages/backend/src/db-test.ts": [100, 96, 100],
-  "packages/backend/src/errors.ts": [100, 80, 100],
-  "packages/backend/src/files.ts": [90, 92, 100],
-  "packages/backend/src/fs-driver.ts": [98, 96, 100],
-  "packages/backend/src/functions-admin.ts": [100, 100, 100],
-  "packages/backend/src/functions-command.ts": [100, 85, 100],
-  "packages/backend/src/functions-worker.ts": [84, 89, 68],
-  "packages/backend/src/functions.ts": [94, 91, 97],
-  "packages/backend/src/handler.ts": [97, 89, 100],
-  "packages/backend/src/identity.ts": [97, 93, 100],
-  "packages/backend/src/keys.ts": [100, 100, 100],
-  "packages/backend/src/mime.ts": [100, 100, 100],
-  "packages/backend/src/multipart.ts": [95, 94, 94],
-  "packages/backend/src/options.ts": [100, 100, 100],
-  "packages/backend/src/postgres.ts": [100, 100, 100],
-  "packages/backend/src/queues-sql.ts": [96, 50, 100],
-  "packages/backend/src/queues.ts": [100, 98, 100],
-  "packages/backend/src/realtime-authz.ts": [100, 93, 100],
-  "packages/backend/src/realtime-bus.ts": [96, 92, 100],
-  "packages/backend/src/realtime-client.ts": [93, 86, 97],
-  "packages/backend/src/realtime-identity.ts": [96, 93, 100],
-  "packages/backend/src/realtime-journal.ts": [100, 100, 100],
-  "packages/backend/src/realtime-logical.ts": [95, 93, 100],
-  "packages/backend/src/realtime-phoenix.ts": [100, 98, 100],
-  "packages/backend/src/realtime-shared.ts": [100, 97, 100],
-  "packages/backend/src/realtime-socket.ts": [95, 94, 98],
-  "packages/backend/src/realtime-sql.ts": [95, 93, 100],
-  "packages/backend/src/realtime.ts": [94, 91, 98],
-  "packages/backend/src/rest-catalog.ts": [99, 89, 100],
-  "packages/backend/src/rest-client.ts": [97, 93, 97],
-  "packages/backend/src/rest-codegen.ts": [99, 89, 100],
-  "packages/backend/src/rest-format.ts": [100, 100, 100],
-  "packages/backend/src/rest-http.ts": [99, 97, 86],
-  "packages/backend/src/rest-limit.ts": [97, 94, 100],
-  "packages/backend/src/rest-lineage.ts": [100, 97, 100],
-  "packages/backend/src/rest-openapi.ts": [99, 89, 100],
-  "packages/backend/src/rest-parse.ts": [96, 94, 100],
-  "packages/backend/src/rest-query.ts": [99, 97, 100],
-  "packages/backend/src/rest-relations.ts": [97, 87, 100],
-  "packages/backend/src/rest.ts": [98, 95, 100],
-  "packages/backend/src/rls.ts": [96, 88, 96],
-  "packages/backend/src/root-context.ts": [100, 100, 100],
-  "packages/backend/src/runtime.ts": [94, 89, 100],
-  "packages/backend/src/s3-driver.ts": [97, 87, 100],
-  "packages/backend/src/schema-diff.ts": [100, 97, 100],
-  "packages/backend/src/serve.ts": [98, 97, 100],
-  "packages/backend/src/shared.ts": [100, 100, 100],
-  "packages/backend/src/sign-schema.ts": [96, 88, 100],
-  "packages/backend/src/signing.ts": [100, 98, 100],
-  "packages/backend/src/sigv4.ts": [100, 96, 100],
-  "packages/backend/src/storage-api.ts": [91, 85, 98],
-  "packages/backend/src/storage-client.ts": [90, 79, 95],
-  "packages/backend/src/storage-command.ts": [97, 90, 100],
-  "packages/backend/src/storage-identity.ts": [95, 83, 100],
-  "packages/backend/src/storage-meta-pg.ts": [98, 91, 100],
-  "packages/backend/src/storage-meta-sqlite.ts": [91, 87, 95],
-  "packages/backend/src/storage-meta.ts": [98, 81, 100],
-  "packages/backend/src/storage-ops.ts": [96, 94, 100],
-  "packages/backend/src/storage-seed.ts": [100, 100, 100],
-  "packages/backend/src/storage-tus.ts": [94, 90, 97],
-  "packages/backend/src/storage-versions.ts": [97, 90, 100],
-  "packages/backend/src/storage.ts": [96, 93, 100],
-  "packages/backend/src/streams.ts": [100, 100, 100],
-  "packages/backend/src/supabase.ts": [100, 98, 100],
-  "packages/backend/src/table-changes-client.ts": [99, 94, 100],
-  "packages/backend/src/timeouts.ts": [100, 100, 100],
-  "packages/backend/src/vault-sql.ts": [96, 66, 100],
-  "packages/backend/src/vault.ts": [95, 97, 96],
-  "packages/backend/src/vector.ts": [100, 100, 100],
-  "packages/backend/src/webhooks.ts": [98, 95, 97],
-  "packages/content-collections/build.ts": [97, 91, 100],
-  "packages/content-collections/codegen.ts": [100, 100, 100],
-  "packages/content-collections/command.ts": [96, 92, 100],
-  "packages/content-collections/config.ts": [98, 96, 100],
-  "packages/content-collections/markdown.ts": [100, 0, 100],
-  "packages/content-collections/mod.ts": [100, 92, 100],
-  "packages/content-collections/runtime.ts": [100, 98, 100],
-  "packages/docs-corpus/mod.ts": [100, 0, 0],
-  "packages/docs-corpus/native-templates.ts": [100, 0, 0],
-  "packages/drive/actions.ts": [99, 90, 100],
-  "packages/drive/mod.ts": [100, 91, 100],
-  "packages/drive/protocol.ts": [98, 91, 100],
-  "packages/drive/stale.ts": [97, 90, 100],
-  "packages/drive/targets.ts": [98, 92, 100],
-  "packages/effect/mod.ts": [94, 93, 92],
-  "packages/graphql/client.ts": [100, 95, 100],
-  "packages/graphql/command.ts": [97, 85, 100],
-  "packages/graphql/limits.ts": [92, 92, 90],
-  "packages/graphql/mod.ts": [92, 84, 97],
-  "packages/graphql/peer.ts": [100, 0, 100],
-  "packages/graphql/subscriptions.ts": [88, 86, 90],
-  "packages/graphql/trace.ts": [95, 85, 100],
-  "packages/graphql/websocket.ts": [90, 80, 95],
-  "packages/htmx/command.ts": [100, 87, 100],
-  "packages/htmx/constants.ts": [100, 0, 0],
-  "packages/htmx/mod.ts": [90, 89, 90],
-  "packages/lean/codegen.ts": [100, 100, 100],
-  "packages/lean/command.ts": [99, 87, 100],
-  "packages/lean/mod.ts": [99, 86, 100],
-  "packages/lean/oracle.ts": [100, 96, 100],
-  "packages/lean/runtime.ts": [90, 86, 100],
-  "packages/lean/verify.ts": [98, 89, 100],
-  "packages/lightningcss/mod.ts": [100, 0, 100],
-  "packages/og/mod.ts": [100, 0, 0],
-  "packages/openapi/clients/go.ts": [99, 93, 100],
-  "packages/openapi/clients/kotlin.ts": [99, 93, 100],
-  "packages/openapi/clients/mod.ts": [100, 100, 100],
-  "packages/openapi/clients/model.ts": [97, 82, 100],
-  "packages/openapi/clients/python.ts": [100, 96, 100],
-  "packages/openapi/clients/shared.ts": [91, 82, 100],
-  "packages/openapi/clients/swift.ts": [100, 94, 100],
-  "packages/openapi/command.ts": [99, 83, 100],
-  "packages/openapi/docs-ui.ts": [99, 92, 100],
-  "packages/openapi/json-schema.ts": [91, 86, 100],
-  "packages/openapi/mod.ts": [100, 97, 100],
-  "packages/openapi/scalar-ui.ts": [100, 0, 100],
-  "packages/openapi/spec.ts": [99, 92, 100],
-  "packages/openapi/swagger-ui.ts": [100, 100, 100],
-  "packages/openapi/types.ts": [98, 90, 100],
-  "packages/openapi/vendored.ts": [100, 87, 100],
-  "packages/pages-router/head.ts": [86, 70, 100],
-  "packages/pages-router/link.ts": [100, 100, 100],
-  "packages/pages-router/mod.ts": [95, 87, 80],
-  "packages/pages-router/router.ts": [91, 88, 63],
-  "packages/pages-router/src/api.ts": [91, 80, 97],
-  "packages/pages-router/src/client-bundle.ts": [96, 81, 100],
-  "packages/pages-router/src/client-entry.ts": [100, 100, 100],
-  "packages/pages-router/src/client-runtime.ts": [91, 85, 88],
-  "packages/pages-router/src/compat-record.ts": [100, 100, 100],
-  "packages/pages-router/src/document.ts": [100, 87, 100],
-  "packages/pages-router/src/handler.ts": [100, 0, 100],
-  "packages/pages-router/src/handler/data.ts": [100, 93, 100],
-  "packages/pages-router/src/handler/handle.ts": [100, 100, 100],
-  "packages/pages-router/src/handler/prerendered.ts": [91, 88, 100],
-  "packages/pages-router/src/handler/render.ts": [99, 92, 100],
-  "packages/pages-router/src/handler/shared.ts": [91, 85, 82],
-  "packages/pages-router/src/head-manager.ts": [93, 80, 100],
-  "packages/pages-router/src/preview.ts": [90, 77, 100],
-  "packages/pages-router/src/render.ts": [100, 100, 100],
-  "packages/pages-router/src/scan.ts": [96, 88, 100],
-  "packages/pages-router/src/ssg.ts": [88, 82, 90],
-  "packages/pages-router/src/static-dir.ts": [100, 100, 100],
-  "packages/photon/mod.ts": [100, 0, 0],
-  "packages/react-router/mod.ts": [95, 93, 88],
-  "packages/react-router/routes.ts": [95, 72, 100],
-  "packages/react-router/src/generate.ts": [98, 97, 100],
-  "packages/react-router/src/load-config.ts": [100, 100, 100],
-  "packages/react-router/src/manifest.ts": [96, 85, 100],
-  "packages/react-router/src/prerender.ts": [98, 96, 100],
-  "packages/react-router/src/route-tree.ts": [100, 93, 100],
-  "packages/react-router/src/typegen.ts": [98, 95, 100],
-  "packages/runtime/base64.ts": [81, 80, 75],
-  "packages/runtime/clerk-native.ts": [98, 94, 100],
-  "packages/runtime/context-propagation.ts": [100, 100, 100],
-  "packages/runtime/context.ts": [84, 0, 66],
-  "packages/runtime/dev-family.ts": [100, 100, 100],
-  "packages/runtime/hook-kinds.ts": [100, 0, 0],
-  "packages/runtime/hooks.ts": [87, 77, 86],
-  "packages/runtime/hooks/use-id.ts": [100, 100, 100],
-  "packages/runtime/hooks/use-insertion-effect.ts": [93, 50, 100],
-  "packages/runtime/hooks/use-reducer.ts": [100, 100, 100],
-  "packages/runtime/hooks/use-sync-external-store.ts": [95, 94, 100],
-  "packages/runtime/jsx/jsx-runtime.ts": [100, 90, 100],
-  "packages/runtime/jsx/tree-id.ts": [100, 88, 100],
-  "packages/runtime/jsx/types.ts": [100, 0, 0],
-  "packages/runtime/memo.ts": [100, 100, 100],
-  "packages/runtime/mod.ts": [100, 0, 0],
-  "packages/runtime/opfs-paths.ts": [96, 83, 100],
-  "packages/runtime/packed-text.ts": [100, 100, 100],
-  "packages/runtime/react-brands.ts": [81, 70, 90],
-  "packages/runtime/react-core.ts": [98, 92, 100],
-  "packages/runtime/root-seam.ts": [100, 100, 100],
-  "packages/skia/assets.ts": [93, 90, 100],
-  "packages/skia/command.ts": [100, 100, 100],
-  "packages/skia/constants.ts": [100, 0, 0],
-  "packages/skia/mod.ts": [88, 78, 100],
-  "packages/skia/server.ts": [89, 88, 100],
-  "packages/supabase/assets.ts": [93, 89, 100],
-  "packages/supabase/command.ts": [100, 100, 100],
-  "packages/supabase/constants.ts": [100, 0, 0],
-  "packages/supabase/mod.ts": [87, 81, 100],
-  "packages/supabase/server.ts": [91, 91, 90],
-  "packages/swc/mod.ts": [100, 100, 100],
-  "packages/tanstack-start/mod.ts": [95, 93, 89],
-  "packages/tanstack-start/src/bundles.ts": [97, 92, 92],
-  "packages/tanstack-start/src/compile.ts": [98, 92, 96],
-  "packages/tanstack-start/src/deploy.ts": [97, 89, 100],
-  "packages/tanstack-start/src/entries.ts": [100, 100, 100],
-  "packages/tanstack-start/src/handler.ts": [98, 91, 100],
-  "packages/tanstack-start/src/mock.ts": [100, 100, 100],
-  "packages/tanstack-start/src/options.ts": [100, 99, 100],
-  "packages/tanstack-start/src/prerender.ts": [98, 94, 100],
-  "packages/tanstack-start/src/protect.ts": [95, 95, 97],
-  "packages/tanstack-start/src/route-tree.ts": [100, 88, 100],
-  "packages/tanstack-start/src/server-fns.ts": [100, 100, 85],
-  "packages/tanstack-start/src/static-html.ts": [92, 93, 100],
-  "packages/tanstack-start/src/toolchain.ts": [100, 91, 100],
-  "packages/tanstack-start/src/use-server.ts": [99, 94, 100],
-  "src/cli/cli-cache.ts": [94, 89, 100],
-  "src/cli/command-cache.ts": [97, 94, 100],
-  "src/cli/command-meta.packed.ts": [100, 0, 0],
-  "src/cli/command-meta.ts": [100, 100, 100],
-  "src/cli/command-table.generated.ts": [100, 0, 100],
-  "src/cli/command.ts": [97, 96, 100],
-  "src/cli/commands/analyze.ts": [93, 75, 100],
-  "src/cli/commands/audit.ts": [89, 100, 80],
-  "src/cli/commands/commands.ts": [100, 100, 100],
-  "src/cli/commands/completions.ts": [100, 91, 100],
-  "src/cli/commands/crash-report.ts": [100, 88, 100],
-  "src/cli/commands/create.ts": [91, 82, 100],
-  "src/cli/commands/dashboard.ts": [100, 100, 100],
-  "src/cli/commands/db-admin.ts": [100, 100, 100],
-  "src/cli/commands/db.ts": [100, 100, 100],
-  "src/cli/commands/deno.ts": [91, 75, 80],
-  "src/cli/commands/deploy.ts": [100, 100, 100],
-  "src/cli/commands/deps.ts": [91, 90, 100],
-  "src/cli/commands/desktop-add.ts": [100, 92, 100],
-  "src/cli/commands/desktop-doctor.ts": [100, 100, 100],
-  "src/cli/commands/desktop-publish-update.ts": [100, 98, 100],
-  "src/cli/commands/desktop.ts": [96, 90, 97],
-  "src/cli/commands/doctor-auth.ts": [100, 94, 100],
-  "src/cli/commands/doctor-backend.ts": [99, 97, 100],
-  "src/cli/commands/doctor.ts": [96, 89, 95],
-  "src/cli/commands/drive.ts": [100, 100, 100],
-  "src/cli/commands/fallow.ts": [100, 88, 100],
-  "src/cli/commands/fastlane.ts": [94, 95, 66],
-  "src/cli/commands/gen.ts": [100, 100, 100],
-  "src/cli/commands/generate-docker.ts": [97, 88, 100],
-  "src/cli/commands/generate.ts": [100, 96, 100],
-  "src/cli/commands/job-install.ts": [96, 92, 100],
-  "src/cli/commands/job.ts": [100, 97, 100],
-  "src/cli/commands/mcp.ts": [100, 98, 100],
-  "src/cli/commands/meta/analyze.ts": [100, 0, 0],
-  "src/cli/commands/meta/audit.ts": [100, 0, 0],
-  "src/cli/commands/meta/commands.ts": [100, 0, 0],
-  "src/cli/commands/meta/completions.ts": [100, 0, 0],
-  "src/cli/commands/meta/crash-report.ts": [100, 0, 0],
-  "src/cli/commands/meta/create.ts": [100, 0, 0],
-  "src/cli/commands/meta/dashboard.ts": [100, 0, 0],
-  "src/cli/commands/meta/db-admin.ts": [100, 0, 0],
-  "src/cli/commands/meta/db.ts": [100, 0, 0],
-  "src/cli/commands/meta/deno.ts": [100, 0, 0],
-  "src/cli/commands/meta/deploy.ts": [100, 0, 0],
-  "src/cli/commands/meta/deps.ts": [100, 0, 0],
-  "src/cli/commands/meta/desktop.ts": [100, 0, 0],
-  "src/cli/commands/meta/doctor.ts": [100, 0, 0],
-  "src/cli/commands/meta/drive.ts": [100, 0, 0],
-  "src/cli/commands/meta/fallow.ts": [100, 0, 0],
-  "src/cli/commands/meta/fastlane.ts": [100, 0, 0],
-  "src/cli/commands/meta/gen.ts": [100, 0, 0],
-  "src/cli/commands/meta/generate.ts": [100, 0, 0],
-  "src/cli/commands/meta/job.ts": [100, 0, 0],
-  "src/cli/commands/meta/mcp.ts": [100, 100, 0],
-  "src/cli/commands/meta/migrate.ts": [100, 0, 0],
-  "src/cli/commands/meta/migration.ts": [100, 0, 0],
-  "src/cli/commands/meta/mobile.ts": [100, 0, 0],
-  "src/cli/commands/meta/patch.ts": [100, 0, 0],
-  "src/cli/commands/meta/plugin.ts": [100, 0, 0],
-  "src/cli/commands/meta/profile.ts": [100, 0, 0],
-  "src/cli/commands/meta/routes.ts": [100, 0, 0],
-  "src/cli/commands/meta/runtime.ts": [100, 0, 0],
-  "src/cli/commands/meta/serve.ts": [100, 0, 0],
-  "src/cli/commands/meta/skill.ts": [100, 0, 0],
-  "src/cli/commands/meta/stack.ts": [100, 0, 0],
-  "src/cli/commands/meta/task.ts": [100, 0, 0],
-  "src/cli/commands/meta/toolchain.ts": [100, 0, 0],
-  "src/cli/commands/meta/ui.ts": [100, 0, 0],
-  "src/cli/commands/meta/upgrade.ts": [100, 0, 0],
-  "src/cli/commands/meta/verify.ts": [100, 0, 0],
-  "src/cli/commands/migrate.ts": [85, 81, 94],
-  "src/cli/commands/migration.ts": [92, 65, 77],
-  "src/cli/commands/mobile-build.ts": [100, 93, 100],
-  "src/cli/commands/mobile-store.ts": [100, 96, 100],
-  "src/cli/commands/mobile.ts": [100, 93, 100],
-  "src/cli/commands/ota-channels.ts": [100, 90, 100],
-  "src/cli/commands/patch.ts": [90, 85, 100],
-  "src/cli/commands/plugin.ts": [100, 89, 100],
-  "src/cli/commands/profile.ts": [99, 91, 100],
-  "src/cli/commands/routes.ts": [100, 100, 100],
-  "src/cli/commands/runtime-prune.ts": [99, 96, 100],
-  "src/cli/commands/runtime.ts": [95, 87, 94],
-  "src/cli/commands/serve.ts": [97, 97, 100],
-  "src/cli/commands/skill.ts": [100, 100, 100],
-  "src/cli/commands/stack-backup.ts": [92, 89, 100],
-  "src/cli/commands/stack-env.ts": [95, 91, 100],
-  "src/cli/commands/stack-health.ts": [98, 92, 100],
-  "src/cli/commands/stack-io.ts": [96, 88, 100],
-  "src/cli/commands/stack-ops.ts": [96, 94, 100],
-  "src/cli/commands/stack.ts": [98, 92, 90],
-  "src/cli/commands/start-options.ts": [94, 64, 100],
-  "src/cli/commands/task.ts": [90, 0, 0],
-  "src/cli/commands/test-passes.ts": [99, 97, 100],
-  "src/cli/commands/toolchain.ts": [96, 85, 100],
-  "src/cli/commands/ui.ts": [94, 94, 100],
-  "src/cli/commands/upgrade.ts": [92, 91, 91],
-  "src/cli/commands/verify.ts": [100, 100, 100],
-  "src/cli/config-flag.ts": [100, 100, 100],
-  "src/cli/db-admin/catalog.ts": [99, 85, 100],
-  "src/cli/db-admin/connection.ts": [97, 91, 94],
-  "src/cli/db-admin/handle.ts": [97, 94, 100],
-  "src/cli/db-admin/migrations.ts": [100, 88, 100],
-  "src/cli/db-admin/realtime.ts": [94, 84, 87],
-  "src/cli/db-admin/sql-editor.ts": [98, 91, 100],
-  "src/cli/db-admin/storage.ts": [96, 85, 100],
-  "src/cli/db-admin/tables.ts": [100, 90, 100],
-  "src/cli/db-admin/users.ts": [96, 88, 100],
-  "src/cli/db/migrations.ts": [94, 93, 97],
-  "src/cli/db/project.ts": [100, 100, 100],
-  "src/cli/db/seed-files.ts": [100, 94, 100],
-  "src/cli/db/target.ts": [95, 94, 100],
-  "src/cli/deno-forward.ts": [100, 100, 100],
-  "src/cli/deno-path.ts": [99, 94, 100],
-  "src/cli/deno-verbs.ts": [100, 100, 100],
-  "src/cli/dev-attach.ts": [97, 94, 100],
-  "src/cli/explain-output.ts": [100, 100, 100],
-  "src/cli/job-install/crontab.ts": [100, 100, 100],
-  "src/cli/job-install/host.ts": [98, 98, 100],
-  "src/cli/job-install/install.ts": [100, 100, 100],
-  "src/cli/job-install/launchd.ts": [100, 100, 100],
-  "src/cli/job-install/schtasks.ts": [100, 100, 100],
-  "src/cli/job-install/spec.ts": [100, 100, 100],
-  "src/cli/job-install/systemd.ts": [100, 95, 100],
-  "src/cli/job-install/translate.ts": [100, 96, 100],
-  "src/cli/lazy-command.ts": [97, 100, 75],
-  "src/cli/lazy-registry.ts": [100, 100, 100],
-  "src/cli/plugin-commands.ts": [98, 97, 100],
-  "src/cli/register.ts": [100, 0, 100],
-  "src/cli/run-verb.ts": [84, 83, 82],
-  "src/cli/self-exec.ts": [98, 97, 100],
-  "src/cli/shared.ts": [96, 90, 93],
-  "src/cli/shutdown.ts": [93, 72, 100],
-  "src/cli/unknown-verb.ts": [100, 100, 100],
-  "src/cli/unstable-flags.ts": [95, 95, 100],
-  "src/cli/verb-route.ts": [100, 100, 100],
-  "src/cli/windows-command-line.ts": [100, 100, 100],
-  "src/client/devtools-panel/cache.ts": [100, 100, 100],
-  "src/client/devtools-panel/console.ts": [100, 100, 100],
-  "src/client/devtools-panel/ctx.ts": [96, 96, 100],
-  "src/client/devtools-panel/detail.ts": [100, 100, 100],
-  "src/client/devtools-panel/dev-api.ts": [85, 86, 80],
-  "src/client/devtools-panel/highlight.ts": [94, 94, 100],
-  "src/client/devtools-panel/interactions.ts": [99, 98, 100],
-  "src/client/devtools-panel/live-views.ts": [100, 100, 100],
-  "src/client/devtools-panel/live.ts": [100, 90, 100],
-  "src/client/devtools-panel/mvu.ts": [100, 100, 100],
-  "src/client/devtools-panel/network.ts": [95, 95, 100],
-  "src/client/devtools-panel/picker.ts": [93, 93, 100],
-  "src/client/devtools-panel/profiler-data.ts": [100, 94, 100],
-  "src/client/devtools-panel/profiler.ts": [87, 89, 93],
-  "src/client/devtools-panel/render-modes.ts": [100, 100, 100],
-  "src/client/devtools-panel/render.ts": [100, 100, 100],
-  "src/client/devtools-panel/routes.ts": [100, 95, 100],
-  "src/client/devtools-panel/shell.ts": [100, 85, 100],
-  "src/client/devtools-panel/size.ts": [100, 100, 100],
-  "src/client/devtools-panel/styles.ts": [100, 100, 100],
-  "src/client/devtools-panel/tree.ts": [100, 100, 100],
-  "src/client/devtools-panel/values.ts": [99, 92, 100],
-  "src/compat/better-sqlite3.ts": [94, 79, 100],
-  "src/compat/class-base.ts": [93, 71, 100],
-  "src/compat/class-component.ts": [94, 87, 100],
-  "src/compat/class-detect.ts": [100, 100, 100],
-  "src/compat/class-instance.ts": [100, 100, 100],
-  "src/compat/client-only.ts": [100, 0, 0],
-  "src/compat/fresh/app.ts": [100, 100, 100],
-  "src/compat/fresh/constants.ts": [100, 0, 0],
-  "src/compat/fresh/context.ts": [92, 86, 90],
-  "src/compat/fresh/env.ts": [100, 100, 100],
-  "src/compat/fresh/http-error.ts": [100, 100, 100],
-  "src/compat/fresh/middlewares.ts": [97, 93, 100],
-  "src/compat/fresh/mod.ts": [100, 100, 100],
-  "src/compat/fresh/partial.ts": [87, 82, 96],
-  "src/compat/fresh/plugin-build.ts": [100, 89, 100],
-  "src/compat/fresh/plugins.ts": [97, 85, 100],
-  "src/compat/fresh/runtime.ts": [100, 0, 100],
-  "src/compat/fresh/server.ts": [95, 85, 100],
-  "src/compat/next-intl/context.ts": [91, 76, 75],
-  "src/compat/next-intl/icu.ts": [97, 89, 85],
-  "src/compat/next-intl/index.ts": [94, 79, 90],
-  "src/compat/next-intl/middleware.ts": [94, 82, 100],
-  "src/compat/next-intl/navigation.ts": [89, 94, 81],
-  "src/compat/next-intl/rich.ts": [97, 96, 100],
-  "src/compat/next-intl/routing.ts": [100, 100, 100],
-  "src/compat/next-intl/server.ts": [100, 84, 100],
-  "src/compat/next/cache.ts": [100, 100, 100],
-  "src/compat/next/cookies.ts": [89, 73, 95],
-  "src/compat/next/dynamic.ts": [100, 0, 100],
-  "src/compat/next/font/fallback.ts": [98, 88, 100],
-  "src/compat/next/font/font-file.ts": [88, 80, 87],
-  "src/compat/next/font/font-metrics.ts": [100, 100, 0],
-  "src/compat/next/font/google-families.packed.ts": [100, 0, 0],
-  "src/compat/next/font/google-fetch.ts": [97, 78, 100],
-  "src/compat/next/font/google.ts": [98, 95, 100],
-  "src/compat/next/font/local.ts": [94, 83, 100],
-  "src/compat/next/font/registry.ts": [98, 82, 100],
-  "src/compat/next/form.ts": [100, 100, 100],
-  "src/compat/next/head.ts": [90, 100, 80],
-  "src/compat/next/headers.ts": [100, 0, 0],
-  "src/compat/next/image.ts": [100, 0, 0],
-  "src/compat/next/link.ts": [100, 0, 0],
-  "src/compat/next/navigation.ts": [100, 0, 0],
-  "src/compat/next/og.ts": [100, 0, 0],
-  "src/compat/next/request.ts": [91, 87, 85],
-  "src/compat/next/script.ts": [100, 0, 0],
-  "src/compat/next/server.ts": [98, 92, 100],
-  "src/compat/preact/compat.ts": [98, 96, 100],
-  "src/compat/preact/hooks.ts": [100, 100, 100],
-  "src/compat/preact/iso.ts": [97, 88, 100],
-  "src/compat/preact/jsx-runtime.ts": [99, 94, 100],
-  "src/compat/preact/mod.ts": [100, 50, 100],
-  "src/compat/preact/options.ts": [100, 92, 100],
-  "src/compat/preact/render-to-stream.ts": [93, 92, 97],
-  "src/compat/preact/render-to-string-jsx.ts": [96, 89, 100],
-  "src/compat/preact/render-to-string-stream-node.ts": [98, 96, 100],
-  "src/compat/preact/render-to-string.ts": [100, 0, 100],
-  "src/compat/preact/signals.ts": [93, 86, 98],
-  "src/compat/react-compiler-runtime.ts": [100, 0, 0],
-  "src/compat/react-dom-client.ts": [100, 0, 0],
-  "src/compat/react-dom-preload.ts": [100, 100, 100],
-  "src/compat/react-dom-server.ts": [88, 87, 90],
-  "src/compat/react-dom.ts": [100, 0, 100],
-  "src/compat/react-internals.ts": [100, 92, 100],
-  "src/compat/react-is.ts": [98, 96, 100],
-  "src/compat/react-lib.ts": [100, 0, 100],
-  "src/compat/react-version.ts": [100, 0, 0],
-  "src/compat/react.ts": [97, 66, 80],
-  "src/compat/refs.ts": [100, 100, 100],
-  "src/compat/remix/client-data.ts": [97, 95, 100],
-  "src/compat/remix/client.ts": [89, 80, 95],
-  "src/compat/remix/document.ts": [94, 89, 100],
-  "src/compat/remix/load-context.ts": [100, 100, 100],
-  "src/compat/remix/matches-bridge.ts": [100, 50, 100],
-  "src/compat/remix/matches-server.ts": [100, 87, 100],
-  "src/compat/remix/middleware.ts": [100, 100, 100],
-  "src/compat/remix/mod.ts": [100, 0, 0],
-  "src/compat/remix/responses.ts": [100, 100, 100],
-  "src/compat/remix/revalidation-sign.ts": [100, 96, 100],
-  "src/compat/remix/revalidation.ts": [100, 0, 0],
-  "src/compat/remix/route-path.ts": [100, 91, 100],
-  "src/compat/remix/router-context.ts": [100, 100, 100],
-  "src/compat/remix/server-build.ts": [97, 80, 100],
-  "src/compat/remix/server.ts": [95, 91, 100],
-  "src/compat/server-only.ts": [100, 0, 0],
-  "src/compat/slot.ts": [91, 88, 81],
-  "src/compat/test-utils.ts": [100, 0, 0],
-  "src/desktop/app-actions.ts": [100, 97, 100],
-  "src/desktop/app-dirs.ts": [96, 94, 100],
-  "src/desktop/app-menus.ts": [95, 89, 100],
-  "src/desktop/app-origin.ts": [99, 97, 100],
-  "src/desktop/app-update-confirm.ts": [100, 97, 100],
-  "src/desktop/app-updater.ts": [100, 96, 100],
-  "src/desktop/app-windows.ts": [96, 91, 96],
-  "src/desktop/app.ts": [98, 93, 98],
-  "src/desktop/auth-cancel-overlay.ts": [100, 100, 100],
-  "src/desktop/auth-session-runtime.ts": [94, 90, 94],
-  "src/desktop/auth-session.ts": [95, 96, 100],
-  "src/desktop/authenticator.ts": [92, 87, 100],
-  "src/desktop/autofill.ts": [100, 88, 100],
-  "src/desktop/backend-tray.ts": [100, 95, 100],
-  "src/desktop/binary-channel.ts": [96, 95, 98],
-  "src/desktop/bridge-client.ts": [95, 90, 100],
-  "src/desktop/bridge-events.ts": [95, 91, 100],
-  "src/desktop/bridge.ts": [96, 90, 91],
-  "src/desktop/bundled-libraries.ts": [98, 99, 100],
-  "src/desktop/caps/app.ts": [98, 96, 96],
-  "src/desktop/caps/clipboard.ts": [96, 87, 100],
-  "src/desktop/caps/context-menu.ts": [100, 92, 100],
-  "src/desktop/caps/device.ts": [100, 100, 100],
-  "src/desktop/caps/dialogs.ts": [93, 95, 95],
-  "src/desktop/caps/download-partial.ts": [97, 98, 100],
-  "src/desktop/caps/echo.ts": [100, 100, 100],
-  "src/desktop/caps/fs.ts": [96, 93, 100],
-  "src/desktop/caps/keep-awake.ts": [98, 93, 100],
-  "src/desktop/caps/launch-at-login.ts": [100, 94, 100],
-  "src/desktop/caps/menu.ts": [100, 100, 100],
-  "src/desktop/caps/mod.ts": [98, 96, 100],
-  "src/desktop/caps/notifications.ts": [97, 93, 98],
-  "src/desktop/caps/passkeys.ts": [100, 93, 100],
-  "src/desktop/caps/platform.ts": [100, 98, 100],
-  "src/desktop/caps/pty.ts": [93, 86, 100],
-  "src/desktop/caps/queue.ts": [100, 100, 100],
-  "src/desktop/caps/secure-store.ts": [98, 96, 100],
-  "src/desktop/caps/shell.ts": [97, 92, 100],
-  "src/desktop/caps/shortcuts.ts": [100, 95, 100],
-  "src/desktop/caps/speech-recognition.ts": [99, 95, 100],
-  "src/desktop/caps/speech.ts": [100, 96, 100],
-  "src/desktop/caps/sqlite.ts": [94, 90, 100],
-  "src/desktop/caps/system-stats.ts": [100, 89, 100],
-  "src/desktop/caps/transfer-records.ts": [100, 98, 100],
-  "src/desktop/caps/updates.ts": [95, 94, 89],
-  "src/desktop/caps/user-activity.ts": [97, 92, 100],
-  "src/desktop/caps/webview-content-rules.ts": [97, 95, 100],
-  "src/desktop/caps/webview.ts": [96, 94, 98],
-  "src/desktop/caps/window.ts": [99, 97, 99],
-  "src/desktop/clerk.ts": [98, 98, 100],
-  "src/desktop/client.ts": [100, 100, 100],
-  "src/desktop/config-types.ts": [100, 0, 0],
-  "src/desktop/default-browser-shape.ts": [100, 100, 100],
-  "src/desktop/default-browser.ts": [100, 88, 100],
-  "src/desktop/deno-flags.ts": [100, 100, 100],
-  "src/desktop/dock-helper.ts": [94, 94, 92],
-  "src/desktop/engine-backend.ts": [100, 100, 100],
-  "src/desktop/extension.ts": [100, 100, 100],
-  "src/desktop/fedcm.ts": [100, 90, 100],
-  "src/desktop/headless.ts": [100, 100, 100],
-  "src/desktop/launch-events.ts": [100, 99, 100],
-  "src/desktop/local-ipc.ts": [90, 91, 94],
-  "src/desktop/menu-bar.ts": [100, 93, 100],
-  "src/desktop/menu-config.ts": [97, 92, 100],
-  "src/desktop/menu-wire.ts": [100, 100, 100],
-  "src/desktop/message-box.ts": [100, 98, 100],
-  "src/desktop/native.ts": [99, 95, 100],
-  "src/desktop/notification-clicks.ts": [98, 96, 100],
-  "src/desktop/notification-shim.ts": [100, 100, 100],
-  "src/desktop/notify.ts": [100, 100, 100],
-  "src/desktop/os-lock.ts": [97, 96, 100],
-  "src/desktop/owned-resources.ts": [100, 97, 100],
-  "src/desktop/passkey-envelope.ts": [100, 100, 100],
-  "src/desktop/path-scope.ts": [96, 93, 100],
-  "src/desktop/permission-entries.ts": [100, 100, 100],
-  "src/desktop/permissions-mode.ts": [100, 100, 100],
-  "src/desktop/picked-paths.ts": [100, 100, 100],
-  "src/desktop/power-monitor.ts": [99, 97, 100],
-  "src/desktop/preload.ts": [100, 100, 100],
-  "src/desktop/pty-client.ts": [100, 100, 100],
-  "src/desktop/pty-config.ts": [100, 100, 100],
-  "src/desktop/pull.ts": [100, 97, 100],
-  "src/desktop/runtime-hooks.ts": [92, 88, 100],
-  "src/desktop/runtime-ids.ts": [100, 100, 100],
-  "src/desktop/scheme-auth-session.ts": [96, 93, 100],
-  "src/desktop/secure-store-config.ts": [100, 100, 100],
-  "src/desktop/sidecar-child.ts": [94, 92, 100],
-  "src/desktop/sidecar-detached-child.ts": [95, 92, 100],
-  "src/desktop/sidecar-detached.ts": [94, 90, 98],
-  "src/desktop/sidecar-host.ts": [99, 95, 100],
-  "src/desktop/sidecar-launch.ts": [99, 95, 100],
-  "src/desktop/sidecar-limits.ts": [96, 98, 95],
-  "src/desktop/sidecar-login-env.ts": [99, 96, 100],
-  "src/desktop/sidecar-modules.ts": [100, 95, 100],
-  "src/desktop/sidecar-registry.ts": [96, 90, 100],
-  "src/desktop/sidecar-supervisor.ts": [98, 96, 100],
-  "src/desktop/sidecar-worker.ts": [98, 91, 100],
-  "src/desktop/sidecar.ts": [99, 99, 100],
-  "src/desktop/speech-recognition.ts": [100, 100, 100],
-  "src/desktop/system-stats-client.ts": [98, 96, 100],
-  "src/desktop/system-stats-shape.ts": [100, 100, 100],
-  "src/desktop/system-stats.ts": [93, 87, 100],
-  "src/desktop/transport.ts": [93, 94, 100],
-  "src/desktop/tray-config.ts": [100, 100, 100],
-  "src/desktop/tray-events.ts": [100, 100, 100],
-  "src/desktop/tray-icons.ts": [100, 93, 100],
-  "src/desktop/updater-delta.ts": [98, 97, 100],
-  "src/desktop/updater.ts": [99, 96, 100],
-  "src/desktop/webauthn-provider.ts": [91, 87, 100],
-  "src/desktop/webview-config.ts": [99, 99, 100],
-  "src/desktop/webview-content-rules.ts": [100, 100, 100],
-  "src/desktop/webview-downloads.ts": [98, 95, 100],
-  "src/desktop/webview-handle.ts": [99, 98, 98],
-  "src/desktop/webview.ts": [99, 98, 98],
-  "src/desktop/will-navigate.ts": [95, 87, 100],
-  "src/desktop/window-config.ts": [100, 99, 100],
-  "src/desktop/window-drag.ts": [99, 97, 100],
-  "src/desktop/window-lifecycle.ts": [96, 93, 98],
-  "src/desktop/window-menu.ts": [99, 91, 95],
-  "src/desktop/window-messaging.ts": [100, 100, 100],
-  "src/desktop/window-position.ts": [94, 96, 100],
-  "src/desktop/window-registry.ts": [95, 92, 99],
-  "src/desktop/window-store.ts": [98, 98, 100],
-  "src/desktop/window-title-bar.ts": [96, 91, 95],
-  "src/desktop/window.ts": [99, 95, 97],
-  "src/desktop/windows-programs.ts": [100, 0, 0],
-  "src/desktop/ws-origin.ts": [100, 100, 100],
-  "src/server/abort.ts": [100, 100, 100],
-  "src/server/absolute-url.ts": [100, 97, 100],
-  "src/server/action-bound.ts": [98, 93, 95],
-  "src/server/action-handler.ts": [97, 92, 100],
-  "src/server/action-ids.ts": [100, 100, 100],
-  "src/server/api-batch-handler.ts": [97, 94, 100],
-  "src/server/api-dispatcher.ts": [93, 93, 100],
-  "src/server/api-error.ts": [100, 100, 100],
-  "src/server/api-middleware.ts": [100, 100, 100],
-  "src/server/api.ts": [98, 96, 100],
-  "src/server/app-config.ts": [100, 88, 100],
-  "src/server/app-links.ts": [96, 93, 100],
-  "src/server/app.ts": [91, 93, 95],
-  "src/server/augment-metadata.ts": [97, 87, 100],
-  "src/server/auth-kit.ts": [100, 0, 0],
-  "src/server/auth-registry.ts": [100, 100, 100],
-  "src/server/body.ts": [99, 94, 100],
-  "src/server/cache-ppr.ts": [100, 100, 100],
-  "src/server/cache-scope.ts": [100, 97, 100],
-  "src/server/cache.ts": [94, 93, 98],
-  "src/server/channel-subscriber.ts": [95, 89, 100],
-  "src/server/compress.ts": [92, 92, 100],
-  "src/server/config-keys.generated.ts": [100, 0, 0],
-  "src/server/config-validate.ts": [100, 100, 100],
-  "src/server/config-validate/desktop.ts": [98, 98, 100],
-  "src/server/config-validate/dev-origins.ts": [97, 97, 100],
-  "src/server/config-validate/keys.ts": [97, 95, 100],
-  "src/server/config-validate/limits.ts": [100, 100, 100],
-  "src/server/config-validate/mobile.ts": [93, 96, 100],
-  "src/server/config-validate/project.ts": [93, 95, 100],
-  "src/server/config-validate/server.ts": [96, 96, 100],
-  "src/server/config-validate/shared.ts": [100, 100, 100],
-  "src/server/config-validate/spa.ts": [93, 97, 100],
-  "src/server/config-validate/tls.ts": [100, 100, 100],
-  "src/server/config.ts": [98, 95, 100],
-  "src/server/cors.ts": [98, 95, 100],
-  "src/server/csp.ts": [99, 98, 100],
-  "src/server/default-loader.ts": [100, 100, 100],
-  "src/server/define-api.ts": [96, 93, 100],
-  "src/server/define-config.ts": [100, 0, 100],
-  "src/server/deno-kv-cache.ts": [96, 92, 100],
-  "src/server/deno-kv.ts": [100, 100, 100],
-  "src/server/document.ts": [93, 89, 100],
-  "src/server/email-key.ts": [95, 92, 100],
-  "src/server/env.ts": [96, 93, 100],
-  "src/server/fetch-cookies.ts": [100, 100, 100],
-  "src/server/flight-routing.ts": [94, 95, 100],
-  "src/server/gate.ts": [100, 100, 100],
-  "src/server/hash.ts": [100, 100, 100],
-  "src/server/health.ts": [100, 90, 100],
-  "src/server/html-rewriter.ts": [100, 100, 100],
-  "src/server/html-stream-rewriter.ts": [96, 92, 93],
-  "src/server/i18n.ts": [100, 94, 100],
-  "src/server/image-avif.ts": [89, 93, 100],
-  "src/server/image-ops.ts": [99, 98, 100],
-  "src/server/image-optimizer.ts": [96, 95, 100],
-  "src/server/image-response.ts": [95, 91, 100],
-  "src/server/inherited-read-tracking.ts": [100, 96, 100],
-  "src/server/instrumentation.ts": [97, 97, 100],
-  "src/server/job-history.ts": [92, 84, 100],
-  "src/server/job-loader.ts": [94, 91, 100],
-  "src/server/jobs.ts": [96, 93, 97],
-  "src/server/late-style-sheets.ts": [98, 91, 100],
-  "src/server/legacy-migrate-job.ts": [92, 89, 100],
-  "src/server/live-channels.ts": [91, 90, 100],
-  "src/server/live-devtools.ts": [94, 88, 100],
-  "src/server/live-presence.ts": [94, 92, 100],
-  "src/server/live-view-store.ts": [97, 88, 100],
-  "src/server/live-view-stores.ts": [90, 66, 100],
-  "src/server/live-views.ts": [91, 87, 98],
-  "src/server/live.ts": [88, 86, 89],
-  "src/server/lustre-views.ts": [95, 89, 100],
-  "src/server/metadata-files.ts": [96, 90, 100],
-  "src/server/middleware.ts": [99, 98, 100],
-  "src/server/migration-files.ts": [96, 96, 100],
-  "src/server/migration-history.ts": [97, 80, 100],
-  "src/server/migration-ops.ts": [100, 94, 100],
-  "src/server/mod.ts": [93, 0, 0],
-  "src/server/module-walk.ts": [88, 81, 100],
-  "src/server/nav-deferred.ts": [94, 80, 100],
-  "src/server/next-signals.ts": [100, 96, 100],
-  "src/server/origin-check.ts": [94, 94, 100],
-  "src/server/ota-handler.ts": [95, 90, 100],
-  "src/server/ota-rollout.ts": [96, 94, 100],
-  "src/server/owner-stack.ts": [95, 88, 100],
-  "src/server/page-cache-flow.ts": [99, 97, 100],
-  "src/server/page-document.ts": [99, 93, 100],
-  "src/server/page-prerender.ts": [94, 87, 100],
-  "src/server/page-request-middleware.ts": [100, 100, 100],
-  "src/server/page-response.ts": [98, 96, 100],
-  "src/server/page-stream.ts": [100, 93, 88],
-  "src/server/password.ts": [96, 93, 100],
-  "src/server/permission-hint.ts": [98, 93, 100],
-  "src/server/phase.ts": [93, 75, 100],
-  "src/server/pipeline-state.ts": [100, 100, 100],
-  "src/server/postgres-boot.ts": [97, 93, 100],
-  "src/server/postgres-cache.ts": [100, 97, 100],
-  "src/server/postgres-job-history.ts": [93, 79, 100],
-  "src/server/postgres-migrate.ts": [100, 97, 100],
-  "src/server/postgres.ts": [100, 96, 93],
-  "src/server/prisma-adapter/adapter.ts": [99, 94, 100],
-  "src/server/prisma-adapter/client.ts": [100, 100, 100],
-  "src/server/prisma-adapter/mod.ts": [100, 100, 100],
-  "src/server/prisma-adapter/pg-binary.ts": [99, 98, 100],
-  "src/server/prisma-adapter/postgres.ts": [100, 99, 100],
-  "src/server/prisma-adapter/shared.ts": [100, 100, 100],
-  "src/server/prisma-adapter/sqlite.ts": [100, 100, 100],
-  "src/server/prisma-adapter/types.ts": [100, 100, 100],
-  "src/server/push-send.ts": [96, 91, 100],
-  "src/server/random-token.ts": [100, 0, 100],
-  "src/server/rate-limit-store.ts": [100, 100, 100],
-  "src/server/redis-cache.ts": [98, 91, 100],
-  "src/server/redis-channel-log.ts": [95, 88, 100],
-  "src/server/redis-pubsub.ts": [92, 88, 100],
-  "src/server/redis.ts": [91, 91, 97],
-  "src/server/remote-addr.ts": [96, 94, 100],
-  "src/server/render-page.ts": [94, 90, 96],
-  "src/server/request-context.ts": [97, 92, 98],
-  "src/server/request-pipeline.ts": [96, 95, 94],
-  "src/server/response-headers.ts": [100, 100, 100],
-  "src/server/revenuecat.ts": [96, 96, 100],
-  "src/server/root-context.ts": [100, 0, 100],
-  "src/server/root-id.ts": [100, 0, 0],
-  "src/server/safe-fetch.ts": [98, 97, 100],
-  "src/server/segment-config.ts": [95, 90, 100],
-  "src/server/serve-utils.ts": [92, 91, 84],
-  "src/server/service-loader.ts": [84, 85, 100],
-  "src/server/session.ts": [98, 98, 100],
-  "src/server/slot-state.ts": [92, 87, 100],
-  "src/server/sqlite-cache.ts": [98, 95, 100],
-  "src/server/sqlite-migrate.ts": [100, 88, 100],
-  "src/server/standalone.ts": [100, 100, 100],
-  "src/server/static-params.ts": [97, 92, 100],
-  "src/server/static.ts": [96, 94, 100],
-  "src/server/sub-request.ts": [93, 88, 100],
-  "src/server/supabase-keys.ts": [99, 98, 100],
-  "src/server/supervise.ts": [95, 86, 100],
-  "src/server/swap-runtime.ts": [100, 100, 100],
-  "src/server/tls-certificates.ts": [100, 98, 100],
-  "src/server/typed-response.ts": [100, 100, 100],
-  "src/server/user-agent.ts": [94, 82, 100],
-  "src/server/vector-sql.ts": [100, 100, 100],
-  "src/server/view-hub-common.ts": [96, 96, 100],
-  "src/ui/app-admin.ts": [98, 96, 100],
-  "src/ui/assets.packed.ts": [100, 0, 0],
-  "src/ui/body.ts": [100, 100, 100],
-  "src/ui/child-json.ts": [100, 88, 100],
-  "src/ui/client.ts": [100, 0, 0],
-  "src/ui/components.ts": [100, 93, 100],
-  "src/ui/dashboard.ts": [95, 91, 96],
-  "src/ui/database/detect.ts": [92, 83, 100],
-  "src/ui/database/protocol.ts": [100, 0, 100],
-  "src/ui/database/sql.ts": [98, 96, 100],
-  "src/ui/dev-log.ts": [85, 90, 100],
-  "src/ui/dev-stop.ts": [97, 94, 100],
-  "src/ui/env-scan.ts": [92, 85, 100],
-  "src/ui/events.ts": [100, 92, 100],
-  "src/ui/features/commands.ts": [98, 94, 98],
-  "src/ui/features/config-cron-scheduler.ts": [90, 77, 100],
-  "src/ui/features/config-cron.ts": [95, 84, 100],
-  "src/ui/features/config-groups.ts": [100, 100, 100],
-  "src/ui/features/config-next.ts": [97, 85, 100],
-  "src/ui/features/config.ts": [92, 85, 97],
-  "src/ui/features/database-admin-views.ts": [99, 69, 100],
-  "src/ui/features/database-kit.ts": [100, 96, 100],
-  "src/ui/features/database-views.ts": [96, 67, 97],
-  "src/ui/features/database.ts": [96, 86, 94],
-  "src/ui/features/desktop.ts": [99, 98, 94],
-  "src/ui/features/dev.ts": [92, 84, 94],
-  "src/ui/features/docker-compose.ts": [90, 77, 97],
-  "src/ui/features/docker.ts": [98, 93, 100],
-  "src/ui/features/functions.ts": [95, 82, 90],
-  "src/ui/features/generate.ts": [99, 89, 100],
-  "src/ui/features/health.ts": [95, 85, 100],
-  "src/ui/features/logs.ts": [96, 79, 100],
-  "src/ui/features/plugin-options.ts": [86, 77, 97],
-  "src/ui/features/plugin-search.ts": [99, 94, 100],
-  "src/ui/features/plugins.ts": [94, 86, 100],
-  "src/ui/features/realtime.ts": [95, 65, 100],
-  "src/ui/features/services.ts": [99, 96, 100],
-  "src/ui/features/setup.ts": [90, 83, 89],
-  "src/ui/features/tasks.ts": [100, 88, 100],
-  "src/ui/features/third-party-options.ts": [99, 93, 94],
-  "src/ui/filter.ts": [100, 100, 100],
-  "src/ui/form/config-schema.packed.ts": [100, 0, 0],
-  "src/ui/form/control.ts": [100, 92, 100],
-  "src/ui/form/render.ts": [100, 92, 100],
-  "src/ui/form/schema-overrides.ts": [100, 0, 0],
-  "src/ui/form/schema.ts": [97, 92, 100],
-  "src/ui/form/value.ts": [97, 91, 100],
-  "src/ui/form/widget.ts": [99, 84, 100],
-  "src/ui/html.ts": [99, 96, 100],
-  "src/ui/jsr.ts": [98, 95, 100],
-  "src/ui/kit.ts": [100, 0, 0],
-  "src/ui/layout.ts": [100, 100, 100],
-  "src/ui/logs/engine.ts": [100, 89, 100],
-  "src/ui/logs/relay.ts": [96, 92, 100],
-  "src/ui/logs/source.ts": [99, 90, 100],
-  "src/ui/markdown.ts": [100, 88, 100],
-  "src/ui/offline.ts": [100, 0, 0],
-  "src/ui/open.ts": [95, 92, 100],
-  "src/ui/panels.ts": [100, 75, 100],
-  "src/ui/proc.ts": [89, 90, 86],
-  "src/ui/routes.ts": [90, 90, 81],
-  "src/ui/security.ts": [94, 91, 100],
-  "src/ui/server.ts": [91, 92, 94],
-  "src/ui/signing.ts": [100, 96, 100],
-  "src/ui/styles.ts": [100, 0, 0],
-  "src/ui/tasks.ts": [93, 78, 100],
-  "src/ui/view.ts": [100, 100, 100]
+  "packages/auth/mod.ts": [
+    100,
+    0,
+    0
+  ],
+  "packages/auth/next-auth/adapter.ts": [
+    95,
+    89,
+    98
+  ],
+  "packages/auth/next-auth/client-state.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/auth/next-auth/config.ts": [
+    90,
+    87,
+    91
+  ],
+  "packages/auth/next-auth/csrf.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/auth/next-auth/flows.ts": [
+    95,
+    85,
+    100
+  ],
+  "packages/auth/next-auth/handlers.ts": [
+    95,
+    86,
+    100
+  ],
+  "packages/auth/next-auth/index.ts": [
+    92,
+    88,
+    86
+  ],
+  "packages/auth/next-auth/instance.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/auth/next-auth/jwt.ts": [
+    93,
+    76,
+    100
+  ],
+  "packages/auth/next-auth/middleware.ts": [
+    99,
+    90,
+    100
+  ],
+  "packages/auth/next-auth/next.ts": [
+    100,
+    0,
+    0
+  ],
+  "packages/auth/next-auth/pages.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/auth/next-auth/providers/apple.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/auth0.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/azure-ad.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/bungie.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/cognito.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/auth/next-auth/providers/credentials.ts": [
+    96,
+    81,
+    100
+  ],
+  "packages/auth/next-auth/providers/descope.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/discord.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/dribbble.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/dropbox.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/email-http.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/auth/next-auth/providers/email-shared.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/auth/next-auth/providers/email.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/eventbrite.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/eveonline.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/facebook.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/forwardemail.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/foursquare.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/fusionauth.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/generated.ts": [
+    99,
+    94,
+    100
+  ],
+  "packages/auth/next-auth/providers/github.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/gitlab.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/auth/next-auth/providers/google.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/hubspot.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/kakao.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/keycloak.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/auth/next-auth/providers/line.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/linkedin.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/loops.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/auth/next-auth/providers/mailgun.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/auth/next-auth/providers/mattermost.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/microsoft-entra-id.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/auth/next-auth/providers/netsuite.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/nextcloud.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/nodemailer.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/auth/next-auth/providers/notion.ts": [
+    100,
+    71,
+    100
+  ],
+  "packages/auth/next-auth/providers/okta.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/auth/next-auth/providers/passkey.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/postmark.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/reddit.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/resend.ts": [
+    93,
+    50,
+    100
+  ],
+  "packages/auth/next-auth/providers/salesforce.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/sendgrid.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/shared.ts": [
+    95,
+    81,
+    100
+  ],
+  "packages/auth/next-auth/providers/slack.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/spotify.ts": [
+    100,
+    50,
+    100
+  ],
+  "packages/auth/next-auth/providers/tiktok.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/todoist.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/trakt.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/twitch.ts": [
+    100,
+    50,
+    100
+  ],
+  "packages/auth/next-auth/providers/twitter.ts": [
+    100,
+    50,
+    100
+  ],
+  "packages/auth/next-auth/providers/vk.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/webauthn-shared.ts": [
+    100,
+    83,
+    100
+  ],
+  "packages/auth/next-auth/providers/webauthn.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/webex.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/workos.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/zitadel.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/next-auth/providers/zoom.ts": [
+    100,
+    71,
+    100
+  ],
+  "packages/auth/next-auth/react.ts": [
+    91,
+    85,
+    100
+  ],
+  "packages/auth/next-auth/session.ts": [
+    95,
+    89,
+    100
+  ],
+  "packages/auth/next-auth/state.ts": [
+    100,
+    88,
+    100
+  ],
+  "packages/auth/next-auth/token.ts": [
+    85,
+    85,
+    100
+  ],
+  "packages/auth/next-auth/v4.ts": [
+    97,
+    88,
+    100
+  ],
+  "packages/auth/next-auth/webauthn.ts": [
+    100,
+    96,
+    100
+  ],
+  "packages/auth/src/adapter-link.ts": [
+    100,
+    98,
+    100
+  ],
+  "packages/auth/src/adapter-oauth-server.ts": [
+    100,
+    50,
+    100
+  ],
+  "packages/auth/src/adapter-rows.ts": [
+    98,
+    94,
+    100
+  ],
+  "packages/auth/src/api-token.ts": [
+    92,
+    90,
+    100
+  ],
+  "packages/auth/src/backend-postgres.ts": [
+    94,
+    75,
+    100
+  ],
+  "packages/auth/src/backup-codes.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/auth/src/ban.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/auth/src/bearer-header.ts": [
+    100,
+    88,
+    100
+  ],
+  "packages/auth/src/bearer.ts": [
+    95,
+    93,
+    100
+  ],
+  "packages/auth/src/captcha.ts": [
+    100,
+    96,
+    100
+  ],
+  "packages/auth/src/cbor.ts": [
+    99,
+    98,
+    100
+  ],
+  "packages/auth/src/command.ts": [
+    97,
+    72,
+    50
+  ],
+  "packages/auth/src/crl.ts": [
+    98,
+    94,
+    100
+  ],
+  "packages/auth/src/deno-kv-stores.ts": [
+    99,
+    91,
+    100
+  ],
+  "packages/auth/src/discovery.ts": [
+    96,
+    96,
+    100
+  ],
+  "packages/auth/src/email.ts": [
+    98,
+    94,
+    100
+  ],
+  "packages/auth/src/events.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/auth/src/factors.ts": [
+    96,
+    91,
+    100
+  ],
+  "packages/auth/src/fido-mds.ts": [
+    96,
+    91,
+    100
+  ],
+  "packages/auth/src/flow.ts": [
+    95,
+    87,
+    100
+  ],
+  "packages/auth/src/gotrue/access.ts": [
+    97,
+    95,
+    100
+  ],
+  "packages/auth/src/gotrue/accounts.ts": [
+    91,
+    89,
+    100
+  ],
+  "packages/auth/src/gotrue/context.ts": [
+    93,
+    90,
+    100
+  ],
+  "packages/auth/src/gotrue/custom-providers.ts": [
+    90,
+    80,
+    100
+  ],
+  "packages/auth/src/gotrue/errors.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/auth/src/gotrue/factors.ts": [
+    100,
+    90,
+    100
+  ],
+  "packages/auth/src/gotrue/go-template.ts": [
+    99,
+    98,
+    100
+  ],
+  "packages/auth/src/gotrue/handler.ts": [
+    95,
+    89,
+    92
+  ],
+  "packages/auth/src/gotrue/keccak.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/auth/src/gotrue/otp.ts": [
+    92,
+    79,
+    100
+  ],
+  "packages/auth/src/gotrue/pkce.ts": [
+    89,
+    87,
+    100
+  ],
+  "packages/auth/src/gotrue/routes-admin.ts": [
+    95,
+    90,
+    100
+  ],
+  "packages/auth/src/gotrue/routes-auth.ts": [
+    95,
+    91,
+    100
+  ],
+  "packages/auth/src/gotrue/routes-factors.ts": [
+    94,
+    88,
+    100
+  ],
+  "packages/auth/src/gotrue/routes-oauth-clients.ts": [
+    87,
+    78,
+    100
+  ],
+  "packages/auth/src/gotrue/routes-oauth-server.ts": [
+    88,
+    80,
+    100
+  ],
+  "packages/auth/src/gotrue/routes-oauth.ts": [
+    91,
+    82,
+    100
+  ],
+  "packages/auth/src/gotrue/routes-passkeys.ts": [
+    91,
+    78,
+    100
+  ],
+  "packages/auth/src/gotrue/routes-slo.ts": [
+    94,
+    88,
+    100
+  ],
+  "packages/auth/src/gotrue/routes-sso-admin.ts": [
+    97,
+    94,
+    100
+  ],
+  "packages/auth/src/gotrue/routes-sso.ts": [
+    97,
+    91,
+    100
+  ],
+  "packages/auth/src/gotrue/routes-user.ts": [
+    87,
+    85,
+    100
+  ],
+  "packages/auth/src/gotrue/routes-web3.ts": [
+    93,
+    89,
+    100
+  ],
+  "packages/auth/src/gotrue/secp256k1.ts": [
+    93,
+    77,
+    100
+  ],
+  "packages/auth/src/gotrue/session.ts": [
+    92,
+    83,
+    100
+  ],
+  "packages/auth/src/gotrue/smtp-mail.ts": [
+    91,
+    86,
+    92
+  ],
+  "packages/auth/src/gotrue/sso-metadata.ts": [
+    94,
+    90,
+    100
+  ],
+  "packages/auth/src/gotrue/sso-providers.ts": [
+    96,
+    92,
+    100
+  ],
+  "packages/auth/src/gotrue/sso-refresh.ts": [
+    96,
+    85,
+    100
+  ],
+  "packages/auth/src/gotrue/user.ts": [
+    98,
+    84,
+    100
+  ],
+  "packages/auth/src/gotrue/web3.ts": [
+    94,
+    89,
+    100
+  ],
+  "packages/auth/src/gotrue/webauthn-factors.ts": [
+    89,
+    75,
+    100
+  ],
+  "packages/auth/src/hasher.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/src/jwks-cache.ts": [
+    97,
+    95,
+    100
+  ],
+  "packages/auth/src/jwt.ts": [
+    96,
+    94,
+    100
+  ],
+  "packages/auth/src/memory-adapter-oauth-server.ts": [
+    97,
+    89,
+    100
+  ],
+  "packages/auth/src/memory-adapter.ts": [
+    97,
+    95,
+    100
+  ],
+  "packages/auth/src/memory-sso.ts": [
+    99,
+    95,
+    100
+  ],
+  "packages/auth/src/mfa.ts": [
+    97,
+    88,
+    100
+  ],
+  "packages/auth/src/mod.ts": [
+    98,
+    93,
+    100
+  ],
+  "packages/auth/src/native-idtoken.ts": [
+    89,
+    69,
+    100
+  ],
+  "packages/auth/src/native-mfa.ts": [
+    96,
+    72,
+    100
+  ],
+  "packages/auth/src/native.ts": [
+    95,
+    89,
+    100
+  ],
+  "packages/auth/src/oauth.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/auth/src/ocsp.ts": [
+    97,
+    89,
+    100
+  ],
+  "packages/auth/src/options.ts": [
+    99,
+    96,
+    100
+  ],
+  "packages/auth/src/passkey-ceremony.ts": [
+    97,
+    88,
+    100
+  ],
+  "packages/auth/src/passkeys.ts": [
+    94,
+    88,
+    100
+  ],
+  "packages/auth/src/phone.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/auth/src/postgres-adapter.ts": [
+    98,
+    95,
+    98
+  ],
+  "packages/auth/src/postgres-rate-limit.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/auth/src/postgres-schema.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/auth/src/postgres-session-store.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/auth/src/providers-email.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/auth/src/providers-phone.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/auth/src/providers-presets.ts": [
+    99,
+    95,
+    100
+  ],
+  "packages/auth/src/providers-saml.ts": [
+    100,
+    87,
+    100
+  ],
+  "packages/auth/src/providers.ts": [
+    100,
+    96,
+    100
+  ],
+  "packages/auth/src/rate-limit.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/auth/src/redis-rate-limit.ts": [
+    97,
+    96,
+    100
+  ],
+  "packages/auth/src/redis-session-store.ts": [
+    100,
+    96,
+    100
+  ],
+  "packages/auth/src/reseal.ts": [
+    98,
+    95,
+    100
+  ],
+  "packages/auth/src/revocation.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/auth/src/route-table.ts": [
+    99,
+    98,
+    100
+  ],
+  "packages/auth/src/routes-account.ts": [
+    91,
+    90,
+    100
+  ],
+  "packages/auth/src/routes-anonymous.ts": [
+    96,
+    89,
+    100
+  ],
+  "packages/auth/src/routes-credentials.ts": [
+    99,
+    96,
+    100
+  ],
+  "packages/auth/src/routes-email.ts": [
+    95,
+    93,
+    95
+  ],
+  "packages/auth/src/routes-mfa.ts": [
+    96,
+    90,
+    100
+  ],
+  "packages/auth/src/routes-native-mfa.ts": [
+    86,
+    76,
+    92
+  ],
+  "packages/auth/src/routes-native-passkeys.ts": [
+    94,
+    90,
+    94
+  ],
+  "packages/auth/src/routes-native.ts": [
+    96,
+    82,
+    100
+  ],
+  "packages/auth/src/routes-oauth.ts": [
+    95,
+    95,
+    96
+  ],
+  "packages/auth/src/routes-passkeys.ts": [
+    93,
+    88,
+    100
+  ],
+  "packages/auth/src/routes-passwordless.ts": [
+    93,
+    90,
+    100
+  ],
+  "packages/auth/src/routes-phone.ts": [
+    89,
+    81,
+    92
+  ],
+  "packages/auth/src/routes-saml-slo.ts": [
+    95,
+    92,
+    100
+  ],
+  "packages/auth/src/routes-saml.ts": [
+    91,
+    77,
+    100
+  ],
+  "packages/auth/src/routes-session.ts": [
+    100,
+    95,
+    100
+  ],
+  "packages/auth/src/routes-shared.ts": [
+    97,
+    95,
+    100
+  ],
+  "packages/auth/src/routes-tokens.ts": [
+    94,
+    93,
+    100
+  ],
+  "packages/auth/src/routes.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/auth/src/saml-revocation.ts": [
+    97,
+    86,
+    100
+  ],
+  "packages/auth/src/saml-sessions.ts": [
+    100,
+    92,
+    100
+  ],
+  "packages/auth/src/saml/binding.ts": [
+    99,
+    94,
+    100
+  ],
+  "packages/auth/src/saml/c14n.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/auth/src/saml/common.ts": [
+    100,
+    97,
+    100
+  ],
+  "packages/auth/src/saml/dsig.ts": [
+    97,
+    93,
+    100
+  ],
+  "packages/auth/src/saml/encrypted-id.ts": [
+    97,
+    96,
+    100
+  ],
+  "packages/auth/src/saml/errors.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/auth/src/saml/keys.ts": [
+    97,
+    93,
+    100
+  ],
+  "packages/auth/src/saml/logout.ts": [
+    98,
+    97,
+    100
+  ],
+  "packages/auth/src/saml/metadata.ts": [
+    98,
+    95,
+    100
+  ],
+  "packages/auth/src/saml/mod.ts": [
+    100,
+    0,
+    0
+  ],
+  "packages/auth/src/saml/request.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/auth/src/saml/response.ts": [
+    99,
+    98,
+    100
+  ],
+  "packages/auth/src/saml/x509.ts": [
+    98,
+    95,
+    100
+  ],
+  "packages/auth/src/saml/xml.ts": [
+    99,
+    99,
+    100
+  ],
+  "packages/auth/src/saml/xmlenc.ts": [
+    97,
+    91,
+    100
+  ],
+  "packages/auth/src/session-store.ts": [
+    98,
+    96,
+    100
+  ],
+  "packages/auth/src/session.ts": [
+    95,
+    93,
+    100
+  ],
+  "packages/auth/src/sid-revocation.ts": [
+    100,
+    98,
+    92
+  ],
+  "packages/auth/src/sign-in-tail.ts": [
+    100,
+    93,
+    100
+  ],
+  "packages/auth/src/sms.ts": [
+    96,
+    90,
+    100
+  ],
+  "packages/auth/src/smtp-message.ts": [
+    100,
+    97,
+    100
+  ],
+  "packages/auth/src/smtp.ts": [
+    97,
+    93,
+    100
+  ],
+  "packages/auth/src/sql-adapter-oauth-server.ts": [
+    98,
+    82,
+    100
+  ],
+  "packages/auth/src/sqlite-adapter.ts": [
+    97,
+    90,
+    99
+  ],
+  "packages/auth/src/sqlite-migrations.ts": [
+    90,
+    85,
+    100
+  ],
+  "packages/auth/src/sqlite-session-store.ts": [
+    98,
+    89,
+    100
+  ],
+  "packages/auth/src/sso-user.ts": [
+    100,
+    91,
+    100
+  ],
+  "packages/auth/src/totp-seal.ts": [
+    100,
+    96,
+    100
+  ],
+  "packages/auth/src/totp.ts": [
+    99,
+    97,
+    100
+  ],
+  "packages/auth/src/types.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/auth/src/verification.ts": [
+    92,
+    85,
+    100
+  ],
+  "packages/auth/src/webauthn-attestation.ts": [
+    96,
+    79,
+    100
+  ],
+  "packages/auth/src/webauthn-der.ts": [
+    99,
+    93,
+    100
+  ],
+  "packages/auth/src/webauthn.ts": [
+    95,
+    94,
+    100
+  ],
+  "packages/auth/src/x509-chain.ts": [
+    94,
+    85,
+    100
+  ],
+  "packages/avif/mod.ts": [
+    100,
+    95,
+    100
+  ],
+  "packages/backend/client.ts": [
+    100,
+    97,
+    100
+  ],
+  "packages/backend/mod.ts": [
+    94,
+    91,
+    97
+  ],
+  "packages/backend/server.ts": [
+    100,
+    0,
+    0
+  ],
+  "packages/backend/src/admin.ts": [
+    93,
+    89,
+    100
+  ],
+  "packages/backend/src/command-io.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/backend/src/data-root.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/backend/src/db-action.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/backend/src/db-command.ts": [
+    95,
+    95,
+    94
+  ],
+  "packages/backend/src/db-inspect.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/backend/src/db-lint.ts": [
+    95,
+    94,
+    70
+  ],
+  "packages/backend/src/db-test.ts": [
+    100,
+    96,
+    100
+  ],
+  "packages/backend/src/errors.ts": [
+    100,
+    80,
+    100
+  ],
+  "packages/backend/src/files.ts": [
+    90,
+    92,
+    100
+  ],
+  "packages/backend/src/fs-driver.ts": [
+    98,
+    96,
+    100
+  ],
+  "packages/backend/src/functions-admin.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/backend/src/functions-command.ts": [
+    100,
+    85,
+    100
+  ],
+  "packages/backend/src/functions-worker.ts": [
+    84,
+    89,
+    68
+  ],
+  "packages/backend/src/functions.ts": [
+    94,
+    91,
+    97
+  ],
+  "packages/backend/src/handler.ts": [
+    97,
+    89,
+    100
+  ],
+  "packages/backend/src/identity.ts": [
+    97,
+    93,
+    100
+  ],
+  "packages/backend/src/keys.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/backend/src/mime.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/backend/src/multipart.ts": [
+    95,
+    94,
+    94
+  ],
+  "packages/backend/src/options.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/backend/src/postgres.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/backend/src/queues-sql.ts": [
+    96,
+    50,
+    100
+  ],
+  "packages/backend/src/queues.ts": [
+    100,
+    98,
+    100
+  ],
+  "packages/backend/src/realtime-authz.ts": [
+    100,
+    93,
+    100
+  ],
+  "packages/backend/src/realtime-bus.ts": [
+    96,
+    92,
+    100
+  ],
+  "packages/backend/src/realtime-client.ts": [
+    93,
+    86,
+    97
+  ],
+  "packages/backend/src/realtime-identity.ts": [
+    96,
+    93,
+    100
+  ],
+  "packages/backend/src/realtime-journal.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/backend/src/realtime-logical.ts": [
+    95,
+    93,
+    100
+  ],
+  "packages/backend/src/realtime-phoenix.ts": [
+    100,
+    98,
+    100
+  ],
+  "packages/backend/src/realtime-shared.ts": [
+    100,
+    97,
+    100
+  ],
+  "packages/backend/src/realtime-socket.ts": [
+    95,
+    94,
+    98
+  ],
+  "packages/backend/src/realtime-sql.ts": [
+    95,
+    93,
+    100
+  ],
+  "packages/backend/src/realtime.ts": [
+    94,
+    91,
+    98
+  ],
+  "packages/backend/src/rest-catalog.ts": [
+    99,
+    89,
+    100
+  ],
+  "packages/backend/src/rest-client.ts": [
+    97,
+    93,
+    97
+  ],
+  "packages/backend/src/rest-codegen.ts": [
+    99,
+    89,
+    100
+  ],
+  "packages/backend/src/rest-format.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/backend/src/rest-http.ts": [
+    99,
+    97,
+    86
+  ],
+  "packages/backend/src/rest-limit.ts": [
+    97,
+    94,
+    100
+  ],
+  "packages/backend/src/rest-lineage.ts": [
+    100,
+    97,
+    100
+  ],
+  "packages/backend/src/rest-openapi.ts": [
+    99,
+    89,
+    100
+  ],
+  "packages/backend/src/rest-parse.ts": [
+    96,
+    94,
+    100
+  ],
+  "packages/backend/src/rest-query.ts": [
+    99,
+    97,
+    100
+  ],
+  "packages/backend/src/rest-relations.ts": [
+    97,
+    87,
+    100
+  ],
+  "packages/backend/src/rest.ts": [
+    98,
+    95,
+    100
+  ],
+  "packages/backend/src/rls.ts": [
+    96,
+    88,
+    96
+  ],
+  "packages/backend/src/root-context.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/backend/src/runtime.ts": [
+    94,
+    89,
+    100
+  ],
+  "packages/backend/src/s3-driver.ts": [
+    97,
+    87,
+    100
+  ],
+  "packages/backend/src/schema-diff.ts": [
+    100,
+    97,
+    100
+  ],
+  "packages/backend/src/serve.ts": [
+    98,
+    97,
+    100
+  ],
+  "packages/backend/src/shared.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/backend/src/sign-schema.ts": [
+    96,
+    88,
+    100
+  ],
+  "packages/backend/src/signing.ts": [
+    100,
+    98,
+    100
+  ],
+  "packages/backend/src/sigv4.ts": [
+    100,
+    96,
+    100
+  ],
+  "packages/backend/src/storage-api.ts": [
+    91,
+    85,
+    98
+  ],
+  "packages/backend/src/storage-client.ts": [
+    90,
+    79,
+    95
+  ],
+  "packages/backend/src/storage-command.ts": [
+    97,
+    90,
+    100
+  ],
+  "packages/backend/src/storage-identity.ts": [
+    95,
+    83,
+    100
+  ],
+  "packages/backend/src/storage-meta-pg.ts": [
+    98,
+    91,
+    100
+  ],
+  "packages/backend/src/storage-meta-sqlite.ts": [
+    91,
+    87,
+    95
+  ],
+  "packages/backend/src/storage-meta.ts": [
+    98,
+    81,
+    100
+  ],
+  "packages/backend/src/storage-ops.ts": [
+    96,
+    94,
+    100
+  ],
+  "packages/backend/src/storage-seed.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/backend/src/storage-tus.ts": [
+    94,
+    90,
+    97
+  ],
+  "packages/backend/src/storage-versions.ts": [
+    97,
+    90,
+    100
+  ],
+  "packages/backend/src/storage.ts": [
+    96,
+    93,
+    100
+  ],
+  "packages/backend/src/streams.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/backend/src/supabase.ts": [
+    100,
+    98,
+    100
+  ],
+  "packages/backend/src/table-changes-client.ts": [
+    99,
+    94,
+    100
+  ],
+  "packages/backend/src/timeouts.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/backend/src/vault-sql.ts": [
+    96,
+    66,
+    100
+  ],
+  "packages/backend/src/vault.ts": [
+    95,
+    97,
+    96
+  ],
+  "packages/backend/src/vector.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/backend/src/webhooks.ts": [
+    98,
+    95,
+    97
+  ],
+  "packages/content-collections/build.ts": [
+    97,
+    91,
+    100
+  ],
+  "packages/content-collections/codegen.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/content-collections/command.ts": [
+    96,
+    92,
+    100
+  ],
+  "packages/content-collections/config.ts": [
+    98,
+    96,
+    100
+  ],
+  "packages/content-collections/markdown.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/content-collections/mod.ts": [
+    100,
+    92,
+    100
+  ],
+  "packages/content-collections/runtime.ts": [
+    100,
+    98,
+    100
+  ],
+  "packages/docs-corpus/mod.ts": [
+    100,
+    0,
+    0
+  ],
+  "packages/docs-corpus/native-templates.ts": [
+    100,
+    0,
+    0
+  ],
+  "packages/drive/actions.ts": [
+    99,
+    90,
+    100
+  ],
+  "packages/drive/mod.ts": [
+    100,
+    91,
+    100
+  ],
+  "packages/drive/protocol.ts": [
+    98,
+    91,
+    100
+  ],
+  "packages/drive/stale.ts": [
+    97,
+    90,
+    100
+  ],
+  "packages/drive/targets.ts": [
+    98,
+    92,
+    100
+  ],
+  "packages/effect/mod.ts": [
+    94,
+    93,
+    92
+  ],
+  "packages/graphql/client.ts": [
+    100,
+    95,
+    100
+  ],
+  "packages/graphql/command.ts": [
+    97,
+    85,
+    100
+  ],
+  "packages/graphql/limits.ts": [
+    92,
+    92,
+    90
+  ],
+  "packages/graphql/mod.ts": [
+    92,
+    84,
+    97
+  ],
+  "packages/graphql/peer.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/graphql/subscriptions.ts": [
+    88,
+    86,
+    90
+  ],
+  "packages/graphql/trace.ts": [
+    95,
+    85,
+    100
+  ],
+  "packages/graphql/websocket.ts": [
+    90,
+    80,
+    95
+  ],
+  "packages/htmx/command.ts": [
+    100,
+    87,
+    100
+  ],
+  "packages/htmx/constants.ts": [
+    100,
+    0,
+    0
+  ],
+  "packages/htmx/mod.ts": [
+    90,
+    89,
+    90
+  ],
+  "packages/lean/codegen.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/lean/command.ts": [
+    99,
+    87,
+    100
+  ],
+  "packages/lean/mod.ts": [
+    99,
+    86,
+    100
+  ],
+  "packages/lean/oracle.ts": [
+    100,
+    96,
+    100
+  ],
+  "packages/lean/runtime.ts": [
+    90,
+    86,
+    100
+  ],
+  "packages/lean/verify.ts": [
+    98,
+    89,
+    100
+  ],
+  "packages/lightningcss/mod.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/og/mod.ts": [
+    100,
+    0,
+    0
+  ],
+  "packages/openapi/clients/go.ts": [
+    99,
+    93,
+    100
+  ],
+  "packages/openapi/clients/kotlin.ts": [
+    99,
+    93,
+    100
+  ],
+  "packages/openapi/clients/mod.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/openapi/clients/model.ts": [
+    97,
+    82,
+    100
+  ],
+  "packages/openapi/clients/python.ts": [
+    100,
+    96,
+    100
+  ],
+  "packages/openapi/clients/shared.ts": [
+    91,
+    82,
+    100
+  ],
+  "packages/openapi/clients/swift.ts": [
+    100,
+    94,
+    100
+  ],
+  "packages/openapi/command.ts": [
+    99,
+    83,
+    100
+  ],
+  "packages/openapi/docs-ui.ts": [
+    99,
+    92,
+    100
+  ],
+  "packages/openapi/json-schema.ts": [
+    91,
+    86,
+    100
+  ],
+  "packages/openapi/mod.ts": [
+    100,
+    97,
+    100
+  ],
+  "packages/openapi/scalar-ui.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/openapi/spec.ts": [
+    99,
+    92,
+    100
+  ],
+  "packages/openapi/swagger-ui.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/openapi/types.ts": [
+    98,
+    90,
+    100
+  ],
+  "packages/openapi/vendored.ts": [
+    100,
+    87,
+    100
+  ],
+  "packages/pages-router/head.ts": [
+    86,
+    70,
+    100
+  ],
+  "packages/pages-router/link.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/pages-router/mod.ts": [
+    95,
+    87,
+    80
+  ],
+  "packages/pages-router/router.ts": [
+    91,
+    88,
+    63
+  ],
+  "packages/pages-router/src/api.ts": [
+    91,
+    80,
+    97
+  ],
+  "packages/pages-router/src/client-bundle.ts": [
+    96,
+    81,
+    100
+  ],
+  "packages/pages-router/src/client-entry.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/pages-router/src/client-runtime.ts": [
+    91,
+    85,
+    88
+  ],
+  "packages/pages-router/src/compat-record.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/pages-router/src/document.ts": [
+    100,
+    87,
+    100
+  ],
+  "packages/pages-router/src/handler.ts": [
+    100,
+    0,
+    100
+  ],
+  "packages/pages-router/src/handler/data.ts": [
+    100,
+    93,
+    100
+  ],
+  "packages/pages-router/src/handler/handle.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/pages-router/src/handler/prerendered.ts": [
+    91,
+    88,
+    100
+  ],
+  "packages/pages-router/src/handler/render.ts": [
+    99,
+    92,
+    100
+  ],
+  "packages/pages-router/src/handler/shared.ts": [
+    91,
+    85,
+    82
+  ],
+  "packages/pages-router/src/head-manager.ts": [
+    93,
+    80,
+    100
+  ],
+  "packages/pages-router/src/preview.ts": [
+    90,
+    77,
+    100
+  ],
+  "packages/pages-router/src/render.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/pages-router/src/scan.ts": [
+    96,
+    88,
+    100
+  ],
+  "packages/pages-router/src/ssg.ts": [
+    88,
+    82,
+    90
+  ],
+  "packages/pages-router/src/static-dir.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/photon/mod.ts": [
+    100,
+    0,
+    0
+  ],
+  "packages/react-router/mod.ts": [
+    95,
+    93,
+    88
+  ],
+  "packages/react-router/routes.ts": [
+    95,
+    72,
+    100
+  ],
+  "packages/react-router/src/generate.ts": [
+    98,
+    97,
+    100
+  ],
+  "packages/react-router/src/load-config.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/react-router/src/manifest.ts": [
+    96,
+    85,
+    100
+  ],
+  "packages/react-router/src/prerender.ts": [
+    98,
+    96,
+    100
+  ],
+  "packages/react-router/src/route-tree.ts": [
+    100,
+    93,
+    100
+  ],
+  "packages/react-router/src/typegen.ts": [
+    98,
+    95,
+    100
+  ],
+  "packages/runtime/base64.ts": [
+    81,
+    80,
+    75
+  ],
+  "packages/runtime/clerk-native.ts": [
+    98,
+    94,
+    100
+  ],
+  "packages/runtime/context-propagation.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/runtime/context.ts": [
+    84,
+    0,
+    66
+  ],
+  "packages/runtime/dev-family.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/runtime/hook-kinds.ts": [
+    100,
+    0,
+    0
+  ],
+  "packages/runtime/hooks.ts": [
+    87,
+    77,
+    86
+  ],
+  "packages/runtime/hooks/use-id.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/runtime/hooks/use-insertion-effect.ts": [
+    93,
+    50,
+    100
+  ],
+  "packages/runtime/hooks/use-reducer.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/runtime/hooks/use-sync-external-store.ts": [
+    95,
+    94,
+    100
+  ],
+  "packages/runtime/jsx/jsx-runtime.ts": [
+    100,
+    90,
+    100
+  ],
+  "packages/runtime/jsx/tree-id.ts": [
+    100,
+    88,
+    100
+  ],
+  "packages/runtime/jsx/types.ts": [
+    100,
+    0,
+    0
+  ],
+  "packages/runtime/memo.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/runtime/mod.ts": [
+    100,
+    0,
+    0
+  ],
+  "packages/runtime/opfs-paths.ts": [
+    96,
+    83,
+    100
+  ],
+  "packages/runtime/packed-text.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/runtime/react-brands.ts": [
+    81,
+    70,
+    90
+  ],
+  "packages/runtime/react-core.ts": [
+    98,
+    92,
+    100
+  ],
+  "packages/runtime/root-seam.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/skia/assets.ts": [
+    93,
+    90,
+    100
+  ],
+  "packages/skia/command.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/skia/constants.ts": [
+    100,
+    0,
+    0
+  ],
+  "packages/skia/mod.ts": [
+    88,
+    78,
+    100
+  ],
+  "packages/skia/server.ts": [
+    89,
+    88,
+    100
+  ],
+  "packages/supabase/assets.ts": [
+    93,
+    89,
+    100
+  ],
+  "packages/supabase/command.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/supabase/constants.ts": [
+    100,
+    0,
+    0
+  ],
+  "packages/supabase/mod.ts": [
+    87,
+    81,
+    100
+  ],
+  "packages/supabase/server.ts": [
+    91,
+    91,
+    90
+  ],
+  "packages/swc/mod.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/tanstack-start/mod.ts": [
+    95,
+    93,
+    89
+  ],
+  "packages/tanstack-start/src/bundles.ts": [
+    97,
+    92,
+    92
+  ],
+  "packages/tanstack-start/src/compile.ts": [
+    98,
+    92,
+    96
+  ],
+  "packages/tanstack-start/src/deploy.ts": [
+    97,
+    89,
+    100
+  ],
+  "packages/tanstack-start/src/entries.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/tanstack-start/src/handler.ts": [
+    98,
+    91,
+    100
+  ],
+  "packages/tanstack-start/src/mock.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/tanstack-start/src/options.ts": [
+    100,
+    99,
+    100
+  ],
+  "packages/tanstack-start/src/prerender.ts": [
+    98,
+    94,
+    100
+  ],
+  "packages/tanstack-start/src/protect.ts": [
+    95,
+    95,
+    97
+  ],
+  "packages/tanstack-start/src/route-tree.ts": [
+    100,
+    88,
+    100
+  ],
+  "packages/tanstack-start/src/server-fns.ts": [
+    100,
+    100,
+    85
+  ],
+  "packages/tanstack-start/src/static-html.ts": [
+    92,
+    93,
+    100
+  ],
+  "packages/tanstack-start/src/toolchain.ts": [
+    100,
+    91,
+    100
+  ],
+  "packages/tanstack-start/src/use-server.ts": [
+    99,
+    94,
+    100
+  ],
+  "packages/virtual/animate.ts": [
+    93,
+    71,
+    100
+  ],
+  "packages/virtual/controller.ts": [
+    91,
+    83,
+    93
+  ],
+  "packages/virtual/core.ts": [
+    96,
+    90,
+    98
+  ],
+  "packages/virtual/dev-restore.ts": [
+    89,
+    75,
+    100
+  ],
+  "packages/virtual/edges.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/virtual/masonry.ts": [
+    96,
+    93,
+    93
+  ],
+  "packages/virtual/mod.ts": [
+    100,
+    0,
+    0
+  ],
+  "packages/virtual/range.ts": [
+    86,
+    87,
+    100
+  ],
+  "packages/virtual/recycle.ts": [
+    96,
+    92,
+    100
+  ],
+  "packages/virtual/reorder.ts": [
+    88,
+    69,
+    93
+  ],
+  "packages/virtual/restore.ts": [
+    86,
+    84,
+    100
+  ],
+  "packages/virtual/scale.ts": [
+    100,
+    75,
+    100
+  ],
+  "packages/virtual/scroll-events.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/virtual/shared.ts": [
+    88,
+    85,
+    100
+  ],
+  "packages/virtual/size-tree.ts": [
+    97,
+    89,
+    100
+  ],
+  "packages/virtual/snap.ts": [
+    98,
+    94,
+    100
+  ],
+  "packages/virtual/text-estimate.ts": [
+    91,
+    67,
+    100
+  ],
+  "packages/virtual/types.ts": [
+    100,
+    0,
+    0
+  ],
+  "packages/virtual/use-controller.ts": [
+    100,
+    100,
+    100
+  ],
+  "packages/virtual/use-virtual-list.ts": [
+    100,
+    54,
+    100
+  ],
+  "packages/virtual/viewability.ts": [
+    97,
+    89,
+    100
+  ],
+  "packages/virtual/virtual-list.ts": [
+    97,
+    87,
+    100
+  ],
+  "packages/virtual/virtual-masonry.ts": [
+    94,
+    91,
+    97
+  ],
+  "src/cli/cli-cache.ts": [
+    94,
+    89,
+    100
+  ],
+  "src/cli/command-cache.ts": [
+    97,
+    94,
+    100
+  ],
+  "src/cli/command-meta.packed.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/cli/command-meta.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/cli/command-table.generated.ts": [
+    100,
+    0,
+    100
+  ],
+  "src/cli/command.ts": [
+    97,
+    96,
+    100
+  ],
+  "src/cli/commands/analyze.ts": [
+    93,
+    75,
+    100
+  ],
+  "src/cli/commands/audit.ts": [
+    89,
+    100,
+    80
+  ],
+  "src/cli/commands/commands.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/cli/commands/completions.ts": [
+    100,
+    91,
+    100
+  ],
+  "src/cli/commands/crash-report.ts": [
+    100,
+    88,
+    100
+  ],
+  "src/cli/commands/create.ts": [
+    91,
+    82,
+    100
+  ],
+  "src/cli/commands/dashboard.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/cli/commands/db-admin.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/cli/commands/db.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/cli/commands/deno.ts": [
+    91,
+    75,
+    80
+  ],
+  "src/cli/commands/deploy.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/cli/commands/deps.ts": [
+    91,
+    90,
+    100
+  ],
+  "src/cli/commands/desktop-add.ts": [
+    100,
+    92,
+    100
+  ],
+  "src/cli/commands/desktop-doctor.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/cli/commands/desktop-publish-update.ts": [
+    100,
+    98,
+    100
+  ],
+  "src/cli/commands/desktop.ts": [
+    96,
+    90,
+    97
+  ],
+  "src/cli/commands/doctor-auth.ts": [
+    100,
+    94,
+    100
+  ],
+  "src/cli/commands/doctor-backend.ts": [
+    99,
+    97,
+    100
+  ],
+  "src/cli/commands/doctor.ts": [
+    96,
+    89,
+    95
+  ],
+  "src/cli/commands/drive.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/cli/commands/fallow.ts": [
+    100,
+    88,
+    100
+  ],
+  "src/cli/commands/fastlane.ts": [
+    94,
+    95,
+    66
+  ],
+  "src/cli/commands/gen.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/cli/commands/generate-docker.ts": [
+    97,
+    88,
+    100
+  ],
+  "src/cli/commands/generate.ts": [
+    100,
+    96,
+    100
+  ],
+  "src/cli/commands/job-install.ts": [
+    96,
+    92,
+    100
+  ],
+  "src/cli/commands/job.ts": [
+    100,
+    97,
+    100
+  ],
+  "src/cli/commands/mcp.ts": [
+    100,
+    98,
+    100
+  ],
+  "src/cli/commands/meta/analyze.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/cli/commands/meta/audit.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/cli/commands/meta/commands.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/cli/commands/meta/completions.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/cli/commands/meta/crash-report.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/cli/commands/meta/create.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/cli/commands/meta/dashboard.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/cli/commands/meta/db-admin.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/cli/commands/meta/db.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/cli/commands/meta/deno.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/cli/commands/meta/deploy.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/cli/commands/meta/deps.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/cli/commands/meta/desktop.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/cli/commands/meta/doctor.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/cli/commands/meta/drive.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/cli/commands/meta/fallow.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/cli/commands/meta/fastlane.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/cli/commands/meta/gen.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/cli/commands/meta/generate.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/cli/commands/meta/job.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/cli/commands/meta/mcp.ts": [
+    100,
+    100,
+    0
+  ],
+  "src/cli/commands/meta/migrate.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/cli/commands/meta/migration.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/cli/commands/meta/mobile.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/cli/commands/meta/patch.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/cli/commands/meta/plugin.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/cli/commands/meta/profile.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/cli/commands/meta/routes.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/cli/commands/meta/runtime.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/cli/commands/meta/serve.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/cli/commands/meta/skill.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/cli/commands/meta/stack.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/cli/commands/meta/task.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/cli/commands/meta/toolchain.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/cli/commands/meta/ui.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/cli/commands/meta/upgrade.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/cli/commands/meta/verify.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/cli/commands/migrate.ts": [
+    85,
+    81,
+    94
+  ],
+  "src/cli/commands/migration.ts": [
+    92,
+    65,
+    77
+  ],
+  "src/cli/commands/mobile-build.ts": [
+    100,
+    93,
+    100
+  ],
+  "src/cli/commands/mobile-store.ts": [
+    100,
+    96,
+    100
+  ],
+  "src/cli/commands/mobile.ts": [
+    100,
+    93,
+    100
+  ],
+  "src/cli/commands/ota-channels.ts": [
+    100,
+    90,
+    100
+  ],
+  "src/cli/commands/patch.ts": [
+    90,
+    85,
+    100
+  ],
+  "src/cli/commands/plugin.ts": [
+    100,
+    89,
+    100
+  ],
+  "src/cli/commands/profile.ts": [
+    99,
+    91,
+    100
+  ],
+  "src/cli/commands/routes.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/cli/commands/runtime-prune.ts": [
+    99,
+    96,
+    100
+  ],
+  "src/cli/commands/runtime.ts": [
+    95,
+    87,
+    94
+  ],
+  "src/cli/commands/serve.ts": [
+    97,
+    97,
+    100
+  ],
+  "src/cli/commands/skill.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/cli/commands/stack-backup.ts": [
+    92,
+    89,
+    100
+  ],
+  "src/cli/commands/stack-env.ts": [
+    95,
+    91,
+    100
+  ],
+  "src/cli/commands/stack-health.ts": [
+    98,
+    92,
+    100
+  ],
+  "src/cli/commands/stack-io.ts": [
+    96,
+    88,
+    100
+  ],
+  "src/cli/commands/stack-ops.ts": [
+    96,
+    94,
+    100
+  ],
+  "src/cli/commands/stack.ts": [
+    98,
+    92,
+    90
+  ],
+  "src/cli/commands/start-options.ts": [
+    94,
+    64,
+    100
+  ],
+  "src/cli/commands/task.ts": [
+    90,
+    0,
+    0
+  ],
+  "src/cli/commands/test-passes.ts": [
+    99,
+    97,
+    100
+  ],
+  "src/cli/commands/toolchain.ts": [
+    96,
+    85,
+    100
+  ],
+  "src/cli/commands/ui.ts": [
+    94,
+    94,
+    100
+  ],
+  "src/cli/commands/upgrade.ts": [
+    92,
+    91,
+    91
+  ],
+  "src/cli/commands/verify.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/cli/config-flag.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/cli/db-admin/catalog.ts": [
+    99,
+    85,
+    100
+  ],
+  "src/cli/db-admin/connection.ts": [
+    97,
+    91,
+    94
+  ],
+  "src/cli/db-admin/handle.ts": [
+    97,
+    94,
+    100
+  ],
+  "src/cli/db-admin/migrations.ts": [
+    100,
+    88,
+    100
+  ],
+  "src/cli/db-admin/realtime.ts": [
+    94,
+    84,
+    87
+  ],
+  "src/cli/db-admin/sql-editor.ts": [
+    98,
+    91,
+    100
+  ],
+  "src/cli/db-admin/storage.ts": [
+    96,
+    85,
+    100
+  ],
+  "src/cli/db-admin/tables.ts": [
+    100,
+    90,
+    100
+  ],
+  "src/cli/db-admin/users.ts": [
+    96,
+    88,
+    100
+  ],
+  "src/cli/db/migrations.ts": [
+    94,
+    93,
+    97
+  ],
+  "src/cli/db/project.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/cli/db/seed-files.ts": [
+    100,
+    94,
+    100
+  ],
+  "src/cli/db/target.ts": [
+    95,
+    94,
+    100
+  ],
+  "src/cli/deno-forward.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/cli/deno-path.ts": [
+    99,
+    94,
+    100
+  ],
+  "src/cli/deno-verbs.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/cli/dev-attach.ts": [
+    97,
+    94,
+    100
+  ],
+  "src/cli/explain-output.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/cli/job-install/crontab.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/cli/job-install/host.ts": [
+    98,
+    98,
+    100
+  ],
+  "src/cli/job-install/install.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/cli/job-install/launchd.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/cli/job-install/schtasks.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/cli/job-install/spec.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/cli/job-install/systemd.ts": [
+    100,
+    95,
+    100
+  ],
+  "src/cli/job-install/translate.ts": [
+    100,
+    96,
+    100
+  ],
+  "src/cli/lazy-command.ts": [
+    97,
+    100,
+    75
+  ],
+  "src/cli/lazy-registry.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/cli/plugin-commands.ts": [
+    98,
+    97,
+    100
+  ],
+  "src/cli/register.ts": [
+    100,
+    0,
+    100
+  ],
+  "src/cli/run-verb.ts": [
+    84,
+    83,
+    82
+  ],
+  "src/cli/self-exec.ts": [
+    98,
+    97,
+    100
+  ],
+  "src/cli/shared.ts": [
+    96,
+    90,
+    93
+  ],
+  "src/cli/shutdown.ts": [
+    93,
+    72,
+    100
+  ],
+  "src/cli/unknown-verb.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/cli/unstable-flags.ts": [
+    95,
+    95,
+    100
+  ],
+  "src/cli/verb-route.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/cli/windows-command-line.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/client/devtools-panel/cache.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/client/devtools-panel/console.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/client/devtools-panel/ctx.ts": [
+    96,
+    96,
+    100
+  ],
+  "src/client/devtools-panel/detail.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/client/devtools-panel/dev-api.ts": [
+    85,
+    86,
+    80
+  ],
+  "src/client/devtools-panel/highlight.ts": [
+    94,
+    94,
+    100
+  ],
+  "src/client/devtools-panel/interactions.ts": [
+    99,
+    98,
+    100
+  ],
+  "src/client/devtools-panel/live-views.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/client/devtools-panel/live.ts": [
+    100,
+    90,
+    100
+  ],
+  "src/client/devtools-panel/mvu.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/client/devtools-panel/network.ts": [
+    95,
+    95,
+    100
+  ],
+  "src/client/devtools-panel/picker.ts": [
+    93,
+    93,
+    100
+  ],
+  "src/client/devtools-panel/profiler-data.ts": [
+    100,
+    94,
+    100
+  ],
+  "src/client/devtools-panel/profiler.ts": [
+    87,
+    89,
+    93
+  ],
+  "src/client/devtools-panel/render-modes.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/client/devtools-panel/render.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/client/devtools-panel/routes.ts": [
+    100,
+    95,
+    100
+  ],
+  "src/client/devtools-panel/shell.ts": [
+    100,
+    85,
+    100
+  ],
+  "src/client/devtools-panel/size.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/client/devtools-panel/styles.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/client/devtools-panel/tree.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/client/devtools-panel/values.ts": [
+    99,
+    92,
+    100
+  ],
+  "src/compat/better-sqlite3.ts": [
+    94,
+    79,
+    100
+  ],
+  "src/compat/class-base.ts": [
+    93,
+    71,
+    100
+  ],
+  "src/compat/class-component.ts": [
+    94,
+    87,
+    100
+  ],
+  "src/compat/class-detect.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/compat/class-instance.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/compat/client-only.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/compat/fresh/app.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/compat/fresh/constants.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/compat/fresh/context.ts": [
+    92,
+    86,
+    90
+  ],
+  "src/compat/fresh/env.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/compat/fresh/http-error.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/compat/fresh/middlewares.ts": [
+    97,
+    93,
+    100
+  ],
+  "src/compat/fresh/mod.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/compat/fresh/partial.ts": [
+    87,
+    82,
+    96
+  ],
+  "src/compat/fresh/plugin-build.ts": [
+    100,
+    89,
+    100
+  ],
+  "src/compat/fresh/plugins.ts": [
+    97,
+    85,
+    100
+  ],
+  "src/compat/fresh/runtime.ts": [
+    100,
+    0,
+    100
+  ],
+  "src/compat/fresh/server.ts": [
+    95,
+    85,
+    100
+  ],
+  "src/compat/next-intl/context.ts": [
+    91,
+    76,
+    75
+  ],
+  "src/compat/next-intl/icu.ts": [
+    97,
+    89,
+    85
+  ],
+  "src/compat/next-intl/index.ts": [
+    94,
+    79,
+    90
+  ],
+  "src/compat/next-intl/middleware.ts": [
+    94,
+    82,
+    100
+  ],
+  "src/compat/next-intl/navigation.ts": [
+    89,
+    94,
+    81
+  ],
+  "src/compat/next-intl/rich.ts": [
+    97,
+    96,
+    100
+  ],
+  "src/compat/next-intl/routing.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/compat/next-intl/server.ts": [
+    100,
+    84,
+    100
+  ],
+  "src/compat/next/cache.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/compat/next/cookies.ts": [
+    89,
+    73,
+    95
+  ],
+  "src/compat/next/dynamic.ts": [
+    100,
+    0,
+    100
+  ],
+  "src/compat/next/font/fallback.ts": [
+    98,
+    88,
+    100
+  ],
+  "src/compat/next/font/font-file.ts": [
+    88,
+    80,
+    87
+  ],
+  "src/compat/next/font/font-metrics.ts": [
+    100,
+    100,
+    0
+  ],
+  "src/compat/next/font/google-families.packed.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/compat/next/font/google-fetch.ts": [
+    97,
+    78,
+    100
+  ],
+  "src/compat/next/font/google.ts": [
+    98,
+    95,
+    100
+  ],
+  "src/compat/next/font/local.ts": [
+    94,
+    83,
+    100
+  ],
+  "src/compat/next/font/registry.ts": [
+    98,
+    82,
+    100
+  ],
+  "src/compat/next/form.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/compat/next/head.ts": [
+    90,
+    100,
+    80
+  ],
+  "src/compat/next/headers.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/compat/next/image.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/compat/next/link.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/compat/next/navigation.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/compat/next/og.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/compat/next/request.ts": [
+    91,
+    87,
+    85
+  ],
+  "src/compat/next/script.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/compat/next/server.ts": [
+    98,
+    92,
+    100
+  ],
+  "src/compat/preact/compat.ts": [
+    98,
+    96,
+    100
+  ],
+  "src/compat/preact/hooks.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/compat/preact/iso.ts": [
+    97,
+    88,
+    100
+  ],
+  "src/compat/preact/jsx-runtime.ts": [
+    99,
+    94,
+    100
+  ],
+  "src/compat/preact/mod.ts": [
+    100,
+    50,
+    100
+  ],
+  "src/compat/preact/options.ts": [
+    100,
+    92,
+    100
+  ],
+  "src/compat/preact/render-to-stream.ts": [
+    93,
+    92,
+    97
+  ],
+  "src/compat/preact/render-to-string-jsx.ts": [
+    96,
+    89,
+    100
+  ],
+  "src/compat/preact/render-to-string-stream-node.ts": [
+    98,
+    96,
+    100
+  ],
+  "src/compat/preact/render-to-string.ts": [
+    100,
+    0,
+    100
+  ],
+  "src/compat/preact/signals.ts": [
+    93,
+    86,
+    98
+  ],
+  "src/compat/react-compiler-runtime.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/compat/react-dom-client.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/compat/react-dom-preload.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/compat/react-dom-server.ts": [
+    88,
+    87,
+    90
+  ],
+  "src/compat/react-dom.ts": [
+    100,
+    0,
+    100
+  ],
+  "src/compat/react-internals.ts": [
+    100,
+    92,
+    100
+  ],
+  "src/compat/react-is.ts": [
+    98,
+    96,
+    100
+  ],
+  "src/compat/react-lib.ts": [
+    100,
+    0,
+    100
+  ],
+  "src/compat/react-version.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/compat/react.ts": [
+    97,
+    66,
+    80
+  ],
+  "src/compat/refs.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/compat/remix/client-data.ts": [
+    97,
+    95,
+    100
+  ],
+  "src/compat/remix/client.ts": [
+    89,
+    80,
+    95
+  ],
+  "src/compat/remix/document.ts": [
+    94,
+    89,
+    100
+  ],
+  "src/compat/remix/load-context.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/compat/remix/matches-bridge.ts": [
+    100,
+    50,
+    100
+  ],
+  "src/compat/remix/matches-server.ts": [
+    100,
+    87,
+    100
+  ],
+  "src/compat/remix/middleware.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/compat/remix/mod.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/compat/remix/responses.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/compat/remix/revalidation-sign.ts": [
+    100,
+    96,
+    100
+  ],
+  "src/compat/remix/revalidation.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/compat/remix/route-path.ts": [
+    100,
+    91,
+    100
+  ],
+  "src/compat/remix/router-context.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/compat/remix/server-build.ts": [
+    97,
+    80,
+    100
+  ],
+  "src/compat/remix/server.ts": [
+    95,
+    91,
+    100
+  ],
+  "src/compat/server-only.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/compat/slot.ts": [
+    91,
+    88,
+    81
+  ],
+  "src/compat/test-utils.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/desktop/app-actions.ts": [
+    100,
+    97,
+    100
+  ],
+  "src/desktop/app-dirs.ts": [
+    96,
+    94,
+    100
+  ],
+  "src/desktop/app-menus.ts": [
+    95,
+    89,
+    100
+  ],
+  "src/desktop/app-origin.ts": [
+    99,
+    97,
+    100
+  ],
+  "src/desktop/app-update-confirm.ts": [
+    100,
+    97,
+    100
+  ],
+  "src/desktop/app-updater.ts": [
+    100,
+    96,
+    100
+  ],
+  "src/desktop/app-windows.ts": [
+    96,
+    91,
+    96
+  ],
+  "src/desktop/app.ts": [
+    98,
+    93,
+    98
+  ],
+  "src/desktop/auth-cancel-overlay.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/desktop/auth-session-runtime.ts": [
+    94,
+    90,
+    94
+  ],
+  "src/desktop/auth-session.ts": [
+    95,
+    96,
+    100
+  ],
+  "src/desktop/authenticator.ts": [
+    92,
+    87,
+    100
+  ],
+  "src/desktop/autofill.ts": [
+    100,
+    88,
+    100
+  ],
+  "src/desktop/backend-tray.ts": [
+    100,
+    95,
+    100
+  ],
+  "src/desktop/binary-channel.ts": [
+    96,
+    95,
+    98
+  ],
+  "src/desktop/bridge-client.ts": [
+    95,
+    90,
+    100
+  ],
+  "src/desktop/bridge-events.ts": [
+    95,
+    91,
+    100
+  ],
+  "src/desktop/bridge.ts": [
+    96,
+    90,
+    91
+  ],
+  "src/desktop/bundled-libraries.ts": [
+    98,
+    99,
+    100
+  ],
+  "src/desktop/caps/app.ts": [
+    98,
+    96,
+    96
+  ],
+  "src/desktop/caps/clipboard.ts": [
+    96,
+    87,
+    100
+  ],
+  "src/desktop/caps/context-menu.ts": [
+    100,
+    92,
+    100
+  ],
+  "src/desktop/caps/device.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/desktop/caps/dialogs.ts": [
+    93,
+    95,
+    95
+  ],
+  "src/desktop/caps/download-partial.ts": [
+    97,
+    98,
+    100
+  ],
+  "src/desktop/caps/echo.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/desktop/caps/fs.ts": [
+    96,
+    93,
+    100
+  ],
+  "src/desktop/caps/keep-awake.ts": [
+    98,
+    93,
+    100
+  ],
+  "src/desktop/caps/launch-at-login.ts": [
+    100,
+    94,
+    100
+  ],
+  "src/desktop/caps/menu.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/desktop/caps/mod.ts": [
+    98,
+    96,
+    100
+  ],
+  "src/desktop/caps/notifications.ts": [
+    97,
+    93,
+    98
+  ],
+  "src/desktop/caps/passkeys.ts": [
+    100,
+    93,
+    100
+  ],
+  "src/desktop/caps/platform.ts": [
+    100,
+    98,
+    100
+  ],
+  "src/desktop/caps/pty.ts": [
+    93,
+    86,
+    100
+  ],
+  "src/desktop/caps/queue.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/desktop/caps/secure-store.ts": [
+    98,
+    96,
+    100
+  ],
+  "src/desktop/caps/shell.ts": [
+    97,
+    92,
+    100
+  ],
+  "src/desktop/caps/shortcuts.ts": [
+    100,
+    95,
+    100
+  ],
+  "src/desktop/caps/speech-recognition.ts": [
+    99,
+    95,
+    100
+  ],
+  "src/desktop/caps/speech.ts": [
+    100,
+    96,
+    100
+  ],
+  "src/desktop/caps/sqlite.ts": [
+    94,
+    90,
+    100
+  ],
+  "src/desktop/caps/system-stats.ts": [
+    100,
+    89,
+    100
+  ],
+  "src/desktop/caps/transfer-records.ts": [
+    100,
+    98,
+    100
+  ],
+  "src/desktop/caps/updates.ts": [
+    95,
+    94,
+    89
+  ],
+  "src/desktop/caps/user-activity.ts": [
+    97,
+    92,
+    100
+  ],
+  "src/desktop/caps/webview-content-rules.ts": [
+    97,
+    95,
+    100
+  ],
+  "src/desktop/caps/webview.ts": [
+    96,
+    94,
+    98
+  ],
+  "src/desktop/caps/window.ts": [
+    99,
+    97,
+    99
+  ],
+  "src/desktop/clerk.ts": [
+    98,
+    98,
+    100
+  ],
+  "src/desktop/client.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/desktop/config-types.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/desktop/default-browser-shape.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/desktop/default-browser.ts": [
+    100,
+    88,
+    100
+  ],
+  "src/desktop/deno-flags.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/desktop/dock-helper.ts": [
+    94,
+    94,
+    92
+  ],
+  "src/desktop/engine-backend.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/desktop/extension.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/desktop/fedcm.ts": [
+    100,
+    90,
+    100
+  ],
+  "src/desktop/headless.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/desktop/launch-events.ts": [
+    100,
+    99,
+    100
+  ],
+  "src/desktop/local-ipc.ts": [
+    90,
+    91,
+    94
+  ],
+  "src/desktop/menu-bar.ts": [
+    100,
+    93,
+    100
+  ],
+  "src/desktop/menu-config.ts": [
+    97,
+    92,
+    100
+  ],
+  "src/desktop/menu-wire.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/desktop/message-box.ts": [
+    100,
+    98,
+    100
+  ],
+  "src/desktop/native.ts": [
+    99,
+    95,
+    100
+  ],
+  "src/desktop/notification-clicks.ts": [
+    98,
+    96,
+    100
+  ],
+  "src/desktop/notification-shim.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/desktop/notify.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/desktop/os-lock.ts": [
+    97,
+    96,
+    100
+  ],
+  "src/desktop/owned-resources.ts": [
+    100,
+    97,
+    100
+  ],
+  "src/desktop/passkey-envelope.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/desktop/path-scope.ts": [
+    96,
+    93,
+    100
+  ],
+  "src/desktop/permission-entries.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/desktop/permissions-mode.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/desktop/picked-paths.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/desktop/power-monitor.ts": [
+    99,
+    97,
+    100
+  ],
+  "src/desktop/preload.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/desktop/pty-client.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/desktop/pty-config.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/desktop/pull.ts": [
+    100,
+    97,
+    100
+  ],
+  "src/desktop/register-bridge.ts": [
+    100,
+    0,
+    100
+  ],
+  "src/desktop/runtime-hooks.ts": [
+    92,
+    88,
+    100
+  ],
+  "src/desktop/runtime-ids.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/desktop/scheme-auth-session.ts": [
+    96,
+    93,
+    100
+  ],
+  "src/desktop/secure-store-config.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/desktop/sidecar-child.ts": [
+    94,
+    92,
+    100
+  ],
+  "src/desktop/sidecar-detached-child.ts": [
+    95,
+    92,
+    100
+  ],
+  "src/desktop/sidecar-detached.ts": [
+    94,
+    90,
+    98
+  ],
+  "src/desktop/sidecar-host.ts": [
+    99,
+    95,
+    100
+  ],
+  "src/desktop/sidecar-launch.ts": [
+    99,
+    95,
+    100
+  ],
+  "src/desktop/sidecar-limits.ts": [
+    96,
+    98,
+    95
+  ],
+  "src/desktop/sidecar-login-env.ts": [
+    99,
+    96,
+    100
+  ],
+  "src/desktop/sidecar-modules.ts": [
+    100,
+    95,
+    100
+  ],
+  "src/desktop/sidecar-registry.ts": [
+    96,
+    90,
+    100
+  ],
+  "src/desktop/sidecar-supervisor.ts": [
+    98,
+    96,
+    100
+  ],
+  "src/desktop/sidecar-worker.ts": [
+    98,
+    91,
+    100
+  ],
+  "src/desktop/sidecar.ts": [
+    99,
+    99,
+    100
+  ],
+  "src/desktop/speech-recognition.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/desktop/system-stats-client.ts": [
+    98,
+    96,
+    100
+  ],
+  "src/desktop/system-stats-shape.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/desktop/system-stats.ts": [
+    93,
+    87,
+    100
+  ],
+  "src/desktop/transport.ts": [
+    93,
+    94,
+    100
+  ],
+  "src/desktop/tray-config.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/desktop/tray-events.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/desktop/tray-icons.ts": [
+    100,
+    93,
+    100
+  ],
+  "src/desktop/updater-delta.ts": [
+    98,
+    97,
+    100
+  ],
+  "src/desktop/updater.ts": [
+    99,
+    96,
+    100
+  ],
+  "src/desktop/webauthn-provider.ts": [
+    91,
+    87,
+    100
+  ],
+  "src/desktop/webview-config.ts": [
+    99,
+    99,
+    100
+  ],
+  "src/desktop/webview-content-rules.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/desktop/webview-downloads.ts": [
+    98,
+    95,
+    100
+  ],
+  "src/desktop/webview-handle.ts": [
+    99,
+    98,
+    98
+  ],
+  "src/desktop/webview.ts": [
+    99,
+    98,
+    98
+  ],
+  "src/desktop/will-navigate.ts": [
+    95,
+    87,
+    100
+  ],
+  "src/desktop/window-config.ts": [
+    100,
+    99,
+    100
+  ],
+  "src/desktop/window-drag.ts": [
+    99,
+    97,
+    100
+  ],
+  "src/desktop/window-lifecycle.ts": [
+    96,
+    93,
+    98
+  ],
+  "src/desktop/window-menu.ts": [
+    99,
+    91,
+    95
+  ],
+  "src/desktop/window-messaging.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/desktop/window-position.ts": [
+    94,
+    96,
+    100
+  ],
+  "src/desktop/window-registry.ts": [
+    95,
+    92,
+    99
+  ],
+  "src/desktop/window-store.ts": [
+    98,
+    98,
+    100
+  ],
+  "src/desktop/window-title-bar.ts": [
+    96,
+    91,
+    95
+  ],
+  "src/desktop/window.ts": [
+    99,
+    95,
+    97
+  ],
+  "src/desktop/windows-programs.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/desktop/ws-origin.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/server/abort.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/server/absolute-url.ts": [
+    100,
+    97,
+    100
+  ],
+  "src/server/action-bound.ts": [
+    98,
+    93,
+    95
+  ],
+  "src/server/action-handler.ts": [
+    97,
+    92,
+    100
+  ],
+  "src/server/action-ids.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/server/api-batch-handler.ts": [
+    97,
+    94,
+    100
+  ],
+  "src/server/api-dispatcher.ts": [
+    93,
+    93,
+    100
+  ],
+  "src/server/api-error.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/server/api-middleware.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/server/api.ts": [
+    98,
+    96,
+    100
+  ],
+  "src/server/app-config.ts": [
+    100,
+    88,
+    100
+  ],
+  "src/server/app-links.ts": [
+    96,
+    93,
+    100
+  ],
+  "src/server/app.ts": [
+    91,
+    93,
+    95
+  ],
+  "src/server/augment-metadata.ts": [
+    97,
+    87,
+    100
+  ],
+  "src/server/auth-kit.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/server/auth-registry.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/server/body.ts": [
+    99,
+    94,
+    100
+  ],
+  "src/server/cache-ppr.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/server/cache-scope.ts": [
+    100,
+    97,
+    100
+  ],
+  "src/server/cache.ts": [
+    94,
+    93,
+    98
+  ],
+  "src/server/channel-subscriber.ts": [
+    95,
+    89,
+    100
+  ],
+  "src/server/compress.ts": [
+    92,
+    92,
+    100
+  ],
+  "src/server/config-keys.generated.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/server/config-validate.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/server/config-validate/desktop.ts": [
+    98,
+    98,
+    100
+  ],
+  "src/server/config-validate/dev-origins.ts": [
+    97,
+    97,
+    100
+  ],
+  "src/server/config-validate/keys.ts": [
+    97,
+    95,
+    100
+  ],
+  "src/server/config-validate/limits.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/server/config-validate/mobile.ts": [
+    93,
+    96,
+    100
+  ],
+  "src/server/config-validate/project.ts": [
+    93,
+    95,
+    100
+  ],
+  "src/server/config-validate/server.ts": [
+    96,
+    96,
+    100
+  ],
+  "src/server/config-validate/shared.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/server/config-validate/spa.ts": [
+    93,
+    97,
+    100
+  ],
+  "src/server/config-validate/tls.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/server/config.ts": [
+    98,
+    95,
+    100
+  ],
+  "src/server/cors.ts": [
+    98,
+    95,
+    100
+  ],
+  "src/server/csp.ts": [
+    99,
+    98,
+    100
+  ],
+  "src/server/default-loader.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/server/define-api.ts": [
+    96,
+    93,
+    100
+  ],
+  "src/server/define-config.ts": [
+    100,
+    0,
+    100
+  ],
+  "src/server/deno-kv-cache.ts": [
+    96,
+    92,
+    100
+  ],
+  "src/server/deno-kv.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/server/document.ts": [
+    93,
+    89,
+    100
+  ],
+  "src/server/email-key.ts": [
+    95,
+    92,
+    100
+  ],
+  "src/server/env.ts": [
+    96,
+    93,
+    100
+  ],
+  "src/server/fetch-cookies.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/server/flight-routing.ts": [
+    94,
+    95,
+    100
+  ],
+  "src/server/gate.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/server/hash.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/server/health.ts": [
+    100,
+    90,
+    100
+  ],
+  "src/server/html-rewriter.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/server/html-stream-rewriter.ts": [
+    96,
+    92,
+    93
+  ],
+  "src/server/i18n.ts": [
+    100,
+    94,
+    100
+  ],
+  "src/server/image-avif.ts": [
+    89,
+    93,
+    100
+  ],
+  "src/server/image-ops.ts": [
+    99,
+    98,
+    100
+  ],
+  "src/server/image-optimizer.ts": [
+    96,
+    95,
+    100
+  ],
+  "src/server/image-response.ts": [
+    95,
+    91,
+    100
+  ],
+  "src/server/inherited-read-tracking.ts": [
+    100,
+    96,
+    100
+  ],
+  "src/server/instrumentation.ts": [
+    97,
+    97,
+    100
+  ],
+  "src/server/job-history.ts": [
+    92,
+    84,
+    100
+  ],
+  "src/server/job-loader.ts": [
+    94,
+    91,
+    100
+  ],
+  "src/server/jobs.ts": [
+    96,
+    93,
+    97
+  ],
+  "src/server/late-style-sheets.ts": [
+    98,
+    91,
+    100
+  ],
+  "src/server/legacy-migrate-job.ts": [
+    92,
+    89,
+    100
+  ],
+  "src/server/live-channels.ts": [
+    91,
+    90,
+    100
+  ],
+  "src/server/live-devtools.ts": [
+    94,
+    88,
+    100
+  ],
+  "src/server/live-presence.ts": [
+    94,
+    92,
+    100
+  ],
+  "src/server/live-view-store.ts": [
+    97,
+    88,
+    100
+  ],
+  "src/server/live-view-stores.ts": [
+    90,
+    66,
+    100
+  ],
+  "src/server/live-views.ts": [
+    91,
+    87,
+    98
+  ],
+  "src/server/live.ts": [
+    88,
+    86,
+    89
+  ],
+  "src/server/lustre-views.ts": [
+    95,
+    89,
+    100
+  ],
+  "src/server/metadata-files.ts": [
+    96,
+    90,
+    100
+  ],
+  "src/server/middleware.ts": [
+    99,
+    98,
+    100
+  ],
+  "src/server/migration-files.ts": [
+    96,
+    96,
+    100
+  ],
+  "src/server/migration-history.ts": [
+    97,
+    80,
+    100
+  ],
+  "src/server/migration-ops.ts": [
+    100,
+    94,
+    100
+  ],
+  "src/server/mod.ts": [
+    93,
+    0,
+    0
+  ],
+  "src/server/module-walk.ts": [
+    88,
+    81,
+    100
+  ],
+  "src/server/nav-deferred.ts": [
+    94,
+    80,
+    100
+  ],
+  "src/server/next-signals.ts": [
+    100,
+    96,
+    100
+  ],
+  "src/server/origin-check.ts": [
+    94,
+    94,
+    100
+  ],
+  "src/server/ota-handler.ts": [
+    95,
+    90,
+    100
+  ],
+  "src/server/ota-rollout.ts": [
+    96,
+    94,
+    100
+  ],
+  "src/server/owner-stack.ts": [
+    95,
+    88,
+    100
+  ],
+  "src/server/page-cache-flow.ts": [
+    99,
+    97,
+    100
+  ],
+  "src/server/page-document.ts": [
+    99,
+    93,
+    100
+  ],
+  "src/server/page-prerender.ts": [
+    94,
+    87,
+    100
+  ],
+  "src/server/page-request-middleware.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/server/page-response.ts": [
+    98,
+    96,
+    100
+  ],
+  "src/server/page-stream.ts": [
+    100,
+    93,
+    88
+  ],
+  "src/server/password.ts": [
+    96,
+    93,
+    100
+  ],
+  "src/server/permission-hint.ts": [
+    98,
+    93,
+    100
+  ],
+  "src/server/phase.ts": [
+    93,
+    75,
+    100
+  ],
+  "src/server/pipeline-state.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/server/postgres-boot.ts": [
+    97,
+    93,
+    100
+  ],
+  "src/server/postgres-cache.ts": [
+    100,
+    97,
+    100
+  ],
+  "src/server/postgres-job-history.ts": [
+    93,
+    79,
+    100
+  ],
+  "src/server/postgres-migrate.ts": [
+    100,
+    97,
+    100
+  ],
+  "src/server/postgres.ts": [
+    100,
+    96,
+    93
+  ],
+  "src/server/prisma-adapter/adapter.ts": [
+    99,
+    94,
+    100
+  ],
+  "src/server/prisma-adapter/client.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/server/prisma-adapter/mod.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/server/prisma-adapter/pg-binary.ts": [
+    99,
+    98,
+    100
+  ],
+  "src/server/prisma-adapter/postgres.ts": [
+    100,
+    99,
+    100
+  ],
+  "src/server/prisma-adapter/shared.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/server/prisma-adapter/sqlite.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/server/prisma-adapter/types.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/server/push-send.ts": [
+    96,
+    91,
+    100
+  ],
+  "src/server/random-token.ts": [
+    100,
+    0,
+    100
+  ],
+  "src/server/rate-limit-store.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/server/redis-cache.ts": [
+    98,
+    91,
+    100
+  ],
+  "src/server/redis-channel-log.ts": [
+    95,
+    88,
+    100
+  ],
+  "src/server/redis-pubsub.ts": [
+    92,
+    88,
+    100
+  ],
+  "src/server/redis.ts": [
+    91,
+    91,
+    97
+  ],
+  "src/server/remote-addr.ts": [
+    96,
+    94,
+    100
+  ],
+  "src/server/render-page.ts": [
+    94,
+    90,
+    96
+  ],
+  "src/server/request-context.ts": [
+    97,
+    92,
+    98
+  ],
+  "src/server/request-pipeline.ts": [
+    96,
+    95,
+    94
+  ],
+  "src/server/response-headers.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/server/revenuecat.ts": [
+    96,
+    96,
+    100
+  ],
+  "src/server/root-context.ts": [
+    100,
+    0,
+    100
+  ],
+  "src/server/root-id.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/server/safe-fetch.ts": [
+    98,
+    97,
+    100
+  ],
+  "src/server/segment-config.ts": [
+    95,
+    90,
+    100
+  ],
+  "src/server/serve-utils.ts": [
+    92,
+    91,
+    84
+  ],
+  "src/server/service-loader.ts": [
+    84,
+    85,
+    100
+  ],
+  "src/server/session.ts": [
+    98,
+    98,
+    100
+  ],
+  "src/server/slot-state.ts": [
+    92,
+    87,
+    100
+  ],
+  "src/server/sqlite-cache.ts": [
+    98,
+    95,
+    100
+  ],
+  "src/server/sqlite-migrate.ts": [
+    100,
+    88,
+    100
+  ],
+  "src/server/standalone.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/server/static-params.ts": [
+    97,
+    92,
+    100
+  ],
+  "src/server/static.ts": [
+    96,
+    94,
+    100
+  ],
+  "src/server/sub-request.ts": [
+    93,
+    88,
+    100
+  ],
+  "src/server/supabase-keys.ts": [
+    99,
+    98,
+    100
+  ],
+  "src/server/supervise.ts": [
+    95,
+    86,
+    100
+  ],
+  "src/server/swap-runtime.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/server/tls-certificates.ts": [
+    100,
+    98,
+    100
+  ],
+  "src/server/typed-response.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/server/user-agent.ts": [
+    94,
+    82,
+    100
+  ],
+  "src/server/vector-sql.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/server/view-hub-common.ts": [
+    96,
+    96,
+    100
+  ],
+  "src/ui/app-admin.ts": [
+    98,
+    96,
+    100
+  ],
+  "src/ui/assets.packed.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/ui/body.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/ui/child-json.ts": [
+    100,
+    88,
+    100
+  ],
+  "src/ui/client.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/ui/components.ts": [
+    100,
+    93,
+    100
+  ],
+  "src/ui/dashboard.ts": [
+    95,
+    91,
+    96
+  ],
+  "src/ui/database/detect.ts": [
+    92,
+    83,
+    100
+  ],
+  "src/ui/database/protocol.ts": [
+    100,
+    0,
+    100
+  ],
+  "src/ui/database/sql.ts": [
+    98,
+    96,
+    100
+  ],
+  "src/ui/dev-log.ts": [
+    85,
+    90,
+    100
+  ],
+  "src/ui/dev-stop.ts": [
+    97,
+    94,
+    100
+  ],
+  "src/ui/env-scan.ts": [
+    92,
+    85,
+    100
+  ],
+  "src/ui/events.ts": [
+    100,
+    92,
+    100
+  ],
+  "src/ui/features/commands.ts": [
+    98,
+    94,
+    98
+  ],
+  "src/ui/features/config-cron-scheduler.ts": [
+    90,
+    77,
+    100
+  ],
+  "src/ui/features/config-cron.ts": [
+    95,
+    84,
+    100
+  ],
+  "src/ui/features/config-groups.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/ui/features/config-next.ts": [
+    97,
+    85,
+    100
+  ],
+  "src/ui/features/config.ts": [
+    92,
+    85,
+    97
+  ],
+  "src/ui/features/database-admin-views.ts": [
+    99,
+    69,
+    100
+  ],
+  "src/ui/features/database-kit.ts": [
+    100,
+    96,
+    100
+  ],
+  "src/ui/features/database-views.ts": [
+    96,
+    67,
+    97
+  ],
+  "src/ui/features/database.ts": [
+    96,
+    86,
+    94
+  ],
+  "src/ui/features/desktop.ts": [
+    99,
+    98,
+    94
+  ],
+  "src/ui/features/dev.ts": [
+    92,
+    84,
+    94
+  ],
+  "src/ui/features/docker-compose.ts": [
+    90,
+    77,
+    97
+  ],
+  "src/ui/features/docker.ts": [
+    98,
+    93,
+    100
+  ],
+  "src/ui/features/functions.ts": [
+    95,
+    82,
+    90
+  ],
+  "src/ui/features/generate.ts": [
+    99,
+    89,
+    100
+  ],
+  "src/ui/features/health.ts": [
+    95,
+    85,
+    100
+  ],
+  "src/ui/features/logs.ts": [
+    96,
+    79,
+    100
+  ],
+  "src/ui/features/plugin-options.ts": [
+    86,
+    77,
+    97
+  ],
+  "src/ui/features/plugin-search.ts": [
+    99,
+    94,
+    100
+  ],
+  "src/ui/features/plugins.ts": [
+    94,
+    86,
+    100
+  ],
+  "src/ui/features/realtime.ts": [
+    95,
+    65,
+    100
+  ],
+  "src/ui/features/services.ts": [
+    99,
+    96,
+    100
+  ],
+  "src/ui/features/setup.ts": [
+    90,
+    83,
+    89
+  ],
+  "src/ui/features/tasks.ts": [
+    100,
+    88,
+    100
+  ],
+  "src/ui/features/third-party-options.ts": [
+    99,
+    93,
+    94
+  ],
+  "src/ui/filter.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/ui/form/config-schema.packed.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/ui/form/control.ts": [
+    100,
+    92,
+    100
+  ],
+  "src/ui/form/render.ts": [
+    100,
+    92,
+    100
+  ],
+  "src/ui/form/schema-overrides.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/ui/form/schema.ts": [
+    97,
+    92,
+    100
+  ],
+  "src/ui/form/value.ts": [
+    97,
+    91,
+    100
+  ],
+  "src/ui/form/widget.ts": [
+    99,
+    84,
+    100
+  ],
+  "src/ui/html.ts": [
+    99,
+    96,
+    100
+  ],
+  "src/ui/jsr.ts": [
+    98,
+    95,
+    100
+  ],
+  "src/ui/kit.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/ui/layout.ts": [
+    100,
+    100,
+    100
+  ],
+  "src/ui/logs/engine.ts": [
+    100,
+    89,
+    100
+  ],
+  "src/ui/logs/relay.ts": [
+    96,
+    92,
+    100
+  ],
+  "src/ui/logs/source.ts": [
+    99,
+    90,
+    100
+  ],
+  "src/ui/markdown.ts": [
+    100,
+    88,
+    100
+  ],
+  "src/ui/offline.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/ui/open.ts": [
+    95,
+    92,
+    100
+  ],
+  "src/ui/panels.ts": [
+    100,
+    75,
+    100
+  ],
+  "src/ui/proc.ts": [
+    89,
+    90,
+    86
+  ],
+  "src/ui/routes.ts": [
+    90,
+    90,
+    81
+  ],
+  "src/ui/security.ts": [
+    94,
+    91,
+    100
+  ],
+  "src/ui/server.ts": [
+    91,
+    92,
+    94
+  ],
+  "src/ui/signing.ts": [
+    100,
+    96,
+    100
+  ],
+  "src/ui/styles.ts": [
+    100,
+    0,
+    0
+  ],
+  "src/ui/tasks.ts": [
+    93,
+    78,
+    100
+  ],
+  "src/ui/view.ts": [
+    100,
+    100,
+    100
+  ]
 }

@@ -48,10 +48,7 @@ import { navigationContexts } from "../src/navigation/context.ts";
 // 5-9: src/client/*
 import { revealStreamedHoles } from "../src/client/reveal-holes.ts";
 import { runFormAction } from "../src/client/form-action.ts";
-import {
-  VirtualMasonry,
-  type VirtualMasonryHandle,
-} from "../src/client/virtual/virtual-masonry.ts";
+import { VirtualMasonry, type VirtualMasonryHandle } from "../packages/virtual/virtual-masonry.ts";
 import { installDevtools, mountPanel } from "../src/client/devtools-panel.ts";
 import { installInspector } from "../src/client/devtools-inspect.ts";
 import { fiberForNode } from "../src/client/dom-fiber-map.ts";

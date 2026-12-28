@@ -18,6 +18,16 @@
  */
 
 import { base64ToBytes, bytesToBase64 } from "../mobile/base64.ts";
+import type {
+  DesktopContextMenuEntry,
+  DesktopDeviceFacts,
+  DesktopDockEntry,
+  DesktopDownloadOptions,
+  DesktopLink,
+  DesktopNotificationTap,
+  DesktopNotificationWire,
+  DesktopOpenedFile,
+} from "../mobile/desktop-branch.ts";
 import type { FileDirectory, FileEncoding, FileEntry, PickedHandle } from "../mobile/filesystem.ts";
 import type { PickedDocument } from "../mobile/pickers.ts";
 import type {
@@ -118,23 +128,6 @@ function toEntry(raw: unknown): FileEntry {
 export async function fsListDir(path: string, directory: FileDirectory): Promise<FileEntry[]> {
   const raw = await desktopRpc<unknown>("fs", "listDir", { path, directory });
   return Array.isArray(raw) ? raw.map(toEntry) : [];
-}
-
-/** What {@linkcode fsDownload} takes besides the URL and the file (the transfer's options). */
-export interface DesktopDownloadOptions {
-  /** The transfer's id: the key of its `progress` events and of `cancelDownload`. */
-  readonly id: string;
-  /** Request headers (the runtime drops the ones a browser's `fetch` would not send). */
-  readonly headers?: Readonly<Record<string, string>>;
-  /** Aborting it cancels the download in the runtime (its partial file removed). */
-  readonly signal?: AbortSignal;
-  /**
-   * Continue a paused download (`resumeDownload`): from the bytes its partial file kept, when the
-   * server allows a range for the same file, else from zero.
-   */
-  readonly resume?: boolean;
-  /** Called with the bytes so far: as the runtime reports them, and once at the end. */
-  readonly onProgress?: (bytes: number, total: number | null) => void;
 }
 
 /** The reason an aborted signal carries (an `AbortError` when it has none). */
@@ -333,17 +326,6 @@ export async function deleteDesktopSqlite(name: string): Promise<void> {
 
 // --- context menu (cap "contextMenu") ---------------------------------------
 
-/** One context-menu entry as the page builds it (`denext/mobile`'s `ContextMenuItem`). */
-export interface DesktopContextMenuEntry {
-  readonly id: string;
-  readonly label: string;
-  readonly disabled?: boolean;
-  readonly destructive?: boolean;
-  readonly iconPng?: string;
-  readonly subtitle?: string;
-  readonly children?: readonly DesktopContextMenuEntry[];
-}
-
 /**
  * The menu wire form: items (with their destructive style and PNG icon), and submenus for entries
  * with children (a disabled one's too).
@@ -425,20 +407,6 @@ export async function desktopShare(
 }
 
 // --- dock menu (cap "app"; setQuickActions / onQuickAction) -------------------
-
-/**
- * One Dock-menu entry as `setQuickActions` passes it: an action (`id`, `title`, optionally
- * `enabled` / `checked`), a separator, or a submenu (`title`, `submenu`).
- */
-export type DesktopDockEntry =
-  | {
-    readonly id: string;
-    readonly title: string;
-    readonly enabled?: boolean;
-    readonly checked?: boolean;
-  }
-  | { readonly type: "separator" }
-  | { readonly title: string; readonly submenu: readonly DesktopDockEntry[] };
 
 /** Dock entries as the `app` capability's wire menu. */
 function dockEntriesWire(entries: readonly DesktopDockEntry[]): unknown[] {
@@ -614,21 +582,6 @@ export async function dialogPickFolder(): Promise<
 // --- notifications (cap "notifications") ------------------------------------
 
 /**
- * One notification for the runtime: `denext/mobile`'s input (already checked there), with a `date`
- * trigger's time as epoch milliseconds.
- */
-export interface DesktopNotificationWire {
-  readonly id: number;
-  readonly title: string;
-  readonly body: string;
-  readonly data?: Readonly<Record<string, unknown>>;
-  readonly categoryId?: string;
-  readonly threadId?: string;
-  readonly silent?: boolean;
-  readonly trigger?: unknown;
-}
-
-/**
  * `scheduleNotification` on desktop: the OS's own notification, now or at the trigger's time (a
  * repeating trigger's occurrences are scheduled by the runtime).
  */
@@ -710,16 +663,6 @@ export async function notifyPermission(request: boolean): Promise<string> {
     { timeoutMs: false },
   );
   return typeof out?.state === "string" ? out.state : "prompt";
-}
-
-/** A click on a notification, as the runtime queues it. */
-export interface DesktopNotificationTap {
-  readonly id: number;
-  readonly actionId: string;
-  readonly title?: string;
-  readonly body?: string;
-  readonly data: Record<string, unknown>;
-  readonly launch: boolean;
 }
 
 /** One queued click, checked. */
@@ -819,14 +762,6 @@ export async function clipboardFormats(): Promise<string[]> {
 
 // --- device (cap "device") --------------------------------------------------
 
-/** What the runtime reports about the machine. */
-export interface DesktopDeviceFacts {
-  /** `"Macintosh"` / `"Windows"` / `"Linux"`, or the runtime's model string. */
-  readonly model?: string;
-  /** The OS release (`Deno.osRelease()`). */
-  readonly osVersion?: string;
-}
-
 /** `deviceInfo` on desktop: `{ os, osVersion, model? }` from the runtime. */
 export async function desktopDeviceFacts(): Promise<DesktopDeviceFacts> {
   const out = await desktopRpc<{ os?: unknown; osVersion?: unknown; model?: unknown }>(
@@ -846,26 +781,6 @@ export async function desktopDeviceFacts(): Promise<DesktopDeviceFacts> {
 }
 
 // --- deep links / opened files (caps "deepLinks" / "openFiles", denext's pinned runtime) ------
-
-/** One deep link the runtime handed over (a scheme from `desktop.app.deepLinks`). */
-export interface DesktopLink {
-  /** The URL as the OS delivered it. */
-  readonly url: string;
-  /** `true` for the link that cold-started the app. */
-  readonly launch: boolean;
-}
-
-/** One file the OS opened with the app, as a read-only picked handle. */
-export interface DesktopOpenedFile {
-  /** The read-only handle (`{ directory: { picked: handle } }`). */
-  readonly handle: string;
-  /** The file name. */
-  readonly name: string;
-  /** The absolute path, for display only. */
-  readonly path: string;
-  /** `true` for a file the app was launched with. */
-  readonly launch: boolean;
-}
 
 /** Take (and empty) the runtime's queue of deep links. */
 export async function takeDesktopDeepLinks(): Promise<DesktopLink[]> {

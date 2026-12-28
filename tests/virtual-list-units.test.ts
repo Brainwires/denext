@@ -8,12 +8,12 @@ import {
   ViewabilityTracker,
   viewableIndices,
   type ViewableItemsChanged,
-} from "../src/client/virtual/viewability.ts";
-import { scrollEvent, ScrollSession } from "../src/client/virtual/scroll-events.ts";
-import { historyEntryId, loadSnapshot, saveSnapshot } from "../src/client/virtual/restore.ts";
-import { MasonryLayout } from "../src/client/virtual/masonry.ts";
-import { finalIndex } from "../src/client/virtual/reorder.ts";
-import { VirtualCore } from "../src/client/virtual/core.ts";
+} from "../packages/virtual/viewability.ts";
+import { scrollEvent, ScrollSession } from "../packages/virtual/scroll-events.ts";
+import { historyEntryId, loadSnapshot, saveSnapshot } from "../packages/virtual/restore.ts";
+import { MasonryLayout } from "../packages/virtual/masonry.ts";
+import { finalIndex } from "../packages/virtual/reorder.ts";
+import { VirtualCore } from "../packages/virtual/core.ts";
 import { withTempGlobals } from "./helpers/virtual-list.ts";
 
 // ---- viewability ---------------------------------------------------------------------------

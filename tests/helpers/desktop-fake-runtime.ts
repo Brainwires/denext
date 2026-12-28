@@ -11,6 +11,7 @@
 // same-origin GET does not).
 
 import { waitFor } from "./wait-for.ts";
+import "../../src/desktop/register-bridge.ts";
 
 export const FAKE_ORIGIN = "http://127.0.0.1:65304";
 export const FAKE_TOKEN = "tok-launch-1";

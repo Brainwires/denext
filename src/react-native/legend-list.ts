@@ -37,7 +37,7 @@ import {
   useRef,
   useState,
 } from "../runtime/hooks.ts";
-import type { ViewToken, VirtualListScrollEvent } from "../client/virtual/types.ts";
+import type { ViewToken, VirtualListScrollEvent } from "@denext/virtual/types";
 import { type CoreHandle, CoreList, type EngineOptions } from "./lists/virtualized.ts";
 import { expandPackedTokens, packedRowRender, type Packing, rowOfItem } from "./lists/grid.ts";
 import {

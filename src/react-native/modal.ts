@@ -27,7 +27,7 @@ import { h } from "../jsx/jsx-runtime.ts";
 import type { VNode, VNodeChild, VNodeType, VProps } from "../jsx/types.ts";
 import { useCallback, useEffect, useRef } from "../runtime/hooks.ts";
 import { nativePlatform } from "../mobile/bridge.ts";
-import { attachSheetDrag } from "../navigation/sheet.ts";
+import { attachSheetDrag } from "../navigation/sheet-drag.ts";
 import type { ListenerTarget } from "../navigation/listen.ts";
 import { BackHandler } from "./back-handler.ts";
 

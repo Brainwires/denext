@@ -10,13 +10,13 @@ import { h } from "../src/jsx/jsx-runtime.ts";
 import type { VNode } from "../src/jsx/types.ts";
 import { useEffect } from "../src/runtime/hooks.ts";
 import { StrictMode } from "../src/runtime/strict-mode.ts";
-import { VirtualList } from "../src/client/virtual/virtual-list.ts";
-import { useVirtualList } from "../src/client/virtual/use-virtual-list.ts";
+import { VirtualList } from "../packages/virtual/virtual-list.ts";
+import { useVirtualList } from "../packages/virtual/use-virtual-list.ts";
 import type {
   UseVirtualListResult,
   VirtualListHandle,
   VirtualListProps,
-} from "../src/client/virtual/types.ts";
+} from "../packages/virtual/types.ts";
 import { type DomEl, fireEventOn, walkElements } from "../src/testing/dom.ts";
 import { useKeyboardInset } from "../src/mobile/keyboard.ts";
 import { fakePlugin, inShell, settle } from "./helpers/mobile-fakes.ts";

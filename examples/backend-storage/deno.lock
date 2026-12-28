@@ -1213,7 +1213,8 @@
           "jsr:@denext/denext@^5.3.1",
           "jsr:@std/path@1"
         ]
-      }
+      },
+      "jsr:@denext/virtual@0.1.0": {}
     }
   }
 }

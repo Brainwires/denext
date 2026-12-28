@@ -21,6 +21,7 @@
  */
 
 import { runtimePlatform, shellPlugin } from "./bridge.ts";
+import { loadDesktopClient } from "./desktop-branch.ts";
 import { listenerDisposer, type ListenerHandle } from "./plugin.ts";
 
 /** A native method's typed client: the same arguments, and the result as a Promise. */
@@ -150,7 +151,7 @@ function capacitorBackend(name: string, plugin: CapacitorPluginObject): Backend 
 
 /** The desktop extension `name`, as a backend (the desktop client loads on first use). */
 function desktopBackend(name: string): Backend {
-  const client = () => import("../desktop/client.ts");
+  const client = () => loadDesktopClient();
   return {
     async call(method, payload) {
       const ext = (await client()).desktopExtension(name) as Record<

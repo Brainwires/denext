@@ -8,7 +8,7 @@
 
 import type { VNodeChild } from "../../jsx/types.ts";
 import { useCallback, useMemo, useRef } from "../../runtime/hooks.ts";
-import type { VirtualListScrollEvent } from "../../client/virtual/types.ts";
+import type { VirtualListScrollEvent } from "@denext/virtual/types";
 import type { CoreHandle } from "./virtualized.ts";
 import type { ListRenderItemInfo, RNSlot, VirtualizedListProps } from "./types.ts";
 import { type Packing, packItems, rowOfItem } from "./grid.ts";

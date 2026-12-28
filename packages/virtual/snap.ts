@@ -12,8 +12,8 @@
  * @module
  */
 
-import { h } from "../../jsx/jsx-runtime.ts";
-import type { VNode } from "../../jsx/types.ts";
+import { h } from "@denext/runtime/jsx-runtime";
+import type { VNode } from "@denext/runtime/jsx-types";
 
 /** Where a snap point meets the viewport. */
 export type ScrollSnapAlign = "start" | "center" | "end";

@@ -22,7 +22,7 @@ import {
   snapOptionsFromProps,
   snapPositions,
   snapWindow,
-} from "../client/virtual/snap.ts";
+} from "@denext/virtual/snap";
 
 /** The props the wrapper reads (the rest go to react-native-web's `ScrollView`). */
 interface SnapScrollViewProps {

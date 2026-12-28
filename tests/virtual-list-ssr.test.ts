@@ -14,10 +14,10 @@ import { act, render } from "../src/testing/mod.ts";
 import { fireEventOn, walkElements } from "../src/testing/dom.ts";
 import type { DomEl } from "../src/testing/dom.ts";
 import { transformModule } from "../src/build/compiler.ts";
-import { VirtualList } from "../src/client/virtual/virtual-list.ts";
-import { VirtualController } from "../src/client/virtual/controller.ts";
-import { px } from "../src/client/virtual/shared.ts";
-import type { VirtualListProps } from "../src/client/virtual/types.ts";
+import { VirtualList } from "../packages/virtual/virtual-list.ts";
+import { VirtualController } from "../packages/virtual/controller.ts";
+import { px } from "../packages/virtual/shared.ts";
+import type { VirtualListProps } from "../packages/virtual/types.ts";
 import { FakeDocument, type FakeElement } from "./helpers/dom.ts";
 import { installHydrationWarning } from "../src/client/fiber/hydration.ts";
 
@@ -288,8 +288,9 @@ export function App() {
 // ---- tree-shaking --------------------------------------------------------------------------------
 
 const MOD = fromFileUrl(new URL("../mod.ts", import.meta.url));
+const VIRTUAL_DIR = fromFileUrl(new URL("../packages/virtual/", import.meta.url));
 
-/** Bundle `entry` source (importing from the real `mod.ts`); bare specifiers stay external. */
+/** Bundle `entry` source (importing from the real `mod.ts`); non-virtual bare specifiers stay external. */
 async function bundle(entry: string): Promise<string> {
   const dir = await Deno.makeTempDir({ prefix: "denext_vlist_shake_" });
   try {
@@ -306,6 +307,10 @@ async function bundle(entry: string): Promise<string> {
       plugins: [{
         name: "externals",
         setup(b) {
+          b.onResolve({ filter: /^@denext\/virtual(?:\/(.*))?$/ }, (args) => {
+            const sub = args.path.slice("@denext/virtual".length).replace(/^\//, "");
+            return { path: join(VIRTUAL_DIR, sub ? `${sub}.ts` : "mod.ts") };
+          });
           b.onResolve({ filter: /^[^./]/ }, (args) =>
             // A Windows absolute path (`C:\…`) is local, not a bare specifier.
             isAbsolute(args.path) ? undefined : { path: args.path, external: true });

@@ -8,6 +8,8 @@
  * @module
  */
 
+import { loadDesktopNative } from "./desktop-branch.ts";
+
 /**
  * The slice of Capacitor's `window.Capacitor` global this module reads. The v8 native bridge
  * (`native-bridge.js`) defines `isNativePlatform` (always `true` there) and `getPlatform`
@@ -191,7 +193,7 @@ export async function openExternal(url: string): Promise<void> {
   // web path below.
   if (runtimePlatform() === "desktop") {
     try {
-      return await (await import("../desktop/native.ts")).shellOpenExternal(target.href);
+      return await (await loadDesktopNative()).shellOpenExternal(target.href);
     } catch (err) {
       if ((err as { code?: unknown })?.code !== "unavailable") throw err;
     }

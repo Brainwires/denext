@@ -60,6 +60,7 @@ on:
       - "docs-corpus-v*" # @denext/docs-corpus
       - "drive-v*" # @denext/drive
       - "runtime-v*" # @denext/runtime
+      - "virtual-v*" # @denext/virtual
       - "lean-v*" # @denext/lean
       - "supabase-v*" # @denext/supabase
 
@@ -130,6 +131,7 @@ jobs:
             docs-corpus-v*)  cfg=packages/docs-corpus/deno.json ;;
             drive-v*)        cfg=packages/drive/deno.json ;;
             runtime-v*)      cfg=packages/runtime/deno.json ;;
+            virtual-v*)      cfg=packages/virtual/deno.json ;;
             lean-v*)         cfg=packages/lean/deno.json ;;
             supabase-v*)     cfg=packages/supabase/deno.json ;;
             v*)              cfg=deno.json ;;

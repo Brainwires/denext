@@ -4,8 +4,8 @@
  * @module
  */
 
-import { h } from "../../jsx/jsx-runtime.ts";
-import type { Component, VNode, VNodeChild } from "../../jsx/types.ts";
+import { h } from "@denext/runtime/jsx-runtime";
+import type { Component, VNode, VNodeChild } from "@denext/runtime/jsx-types";
 import type { VirtualListKey, VirtualListSlot } from "./types.ts";
 
 /** `n` as a CSS px length (rounded to 1/100 px). */

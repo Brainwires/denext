@@ -8,6 +8,7 @@
 import { useEffect } from "../runtime/hooks.ts";
 import { nativePlugin } from "./plugin.ts";
 import { runtimePlatform } from "./bridge.ts";
+import { loadDesktopNative } from "./desktop-branch.ts";
 
 /** The JS side of `@capacitor-community/keep-awake`. */
 interface KeepAwakePlugin {
@@ -82,7 +83,7 @@ function holdDesktop(): () => void {
   let released = false;
   let stopDesktop = () => {};
   let stopWeb = () => {};
-  import("../desktop/native.ts").then((d) => {
+  loadDesktopNative().then((d) => {
     if (released) return;
     stopDesktop = d.holdDesktopAwake(() => {
       if (!released) stopWeb = holdWeb();

@@ -28,5 +28,5 @@ export {
   VirtualMasonry,
   type VirtualMasonryHandle,
   type VirtualMasonryProps,
-} from "./client/virtual/virtual-masonry.ts";
-export { MasonryLayout, type MasonryPlacement } from "./client/virtual/masonry.ts";
+} from "@denext/virtual/virtual-masonry";
+export { MasonryLayout, type MasonryPlacement } from "@denext/virtual/masonry";

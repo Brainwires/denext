@@ -8,19 +8,13 @@ import { useRef, useState } from "../src/runtime/hooks.ts";
 import { createRoot, flushSync, setDocument } from "../src/client/reconciler.ts";
 import { fireEventOn } from "../src/testing/dom.ts";
 import { type FakeElement, makeDom } from "./helpers/dom.ts";
-import { RowState, SizeTree } from "../src/client/virtual/size-tree.ts";
-import {
-  ViewabilityTracker,
-  type ViewableItemsChanged,
-} from "../src/client/virtual/viewability.ts";
-import { VirtualList } from "../src/client/virtual/virtual-list.ts";
-import {
-  VirtualMasonry,
-  type VirtualMasonryHandle,
-} from "../src/client/virtual/virtual-masonry.ts";
-import { useVirtualReorder, type VirtualReorder } from "../src/client/virtual/reorder.ts";
+import { RowState, SizeTree } from "../packages/virtual/size-tree.ts";
+import { ViewabilityTracker, type ViewableItemsChanged } from "../packages/virtual/viewability.ts";
+import { VirtualList } from "../packages/virtual/virtual-list.ts";
+import { VirtualMasonry, type VirtualMasonryHandle } from "../packages/virtual/virtual-masonry.ts";
+import { useVirtualReorder, type VirtualReorder } from "../packages/virtual/reorder.ts";
 import { SwipeableRow, type SwipeableRowHandle } from "../src/client/swipe-row/swipeable-row.ts";
-import type { VirtualListHandle, VirtualListScrollEvent } from "../src/client/virtual/types.ts";
+import type { VirtualListHandle, VirtualListScrollEvent } from "../packages/virtual/types.ts";
 
 // deno-lint-ignore no-explicit-any
 type Any = any;

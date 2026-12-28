@@ -4,8 +4,8 @@
  * @module
  */
 
-import type { Ref } from "../../runtime/hooks.ts";
-import type { Component, VNode, VNodeChild } from "../../jsx/types.ts";
+import type { Ref } from "@denext/runtime/hooks";
+import type { Component, VNode, VNodeChild } from "@denext/runtime/jsx-types";
 import type { TextEstimateOptions } from "./text-estimate.ts";
 import type {
   ViewabilityConfig,

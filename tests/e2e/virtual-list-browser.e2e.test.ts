@@ -24,7 +24,7 @@ const ENTRY = `
 import { h } from ${JSON.stringify(join(FW, "src/jsx/jsx-runtime.ts"))};
 import { createRoot, flushSync } from ${JSON.stringify(join(FW, "src/client/reconciler.ts"))};
 import { useEffect, useState } from ${JSON.stringify(join(FW, "src/runtime/hooks.ts"))};
-import { VirtualList } from ${JSON.stringify(join(FW, "src/client/virtual/virtual-list.ts"))};
+import { VirtualList } from ${JSON.stringify(join(FW, "packages/virtual/virtual-list.ts"))};
 // The app's own specifier: \`lists: "denext"\`'s alias plugin resolves it to denext's module.
 import { LegendList } from "@legendapp/list/react";
 

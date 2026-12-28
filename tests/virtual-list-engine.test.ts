@@ -4,7 +4,7 @@
 // / reconciliation / scroll-to logic. No DOM.
 
 import { assert, assertAlmostEquals, assertEquals } from "@std/assert";
-import { BLOCK_SIZE, RowState, SizeTree } from "../src/client/virtual/size-tree.ts";
+import { BLOCK_SIZE, RowState, SizeTree } from "../packages/virtual/size-tree.ts";
 import {
   DEFAULT_MAX_PHYSICAL_SIZE,
   isScaled,
@@ -12,18 +12,18 @@ import {
   scrollRatio,
   toPhysical,
   toVirtual,
-} from "../src/client/virtual/scale.ts";
+} from "../packages/virtual/scale.ts";
 import {
   desiredRange,
   nextRange,
   overscanFor,
   rowsBetween,
   visibleRange,
-} from "../src/client/virtual/range.ts";
-import { EdgeTracker } from "../src/client/virtual/edges.ts";
-import { RecyclePool } from "../src/client/virtual/recycle.ts";
-import { type CoreSource, VirtualCore } from "../src/client/virtual/core.ts";
-import { createTextEstimator } from "../src/client/virtual/text-estimate.ts";
+} from "../packages/virtual/range.ts";
+import { EdgeTracker } from "../packages/virtual/edges.ts";
+import { RecyclePool } from "../packages/virtual/recycle.ts";
+import { type CoreSource, VirtualCore } from "../packages/virtual/core.ts";
+import { createTextEstimator } from "../packages/virtual/text-estimate.ts";
 
 /** A deterministic PRNG (mulberry32). */
 function rng(seed: number): () => number {

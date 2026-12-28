@@ -9,7 +9,7 @@
 
 import { h } from "../../jsx/jsx-runtime.ts";
 import type { VNodeChild, VNodeType } from "../../jsx/types.ts";
-import type { ViewToken } from "../../client/virtual/types.ts";
+import type { ViewToken } from "@denext/virtual/types";
 import type { ListRenderItemInfo, Separators } from "./types.ts";
 
 /** Items packed into rows. */

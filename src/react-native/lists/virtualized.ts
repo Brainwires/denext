@@ -30,8 +30,8 @@ import {
   useRef,
   useState,
 } from "../../runtime/hooks.ts";
-import { VirtualList } from "../../client/virtual/virtual-list.ts";
-import { snapOptionsFromProps } from "../../client/virtual/snap.ts";
+import { VirtualList } from "@denext/virtual/virtual-list";
+import { snapOptionsFromProps } from "@denext/virtual/snap";
 import type {
   ViewableItemsChanged,
   ViewToken,
@@ -39,7 +39,7 @@ import type {
   VirtualListHandle,
   VirtualListProps,
   VirtualListScrollEvent,
-} from "../../client/virtual/types.ts";
+} from "@denext/virtual/types";
 import { cloneElement } from "../../runtime/react-core.ts";
 import { useOverlap } from "../../mobile/keyboard-views.ts";
 import { Keyboard } from "../keyboard.ts";

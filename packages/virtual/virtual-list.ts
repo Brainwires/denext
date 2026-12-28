@@ -9,9 +9,9 @@
  * @module
  */
 
-import { h } from "../../jsx/jsx-runtime.ts";
-import type { Component, VNode, VNodeChild, VNodeChildren } from "../../jsx/types.ts";
-import { useEffect, useLayoutEffect, useRef, useState } from "../../runtime/hooks.ts";
+import { h } from "@denext/runtime/jsx-runtime";
+import type { Component, VNode, VNodeChild, VNodeChildren } from "@denext/runtime/jsx-types";
+import { useEffect, useLayoutEffect, useRef, useState } from "@denext/runtime/hooks";
 import type { RowView, VirtualController } from "./controller.ts";
 import { px, slot } from "./shared.ts";
 import {
@@ -21,8 +21,8 @@ import {
   snapPositions,
   snapWindow,
 } from "./snap.ts";
-import { useVirtualController } from "./use-virtual-list.ts";
-import { devFamily } from "../dev-family.ts";
+import { useVirtualController } from "./use-controller.ts";
+import { devFamily } from "@denext/runtime/dev-family";
 import type { VirtualListProps } from "./types.ts";
 
 /** Default cap on find-in-page stubs. */

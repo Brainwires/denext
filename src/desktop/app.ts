@@ -50,6 +50,7 @@
  * @module
  */
 
+import "./register-bridge.ts";
 import { bytesToBase64 } from "../mobile/base64.ts";
 import { desktopError, desktopRpc, subscribeDesktopEvent } from "./bridge-client.ts";
 import {

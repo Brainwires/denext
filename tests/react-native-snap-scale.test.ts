@@ -11,13 +11,13 @@ import { h } from "../src/jsx/jsx-runtime.ts";
 import type { VNode } from "../src/jsx/types.ts";
 import { render } from "../src/testing/mod.ts";
 import { type DomEl, walkElements } from "../src/testing/dom.ts";
-import { VirtualList } from "../src/client/virtual/virtual-list.ts";
+import { VirtualList } from "../packages/virtual/virtual-list.ts";
 import {
   snapMarkers,
   snapOptionsFromProps,
   snapPositions,
   snapWindow,
-} from "../src/client/virtual/snap.ts";
+} from "../packages/virtual/snap.ts";
 import {
   pickImageScale,
   reactNativeFontScale,

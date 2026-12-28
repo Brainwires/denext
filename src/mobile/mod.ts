@@ -164,6 +164,8 @@
  * @module
  */
 
+import "../desktop/register-bridge.ts";
+
 export { isNativeShell, type NativePlatform, nativePlatform, openExternal } from "./bridge.ts";
 export { type RuntimePlatform, runtimePlatform } from "./bridge.ts";
 export { onAppResume, useAppResume } from "./resume.ts";

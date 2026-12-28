@@ -22,6 +22,7 @@
     "./packages/docs-corpus",
     "./packages/drive",
     "./packages/runtime",
+    "./packages/virtual",
     "./packages/lean",
     "./packages/supabase"
   ],

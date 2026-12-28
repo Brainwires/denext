@@ -11,6 +11,7 @@ const CLIENT_FILES = [
   "src/desktop/client.ts",
   "src/desktop/bridge-client.ts",
   "src/desktop/native.ts",
+  "src/desktop/register-bridge.ts",
   "src/desktop/window.ts",
   "src/desktop/app.ts",
   "src/desktop/app-actions.ts",

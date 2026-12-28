@@ -21,7 +21,7 @@ const FW = fromFileUrl(new URL("../../", import.meta.url));
 const ENTRY = `
 import { h } from ${JSON.stringify(join(FW, "src/jsx/jsx-runtime.ts"))};
 import { createRoot } from ${JSON.stringify(join(FW, "src/client/reconciler.ts"))};
-import { VirtualList } from ${JSON.stringify(join(FW, "src/client/virtual/virtual-list.ts"))};
+import { VirtualList } from ${JSON.stringify(join(FW, "packages/virtual/virtual-list.ts"))};
 
 const N = 1_000_000;
 const lines = (i) => 1 + (Math.imul(i, 2654435761) >>> 0) % 5;

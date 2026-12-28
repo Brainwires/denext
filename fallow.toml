@@ -454,7 +454,15 @@ ignorePatterns = [
 # The scroll bench's web list impls are loaded with `lazy(() => import("./<impl>.tsx"))`
 # (examples/scroll-bench/web/src/impls/index.ts), one chunk per list library; their default
 # exports are reached through that dynamic import.
-dynamicallyLoaded = ["src/build/dev-proxy.ts", "examples/scroll-bench/web/src/impls/*.tsx"]
+#
+# `src/desktop/native.ts` is loaded dynamically through `src/desktop/register-bridge.ts` and
+# invoked via the `DesktopNative` structural interface in `src/mobile/desktop-branch.ts`, which
+# the static graph cannot attribute back to each named export.
+dynamicallyLoaded = [
+  "src/build/dev-proxy.ts",
+  "src/desktop/native.ts",
+  "examples/scroll-bench/web/src/impls/*.tsx",
+]
 
 # DOM interface members implemented by the fake-DOM test doubles (tests/helpers/dom.ts,
 # src/testing/dom.ts). The framework invokes them through `Element`/`Node`/`Document`-typed

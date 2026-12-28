@@ -5,8 +5,8 @@
 import { act, type TestElement } from "../../src/testing/mod.ts";
 import { h } from "../../src/jsx/jsx-runtime.ts";
 import type { VNode } from "../../src/jsx/types.ts";
-import { VirtualList } from "../../src/client/virtual/virtual-list.ts";
-import type { VirtualListProps } from "../../src/client/virtual/types.ts";
+import { VirtualList } from "../../packages/virtual/virtual-list.ts";
+import type { VirtualListProps } from "../../packages/virtual/types.ts";
 import { type DomEl, fireEventOn, walkElements } from "../../src/testing/dom.ts";
 
 export type Row = { id: string; text: string };

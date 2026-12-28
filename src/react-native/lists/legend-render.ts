@@ -26,7 +26,7 @@ import {
   useState,
 } from "../../runtime/hooks.ts";
 import { useSyncExternalStore } from "../../runtime/hooks/use-sync-external-store.ts";
-import type { VirtualListScrollEvent } from "../../client/virtual/types.ts";
+import type { VirtualListScrollEvent } from "@denext/virtual/types";
 
 // ---- waitForInitialLayout --------------------------------------------------------------------
 
