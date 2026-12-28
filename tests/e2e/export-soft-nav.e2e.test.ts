@@ -106,6 +106,14 @@ Deno.test({
     await t.step("the first visit to each route loads its entry by its plain URL", async () => {
       await go("/b", "b");
       await go("/c", "c");
+      // `/c` is a Flight page whose SSR HTML already contains `#c`, so wait until its
+      // `"use client"` `<Toggle />` chunk has actually loaded and hydrated before leaving `/c`;
+      // otherwise the in-flight chunk fetch can still be pending when step 2 starts.
+      await pollFor(
+        tab,
+        `(() => { const b = document.getElementById("c"); if (!b) return false; if (b.textContent === "c 0") b.click(); return b.textContent !== "c 0"; })()`,
+        15000,
+      );
       await go("/", "a");
       assert(requests.every((r) => !r.includes("nav=")), requests.join(", "));
     });
