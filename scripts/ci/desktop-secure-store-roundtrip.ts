@@ -24,6 +24,11 @@ const ctx = {
   pickedPath: (): string => {
     throw new Error("no picked files in this check");
   },
+  secureStore: {
+    get: () => Promise.reject(new Error("no extension secureStore in this check")),
+    set: () => Promise.reject(new Error("no extension secureStore in this check")),
+    delete: () => Promise.reject(new Error("no extension secureStore in this check")),
+  },
 };
 
 /** Invoke a capability method with a minimal ctx. */
