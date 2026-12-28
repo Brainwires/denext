@@ -4,7 +4,7 @@
 // `deno desktop` already gets `--node-modules-dir=none --exclude-unused-npm` from `desktopNpmArgs`.
 // The allow-list itself is `src/desktop/deno-flags.ts`.
 
-import { desktopDenoFlags } from "../desktop/deno-flags.ts";
+import { desktopDenoFlags } from "@denext/desktop/deno-flags";
 import { loadConfigBeside } from "./desktop-installers.ts";
 
 /**

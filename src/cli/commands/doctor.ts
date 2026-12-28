@@ -59,7 +59,7 @@ import {
   DESKTOP_PACKAGE_OUT_DIR_FIX,
   desktopPackageOutDirProblem,
 } from "../../build/desktop-launch.ts";
-import { DEFAULT_DESKTOP_APP_ORIGIN } from "../../desktop/app-origin.ts";
+import { DEFAULT_DESKTOP_APP_ORIGIN } from "@denext/desktop/app-origin";
 import {
   describeClash,
   frameworkRuntimeDeps,

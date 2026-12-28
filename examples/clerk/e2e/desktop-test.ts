@@ -20,7 +20,7 @@
 // a key.
 
 import { fromFileUrl, join } from "@std/path";
-import { desktopAppDirs } from "../../../src/desktop/app-dirs.ts";
+import { desktopAppDirs } from "../../../packages/desktop/app-dirs.ts";
 import { clerkTestKeys } from "../../../tests/e2e/clerk-keys.ts";
 
 const ROOT = fromFileUrl(new URL("..", import.meta.url)).replace(/[\\/]$/, "");

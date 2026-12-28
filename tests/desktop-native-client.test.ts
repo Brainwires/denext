@@ -41,9 +41,9 @@ import {
   takeDesktopDeepLinks,
   takeDesktopOpenedFiles,
   warnStorageFallback,
-} from "../src/desktop/native.ts";
-import { desktopRpc, resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
-import { isDesktopBridgeError } from "../src/desktop/client.ts";
+} from "../packages/desktop/native.ts";
+import { desktopRpc, resetDesktopBridgeForTesting } from "@denext/desktop/bridge-client";
+import { isDesktopBridgeError } from "@denext/desktop/client";
 import {
   createFakeDesktopRuntime,
   type FakeMethod,

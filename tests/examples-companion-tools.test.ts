@@ -19,7 +19,7 @@ import { join } from "@std/path";
 import { h } from "../src/jsx/jsx-runtime.ts";
 import { render, waitFor } from "../src/testing/render.ts";
 import { renderToString } from "../src/jsx/render-to-string.ts";
-import { DesktopCapError } from "../src/desktop/extension.ts";
+import { DesktopCapError } from "@denext/desktop/extension";
 import {
   clip,
   tidy,

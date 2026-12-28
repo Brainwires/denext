@@ -8,8 +8,8 @@ import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { createRoot, flushSync, setDocument } from "../src/client/reconciler.ts";
 import { h } from "../src/jsx/jsx-runtime.ts";
 import { renderToString } from "../src/jsx/render-to-string.ts";
-import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
-import { resolveTitleBarPlatform, WindowTitleBar } from "../src/desktop/window.ts";
+import { resetDesktopBridgeForTesting } from "@denext/desktop/bridge-client";
+import { resolveTitleBarPlatform, WindowTitleBar } from "@denext/desktop/window";
 import {
   createFakeDesktopRuntime,
   type FakeMethod,

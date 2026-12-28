@@ -59,6 +59,7 @@ const WORKFLOWS: FilteredWorkflow[] = [
     file: ".github/workflows/desktop-ci.yml",
     entries: [
       // `deno task test:desktop` / `coverage:desktop` (deno.json)
+      "packages/desktop/tests/*.test.ts",
       "tests/desktop-*.test.ts",
       "tests/safe-extract*.test.ts",
       "tests/cli-desktop-*.test.ts",
@@ -79,6 +80,7 @@ const WORKFLOWS: FilteredWorkflow[] = [
     ],
     owned: [
       "src/desktop/**",
+      "packages/desktop/**",
       "src/build/desktop*.ts",
       "src/cli/commands/desktop*.ts",
       "src/react-native/desktop*.ts",
@@ -99,7 +101,13 @@ const WORKFLOWS: FilteredWorkflow[] = [
       "src/cli/commands/serve.ts",
       "src/cli/commands/patch.ts",
     ],
-    owned: ["src/desktop/**", "src/build/**", "src/cli/commands/desktop*.ts", "src/mobile/**"],
+    owned: [
+      "src/desktop/**",
+      "packages/desktop/**",
+      "src/build/**",
+      "src/cli/commands/desktop*.ts",
+      "src/mobile/**",
+    ],
     delegated: CORE_LAYERS,
   },
   {
@@ -225,7 +233,10 @@ async function walkGroup(
   while (queue.length > 0) {
     const specifier = queue.pop()!;
     const path = localPath(specifier);
-    if (path === null || followed.has(path) || delegated.some((d) => path.startsWith(d))) continue;
+    if (
+      path === null || followed.has(path) ||
+      (!follow(path) && delegated.some((d) => path.startsWith(d)))
+    ) continue;
     reached.add(path);
     if (!follow(path)) continue;
     followed.add(path);

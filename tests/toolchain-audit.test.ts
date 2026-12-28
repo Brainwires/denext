@@ -17,7 +17,7 @@ import { compileTailwind } from "../src/build/tailwind.ts";
 import { validateDenextConfig } from "../src/server/config-validate.ts";
 import type { DenextConfig } from "../src/server/config.ts";
 import { compileBuildFlags } from "../src/build/compile-app.ts";
-import { runSecureCli } from "../src/desktop/caps/secure-store.ts";
+import { runSecureCli } from "@denext/desktop/caps/secure-store";
 import { adbRunner } from "../src/profile/android.ts";
 import { sha256Hex } from "./_archive-fixtures.ts";
 

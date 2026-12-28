@@ -29,7 +29,7 @@ import {
   installDockHelper,
   launchDockHelper,
   startDockHelper,
-} from "../src/desktop/dock-helper.ts";
+} from "@denext/desktop/dock-helper";
 
 const ID = "dev.example.tray";
 const wanted = (app: Record<string, unknown> = {}) => ({

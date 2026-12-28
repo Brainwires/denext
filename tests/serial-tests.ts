@@ -208,9 +208,6 @@ export const SERIAL_SOURCE_EXEMPT: Readonly<Record<string, string>> = {
     "the `denext` entrypoint's run half: it sets DENO_BIN / PATH / DENEXT_TOOLCHAIN_ACTIVE only " +
     "inside a compiled binary (the toolchain handed to its children), and DENEXT_CONFIG_FILE " +
     "for `export --config`; tests reach it only through CLI child processes",
-  "src/desktop/sidecar-child.ts":
-    "readSidecarChildLaunch removes DENEXT_SIDECAR_CHILD / _ARGC only when they are set, which " +
-    "only a sidecar's child process (and the serial test of it) does",
 };
 
 /**

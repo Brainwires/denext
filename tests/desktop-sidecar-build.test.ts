@@ -22,13 +22,16 @@ import {
   sidecarRecordedProgram,
   sidecarRunWriteWarnings,
 } from "../src/build/desktop-capabilities.ts";
-import { desktopAppDirs } from "../src/desktop/app-dirs.ts";
+import { desktopAppDirs } from "@denext/desktop/app-dirs";
 import { addDesktopSidecar } from "../src/build/desktop-sidecar-add.ts";
 import { validateDenextConfig } from "../src/server/config-validate.ts";
 import type { DenextConfig } from "../src/server/config.ts";
-import { type SidecarDefinition, sidecarModuleUrl } from "../src/desktop/sidecar.ts";
-import { resolveSidecarProgram, workerSidecarLauncher } from "../src/desktop/sidecar-launch.ts";
-import { prepareSidecarModules } from "../src/desktop/sidecar-modules.ts";
+import { type SidecarDefinition, sidecarModuleUrl } from "@denext/desktop/sidecar";
+import {
+  resolveSidecarProgram,
+  workerSidecarLauncher,
+} from "../packages/desktop/sidecar-launch.ts";
+import { prepareSidecarModules } from "@denext/desktop/sidecar-modules";
 
 /** The bundle's archived packages, unpacked into a cache folder in the test's project. */
 async function unpacked(out: string, name: string): Promise<string> {

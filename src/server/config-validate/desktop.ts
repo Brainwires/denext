@@ -10,29 +10,29 @@ import {
   normalizeDesktopNavigationOrigin,
   originWithoutIdentifierMessage,
   parseDesktopAppOrigin,
-} from "../../desktop/app-origin.ts";
-import { desktopDenoFlagError } from "../../desktop/deno-flags.ts";
-import { desktopBackendProblem } from "../../desktop/engine-backend.ts";
-import { maxWindowsProblem, vibrancyOptionsProblem } from "../../desktop/window-config.ts";
-import { permissionListError } from "../../desktop/permission-entries.ts";
+} from "@denext/desktop/app-origin";
+import { desktopDenoFlagError } from "@denext/desktop/deno-flags";
+import { desktopBackendProblem } from "@denext/desktop/engine-backend";
+import { maxWindowsProblem, vibrancyOptionsProblem } from "@denext/desktop/window-config";
+import { permissionListError } from "@denext/desktop/permission-entries";
 import {
   desktopPermissionsMode,
   desktopPermissionsProblem,
   strictPermissionsSidecarError,
-} from "../../desktop/permissions-mode.ts";
-import { desktopTrayProblem } from "../../desktop/tray-config.ts";
+} from "@denext/desktop/permissions-mode";
+import { desktopTrayProblem } from "@denext/desktop/tray-config";
 import {
   type DesktopTitleBarStyle,
   type DesktopToolbarStyle,
   desktopWindowKeyProblem,
   titleOptionsProblem,
-} from "../../desktop/window-config.ts";
-import { desktopMenuProblem } from "../../desktop/menu-config.ts";
-import { webViewsConfigProblem } from "../../desktop/webview-config.ts";
-import { sidecarListError } from "../../desktop/sidecar.ts";
-import { ptyConfigProblem } from "../../desktop/pty-config.ts";
-import { desktopBundleProblem } from "../../desktop/bundled-libraries.ts";
-import { secureStoreConfigProblem } from "../../desktop/secure-store-config.ts";
+} from "@denext/desktop/window-config";
+import { desktopMenuProblem } from "@denext/desktop/menu-config";
+import { webViewsConfigProblem } from "@denext/desktop/webview-config";
+import { sidecarListError } from "@denext/desktop/sidecar";
+import { ptyConfigProblem } from "@denext/desktop/pty-config";
+import { desktopBundleProblem } from "@denext/desktop/bundled-libraries";
+import { secureStoreConfigProblem } from "@denext/desktop/secure-store-config";
 import { type Fail, isPlainObject, num, oneOf, validatePermissionLists } from "./shared.ts";
 
 /** The kinds `desktop.extraPermissions` takes. */

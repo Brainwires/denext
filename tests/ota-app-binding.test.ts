@@ -24,7 +24,7 @@ import {
 import { OTA_APP_ID_ENV, otaAppIdFor } from "../src/build/ota-app-id.ts";
 import { createOtaHandler } from "../src/server/ota-handler.ts";
 import { checkForUiUpdate, resetOtaStampForTesting } from "@denext/mobile/ota";
-import { checkForDesktopUpdate, DesktopUpdateError } from "../src/desktop/updater.ts";
+import { checkForDesktopUpdate, DesktopUpdateError } from "@denext/desktop/updater";
 import { planMobileBuild } from "../src/build/mobile-build.ts";
 import { buildRegistry } from "../src/cli/register.ts";
 

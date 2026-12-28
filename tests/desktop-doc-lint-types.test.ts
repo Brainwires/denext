@@ -16,7 +16,7 @@ import type {
   TrayModifiers,
   TrayMouseDetail,
 } from "../src/build/desktop.ts";
-import type { SidecarExit, SidecarExposedValue } from "../src/desktop/client.ts";
+import type { SidecarExit, SidecarExposedValue } from "@denext/desktop/client";
 
 /** Names each type once, so an unexported one is a type error here. */
 type Referenced = [

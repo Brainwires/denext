@@ -15,22 +15,22 @@ import type {
   DesktopCapability,
   DesktopCapCtx,
   DesktopPermissions,
-} from "../src/desktop/extension.ts";
-import { DesktopCapError } from "../src/desktop/extension.ts";
+} from "@denext/desktop/extension";
+import { DesktopCapError } from "@denext/desktop/extension";
 import {
   DESKTOP_CAPABILITIES,
   type DesktopOs,
   desktopPermissionFlags,
 } from "../src/build/desktop-capabilities.ts";
-import { deviceCapability } from "../src/desktop/caps/device.ts";
-import { echoCapability } from "../src/desktop/caps/echo.ts";
+import { deviceCapability } from "../packages/desktop/caps/device.ts";
+import { echoCapability } from "../packages/desktop/caps/echo.ts";
 import {
   checkDownloadUrl,
   fsCapability,
   isAllowedDownloadHeader,
   isRefusedDownloadHost,
-} from "../src/desktop/caps/fs.ts";
-import { sqliteCapability } from "../src/desktop/caps/sqlite.ts";
+} from "../packages/desktop/caps/fs.ts";
+import { sqliteCapability } from "../packages/desktop/caps/sqlite.ts";
 import {
   isExecutableOpenTarget,
   openPathRefusal,
@@ -39,39 +39,39 @@ import {
   shellCapability,
   shellPathCommand,
   shellPathEnv,
-} from "../src/desktop/caps/shell.ts";
-import { keepAwakeCapability } from "../src/desktop/caps/keep-awake.ts";
-import { ptyCapability } from "../src/desktop/caps/pty.ts";
-import { resolvePtyConfig } from "../src/desktop/pty-config.ts";
+} from "../packages/desktop/caps/shell.ts";
+import { keepAwakeCapability } from "../packages/desktop/caps/keep-awake.ts";
+import { ptyCapability } from "../packages/desktop/caps/pty.ts";
+import { resolvePtyConfig } from "@denext/desktop/pty-config";
 import {
   runSecureCli as realSecureRun,
   type SecureRunner,
   secureStoreCapability,
   secureStoreCommand,
   writeRejected,
-} from "../src/desktop/caps/secure-store.ts";
-import { passkeysCapability } from "../src/desktop/caps/passkeys.ts";
-import { clipboardCapability } from "../src/desktop/caps/clipboard.ts";
-import { notificationsCapability } from "../src/desktop/caps/notifications.ts";
-import { contextMenuCapability } from "../src/desktop/caps/context-menu.ts";
-import { shortcutsCapability } from "../src/desktop/caps/shortcuts.ts";
-import { launchAtLoginCapability } from "../src/desktop/caps/launch-at-login.ts";
-import { speechRecognitionCapability } from "../src/desktop/caps/speech-recognition.ts";
-import { systemStatsCapability } from "../src/desktop/caps/system-stats.ts";
-import { updatesCapability } from "../src/desktop/caps/updates.ts";
-import { PickedPaths } from "../src/desktop/picked-paths.ts";
+} from "@denext/desktop/caps/secure-store";
+import { passkeysCapability } from "../packages/desktop/caps/passkeys.ts";
+import { clipboardCapability } from "../packages/desktop/caps/clipboard.ts";
+import { notificationsCapability } from "../packages/desktop/caps/notifications.ts";
+import { contextMenuCapability } from "../packages/desktop/caps/context-menu.ts";
+import { shortcutsCapability } from "../packages/desktop/caps/shortcuts.ts";
+import { launchAtLoginCapability } from "../packages/desktop/caps/launch-at-login.ts";
+import { speechRecognitionCapability } from "../packages/desktop/caps/speech-recognition.ts";
+import { systemStatsCapability } from "../packages/desktop/caps/system-stats.ts";
+import { updatesCapability } from "../packages/desktop/caps/updates.ts";
+import { PickedPaths } from "@denext/desktop/picked-paths";
 import {
   isReservedCacheName,
   isReservedDataName,
   refuseReservedDataPath,
-} from "../src/desktop/path-scope.ts";
+} from "../packages/desktop/path-scope.ts";
 import {
   DIALOG_NAME_ENV,
   dialogsCapability,
   sanitizeSuggestedName,
-} from "../src/desktop/caps/dialogs.ts";
-import { resolveDesktopCapabilities } from "../src/desktop/caps/mod.ts";
-import type { DesktopAppDirs } from "../src/desktop/app-dirs.ts";
+} from "../packages/desktop/caps/dialogs.ts";
+import { resolveDesktopCapabilities } from "@denext/desktop/caps/mod";
+import type { DesktopAppDirs } from "@denext/desktop/app-dirs";
 import { withDenoProps } from "./helpers/deno-stub.ts";
 
 const OS = Deno.build.os as "darwin" | "windows" | "linux";

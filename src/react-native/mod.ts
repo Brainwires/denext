@@ -8,6 +8,6 @@
  * @module
  */
 
-import "../desktop/register-bridge.ts";
+import "@denext/desktop/register-bridge";
 
 export * from "@denext/react-native";

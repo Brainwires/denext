@@ -17,24 +17,24 @@ import {
   type SidecarDefinition,
   sidecarDefinitionError,
   type SidecarExit,
-} from "../src/desktop/sidecar.ts";
+} from "@denext/desktop/sidecar";
 import {
   createSidecarSupervisor,
   type SidecarInstance,
   type SidecarLauncher,
-} from "../src/desktop/sidecar-supervisor.ts";
+} from "@denext/desktop/sidecar-supervisor";
 import {
   execSidecarLauncher,
   resolveSidecarProgram,
   workerSidecarLauncher,
-} from "../src/desktop/sidecar-launch.ts";
-import { createSidecarHost } from "../src/desktop/sidecar-host.ts";
+} from "../packages/desktop/sidecar-launch.ts";
+import { createSidecarHost } from "@denext/desktop/sidecar-host";
 import {
   endSidecarsForUpdate,
   killSidecarsNow,
   registerSidecarStopper,
   stopSidecars,
-} from "../src/desktop/sidecar-registry.ts";
+} from "@denext/desktop/sidecar-registry";
 import { waitFor } from "./helpers/wait-for.ts";
 
 /** A launcher whose runs end by hand (real clock). */

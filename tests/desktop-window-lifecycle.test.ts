@@ -14,9 +14,9 @@ import {
   type DesktopExtensionHost,
   type DesktopWindowClosedInfo,
   type DesktopWindowInfo,
-} from "../src/desktop/extension.ts";
-import type { DesktopAppApi } from "../src/desktop/launch-events.ts";
-import { createWindowController } from "../src/desktop/caps/window.ts";
+} from "@denext/desktop/extension";
+import type { DesktopAppApi } from "@denext/desktop/launch-events";
+import { createWindowController } from "../packages/desktop/caps/window.ts";
 import {
   createWindowRegistry,
   MAX_OPEN_WINDOWS,
@@ -24,25 +24,25 @@ import {
   type RegistryWindow,
   type WindowRegistry,
   type WindowRegistryOptions,
-} from "../src/desktop/window-registry.ts";
+} from "@denext/desktop/window-registry";
 import {
   clampToScreens,
   openWindowStore,
   WINDOW_STORE_FILE,
   windowKeyProblem,
-} from "../src/desktop/window-store.ts";
-import { setUpDesktopWindows } from "../src/desktop/app-windows.ts";
-import { createDesktopBridge } from "../src/desktop/bridge.ts";
+} from "@denext/desktop/window-store";
+import { setUpDesktopWindows } from "@denext/desktop/app-windows";
+import { createDesktopBridge } from "@denext/desktop/bridge";
 import {
   maxWindowsProblem,
   resolveDesktopAppSettings,
   resolveDesktopWindowSettings,
-} from "../src/desktop/window-config.ts";
+} from "@denext/desktop/window-config";
 import { validateDenextConfig } from "../src/server/config-validate.ts";
 import type { DenextConfig } from "../src/server/config.ts";
 import { DESKTOP_DATA_TOKEN, desktopBuildFlags } from "../src/build/desktop-capabilities.ts";
-import { registerAppLifecycle } from "../src/desktop/window-lifecycle.ts";
-import { installAppUpdateAndRelaunch } from "../src/desktop/app-updater.ts";
+import { registerAppLifecycle } from "../packages/desktop/window-lifecycle.ts";
+import { installAppUpdateAndRelaunch } from "../packages/desktop/app-updater.ts";
 
 /** A runtime window recording its calls, with bounds that follow `setBounds` and the events. */
 class FakeWin extends EventTarget implements RegistryWindow {

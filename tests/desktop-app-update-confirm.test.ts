@@ -11,8 +11,8 @@ import {
   appUpdateAutoConfirm,
   type AppUpdateConfirmDeps,
   combineBootHooks,
-} from "../src/desktop/app-update-confirm.ts";
-import { resolveDesktopCapabilities } from "../src/desktop/caps/mod.ts";
+} from "@denext/desktop/app-update-confirm";
+import { resolveDesktopCapabilities } from "@denext/desktop/caps/mod";
 
 interface Fake extends AppUpdateConfirmDeps {
   confirms: number;

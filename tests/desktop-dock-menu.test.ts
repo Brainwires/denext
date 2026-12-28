@@ -7,20 +7,20 @@
 // against fake runtime windows, a fake `Deno.dock` and the fake bridge.
 
 import { assert, assertEquals, assertRejects, assertThrows } from "@std/assert";
-import type { DesktopCapability, DesktopCapCtx } from "../src/desktop/extension.ts";
-import type { DesktopAppApi, DesktopMenuItem } from "../src/desktop/launch-events.ts";
-import type { RegistryWindow } from "../src/desktop/window-registry.ts";
-import { noDesktopWindows, setUpDesktopWindows } from "../src/desktop/app-windows.ts";
-import { createAppController, type DockLike } from "../src/desktop/caps/app.ts";
-import { dockMenuProblem } from "../src/desktop/menu-config.ts";
-import { menuSnapshotOf } from "../src/desktop/app-menus.ts";
-import { createDesktopBridge } from "../src/desktop/bridge.ts";
-import type { DesktopExtensionHost } from "../src/desktop/extension.ts";
-import { onDesktopDockMenu, setDesktopDockMenu } from "../src/desktop/native.ts";
-import { appCapabilities, getAppMenu, getDockMenu } from "../src/desktop/app.ts";
+import type { DesktopCapability, DesktopCapCtx } from "@denext/desktop/extension";
+import type { DesktopAppApi, DesktopMenuItem } from "@denext/desktop/launch-events";
+import type { RegistryWindow } from "@denext/desktop/window-registry";
+import { noDesktopWindows, setUpDesktopWindows } from "@denext/desktop/app-windows";
+import { createAppController, type DockLike } from "../packages/desktop/caps/app.ts";
+import { dockMenuProblem } from "@denext/desktop/menu-config";
+import { menuSnapshotOf } from "@denext/desktop/app-menus";
+import { createDesktopBridge } from "@denext/desktop/bridge";
+import type { DesktopExtensionHost } from "@denext/desktop/extension";
+import { onDesktopDockMenu, setDesktopDockMenu } from "../packages/desktop/native.ts";
+import { appCapabilities, getAppMenu, getDockMenu } from "@denext/desktop/app";
 import { setQuickActions } from "@denext/mobile/quick-actions";
-import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
-import { isDesktopBridgeError } from "../src/desktop/client.ts";
+import { resetDesktopBridgeForTesting } from "@denext/desktop/bridge-client";
+import { isDesktopBridgeError } from "@denext/desktop/client";
 import {
   createFakeDesktopRuntime,
   type FakeMethod,

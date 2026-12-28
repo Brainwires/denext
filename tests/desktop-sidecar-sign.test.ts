@@ -14,7 +14,7 @@ import {
   signSidecarNativeCode,
 } from "../src/build/desktop-sidecar-sign.ts";
 import { bundleDesktopSidecar } from "../src/build/desktop-sidecar-bundle.ts";
-import { prepareSidecarModules } from "../src/desktop/sidecar-modules.ts";
+import { prepareSidecarModules } from "@denext/desktop/sidecar-modules";
 
 const MACHO_64 = new Uint8Array([0xcf, 0xfa, 0xed, 0xfe, 0, 0, 0, 0]);
 const FAT = new Uint8Array([0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 2]);

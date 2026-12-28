@@ -37,6 +37,7 @@ on:
     # to ci.yml (every push) and this workflow's dispatch before a release.
     paths:
       - "src/desktop/**"
+      - "packages/desktop/**"
       - "src/build/**"
       - "src/deploy/**"
       - "src/cli/commands/desktop*.ts"

@@ -11,7 +11,7 @@ import {
   type UpdatesConfig,
 } from "../src/updates/mod.ts";
 import { resetWebUpdatesForTesting } from "../src/updates/web.ts";
-import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
+import { resetDesktopBridgeForTesting } from "@denext/desktop/bridge-client";
 import {
   createFakeDesktopRuntime,
   type FakeMethod,

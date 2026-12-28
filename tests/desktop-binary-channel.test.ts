@@ -24,7 +24,7 @@ import {
   decodeBinaryFrame,
   encodeBinaryFrame,
   toUint8Array,
-} from "../src/desktop/binary-channel.ts";
+} from "@denext/desktop/binary-channel";
 import {
   BINARY_CHANNEL_PATH,
   BINARY_RPC_PATH,
@@ -35,7 +35,7 @@ import {
   openBinaryChannel,
   resetDesktopBridgeForTesting,
   setDesktopBinaryTransport,
-} from "../src/desktop/bridge-client.ts";
+} from "@denext/desktop/bridge-client";
 import {
   acceptBinaryChannel,
   createDesktopBinaryRegistry,
@@ -43,7 +43,7 @@ import {
   DesktopEventLog,
   getDefaultDesktopBinaryRegistry,
   handleBinary,
-} from "../src/desktop/bridge-events.ts";
+} from "@denext/desktop/bridge-events";
 import { createFakeDesktopRuntime } from "./helpers/desktop-fake-runtime.ts";
 
 Deno.test("binary framing: round-trip for all 6 frame types with metadata and raw payload (zero-copy decode)", () => {
@@ -810,7 +810,7 @@ Deno.test("Channel: constructor validation, lifecycle edge cases, error/close li
 
 Deno.test("Channel: transport close/error, mismatched channelId, decode/listener throw, and abort normalization", async () => {
   // Custom transport to inject frames, close reasons, and send throws
-  let frameHandler: ((f: import("../src/desktop/binary-channel.ts").BinaryFrame) => void) | null =
+  let frameHandler: ((f: import("@denext/desktop/binary-channel").BinaryFrame) => void) | null =
     null;
   let closeHandler: ((reason?: Error) => void) | null = null;
   let throwSend = false;
@@ -913,7 +913,7 @@ Deno.test("Channel: transport close/error, mismatched channelId, decode/listener
 
   // Transport close(reason) vs close() without reason, ERROR without meta, listener throw, toChannelError variants
   const makeCustom = () => {
-    let fh: ((f: import("../src/desktop/binary-channel.ts").BinaryFrame) => void) | null = null;
+    let fh: ((f: import("@denext/desktop/binary-channel").BinaryFrame) => void) | null = null;
     let chCb: ((r?: Error) => void) | null = null;
     const t: BinaryFrameTransport = {
       send() {
@@ -930,7 +930,7 @@ Deno.test("Channel: transport close/error, mismatched channelId, decode/listener
     };
     return {
       t,
-      fireFrame: (f: import("../src/desktop/binary-channel.ts").BinaryFrame) => fh?.(f),
+      fireFrame: (f: import("@denext/desktop/binary-channel").BinaryFrame) => fh?.(f),
       fireClose: (r?: Error) => chCb?.(r),
     };
   };
@@ -1007,7 +1007,7 @@ Deno.test("bridge-client: invokeBinary caps, aborts, HTTP error replies, and ope
     invokeBinary: (_m, p) => Promise.resolve(p),
     openBinaryChannel: <T = Uint8Array>(
       topic: string,
-      opts?: import("../src/desktop/bridge-client.ts").OpenBinaryChannelOptions<T>,
+      opts?: import("@denext/desktop/bridge-client").OpenBinaryChannelOptions<T>,
     ) => {
       const [a] = createChannelPair<T>({ ...opts, topic });
       return Promise.resolve(a);
@@ -1261,7 +1261,7 @@ Deno.test("bridge-events: registry validation, attachTransport, HTTP errors, ope
   // attachTransport: ignores non-RPC_REQ, replies RPC_RES on success, replies ERROR on failure
   const [clientT, hostT] = createInProcessBinaryTransportPair();
   const detach = reg.attachTransport(hostT, "win-1");
-  const replies: import("../src/desktop/binary-channel.ts").BinaryFrame[] = [];
+  const replies: import("@denext/desktop/binary-channel").BinaryFrame[] = [];
   clientT.onFrame((f) => replies.push(f));
 
   clientT.send({

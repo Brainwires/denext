@@ -12,7 +12,7 @@ import {
   normalizeDesktopNavigationOrigin,
   parseDesktopAppOrigin,
   RESERVED_DESKTOP_SCHEMES,
-} from "../src/desktop/app-origin.ts";
+} from "@denext/desktop/app-origin";
 import {
   DESKTOP_MINIMUM_RUNTIME,
   DESKTOP_RELAY_MARKING_RUNTIME,
@@ -24,7 +24,7 @@ import {
   memoryGate,
   resolveDesktopTrust,
   runtimeMarksRelay,
-} from "../src/desktop/transport.ts";
+} from "@denext/desktop/transport";
 import { validateDenextConfig } from "../src/server/config-validate.ts";
 import type { DenextConfig } from "../src/server/config.ts";
 
@@ -380,7 +380,7 @@ Deno.test("memoryGate: transport first, then an absent-or-exact Origin", () => {
 });
 
 Deno.test("resolveDesktopCapabilities: surfaces the normalized origin and enforces the identifier", async () => {
-  const { resolveDesktopCapabilities } = await import("../src/desktop/caps/mod.ts");
+  const { resolveDesktopCapabilities } = await import("@denext/desktop/caps/mod");
   const ok = await resolveDesktopCapabilities({
     desktop: { app: { origin: "T3Code://App", identifier: "com.t3.code" } },
   } as DenextConfig);

@@ -14,7 +14,7 @@ import {
   desktopBackendOsOfTarget,
   desktopBackendProblem,
   resolveDesktopBackend,
-} from "../src/desktop/engine-backend.ts";
+} from "@denext/desktop/engine-backend";
 import {
   DESKTOP_RUNTIME_PIN,
   desktopRuntimeStatus,

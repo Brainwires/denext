@@ -5,7 +5,7 @@
 // the user-facing config type and the add catalog cannot drift apart silently.
 
 import { assertEquals } from "@std/assert";
-import { DESKTOP_ADD_CAPABILITY_KEYS } from "../src/desktop/config-types.ts";
+import { DESKTOP_ADD_CAPABILITY_KEYS } from "@denext/desktop/config-types";
 import { DESKTOP_CAPABILITIES } from "../src/build/desktop-capabilities.ts";
 
 Deno.test("config-types capability keys match the `desktop add` catalog", () => {

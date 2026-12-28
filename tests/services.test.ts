@@ -15,7 +15,7 @@ import {
   resolveRestart,
   RestartWindow,
 } from "../src/runtime/restart.ts";
-import { sidecarBackoffDelay } from "../src/desktop/sidecar-supervisor.ts";
+import { sidecarBackoffDelay } from "@denext/desktop/sidecar-supervisor";
 import {
   bootServices,
   discoverServices,

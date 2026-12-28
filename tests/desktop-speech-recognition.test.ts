@@ -10,8 +10,8 @@ import {
   mediaCaptureEntitlements,
   withMediaUsageDescriptions,
 } from "../src/build/desktop-media-capture.ts";
-import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
-import { speechRecognitionCapability } from "../src/desktop/caps/speech-recognition.ts";
+import { resetDesktopBridgeForTesting } from "@denext/desktop/bridge-client";
+import { speechRecognitionCapability } from "../packages/desktop/caps/speech-recognition.ts";
 import {
   onSpeechRecognitionEvent,
   speechRecognitionCapabilities,
@@ -19,7 +19,7 @@ import {
   speechRecognitionLocales,
   startSpeechRecognition,
   stopSpeechRecognition,
-} from "../src/desktop/window.ts";
+} from "@denext/desktop/window";
 import type { DenextConfig } from "../src/server/config.ts";
 import { validateDenextConfig } from "../src/server/config-validate.ts";
 import { createFakeDesktopRuntime, type FakeMethod } from "./helpers/desktop-fake-runtime.ts";

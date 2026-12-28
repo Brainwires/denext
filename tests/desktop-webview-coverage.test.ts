@@ -13,10 +13,10 @@ import {
   type WebViewAnchor,
   webViewCapabilities,
   type WebViewHandle,
-} from "../src/desktop/window.ts";
-import { resetWebViewsForTesting } from "../src/desktop/webview.ts";
-import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
-import { isDesktopBridgeError } from "../src/desktop/client.ts";
+} from "@denext/desktop/window";
+import { resetWebViewsForTesting } from "@denext/desktop/webview";
+import { resetDesktopBridgeForTesting } from "@denext/desktop/bridge-client";
+import { isDesktopBridgeError } from "@denext/desktop/client";
 import {
   createFakeDesktopRuntime,
   type FakeMethod,

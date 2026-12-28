@@ -5,19 +5,19 @@
  */
 
 import { assert, assertEquals, assertRejects, assertThrows } from "@std/assert";
-import { DesktopCapError } from "../src/desktop/extension.ts";
-import type { DesktopAppApi } from "../src/desktop/launch-events.ts";
-import { createWindowController } from "../src/desktop/caps/window.ts";
-import { createWindowRegistry, type RegistryWindow } from "../src/desktop/window-registry.ts";
+import { DesktopCapError } from "@denext/desktop/extension";
+import type { DesktopAppApi } from "@denext/desktop/launch-events";
+import { createWindowController } from "../packages/desktop/caps/window.ts";
+import { createWindowRegistry, type RegistryWindow } from "@denext/desktop/window-registry";
 import {
   type DragSessionEvent,
   getPointer,
   getWindowOrder,
   onDragSession,
   startDragSession,
-} from "../src/desktop/window.ts";
-import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
-import { isDesktopBridgeError } from "../src/desktop/client.ts";
+} from "@denext/desktop/window";
+import { resetDesktopBridgeForTesting } from "@denext/desktop/bridge-client";
+import { isDesktopBridgeError } from "@denext/desktop/client";
 import { createFakeDesktopRuntime, until } from "./helpers/desktop-fake-runtime.ts";
 import {
   createWindowStacking,
@@ -26,7 +26,7 @@ import {
   MAX_SESSION_MS,
   type RuntimePointer,
   type StackingWindow,
-} from "../src/desktop/window-drag.ts";
+} from "@denext/desktop/window-drag";
 
 interface Rig {
   pointer: RuntimePointer | null | "throw";

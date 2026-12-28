@@ -8,8 +8,8 @@ import { assertEquals, assertRejects, assertStringIncludes } from "@std/assert";
 import {
   handleDesktopAuthSession,
   resetDesktopAuthSessionForTesting,
-} from "../src/desktop/auth-session-runtime.ts";
-import { startDesktopAuthSession } from "../src/desktop/auth-session.ts";
+} from "@denext/desktop/auth-session-runtime";
+import { startDesktopAuthSession } from "../packages/desktop/auth-session.ts";
 import { onFreePort } from "./helpers/port.ts";
 
 const TOKEN = "per-launch-token-abcdef";

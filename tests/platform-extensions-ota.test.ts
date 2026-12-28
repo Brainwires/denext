@@ -21,7 +21,7 @@ import {
   checkForDesktopUpdate,
   DesktopUpdateError,
   prepareDesktopUpdate,
-} from "../src/desktop/updater.ts";
+} from "@denext/desktop/updater";
 import { walk } from "@std/fs";
 import { buildRegistry } from "../src/cli/register.ts";
 

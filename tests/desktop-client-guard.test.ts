@@ -8,14 +8,15 @@ import { stripComments } from "../src/utils/strip-comments.ts";
 
 const ROOT = fromFileUrl(new URL("../", import.meta.url));
 const CLIENT_FILES = [
-  "src/desktop/client.ts",
-  "src/desktop/bridge-client.ts",
-  "src/desktop/native.ts",
-  "src/desktop/register-bridge.ts",
-  "src/desktop/window.ts",
-  "src/desktop/app.ts",
-  "src/desktop/app-actions.ts",
-  "src/desktop/pull.ts",
+  "packages/desktop/client.ts",
+  "packages/desktop/bridge-client.ts",
+  "packages/desktop/native.ts",
+  "packages/desktop/register-bridge.ts",
+  "packages/desktop/window.ts",
+  "packages/desktop/app.ts",
+  "packages/desktop/app-actions.ts",
+  "packages/desktop/pull.ts",
+  "packages/runtime/ws-origin.ts",
   "packages/mobile/desktop-branch.ts",
   "packages/mobile/local-notifications.ts",
   "packages/mobile/notification-trigger.ts",

@@ -2498,6 +2498,13 @@
           "jsr:@std/yaml@1"
         ]
       },
+      "packages/desktop": {
+        "dependencies": [
+          "jsr:@std/encoding@1",
+          "jsr:@std/media-types@1",
+          "jsr:@std/path@1"
+        ]
+      },
       "packages/drive": {
         "dependencies": [
           "jsr:@std/encoding@1",

@@ -23,7 +23,7 @@ import {
   type DesktopLibraryTarget,
   desktopLibraryTarget,
   registerBundledLibraries,
-} from "../src/desktop/bundled-libraries.ts";
+} from "@denext/desktop/bundled-libraries";
 import {
   bundleDesktopLibraries,
   desktopBundledLibraryTable,
@@ -39,7 +39,7 @@ import {
   packageMetaFrom,
 } from "../src/build/desktop-installers.ts";
 import { runDesktopDoctor } from "../src/build/desktop-doctor.ts";
-import { resolveDesktopCapabilities } from "../src/desktop/caps/mod.ts";
+import { resolveDesktopCapabilities } from "@denext/desktop/caps/mod";
 import {
   LINUX_PACKAGE_SCRIPT,
   MACOS_PACKAGE_SCRIPT,

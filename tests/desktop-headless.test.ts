@@ -15,9 +15,9 @@ import {
   headlessWindow,
   headlessWindowConstructor,
   withHeadlessLaunchEnv,
-} from "../src/desktop/headless.ts";
-import { setUpDesktopWindows } from "../src/desktop/app-windows.ts";
-import type { DesktopCapCtx } from "../src/desktop/extension.ts";
+} from "@denext/desktop/headless";
+import { setUpDesktopWindows } from "@denext/desktop/app-windows";
+import type { DesktopCapCtx } from "@denext/desktop/extension";
 import { DESKTOP_RUNTIME_ENV } from "../src/build/desktop-runtime-env.ts";
 
 /** A fake `BrowserWindow` recording every call that could put it on screen. */

@@ -7,20 +7,20 @@
 // 6. Save page as PDF (`printToPdf` returning Uint8Array)
 
 import { assert, assertEquals } from "@std/assert";
-import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
-import { createWebViewHost } from "../src/desktop/caps/webview.ts";
-import { DesktopCapError } from "../src/desktop/extension.ts";
+import { resetDesktopBridgeForTesting } from "@denext/desktop/bridge-client";
+import { createWebViewHost } from "../packages/desktop/caps/webview.ts";
+import { DesktopCapError } from "@denext/desktop/extension";
 import {
   type DesktopWebViewSettings,
   resolveDesktopWebViewSettings,
   webViewsConfigProblem,
-} from "../src/desktop/webview-config.ts";
-import { resetWebViewsForTesting } from "../src/desktop/webview.ts";
+} from "@denext/desktop/webview-config";
+import { resetWebViewsForTesting } from "@denext/desktop/webview";
 import {
   createWebView,
   setWebViewPrivacyPolicy,
   webViewCapabilities,
-} from "../src/desktop/window.ts";
+} from "@denext/desktop/window";
 import { createFakeDesktopRuntime, type FakeMethod } from "./helpers/desktop-fake-runtime.ts";
 
 const BOUNDS = { x: 0, y: 0, width: 800, height: 600 };

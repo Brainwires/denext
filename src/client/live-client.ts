@@ -26,7 +26,7 @@ import type { VNodeChild } from "../jsx/types.ts";
 import { setLiveRegistrar } from "../runtime/live-registry.ts";
 import { decodeWire, WIRE_ENC } from "../runtime/wire-codec.ts";
 import { prepareWire } from "../runtime/wire-encode.ts";
-import { desktopWebSocketUrl } from "../desktop/ws-origin.ts";
+import { desktopWebSocketUrl } from "@denext/runtime/ws-origin";
 import {
   LIVE_ENDPOINT,
   type LiveClientMessage,

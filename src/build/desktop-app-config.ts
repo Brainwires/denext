@@ -39,7 +39,7 @@ import {
   normalizeDesktopNavigationOrigin,
   originWithoutIdentifierMessage,
   parseDesktopAppOrigin,
-} from "../desktop/app-origin.ts";
+} from "@denext/desktop/app-origin";
 import type { DesktopOs } from "./desktop-capabilities.ts";
 import { parsePlist, type PlistNode, renderPlist } from "./plist-value.ts";
 import { addMacosDockHelper } from "./desktop-dock-helper.ts";
@@ -47,8 +47,8 @@ import { parseOtaPublicKey } from "./ota-signing.ts";
 import { isOtaManifest, OTA_MANIFEST_PATH } from "@denext/mobile/ota-manifest";
 import { loadConfigBeside } from "./desktop-config-beside.ts";
 import { desktopBundledLibraryTable } from "./desktop-bundle-libraries.ts";
-import type { BundledLibraryTable } from "../desktop/bundled-libraries.ts";
-import { desktopInitialWindow, resolveDesktopWindowSettings } from "../desktop/window-config.ts";
+import type { BundledLibraryTable } from "@denext/desktop/bundled-libraries";
+import { desktopInitialWindow, resolveDesktopWindowSettings } from "@denext/desktop/window-config";
 import {
   activationPolicyRuntime,
   desktopBakedCapabilitiesRuntime,

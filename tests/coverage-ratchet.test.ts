@@ -33,7 +33,6 @@ Deno.test("ratchet scope: the CLI, the server, the compat layer, the DevTools pa
     "src/server",
     "src/compat",
     "src/client/devtools-panel",
-    "src/desktop",
     "src/ui",
     "packages",
   ]);
@@ -45,7 +44,7 @@ Deno.test("ratchet scope: the CLI, the server, the compat layer, the DevTools pa
       "packages/openapi/mod.ts",
       "packages/backend/src/rest/query.ts",
       "src/client/devtools-panel/live.ts",
-      "src/desktop/caps/keep-awake.ts",
+      "packages/desktop/caps/keep-awake.ts",
       "src/ui/features/services.ts",
     ]
   ) assert(ratcheted(f), f);

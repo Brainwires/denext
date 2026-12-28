@@ -9,12 +9,9 @@ import {
   type ClerkLike,
   installClerkDesktopBridge,
   startClerkBrowserSignIn,
-} from "../src/desktop/clerk.ts";
-import {
-  isDesktopBridgeError,
-  resetDesktopBridgeForTesting,
-} from "../src/desktop/bridge-client.ts";
-import { secureStoreCapability } from "../src/desktop/caps/secure-store.ts";
+} from "@denext/desktop/clerk";
+import { isDesktopBridgeError, resetDesktopBridgeForTesting } from "@denext/desktop/bridge-client";
+import { secureStoreCapability } from "@denext/desktop/caps/secure-store";
 import { createFakeDesktopRuntime, type FakeMethod } from "./helpers/desktop-fake-runtime.ts";
 
 type G = {

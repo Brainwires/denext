@@ -24,7 +24,7 @@ import {
   type DesktopRequestAccess,
   handleDesktopAuthSession,
   timingSafeEqual,
-} from "../desktop/auth-session-runtime.ts";
+} from "@denext/desktop/auth-session-runtime";
 import {
   DESKTOP_APP_ORIGIN_ENV,
   DESKTOP_WS_URL_ENV,
@@ -38,24 +38,24 @@ import {
   memoryGate,
   resolveDesktopTrust,
   resolveDesktopWsUrl,
-} from "../desktop/transport.ts";
+} from "@denext/desktop/transport";
 import { sha256Base64 } from "../server/csp.ts";
 import { type HtmlStartTag, rewriteHtmlStream } from "../server/html-stream-rewriter.ts";
 import { devProxyTokenHeaders, hasDevSessionToken } from "./dev-server/dev-token.ts";
 import { readDesktopAppFile } from "./desktop-dev-file.ts";
-import type { DesktopUpdaterConfig } from "../desktop/updater.ts";
-import { appUpdateAutoConfirm, combineBootHooks } from "../desktop/app-update-confirm.ts";
-import { createDesktopBridge, type DesktopBridge } from "../desktop/bridge.ts";
-import type { DesktopEventAppendOptions } from "../desktop/bridge-events.ts";
-import { desktopHeadless, headlessWindow } from "../desktop/headless.ts";
-import { DESKTOP_PRELOAD_ENV, inlineSafeScript, readDesktopPreload } from "../desktop/preload.ts";
-import { DESKTOP_NOTIFICATION_SHIM_JS } from "../desktop/notification-shim.ts";
+import type { DesktopUpdaterConfig } from "@denext/desktop/updater";
+import { appUpdateAutoConfirm, combineBootHooks } from "@denext/desktop/app-update-confirm";
+import { createDesktopBridge, type DesktopBridge } from "@denext/desktop/bridge";
+import type { DesktopEventAppendOptions } from "@denext/desktop/bridge-events";
+import { desktopHeadless, headlessWindow } from "@denext/desktop/headless";
+import { DESKTOP_PRELOAD_ENV, inlineSafeScript, readDesktopPreload } from "@denext/desktop/preload";
+import { DESKTOP_NOTIFICATION_SHIM_JS } from "@denext/desktop/notification-shim";
 import {
   type DesktopCapability,
   DesktopCapError,
   type DesktopEmitOptions,
   type DesktopSecureStore,
-} from "../desktop/extension.ts";
+} from "@denext/desktop/extension";
 import {
   createLaunchRouter,
   createOpenUrlHooks,
@@ -63,11 +63,11 @@ import {
   type DesktopOpenUrlEvent,
   type DesktopOpenUrlHandler,
   type OpenUrlHooks,
-} from "../desktop/launch-events.ts";
-import { createSchemeAuthSessions } from "../desktop/scheme-auth-session.ts";
-import type { PickedPaths } from "../desktop/picked-paths.ts";
-import type { DesktopAppDirs } from "../desktop/app-dirs.ts";
-import type { DesktopAppSettings, DesktopWindowSettings } from "../desktop/window-config.ts";
+} from "@denext/desktop/launch-events";
+import { createSchemeAuthSessions } from "@denext/desktop/scheme-auth-session";
+import type { PickedPaths } from "@denext/desktop/picked-paths";
+import type { DesktopAppDirs } from "@denext/desktop/app-dirs";
+import type { DesktopAppSettings, DesktopWindowSettings } from "@denext/desktop/window-config";
 import {
   type DesktopDockReopenContext,
   type DesktopDockReopenEvent,
@@ -80,37 +80,37 @@ import {
   type DesktopWindowsSetup,
   noDesktopWindows,
   setUpDesktopWindows,
-} from "../desktop/app-windows.ts";
-import type { DesktopDockMenuItem, DesktopMenuSettings } from "../desktop/menu-config.ts";
+} from "@denext/desktop/app-windows";
+import type { DesktopDockMenuItem, DesktopMenuSettings } from "@denext/desktop/menu-config";
 import type {
   DesktopAppMenuItemHandler,
   DesktopAppMenusApi,
   DesktopDockMenuItemHandler,
-} from "../desktop/app-menus.ts";
-import type { DesktopWebViewSettings } from "../desktop/webview-config.ts";
+} from "@denext/desktop/app-menus";
+import type { DesktopWebViewSettings } from "@denext/desktop/webview-config";
 import type {
   DesktopNewWindowHandler,
   DesktopWindowMenuItemHandler,
-} from "../desktop/window-menu.ts";
+} from "@denext/desktop/window-menu";
 import type {
   DesktopTrayHandle,
   DesktopTrayIcon,
   DesktopTrayOptions,
   DesktopTrayPanelHandle,
   DesktopTrayUpdate,
-} from "../desktop/backend-tray.ts";
-import type { DesktopTraySettings } from "../desktop/tray-config.ts";
-import { createSpeechCapability } from "../desktop/caps/speech.ts";
-import { createDefaultBrowserCapability } from "../desktop/default-browser.ts";
-import { mergeSidecars, SIDECAR_CHILD_ENV, type SidecarDefinition } from "../desktop/sidecar.ts";
-import type { SidecarHandle } from "../desktop/sidecar-supervisor.ts";
-import type { SidecarHost } from "../desktop/sidecar-host.ts";
-import type { DetachedSidecarEntry } from "../desktop/sidecar-detached.ts";
+} from "@denext/desktop/backend-tray";
+import type { DesktopTraySettings } from "@denext/desktop/tray-config";
+import { createSpeechCapability } from "@denext/desktop/caps/speech";
+import { createDefaultBrowserCapability } from "@denext/desktop/default-browser";
+import { mergeSidecars, SIDECAR_CHILD_ENV, type SidecarDefinition } from "@denext/desktop/sidecar";
+import type { SidecarHandle } from "@denext/desktop/sidecar-supervisor";
+import type { SidecarHost } from "@denext/desktop/sidecar-host";
+import type { DetachedSidecarEntry } from "@denext/desktop/sidecar-detached";
 
 /** The per-launch picked-path set (re-exported so {@linkcode RunDesktopOptions} is documentable). */
-export type { PickedPaths, PickedTarget, PickMode } from "../desktop/picked-paths.ts";
+export type { PickedPaths, PickedTarget, PickMode } from "@denext/desktop/picked-paths";
 /** The app's own folders (re-exported so {@linkcode RunDesktopOptions} is documentable). */
-export type { DesktopAppDirs } from "../desktop/app-dirs.ts";
+export type { DesktopAppDirs } from "@denext/desktop/app-dirs";
 /** The initial-window settings `runDesktop` applies (`desktop.window`, `desktop.titleBar`, …). */
 export type {
   DesktopAppSettings,
@@ -120,9 +120,9 @@ export type {
   DesktopWindowSettings,
   DesktopWindowSize,
   VibrancyOptions,
-} from "../desktop/window-config.ts";
+} from "@denext/desktop/window-config";
 /** A web browser's `http` / `https` links (`runDesktop({ onOpenUrl })`, `desktop.app.webBrowser`). */
-export type { DesktopOpenUrlEvent, DesktopOpenUrlHandler } from "../desktop/launch-events.ts";
+export type { DesktopOpenUrlEvent, DesktopOpenUrlHandler } from "@denext/desktop/launch-events";
 /** Where the macOS traffic lights sit (`desktop.window.windowButtonPosition`). */
 export type { DesktopWindowButtonPosition } from "../server/config.ts";
 /** The vibrancy states `desktop.vibrancy.state` / `VibrancyOptions.state` take. */
@@ -142,15 +142,15 @@ export type {
   DesktopWindowRef,
   DesktopWindows,
 };
-export type { DesktopTrayPanelSettings, DesktopTraySettings } from "../desktop/tray-config.ts";
-export type { TrayIconSet, TrayIconVariant } from "../desktop/tray-icons.ts";
+export type { DesktopTrayPanelSettings, DesktopTraySettings } from "@denext/desktop/tray-config";
+export type { TrayIconSet, TrayIconVariant } from "@denext/desktop/tray-icons";
 /** The app's own menus as the backend drives them (`setMenu`, `onAppMenuItem`, …). */
 export type {
   DesktopAppMenuItemContext,
   DesktopAppMenuItemHandler,
   DesktopAppMenusApi,
   DesktopDockMenuItemHandler,
-} from "../desktop/app-menus.ts";
+} from "@denext/desktop/app-menus";
 export type {
   DesktopDockMenuItem,
   DesktopMenuAnchor,
@@ -161,9 +161,9 @@ export type {
   DesktopMenuUpdate,
   DesktopWindowMenuAppItem,
   MenuSnapshotItem,
-} from "../desktop/menu-config.ts";
+} from "@denext/desktop/menu-config";
 /** `desktop.webViews` as resolved ({@linkcode RunDesktopOptions.webViews}). */
-export type { DesktopWebViewSettings } from "../desktop/webview-config.ts";
+export type { DesktopWebViewSettings } from "@denext/desktop/webview-config";
 /**
  * Types the public options and handles below refer to (re-exported so each is documentable from
  * this entry point): the window level, the tray's mouse events, a capability method's Standard
@@ -174,9 +174,9 @@ export type {
   DesktopWindowLevel,
   SpaProxyConfig,
 } from "../server/config.ts";
-export type { TrayEventType, TrayModifiers, TrayMouseDetail } from "../desktop/tray-events.ts";
+export type { TrayEventType, TrayModifiers, TrayMouseDetail } from "@denext/desktop/tray-events";
 export type { StandardIssue, StandardResult, StandardSchemaV1 } from "../runtime/define-action.ts";
-export type { DesktopUpdaterConfig } from "../desktop/updater.ts";
+export type { DesktopUpdaterConfig } from "@denext/desktop/updater";
 /**
  * The embedded web views `DesktopWindowRef.createWebView` opens (the same handle a page gets from
  * `createWebView` in `denext/desktop/window`).
@@ -229,7 +229,7 @@ export type {
   WebViewSecurityInfo,
   WebViewSecurityState,
   WebViewState,
-} from "../desktop/webview.ts";
+} from "@denext/desktop/webview";
 /**
  * Content blocking in those web views: the rule list calls `desktop.ts`'s window refs carry
  * (`win.compileContentRules` …, the page's functions of the same names in
@@ -240,14 +240,14 @@ export type {
   ContentRulesCompileResult,
   DesktopContentRulesApi,
   WebViewTarget,
-} from "../desktop/webview-content-rules.ts";
+} from "@denext/desktop/webview-content-rules";
 
 /** The gated capability bridge {@linkcode createDesktopHandler} dispatches to (re-exported so the
  * handler's signature has no private type). */
-export type { DesktopBridge } from "../desktop/bridge.ts";
+export type { DesktopBridge } from "@denext/desktop/bridge";
 /** The retained-event replay buffer reached through {@linkcode DesktopBridge}'s `events` (re-exported
  * so that public member does not reference a private type). */
-export type { DesktopEventAppendOptions, DesktopEventLog } from "../desktop/bridge-events.ts";
+export type { DesktopEventAppendOptions, DesktopEventLog } from "@denext/desktop/bridge-events";
 
 // The desktop native-extension authoring API is served from `denext/desktop` (this module).
 export {
@@ -255,12 +255,12 @@ export {
   type DesktopWillNavigateEvent,
   type DesktopWillNavigateHandler,
   runtimeHasNavigationEvents,
-} from "../desktop/will-navigate.ts";
+} from "@denext/desktop/will-navigate";
 import {
   createWindowNavigationHooks,
   type DesktopWillNavigateHandler,
   type WillNavigateHooks,
-} from "../desktop/will-navigate.ts";
+} from "@denext/desktop/will-navigate";
 export {
   type DesktopSetWebAuthnProvider,
   type DesktopWebAuthnCredential,
@@ -270,13 +270,13 @@ export {
   type DesktopWebAuthnRequest,
   type DesktopWebAuthnResponse,
   runtimeHasWebAuthnProvider,
-} from "../desktop/webauthn-provider.ts";
+} from "@denext/desktop/webauthn-provider";
 import {
   createWebAuthnProvider,
   type DesktopSetWebAuthnProvider,
   type DesktopWebAuthnProviderConfig,
   type WebAuthnProviderHost,
-} from "../desktop/webauthn-provider.ts";
+} from "@denext/desktop/webauthn-provider";
 export {
   autofillCapabilities,
   type DesktopAutofillAccount,
@@ -293,7 +293,7 @@ export {
   type DesktopAutofillRefusedEvent,
   type DesktopSetAutofillHandler,
   runtimeHasAutofill,
-} from "../desktop/autofill.ts";
+} from "@denext/desktop/autofill";
 export {
   type DesktopFedcmAccount,
   type DesktopFedcmAnswer,
@@ -312,20 +312,20 @@ export {
   type DesktopSetFedcmHandler,
   fedcmCapabilities,
   runtimeHasFedcm,
-} from "../desktop/fedcm.ts";
+} from "@denext/desktop/fedcm";
 import {
   createFedcmHost,
   type DesktopFedcmConfig,
   type DesktopFedcmHost,
-} from "../desktop/fedcm.ts";
-import { runtimeDesktop } from "../desktop/runtime-hooks.ts";
-import type { DesktopBrowserHooks } from "../desktop/runtime-hooks.ts";
-export type { DesktopBrowserHooks } from "../desktop/runtime-hooks.ts";
+} from "@denext/desktop/fedcm";
+import { runtimeDesktop } from "@denext/desktop/runtime-hooks";
+import type { DesktopBrowserHooks } from "@denext/desktop/runtime-hooks";
+export type { DesktopBrowserHooks } from "@denext/desktop/runtime-hooks";
 import {
   createAutofillHost,
   type DesktopAutofillConfig,
   type DesktopAutofillHost,
-} from "../desktop/autofill.ts";
+} from "@denext/desktop/autofill";
 export {
   authenticator,
   type DesktopAuthenticator,
@@ -338,24 +338,24 @@ export {
   type DesktopUserVerificationResult,
   type DesktopVerifyUserOptions,
   runtimeHasAuthenticator,
-} from "../desktop/authenticator.ts";
-import { authenticator, bindAuthenticatorWindows } from "../desktop/authenticator.ts";
+} from "@denext/desktop/authenticator";
+import { authenticator, bindAuthenticatorWindows } from "@denext/desktop/authenticator";
 export type {
   DesktopNotificationClick,
   DesktopNotificationClickListener,
-} from "../desktop/notification-clicks.ts";
+} from "@denext/desktop/notification-clicks";
 import {
   createNotificationClickHooks,
   type DesktopNotificationClickListener,
   type NotificationClickHooks,
-} from "../desktop/notification-clicks.ts";
+} from "@denext/desktop/notification-clicks";
 export type {
   DesktopNotify,
   DesktopNotifyAction,
   DesktopNotifyOptions,
   DesktopPostedNotification,
-} from "../desktop/notify.ts";
-import type { DesktopNotify } from "../desktop/notify.ts";
+} from "@denext/desktop/notify";
+import type { DesktopNotify } from "@denext/desktop/notify";
 export {
   defineDesktopExtension,
   type DesktopCaller,
@@ -373,26 +373,26 @@ export {
   type DesktopSecureStore,
   type DesktopWindowClosedInfo,
   type DesktopWindowInfo,
-} from "../desktop/extension.ts";
+} from "@denext/desktop/extension";
 /** A keyed window of the last session (`DesktopRuntime.windows.lastSession`). */
-export type { SessionWindow as DesktopSessionWindow } from "../desktop/window-store.ts";
+export type { SessionWindow as DesktopSessionWindow } from "@denext/desktop/window-store";
 /** `desktop.menu` resolved, and `runDesktop({ newWindow })`'s handler and its context. */
-export type { DesktopMenuSettings, DesktopWindowMenuSettings } from "../desktop/menu-config.ts";
+export type { DesktopMenuSettings, DesktopWindowMenuSettings } from "@denext/desktop/menu-config";
 export type {
   DesktopNewWindowContext,
   DesktopNewWindowHandler,
   DesktopWindowMenuItemContext,
   DesktopWindowMenuItemHandler,
-} from "../desktop/window-menu.ts";
+} from "@denext/desktop/window-menu";
 /** One of the app's own Window-menu items (`desktop.menu.window.items`), resolved. */
-export type { DesktopWindowMenuItem } from "../desktop/menu-config.ts";
+export type { DesktopWindowMenuItem } from "@denext/desktop/menu-config";
 /** A keyed window the user closed (`runDesktop({ onDockReopen })`'s context). */
-export type { ClosedWindow as DesktopClosedWindow } from "../desktop/window-registry.ts";
+export type { ClosedWindow as DesktopClosedWindow } from "@denext/desktop/window-registry";
 /** What `windows.order()` and `windows.pointer()` answer (the stacking order, the pointer). */
 export type {
   PointerInfo as DesktopPointerInfo,
   WindowOrder as DesktopWindowOrder,
-} from "../desktop/window-drag.ts";
+} from "@denext/desktop/window-drag";
 // The machine's aggregate CPU, GPU and memory load, straight from the runtime (no bridge).
 export {
   system,
@@ -400,7 +400,7 @@ export {
   type SystemStatsApi,
   type SystemStatsOptions,
   type SystemStatsSubscribeOptions,
-} from "../desktop/system-stats.ts";
+} from "@denext/desktop/system-stats";
 // Per-window backend resources an extension owns (PTYs, watchers, subprocesses).
 export {
   createOwnedResources,
@@ -413,7 +413,7 @@ export {
   type OwnedResourcesOptions,
   type OwnedResourcesReplayOptions,
   type OwnedResourcesWindow,
-} from "../desktop/owned-resources.ts";
+} from "@denext/desktop/owned-resources";
 
 // Sidecars: backends the app runs and supervises next to its window (`desktop.sidecars`,
 // `runDesktop({ sidecars })`).
@@ -439,7 +439,7 @@ export {
   type SidecarShutdown,
   type SidecarState,
   type SidecarStatus,
-} from "../desktop/sidecar.ts";
+} from "@denext/desktop/sidecar";
 export {
   buildWorkerPermissions,
   type DenoWorkerPermissionObject,
@@ -471,15 +471,15 @@ export {
   type WorkerSidecarReadyMessage,
   type WorkerSidecarStopMessage,
   type WorkerSidecarStoppedMessage,
-} from "../desktop/sidecar-worker.ts";
+} from "@denext/desktop/sidecar-worker";
 export type {
   SidecarHandle,
   SidecarInstance,
   SidecarLaunchContext,
   SidecarLauncher,
-} from "../desktop/sidecar-supervisor.ts";
-export { stopSidecars } from "../desktop/sidecar-registry.ts";
-export type { DetachedSidecarEntry } from "../desktop/sidecar-detached.ts";
+} from "@denext/desktop/sidecar-supervisor";
+export { stopSidecars } from "@denext/desktop/sidecar-registry";
+export type { DetachedSidecarEntry } from "@denext/desktop/sidecar-detached";
 
 // Which desktop world the app runs in (stock loopback vs the denext-pinned runtime's in-process
 // memory transport at a stable origin): the env the runtime publishes, and the types the handler's
@@ -489,7 +489,7 @@ export {
   DESKTOP_WS_URL_ENV,
   type DesktopServeInfo,
   type DesktopTrust,
-} from "../desktop/transport.ts";
+} from "@denext/desktop/transport";
 
 // `desktop.bundle.libraries`: the app's own native libraries, copied into each bundle by the package
 // scripts and found at run time (the packaged bundle's copy, or the project's file in `desktop run`
@@ -498,7 +498,7 @@ export {
   type BundledDesktopLibraries,
   bundleDesktopLibraries,
 } from "./desktop-bundle-libraries.ts";
-export { bundledLibraryPath } from "../desktop/bundled-libraries.ts";
+export { bundledLibraryPath } from "@denext/desktop/bundled-libraries";
 
 // Local IPC between the app and its helper processes: a Unix-domain socket on macOS / Linux, a named
 // pipe on Windows (over the runtime's `node:net`), no loopback port.
@@ -511,7 +511,7 @@ export {
   localIpcPath,
   type LocalIpcPathOptions,
   type LocalIpcServer,
-} from "../desktop/local-ipc.ts";
+} from "@denext/desktop/local-ipc";
 
 // The default web browser (`desktop.app.webBrowser`): whether the app is it, and asking to become
 // it, straight from the runtime's `Deno.desktop.defaultBrowser` (the page's twins are in
@@ -524,7 +524,7 @@ export {
   isDefaultBrowser,
   setAsDefaultBrowser,
   type SetDefaultBrowserOutcome,
-} from "../desktop/default-browser.ts";
+} from "@denext/desktop/default-browser";
 
 // The packager's per-app files: `.deno-desktop/app.json` (+ `compile.include`) and the packaged
 // `laufey-launch.json`, called by the scaffolded `scripts/package-*.ts`.
@@ -547,7 +547,7 @@ export {
   type ResolvedDesktop,
   resolveDesktopCapabilities,
   type ResolveDesktopOptions,
-} from "../desktop/caps/mod.ts";
+} from "@denext/desktop/caps/mod";
 
 // The least-privilege packaging flags the scaffolded package scripts bake into `deno desktop`
 // (in place of `-A`), derived from the project's `desktop.capabilities`.
@@ -2256,7 +2256,7 @@ export async function runDesktop(options: RunDesktopOptions = {}): Promise<Deskt
   // rolls back a version that failed to boot last launch); without it, serve the bundle as before.
   // Imported lazily so apps that don't use the updater never pull the module in.
   // The overlay's files are verified as they are served, never read straight from its folder.
-  const updaterMod = options.updater ? await import("../desktop/updater.ts") : undefined;
+  const updaterMod = options.updater ? await import("@denext/desktop/updater") : undefined;
   const uiFiles = updaterMod
     ? desktopUiFiles(await updaterMod.openDesktopUi(bundledOut, options.updater!))
     : bundledUiFiles(bundledOut);
@@ -2691,7 +2691,7 @@ async function runAsSidecarChild(options: RunDesktopOptions): Promise<DesktopRun
     marked = Deno.env.get(SIDECAR_CHILD_ENV) !== undefined;
   } catch { /* no --allow-env: not a child */ }
   if (!marked) return undefined;
-  const { readSidecarChildLaunch, runSidecarChild } = await import("../desktop/sidecar-child.ts");
+  const { readSidecarChildLaunch, runSidecarChild } = await import("@denext/desktop/sidecar-child");
   const launch = readSidecarChildLaunch(
     options.importMetaUrl,
     mergeSidecars(options.configSidecars, options.sidecars),
@@ -2779,11 +2779,11 @@ function detachedRegistryApi(
   return {
     detachedSidecars: async () => {
       if (!(await hasDetachedRegistry(dataDir))) return [];
-      const m = await import("../desktop/sidecar-detached.ts");
+      const m = await import("@denext/desktop/sidecar-detached");
       return await m.listDetachedSidecars(m.detachedRegistryDir(dataDir!), []);
     },
     stopDetachedSidecar: async (name) => {
-      const m = await import("../desktop/sidecar-detached.ts");
+      const m = await import("@denext/desktop/sidecar-detached");
       if (!dataDir) {
         throw new Error(`sidecar ${name}: no detached sidecar of that name is recorded`);
       }
@@ -2798,7 +2798,7 @@ function detachedRegistryApi(
  */
 async function cleanDetachedRegistry(dataDir: string | undefined): Promise<void> {
   if (!(await hasDetachedRegistry(dataDir))) return;
-  const m = await import("../desktop/sidecar-detached.ts");
+  const m = await import("@denext/desktop/sidecar-detached");
   await m.cleanDetachedLeftovers(m.detachedRegistryDir(dataDir!), [], 5_000);
 }
 
@@ -2813,7 +2813,7 @@ async function createSidecars(
     void cleanDetachedRegistry(dataDir).catch(() => {});
     return undefined;
   }
-  const { createSidecarHost } = await import("../desktop/sidecar-host.ts");
+  const { createSidecarHost } = await import("@denext/desktop/sidecar-host");
   return await createSidecarHost({
     sidecars,
     ...(options.importMetaUrl ? { importMetaUrl: options.importMetaUrl } : {}),

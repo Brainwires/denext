@@ -25,7 +25,7 @@ import {
   desktopLibraryDir,
   type DesktopLibraryTarget,
   desktopLibraryTarget,
-} from "../desktop/bundled-libraries.ts";
+} from "@denext/desktop/bundled-libraries";
 import { loadConfigBeside } from "./desktop-config-beside.ts";
 import { desktopBuildFlags, type DesktopOs, desktopTargetArch } from "./desktop-capabilities.ts";
 

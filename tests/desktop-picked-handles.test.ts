@@ -17,8 +17,8 @@ import {
   saveFile,
   writeFile,
 } from "../src/mobile/mod.ts";
-import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
-import { isDesktopBridgeError } from "../src/desktop/client.ts";
+import { resetDesktopBridgeForTesting } from "@denext/desktop/bridge-client";
+import { isDesktopBridgeError } from "@denext/desktop/client";
 import {
   createFakeDesktopRuntime,
   createFakePickedFs,

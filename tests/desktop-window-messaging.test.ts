@@ -16,24 +16,24 @@ import {
   WINDOW_MESSAGE_BROADCAST,
   WINDOW_MESSAGE_MAX_BYTES,
   type WindowMessage,
-} from "../src/desktop/window-messaging.ts";
+} from "../packages/desktop/window-messaging.ts";
 import {
   createWindowRegistry,
   openWindowSettings,
   type RegistryWindow,
   type WindowRegistry,
-} from "../src/desktop/window-registry.ts";
-import { createWindowController } from "../src/desktop/caps/window.ts";
-import { type DesktopCapCtx, DesktopCapError } from "../src/desktop/extension.ts";
-import { type DesktopEventAppendOptions, DesktopEventLog } from "../src/desktop/bridge-events.ts";
+} from "@denext/desktop/window-registry";
+import { createWindowController } from "../packages/desktop/caps/window.ts";
+import { type DesktopCapCtx, DesktopCapError } from "@denext/desktop/extension";
+import { type DesktopEventAppendOptions, DesktopEventLog } from "@denext/desktop/bridge-events";
 import {
   broadcastWindowMessage,
   createOverlayWindow,
   isDesktopBridgeError,
   onWindowMessage,
   postWindowMessage,
-} from "../src/desktop/window.ts";
-import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
+} from "@denext/desktop/window";
+import { resetDesktopBridgeForTesting } from "@denext/desktop/bridge-client";
 import {
   createFakeDesktopRuntime,
   type FakeMethod,
@@ -146,7 +146,7 @@ async function inDesktop(
 
 Deno.test("window-messaging: leaf module has zero Deno APIs or window.ts/config/store/registry imports", async () => {
   const source = await Deno.readTextFile(
-    new URL("../src/desktop/window-messaging.ts", import.meta.url),
+    new URL("../packages/desktop/window-messaging.ts", import.meta.url),
   );
   assert(!source.includes("Deno."), "leaf module must not reference Deno.*");
   assert(!source.includes('"./window.ts"'), "leaf module must not import window.ts");

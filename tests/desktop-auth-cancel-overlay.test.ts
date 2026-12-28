@@ -4,7 +4,7 @@
 // cancel, the text is overridable, a stale overlay is replaced, and with no DOM it is a no-op.
 
 import { assert, assertEquals } from "@std/assert";
-import { showAuthCancelOverlay } from "../src/desktop/auth-cancel-overlay.ts";
+import { showAuthCancelOverlay } from "../packages/desktop/auth-cancel-overlay.ts";
 import { installFakeDocument } from "./helpers/fake-overlay-dom.ts";
 
 Deno.test("cancel overlay: mounts an alertdialog whose Cancel cancels once and unmounts", () => {

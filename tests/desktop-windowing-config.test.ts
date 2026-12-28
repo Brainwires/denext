@@ -12,14 +12,14 @@ import {
   desktopWindowKeyProblem,
   resolveDesktopAppSettings,
   resolveDesktopWindowSettings,
-} from "../src/desktop/window-config.ts";
+} from "@denext/desktop/window-config";
 import {
   desktopTrayProblem,
   isAppPath,
   placeTrayPanel,
   resolveDesktopTraySettings,
-} from "../src/desktop/tray-config.ts";
-import { resolveDesktopCapabilities } from "../src/desktop/caps/mod.ts";
+} from "@denext/desktop/tray-config";
+import { resolveDesktopCapabilities } from "@denext/desktop/caps/mod";
 import {
   DESKTOP_APP_CONFIG_FILE,
   syncDesktopAppConfigAt,

@@ -27,7 +27,7 @@ import {
   sidecarRunWriteWarnings,
 } from "./desktop-capabilities.ts";
 import { loadConfigBeside } from "./desktop-config-beside.ts";
-import { resolveDesktopBackend } from "../desktop/engine-backend.ts";
+import { resolveDesktopBackend } from "@denext/desktop/engine-backend";
 import {
   appStreamDate,
   desktopEntryList,

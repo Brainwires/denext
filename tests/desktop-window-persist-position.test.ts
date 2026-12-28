@@ -8,7 +8,7 @@
 
 import { assert, assertEquals, assertThrows } from "@std/assert";
 import { join } from "@std/path";
-import type { DesktopRect, DesktopScreen } from "../src/desktop/launch-events.ts";
+import type { DesktopRect, DesktopScreen } from "@denext/desktop/launch-events";
 import {
   applyDesktopWindowSettings,
   desktopWindowKeyProblem,
@@ -16,7 +16,7 @@ import {
   resolveInitialWindowBounds,
   windowPositionPresetProblem,
   withDefaultWindowSize,
-} from "../src/desktop/window-config.ts";
+} from "@denext/desktop/window-config";
 import {
   attachWindowStatePersistence,
   clampToScreens,
@@ -25,7 +25,7 @@ import {
   persistStateProblem,
   resolvePersistStateKey,
   WINDOW_STORE_FILE,
-} from "../src/desktop/window-store.ts";
+} from "@denext/desktop/window-store";
 import {
   getWindowOrder,
   getWindows,
@@ -33,8 +33,8 @@ import {
   positionWindow,
   resolveWindowPositionPreset,
   WINDOW_POSITION_PRESETS,
-} from "../src/desktop/window.ts";
-import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
+} from "@denext/desktop/window";
+import { resetDesktopBridgeForTesting } from "@denext/desktop/bridge-client";
 import { createFakeDesktopRuntime } from "./helpers/desktop-fake-runtime.ts";
 
 const MAC_PRIMARY: DesktopScreen = {

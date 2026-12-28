@@ -16,7 +16,7 @@ export { canonicalPath };
 
 /** The source trees held to the per-file floor (relative to the project root). */
 export const FLOORED: readonly { dir: string; match: RegExp }[] = [
-  { dir: "src/desktop", match: /\.ts$/ }, // recursive (caps/ included)
+  { dir: "packages/desktop", match: /^(?!tests\/).*\.ts$/ }, // recursive (caps/ included; tests/ excluded)
   // top level only (no "/" in the match): the desktop build/package code, the full-app update
   // format, the archive extractor it unpacks with, and the project/file locks
   {

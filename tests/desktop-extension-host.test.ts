@@ -5,15 +5,15 @@
 // string the page made up. Driven through `bridge.handle` with constructed Requests.
 
 import { assert, assertEquals, assertRejects, assertThrows } from "@std/assert";
-import { createDesktopBridge } from "../src/desktop/bridge.ts";
+import { createDesktopBridge } from "@denext/desktop/bridge";
 import {
   type DesktopCapability,
   DesktopCapError,
   type DesktopExtensionHost,
-} from "../src/desktop/extension.ts";
-import { dialogsCapability } from "../src/desktop/caps/dialogs.ts";
-import { PickedPaths } from "../src/desktop/picked-paths.ts";
-import type { DesktopWindowRef } from "../src/desktop/app-windows.ts";
+} from "@denext/desktop/extension";
+import { dialogsCapability } from "../packages/desktop/caps/dialogs.ts";
+import { PickedPaths } from "@denext/desktop/picked-paths";
+import type { DesktopWindowRef } from "@denext/desktop/app-windows";
 import { FIRST_MESSAGE_DIALOG_RUNTIME } from "../src/build/deno-version.ts";
 import { withDenoProps } from "./helpers/deno-stub.ts";
 

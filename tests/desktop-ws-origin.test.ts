@@ -8,9 +8,9 @@
 import { assert, assertEquals, assertStringIncludes, assertThrows } from "@std/assert";
 import { join } from "@std/path";
 import { createDesktopHandler, injectDesktopGlobal } from "../src/build/desktop.ts";
-import { resolveDesktopWsUrl } from "../src/desktop/transport.ts";
-import type { DesktopServeInfo, DesktopTrust } from "../src/desktop/transport.ts";
-import { desktopWebSocketUrl, desktopWsUrl } from "../src/desktop/client.ts";
+import { resolveDesktopWsUrl } from "@denext/desktop/transport";
+import type { DesktopServeInfo, DesktopTrust } from "@denext/desktop/transport";
+import { desktopWebSocketUrl, desktopWsUrl } from "@denext/desktop/client";
 import { subscribeLiveTags } from "../src/client/live-client.ts";
 
 const TOKEN = "0123456789abcdef".repeat(4);

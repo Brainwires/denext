@@ -66,7 +66,7 @@ import {
   type DesktopBackendOs,
   desktopBackendOsOfTarget,
   resolveDesktopBackend,
-} from "../desktop/engine-backend.ts";
+} from "@denext/desktop/engine-backend";
 import { ghPath, type IsFile, systemToolPath } from "../utils/system-programs.ts";
 import {
   decideRevocation,

@@ -7,12 +7,12 @@
 
 import { assert, assertEquals } from "@std/assert";
 import { waitFor } from "./helpers/wait-for.ts";
-import type { DesktopCapability, DesktopExtensionHost } from "../src/desktop/extension.ts";
-import type { DesktopAppApi } from "../src/desktop/launch-events.ts";
-import { createWindowController } from "../src/desktop/caps/window.ts";
-import { createWindowRegistry, type RegistryWindow } from "../src/desktop/window-registry.ts";
-import { createDesktopBridge } from "../src/desktop/bridge.ts";
-import { createOwnedResources, type OwnedResourcesHost } from "../src/desktop/owned-resources.ts";
+import type { DesktopCapability, DesktopExtensionHost } from "@denext/desktop/extension";
+import type { DesktopAppApi } from "@denext/desktop/launch-events";
+import { createWindowController } from "../packages/desktop/caps/window.ts";
+import { createWindowRegistry, type RegistryWindow } from "@denext/desktop/window-registry";
+import { createDesktopBridge } from "@denext/desktop/bridge";
+import { createOwnedResources, type OwnedResourcesHost } from "@denext/desktop/owned-resources";
 
 // Type-level: the host an extension's `setup` receives is an `OwnedResourcesHost`, so
 // `setup: (host) => resources.connect(host)` type-checks with no cast.

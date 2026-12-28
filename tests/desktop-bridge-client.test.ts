@@ -14,7 +14,7 @@ import {
   setDesktopStreamTimingForTesting,
   subscribeDesktopEvent,
   TOKEN_HEADER,
-} from "../src/desktop/bridge-client.ts";
+} from "@denext/desktop/bridge-client";
 import {
   createFakeDesktopRuntime,
   FAKE_ORIGIN,

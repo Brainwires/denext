@@ -551,7 +551,7 @@ Deno.test("desktop View: draggedTypes — files dragged onto the view (web: the 
 
 Deno.test("desktop View in a Deno Desktop window: native drops, drag region and vibrancy", async () => {
   const { createFakeDesktopRuntime, until } = await import("./helpers/desktop-fake-runtime.ts");
-  const { resetDesktopBridgeForTesting } = await import("../src/desktop/bridge-client.ts");
+  const { resetDesktopBridgeForTesting } = await import("@denext/desktop/bridge-client");
   let queue: unknown[] = [];
   const rt = createFakeDesktopRuntime({
     window: {

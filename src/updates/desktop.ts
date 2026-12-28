@@ -8,7 +8,7 @@
  * @module
  */
 
-import { desktopRpc, subscribeDesktopEvent } from "../desktop/bridge-client.ts";
+import { desktopRpc, subscribeDesktopEvent } from "@denext/desktop/bridge-client";
 import type {
   AvailableUpdate,
   DesktopUpdatesConfig,

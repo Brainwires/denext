@@ -7,10 +7,10 @@
 import { assert, assertEquals, assertRejects, assertStringIncludes } from "@std/assert";
 import { fromFileUrl, join } from "@std/path";
 import { createDesktopHandler, injectDesktopGlobal } from "../src/build/desktop.ts";
-import { createDesktopBridge } from "../src/desktop/bridge.ts";
+import { createDesktopBridge } from "@denext/desktop/bridge";
 import { sha256Base64 } from "../src/server/csp.ts";
-import type { DesktopServeInfo, DesktopTrust } from "../src/desktop/transport.ts";
-import { inlineSafeScript, readDesktopPreload } from "../src/desktop/preload.ts";
+import type { DesktopServeInfo, DesktopTrust } from "@denext/desktop/transport";
+import { inlineSafeScript, readDesktopPreload } from "@denext/desktop/preload";
 import { bundleDesktopPreload, desktopPreloadBundleArgs } from "../src/build/desktop-preload.ts";
 
 const APP = "t3code://app";
@@ -242,7 +242,7 @@ Deno.test("bundleDesktopPreload: a missing module is a clear error", async () =>
 
 Deno.test("writeDesktopPreload: the export step bundles desktop.preload into a desktop export only", async () => {
   const { writeDesktopPreload } = await import("../src/build/desktop-preload.ts");
-  const { DESKTOP_PRELOAD_FILE } = await import("../src/desktop/preload.ts");
+  const { DESKTOP_PRELOAD_FILE } = await import("@denext/desktop/preload");
   const dir = await Deno.makeTempDir();
   try {
     await Deno.writeTextFile(

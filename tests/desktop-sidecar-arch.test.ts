@@ -16,10 +16,10 @@ import { desktopTargetArch } from "../src/build/desktop-capabilities.ts";
 import { desktopBundleCommand } from "../src/build/desktop-package-script.ts";
 import { MACOS_PACKAGE_SCRIPT } from "../src/build/desktop-package-scripts.ts";
 import type { SidecarSigningDeps } from "../src/build/desktop-sidecar-sign.ts";
-import { prepareSidecarModules } from "../src/desktop/sidecar-modules.ts";
+import { prepareSidecarModules } from "@denext/desktop/sidecar-modules";
 import { validateDenextConfig } from "../src/server/config-validate.ts";
 import type { DenextConfig } from "../src/server/config.ts";
-import type { SidecarDefinition } from "../src/desktop/sidecar.ts";
+import type { SidecarDefinition } from "@denext/desktop/sidecar";
 
 /** A thin 64-bit Mach-O header for `arch` (little-endian, as Apple's toolchains write it). */
 function macho(arch: DesktopArch): Uint8Array {

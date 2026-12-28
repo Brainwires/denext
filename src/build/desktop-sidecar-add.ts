@@ -10,7 +10,7 @@ import { assertInsideProject } from "./project-confine.ts";
 import { CONFIG_FILES } from "./paths.ts";
 import { readConfigModel, setConfigValue } from "./config-edit.ts";
 import { createUnifiedDiff } from "./patch-diff.ts";
-import { sidecarDefinitionError, sidecarListError } from "../desktop/sidecar.ts";
+import { sidecarDefinitionError, sidecarListError } from "@denext/desktop/sidecar";
 
 /** Options for {@linkcode addDesktopSidecar}. */
 export interface AddDesktopSidecarOptions {

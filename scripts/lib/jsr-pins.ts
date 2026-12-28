@@ -14,6 +14,7 @@ const ROOT = fromFileUrl(new URL("../../", import.meta.url));
  */
 export const RUNTIME_MEMBERS: readonly string[] = [
   "avif",
+  "desktop",
   "docs-corpus",
   "drive",
   "expo",

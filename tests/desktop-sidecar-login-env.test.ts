@@ -21,15 +21,15 @@ import {
   type LoginShellRunner,
   type LoginShellRunResult,
   parseLoginShellOutput,
-} from "../src/desktop/sidecar-login-env.ts";
-import { type SidecarDefinition, sidecarDefinitionError } from "../src/desktop/sidecar.ts";
+} from "@denext/desktop/sidecar-login-env";
+import { type SidecarDefinition, sidecarDefinitionError } from "@denext/desktop/sidecar";
 import type {
   SidecarInstance,
   SidecarLaunchContext,
   SidecarLauncher,
-} from "../src/desktop/sidecar-supervisor.ts";
-import { createSidecarHost } from "../src/desktop/sidecar-host.ts";
-import { execSidecarLauncher, workerSidecarLauncher } from "../src/desktop/sidecar-launch.ts";
+} from "@denext/desktop/sidecar-supervisor";
+import { createSidecarHost } from "@denext/desktop/sidecar-host";
+import { execSidecarLauncher, workerSidecarLauncher } from "../packages/desktop/sidecar-launch.ts";
 import { desktopBuildFlags, sidecarPermissionSet } from "../src/build/desktop-capabilities.ts";
 
 // ── helpers ──────────────────────────────────────────────────────────────────────────────────

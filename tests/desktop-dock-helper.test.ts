@@ -14,7 +14,7 @@ import {
 import { join } from "@std/path";
 import { validateDenextConfig } from "../src/server/config-validate.ts";
 import type { DenextConfig } from "../src/server/config.ts";
-import { resolveDesktopAppSettings } from "../src/desktop/window-config.ts";
+import { resolveDesktopAppSettings } from "@denext/desktop/window-config";
 import { desktopActivationPolicy } from "../src/build/desktop-app-config.ts";
 import { DESKTOP_DATA_TOKEN, desktopBuildFlags } from "../src/build/desktop-capabilities.ts";
 import {
@@ -41,9 +41,9 @@ import {
   parseDockHelperLine,
   startDockHelper,
   treeFingerprint,
-} from "../src/desktop/dock-helper.ts";
-import { setUpDesktopWindows } from "../src/desktop/app-windows.ts";
-import type { ActivationPolicy, DockLike } from "../src/desktop/caps/app.ts";
+} from "@denext/desktop/dock-helper";
+import { setUpDesktopWindows } from "@denext/desktop/app-windows";
+import type { ActivationPolicy, DockLike } from "../packages/desktop/caps/app.ts";
 
 const ID = "dev.example.tray";
 const config = (app: Record<string, unknown>, desktop: Record<string, unknown> = {}) => ({

@@ -47,9 +47,9 @@ import {
 } from "@denext/mobile/secure-store";
 import { resetLocalNotificationsForTesting } from "@denext/mobile/local-notifications";
 import { resetFileTransfersForTesting } from "../packages/mobile/file-transfer.ts";
-import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
-import { resetStorageFallbackWarningsForTesting } from "../src/desktop/native.ts";
-import { isDesktopBridgeError } from "../src/desktop/client.ts";
+import { resetDesktopBridgeForTesting } from "@denext/desktop/bridge-client";
+import { resetStorageFallbackWarningsForTesting } from "../packages/desktop/native.ts";
+import { isDesktopBridgeError } from "@denext/desktop/client";
 import {
   createFakeDesktopRuntime,
   type FakeMethod,

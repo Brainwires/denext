@@ -6,11 +6,11 @@
 
 import { join } from "@std/path";
 import { createDesktopHandler } from "../../src/build/desktop.ts";
-import { createDesktopBridge, type DesktopBridge } from "../../src/desktop/bridge.ts";
+import { createDesktopBridge, type DesktopBridge } from "@denext/desktop/bridge";
 
 /** The bridge's event-stream path (bridge.ts keeps it private). */
 const EVENTS_PATH = "/_denext/desktop/events";
-import type { DesktopCapability } from "../../src/desktop/extension.ts";
+import type { DesktopCapability } from "@denext/desktop/extension";
 
 /** One request the server answered (for gate assertions). */
 export interface LoggedRequest {

@@ -4,34 +4,34 @@
 
 import { assert, assertEquals, assertRejects } from "@std/assert";
 import { join } from "@std/path";
-import { createSchemeAuthSessions } from "../src/desktop/scheme-auth-session.ts";
+import { createSchemeAuthSessions } from "@denext/desktop/scheme-auth-session";
 import {
   handleDesktopAuthSession,
   resetDesktopAuthSessionForTesting,
-} from "../src/desktop/auth-session-runtime.ts";
-import { installDesktopNotificationShim } from "../src/desktop/notification-shim.ts";
-import { pullQueue } from "../src/desktop/pull.ts";
-import { createWebViewMedia } from "../src/desktop/webview-downloads.ts";
-import { createDockPresence, type DockHelperChild } from "../src/desktop/dock-helper.ts";
+} from "@denext/desktop/auth-session-runtime";
+import { installDesktopNotificationShim } from "@denext/desktop/notification-shim";
+import { pullQueue } from "../packages/desktop/pull.ts";
+import { createWebViewMedia } from "../packages/desktop/webview-downloads.ts";
+import { createDockPresence, type DockHelperChild } from "@denext/desktop/dock-helper";
 import {
   createOsPowerMonitorBackend,
   createPowerMonitor,
   type PowerMonitorBackend,
   type PowerMonitorEmit,
-} from "../src/desktop/power-monitor.ts";
+} from "@denext/desktop/power-monitor";
 import {
   makeWindowDraggable,
   onBeforeQuit,
   onCloseRequested,
   WindowTitleBar,
-} from "../src/desktop/window.ts";
-import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
-import { fsCapability } from "../src/desktop/caps/fs.ts";
-import { createWindowController } from "../src/desktop/caps/window.ts";
-import { type AppUpdaterApi, updatesCapability } from "../src/desktop/caps/updates.ts";
-import { type SecureRunner, secureStoreCapability } from "../src/desktop/caps/secure-store.ts";
-import { type DesktopCapCtx, DesktopCapError } from "../src/desktop/extension.ts";
-import type { DesktopAppApi, DesktopAuthSessionApi } from "../src/desktop/launch-events.ts";
+} from "@denext/desktop/window";
+import { resetDesktopBridgeForTesting } from "@denext/desktop/bridge-client";
+import { fsCapability } from "../packages/desktop/caps/fs.ts";
+import { createWindowController } from "../packages/desktop/caps/window.ts";
+import { type AppUpdaterApi, updatesCapability } from "../packages/desktop/caps/updates.ts";
+import { type SecureRunner, secureStoreCapability } from "@denext/desktop/caps/secure-store";
+import { type DesktopCapCtx, DesktopCapError } from "@denext/desktop/extension";
+import type { DesktopAppApi, DesktopAuthSessionApi } from "@denext/desktop/launch-events";
 import { createFakeDesktopRuntime, until } from "./helpers/desktop-fake-runtime.ts";
 import { type FakeElement, makeDom } from "./helpers/dom.ts";
 import { createRoot, flushSync, setDocument } from "../src/client/reconciler.ts";

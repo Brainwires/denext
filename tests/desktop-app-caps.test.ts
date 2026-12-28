@@ -5,24 +5,24 @@
 // `unavailable`, so the page keeps its web path.
 
 import { assert, assertEquals, assertRejects, assertThrows } from "@std/assert";
-import type { DesktopCapability, DesktopCapCtx } from "../src/desktop/extension.ts";
+import type { DesktopCapability, DesktopCapCtx } from "@denext/desktop/extension";
 import type {
   DesktopAppApi,
   DesktopMenuItem,
   DesktopNotificationsApi,
   DesktopScheduledNotification,
-} from "../src/desktop/launch-events.ts";
+} from "@denext/desktop/launch-events";
 import {
   notificationsCapability,
   REPEAT_HORIZON,
   seriesTimes,
-} from "../src/desktop/caps/notifications.ts";
-import { contextMenuCapability } from "../src/desktop/caps/context-menu.ts";
-import { shortcutsCapability } from "../src/desktop/caps/shortcuts.ts";
-import { launchAtLoginCapability } from "../src/desktop/caps/launch-at-login.ts";
-import { createAppController, type DockLike, type TrayLike } from "../src/desktop/caps/app.ts";
-import { nativeMenu } from "../src/desktop/caps/menu.ts";
-import { createPullQueue } from "../src/desktop/caps/queue.ts";
+} from "../packages/desktop/caps/notifications.ts";
+import { contextMenuCapability } from "../packages/desktop/caps/context-menu.ts";
+import { shortcutsCapability } from "../packages/desktop/caps/shortcuts.ts";
+import { launchAtLoginCapability } from "../packages/desktop/caps/launch-at-login.ts";
+import { createAppController, type DockLike, type TrayLike } from "../packages/desktop/caps/app.ts";
+import { nativeMenu } from "../packages/desktop/caps/menu.ts";
+import { createPullQueue } from "../packages/desktop/caps/queue.ts";
 import { withDenoProps, withProps } from "./helpers/deno-stub.ts";
 import { until } from "./helpers/desktop-fake-runtime.ts";
 

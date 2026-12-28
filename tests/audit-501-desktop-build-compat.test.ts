@@ -19,22 +19,19 @@ import * as esbuild from "../src/build/esbuild/mod.ts";
 import {
   resolveDesktopWebViewSettings,
   webViewsConfigProblem,
-} from "../src/desktop/webview-config.ts";
-import { createWebViewHost } from "../src/desktop/caps/webview.ts";
-import { createWindowController } from "../src/desktop/caps/window.ts";
-import { fsCapability } from "../src/desktop/caps/fs.ts";
-import { type DesktopCapCtx, DesktopCapError } from "../src/desktop/extension.ts";
-import { PickedPaths } from "../src/desktop/picked-paths.ts";
-import type { DesktopAppApi } from "../src/desktop/launch-events.ts";
+} from "@denext/desktop/webview-config";
+import { createWebViewHost } from "../packages/desktop/caps/webview.ts";
+import { createWindowController } from "../packages/desktop/caps/window.ts";
+import { fsCapability } from "../packages/desktop/caps/fs.ts";
+import { type DesktopCapCtx, DesktopCapError } from "@denext/desktop/extension";
+import { PickedPaths } from "@denext/desktop/picked-paths";
+import type { DesktopAppApi } from "@denext/desktop/launch-events";
 import {
   prepareSidecarModules,
   SIDECAR_MODULES_INFO,
   SIDECAR_MODULES_PACK,
-} from "../src/desktop/sidecar-modules.ts";
-import {
-  createSidecarSupervisor,
-  type SidecarInstance,
-} from "../src/desktop/sidecar-supervisor.ts";
+} from "@denext/desktop/sidecar-modules";
+import { createSidecarSupervisor, type SidecarInstance } from "@denext/desktop/sidecar-supervisor";
 
 // Mobile & React Native compat
 import {

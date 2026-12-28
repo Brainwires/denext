@@ -11,7 +11,7 @@ import {
 } from "../src/mobile/mod.ts";
 import { resetDeliveredNotificationsForTesting } from "../packages/mobile/delivered-notifications.ts";
 import { resetLocalNotificationsForTesting } from "@denext/mobile/local-notifications";
-import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
+import { resetDesktopBridgeForTesting } from "@denext/desktop/bridge-client";
 import { type Any, fakePlugin, inShell, Target, withGlobals } from "./helpers/mobile-fakes.ts";
 import { createFakeDesktopRuntime, type FakeMethod } from "./helpers/desktop-fake-runtime.ts";
 

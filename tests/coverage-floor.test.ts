@@ -73,14 +73,16 @@ Deno.test("checkFloor: each metric is held to the floor; an unloaded file fails"
   assertEquals(checkFloor(["src/desktop/a.ts"], lcov, ROOT, 30)[0].failures, []);
 });
 
-Deno.test("flooredFiles: src/desktop recursively, plus the named desktop files elsewhere", async () => {
+Deno.test("flooredFiles: packages/desktop recursively (excluding tests/), plus the named desktop files elsewhere", async () => {
   const root = await Deno.makeTempDir();
   try {
     for (
       const f of [
-        "src/desktop/a.ts",
-        "src/desktop/caps/b.ts",
-        "src/desktop/notes.md",
+        "packages/desktop/a.ts",
+        "packages/desktop/caps/b.ts",
+        "packages/desktop/tests/a.test.ts",
+        "packages/desktop/notes.md",
+        "src/desktop/client.ts",
         "src/build/desktop.ts",
         "src/build/desktop-runtime.ts",
         "src/build/desktop-runtime-pin.json",
@@ -106,6 +108,8 @@ Deno.test("flooredFiles: src/desktop recursively, plus the named desktop files e
       await Deno.writeTextFile(join(root, f), "");
     }
     assertEquals(await flooredFiles(root), [
+      "packages/desktop/a.ts",
+      "packages/desktop/caps/b.ts",
       "packages/mobile/desktop-queue.ts",
       "packages/mobile/notification-trigger.ts",
       "packages/mobile/open-file.ts",
@@ -118,8 +122,6 @@ Deno.test("flooredFiles: src/desktop recursively, plus the named desktop files e
       "src/build/safe-extract.ts",
       "src/cli/commands/desktop-add.ts",
       "src/cli/commands/desktop.ts",
-      "src/desktop/a.ts",
-      "src/desktop/caps/b.ts",
     ]);
   } finally {
     await Deno.remove(root, { recursive: true });
@@ -134,19 +136,19 @@ Deno.test("main: exit 1 naming the files under the floor, 0 when all pass, --rep
   console.error = (...a: unknown[]) => void errs.push(a.join(" "));
   console.log = (...a: unknown[]) => void logs.push(a.join(" "));
   try {
-    await Deno.mkdir(join(root, "src/desktop"), { recursive: true });
+    await Deno.mkdir(join(root, "packages/desktop"), { recursive: true });
     await Deno.mkdir(join(root, "src/build"), { recursive: true });
-    await Deno.writeTextFile(join(root, "src/desktop/a.ts"), "");
+    await Deno.writeTextFile(join(root, "packages/desktop/a.ts"), "");
     const file = join(root, "lcov.info");
-    const abs = resolve(root, "src/desktop/a.ts");
+    const abs = resolve(root, "packages/desktop/a.ts");
     await Deno.writeTextFile(file, `SF:${abs}\nDA:1,1\nDA:2,0\nend_of_record\n`);
     assertEquals(await main([file], root), 1);
     assertStringIncludes(errs.join("\n"), "1 file(s) below 85%");
-    assertStringIncludes(errs.join("\n"), "src/desktop/a.ts   <- lines 50.0%");
+    assertStringIncludes(errs.join("\n"), "packages/desktop/a.ts   <- lines 50.0%");
     assertEquals(await main([file, "--floor", "50"], root), 0);
     assertStringIncludes(logs.join("\n"), "1 files at or above 50% each");
     assertEquals(await main([file, "--report"], root), 0);
-    assertStringIncludes(logs.join("\n"), "  50.0  100.0  100.0  src/desktop/a.ts");
+    assertStringIncludes(logs.join("\n"), "  50.0  100.0  100.0  packages/desktop/a.ts");
     assertEquals(await main([], root), 2);
     assertStringIncludes(errs.join("\n"), "usage: coverage-floor.ts");
   } finally {
@@ -168,7 +170,7 @@ Deno.test("flooredFiles --full: the whole-suite floor adds the 4.x files raised 
   try {
     for (
       const f of [
-        "src/desktop/a.ts",
+        "packages/desktop/a.ts",
         "src/cli/cli-cache.ts",
         "src/cli/run-verb.ts",
         "src/cli/commands/dashboard.ts",
@@ -189,10 +191,11 @@ Deno.test("flooredFiles --full: the whole-suite floor adds the 4.x files raised 
       await Deno.writeTextFile(join(root, f), "");
     }
     // The desktop run (coverage:desktop) loads only the desktop suites: it keeps its own set.
-    assertEquals(await flooredFiles(root), ["src/desktop/a.ts"]);
+    assertEquals(await flooredFiles(root), ["packages/desktop/a.ts"]);
     // The whole-suite run adds the listed files, and only those (the runtime channel's checks and
     // the client-side guards among them).
     const full = [
+      "packages/desktop/a.ts",
       "packages/tanstack-start/src/use-server.ts",
       "src/build/deploy-flow.ts",
       "src/build/runtime-channel.ts",
@@ -202,7 +205,6 @@ Deno.test("flooredFiles --full: the whole-suite floor adds the 4.x files raised 
       "src/cli/commands/dashboard.ts",
       "src/cli/commands/deploy.ts",
       "src/client/nav-scheme.ts",
-      "src/desktop/a.ts",
       "src/jsx/host-tag.ts",
     ];
     assertEquals(await flooredFiles(root, true), full);
@@ -290,16 +292,16 @@ Deno.test({
     const prev = console.error;
     console.error = (...a: unknown[]) => void errs.push(a.join(" "));
     try {
-      await Deno.mkdir(join(real, "src/desktop"), { recursive: true });
-      await Deno.writeTextFile(join(real, "src/desktop/a.ts"), "");
-      await Deno.writeTextFile(join(real, "src/desktop/b.ts"), "");
+      await Deno.mkdir(join(real, "packages/desktop"), { recursive: true });
+      await Deno.writeTextFile(join(real, "packages/desktop/a.ts"), "");
+      await Deno.writeTextFile(join(real, "packages/desktop/b.ts"), "");
       await Deno.symlink(real, link);
       const file = join(parent, "lcov.info");
       await Deno.writeTextFile(
         file,
-        `SF:${join(link, "src/desktop/a.ts")}\nDA:1,1\nDA:2,0\nend_of_record\n` +
-          `SF:${join(real, "src/desktop/a.ts")}\nDA:1,0\nDA:2,1\nend_of_record\n` +
-          `SF:${join(real, "src/desktop/b.ts")}\nDA:1,1\nend_of_record\n`,
+        `SF:${join(link, "packages/desktop/a.ts")}\nDA:1,1\nDA:2,0\nend_of_record\n` +
+          `SF:${join(real, "packages/desktop/a.ts")}\nDA:1,0\nDA:2,1\nend_of_record\n` +
+          `SF:${join(real, "packages/desktop/b.ts")}\nDA:1,1\nend_of_record\n`,
       );
       // Read from the link: b.ts is found under the real spelling, a.ts's two records merge.
       assertEquals(await main([file], link), 0, errs.join("\n"));

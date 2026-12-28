@@ -24,7 +24,6 @@ export const RATCHETED: readonly string[] = [
   "src/server",
   "src/compat",
   "src/client/devtools-panel",
-  "src/desktop",
   "src/ui",
   "packages",
 ];

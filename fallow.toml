@@ -455,12 +455,12 @@ ignorePatterns = [
 # (examples/scroll-bench/web/src/impls/index.ts), one chunk per list library; their default
 # exports are reached through that dynamic import.
 #
-# `src/desktop/native.ts` is loaded dynamically through `src/desktop/register-bridge.ts` and
+# `packages/desktop/native.ts` is loaded dynamically through `packages/desktop/register-bridge.ts` and
 # invoked via the `DesktopNative` structural interface in `packages/mobile/desktop-branch.ts`, which
 # the static graph cannot attribute back to each named export.
 dynamicallyLoaded = [
   "src/build/dev-proxy.ts",
-  "src/desktop/native.ts",
+  "packages/desktop/native.ts",
   "examples/scroll-bench/web/src/impls/*.tsx",
 ]
 

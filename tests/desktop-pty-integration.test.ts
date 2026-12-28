@@ -8,18 +8,18 @@
 
 import { assert, assertEquals } from "@std/assert";
 import { waitFor } from "./helpers/wait-for.ts";
-import type { DesktopCapCtx } from "../src/desktop/extension.ts";
-import type { DesktopAppApi } from "../src/desktop/launch-events.ts";
-import { createWindowController } from "../src/desktop/caps/window.ts";
-import { createWindowRegistry, type RegistryWindow } from "../src/desktop/window-registry.ts";
-import { createDesktopBridge } from "../src/desktop/bridge.ts";
+import type { DesktopCapCtx } from "@denext/desktop/extension";
+import type { DesktopAppApi } from "@denext/desktop/launch-events";
+import { createWindowController } from "../packages/desktop/caps/window.ts";
+import { createWindowRegistry, type RegistryWindow } from "@denext/desktop/window-registry";
+import { createDesktopBridge } from "@denext/desktop/bridge";
 import {
   type DenoPty,
   type DenoPtyOptions,
   type DenoPtyStatus,
   ptyCapability,
-} from "../src/desktop/caps/pty.ts";
-import { resolvePtyConfig } from "../src/desktop/pty-config.ts";
+} from "../packages/desktop/caps/pty.ts";
+import { resolvePtyConfig } from "@denext/desktop/pty-config";
 
 /** A runtime window. */
 class FakeWin extends EventTarget implements RegistryWindow {

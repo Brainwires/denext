@@ -4,10 +4,10 @@
 // queue's click parser (src/desktop/app-actions.ts), against the fake bridge runtime.
 
 import { assert, assertEquals } from "@std/assert";
-import { pullQueue } from "../src/desktop/pull.ts";
-import { type AppActionEvent, onAppAction } from "../src/desktop/app-actions.ts";
-import { createPullQueue } from "../src/desktop/caps/queue.ts";
-import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
+import { pullQueue } from "../packages/desktop/pull.ts";
+import { type AppActionEvent, onAppAction } from "../packages/desktop/app-actions.ts";
+import { createPullQueue } from "../packages/desktop/caps/queue.ts";
+import { resetDesktopBridgeForTesting } from "@denext/desktop/bridge-client";
 import {
   createFakeDesktopRuntime,
   type FakeRuntime,

@@ -1,7 +1,7 @@
 // `allowedDevOrigins`: the entries the dev origin gate matches exactly. `devOriginError` is
 // shared with `denext dev --allowed-dev-origin`.
 
-import { parseDesktopAppOrigin } from "../../desktop/app-origin.ts";
+import { parseDesktopAppOrigin } from "@denext/desktop/app-origin";
 import type { Fail } from "./shared.ts";
 
 /**

@@ -14,7 +14,7 @@
 // custom-scheme entry. A browser cannot produce a custom-scheme origin from a web page, so this
 // does not widen browser-borne CSRF.
 
-import { parseDesktopAppOrigin } from "../desktop/app-origin.ts";
+import { parseDesktopAppOrigin } from "@denext/desktop/app-origin";
 import { corsCredentialless, type CorsPolicy } from "./cors.ts";
 
 /** What {@link verifyOrigin} needs from the app config. */

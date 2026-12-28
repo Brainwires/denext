@@ -20,16 +20,16 @@ import {
   sidecarChildLaunch,
   type SidecarChildLaunchInput,
   sidecarDenoRunFlags,
-} from "../src/desktop/sidecar-child.ts";
+} from "@denext/desktop/sidecar-child";
 import {
   SIDECAR_CHILD_ARGC_ENV,
   SIDECAR_CHILD_ENV,
   type SidecarDefinition,
   sidecarModuleUrl,
-} from "../src/desktop/sidecar.ts";
-import { workerSidecarLauncher } from "../src/desktop/sidecar-launch.ts";
+} from "@denext/desktop/sidecar";
+import { workerSidecarLauncher } from "../packages/desktop/sidecar-launch.ts";
 import { FIRST_EXEC_ARGV_RUNTIME, supportsExecArgv } from "../src/build/deno-version.ts";
-import type { SidecarLaunchContext } from "../src/desktop/sidecar-supervisor.ts";
+import type { SidecarLaunchContext } from "@denext/desktop/sidecar-supervisor";
 
 const SIDECARS: SidecarDefinition[] = [
   { name: "server", run: { module: "./server/main.ts" } },
@@ -492,7 +492,7 @@ Deno.test("spawnSelf: without permissions.run over the app's executable it says 
   // A process without --allow-run, as a packaged app whose sidecar did not ask for it.
   const script = `
 const { sidecarChildHelpersUrl } = await import(${
-    JSON.stringify(import.meta.resolve("../src/desktop/sidecar-child.ts"))
+    JSON.stringify(import.meta.resolve("../packages/desktop/sidecar-child.ts"))
   });
 const { childHelpers } = await import(sidecarChildHelpersUrl());
 for (const selfForkAuthorized of [false, true]) {
@@ -550,7 +550,7 @@ async function childGlobals(where: "main" | "worker"): Promise<Record<string, st
     await Deno.writeTextFile(join(dir, "desktop.ts"), "");
     await Deno.writeTextFile(join(dir, "mod.mjs"), GLOBALS_MODULE);
     const run = `const { runSidecarChild } = await import(${
-      JSON.stringify(import.meta.resolve("../src/desktop/sidecar-child.ts"))
+      JSON.stringify(import.meta.resolve("../packages/desktop/sidecar-child.ts"))
     });
 await runSidecarChild(
   { name: "g", definition: { name: "g", run: { module: "./mod.mjs" } }, args: [] },
@@ -656,7 +656,7 @@ Deno.test({
 });
 
 Deno.test("resolveDesktopCapabilities: desktop.denoFlags reaches runDesktop for the sidecars' children", async () => {
-  const { resolveDesktopCapabilities } = await import("../src/desktop/caps/mod.ts");
+  const { resolveDesktopCapabilities } = await import("@denext/desktop/caps/mod");
   const resolved = await resolveDesktopCapabilities({
     desktop: { denoFlags: ["--node-modules-dir=none", "--unstable-kv"] },
   } as never);

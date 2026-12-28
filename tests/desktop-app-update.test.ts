@@ -47,7 +47,7 @@ import {
   syncDesktopAppConfigAt,
 } from "../src/build/desktop-app-config.ts";
 import { desktopBuildFlags } from "../src/build/desktop-capabilities.ts";
-import { registerSidecarStopper } from "../src/desktop/sidecar-registry.ts";
+import { registerSidecarStopper } from "@denext/desktop/sidecar-registry";
 import {
   AppUpdateError,
   appUpdateStatus,
@@ -55,7 +55,7 @@ import {
   confirmAppUpdate,
   downloadAppUpdate,
   installAppUpdateAndRelaunch,
-} from "../src/desktop/updater.ts";
+} from "@denext/desktop/updater";
 
 const VECTOR = new URL("./fixtures/app-update-vector/", import.meta.url);
 const posix = Deno.build.os !== "windows";

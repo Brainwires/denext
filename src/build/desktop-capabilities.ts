@@ -38,22 +38,22 @@ import {
   secureStoreLegacy,
   type SecureStorePermissionContext,
   secureStorePermissionSet,
-} from "../desktop/secure-store-config.ts";
+} from "@denext/desktop/secure-store-config";
 import { netSplitFlags } from "./net-permissions.ts";
-import type { SidecarDefinition } from "../desktop/sidecar.ts";
-import { LOGIN_SHELL_PATHS } from "../desktop/sidecar-login-env.ts";
+import type { SidecarDefinition } from "@denext/desktop/sidecar";
+import { LOGIN_SHELL_PATHS } from "@denext/desktop/sidecar-login-env";
 import {
   DESKTOP_IPC_NET_ENTRY,
   isDesktopIpcTokenEntry,
   isDesktopUnixTokenEntry,
   permissionListError,
-} from "../desktop/permission-entries.ts";
-import { PTY_DEFAULT_SHELLS, resolvePtyConfig } from "../desktop/pty-config.ts";
+} from "@denext/desktop/permission-entries";
+import { PTY_DEFAULT_SHELLS, resolvePtyConfig } from "@denext/desktop/pty-config";
 import {
   WINDOWS_EXPLORER,
   WINDOWS_POWERSHELL,
   WINDOWS_RUNDLL32,
-} from "../desktop/windows-programs.ts";
+} from "@denext/desktop/windows-programs";
 import { loadConfigBeside } from "./desktop-config-beside.ts";
 import { dockHelperGrants } from "./desktop-dock-helper.ts";
 import { DESKTOP_STRICT_RUNTIME_ENV } from "./desktop-runtime-env.ts";
@@ -61,7 +61,7 @@ import {
   desktopPermissionsMode,
   desktopPermissionsProblem,
   strictPermissionsSidecarError,
-} from "../desktop/permissions-mode.ts";
+} from "@denext/desktop/permissions-mode";
 
 /** The operating systems a Deno Desktop app ships for (`Deno.build.os` spelling). */
 export type DesktopOs = "darwin" | "windows" | "linux";

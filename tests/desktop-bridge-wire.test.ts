@@ -10,15 +10,15 @@
 
 import { assert, assertEquals, assertRejects } from "@std/assert";
 import { join } from "@std/path";
-import { desktopExtension, isDesktopBridgeError, onDesktopEvent } from "../src/desktop/client.ts";
+import { desktopExtension, isDesktopBridgeError, onDesktopEvent } from "@denext/desktop/client";
 import {
   desktopRpc,
   MAX_RPC_BODY_BYTES,
   resetDesktopBridgeForTesting,
-} from "../src/desktop/bridge-client.ts";
-import { echoCapability } from "../src/desktop/caps/echo.ts";
-import { fsCapability } from "../src/desktop/caps/fs.ts";
-import type { DesktopCapability } from "../src/desktop/extension.ts";
+} from "@denext/desktop/bridge-client";
+import { echoCapability } from "../packages/desktop/caps/echo.ts";
+import { fsCapability } from "../packages/desktop/caps/fs.ts";
+import type { DesktopCapability } from "@denext/desktop/extension";
 import { readClipboard } from "@denext/mobile/clipboard";
 import {
   cancelFileTransfer,

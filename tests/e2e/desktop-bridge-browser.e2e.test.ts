@@ -13,8 +13,8 @@
 
 import { assert, assertEquals } from "@std/assert";
 import { join } from "@std/path";
-import { echoCapability } from "../../src/desktop/caps/echo.ts";
-import type { DesktopCapability } from "../../src/desktop/extension.ts";
+import { echoCapability } from "../../packages/desktop/caps/echo.ts";
+import type { DesktopCapability } from "@denext/desktop/extension";
 import { injectedGlobal, startBridgeServer, until } from "../helpers/desktop-bridge-server.ts";
 import { launchBrowser } from "./harness.ts";
 

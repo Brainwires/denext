@@ -6,8 +6,8 @@ import { assert, assertEquals, assertMatch, assertRejects } from "@std/assert";
 import {
   startDesktopAuthSession,
   startDesktopSchemeAuthSession,
-} from "../src/desktop/auth-session.ts";
-import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
+} from "../packages/desktop/auth-session.ts";
+import { resetDesktopBridgeForTesting } from "@denext/desktop/bridge-client";
 import { createFakeDesktopRuntime, type FakeMethod } from "./helpers/desktop-fake-runtime.ts";
 import { installFakeDocument } from "./helpers/fake-overlay-dom.ts";
 

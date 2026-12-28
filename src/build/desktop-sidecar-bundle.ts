@@ -31,9 +31,9 @@ import {
   SIDECAR_BUNDLE_DIR,
   SIDECAR_BUNDLE_MAIN,
   type SidecarDefinition,
-} from "../desktop/sidecar.ts";
+} from "@denext/desktop/sidecar";
 import type { DesktopOs } from "./desktop-capabilities.ts";
-import { packSidecarModules } from "../desktop/sidecar-modules.ts";
+import { packSidecarModules } from "@denext/desktop/sidecar-modules";
 import {
   type SidecarSigningDeps,
   type SidecarSigningReport,

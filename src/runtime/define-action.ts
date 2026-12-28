@@ -37,33 +37,13 @@
 import { isControlSignal, toClientError } from "./error-boundary.ts";
 import { isReturnedErr } from "./result-brand.ts";
 import type { Err } from "../result.ts";
+import type {
+  StandardIssue,
+  StandardResult,
+  StandardSchemaV1,
+} from "@denext/runtime/standard-schema";
 
-/** The Standard Schema v1 surface (https://standardschema.dev) — validator-agnostic. */
-export interface StandardSchemaV1<Output = unknown> {
-  /** The Standard Schema properties: version, vendor, and the `validate` function. */
-  readonly "~standard": {
-    readonly version: 1;
-    readonly vendor: string;
-    readonly validate: (
-      value: unknown,
-    ) => StandardResult<Output> | Promise<StandardResult<Output>>;
-    /** The spec's optional inference slot: what the schema accepts and what it produces. */
-    readonly types?: { readonly input: unknown; readonly output: Output };
-  };
-}
-
-/** A Standard Schema validation result: a parsed `value`, or a list of `issues`. */
-export type StandardResult<Output> =
-  | { readonly value: Output; readonly issues?: undefined }
-  | { readonly issues: ReadonlyArray<StandardIssue> };
-
-/** One Standard Schema issue: a message and an optional path to the offending field. */
-export interface StandardIssue {
-  /** The human-readable validation message. */
-  readonly message: string;
-  /** The path to the offending field (its first segment keys `fieldErrors`). */
-  readonly path?: ReadonlyArray<PropertyKey | { readonly key: PropertyKey }>;
-}
+export type { StandardIssue, StandardResult, StandardSchemaV1 };
 
 /** The result an action returns: `ok` carries the typed handler output, else an error. */
 export type ActionResult<Out> =

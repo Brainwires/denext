@@ -8,12 +8,12 @@
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { join } from "@std/path";
-import { createDesktopBridge } from "../src/desktop/bridge.ts";
-import { echoCapability } from "../src/desktop/caps/echo.ts";
+import { createDesktopBridge } from "@denext/desktop/bridge";
+import { echoCapability } from "../packages/desktop/caps/echo.ts";
 import {
   handleDesktopAuthSession,
   resetDesktopAuthSessionForTesting,
-} from "../src/desktop/auth-session-runtime.ts";
+} from "@denext/desktop/auth-session-runtime";
 import {
   createDesktopHandler,
   installWindowCloseHandler,
@@ -27,8 +27,8 @@ import {
   isCrossOriginMarked,
   isRelayConnection,
   memoryGate,
-} from "../src/desktop/transport.ts";
-import type { DesktopCapability } from "../src/desktop/extension.ts";
+} from "@denext/desktop/transport";
+import type { DesktopCapability } from "@denext/desktop/extension";
 
 const APP = "t3code://app";
 const TOKEN = "memory-world-token-0123";

@@ -10,7 +10,7 @@ import { readCapped, TIMED_OUT } from "../src/utils/read-capped.ts";
 import { type VerifyCdpClient, verifyMatrix } from "../src/verify/cdp.ts";
 import { applyUpdates, checkForUpdates } from "../src/updates/mod.ts";
 import { resetWebUpdatesForTesting } from "../src/updates/web.ts";
-import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
+import { resetDesktopBridgeForTesting } from "@denext/desktop/bridge-client";
 import { createFakeDesktopRuntime } from "./helpers/desktop-fake-runtime.ts";
 
 // deno-lint-ignore no-explicit-any

@@ -5,7 +5,7 @@
 
 import { assert, assertEquals, assertRejects, assertStringIncludes } from "@std/assert";
 import { dirname, join } from "@std/path";
-import { osDataDir } from "../src/desktop/app-dirs.ts";
+import { osDataDir } from "@denext/desktop/app-dirs";
 import {
   applyDesktopUpdate,
   checkForDesktopUpdate,
@@ -17,10 +17,10 @@ import {
   openDesktopUi,
   prepareDesktopUpdate,
   resolveDesktopUiDir,
-} from "../src/desktop/updater.ts";
+} from "@denext/desktop/updater";
 import { desktopUiFiles } from "../src/build/desktop-ui-files.ts";
 import { createDesktopHandler } from "../src/build/desktop.ts";
-import { refuseReservedDataPath } from "../src/desktop/path-scope.ts";
+import { refuseReservedDataPath } from "../packages/desktop/path-scope.ts";
 import { makeOtaManifest, type OtaManifest, sha256Hex } from "@denext/mobile/ota-manifest";
 import { writeOtaManifest } from "../src/build/ota-manifest.ts";
 import {

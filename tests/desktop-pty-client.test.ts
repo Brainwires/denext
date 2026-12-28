@@ -14,8 +14,8 @@ import {
   resizePty,
   spawnPty,
   writePty,
-} from "../src/desktop/client.ts";
-import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
+} from "@denext/desktop/client";
+import { resetDesktopBridgeForTesting } from "@denext/desktop/bridge-client";
 import { createFakeDesktopRuntime, until } from "./helpers/desktop-fake-runtime.ts";
 
 Deno.test("pty client: each function calls the pty capability with its arguments", async () => {

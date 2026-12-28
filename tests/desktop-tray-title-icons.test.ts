@@ -3,14 +3,14 @@
 // in `desktop.tray`, `runDesktop({ tray })` and `denext/desktop/app`'s `createTray` / `update`.
 
 import { assert, assertEquals, assertThrows } from "@std/assert";
-import type { DesktopCapability, DesktopCapCtx } from "../src/desktop/extension.ts";
-import { createAppController, type TrayLike } from "../src/desktop/caps/app.ts";
-import { startBackendTray } from "../src/desktop/backend-tray.ts";
-import { desktopTrayProblem, resolveDesktopTraySettings } from "../src/desktop/tray-config.ts";
-import { resolveTrayIcon, trayIconOs } from "../src/desktop/tray-icons.ts";
-import { trayCapabilitiesOf } from "../src/desktop/tray-events.ts";
-import { appCapabilities, createTray } from "../src/desktop/app.ts";
-import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
+import type { DesktopCapability, DesktopCapCtx } from "@denext/desktop/extension";
+import { createAppController, type TrayLike } from "../packages/desktop/caps/app.ts";
+import { startBackendTray } from "@denext/desktop/backend-tray";
+import { desktopTrayProblem, resolveDesktopTraySettings } from "@denext/desktop/tray-config";
+import { resolveTrayIcon, trayIconOs } from "@denext/desktop/tray-icons";
+import { trayCapabilitiesOf } from "@denext/desktop/tray-events";
+import { appCapabilities, createTray } from "@denext/desktop/app";
+import { resetDesktopBridgeForTesting } from "@denext/desktop/bridge-client";
 import { bytesToBase64 } from "@denext/runtime/base64";
 import { validateDenextConfig } from "../src/server/config-validate.ts";
 import type { DenextConfig } from "../src/server/config.ts";

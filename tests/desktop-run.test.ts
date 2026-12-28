@@ -18,10 +18,10 @@ import {
   type DesktopCapability,
   DesktopCapError,
   type DesktopExtensionHost,
-} from "../src/desktop/extension.ts";
+} from "@denext/desktop/extension";
 import { injectedGlobal } from "./helpers/desktop-bridge-server.ts";
-import { authenticator, bindAuthenticatorWindows } from "../src/desktop/authenticator.ts";
-import { notificationsCapability } from "../src/desktop/caps/notifications.ts";
+import { authenticator, bindAuthenticatorWindows } from "@denext/desktop/authenticator";
+import { notificationsCapability } from "../packages/desktop/caps/notifications.ts";
 import {
   boot,
   DENEXT7_DESKTOP,

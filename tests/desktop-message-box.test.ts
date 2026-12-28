@@ -7,8 +7,8 @@
 // window's `BrowserWindow`, so on Windows the task dialog opens over it rather than behind it.
 
 import { assert, assertEquals, assertRejects } from "@std/assert";
-import { desktopConfirm } from "../src/desktop/message-box.ts";
-import { DesktopCapError } from "../src/desktop/extension.ts";
+import { desktopConfirm } from "../packages/desktop/message-box.ts";
+import { DesktopCapError } from "@denext/desktop/extension";
 import { FIRST_MESSAGE_DIALOG_RUNTIME, supportsMessageDialog } from "../src/build/deno-version.ts";
 
 /** A runtime whose message box answers `result`, recording what it was asked. */

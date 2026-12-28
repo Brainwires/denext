@@ -18,20 +18,17 @@
  */
 
 import { join } from "@std/path";
+import {
+  DOCK_HELPER_BUNDLE_FOLDER,
+  DOCK_HELPER_FOLDER,
+  DOCK_HELPER_OWNER_KEY,
+} from "@denext/desktop/dock-helper";
 import { dictGet, parsePlist, type PlistNode, renderPlist, stringOf } from "./plist-value.ts";
 
 /** The `desktop.app.dock` value that turns the helper on. */
 const DOCK_HELPER_MODE = "while-window-open";
-/** The folder under the app's data folder the helper is copied into. */
-export const DOCK_HELPER_FOLDER = "dock-helper";
-/** The folder of the packaged bundle the helper ships in. */
-export const DOCK_HELPER_BUNDLE_FOLDER = "Contents/Helpers";
-/** The helper's Info.plist key naming the app it belongs to (its bundle identifier). */
-export const DOCK_HELPER_OWNER_KEY = "DenextDockHelperFor";
 /** Appended to the app's identifier for the helper's own. */
 const DOCK_HELPER_ID_SUFFIX = ".dock";
-/** The environment variable that marks a launch by the app (the helper otherwise opens the app). */
-export const DOCK_HELPER_ENV = "DENEXT_DOCK_HELPER";
 /** The oldest macOS the helper runs on. */
 const DOCK_HELPER_MIN_MACOS = "11.0";
 /** The token the runtime expands to the app's data folder (src/build/desktop-capabilities.ts). */

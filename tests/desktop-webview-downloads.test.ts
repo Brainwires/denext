@@ -9,20 +9,20 @@
 
 import { assert, assertEquals, assertRejects } from "@std/assert";
 import { join } from "@std/path";
-import { createWindowController } from "../src/desktop/caps/window.ts";
-import { type DesktopCapCtx, DesktopCapError } from "../src/desktop/extension.ts";
-import type { DesktopAppApi } from "../src/desktop/launch-events.ts";
-import { PickedPaths } from "../src/desktop/picked-paths.ts";
-import { createWebViewMedia, downloadEventOf } from "../src/desktop/webview-downloads.ts";
+import { createWindowController } from "../packages/desktop/caps/window.ts";
+import { type DesktopCapCtx, DesktopCapError } from "@denext/desktop/extension";
+import type { DesktopAppApi } from "@denext/desktop/launch-events";
+import { PickedPaths } from "@denext/desktop/picked-paths";
+import { createWebViewMedia, downloadEventOf } from "../packages/desktop/webview-downloads.ts";
 import {
   createWebView,
   type WebViewDownloadDone,
   type WebViewDownloadItem,
   type WebViewHandle,
-} from "../src/desktop/webview.ts";
-import { resetWebViewsForTesting } from "../src/desktop/webview.ts";
-import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
-import { isDesktopBridgeError } from "../src/desktop/client.ts";
+} from "@denext/desktop/webview";
+import { resetWebViewsForTesting } from "@denext/desktop/webview";
+import { resetDesktopBridgeForTesting } from "@denext/desktop/bridge-client";
+import { isDesktopBridgeError } from "@denext/desktop/client";
 import {
   createFakeDesktopRuntime,
   type FakeMethod,
@@ -422,7 +422,7 @@ async function backendView(opts: { answerMs?: number } = {}) {
       return v;
     },
   });
-  const { createWebViewHost } = await import("../src/desktop/caps/webview.ts");
+  const { createWebViewHost } = await import("../packages/desktop/caps/webview.ts");
   const host = createWebViewHost({
     window: win as never,
     api: { webViewCapabilities: () => CAPS },

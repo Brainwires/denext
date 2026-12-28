@@ -54,7 +54,8 @@ on:
       - "packages/runtime/**"
       - "src/mobile/**"
       - "packages/mobile/**"
-      - "src/desktop/register-bridge.ts"
+      - "packages/desktop/register-bridge.ts"
+      - "packages/desktop/window.ts"
       - "src/desktop/window.ts"
       - "src/navigation/sheet.ts" # the iOS sheet modal's swipe-down drag
       - "src/jsx/jsx-runtime.ts"

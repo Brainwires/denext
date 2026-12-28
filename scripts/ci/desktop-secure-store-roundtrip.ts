@@ -12,7 +12,7 @@
  * @module
  */
 
-import { secureStoreCapability } from "../../src/desktop/caps/secure-store.ts";
+import { secureStoreCapability } from "@denext/desktop/caps/secure-store";
 
 const cap = secureStoreCapability({ service: `dev.denext.ci.${crypto.randomUUID()}` });
 const ctx = {
