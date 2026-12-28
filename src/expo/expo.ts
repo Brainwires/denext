@@ -53,7 +53,7 @@ import {
 import { type UUID, uuid } from "./internal/uuid.ts";
 import * as RN from "./internal/react-native.ts";
 import { nativeModule, nativeModuleName } from "@denext/mobile/native-module";
-import { nativeHostComponent } from "../react-native/native-modules.ts";
+import { nativeHostComponent } from "@denext/react-native/native-modules";
 
 export { CodedError, createPermissionHook, PermissionStatus, UnavailabilityError, uuid };
 export type { PermissionExpiration, PermissionHookOptions, PermissionResponse, Subscription };

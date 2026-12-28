@@ -204,7 +204,7 @@ entry = [
   # (`denext/react-native-compat/<name>`, src/build/react-native-aliases.ts) that an app reaches by
   # importing the npm package they stand in for, so each export is that package's public API
   # (the `src/expo/*` shims are entry points through deno.json's exports).
-  "src/react-native-compat/*.ts",
+  "packages/react-native/compat/*.ts",
   # `lists: "denext"`'s DOM list modules (src/build/dom-lists.ts): prebuilt runtime entries
   # (`denext/lists/<name>`) an app reaches by importing the package they stand in for
   # (`@legendapp/list/react`), so each export is that package's public API.

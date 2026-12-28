@@ -19,7 +19,7 @@ import * as SMS from "../src/expo/sms.ts";
 import * as Speech from "../src/expo/speech.ts";
 import * as Sensors from "../src/expo/sensors.ts";
 import { getWorkletContext, GLView, type GLViewHandle } from "../src/expo/gl.ts";
-import { gradientImageOf } from "../src/react-native-compat/masked-view.ts";
+import { gradientImageOf } from "@denext/react-native/compat/masked-view";
 import { FakeElement } from "./helpers/dom.ts";
 import {
   type Any,

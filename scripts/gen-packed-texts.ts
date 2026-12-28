@@ -5,7 +5,7 @@
 //   src/build/dev-server/dev-scripts.packed.ts     the dev console capture and reload scripts
 //   src/build/fallow-texts.packed.ts               the `denext fallow init` texts (src/build/fallow-texts.ts)
 //   src/expo/manifest-data.packed.ts               EXPO_SHIMS (src/expo/manifest-data.ts)
-//   src/react-native-compat/manifest-data.packed.ts COMMUNITY_ALIASES (…/manifest-data.ts)
+//   packages/react-native/compat/manifest-data.packed.ts COMMUNITY_ALIASES (…/manifest-data.ts)
 //
 //   deno task gen:packed-texts
 //
@@ -148,13 +148,13 @@ export const PACKED_MODULES: readonly PackedModule[] = [
     ],
   },
   {
-    out: "src/react-native-compat/manifest-data.packed.ts",
-    sources: ["src/react-native-compat/manifest-data.ts"],
+    out: "packages/react-native/compat/manifest-data.packed.ts",
+    sources: ["packages/react-native/compat/manifest-data.ts"],
     about: "the community React Native package manifest",
     typeImports: ['import type { CommunityAlias } from "./manifest.ts";'],
     values: [
       reexport(
-        "src/react-native-compat/manifest-data.ts",
+        "packages/react-native/compat/manifest-data.ts",
         "COMMUNITY_ALIASES",
         "Every community package React Native mode aliases, by package name.",
         "Readonly<Record<string, CommunityAlias>>",
@@ -213,7 +213,11 @@ export async function render(mod: PackedModule): Promise<string> {
   for (const v of mod.values) values[v.name] = storable(v.name, await v.value());
   const packedText = relative(dirname(join(ROOT, mod.out)), join(ROOT, "src/build/packed-text.ts"))
     .replaceAll("\\", "/");
-  const spec = packedText.startsWith(".") ? packedText : `./${packedText}`;
+  const spec = mod.out.startsWith("packages/")
+    ? "@denext/runtime/packed-text"
+    : packedText.startsWith(".")
+    ? packedText
+    : `./${packedText}`;
   const packed = JSON.stringify(packText(JSON.stringify(values)));
   const source = isDataModule(values)
     ? lazySource(mod, values, spec, packed)

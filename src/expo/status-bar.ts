@@ -28,7 +28,7 @@ import { watchScheme } from "@denext/mobile/system-bars";
 import {
   StatusBar as NativeStatusBar,
   type StatusBarStyle as BarStyle,
-} from "../react-native/status-bar.ts";
+} from "@denext/react-native/status-bar";
 
 /** The status bar content's color. */
 export type StatusBarStyle = "auto" | "inverted" | "light" | "dark";

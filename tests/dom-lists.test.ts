@@ -27,8 +27,8 @@ import {
   useIsLastItem,
   useRecyclingState,
 } from "../src/lists/legend-list.ts";
-import { isScrollerAttribute } from "../src/react-native/legend-list.ts";
-import { scrollVelocity } from "../src/react-native/lists/legend-render.ts";
+import { isScrollerAttribute } from "@denext/react-native/legend-list";
+import { scrollVelocity } from "../packages/react-native/lists/legend-render.ts";
 import { denextListSurfaces, listGaps } from "../scripts/parity/native/lists.ts";
 import { fireEventOn } from "../src/testing/dom.ts";
 import { all, measureAll, scrollerOf, scrollTo, withRO } from "./helpers/virtual-list.ts";

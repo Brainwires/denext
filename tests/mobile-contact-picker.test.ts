@@ -8,7 +8,7 @@ import {
   contactPickerSupported,
   pickContact,
 } from "@denext/mobile/contact-picker";
-import { openContactPicker } from "../src/react-native-compat/permissions.ts";
+import { openContactPicker } from "../packages/react-native/compat/permissions.ts";
 import { presentContactPickerAsync } from "../src/expo/contacts.ts";
 import { fakePlugin, inShell, withGlobals } from "./helpers/mobile-fakes.ts";
 

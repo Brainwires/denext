@@ -13,7 +13,7 @@
 
 import { diffSurfaces, type Finding, formatReport } from "../diff.ts";
 import type { Baseline, Surface } from "../types.ts";
-import { DESKTOP_ALIASES } from "../../../src/react-native/desktop-manifest.ts";
+import { DESKTOP_ALIASES } from "@denext/react-native/desktop-manifest";
 import { rnBundleSurface } from "./bundle.ts";
 import { captureReal } from "./capture.ts";
 import { desktopBaselinePath } from "./spec.ts";

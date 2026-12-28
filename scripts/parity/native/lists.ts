@@ -24,7 +24,7 @@
 // policy pattern below, or is named by a documented `LIST_WAIVERS` entry (waivers.ts). Extra
 // adapter names are reported, never a failure.
 
-import { LIST_PACKAGES } from "../../../src/react-native/lists/manifest.ts";
+import { LIST_PACKAGES } from "@denext/react-native/lists/manifest";
 import { boundedDeno } from "../../deno-doc.ts";
 import { npmInstall } from "./shared.ts";
 import { LIST_WAIVERS, type ListWaiver } from "./waivers.ts";
@@ -106,28 +106,28 @@ const DENEXT: Record<
   { file: string; props?: string; ref?: string; pkg?: string; module?: string }
 > = {
   "react-native#FlatList": {
-    file: "src/react-native/lists/types.ts",
+    file: "packages/react-native/lists/types.ts",
     props: "FlatListProps",
     ref: "FlatListRef",
   },
   "react-native#SectionList": {
-    file: "src/react-native/lists/types.ts",
+    file: "packages/react-native/lists/types.ts",
     props: "SectionListProps",
     ref: "SectionListRef",
   },
   "react-native#VirtualizedList": {
-    file: "src/react-native/lists/types.ts",
+    file: "packages/react-native/lists/types.ts",
     props: "VirtualizedListProps",
     ref: "VirtualizedListRef",
   },
   "@shopify/flash-list#FlashList": {
-    file: "src/react-native/flash-list.ts",
+    file: "packages/react-native/flash-list.ts",
     props: "FlashListProps",
     ref: "FlashListRef",
   },
   "@shopify/flash-list": { file: "", pkg: "@shopify/flash-list" },
   "@legendapp/list#LegendList": {
-    file: "src/react-native/legend-list.ts",
+    file: "packages/react-native/legend-list.ts",
     props: "LegendListProps",
     ref: "LegendListRef",
   },

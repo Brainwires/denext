@@ -98,14 +98,14 @@ import {
   ensureHiddenScrollbarRule,
   HIDE_SCROLLBAR_CLASS,
   resolveStyle,
-} from "../src/react-native/lists/style.ts";
+} from "../packages/react-native/lists/style.ts";
 import {
   afterFrames,
   layoutOf,
   packedCoreProps,
   stickyTracker,
-} from "../src/react-native/lists/kit.ts";
-import { packItems } from "../src/react-native/lists/grid.ts";
+} from "../packages/react-native/lists/kit.ts";
+import { packItems } from "../packages/react-native/lists/grid.ts";
 import {
   createFlashList,
   type FlashListRef,
@@ -114,10 +114,10 @@ import {
   useFlashRecyclingState,
   useLayoutState,
   useMappingHelper,
-} from "../src/react-native/flash-list.ts";
-import type { ListPrimitives } from "../src/react-native/lists/types.ts";
-import { Linking } from "../src/react-native/linking.ts";
-import { Clipboard, Share, Vibration } from "../src/react-native/device-apis.ts";
+} from "@denext/react-native/flash-list";
+import type { ListPrimitives } from "../packages/react-native/lists/types.ts";
+import { Linking } from "@denext/react-native/linking";
+import { Clipboard, Share, Vibration } from "../packages/react-native/device-apis.ts";
 
 // 18-21: packages/tanstack-start/*
 import { coversServerFns, scanServerFns } from "../packages/tanstack-start/src/server-fns.ts";

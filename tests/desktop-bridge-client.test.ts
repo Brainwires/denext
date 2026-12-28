@@ -341,3 +341,9 @@ Deno.test("events: the stream reconnects at once on `online`, and on becoming vi
     else g.document = prevDocument;
   }
 });
+
+Deno.test("register-bridge: loadDesktopClient lazily loads src/desktop/client.ts", async () => {
+  const { loadDesktopClient } = await import("@denext/mobile/desktop-branch");
+  const mod = await loadDesktopClient();
+  assertEquals(typeof mod.desktopExtension, "function");
+});

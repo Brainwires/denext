@@ -25,7 +25,7 @@ import {
   withImageStatics,
   withStyleSheetStatics,
 } from "../src/react-native/mod.ts";
-import { resetStyleAttributePreprocessorsForTesting } from "../src/react-native/style-attributes.ts";
+import { resetStyleAttributePreprocessorsForTesting } from "../packages/react-native/style-attributes.ts";
 import {
   withStyleAttributePreprocessing,
   wrapDefaultExport,

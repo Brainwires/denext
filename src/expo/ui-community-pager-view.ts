@@ -28,4 +28,4 @@ export {
   type PagerViewProps,
   type PageScrollStateChangedNativeEvent as PageScrollStateChangedEvent,
   type PageScrollStateChangedNativeEventData as PageScrollStateChangedEventData,
-} from "../react-native-compat/pager-view.ts";
+} from "@denext/react-native/compat/pager-view";

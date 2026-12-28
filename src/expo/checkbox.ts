@@ -18,7 +18,7 @@
  * @module
  */
 
-import { gradientColor } from "../react-native-compat/linear-gradient.ts";
+import { gradientColor } from "@denext/react-native/compat/linear-gradient";
 import { h } from "../jsx/jsx-runtime.ts";
 import type { VNode } from "../jsx/types.ts";
 import { hostView, viewStyle } from "./internal/common.ts";

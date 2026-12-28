@@ -39,7 +39,7 @@ import type { HistorySource } from "../src/navigation/history-source.ts";
 import { Image } from "../src/expo/image.ts";
 import { SwipeableRow } from "@denext/mobile/swipe-row";
 import { createDeployContext } from "../src/build/deploy-run.ts";
-import { drawerNavigatorExports } from "../src/react-native-compat/drawer.ts";
+import { drawerNavigatorExports } from "../packages/react-native/compat/drawer.ts";
 import { type FakeElement, makeDom } from "./helpers/dom.ts";
 import { fakePlugin, inShell, settle, withGlobals } from "./helpers/mobile-fakes.ts";
 

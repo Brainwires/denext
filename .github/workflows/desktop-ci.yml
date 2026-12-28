@@ -129,7 +129,8 @@ on:
       - "src/client/live-client.ts"
       - "src/mobile/**"
       - "packages/mobile/**"
-      - "src/react-native/desktop*.ts"
+      - "packages/react-native/desktop*.ts"
+      - "packages/react-native/mod.ts"
       # The CLI, build and testing modules the desktop tests import directly (the tests drive the
       # desktop verbs through the CLI's registry and render with denext/testing).
       # tests/workflow-path-filters.test.ts fails when a direct import of the tests, the scripts or

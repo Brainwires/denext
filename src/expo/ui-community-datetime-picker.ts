@@ -16,7 +16,7 @@
  * @module
  */
 
-import DateTimePicker from "../react-native-compat/datetimepicker.ts";
+import DateTimePicker from "@denext/react-native/compat/datetimepicker";
 
 export {
   type ButtonType,
@@ -25,6 +25,6 @@ export {
   type DateTimePickerMode,
   type DateTimePickerProps,
   type EvtTypes,
-} from "../react-native-compat/datetimepicker.ts";
+} from "@denext/react-native/compat/datetimepicker";
 export { DateTimePicker };
 export default DateTimePicker;

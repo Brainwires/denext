@@ -5,7 +5,7 @@
 // one scripts/gen-rn-community-docs.ts generates.
 
 import { assert, assertEquals } from "@std/assert";
-import { COMMUNITY_ALIASES, type CommunityAlias } from "../src/react-native-compat/manifest.ts";
+import { COMMUNITY_ALIASES, type CommunityAlias } from "@denext/react-native/compat/manifest";
 import { MOBILE_CAPABILITIES } from "../src/build/mobile-capabilities.ts";
 import {
   communityPackagesTable,
@@ -14,7 +14,7 @@ import {
   tableCells,
 } from "../scripts/gen-rn-community-docs.ts";
 
-const COMPAT_DIR = new URL("../src/react-native-compat/", import.meta.url);
+const COMPAT_DIR = new URL("../packages/react-native/compat/", import.meta.url);
 
 /** The entry's data: an exact pin, a status, docs, and real capabilities. */
 function checkEntryData(pkg: string, alias: CommunityAlias): void {
@@ -52,7 +52,10 @@ Deno.test("community manifest: every stand-in module has an entry", async () => 
     if (!entry.isFile || !entry.name.endsWith(".ts")) continue;
     // The manifest itself: its public module, the hand-written data and the packed copy.
     if (/^manifest(?:-data(?:\.packed)?)?\.ts$/.test(entry.name)) continue;
-    assert(modules.has(`./${entry.name}`), `src/react-native-compat/${entry.name} has no entry`);
+    assert(
+      modules.has(`./${entry.name}`),
+      `packages/react-native/compat/${entry.name} has no entry`,
+    );
   }
 });
 

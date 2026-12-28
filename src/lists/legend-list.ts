@@ -26,8 +26,8 @@ import {
   createLegendList,
   type LegendListProps,
   type LegendListRef,
-} from "../react-native/legend-list.ts";
-import { type LayoutEventLike, observeLayout } from "../react-native/lists/virtualized.ts";
+} from "@denext/react-native/legend-list";
+import { type LayoutEventLike, observeLayout } from "@denext/react-native/lists/virtualized";
 
 export {
   useAdaptiveRender,
@@ -39,7 +39,7 @@ export {
   useSyncLayout,
   useViewability,
   useViewabilityAmount,
-} from "../react-native/legend-list.ts";
+} from "@denext/react-native/legend-list";
 
 /** A CSS style object (`React.CSSProperties`). */
 export type CSSStyle = Readonly<Record<string, string | number | undefined>>;

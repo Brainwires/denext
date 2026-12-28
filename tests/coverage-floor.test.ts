@@ -98,8 +98,8 @@ Deno.test("flooredFiles: src/desktop recursively, plus the named desktop files e
         "packages/mobile/open-file.ts",
         "packages/mobile/notification-trigger.ts",
         "packages/mobile/haptics.ts",
-        "src/react-native/desktop.ts",
-        "src/react-native/web.ts",
+        "packages/react-native/desktop.ts",
+        "packages/react-native/web.ts",
       ]
     ) {
       await Deno.mkdir(join(root, f, ".."), { recursive: true });
@@ -109,6 +109,7 @@ Deno.test("flooredFiles: src/desktop recursively, plus the named desktop files e
       "packages/mobile/desktop-queue.ts",
       "packages/mobile/notification-trigger.ts",
       "packages/mobile/open-file.ts",
+      "packages/react-native/desktop.ts",
       "src/build/app-update.ts",
       "src/build/desktop-runtime.ts",
       "src/build/desktop.ts",
@@ -119,7 +120,6 @@ Deno.test("flooredFiles: src/desktop recursively, plus the named desktop files e
       "src/cli/commands/desktop.ts",
       "src/desktop/a.ts",
       "src/desktop/caps/b.ts",
-      "src/react-native/desktop.ts",
     ]);
   } finally {
     await Deno.remove(root, { recursive: true });

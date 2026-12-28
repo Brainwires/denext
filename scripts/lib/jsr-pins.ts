@@ -19,6 +19,7 @@ export const RUNTIME_MEMBERS: readonly string[] = [
   "mobile",
   "og",
   "photon",
+  "react-native",
   "runtime",
   "virtual",
 ];

@@ -41,7 +41,7 @@ import {
   WebView,
   webViewDocument,
   type WebViewHandle,
-} from "../src/react-native-compat/webview.ts";
+} from "../packages/react-native/compat/webview.ts";
 import {
   NativeViewTracker,
   type TrackedSlot,

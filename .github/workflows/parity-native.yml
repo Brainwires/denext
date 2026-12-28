@@ -25,8 +25,8 @@ on:
     branches: [main, development]
     paths:
       - "src/react-native/**"
+      - "packages/react-native/**"
       - "src/lists/**"
-      - "src/react-native-compat/**"
       - "src/expo/**"
       - "src/build/react-native*.ts"
       - "src/build/expo*.ts"
@@ -50,6 +50,7 @@ on:
       - "src/server/config.ts"
       - "src/build/next-auth-providers.ts" # the provider ids scripts/parity/spec.ts lists
       - "packages/virtual/**"
+      - "packages/runtime/**"
       - "src/mobile/**"
       - "packages/mobile/**"
       - "src/desktop/register-bridge.ts"

@@ -6,7 +6,7 @@ import { assertEquals } from "@std/assert";
 import { act } from "../src/client/reconciler.ts";
 import { h } from "../src/jsx/jsx-runtime.ts";
 import { setStatusBarHidden, setStatusBarStyle, StatusBar } from "../src/expo/status-bar.ts";
-import { resetStatusBarForTesting } from "../src/react-native/status-bar.ts";
+import { resetStatusBarForTesting } from "@denext/react-native/status-bar";
 import { makeDom } from "./helpers/dom.ts";
 import {
   type Any,

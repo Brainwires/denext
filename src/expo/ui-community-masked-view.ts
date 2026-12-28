@@ -20,4 +20,4 @@ export {
   MaskedView,
   MaskedView as default,
   type MaskedViewProps,
-} from "../react-native-compat/masked-view.ts";
+} from "@denext/react-native/compat/masked-view";

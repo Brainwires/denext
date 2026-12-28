@@ -21,10 +21,10 @@ const REPO = fromFileUrl(new URL("../", import.meta.url));
 /** The readers of src/build/packed-text.ts that decode nothing until a value is read. */
 const LAZY_READERS = new Set(["lazyPack", "packedObject", "packedRecords", "PackLayout"]);
 
-/** The names a module imports from src/build/packed-text.ts (empty when it imports none). */
+/** The names a module imports from packed-text (empty when it imports none). */
 function packedTextImports(source: string): string[] {
   const names: string[] = [];
-  const re = /import\s*(?:type\s*)?\{([^}]*)\}\s*from\s*"[^"]*\/packed-text\.ts"/g;
+  const re = /import\s*(?:type\s*)?\{([^}]*)\}\s*from\s*"[^"]*\/packed-text(?:\.ts)?"/g;
   for (const m of source.matchAll(re)) {
     for (const part of m[1].split(",")) {
       const name = part.trim().replace(/^type\s+/, "").split(/\s+as\s+/)[0];
@@ -51,7 +51,10 @@ Deno.test({
     "the desktop runtime imports a CLI verb, whose spec decodes the packed verb table",
   );
   const readers = graph.modules.filter((m) =>
-    m.dependencies?.some((d) => d.code?.specifier?.endsWith("/src/build/packed-text.ts"))
+    m.dependencies?.some((d) =>
+      d.code?.specifier?.endsWith("/src/build/packed-text.ts") ||
+      d.code?.specifier?.endsWith("/packages/runtime/packed-text.ts")
+    )
   );
   const eager: string[] = [];
   for (const m of readers) {
@@ -97,7 +100,7 @@ Deno.test("packedObject: keys without a decode; the first value read decodes the
 Deno.test("the React Native and expo manifests decode nothing when imported", async () => {
   for (
     const path of [
-      "../src/react-native-compat/manifest-data.packed.ts",
+      "../packages/react-native/compat/manifest-data.packed.ts",
       "../src/expo/manifest-data.packed.ts",
     ]
   ) {

@@ -16,8 +16,8 @@ import { DEV_LOG_PATH } from "../src/build/dev-server/state.ts";
 import * as packageScripts from "../src/build/desktop-package-scripts.ts";
 import { EXPO_SHIMS } from "../src/expo/manifest.ts";
 import { EXPO_SHIMS as EXPO_SHIMS_SOURCE } from "../src/expo/manifest-data.ts";
-import { COMMUNITY_ALIASES } from "../src/react-native-compat/manifest.ts";
-import { COMMUNITY_ALIASES as COMMUNITY_ALIASES_SOURCE } from "../src/react-native-compat/manifest-data.ts";
+import { COMMUNITY_ALIASES } from "@denext/react-native/compat/manifest";
+import { COMMUNITY_ALIASES as COMMUNITY_ALIASES_SOURCE } from "../packages/react-native/compat/manifest-data.ts";
 
 const ROOT = fromFileUrl(new URL("../", import.meta.url));
 
@@ -75,7 +75,7 @@ Deno.test("packed texts: the consumers read the packed copies", async () => {
       ["src/build/spa/dev-reload-script.ts", "../dev-server/dev-scripts.packed.ts"],
       ["src/build/fallow-template.ts", "./fallow-texts.packed.ts"],
       ["src/expo/manifest.ts", "./manifest-data.packed.ts"],
-      ["src/react-native-compat/manifest.ts", "./manifest-data.packed.ts"],
+      ["packages/react-native/compat/manifest.ts", "./manifest-data.packed.ts"],
     ]
   ) {
     assertStringIncludes(await Deno.readTextFile(join(ROOT, consumer)), `"${packed}"`, consumer);
@@ -86,6 +86,20 @@ Deno.test("packed texts: only the packed copies are published", async () => {
   const files = await publishedFiles();
   if (!files) return; // not a git checkout
   for (const mod of PACKED_MODULES) {
+    if (mod.out.startsWith("packages/")) {
+      const [, pkg, ...rest] = mod.out.split("/");
+      const relOut = rest.join("/");
+      const pkgDeno = JSON.parse(
+        await Deno.readTextFile(join(ROOT, "packages", pkg, "deno.json")),
+      ) as { publish?: { include?: string[] } };
+      const inc = new Set(pkgDeno.publish?.include ?? []);
+      assert(inc.has(relOut), `${mod.out} is not in packages/${pkg}/deno.json publish.include`);
+      for (const source of mod.sources) {
+        const relSrc = source.replace(`packages/${pkg}/`, "");
+        assert(!inc.has(relSrc), `${source} is in packages/${pkg}/deno.json publish.include`);
+      }
+      continue;
+    }
     assert(files.has(mod.out), `${mod.out} is not published`);
     for (const source of mod.sources) assert(!files.has(source), `${source} is published`);
   }

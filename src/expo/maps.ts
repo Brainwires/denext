@@ -45,7 +45,7 @@ import {
   type NativeMapMarker,
   type NativeMapRegion,
   setNativeMapRegion,
-} from "./internal/map-view.ts";
+} from "@denext/react-native/compat/internal/map-view";
 import { nativeViewError, warnNativeView } from "./internal/native-view.ts";
 import { getForegroundPermissionsAsync, requestForegroundPermissionsAsync } from "./location.ts";
 

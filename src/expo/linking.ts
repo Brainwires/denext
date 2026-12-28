@@ -25,7 +25,7 @@ import { nativePlatform, openExternal } from "@denext/mobile/bridge";
 import { onDeepLink } from "@denext/mobile/deep-link";
 import { openAppSettings } from "@denext/mobile/permissions";
 import { nativePlugin } from "@denext/mobile/plugin";
-import { Linking as RNLinking } from "../react-native/linking.ts";
+import { Linking as RNLinking } from "@denext/react-native/linking";
 import {
   expoConfigGlobal,
   type Subscription,

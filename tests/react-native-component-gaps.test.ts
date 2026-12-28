@@ -16,14 +16,14 @@ import {
   withScrollViewProps,
   withTextProps,
 } from "../src/react-native/mod.ts";
-import { overscrollStyle, scrollToStart } from "../src/react-native/scroll-view.ts";
-import { fitFontScale } from "../src/react-native/text-fit.ts";
-import { endRipple, rippleGeometry, startRipple } from "../src/react-native/pressable.ts";
+import { overscrollStyle, scrollToStart } from "../packages/react-native/scroll-view.ts";
+import { fitFontScale } from "../packages/react-native/text-fit.ts";
+import { endRipple, rippleGeometry, startRipple } from "../packages/react-native/pressable.ts";
 import { resetBackForTesting } from "@denext/mobile/back-handler";
 import {
   createTouchableNativeFeedback,
   rippleConfigOf,
-} from "../src/react-native/touchable-native-feedback.ts";
+} from "../packages/react-native/touchable-native-feedback.ts";
 import { fakePlugin, inShell, settle } from "./helpers/mobile-fakes.ts";
 
 // ---- Modal -------------------------------------------------------------------------------------

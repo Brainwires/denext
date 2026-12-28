@@ -27,7 +27,7 @@ export {
   MenuView,
   MenuView as default,
   type NativeActionEvent,
-} from "../react-native-compat/menu.ts";
+} from "@denext/react-native/compat/menu";
 
 /** A menu action's selection state. */
 export type MenuState = "on" | "off";

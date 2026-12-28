@@ -87,6 +87,10 @@ Deno.test("React Native mode: the gap shims resolve, build, and load without thr
           const path = sources.get(args.path);
           return path ? { path } : { errors: [{ text: `no shim for ${args.path}` }] };
         });
+        build.onResolve(
+          { filter: /^@denext\/(?:runtime|mobile|virtual|react-native)(?:\/|$)/ },
+          (args) => ({ path: fromFileUrl(import.meta.resolve(args.path)) }),
+        );
       },
     };
     const result = await esbuild.build({

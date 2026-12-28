@@ -13,11 +13,11 @@ import RNMapView, {
   type MapViewRef,
   Marker,
   zoomForDelta,
-} from "../src/react-native-compat/maps.ts";
-import RNVideo, { type VideoRef } from "../src/react-native-compat/video.ts";
+} from "../packages/react-native/compat/maps.ts";
+import RNVideo, { type VideoRef } from "../packages/react-native/compat/video.ts";
 import { pageTracker, type TrackerEnv } from "../packages/mobile/native-view-tracker.ts";
 import { resetNativeViewWarningsForTesting } from "../src/expo/internal/native-view.ts";
-import { getViewManagerConfig, nativeHostComponent } from "../src/react-native/native-modules.ts";
+import { getViewManagerConfig, nativeHostComponent } from "@denext/react-native/native-modules";
 // What React Native mode's build calls on react-native-web's UIManager, and what its
 // codegenNativeCommands dispatch through (the overlay entry's).
 import { dispatchViewManagerCommand, withViewManagerCommands } from "../src/react-native/mod.ts";

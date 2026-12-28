@@ -24,7 +24,7 @@ import {
   RootTagContext,
   ToastAndroid,
 } from "../src/react-native/mod.ts";
-import { resetToastAndroidForTesting } from "../src/react-native/toast-android.ts";
+import { resetToastAndroidForTesting } from "../packages/react-native/toast-android.ts";
 import { type FakeElement, makeDom } from "./helpers/dom.ts";
 import {
   type Any,

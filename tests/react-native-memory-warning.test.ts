@@ -12,7 +12,7 @@ import {
   AppState,
   MEMORY_WARNING_EVENT,
   resetAppStateForTesting,
-} from "../src/react-native/app-state.ts";
+} from "../packages/react-native/app-state.ts";
 import {
   MEMORY_WARNING_INSTALL,
   MEMORY_WARNING_SWIFT,

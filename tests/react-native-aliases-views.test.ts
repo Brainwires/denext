@@ -13,15 +13,18 @@ import {
   gradientColor,
   LinearGradient,
   linearGradientCss,
-} from "../src/react-native-compat/linear-gradient.ts";
-import { BlurView, VibrancyView } from "../src/react-native-compat/blur.ts";
-import { fromInputValue, toInputValue } from "../src/react-native-compat/internal/date-input.ts";
+} from "@denext/react-native/compat/linear-gradient";
+import { BlurView, VibrancyView } from "../packages/react-native/compat/blur.ts";
+import {
+  fromInputValue,
+  toInputValue,
+} from "../packages/react-native/compat/internal/date-input.ts";
 import DateTimePicker, {
   createDateTimeSetEvtParams,
   DateTimePickerAndroid,
   type DateTimePickerEvent,
-} from "../src/react-native-compat/datetimepicker.ts";
-import DatePicker from "../src/react-native-compat/date-picker.ts";
+} from "@denext/react-native/compat/datetimepicker";
+import DatePicker from "../packages/react-native/compat/date-picker.ts";
 import {
   KeyboardAwareScrollView,
   KeyboardController,
@@ -33,7 +36,7 @@ import {
   useKeyboardHandler,
   useKeyboardState,
   useReanimatedKeyboardAnimation,
-} from "../src/react-native-compat/keyboard-controller.ts";
+} from "../packages/react-native/compat/keyboard-controller.ts";
 import { makeDom } from "./helpers/dom.ts";
 import {
   type Any,

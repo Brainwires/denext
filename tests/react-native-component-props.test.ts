@@ -22,17 +22,22 @@ import {
   type LayoutElement,
   textLayoutLines,
   truncateToFit,
-} from "../src/react-native/text-layout.ts";
+} from "../packages/react-native/text-layout.ts";
 import {
   captureAnchor,
   insetStyle,
   keyboardCover,
   restoreAnchor,
   type ScrollNode,
-} from "../src/react-native/scroll-view.ts";
-import { imageFade, imageProps, parseSrcSet, pickSource } from "../src/react-native/image-props.ts";
-import { switchProps } from "../src/react-native/switch.ts";
-import { attachSheetSwipe, modalFrame } from "../src/react-native/modal.ts";
+} from "../packages/react-native/scroll-view.ts";
+import {
+  imageFade,
+  imageProps,
+  parseSrcSet,
+  pickSource,
+} from "../packages/react-native/image-props.ts";
+import { switchProps } from "../packages/react-native/switch.ts";
+import { attachSheetSwipe, modalFrame } from "../packages/react-native/modal.ts";
 import { inShell, settle, withGlobals } from "./helpers/mobile-fakes.ts";
 
 /** A component stand-in that records its props and hands its ref `node`. */

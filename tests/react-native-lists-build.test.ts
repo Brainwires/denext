@@ -12,7 +12,7 @@ import * as esbuild from "../src/build/esbuild/mod.ts";
 import { reactNativeBundleOptions } from "../src/build/react-native.ts";
 import { listModuleSource, listPackageSource } from "../src/build/react-native-lists.ts";
 import { runtimeEntryPoints } from "../src/build/next-compat.ts";
-import { LIST_PACKAGES, RN_LIST_COMPONENTS } from "../src/react-native/lists/manifest.ts";
+import { LIST_PACKAGES, RN_LIST_COMPONENTS } from "@denext/react-native/lists/manifest";
 import type { DenextConfig } from "../src/server/config.ts";
 import { validateDenextConfig } from "../src/server/config-validate.ts";
 
@@ -219,8 +219,14 @@ Deno.test("listModuleSource / listPackageSource: ES and CommonJS shapes; the shi
   assertStringIncludes(flash, 'from "react-native"');
   assertStringIncludes(flash, "export const FlashList = /* @__PURE__ */ createFlashList(");
   const entries = runtimeEntryPoints("file:///fw/");
-  assertEquals(entries["react-native-flash-list"], "file:///fw/src/react-native/flash-list.ts");
-  assertEquals(entries["react-native-legend-list"], "file:///fw/src/react-native/legend-list.ts");
+  assertEquals(
+    entries["react-native-flash-list"],
+    "file:///fw/packages/react-native/flash-list.ts",
+  );
+  assertEquals(
+    entries["react-native-legend-list"],
+    "file:///fw/packages/react-native/legend-list.ts",
+  );
   assertEquals(Object.keys(LIST_PACKAGES).length, 4);
   const keyboard = listPackageSource(LIST_PACKAGES["@legendapp/list/keyboard"]);
   assertStringIncludes(keyboard, 'import * as Reanimated from "react-native-reanimated";');

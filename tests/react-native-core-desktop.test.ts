@@ -12,7 +12,7 @@ import { reactNativeBundleOptions } from "../src/build/react-native.ts";
 import type { DenextConfig } from "../src/server/config.ts";
 import { validateDenextConfig } from "../src/server/config-validate.ts";
 import { desktopEntrySource } from "../src/build/react-native-desktop.ts";
-import { DESKTOP_ALIASES } from "../src/react-native/desktop-manifest.ts";
+import { DESKTOP_ALIASES } from "@denext/react-native/desktop-manifest";
 import {
   AppTheme,
   ColorWithSystemEffectMacOS,

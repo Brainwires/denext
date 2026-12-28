@@ -29,7 +29,7 @@ import {
   flattenStyle,
   resetFontScalingForTesting,
   scaledTextStyle,
-} from "../src/react-native/font-scaling.ts";
+} from "../packages/react-native/font-scaling.ts";
 import { resetFontScaleForTesting } from "@denext/mobile/accessibility";
 import {
   imageScaleModule,

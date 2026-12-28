@@ -4,9 +4,9 @@
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { h } from "../src/jsx/jsx-runtime.ts";
-import { gradientImageOf, MaskedView } from "../src/react-native-compat/masked-view.ts";
-import { LinearGradient } from "../src/react-native-compat/linear-gradient.ts";
-import { type MenuAction, menuItems, MenuView } from "../src/react-native-compat/menu.ts";
+import { gradientImageOf, MaskedView } from "@denext/react-native/compat/masked-view";
+import { LinearGradient } from "@denext/react-native/compat/linear-gradient";
+import { type MenuAction, menuItems, MenuView } from "@denext/react-native/compat/menu";
 import ExpoMaskedView from "../src/expo/ui-community-masked-view.ts";
 import { MenuView as ExpoMenuView } from "../src/expo/ui-community-menu.ts";
 import { type Any, fakePlugin, inShell, mount, settle } from "./helpers/mobile-fakes.ts";

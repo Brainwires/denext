@@ -19,7 +19,7 @@
 
 import { h } from "../jsx/jsx-runtime.ts";
 import type { VNode } from "../jsx/types.ts";
-import { LinearGradient as GradientView } from "../react-native-compat/linear-gradient.ts";
+import { LinearGradient as GradientView } from "@denext/react-native/compat/linear-gradient";
 
 /** A point as a tuple: `[x, y]`, each 0–1. */
 export type NativeLinearGradientPoint = [number, number];

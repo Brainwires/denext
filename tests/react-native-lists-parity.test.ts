@@ -18,7 +18,7 @@ import {
   createSectionList,
   createVirtualizedList,
 } from "../src/react-native/mod.ts";
-import type { FlatListRef, ListPrimitives } from "../src/react-native/lists/types.ts";
+import type { FlatListRef, ListPrimitives } from "../packages/react-native/lists/types.ts";
 import {
   autoScroll,
   type BenchmarkResult,
@@ -29,13 +29,13 @@ import {
   useBenchmark,
   useDataMultiplier,
   useFlatListBenchmark,
-} from "../src/react-native/flash-list.ts";
+} from "@denext/react-native/flash-list";
 import {
   type AnchoredEndSpaceReadyInfo,
   createLegendList,
   type LegendListMetrics,
-} from "../src/react-native/legend-list.ts";
-import { LIST_PACKAGES } from "../src/react-native/lists/manifest.ts";
+} from "@denext/react-native/legend-list";
+import { LIST_PACKAGES } from "@denext/react-native/lists/manifest";
 import { listPackageSource } from "../src/build/react-native-lists.ts";
 import { listGaps } from "../scripts/parity/native/lists.ts";
 import { LIST_WAIVERS } from "../scripts/parity/native/waivers.ts";

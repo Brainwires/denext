@@ -2538,6 +2538,7 @@
         ]
       },
       "jsr:@denext/photon@0.3.6": {},
+      "jsr:@denext/react-native@0.1.0": {},
       "jsr:@denext/react-router@0.5.0": {
         "dependencies": [
           "jsr:@denext/denext@^5.3.1",

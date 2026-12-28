@@ -109,8 +109,8 @@ const WORKFLOWS: FilteredWorkflow[] = [
     owned: [
       "scripts/parity/**",
       "src/react-native/**",
+      "packages/react-native/**",
       "src/lists/**",
-      "src/react-native-compat/**",
       "src/expo/**",
       "src/build/react-native*.ts",
       "src/build/expo*.ts",
@@ -262,8 +262,8 @@ for (const workflow of WORKFLOWS) {
 
 Deno.test("workflow path filters: a module missing from a filter is reported by its path", async () => {
   const parity = WORKFLOWS.find((w) => w.file.endsWith("parity-native.yml"))!;
-  const patterns = (await pushPaths(parity.file))!.filter((p) => p !== "src/runtime/hooks.ts");
-  assertEquals(await uncovered(parity, patterns), ["src/runtime/hooks.ts"]);
+  const patterns = (await pushPaths(parity.file))!.filter((p) => p !== "src/server/config.ts");
+  assertEquals(await uncovered(parity, patterns), ["src/server/config.ts"]);
 });
 
 Deno.test("workflow path filters: GitHub's paths semantics (globs, globstar, negation)", () => {

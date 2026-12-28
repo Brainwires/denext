@@ -12,7 +12,7 @@ import * as NavigationBar from "../src/expo/navigation-bar.ts";
 import * as ScreenCapture from "../src/expo/screen-capture.ts";
 import * as MediaLibrary from "../src/expo/media-library.ts";
 import * as MediaLibraryLegacy from "../src/expo/media-library-legacy.ts";
-import FastImage from "../src/react-native-compat/fast-image.ts";
+import FastImage from "../packages/react-native/compat/fast-image.ts";
 import {
   createTouchableNativeFeedback,
   DrawerLayoutAndroid,

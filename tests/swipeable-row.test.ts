@@ -24,8 +24,8 @@ import {
   type SwipeableRowHandle,
   type SwipeableRowProps,
 } from "@denext/mobile/swipe-row";
-import ReanimatedSwipeable from "../src/react-native-compat/gesture-handler-reanimated-swipeable.ts";
-import Swipeable from "../src/react-native-compat/gesture-handler-swipeable.ts";
+import ReanimatedSwipeable from "../packages/react-native/compat/gesture-handler-reanimated-swipeable.ts";
+import Swipeable from "../packages/react-native/compat/gesture-handler-swipeable.ts";
 
 // deno-lint-ignore no-explicit-any
 type Any = any;
