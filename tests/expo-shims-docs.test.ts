@@ -3,7 +3,7 @@
 // cannot leave the docs behind.
 
 import { assert, assertEquals } from "@std/assert";
-import { EXPO_SHIMS } from "../src/expo/manifest.ts";
+import { EXPO_SHIMS } from "@denext/expo/manifest";
 import {
   currentTable,
   DOCS_PAGE,

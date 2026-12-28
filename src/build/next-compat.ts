@@ -47,6 +47,7 @@ import {
   expoRuntimeFiles,
   isExpoBridgeImport,
 } from "./expo-shims.ts";
+import { EXPO_PACKAGE_URL } from "@denext/expo/package-root";
 import { REACT_NATIVE_PACKAGE_URL } from "@denext/react-native/package-root";
 import {
   communityRuntimeEntries,
@@ -445,15 +446,22 @@ function preactRuntimeEntries(u: EntryUrl): Record<string, string> {
 
 /** React Native mode's shims: `denext/expo/*`, the shell overlay, the lists and stand-ins. */
 function reactNativeRuntimeEntries(base: string, u: EntryUrl): Record<string, string> {
-  // When running from JSR (`/@denext/denext/<v>/`), `packages/react-native/*` lives in the
-  // sibling `@denext/react-native` package, not under `@denext/denext`.
-  const rn: EntryUrl = /\/@denext\/denext\/[^/]+\/$/.test(base)
+  // When running from JSR (`/@denext/denext/<v>/`), `packages/react-native/*` and
+  // `packages/expo/*` live in their sibling JSR packages, not under `@denext/denext`.
+  const isJsrCore = /\/@denext\/denext\/[^/]+\/$/.test(base);
+  const rn: EntryUrl = isJsrCore
     ? (rel) => new URL(rel.replace(/^packages\/react-native\//, ""), REACT_NATIVE_PACKAGE_URL).href
+    : u;
+  const expo: EntryUrl = isJsrCore
+    ? (rel) => new URL(rel.replace(/^packages\/expo\//, ""), EXPO_PACKAGE_URL).href
     : u;
   return {
     // The `denext/expo/*` shims (`expo-<name>`): React Native mode aliases `expo-*` to them,
     // and their hooks must share the one denext instance, as `denext/mobile`'s do.
-    ...expoRuntimeEntries(u),
+    ...expoRuntimeEntries(expo),
+    // Keep `expo-expo` routed through the core facade so `registerRootComponent` always has
+    // `createRoot` registered on `@denext/runtime/root-seam` even without `RN.AppRegistry`.
+    "expo-expo": u("src/expo/expo.ts"),
     // React Native mode's shell overlay (`denext/react-native`): the react-native-web modules
     // it replaces re-export from it (see react-native.ts), and its hooks share this instance.
     "react-native": u("src/react-native/mod.ts"),

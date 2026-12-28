@@ -4,16 +4,16 @@
 // faked Capacitor shell and on the web.
 
 import { assert, assertEquals, assertRejects } from "@std/assert";
-import * as LocalAuthentication from "../src/expo/local-authentication.ts";
-import * as Location from "../src/expo/location.ts";
-import * as AppleAuthentication from "../src/expo/apple-authentication.ts";
-import * as Notifications from "../src/expo/notifications.ts";
-import * as SecureStore from "../src/expo/secure-store.ts";
-import * as Linking from "../src/expo/linking.ts";
+import * as LocalAuthentication from "@denext/expo/local-authentication";
+import * as Location from "@denext/expo/location";
+import * as AppleAuthentication from "@denext/expo/apple-authentication";
+import * as Notifications from "@denext/expo/notifications";
+import * as SecureStore from "@denext/expo/secure-store";
+import * as Linking from "@denext/expo/linking";
 import { resetSocialLoginForTesting } from "@denext/mobile/social-login";
 import { resetLocalNotificationsForTesting } from "@denext/mobile/local-notifications";
 import { resetPushForTesting } from "@denext/mobile/push";
-import { type Any, fakePlugin, inShell, settle, withGlobals } from "./helpers/mobile-fakes.ts";
+import { type Any, fakePlugin, inShell, settle, withGlobals } from "../../mobile/tests/_fakes.ts";
 
 const BIO_METHODS = ["checkBiometry", "internalAuthenticate"];
 const LOCAL_METHODS = ["schedule", "getPending", "cancel", "registerActionTypes", "addListener"];

@@ -6,7 +6,7 @@
  * @module
  */
 
-import { useCallback, useEffect, useState } from "../../runtime/hooks.ts";
+import { useCallback, useEffect, useState } from "@denext/runtime/hooks";
 export {
   blurStyle,
   createEmitter,

@@ -101,7 +101,7 @@ Deno.test("the React Native and expo manifests decode nothing when imported", as
   for (
     const path of [
       "../packages/react-native/compat/manifest-data.packed.ts",
-      "../src/expo/manifest-data.packed.ts",
+      "../packages/expo/manifest-data.packed.ts",
     ]
   ) {
     const source = await Deno.readTextFile(fromFileUrl(new URL(path, import.meta.url)));

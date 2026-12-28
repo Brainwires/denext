@@ -13,7 +13,7 @@
  * @module
  */
 
-import type { VNodeType } from "../../jsx/types.ts";
+import type { VNodeType } from "@denext/runtime/jsx-types";
 
 /** The slice of React Native's `AppRegistry` that `registerRootComponent` uses. */
 export interface AppRegistryLike {
@@ -23,17 +23,7 @@ export interface AppRegistryLike {
   runApplication(appKey: string, parameters: { rootTag: unknown; initialProps?: unknown }): void;
 }
 
-/** The slice of React Native's `StyleSheet` the shims use. */
-export interface StyleSheetLike {
-  /** Merge a (possibly nested) style array into one object. */
-  flatten(style: unknown): Record<string, unknown> | undefined;
-}
-
-/** react-native-web's `View` in React Native mode; `undefined` here. */
-export const View: VNodeType | undefined = undefined;
 /** react-native-web's `Image` in React Native mode; `undefined` here. */
 export const Image: VNodeType | undefined = undefined;
 /** react-native-web's `AppRegistry` in React Native mode; `undefined` here. */
 export const AppRegistry: AppRegistryLike | undefined = undefined;
-/** react-native-web's `StyleSheet` in React Native mode; `undefined` here. */
-export const StyleSheet: StyleSheetLike | undefined = undefined;

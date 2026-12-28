@@ -131,6 +131,7 @@
           "npm:effect@^3.22.0"
         ]
       },
+      "jsr:@denext/expo@0.1.0": {},
       "jsr:@denext/graphql@0.7.1": {
         "dependencies": [
           "jsr:@denext/denext@^5.3.1",

@@ -112,6 +112,7 @@ const WORKFLOWS: FilteredWorkflow[] = [
       "packages/react-native/**",
       "src/lists/**",
       "src/expo/**",
+      "packages/expo/**",
       "src/build/react-native*.ts",
       "src/build/expo*.ts",
     ],

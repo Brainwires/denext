@@ -543,6 +543,7 @@
     "FRAGMENT:variable",
     "Fragment:variable",
     "FragmentComponent:typeAlias",
+    "FragmentInstance:interface",
     "FragmentProps:interface",
     "JSX:namespace",
     "h:function",
@@ -554,6 +555,7 @@
     "FRAGMENT:variable",
     "Fragment:variable",
     "FragmentComponent:typeAlias",
+    "FragmentInstance:interface",
     "FragmentProps:interface",
     "JSX:namespace",
     "h:function",
@@ -1480,8 +1482,8 @@
     "RequestOf:typeAlias",
     "RequiredKeys:typeAlias",
     "ResponseOf:typeAlias",
-    "Root:interface",
-    "RootOptions:interface",
+    "Root:typeAlias",
+    "RootOptions:typeAlias",
     "Router:interface",
     "RouterNavigateOptions:interface",
     "SearchOutput:typeAlias",
@@ -3559,7 +3561,7 @@
   ],
   "denext/expo/build-properties": [
     "PluginConfigType:interface",
-    "default:function",
+    "default:reference",
     "withBuildProperties:function"
   ],
   "denext/expo/calendar": [
@@ -3779,7 +3781,7 @@
     "Checkbox:function",
     "CheckboxEvent:interface",
     "CheckboxProps:interface",
-    "default:function"
+    "default:reference"
   ],
   "denext/expo/clipboard": [
     "ClipboardEvent:interface",
@@ -4065,7 +4067,6 @@
     "FileSystemEntry:class",
     "FileWriteOptions:interface",
     "PathInfo:interface",
-    "PathPart:typeAlias",
     "Paths:class",
     "RelocationOptions:interface",
     "UploadType:enum",
@@ -4757,7 +4758,6 @@
     "setOptions:function"
   ],
   "denext/expo/sqlite": [
-    "Lock:class",
     "SQLiteBindParams:typeAlias",
     "SQLiteBindValue:typeAlias",
     "SQLiteDatabase:class",
@@ -4816,18 +4816,18 @@
   ],
   "denext/expo/ui/community/datetime-picker": [
     "ButtonType:interface",
-    "DateTimePicker:function",
+    "DateTimePicker:reference",
     "DateTimePickerChangeEvent:interface",
     "DateTimePickerEvent:interface",
     "DateTimePickerMode:typeAlias",
     "DateTimePickerProps:interface",
     "EvtTypes:typeAlias",
-    "default:reference"
+    "default:function"
   ],
   "denext/expo/ui/community/masked-view": [
-    "MaskedView:function",
+    "MaskedView:reference",
     "MaskedViewProps:interface",
-    "default:reference"
+    "default:function"
   ],
   "denext/expo/ui/community/menu": [
     "MenuAction:interface",
@@ -4835,14 +4835,14 @@
     "MenuComponentProps:interface",
     "MenuComponentRef:interface",
     "MenuState:typeAlias",
-    "MenuView:function",
+    "MenuView:reference",
     "NativeActionEvent:interface",
-    "default:reference"
+    "default:function"
   ],
   "denext/expo/ui/community/pager-view": [
     "PageScrollStateChangedEvent:typeAlias",
     "PageScrollStateChangedEventData:interface",
-    "PagerView:function",
+    "PagerView:reference",
     "PagerViewEvent:interface",
     "PagerViewOnPageScrollEvent:typeAlias",
     "PagerViewOnPageScrollEventData:interface",
@@ -4850,7 +4850,7 @@
     "PagerViewOnPageSelectedEventData:interface",
     "PagerViewProps:interface",
     "PagerViewRef:interface",
-    "default:reference"
+    "default:function"
   ],
   "denext/expo/ui/jetpack-compose": [
     "AlertDialog:variable",
@@ -5596,7 +5596,7 @@
     "version:variable"
   ],
   "denext/react-dom/client": [
-    "Root:interface",
+    "Root:typeAlias",
     "createRoot:function",
     "default:variable",
     "hydrateRoot:function"
@@ -5685,6 +5685,7 @@
     "FRAGMENT:variable",
     "Fragment:variable",
     "FragmentComponent:typeAlias",
+    "FragmentInstance:interface",
     "FragmentProps:interface",
     "JSX:namespace",
     "h:function",
@@ -5696,6 +5697,7 @@
     "FRAGMENT:variable",
     "Fragment:variable",
     "FragmentComponent:typeAlias",
+    "FragmentInstance:interface",
     "FragmentProps:interface",
     "JSX:namespace",
     "h:function",

@@ -3,10 +3,10 @@
 // and expo-print (@capgo/capacitor-printer). Each runs in a faked Capacitor shell and on the web.
 
 import { assert, assertEquals, assertRejects, assertThrows } from "@std/assert";
-import * as IntentLauncher from "../src/expo/intent-launcher.ts";
-import * as Brightness from "../src/expo/brightness.ts";
-import * as Print from "../src/expo/print.ts";
-import { type Any, fakePlugin, inShell, withGlobals } from "./helpers/mobile-fakes.ts";
+import * as IntentLauncher from "@denext/expo/intent-launcher";
+import * as Brightness from "@denext/expo/brightness";
+import * as Print from "@denext/expo/print";
+import { type Any, fakePlugin, inShell, withGlobals } from "../../mobile/tests/_fakes.ts";
 
 // ---- expo-intent-launcher ------------------------------------------------------------------
 

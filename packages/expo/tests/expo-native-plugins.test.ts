@@ -6,11 +6,11 @@
 // events). Each runs in a faked shell with the pinned plugin and denext's beside it.
 
 import { assert, assertEquals, assertRejects, assertThrows } from "@std/assert";
-import * as Brightness from "../src/expo/brightness.ts";
-import * as Calendar from "../src/expo/calendar.ts";
-import * as Contacts from "../src/expo/contacts.ts";
-import * as Print from "../src/expo/print.ts";
-import { type Any, fakePlugin, inShell, settle } from "./helpers/mobile-fakes.ts";
+import * as Brightness from "@denext/expo/brightness";
+import * as Calendar from "@denext/expo/calendar";
+import * as Contacts from "@denext/expo/contacts";
+import * as Print from "@denext/expo/print";
+import { type Any, fakePlugin, inShell, settle } from "../../mobile/tests/_fakes.ts";
 
 const T0 = Date.UTC(2026, 9, 7, 12, 0, 0);
 const HOUR = 3_600_000;

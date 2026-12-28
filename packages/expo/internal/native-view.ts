@@ -8,9 +8,9 @@
  * @module
  */
 
-import { Fragment, h } from "../../jsx/jsx-runtime.ts";
-import type { VNode } from "../../jsx/types.ts";
-import { useRef } from "../../runtime/hooks.ts";
+import { Fragment, h } from "@denext/runtime/jsx-runtime";
+import type { VNode } from "@denext/runtime/jsx-types";
+import { useRef } from "@denext/runtime/hooks";
 import { hostView, viewStyle } from "./common.ts";
 
 /** How a stub component lays out what it renders. */

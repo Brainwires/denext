@@ -14,8 +14,8 @@ import { SPA_DEV_RELOAD } from "../src/build/spa/dev-reload-script.ts";
 import { consoleCaptureScript } from "../src/build/dev-server/console-capture-script.ts";
 import { DEV_LOG_PATH } from "../src/build/dev-server/state.ts";
 import * as packageScripts from "../src/build/desktop-package-scripts.ts";
-import { EXPO_SHIMS } from "../src/expo/manifest.ts";
-import { EXPO_SHIMS as EXPO_SHIMS_SOURCE } from "../src/expo/manifest-data.ts";
+import { EXPO_SHIMS } from "@denext/expo/manifest";
+import { EXPO_SHIMS as EXPO_SHIMS_SOURCE } from "../packages/expo/manifest-data.ts";
 import { COMMUNITY_ALIASES } from "@denext/react-native/compat/manifest";
 import { COMMUNITY_ALIASES as COMMUNITY_ALIASES_SOURCE } from "../packages/react-native/compat/manifest-data.ts";
 
@@ -74,7 +74,7 @@ Deno.test("packed texts: the consumers read the packed copies", async () => {
       ["src/build/dev-server.ts", "./dev-server/dev-scripts.packed.ts"],
       ["src/build/spa/dev-reload-script.ts", "../dev-server/dev-scripts.packed.ts"],
       ["src/build/fallow-template.ts", "./fallow-texts.packed.ts"],
-      ["src/expo/manifest.ts", "./manifest-data.packed.ts"],
+      ["packages/expo/manifest.ts", "./manifest-data.packed.ts"],
       ["packages/react-native/compat/manifest.ts", "./manifest-data.packed.ts"],
     ]
   ) {

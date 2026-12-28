@@ -2,8 +2,8 @@
 // and the class API in a faked Capacitor shell, and Expo's web answers off it.
 
 import { assert, assertEquals, assertRejects } from "@std/assert";
-import * as Contacts from "../src/expo/contacts.ts";
-import { type Any, fakePlugin, inShell } from "./helpers/mobile-fakes.ts";
+import * as Contacts from "@denext/expo/contacts";
+import { type Any, fakePlugin, inShell } from "../../mobile/tests/_fakes.ts";
 
 const { Contact } = Contacts;
 

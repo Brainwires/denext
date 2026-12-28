@@ -8,12 +8,12 @@
 // subpath entry (`expo-file-system/legacy`) to `denext/expo/<name>/<subpath>`.
 //
 // The component shims render react-native-web's primitives when the app has them. Their
-// source imports `src/expo/internal/react-native.ts` (all-`undefined` fallbacks); the prebuild
+// source imports `packages/expo/internal/react-native.ts` (all-`undefined` fallbacks); the prebuild
 // leaves that import EXTERNAL as the bare {@link EXPO_RN_BRIDGE}, which the app build then
 // points at react-native-web (React Native mode) or at an empty module (any other app).
 
 import { toFileUrl } from "@std/path";
-import { EXPO_SHIMS } from "../expo/manifest.ts";
+import { EXPO_SHIMS } from "@denext/expo/manifest";
 
 /** The bare specifier the prebuilt shims import react-native-web's primitives through. */
 export const EXPO_RN_BRIDGE = "denext-expo-react-native";
@@ -81,13 +81,13 @@ function shimEntries(): Array<{ name: string; flat: string; module: string }> {
  * The prebuilt-runtime entry points of the shims: `expo-<name>` → the shim's source URL
  * (a subpath shim's `/` flattened to `-`: `expo-file-system-legacy`).
  *
- * @param url Turns a framework-relative path (`src/expo/haptics.ts`) into a URL.
+ * @param url Turns a framework-relative path (`packages/expo/haptics.ts`) into a URL.
  * @returns The entries, merged into the runtime's entry points.
  */
 export function expoRuntimeEntries(url: (rel: string) => string): Record<string, string> {
   const entries: Record<string, string> = {};
   for (const { flat, module } of shimEntries()) {
-    entries[`expo-${flat}`] = url(`src/expo/${module}.ts`);
+    entries[`expo-${flat}`] = url(`packages/expo/${module}.ts`);
   }
   return entries;
 }
@@ -124,19 +124,26 @@ export function expoShimSpecifier(spec: string): string | null {
   return `denext/expo/${expoShimName(pkg)}`;
 }
 
+/** Importer paths inside `@denext/expo` (workspace, legacy `src/expo/`, or published JSR URL). */
+const EXPO_IMPORTER = /\/(?:packages\/expo|src\/expo)\/|\/@denext\/expo\/[^/]+\//;
+
+/** Resolved pathnames pointing to `@denext/expo`'s react-native-web bridge. */
+const EXPO_RN_BRIDGE_PATH =
+  /(?:\/(?:packages\/expo|src\/expo)|\/@denext\/expo\/[^/]+)\/internal\/react-native\.ts$/;
+
 /**
  * Whether an import of `path` from `importer` is the shims' react-native-web bridge
- * (`src/expo/internal/react-native.ts`), which the prebuild leaves external as
- * {@linkcode EXPO_RN_BRIDGE}.
+ * (`packages/expo/internal/react-native.ts` or JSR `/@denext/expo/<ver>/internal/react-native.ts`),
+ * which the prebuild leaves external as {@linkcode EXPO_RN_BRIDGE}.
  *
  * @param path The import path as written.
  * @param importer The importing module (a path or URL).
  */
 export function isExpoBridgeImport(path: string, importer: string): boolean {
-  if (!path.endsWith("react-native.ts") || !importer.includes("/src/expo/")) return false;
+  if (!path.endsWith("react-native.ts") || !EXPO_IMPORTER.test(importer)) return false;
   try {
     const base = /^[a-z][a-z0-9+.-]*:\/\//i.test(importer) ? importer : toFileUrl(importer).href;
-    return new URL(path, base).pathname.endsWith("/src/expo/internal/react-native.ts");
+    return EXPO_RN_BRIDGE_PATH.test(new URL(path, base).pathname);
   } catch {
     return false;
   }

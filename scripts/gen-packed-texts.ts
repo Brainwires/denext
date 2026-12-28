@@ -4,7 +4,7 @@
 //   src/ui/assets.packed.ts                        UI_CSS, UI_JS (src/ui/styles.ts, client.ts)
 //   src/build/dev-server/dev-scripts.packed.ts     the dev console capture and reload scripts
 //   src/build/fallow-texts.packed.ts               the `denext fallow init` texts (src/build/fallow-texts.ts)
-//   src/expo/manifest-data.packed.ts               EXPO_SHIMS (src/expo/manifest-data.ts)
+//   packages/expo/manifest-data.packed.ts               EXPO_SHIMS (packages/expo/manifest-data.ts)
 //   packages/react-native/compat/manifest-data.packed.ts COMMUNITY_ALIASES (…/manifest-data.ts)
 //
 //   deno task gen:packed-texts
@@ -130,13 +130,13 @@ export const PACKED_MODULES: readonly PackedModule[] = [
     ],
   },
   {
-    out: "src/expo/manifest-data.packed.ts",
-    sources: ["src/expo/manifest-data.ts"],
+    out: "packages/expo/manifest-data.packed.ts",
+    sources: ["packages/expo/manifest-data.ts"],
     about: "the `expo-*` shim manifest",
     typeImports: ['import type { ExpoShim } from "./manifest.ts";'],
     values: [
       reexport(
-        "src/expo/manifest-data.ts",
+        "packages/expo/manifest-data.ts",
         "EXPO_SHIMS",
         "Every `expo-*` package React Native mode aliases, by package name. A key with a " +
           "subpath (`expo-file-system/legacy`) is a shim for that subpath of the package; its " +

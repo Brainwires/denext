@@ -16,7 +16,7 @@ import {
   rgbaToDataUrl,
   rgbaToThumbhash,
   thumbhashToRgba,
-} from "../src/expo/internal/image-hash.ts";
+} from "../packages/expo/internal/image-hash.ts";
 import { type Any, fakePlugin, inShell, mount, withGlobals } from "./helpers/mobile-fakes.ts";
 
 /** Let promise callbacks and timers run, then commit what they scheduled. */

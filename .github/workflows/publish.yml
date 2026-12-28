@@ -63,6 +63,7 @@ on:
       - "virtual-v*" # @denext/virtual
       - "mobile-v*" # @denext/mobile
       - "react-native-v*" # @denext/react-native
+      - "expo-v*" # @denext/expo
       - "lean-v*" # @denext/lean
       - "supabase-v*" # @denext/supabase
 
@@ -136,6 +137,7 @@ jobs:
             virtual-v*)      cfg=packages/virtual/deno.json ;;
             mobile-v*)       cfg=packages/mobile/deno.json ;;
             react-native-v*) cfg=packages/react-native/deno.json ;;
+            expo-v*)         cfg=packages/expo/deno.json ;;
             lean-v*)         cfg=packages/lean/deno.json ;;
             supabase-v*)     cfg=packages/supabase/deno.json ;;
             v*)              cfg=deno.json ;;

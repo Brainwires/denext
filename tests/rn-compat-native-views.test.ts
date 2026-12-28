@@ -16,7 +16,7 @@ import RNMapView, {
 } from "../packages/react-native/compat/maps.ts";
 import RNVideo, { type VideoRef } from "../packages/react-native/compat/video.ts";
 import { pageTracker, type TrackerEnv } from "../packages/mobile/native-view-tracker.ts";
-import { resetNativeViewWarningsForTesting } from "../src/expo/internal/native-view.ts";
+import { resetNativeViewWarningsForTesting } from "../packages/expo/internal/native-view.ts";
 import { getViewManagerConfig, nativeHostComponent } from "@denext/react-native/native-modules";
 // What React Native mode's build calls on react-native-web's UIManager, and what its
 // codegenNativeCommands dispatch through (the overlay entry's).

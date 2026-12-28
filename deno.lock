@@ -7,6 +7,7 @@
     "jsr:@david/path@0.2": "0.2.0",
     "jsr:@david/temp@~0.1.1": "0.1.1",
     "jsr:@denext/denext@^4.30.0": "4.33.1",
+    "jsr:@denext/denext@^4.9.0": "4.33.1",
     "jsr:@denext/docs-corpus@4.33.1": "4.33.1",
     "jsr:@deno-library/progress@^1.5.1": "1.5.1",
     "jsr:@deno/cache-dir@0.22.2": "0.22.2",

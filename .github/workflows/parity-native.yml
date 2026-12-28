@@ -28,6 +28,7 @@ on:
       - "packages/react-native/**"
       - "src/lists/**"
       - "src/expo/**"
+      - "packages/expo/**"
       - "src/build/react-native*.ts"
       - "src/build/expo*.ts"
       # What the shims, React Native mode's build modules and the parity scripts import directly:

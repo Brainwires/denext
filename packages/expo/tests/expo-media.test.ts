@@ -3,10 +3,10 @@
 // driven through faked Capacitor plugins and a fake audio element.
 
 import { assert, assertEquals } from "@std/assert";
-import * as ImagePicker from "../src/expo/image-picker.ts";
-import { AudioPlayer, createAudioPlayer, setAudioModeAsync } from "../src/expo/audio.ts";
+import * as ImagePicker from "@denext/expo/image-picker";
+import { AudioPlayer, createAudioPlayer, setAudioModeAsync } from "@denext/expo/audio";
 import { resetNowPlayingForTesting } from "@denext/mobile/now-playing";
-import { type Any, fakePlugin, inShell, settle, withGlobals } from "./helpers/mobile-fakes.ts";
+import { type Any, fakePlugin, inShell, settle, withGlobals } from "../../mobile/tests/_fakes.ts";
 
 // ---- expo-image-picker ------------------------------------------------------------------------
 

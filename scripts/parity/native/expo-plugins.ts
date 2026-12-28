@@ -36,18 +36,22 @@ export interface ExpoPluginShim {
 export const EXPO_PLUGIN_SHIMS: readonly ExpoPluginShim[] = [
   {
     capability: "brightness",
-    shim: "src/expo/brightness.ts",
+    shim: "packages/expo/brightness.ts",
     shimInterface: "ScreenBrightnessPlugin",
   },
-  { capability: "print", shim: "src/expo/print.ts", shimInterface: "PrinterPlugin" },
+  { capability: "print", shim: "packages/expo/print.ts", shimInterface: "PrinterPlugin" },
   {
     capability: "intent-launcher",
-    shim: "src/expo/intent-launcher.ts",
+    shim: "packages/expo/intent-launcher.ts",
     shimInterface: "IntentLauncherPlugin",
   },
-  { capability: "contacts", shim: "src/expo/contacts.ts", shimInterface: "ContactsPlugin" },
-  { capability: "calendar", shim: "src/expo/calendar.ts", shimInterface: "CalendarPlugin" },
-  { capability: "text-to-speech", shim: "src/expo/speech.ts", shimInterface: "TextToSpeechPlugin" },
+  { capability: "contacts", shim: "packages/expo/contacts.ts", shimInterface: "ContactsPlugin" },
+  { capability: "calendar", shim: "packages/expo/calendar.ts", shimInterface: "CalendarPlugin" },
+  {
+    capability: "text-to-speech",
+    shim: "packages/expo/speech.ts",
+    shimInterface: "TextToSpeechPlugin",
+  },
 ];
 
 /** One vendored plugin. */

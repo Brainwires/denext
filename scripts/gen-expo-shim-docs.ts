@@ -5,7 +5,7 @@
 //   deno run -A scripts/gen-expo-shim-docs.ts          # rewrite the table in place
 //   deno run -A scripts/gen-expo-shim-docs.ts --check  # exit 1 when it is stale
 
-import { EXPO_SHIMS } from "../src/expo/manifest.ts";
+import { EXPO_SHIMS } from "@denext/expo/manifest";
 import {
   markdownTable,
   refreshGeneratedTable,
