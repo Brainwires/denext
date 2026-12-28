@@ -50,7 +50,10 @@ async function stepLinkSoftNav(page: Page): Promise<void> {
   // Mark the window; a full reload would wipe this flag.
   await page.evaluate("window.__denextNoReload = true");
   await clickLinkByText(page, "About");
-  await page.waitForFunction("location.pathname === '/about'");
+  // Wait for both the URL and `/about`'s client route entry to finish reconciling.
+  await page.waitForFunction(
+    "location.pathname === '/about' && document.querySelector('h1')?.textContent === 'About denext'",
+  );
   const survived = await page.evaluate("window.__denextNoReload === true");
   assert(survived, "client navigation must not trigger a full page reload");
 }
@@ -61,7 +64,7 @@ async function stepReconcileInPlace(page: Page): Promise<void> {
   // innerHTML-swap remount would replace it with a fresh node and lose it.
   await page.evaluate("document.querySelector('.foot').__denextMark = 'kept'");
   await clickLinkByText(page, "Home");
-  await page.waitForFunction("location.pathname === '/'");
+  await page.waitForFunction("location.pathname === '/' && !!document.querySelector('.on')");
   const kept = await page.evaluate(
     "document.querySelector('.foot') && document.querySelector('.foot').__denextMark === 'kept'",
   );

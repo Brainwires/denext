@@ -359,7 +359,9 @@ function routeEntryTree(
     } else {
       // Mirror the server's LayoutSegmentContext provider component scope so `useId()` tree paths
       // stay identical between SSR and hydration without importing the Context runtime.
-      wrap += `  tree = h(_L, { children: tree });\n`;
+      // Shared via `denext/client-runtime` so soft navigation between routes keeps the same
+      // root component identity and reconciles shared layouts in place.
+      wrap += `  tree = h(layoutScope, { children: tree });\n`;
     }
   }
   return wrap;
@@ -520,15 +522,17 @@ export function generateRouteEntry(
   const { vtImport, vtInstall } = viewTransitionSupportBlock(opts.usesViewTransition ?? false);
   const { singletonImport, singletonInstall } = singletonSupportBlock(opts.usesSingletons ?? true);
   const usesLayoutSegments = opts.usesLayoutSegments ?? true;
-  const runtimeImports = usesLayoutSegments ? "startClient, provideLayoutSegments" : "startClient";
+  const needsLayoutScope = !usesLayoutSegments && route.layoutChain.length > 0;
+  const runtimeImports = usesLayoutSegments
+    ? "startClient, provideLayoutSegments"
+    : needsLayoutScope
+    ? "startClient, layoutScope"
+    : "startClient";
   // A `client:*` island hydrates on its own (iso-island.ts): installed before hydration.
   const isoImport = opts.usesIsoIslands
     ? `import { installIsoIslands } from "denext/iso-island";\n`
     : "";
   const isoInstall = opts.usesIsoIslands ? "installIsoIslands();\n" : "";
-  const layoutScopeHelper = !usesLayoutSegments && route.layoutChain.length > 0
-    ? "const _L = (p) => p.children;\n"
-    : "";
   return `// denext generated route entry — do not edit.
 ${
     clientInstrumentationImport(opts.instrumentationClient)
@@ -538,7 +542,7 @@ import { h } from "denext/jsx-runtime";
 ${classImport}${activityImport}${vtImport}${isoImport}${singletonImport}${refreshImport}${
     routeEntryImports(route, slots)
   }
-${layoutScopeHelper}${refreshReg}${classInstall}${activityInstall}${vtInstall}${isoInstall}${singletonInstall}
+${refreshReg}${classInstall}${activityInstall}${vtInstall}${isoInstall}${singletonInstall}
 async function main() {
   const el = document.getElementById("__denext");
   const dataEl = document.getElementById("__denext_data");
