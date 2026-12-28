@@ -1726,12 +1726,7 @@ export async function resolveDesktopRuntimeEnv(
  * @param _denoFlags The flags the command already passes (unused).
  * @returns No flags.
  */
-export function desktopRuntimeDenoFlags(
-  _runtimeEnv?: Readonly<Record<string, string>>,
-  _denoFlags?: readonly string[],
-): string[] {
-  return [];
-}
+export { desktopRuntimeDenoFlags } from "./desktop-package-pure.ts";
 
 /**
  * The env a scaffolded `scripts/package-*.ts` adds to its `deno desktop` command so it builds on

@@ -71,12 +71,12 @@ import {
   withMediaUsageDescriptions,
 } from "./desktop-media-capture.ts";
 
-/** Where the runtime looks for the embedded origin + identifier, relative to the project root. */
-export const DESKTOP_APP_CONFIG_FILE = ".deno-desktop/app.json";
-/** The config slice the generated `desktop.ts` imports, relative to the project root. */
-export const DESKTOP_RUNTIME_CONFIG_FILE = ".deno-desktop/config.json";
-/** The webview backend's launch-settings file name. */
-export const LAUFEY_LAUNCH_FILE = "laufey-launch.json";
+import {
+  DESKTOP_APP_CONFIG_FILE,
+  DESKTOP_RUNTIME_CONFIG_FILE,
+  LAUFEY_LAUNCH_FILE,
+} from "./desktop-package-pure.ts";
+export { DESKTOP_APP_CONFIG_FILE, DESKTOP_RUNTIME_CONFIG_FILE };
 
 /** The app's configured origin and identifier (both validated, the origin normalized). */
 export interface DesktopAppIdentity {

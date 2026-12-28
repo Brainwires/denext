@@ -1226,8 +1226,8 @@ export interface DesktopConfig {
   /**
    * Extra `deno desktop` flags, passed before the entry by `denext desktop run` / `dev` and the
    * package scripts: for a project that needs them to build at all. npm resolution needs none:
-   * a project with a package.json or node_modules (a pnpm workspace member included) is built
-   * with `--node-modules-dir=none --exclude-unused-npm` already.
+   * every desktop build passes `--node-modules-dir=none --exclude-unused-npm` (and `--exclude`
+   * for tests, fixtures, source maps and secrets inside included folders) already.
    * One flag per entry, `--flag` or `--flag=value`, from an allow-list: `--node-modules-dir`,
    * `--node-modules-linker`, `--exclude-unused-npm`, `--no-check`, `--check`, `--no-lock`,
    * `--lock`, `--frozen-lockfile`, `--cached-only`, `--no-remote`, `--no-npm`, `--no-code-cache`,

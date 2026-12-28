@@ -16,8 +16,7 @@ import type { SpaProxyConfig } from "../server/config.ts";
 import { bundledUiFiles, type DesktopUiFiles, desktopUiFiles } from "./desktop-ui-files.ts";
 import { isLoopbackHost } from "./dev-server/lan.ts";
 import { DESKTOP_DEV_BUILD_KEY } from "./desktop-dev-build.ts";
-import { wantsShell } from "./spa/shared.ts";
-import { resolveExportPath } from "./export-paths.ts";
+import { resolveExportPath, wantsShell } from "./export-paths.ts";
 import {
   authSessionUnavailable,
   defaultOpenBrowser,
@@ -39,7 +38,7 @@ import {
   resolveDesktopTrust,
   resolveDesktopWsUrl,
 } from "@denext/desktop/transport";
-import { sha256Base64 } from "../server/csp.ts";
+import { sha256Base64 } from "../server/swap-runtime.ts";
 import { type HtmlStartTag, rewriteHtmlStream } from "../server/html-stream-rewriter.ts";
 import { devProxyTokenHeaders, hasDevSessionToken } from "./dev-server/dev-token.ts";
 import { readDesktopAppFile } from "./desktop-dev-file.ts";
@@ -491,13 +490,37 @@ export {
   type DesktopTrust,
 } from "@denext/desktop/transport";
 
+// Computed specifier for the packaging-only barrel (`./desktop-packaging.ts`): `deno desktop`
+// (a compile) never follows computed dynamic imports, so build-time modules (SWC, Photon,
+// installers, code-signing, runtime downloaders) are never embedded into packaged desktop apps
+// while `scripts/package-*.ts` keeps importing every packaging helper from `denext/desktop`.
+const DESKTOP_PACKAGING_MODULE = "./desktop-packaging.ts";
+let packagingPromise: Promise<typeof import("./desktop-packaging.ts")> | undefined;
+function loadDesktopPackaging(): Promise<typeof import("./desktop-packaging.ts")> {
+  return packagingPromise ??= import(new URL(DESKTOP_PACKAGING_MODULE, import.meta.url).href);
+}
+
 // `desktop.bundle.libraries`: the app's own native libraries, copied into each bundle by the package
 // scripts and found at run time (the packaged bundle's copy, or the project's file in `desktop run`
 // / `dev`).
-export {
-  type BundledDesktopLibraries,
-  bundleDesktopLibraries,
-} from "./desktop-bundle-libraries.ts";
+export type { BundledDesktopLibraries } from "./desktop-bundle-libraries.ts";
+/**
+ * Copy the project's `desktop.bundle.libraries` for `os` / `target` into the packaged bundle.
+ *
+ * @param entryUrl The packaging script's `import.meta.url`.
+ * @param os The target OS.
+ * @param bundle The bundle path.
+ * @param target The target triple or `"host"`.
+ * @returns The copied libraries report.
+ */
+export async function bundleDesktopLibraries(
+  entryUrl: string,
+  os: import("./desktop-capabilities.ts").DesktopOs,
+  bundle: string,
+  target?: string,
+): Promise<import("./desktop-bundle-libraries.ts").BundledDesktopLibraries> {
+  return await (await loadDesktopPackaging()).bundleDesktopLibraries(entryUrl, os, bundle, target);
+}
 export { bundledLibraryPath } from "@denext/desktop/bundled-libraries";
 
 // Local IPC between the app and its helper processes: a Unix-domain socket on macOS / Linux, a named
@@ -528,14 +551,42 @@ export {
 
 // The packager's per-app files: `.deno-desktop/app.json` (+ `compile.include`) and the packaged
 // `laufey-launch.json`, called by the scaffolded `scripts/package-*.ts`.
-export {
-  DESKTOP_APP_CONFIG_FILE,
-  type DesktopAppSyncReport,
-  LAUFEY_LAUNCH_FILE,
-  type LaufeyLaunchWriteOptions,
-  syncDesktopAppConfig,
-  writeLaufeyLaunchConfig,
-} from "./desktop-app-config.ts";
+export { DESKTOP_APP_CONFIG_FILE, LAUFEY_LAUNCH_FILE } from "./desktop-package-pure.ts";
+export type { DesktopAppSyncReport, LaufeyLaunchWriteOptions } from "./desktop-app-config.ts";
+/**
+ * Sync `.deno-desktop/app.json`, `.deno-desktop/config.json`, `compile.include` and deno.json's
+ * `desktop.app` from `denext.config.ts`.
+ *
+ * @param entryUrl The packaging script's `import.meta.url`.
+ * @returns The sync report.
+ */
+export async function syncDesktopAppConfig(
+  entryUrl: string,
+): Promise<import("./desktop-app-config.ts").DesktopAppSyncReport> {
+  return await (await loadDesktopPackaging()).syncDesktopAppConfig(entryUrl);
+}
+/**
+ * Write `laufey-launch.json` (and macOS Info.plist / Dock helper settings) into a packaged bundle.
+ *
+ * @param entryUrl The packaging script's `import.meta.url`.
+ * @param os The target OS.
+ * @param bundle The bundle path.
+ * @param options Optional write overrides.
+ * @returns Whether the bundle was modified.
+ */
+export async function writeLaufeyLaunchConfig(
+  entryUrl: string,
+  os: import("./desktop-capabilities.ts").DesktopOs,
+  bundle: string,
+  options?: import("./desktop-app-config.ts").LaufeyLaunchWriteOptions,
+): Promise<string | null> {
+  return await (await loadDesktopPackaging()).writeLaufeyLaunchConfig(
+    entryUrl,
+    os,
+    bundle,
+    options,
+  );
+}
 
 // The UI files a handler serves (the bundled export, or a verified UI overlay), for
 // `createDesktopHandler`.
@@ -563,52 +614,186 @@ export {
 } from "./desktop-capabilities.ts";
 
 // `desktop.denoFlags` (an allow-list of resolution / type-check flags) for the package scripts.
-export { desktopDenoFlagArgs } from "./desktop-deno-flags.ts";
+/**
+ * Read and validate `desktop.denoFlags` beside `entryUrl` for a packaging script.
+ *
+ * @param entryUrl The packaging script's `import.meta.url`.
+ * @returns The validated flags.
+ */
+export async function desktopDenoFlagArgs(entryUrl: string): Promise<string[]> {
+  return await (await loadDesktopPackaging()).desktopDenoFlagArgs(entryUrl);
+}
 
 // denext's pinned Deno Desktop runtime (downloaded + SHA-256-verified into the Deno cache): the
 // `DENORT_DESKTOP_BIN` / `LAUFEY_DEV_DIR` env the scaffolded package scripts set on `deno desktop`,
 // and the flags a build on it gets (`--unstable-no-legacy-abort` before runtime 3.0.0-rc.5).
-export { desktopRuntimeDenoFlags, desktopRuntimeEnv } from "./desktop-runtime.ts";
+export { desktopRuntimeDenoFlags } from "./desktop-package-pure.ts";
+/**
+ * Resolve denext's pinned Deno Desktop runtime env (`DENORT_DESKTOP_BIN` + `LAUFEY_DEV_DIR`) for
+ * a packaging script.
+ *
+ * @param entryUrl The packaging script's `import.meta.url`.
+ * @param target Optional target triple.
+ * @returns The env vars to pass to `deno desktop`.
+ */
+export async function desktopRuntimeEnv(
+  entryUrl: string,
+  target?: string,
+): Promise<Record<string, string>> {
+  return await (await loadDesktopPackaging()).desktopRuntimeEnv(entryUrl, target);
+}
 
 // scripts/package-linux.ts's AppImage: the AppDir (entry, icon, AppStream metainfo, AppRun) wrapped
 // by appimagetool around denext's pinned, SHA-256-verified type2 runtime.
-export {
-  type AppImageToolRunner,
-  buildDesktopAppImage,
-  type BuildDesktopAppImageOptions,
-} from "./desktop-appimage.ts";
+export type { AppImageToolRunner, BuildDesktopAppImageOptions } from "./desktop-appimage.ts";
+/**
+ * Wrap a Linux desktop bundle directory in a single-file AppImage.
+ *
+ * @param options AppImage build options.
+ * @returns The written AppImage path.
+ */
+export async function buildDesktopAppImage(
+  options: import("./desktop-appimage.ts").BuildDesktopAppImageOptions,
+): Promise<string> {
+  return await (await loadDesktopPackaging()).buildDesktopAppImage(options);
+}
 
 // The installers the scaffolded package scripts build from a finished bundle (`desktop.installers`,
 // `--format`): the per-OS format plan, the package metadata, and the .msi / .deb / .rpm / .tar.gz builders.
 export {
-  buildDesktopDeb,
-  buildDesktopMsi,
-  buildDesktopRpm,
-  buildDesktopTarball,
-  type BuildDesktopTarballOptions,
-  type BuildLinuxPackageOptions,
-  type BuildMsiOptions,
   DEFAULT_DESKTOP_INSTALLERS,
   DESKTOP_INSTALLER_FORMATS,
-  desktopAppVersion,
   type DesktopInstallerFormat,
   type DesktopInstallerPlan,
-  desktopInstallerPlan,
-  type DesktopPackageMeta,
-  desktopPackageMeta,
   planDesktopInstallers,
+} from "./desktop-package-pure.ts";
+export type {
+  BuildDesktopTarballOptions,
+  BuildLinuxPackageOptions,
+  BuildMsiOptions,
+  DesktopPackageMeta,
 } from "./desktop-installers.ts";
+/**
+ * Build a `.deb` package from a Linux bundle directory.
+ *
+ * @param options Linux package options.
+ * @returns The written `.deb` path.
+ */
+export async function buildDesktopDeb(
+  options: import("./desktop-installers.ts").BuildLinuxPackageOptions,
+): Promise<string> {
+  return await (await loadDesktopPackaging()).buildDesktopDeb(options);
+}
+/**
+ * Build a `.msi` installer from a Windows bundle directory.
+ *
+ * @param options MSI build options.
+ * @returns The written `.msi` path.
+ */
+export async function buildDesktopMsi(
+  options: import("./desktop-installers.ts").BuildMsiOptions,
+): Promise<string> {
+  return await (await loadDesktopPackaging()).buildDesktopMsi(options);
+}
+/**
+ * Build an `.rpm` package from a Linux bundle directory.
+ *
+ * @param options Linux package options.
+ * @returns The written `.rpm` path.
+ */
+export async function buildDesktopRpm(
+  options: import("./desktop-installers.ts").BuildLinuxPackageOptions,
+): Promise<string> {
+  return await (await loadDesktopPackaging()).buildDesktopRpm(options);
+}
+/**
+ * Archive a bundle directory into a `.tar.gz`.
+ *
+ * @param options Tarball options.
+ * @returns The written `.tar.gz` path.
+ */
+export async function buildDesktopTarball(
+  options: import("./desktop-installers.ts").BuildDesktopTarballOptions,
+): Promise<string> {
+  return await (await loadDesktopPackaging()).buildDesktopTarball(options);
+}
+/**
+ * Read the app version from deno.json (or package.json).
+ *
+ * @param root The project root directory.
+ * @returns The version string, or `undefined`.
+ */
+export async function desktopAppVersion(root: string): Promise<string | undefined> {
+  return await (await loadDesktopPackaging()).desktopAppVersion(root);
+}
+/**
+ * Resolve the installer plan for a packaging script.
+ *
+ * @param entryUrl The packaging script's `import.meta.url`.
+ * @param os The target OS.
+ * @param requested `--format` values.
+ * @param add Legacy added formats.
+ * @returns The installer plan.
+ */
+export async function desktopInstallerPlan(
+  entryUrl: string,
+  os: import("./desktop-capabilities.ts").DesktopOs,
+  requested?: readonly string[],
+  add?: readonly string[],
+): Promise<import("./desktop-package-pure.ts").DesktopInstallerPlan> {
+  return await (await loadDesktopPackaging()).desktopInstallerPlan(entryUrl, os, requested, add);
+}
+/**
+ * Resolve installer metadata (`name`, `version`, `publisher`, `identifier`, …) for a project.
+ *
+ * @param entryUrl The packaging script's `import.meta.url`.
+ * @param appName The app display name.
+ * @param os The target OS.
+ * @returns The resolved metadata.
+ */
+export async function desktopPackageMeta(
+  entryUrl: string,
+  appName: string,
+  os?: import("./desktop-capabilities.ts").DesktopOs,
+): Promise<import("./desktop-installers.ts").DesktopPackageMeta> {
+  return await (await loadDesktopPackaging()).desktopPackageMeta(entryUrl, appName, os);
+}
+
 // `desktop.macos` for scripts/package-macos.ts: the provisioning profile it embeds and the
 // entitlements it signs with, checked against the app before the build.
-export {
-  cefHelperEntitlements,
-  type DesktopMacosSigning,
-  desktopMacosSigning,
-  type DesktopMacosSigningOptions,
-  macosSigningEntitlements,
-  type MacosSigningEntitlementsOptions,
-  V8_ENTITLEMENTS,
+export { cefHelperEntitlements, V8_ENTITLEMENTS } from "./desktop-package-pure.ts";
+export type {
+  DesktopMacosSigning,
+  DesktopMacosSigningOptions,
+  MacosSigningEntitlementsOptions,
 } from "./desktop-macos-signing.ts";
+/**
+ * Resolve and validate macOS signing entitlements and provisioning profile for a project.
+ *
+ * @param entryUrl The packaging script's `import.meta.url`.
+ * @param options Signing overrides.
+ * @returns The resolved macOS signing settings.
+ */
+export async function desktopMacosSigning(
+  entryUrl: string,
+  options?: import("./desktop-macos-signing.ts").DesktopMacosSigningOptions,
+): Promise<import("./desktop-macos-signing.ts").DesktopMacosSigning> {
+  return await (await loadDesktopPackaging()).desktopMacosSigning(entryUrl, options);
+}
+/**
+ * Write a temporary entitlements plist merging `defaults` over explicit or current entitlements.
+ *
+ * @param defaults Default entitlement keys.
+ * @param options Explicit / current entitlement sources.
+ * @returns Path to the temporary plist file.
+ */
+export async function macosSigningEntitlements(
+  defaults: Readonly<Record<string, boolean>>,
+  options?: import("./desktop-macos-signing.ts").MacosSigningEntitlementsOptions,
+): Promise<string> {
+  return await (await loadDesktopPackaging()).macosSigningEntitlements(defaults, options);
+}
+
 // The code-signing argv and credentials the package scripts and `denext build --compile --sign`
 // share.
 export {
@@ -621,51 +806,255 @@ export {
   type StoreCommandRunner,
   type StoreCommandRunnerSync,
 } from "./code-signing.ts";
+
 // scripts/package-macos.ts: the .app and each installer signed, notarized and stapled on its own,
 // and the closing line naming what each artifact is.
 export {
   type DesktopMacosArtifact,
   desktopMacosArtifact,
   type DesktopMacosArtifactKind,
-  type DesktopMacosDistributeDeps,
   desktopMacosDistributionNote,
   type DesktopMacosSignature,
-  desktopNotarizeMacos,
   desktopNotaryCredentials,
-  desktopSignMacosDmg,
-} from "./desktop-macos-distribute.ts";
+} from "./desktop-package-pure.ts";
+export type { DesktopMacosDistributeDeps } from "./desktop-macos-distribute.ts";
+/**
+ * Notarize, staple and validate Developer-ID-signed macOS artifacts.
+ *
+ * @param artifacts The artifacts to notarize.
+ * @param credentials Notary credentials, or `undefined`.
+ * @param deps Optional command runner.
+ * @returns Updated artifact records.
+ */
+export async function desktopNotarizeMacos(
+  artifacts: readonly import("./desktop-package-pure.ts").DesktopMacosArtifact[],
+  credentials: import("./code-signing.ts").NotaryCredentials | undefined,
+  deps?: import("./desktop-macos-distribute.ts").DesktopMacosDistributeDeps,
+): Promise<import("./desktop-package-pure.ts").DesktopMacosArtifact[]> {
+  return await (await loadDesktopPackaging()).desktopNotarizeMacos(artifacts, credentials, deps);
+}
+/**
+ * Code-sign a macOS `.dmg` image with a Developer ID identity.
+ *
+ * @param dmg Path to the `.dmg`.
+ * @param identity `DENEXT_CODESIGN_IDENTITY`.
+ * @param deps Optional command runner.
+ * @returns The image's artifact record.
+ */
+export async function desktopSignMacosDmg(
+  dmg: string,
+  identity: string | undefined,
+  deps?: import("./desktop-macos-distribute.ts").DesktopMacosDistributeDeps,
+): Promise<import("./desktop-package-pure.ts").DesktopMacosArtifact> {
+  return await (await loadDesktopPackaging()).desktopSignMacosDmg(dmg, identity, deps);
+}
+
 // The scaffolded package scripts' shared command line, tool probe and run setup.
 export {
-  buildDesktopBundle,
-  desktopAppName,
-  desktopBackendArgs,
-  type DesktopBundleOptions,
   desktopExportEnv,
-  desktopHasTool,
-  desktopIconArgs,
-  type DesktopMsiProbe,
-  desktopMsiProblem,
-  desktopOptionalInstaller,
   desktopPackageArches,
   type DesktopPackageArgs,
   type DesktopPackageArgSpec,
-  desktopPeFiles,
-  desktopRequireTool,
-  desktopRun,
-  type DesktopRunOptions,
-  desktopSignWindows,
-  type DesktopSignWindowsDeps,
   desktopSlug,
   desktopToolGate,
   desktopVersionProblem,
   desktopWindowsTargetNote,
-  desktopWithAppVersion,
   parseDesktopPackageArgs,
-  type PreparedDesktopPackage,
-  prepareDesktopPackage,
-  runDesktopPackageMain,
-  stampDesktopWindowsBundle,
+} from "./desktop-package-pure.ts";
+export type {
+  DesktopBundleOptions,
+  DesktopMsiProbe,
+  DesktopRunOptions,
+  DesktopSignWindowsDeps,
+  PreparedDesktopPackage,
 } from "./desktop-package-script.ts";
+/**
+ * Build a Linux or Windows desktop bundle directory with `deno desktop` on denext's pinned runtime.
+ *
+ * @param entryUrl The packaging script's `import.meta.url`.
+ * @param os The target OS.
+ * @param o Bundle build options.
+ * @returns The output bundle directory.
+ */
+export async function buildDesktopBundle(
+  entryUrl: string,
+  os: "linux" | "windows",
+  o: import("./desktop-package-script.ts").DesktopBundleOptions,
+): Promise<string> {
+  return await (await loadDesktopPackaging()).buildDesktopBundle(entryUrl, os, o);
+}
+/**
+ * Resolve the desktop app's display name for packaging artifact paths.
+ *
+ * @param entryUrl Optional packaging script URL.
+ * @returns The app name.
+ */
+export async function desktopAppName(entryUrl?: string): Promise<string> {
+  return await (await loadDesktopPackaging()).desktopAppName(entryUrl);
+}
+/**
+ * Resolve `--backend <engine>` args for `deno desktop` on `os`.
+ *
+ * @param entryUrl The packaging script's `import.meta.url`.
+ * @param os The target OS.
+ * @returns `["--backend", "webview" | "cef"]`.
+ */
+export async function desktopBackendArgs(
+  entryUrl: string,
+  os: import("./desktop-capabilities.ts").DesktopOs,
+): Promise<string[]> {
+  return await (await loadDesktopPackaging()).desktopBackendArgs(entryUrl, os);
+}
+/**
+ * Check whether an external packaging command is available on `PATH`.
+ *
+ * @param cmd The command name.
+ * @returns Whether it resolves.
+ */
+export async function desktopHasTool(cmd: string): Promise<boolean> {
+  return await (await loadDesktopPackaging()).desktopHasTool(cmd);
+}
+/**
+ * Resolve `--icon <file>` args for `deno desktop` on `os`.
+ *
+ * @param entryUrl The packaging script's `import.meta.url`.
+ * @param os The target OS.
+ * @param candidates Optional fallback candidate paths.
+ * @returns `["--icon", path]` or `[]`.
+ */
+export async function desktopIconArgs(
+  entryUrl: string,
+  os: import("./desktop-capabilities.ts").DesktopOs,
+  candidates?: readonly string[],
+): Promise<string[]> {
+  return await (await loadDesktopPackaging()).desktopIconArgs(entryUrl, os, candidates);
+}
+/**
+ * Check why a Windows `.msi` cannot be built in the current environment, or `undefined` if it can.
+ *
+ * @param version deno.json `version`.
+ * @param probe Optional test seams.
+ * @returns The reason, or `undefined`.
+ */
+export async function desktopMsiProblem(
+  version: string | undefined,
+  probe?: import("./desktop-package-script.ts").DesktopMsiProbe,
+): Promise<string | undefined> {
+  return await (await loadDesktopPackaging()).desktopMsiProblem(version, probe);
+}
+/**
+ * Build an installer format, skipping with a warning on failure when it was only a default.
+ *
+ * @param format Format label for warnings.
+ * @param explicit Whether the format was explicitly requested.
+ * @param build Builder callback.
+ * @returns The built artifact or `null`.
+ */
+export async function desktopOptionalInstaller<T>(
+  format: string,
+  explicit: boolean,
+  build: () => Promise<T>,
+): Promise<T | null> {
+  return await (await loadDesktopPackaging()).desktopOptionalInstaller(format, explicit, build);
+}
+/**
+ * List every PE image file under a Windows bundle directory.
+ *
+ * @param dir The bundle directory.
+ * @returns Sorted PE file paths.
+ */
+export async function desktopPeFiles(dir: string): Promise<string[]> {
+  return await (await loadDesktopPackaging()).desktopPeFiles(dir);
+}
+/**
+ * Gate an installer format on whether its external tool is available on `PATH`.
+ *
+ * @param tool The command name.
+ * @param format The installer format.
+ * @param explicit Whether the format was explicitly requested.
+ * @returns Whether the format can be built.
+ */
+export async function desktopRequireTool(
+  tool: string,
+  format: string,
+  explicit: boolean,
+): Promise<boolean> {
+  return await (await loadDesktopPackaging()).desktopRequireTool(tool, format, explicit);
+}
+/**
+ * Run a packaging subprocess with inherited stdio, throwing on non-zero exit.
+ *
+ * @param cmd Command and arguments.
+ * @param env Optional environment overrides.
+ * @param options Redaction options.
+ */
+export async function desktopRun(
+  cmd: string[],
+  env?: Record<string, string>,
+  options?: import("./desktop-package-script.ts").DesktopRunOptions,
+): Promise<void> {
+  return await (await loadDesktopPackaging()).desktopRun(cmd, env, options);
+}
+/**
+ * Authenticode-sign Windows PE files or an `.msi` installer.
+ *
+ * @param files Files to sign.
+ * @param deps Optional test/env seams.
+ * @returns Whether the files were signed.
+ */
+export async function desktopSignWindows(
+  files: readonly string[],
+  deps?: import("./desktop-package-script.ts").DesktopSignWindowsDeps,
+): Promise<boolean> {
+  return await (await loadDesktopPackaging()).desktopSignWindows(files, deps);
+}
+/**
+ * Run a packaging build with package.json's `version` temporarily stamped into deno.json when
+ * deno.json has none.
+ *
+ * @param entryUrl The packaging script's `import.meta.url`.
+ * @param build Build callback.
+ * @returns What `build` returned.
+ */
+export async function desktopWithAppVersion<T>(
+  entryUrl: string,
+  build: () => Promise<T>,
+): Promise<T> {
+  return await (await loadDesktopPackaging()).desktopWithAppVersion(entryUrl, build);
+}
+/**
+ * Run a packaging script's shared setup (installer plan, static export, app config sync, metadata).
+ *
+ * @param entryUrl The packaging script's `import.meta.url`.
+ * @param os The target OS.
+ * @param args Parsed CLI arguments.
+ * @returns Prepared packaging state.
+ */
+export async function prepareDesktopPackage(
+  entryUrl: string,
+  os: import("./desktop-capabilities.ts").DesktopOs,
+  args: Pick<import("./desktop-package-pure.ts").DesktopPackageArgs, "formats" | "add" | "export">,
+): Promise<import("./desktop-package-script.ts").PreparedDesktopPackage> {
+  return await (await loadDesktopPackaging()).prepareDesktopPackage(entryUrl, os, args);
+}
+/**
+ * Run a package script's `main`, formatting strict-permission refusals cleanly.
+ *
+ * @param main The script's entry function.
+ */
+export async function runDesktopPackageMain(main: () => Promise<void>): Promise<void> {
+  return await (await loadDesktopPackaging()).runDesktopPackageMain(main);
+}
+/**
+ * Stamp the Windows bundle tree manifest into the bundle's `.exe`.
+ *
+ * @param entryUrl The packaging script's `import.meta.url`.
+ * @param dir The Windows bundle directory.
+ */
+export async function stampDesktopWindowsBundle(entryUrl: string, dir: string): Promise<void> {
+  return await (await loadDesktopPackaging()).stampDesktopWindowsBundle(entryUrl, dir);
+}
+
 // scripts/package-windows.ts: the tree manifest of the app's identifier and version and every file
 // but the .exe, embedded in the .exe before signing so its Authenticode signature covers the whole
 // app.
@@ -694,11 +1083,19 @@ export {
 
 // A CEF app signed with a certificate Windows does not trust dies at launch (CEF's bootstrap runs
 // WinVerifyTrust on itself): the Windows package script checks the signed executable.
-export {
-  desktopCheckCefSignature,
-  type PowerShellRunner,
-  type WindowsTrustDeps,
-} from "./desktop-windows-trust.ts";
+export type { PowerShellRunner, WindowsTrustDeps } from "./desktop-windows-trust.ts";
+/**
+ * Verify that a signed Windows CEF executable's Authenticode signature is trusted by Windows.
+ *
+ * @param exe Path to the `.exe`.
+ * @param deps Optional PowerShell/trust seams.
+ */
+export async function desktopCheckCefSignature(
+  exe: string,
+  deps?: import("./desktop-windows-trust.ts").WindowsTrustDeps,
+): Promise<boolean> {
+  return await (await loadDesktopPackaging()).desktopCheckCefSignature(exe, deps);
+}
 
 /** The lazily-imported reverse-proxy module ({@link ./dev-proxy.ts}) {@linkcode createDesktopHandler}
  * forwards to when a backend proxy is configured; exported so the handler's signature is public. */

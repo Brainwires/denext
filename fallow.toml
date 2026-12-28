@@ -463,6 +463,7 @@ ignorePatterns = [
 # invoked via the `DesktopNative` structural interface in `packages/mobile/desktop-branch.ts`, which
 # the static graph cannot attribute back to each named export.
 dynamicallyLoaded = [
+  "src/build/desktop-packaging.ts",
   "src/build/dev-proxy.ts",
   "packages/desktop/native.ts",
   "examples/scroll-bench/web/src/impls/*.tsx",
@@ -598,6 +599,12 @@ exports = ["detectCapabilities"]
 [[ignoreExports]]
 file = "examples/rtc-viewer/lib/pipeline/shaders.ts"
 exports = ["VIDEO_VERTEX_GLSL", "VIDEO_FRAGMENT_GLSL"]
+
+# `deriveDesktopIcon` is loaded through a computed `import()` in desktop-package-script.ts so
+# `deno desktop`'s static graph never embeds photon's 1.57 MB wasm into packaged desktop apps.
+[[ignoreExports]]
+file = "src/build/desktop-icon.ts"
+exports = ["deriveDesktopIcon"]
 
 [[ignoreExports]]
 file = "examples/rtc-viewer/lib/pipeline/stats.ts"

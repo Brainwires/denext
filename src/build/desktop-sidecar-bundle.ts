@@ -33,6 +33,7 @@ import {
   type SidecarDefinition,
 } from "@denext/desktop/sidecar";
 import type { DesktopOs } from "./desktop-capabilities.ts";
+import { isSidecarSkippedDir, isSidecarSkippedFile } from "./desktop-exclude.ts";
 import { packSidecarModules } from "@denext/desktop/sidecar-modules";
 import {
   type SidecarSigningDeps,
@@ -208,7 +209,7 @@ async function findPackage(fromDir: string, name: string): Promise<string | unde
  * is kept for either).
  */
 function skipFolder(parent: string, name: string, target: CopyTarget): boolean {
-  if (name === "node_modules") return true;
+  if (isSidecarSkippedDir(name)) return true;
   if (basename(parent) !== "prebuilds") return false;
   const [os, arches = ""] = name.split("-", 2);
   if (!PREBUILD_PLATFORMS.includes(os)) return false;
@@ -216,7 +217,7 @@ function skipFolder(parent: string, name: string, target: CopyTarget): boolean {
   return target.cpu !== undefined && arches !== "" && !arches.split("+").includes(target.cpu);
 }
 
-/** Copy `from` into `to` (files, links followed), leaving out other targets' prebuilds. */
+/** Copy `from` into `to` (files, links followed), leaving out other targets' prebuilds and non-runtime files. */
 async function copyTree(from: string, to: string, target: CopyTarget): Promise<number> {
   let bytes = 0;
   await Deno.mkdir(to, { recursive: true });
@@ -226,7 +227,7 @@ async function copyTree(from: string, to: string, target: CopyTarget): Promise<n
     if (!info) continue;
     if (info.isDirectory) {
       if (!skipFolder(from, e.name, target)) bytes += await copyTree(src, dst, target);
-    } else if (info.isFile) {
+    } else if (info.isFile && !isSidecarSkippedFile(e.name)) {
       await Deno.copyFile(src, dst);
       bytes += info.size;
     }

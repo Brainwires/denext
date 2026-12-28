@@ -59,9 +59,9 @@ const FORWARDED: ReadonlySet<string> = new Set([
   "src/build/desktop-package-script.ts desktopExportEnv",
   "src/build/desktop-package-script.ts desktopRuntimeEnv",
   "src/build/desktop-runtime.ts localRuntimeEnv",
+  "src/build/desktop.ts desktopRuntimeEnv",
   "src/build/verified-download.ts env",
   "src/runtime/public-env.ts envGet",
-  "src/server/config-validate.ts validateCacheAndEnv",
   "src/server/config.ts envGet",
   "src/utils/system-programs.ts env",
 ]);

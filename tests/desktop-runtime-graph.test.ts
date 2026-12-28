@@ -108,3 +108,65 @@ Deno.test("the React Native and expo manifests decode nothing when imported", as
     assertEquals(packedTextImports(source).filter((n) => !LAZY_READERS.has(n)), [], path);
   }
 });
+
+/** Build-time / packaging-only prefixes that `denext/desktop`'s runtime code graph must never embed. */
+const FORBIDDEN_DESKTOP_RUNTIME_CODE_PREFIXES = [
+  "packages/swc/",
+  "packages/photon/",
+  "packages/docs-corpus/",
+  "packages/react-native/",
+  "src/build/desktop-package-script.ts",
+  "src/build/desktop-installers.ts",
+  "src/build/desktop-runtime.ts",
+  "src/build/desktop-app-config.ts",
+  "src/build/desktop-appimage.ts",
+  "src/build/desktop-macos-signing.ts",
+  "src/build/desktop-macos-distribute.ts",
+  "src/build/desktop-bundle-libraries.ts",
+  "src/build/desktop-sidecar-bundle.ts",
+  "src/build/desktop-icon.ts",
+  "src/build/config-edit.ts",
+  "src/build/deno-toolchain.ts",
+  "src/build/esbuild/",
+  "src/build/spa/shared.ts",
+  "src/build/platform-extensions.ts",
+  "src/server/config.ts",
+  "src/server/csp.ts",
+  "src/client/fiber/",
+  "src/cli/",
+];
+
+Deno.test({
+  name: "desktop runtime graph: code-only graph embeds no build-time WASM, installers, or SSR code",
+}, async () => {
+  const root = toFileUrl(join(REPO, "src/build/desktop.ts")).href;
+  const out = await boundedDeno(["info", "--json", root], { cwd: REPO });
+  assert(out.success, out.stderr);
+  const graph = JSON.parse(out.stdout) as {
+    modules: Array<{ specifier: string; dependencies?: Array<{ code?: { specifier?: string } }> }>;
+  };
+  const bySpec = new Map(graph.modules.map((m) => [m.specifier, m]));
+  // Walk code-only edges (matching `deno desktop`'s `GraphKind::CodeOnly` compile graph).
+  const codeReached = new Set<string>();
+  const queue = [root];
+  while (queue.length > 0) {
+    const spec = queue.shift()!;
+    if (codeReached.has(spec)) continue;
+    codeReached.add(spec);
+    for (const dep of bySpec.get(spec)?.dependencies ?? []) {
+      if (dep.code?.specifier) queue.push(dep.code.specifier);
+    }
+  }
+  const relReached = [...codeReached]
+    .filter((s) => s.startsWith("file://"))
+    .map((s) => relative(REPO, fromFileUrl(s)).replaceAll("\\", "/"));
+  const leaks = relReached.filter((p) =>
+    FORBIDDEN_DESKTOP_RUNTIME_CODE_PREFIXES.some((prefix) => p.startsWith(prefix))
+  );
+  assertEquals(
+    leaks,
+    [],
+    "src/build/desktop.ts statically imports build-time/packaging modules that get embedded in " +
+      `every packaged desktop app: ${leaks.join(", ")}`,
+  );
+});

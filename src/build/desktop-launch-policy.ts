@@ -25,7 +25,7 @@ import {
   supportsSidecarIntegrity,
   supportsWindowsSecureStore,
 } from "./deno-version.ts";
-import { readJson } from "./json-edit.ts";
+import { parse as parseJsonc } from "@std/jsonc";
 
 /**
  * The first denext Deno Desktop runtime whose laufey reads `"strictPolicy"` (Brainwires/deno
@@ -478,7 +478,7 @@ export async function readProjectDenoJson(dir: string): Promise<Record<string, u
     const text = await Deno.readTextFile(join(dir, name)).catch(() => null);
     if (text === null) continue;
     try {
-      return readJson(text) as Record<string, unknown>;
+      return parseJsonc(text) as Record<string, unknown>;
     } catch {
       return null;
     }

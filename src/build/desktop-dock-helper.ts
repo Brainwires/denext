@@ -221,8 +221,11 @@ const DEFAULT_SEAMS: Required<DockHelperBuildSeams> = {
  *
  * @returns The source.
  */
+/** Computed specifier so `deno desktop` never embeds `packages/docs-corpus/native-templates.ts`. */
+const NATIVE_TEMPLATES_MODULE = "./native-templates.packed.ts";
+
 export async function dockHelperSource(): Promise<string> {
-  const { NATIVE_TEMPLATES } = await import("./native-templates.packed.ts");
+  const { NATIVE_TEMPLATES } = await import(new URL(NATIVE_TEMPLATES_MODULE, import.meta.url).href);
   return NATIVE_TEMPLATES.desktopDockHelper.DESKTOP_DOCK_HELPER_FILES["DockHelper.m"];
 }
 

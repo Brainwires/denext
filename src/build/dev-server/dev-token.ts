@@ -14,7 +14,7 @@
 // query parameter. The peer is the socket's address, never the `Host` header. A loopback bind
 // has no token and nothing changes.
 
-import { DEV_PLATFORM_HEADER, DEV_PLATFORM_PARAM } from "../platform-extensions.ts";
+import { DEV_PLATFORM_HEADER, DEV_PLATFORM_PARAM } from "../platform-dev-constants.ts";
 import { isLoopbackHost } from "../../utils/loopback.ts";
 import { remoteAddrOf } from "../../server/remote-addr.ts";
 

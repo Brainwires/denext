@@ -668,18 +668,31 @@ Deno.test("desktopIncludeArgs: one --include per desktop.capabilities.extensions
   }
 });
 
-Deno.test("desktopNpmArgs: a project with node_modules embeds only the npm packages it reaches", async () => {
+Deno.test("desktopNpmArgs: every desktop build resolves from cache and prunes unused npm packages", async () => {
   const dir = await Deno.makeTempDir({ prefix: "denext-desktop-npm-" });
   try {
     const script = toFileUrl(join(dir, "scripts", "package-macos.ts")).href;
-    // No node_modules (a native denext app): nothing to add.
-    assertEquals(await desktopNpmArgsFor(dir), []);
-    assertEquals(await desktopNpmArgs(script), []);
-    // A next-compat app: `deno desktop` would otherwise embed the whole directory.
-    await Deno.mkdir(join(dir, "node_modules"));
     const flags = ["--node-modules-dir=none", "--exclude-unused-npm"];
+    // Pure Deno project (no node_modules, no package.json): still prunes unused deno.lock npm packages.
     assertEquals(await desktopNpmArgsFor(dir), flags);
     assertEquals(await desktopNpmArgs(script), flags);
+    // Project with node_modules: same flags so deno desktop never embeds node_modules/.
+    await Deno.mkdir(join(dir, "node_modules"));
+    assertEquals(await desktopNpmArgsFor(dir), flags);
+    assertEquals(await desktopNpmArgs(script), flags);
+    // Respects explicit desktop.denoFlags so user overrides are not duplicated or clobbered.
+    assertEquals(await desktopNpmArgsFor(dir, ["--node-modules-dir=auto"]), [
+      "--exclude-unused-npm",
+    ]);
+    assertEquals(
+      await desktopNpmArgsFor(dir, ["--node-modules-dir=none", "--exclude-unused-npm"]),
+      [],
+    );
+    await Deno.writeTextFile(
+      join(dir, "denext.config.ts"),
+      'export default { desktop: { denoFlags: ["--node-modules-dir=manual"] } };\n',
+    );
+    assertEquals(await desktopNpmArgs(script), ["--exclude-unused-npm"]);
   } finally {
     await Deno.remove(dir, { recursive: true });
   }
@@ -692,11 +705,6 @@ Deno.test("desktopNpmArgs: a package.json without node_modules resolves npm from
     // node_modules mode would fail the type check on npm:@types/node.
     await Deno.writeTextFile(join(dir, "package.json"), '{"private":true}');
     assertEquals(await desktopNpmArgsFor(dir), ["--node-modules-dir=none", "--exclude-unused-npm"]);
-    // A directory named package.json is not one.
-    const odd = await Deno.makeTempDir({ prefix: "denext-desktop-npm-" });
-    await Deno.mkdir(join(odd, "package.json"));
-    assertEquals(await desktopNpmArgsFor(odd), []);
-    await Deno.remove(odd, { recursive: true });
   } finally {
     await Deno.remove(dir, { recursive: true });
   }
