@@ -904,30 +904,22 @@ function commitFailed(wipRoot: Fiber, error: unknown): void {
   else console.error("denext: a transition commit failed", error);
 }
 
-/** Hold `run` until the transition's update callback (or {@link flush}); returns trigger + flushed probe. */
-function deferCommit(
-  wipRoot: Fiber,
-  run: () => void,
-  onEarlyFlush: () => void,
-): { commitNow: () => boolean; wasFlushed: () => boolean } {
+/** Hold `run` until the transition's update callback (or {@link flush}); returns the trigger. */
+function deferCommit(wipRoot: Fiber, run: () => void): () => boolean {
   let committed = false;
-  let flushedEarly = false;
-  const apply = (early: boolean): boolean => {
+  const apply = (): boolean => {
     if (committed) return false;
     committed = true;
-    if (early) flushedEarly = true;
-    if (deferred === flushEarly) deferred = null;
+    if (deferred === apply) deferred = null;
     try {
       run();
     } catch (error) {
       commitFailed(wipRoot, error);
     }
-    if (early) onEarlyFlush();
     return true;
   };
-  const flushEarly = () => void apply(true);
-  deferred = flushEarly;
-  return { commitNow: () => apply(false), wasFlushed: () => flushedEarly };
+  deferred = apply;
+  return apply;
 }
 
 /**
@@ -974,17 +966,17 @@ function animateCommit(doc: VTDocument, wipRoot: Fiber, plan: Plan, run: () => v
     for (const el of out.els.splice(0)) setVT(el, null, null);
     restoreRoot();
   };
-  const { commitNow, wasFlushed } = deferCommit(wipRoot, run, clearStamps);
+  const commitNow = deferCommit(wipRoot, () => {
+    run();
+    stampIncoming(plan, types, out, before, root, ev);
+  });
   startTransition(
     doc,
     types,
     () => {
-      if (!commitNow()) return;
-      stampIncoming(plan, types, out, before, root, ev);
+      commitNow();
     },
-    () => {
-      if (!wasFlushed()) ev.fire();
-    },
+    ev.fire,
     () => {
       ev.cleanup();
       clearStamps();

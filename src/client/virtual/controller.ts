@@ -1725,6 +1725,12 @@ export class VirtualController<T> {
 
   readonly #onResize = (entries: ResizeObserverEntry[]): void => {
     if (this.printing) return;
+    // Ignore 0×0 ResizeObserver notifications while hidden (`display: none`) or detached so
+    // offscreen screens (e.g. StackView) do not collapse learned sizes or inner scroll height.
+    const box = this.#mode === "window" ? this.root : this.#scroller;
+    if (box && typeof box.getClientRects === "function" && box.getClientRects().length === 0) {
+      return;
+    }
     const { batch, metrics } = this.#rowSizes(entries);
     if (metrics) this.#readMetrics();
     if (batch.length > 0 && this.#learn(batch)) this.core.configure(this.#config(this.props));

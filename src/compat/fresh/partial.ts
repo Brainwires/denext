@@ -966,6 +966,7 @@ function installPartialNavigation(): void {
   // Any other navigation (the router's own) moves to an entry this did not mark, or re-marks it.
   subscribeLocation(() => {
     if (inPartialEmit) return;
+    if (currentEntry !== null && entryOf(history.state) === currentEntry) return;
     pageGen++;
     activePartialController?.abort();
     activePartialController = null;

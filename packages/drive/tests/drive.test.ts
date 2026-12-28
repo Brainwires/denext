@@ -531,7 +531,9 @@ Deno.test("stale-build guard: falls back to out/, handles explicit buildDir, ski
     await Deno.writeTextFile(join(dir, "b.ts"), "export const b = 2;\n");
     await Deno.writeTextFile(join(dir, "c.ts"), "export const c = 3;\n");
     await Deno.writeTextFile(join(dir, "binary.bin"), "not-a-source");
-    await Deno.symlink(join(dir, "nonexistent-target.ts"), join(dir, "broken.ts"));
+    await Deno.symlink(join(dir, "nonexistent-target.ts"), join(dir, "broken.ts"), {
+      type: "file",
+    });
     await Deno.writeTextFile(join(dir, "out", "index.html"), "<html/>");
     const now = Date.now();
     await Deno.utime(join(dir, "a.ts"), (now - 8_000) / 1000, (now - 8_000) / 1000);

@@ -83,6 +83,7 @@ interface WorkerInstance {
 export function createLeanWorkerKernel(options: LeanWorkerKernelOptions): LeanKernelClient {
   const timeoutMs = options.timeoutMs ?? 5000;
   let current: WorkerInstance | null = null;
+  const activeWorkers = new Set<Promise<void>>();
   let nextId = 1;
   let closed = false;
   const encoder = new TextEncoder();
@@ -144,7 +145,7 @@ export function createLeanWorkerKernel(options: LeanWorkerKernelOptions): LeanKe
       dead: false,
     };
     current = inst;
-    inst.readerDone = (async () => {
+    const readerDone = (async () => {
       try {
         while (true) {
           const { value, done } = await reader.read();
@@ -175,6 +176,9 @@ export function createLeanWorkerKernel(options: LeanWorkerKernelOptions): LeanKe
         await child.status.catch(() => {});
       }
     })();
+    inst.readerDone = readerDone;
+    activeWorkers.add(readerDone);
+    void readerDone.finally(() => activeWorkers.delete(readerDone));
 
     // Drain stderr silently so the child never blocks on a full pipe.
     child.stderr.cancel().catch(() => {});
@@ -212,17 +216,20 @@ export function createLeanWorkerKernel(options: LeanWorkerKernelOptions): LeanKe
       closed = true;
       const inst = current;
       current = null;
-      if (!inst) return;
-      inst.dead = true;
-      failAll(inst.pending, new LeanRuntimeError("worker_exited", "Lean worker client closed"));
-      await inst.writer.close().catch(() => {});
-      try {
-        inst.child.kill("SIGTERM");
-      } catch {
-        // already exited
+      if (inst) {
+        inst.dead = true;
+        failAll(inst.pending, new LeanRuntimeError("worker_exited", "Lean worker client closed"));
+        await inst.writer.close().catch(() => {});
+        try {
+          inst.child.kill("SIGTERM");
+        } catch {
+          // already exited
+        }
+        await inst.child.status.catch(() => {});
       }
-      await inst.child.status.catch(() => {});
-      await inst.readerDone;
+      if (activeWorkers.size > 0) {
+        await Promise.allSettled([...activeWorkers]);
+      }
     },
   };
 }
