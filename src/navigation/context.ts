@@ -8,7 +8,7 @@
 
 import { createContext } from "../runtime/context.ts";
 import type { Context } from "../runtime/hooks.ts";
-import type { ScreenOptions } from "./types.ts";
+import type { ScreenOptions } from "@denext/mobile/gestures/types";
 
 /** The screen a component renders in. */
 interface ScreenInfo {

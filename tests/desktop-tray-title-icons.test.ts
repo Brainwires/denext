@@ -11,7 +11,7 @@ import { resolveTrayIcon, trayIconOs } from "../src/desktop/tray-icons.ts";
 import { trayCapabilitiesOf } from "../src/desktop/tray-events.ts";
 import { appCapabilities, createTray } from "../src/desktop/app.ts";
 import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
-import { bytesToBase64 } from "../src/mobile/base64.ts";
+import { bytesToBase64 } from "@denext/runtime/base64";
 import { validateDenextConfig } from "../src/server/config-validate.ts";
 import type { DenextConfig } from "../src/server/config.ts";
 import { createFakeDesktopRuntime, type FakeMethod } from "./helpers/desktop-fake-runtime.ts";

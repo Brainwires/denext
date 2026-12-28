@@ -7,8 +7,8 @@
  * @module
  */
 
-import { nativePlatform } from "../mobile/bridge.ts";
-import { nativePlugin } from "../mobile/plugin.ts";
+import { nativePlatform } from "@denext/mobile/bridge";
+import { nativePlugin } from "@denext/mobile/plugin";
 
 /** React Native's `ToastAndroid` module. */
 export interface ToastAndroidStatic {

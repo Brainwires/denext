@@ -20,7 +20,7 @@
  * @module
  */
 
-import { hideSplash, preventAutoHideSplash } from "../mobile/splash.ts";
+import { hideSplash, preventAutoHideSplash } from "@denext/mobile/splash";
 
 /** Options for {@linkcode setOptions}. */
 export interface SplashScreenOptions {

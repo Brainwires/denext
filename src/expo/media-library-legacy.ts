@@ -28,9 +28,13 @@ import {
   type MediaAlbum,
   type MediaItem,
   saveToLibrary,
-} from "../mobile/media-library.ts";
-import { checkPermission, type PermissionState, requestPermission } from "../mobile/permissions.ts";
-import { nativePlugin } from "../mobile/plugin.ts";
+} from "@denext/mobile/media-library";
+import {
+  checkPermission,
+  type PermissionState,
+  requestPermission,
+} from "@denext/mobile/permissions";
+import { nativePlugin } from "@denext/mobile/plugin";
 import {
   createPermissionHook,
   type PermissionExpiration,

@@ -18,7 +18,7 @@ import { createDesktopBridge } from "../src/desktop/bridge.ts";
 import type { DesktopExtensionHost } from "../src/desktop/extension.ts";
 import { onDesktopDockMenu, setDesktopDockMenu } from "../src/desktop/native.ts";
 import { appCapabilities, getAppMenu, getDockMenu } from "../src/desktop/app.ts";
-import { setQuickActions } from "../src/mobile/quick-actions.ts";
+import { setQuickActions } from "@denext/mobile/quick-actions";
 import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
 import { isDesktopBridgeError } from "../src/desktop/client.ts";
 import {

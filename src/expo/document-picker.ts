@@ -17,7 +17,7 @@
  * @module
  */
 
-import { pickDocument } from "../mobile/pickers.ts";
+import { pickDocument } from "@denext/mobile/pickers";
 
 /** Options for {@linkcode getDocumentAsync}. */
 export interface DocumentPickerOptions {

@@ -11,8 +11,8 @@
 
 import { h } from "../jsx/jsx-runtime.ts";
 import type { VNode, VNodeChildren } from "../jsx/types.ts";
-import { SystemIcon } from "../mobile/system-icon.ts";
-import type { ContextMenuItem } from "../mobile/context-menu.ts";
+import { SystemIcon } from "@denext/mobile/system-icon";
+import type { ContextMenuItem } from "@denext/mobile/context-menu";
 
 /** An item's icon: an SF Symbol or an image. */
 type ItemIcon =
@@ -132,7 +132,7 @@ async function openMenu(
 ): Promise<void> {
   const actions = new Map<string, () => void>();
   const items = menuItems(menu?.items ?? [], actions);
-  const { showContextMenu } = await import("../mobile/context-menu.ts");
+  const { showContextMenu } = await import("@denext/mobile/context-menu");
   const choice = await showContextMenu(items, {
     anchor: anchor?.getBoundingClientRect(),
     title: menu?.title,

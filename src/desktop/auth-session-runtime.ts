@@ -19,7 +19,7 @@
  * @module
  */
 
-import type { AuthSessionErrorCode } from "../mobile/auth-session.ts";
+import type { AuthSessionErrorCode } from "@denext/mobile/auth-session";
 import { WINDOWS_RUNDLL32 } from "./windows-programs.ts";
 import {
   type DesktopServeInfo,

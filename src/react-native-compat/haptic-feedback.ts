@@ -24,8 +24,8 @@
 import { h } from "../jsx/jsx-runtime.ts";
 import type { VNode } from "../jsx/types.ts";
 import { useMemo } from "../runtime/hooks.ts";
-import { haptic, type HapticKind } from "../mobile/haptics.ts";
-import { isNativeShell } from "../mobile/bridge.ts";
+import { haptic, type HapticKind } from "@denext/mobile/haptics";
+import { isNativeShell } from "@denext/mobile/bridge";
 import * as RN from "./internal/react-native.ts";
 
 /** The feedback types. */

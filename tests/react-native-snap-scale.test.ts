@@ -30,7 +30,7 @@ import {
   resetFontScalingForTesting,
   scaledTextStyle,
 } from "../src/react-native/font-scaling.ts";
-import { resetFontScaleForTesting } from "../src/mobile/accessibility.ts";
+import { resetFontScaleForTesting } from "@denext/mobile/accessibility";
 import {
   imageScaleModule,
   imageScaleVariants,

@@ -49,11 +49,12 @@ on:
       - "src/build/tailwind.ts"
       - "src/server/config.ts"
       - "src/build/next-auth-providers.ts" # the provider ids scripts/parity/spec.ts lists
-      - "src/client/virtual/**"
+      - "packages/virtual/**"
       - "src/mobile/**"
+      - "packages/mobile/**"
+      - "src/desktop/register-bridge.ts"
       - "src/desktop/window.ts"
       - "src/navigation/sheet.ts" # the iOS sheet modal's swipe-down drag
-      - "src/navigation/listen.ts"
       - "src/jsx/jsx-runtime.ts"
       - "src/jsx/types.ts"
       - "src/runtime/context.ts"

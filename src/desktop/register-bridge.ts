@@ -7,7 +7,7 @@
  * @module
  */
 
-import { registerDesktopBridge } from "../mobile/desktop-branch.ts";
+import { registerDesktopBridge } from "@denext/mobile/desktop-branch";
 
 registerDesktopBridge({
   native: () => import("./native.ts"),

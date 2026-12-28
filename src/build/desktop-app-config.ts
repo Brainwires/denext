@@ -44,7 +44,7 @@ import type { DesktopOs } from "./desktop-capabilities.ts";
 import { parsePlist, type PlistNode, renderPlist } from "./plist-value.ts";
 import { addMacosDockHelper } from "./desktop-dock-helper.ts";
 import { parseOtaPublicKey } from "./ota-signing.ts";
-import { isOtaManifest, OTA_MANIFEST_PATH } from "../mobile/ota-manifest.ts";
+import { isOtaManifest, OTA_MANIFEST_PATH } from "@denext/mobile/ota-manifest";
 import { loadConfigBeside } from "./desktop-config-beside.ts";
 import { desktopBundledLibraryTable } from "./desktop-bundle-libraries.ts";
 import type { BundledLibraryTable } from "../desktop/bundled-libraries.ts";

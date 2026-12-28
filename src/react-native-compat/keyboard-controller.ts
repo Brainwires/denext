@@ -55,12 +55,12 @@ import {
   hideKeyboard,
   type KeyboardState as MobileKeyboardState,
   onKeyboardChange,
-} from "../mobile/keyboard-state.ts";
+} from "@denext/mobile/keyboard-state";
 import {
   KeyboardAvoidingView as MobileAvoidingView,
   KeyboardStickyView as MobileStickyView,
-} from "../mobile/keyboard-views.ts";
-import { type KeyboardLiftBehavior, useKeyboardLift } from "../mobile/keyboard-lift.ts";
+} from "@denext/mobile/keyboard-views";
+import { type KeyboardLiftBehavior, useKeyboardLift } from "@denext/mobile/keyboard-lift";
 import {
   createEmitter,
   type Emitter,

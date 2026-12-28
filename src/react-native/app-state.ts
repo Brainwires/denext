@@ -8,9 +8,9 @@
  * @module
  */
 
-import { isNativeShell, nativePlatform } from "../mobile/bridge.ts";
-import { listenAll } from "../mobile/safe-area.ts";
-import { listenerDisposer, type ListenerHandle, nativePlugin } from "../mobile/plugin.ts";
+import { isNativeShell, nativePlatform } from "@denext/mobile/bridge";
+import { listenAll } from "@denext/mobile/safe-area";
+import { listenerDisposer, type ListenerHandle, nativePlugin } from "@denext/mobile/plugin";
 import { type EmitterSubscription, type Listeners, listeners } from "./internal.ts";
 
 /** React Native's app states. */

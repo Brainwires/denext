@@ -19,7 +19,7 @@ import type { ModuleLoader } from "../server/types.ts";
 import { verifyBootSchemas } from "../server/postgres-boot.ts";
 import type { RouteSynthesizer } from "../router/manifest.ts";
 import { registerRouteSynthesizer } from "../router/manifest.ts";
-import { OTA_MANIFEST_PATH, OTA_PLATFORM_PATH } from "../mobile/ota-manifest.ts";
+import { OTA_MANIFEST_PATH, OTA_PLATFORM_PATH } from "@denext/mobile/ota-manifest";
 import { DESKTOP_PRELOAD_FILE } from "../desktop/preload.ts";
 import type { CommandSpec } from "../cli/command.ts";
 import type { DeployAdapter } from "../deploy/adapter.ts";

@@ -16,7 +16,7 @@
  * @module
  */
 
-import { readClipboard, writeClipboard } from "../mobile/clipboard.ts";
+import { readClipboard, writeClipboard } from "@denext/mobile/clipboard";
 import { type Subscription, subscription } from "./internal/common.ts";
 
 export type { Subscription };

@@ -18,8 +18,8 @@
  * @module
  */
 
-import { base64ToBytes, bytesToBase64 } from "../../mobile/base64.ts";
-import { deleteFile, type FileDirectory, readFile, writeFile } from "../../mobile/filesystem.ts";
+import { base64ToBytes, bytesToBase64 } from "@denext/runtime/base64";
+import { deleteFile, type FileDirectory, readFile, writeFile } from "@denext/mobile/filesystem";
 
 /** One indexed file or folder. */
 export interface IndexEntry {

@@ -11,7 +11,7 @@ import {
   type DialogInput,
   type DialogResult,
   showDialog,
-} from "../mobile/dialog.ts";
+} from "@denext/mobile/dialog";
 
 /** A button's role. */
 export type AlertButtonStyle = "default" | "cancel" | "destructive";

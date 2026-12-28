@@ -30,9 +30,9 @@
 
 import { h } from "../jsx/jsx-runtime.ts";
 import type { VNode } from "../jsx/types.ts";
-import { nativePlatform } from "../mobile/bridge.ts";
-import { nativePlugin } from "../mobile/plugin.ts";
-import { signInWithApple } from "../mobile/social-login.ts";
+import { nativePlatform } from "@denext/mobile/bridge";
+import { nativePlugin } from "@denext/mobile/plugin";
+import { signInWithApple } from "@denext/mobile/social-login";
 import { type Subscription, subscription } from "./internal/common.ts";
 
 export type { Subscription };

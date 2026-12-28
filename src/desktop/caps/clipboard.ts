@@ -17,7 +17,7 @@
  * @module
  */
 
-import { base64ToBytes, bytesToBase64 } from "../../mobile/base64.ts";
+import { base64ToBytes, bytesToBase64 } from "@denext/runtime/base64";
 import { type DesktopCapability, DesktopCapError } from "../extension.ts";
 import {
   type DesktopAppApi,

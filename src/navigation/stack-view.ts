@@ -17,9 +17,13 @@ import type { VNode } from "../jsx/types.ts";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "../runtime/hooks.ts";
 import { useReducer } from "../runtime/hooks/use-reducer.ts";
 import { Activity } from "../runtime/react-extras.ts";
-import { type BackProgressEvent, onBackProgress, useBackHandler } from "../mobile/back-handler.ts";
-import { nativePlatform } from "../mobile/bridge.ts";
-import { haptic } from "../mobile/haptics.ts";
+import {
+  type BackProgressEvent,
+  onBackProgress,
+  useBackHandler,
+} from "@denext/mobile/back-handler";
+import { nativePlatform } from "@denext/mobile/bridge";
+import { haptic } from "@denext/mobile/haptics";
 import {
   detectPlatform,
   type GestureStyle,
@@ -27,16 +31,24 @@ import {
   predictiveFrame,
   stackFrames,
   swipeFrame,
-} from "./animation.ts";
-import { EdgeSwipeTracker, FULL_SCREEN_SWIPE, type SwipeRelease } from "./gesture.ts";
+} from "@denext/mobile/gestures/animation";
+import {
+  EdgeSwipeTracker,
+  FULL_SCREEN_SWIPE,
+  type SwipeRelease,
+} from "@denext/mobile/gestures/gesture";
 import { LARGE_TITLE_COLLAPSE, LargeTitle, StackHeader } from "./header.ts";
 import { Sheet } from "./sheet.ts";
 import { navigationContexts } from "./context.ts";
-import { useRouteAnnouncer } from "./announcer.ts";
+import { useRouteAnnouncer } from "@denext/mobile/gestures/announcer";
 import { type FocusNode, stackFocusMove } from "./focus.ts";
-import { listenAll, type ListenerTarget } from "./listen.ts";
+import { listenAll, type ListenerTarget } from "@denext/mobile/gestures/listen";
 import { type NavigationThemeProps, themeAttributes, useNavigationTheme } from "./theme.ts";
-import type { NavigationPlatform, ScreenOptions, StackViewEntry } from "./types.ts";
+import type {
+  NavigationPlatform,
+  ScreenOptions,
+  StackViewEntry,
+} from "@denext/mobile/gestures/types";
 
 /**
  * How a change of `entries` animates: `"auto"` (the view animates it), `"external"` (a View

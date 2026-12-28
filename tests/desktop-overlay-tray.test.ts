@@ -52,7 +52,7 @@ import {
   until,
 } from "./helpers/desktop-fake-runtime.ts";
 import { fakePlugin, inShell, withGlobals } from "./helpers/mobile-fakes.ts";
-import { speak, stopSpeaking } from "../src/mobile/speech.ts";
+import { speak, stopSpeaking } from "../packages/mobile/speech.ts";
 
 /** A handler context for window `windowId`. */
 const ctxFor = (windowId = "main"): DesktopCapCtx => ({

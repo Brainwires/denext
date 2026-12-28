@@ -54,7 +54,7 @@ import {
   signDeltaPayloadBytes,
   verifyDeltaPatchSignature,
 } from "../src/desktop/updater-delta.ts";
-import { sha256Hex } from "../src/mobile/ota-manifest.ts";
+import { sha256Hex } from "@denext/mobile/ota-manifest";
 import { driveScreenshot } from "@denext/drive/actions";
 import { resolveDriveTarget } from "@denext/drive/targets";
 import type { CdpTransport } from "@denext/drive/protocol";

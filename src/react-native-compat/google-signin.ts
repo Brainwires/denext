@@ -27,7 +27,7 @@
 
 import { h } from "../jsx/jsx-runtime.ts";
 import type { VNode } from "../jsx/types.ts";
-import { signInWithGoogle } from "../mobile/social-login.ts";
+import { signInWithGoogle } from "@denext/mobile/social-login";
 import { viewStyle } from "../expo/internal/common.ts";
 import * as RN from "./internal/react-native.ts";
 

@@ -28,7 +28,7 @@ import {
   supportKeyboard,
 } from "../src/react-native/mod.ts";
 import { type Any, mount, withGlobals } from "./helpers/mobile-fakes.ts";
-import { runtimePlatform } from "../src/mobile/bridge.ts";
+import { runtimePlatform } from "@denext/mobile/bridge";
 
 /** Write `files` (relative path → contents) under `root`. */
 async function writeTree(root: string, files: Record<string, string>): Promise<void> {

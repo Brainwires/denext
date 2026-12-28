@@ -16,9 +16,9 @@ import {
   positionalParams,
   resetSqliteForTesting,
   splitSqlStatements,
-} from "../src/mobile/sqlite.ts";
-import { resetSqliteWorkerForTesting } from "../src/mobile/sqlite-web.ts";
-import { moduleUrl, wasmUrl } from "../src/mobile/sqlite-wasm.ts";
+} from "@denext/mobile/sqlite";
+import { resetSqliteWorkerForTesting } from "@denext/mobile/sqlite-web";
+import { moduleUrl, wasmUrl } from "@denext/mobile/sqlite-wasm";
 import * as SQLite from "../src/expo/sqlite.ts";
 import {
   findSqliteWasm,

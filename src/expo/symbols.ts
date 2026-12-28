@@ -19,8 +19,8 @@
 
 import { h } from "../jsx/jsx-runtime.ts";
 import type { VNode } from "../jsx/types.ts";
-import { nativePlatform } from "../mobile/bridge.ts";
-import { SystemIcon, type SystemIconMode, type SystemIconWeight } from "../mobile/system-icon.ts";
+import { nativePlatform } from "@denext/mobile/bridge";
+import { SystemIcon, type SystemIconMode, type SystemIconWeight } from "@denext/mobile/system-icon";
 import { flattenStyle } from "./internal/common.ts";
 
 /** An SF Symbol name. */

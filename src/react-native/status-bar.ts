@@ -7,8 +7,8 @@
  */
 
 import { useEffect, useRef } from "../runtime/hooks.ts";
-import { isNativeShell, nativePlatform } from "../mobile/bridge.ts";
-import { setSystemBars, type SystemBarsStyle } from "../mobile/system-bars.ts";
+import { isNativeShell, nativePlatform } from "@denext/mobile/bridge";
+import { setSystemBars, type SystemBarsStyle } from "@denext/mobile/system-bars";
 
 /** The status bar's content color, as React Native names it. */
 export type StatusBarStyle = "default" | "light-content" | "dark-content";

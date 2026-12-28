@@ -16,8 +16,8 @@
  * @module
  */
 
-import { nativePlugin } from "../mobile/plugin.ts";
-import { share } from "../mobile/share.ts";
+import { nativePlugin } from "@denext/mobile/plugin";
+import { share } from "@denext/mobile/share";
 import { readBytes } from "./internal/fs.ts";
 
 /** Options for {@linkcode shareAsync}. */

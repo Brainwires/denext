@@ -11,7 +11,7 @@
  * @module
  */
 
-import type { AuthCancelOverlayText } from "../mobile/auth-session.ts";
+import type { AuthCancelOverlayText } from "@denext/mobile/auth-session";
 
 const DEFAULT_MESSAGE = "Finish signing in in your browser.";
 const DEFAULT_CANCEL = "Cancel";

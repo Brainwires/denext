@@ -16,7 +16,7 @@ import {
   addOfflineScreenToProject,
   OFFLINE_PAGE_HTML,
 } from "../src/build/mobile-offline-screen.ts";
-import { installOfflineScreen } from "../src/mobile/offline-screen.ts";
+import { installOfflineScreen } from "../packages/mobile/offline-screen.ts";
 
 /** A runner that records calls and answers from `answers` (by command), else code 0. */
 function fakeRunner(answers: Record<string, { code: number; stdout: string } | Error> = {}) {

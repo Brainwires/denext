@@ -46,7 +46,7 @@ import {
   useState,
 } from "../runtime/hooks.ts";
 import { hostView, viewStyle } from "../expo/internal/common.ts";
-import { prefersReducedMotion } from "../navigation/animation.ts";
+import { prefersReducedMotion } from "@denext/mobile/gestures/animation";
 import * as RN from "./internal/react-native.ts";
 
 /** `onPageScroll`'s event data. */

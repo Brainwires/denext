@@ -456,7 +456,7 @@ ignorePatterns = [
 # exports are reached through that dynamic import.
 #
 # `src/desktop/native.ts` is loaded dynamically through `src/desktop/register-bridge.ts` and
-# invoked via the `DesktopNative` structural interface in `src/mobile/desktop-branch.ts`, which
+# invoked via the `DesktopNative` structural interface in `packages/mobile/desktop-branch.ts`, which
 # the static graph cannot attribute back to each named export.
 dynamicallyLoaded = [
   "src/build/dev-proxy.ts",

@@ -10,9 +10,9 @@
 import { h } from "../jsx/jsx-runtime.ts";
 import type { VNode, VNodeChildren, VNodeType } from "../jsx/types.ts";
 import { useRef, useState } from "../runtime/hooks.ts";
-import { nativePlatform } from "../mobile/bridge.ts";
-import { hideKeyboard, type KeyboardState, onKeyboardChange } from "../mobile/keyboard-state.ts";
-import { useOverlap } from "../mobile/keyboard-views.ts";
+import { nativePlatform } from "@denext/mobile/bridge";
+import { hideKeyboard, type KeyboardState, onKeyboardChange } from "@denext/mobile/keyboard-state";
+import { useOverlap } from "@denext/mobile/keyboard-views";
 import { type EmitterSubscription, type Listeners, listeners } from "./internal.ts";
 
 /** The events React Native's `Keyboard` emits. */

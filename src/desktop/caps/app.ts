@@ -56,7 +56,7 @@
  * @module
  */
 
-import { base64ToBytes } from "../../mobile/base64.ts";
+import { base64ToBytes } from "@denext/runtime/base64";
 import { supportsAppMenuEvent } from "../../build/deno-version.ts";
 import { type DesktopCapability, DesktopCapError } from "../extension.ts";
 import type { DesktopAppApi, DesktopMenuItem } from "../launch-events.ts";

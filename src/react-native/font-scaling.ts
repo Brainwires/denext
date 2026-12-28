@@ -22,7 +22,7 @@ import type { VNode, VNodeType } from "../jsx/types.ts";
 import { createContext } from "../runtime/context.ts";
 import { useContext } from "../runtime/hooks.ts";
 import { useSyncExternalStore } from "../runtime/hooks/use-sync-external-store.ts";
-import { fontScaleNow, getFontScale, onFontScaleChange } from "../mobile/accessibility.ts";
+import { fontScaleNow, getFontScale, onFontScaleChange } from "@denext/mobile/accessibility";
 
 /** Listeners of the factor (the scaled `Text`s). */
 const listeners = new Set<() => void>();

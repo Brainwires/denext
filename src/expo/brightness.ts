@@ -34,8 +34,8 @@
  * @module
  */
 
-import { nativePlatform } from "../mobile/bridge.ts";
-import { listenerDisposer, type ListenerHandle, nativePlugin } from "../mobile/plugin.ts";
+import { nativePlatform } from "@denext/mobile/bridge";
+import { listenerDisposer, type ListenerHandle, nativePlugin } from "@denext/mobile/plugin";
 import {
   createEmitter,
   createPermissionHook,

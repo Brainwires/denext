@@ -40,9 +40,9 @@
  * @module
  */
 
-import { nativePlatform } from "../mobile/bridge.ts";
-import { contactPickerSupported, pickContact } from "../mobile/contact-picker.ts";
-import { listenerDisposer, type ListenerHandle, nativePlugin } from "../mobile/plugin.ts";
+import { nativePlatform } from "@denext/mobile/bridge";
+import { contactPickerSupported, pickContact } from "@denext/mobile/contact-picker";
+import { listenerDisposer, type ListenerHandle, nativePlugin } from "@denext/mobile/plugin";
 import {
   createEmitter,
   type PermissionExpiration,

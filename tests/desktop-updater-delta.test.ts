@@ -30,7 +30,7 @@ import {
   openDesktopUi,
   prepareDesktopUpdate,
 } from "../src/desktop/updater.ts";
-import { otaManifestVersion, sha256Hex } from "../src/mobile/ota-manifest.ts";
+import { otaManifestVersion, sha256Hex } from "@denext/mobile/ota-manifest";
 import { writeOtaManifest } from "../src/build/ota-manifest.ts";
 import {
   generateOtaKeyPair,

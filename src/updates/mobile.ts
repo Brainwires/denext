@@ -13,8 +13,8 @@ import {
   type OtaCheckOptions,
   type OtaPrepareResult,
   prepareUiUpdate,
-} from "../mobile/ota.ts";
-import type { RuntimePlatform } from "../mobile/bridge.ts";
+} from "@denext/mobile/ota";
+import type { RuntimePlatform } from "@denext/mobile/bridge";
 import type {
   AvailableUpdate,
   UpdateFailure,

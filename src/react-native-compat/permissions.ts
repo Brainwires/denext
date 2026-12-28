@@ -31,9 +31,9 @@ import {
   type PermissionName,
   type PermissionState,
   requestPermission,
-} from "../mobile/permissions.ts";
-import { getTrackingStatus, requestTrackingPermission } from "../mobile/tracking.ts";
-import { nativePlatform } from "../mobile/bridge.ts";
+} from "@denext/mobile/permissions";
+import { getTrackingStatus, requestTrackingPermission } from "@denext/mobile/tracking";
+import { nativePlatform } from "@denext/mobile/bridge";
 
 /** iOS permissions (the package's `PERMISSIONS.IOS`). */
 export const IOS_PERMISSIONS = {
@@ -427,7 +427,7 @@ function unsupported(name: string, why: string): Error {
  */
 export async function openPhotoPicker(): Promise<void> {
   // Loaded on first use: the pickers stay out of a bundle that only checks permissions.
-  const { pickImage } = await import("../mobile/pickers.ts");
+  const { pickImage } = await import("@denext/mobile/pickers");
   await pickImage({ source: "photos" });
 }
 
@@ -444,7 +444,7 @@ export async function openPhotoPicker(): Promise<void> {
  */
 export async function openContactPicker(): Promise<void> {
   // Loaded on first use, like the photo picker.
-  const { pickContact } = await import("../mobile/contact-picker.ts");
+  const { pickContact } = await import("@denext/mobile/contact-picker");
   try {
     await pickContact();
   } catch (error) {

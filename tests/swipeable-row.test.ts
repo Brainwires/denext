@@ -18,12 +18,12 @@ import {
   type RowGeometry,
   rowOffset,
   settleRow,
-} from "../src/client/swipe-row/math.ts";
+} from "../packages/mobile/swipe-row/math.ts";
 import {
   SwipeableRow,
   type SwipeableRowHandle,
   type SwipeableRowProps,
-} from "../src/client/swipe-row/swipeable-row.ts";
+} from "@denext/mobile/swipe-row";
 import ReanimatedSwipeable from "../src/react-native-compat/gesture-handler-reanimated-swipeable.ts";
 import Swipeable from "../src/react-native-compat/gesture-handler-swipeable.ts";
 

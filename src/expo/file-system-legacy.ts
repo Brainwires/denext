@@ -30,7 +30,7 @@
  * @module
  */
 
-import { bytesToBase64 } from "../mobile/base64.ts";
+import { bytesToBase64 } from "@denext/runtime/base64";
 import { EncodingType } from "./file-system.ts";
 import {
   appendBytes,

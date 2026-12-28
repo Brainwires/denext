@@ -24,7 +24,7 @@
 import { h } from "../jsx/jsx-runtime.ts";
 import type { VNode, VNodeType } from "../jsx/types.ts";
 import { useEffect, useState } from "../runtime/hooks.ts";
-import { watchScheme } from "../mobile/system-bars.ts";
+import { watchScheme } from "@denext/mobile/system-bars";
 import {
   StatusBar as NativeStatusBar,
   type StatusBarStyle as BarStyle,

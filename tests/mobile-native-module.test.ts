@@ -12,7 +12,7 @@ import {
   onNativeEvent,
   positionalPayload,
   positionalResult,
-} from "../src/mobile/native-module.ts";
+} from "@denext/mobile/native-module";
 import {
   createNativeEventEmitter,
   createNativeModules,

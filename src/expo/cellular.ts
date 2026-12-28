@@ -17,7 +17,7 @@
  * @module
  */
 
-import { nativePlatform } from "../mobile/bridge.ts";
+import { nativePlatform } from "@denext/mobile/bridge";
 import {
   NOT_NEEDED_PERMISSION,
   type PermissionExpiration,

@@ -41,11 +41,11 @@ import { createContext } from "../runtime/context.ts";
 import type { Context } from "../runtime/hooks.ts";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "../runtime/hooks.ts";
 import { hostView, viewStyle } from "../expo/internal/common.ts";
-import { clamp, releaseSwipe, VelocityTracker } from "../navigation/gesture.ts";
-import { prefersReducedMotion } from "../navigation/animation.ts";
-import { useRouteAnnouncer } from "../navigation/announcer.ts";
-import { onBack } from "../mobile/back-handler.ts";
-import { useSafeAreaInsets } from "../mobile/safe-area.ts";
+import { clamp, releaseSwipe, VelocityTracker } from "@denext/mobile/gestures/gesture";
+import { prefersReducedMotion } from "@denext/mobile/gestures/animation";
+import { useRouteAnnouncer } from "@denext/mobile/gestures/announcer";
+import { onBack } from "@denext/mobile/back-handler";
+import { useSafeAreaInsets } from "@denext/mobile/safe-area";
 import * as RN from "./internal/react-native.ts";
 
 // ---- types ---------------------------------------------------------------------------------

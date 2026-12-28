@@ -35,7 +35,7 @@ import {
   type ContextMenuItem,
   type ContextMenuOptions,
   showContextMenu,
-} from "../mobile/context-menu.ts";
+} from "@denext/mobile/context-menu";
 import { hasReactNative, hostView, viewStyle } from "../expo/internal/common.ts";
 
 /** An action's flags. */

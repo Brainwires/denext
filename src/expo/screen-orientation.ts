@@ -24,7 +24,7 @@ import {
   type Orientation as DenextOrientation,
   type OrientationLock as DenextLock,
   unlockOrientation,
-} from "../mobile/screen-orientation.ts";
+} from "@denext/mobile/screen-orientation";
 import { createEmitter, type Emitter, type Subscription } from "./internal/common.ts";
 
 export type { Subscription };

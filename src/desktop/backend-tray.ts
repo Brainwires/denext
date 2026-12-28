@@ -10,7 +10,7 @@
  * @module
  */
 
-import { bytesToBase64 } from "../mobile/base64.ts";
+import { bytesToBase64 } from "@denext/runtime/base64";
 import type { AppController, BackendTray, TrayLike, TrayPanelLike } from "./caps/app.ts";
 import { clickedId } from "./caps/menu.ts";
 import { menuWire } from "./menu-wire.ts";

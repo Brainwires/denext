@@ -7,7 +7,7 @@
 // shape it always had, and an `appId` needs a `sequence`, which an unsigned export never had.
 
 import { capacitorIdentity } from "./mobile-flavor.ts";
-import { isOtaAppId } from "../mobile/ota-manifest.ts";
+import { isOtaAppId } from "@denext/mobile/ota-manifest";
 
 /**
  * The env var naming the app id outright: `denext mobile build` sets it on its export step (the

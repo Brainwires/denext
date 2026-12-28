@@ -30,7 +30,7 @@
 import { h } from "../jsx/jsx-runtime.ts";
 import type { VNode, VNodeType } from "../jsx/types.ts";
 import { useEffect, useLayoutEffect, useRef, useState } from "../runtime/hooks.ts";
-import { useOverlap } from "../mobile/keyboard-views.ts";
+import { useOverlap } from "@denext/mobile/keyboard-views";
 import { useMeasuredNode } from "./measured-node.ts";
 import { flattenStyle } from "./font-scaling.ts";
 import { withScrollSnap } from "./scroll-snap.ts";

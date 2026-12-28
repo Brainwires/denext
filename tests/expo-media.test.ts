@@ -5,7 +5,7 @@
 import { assert, assertEquals } from "@std/assert";
 import * as ImagePicker from "../src/expo/image-picker.ts";
 import { AudioPlayer, createAudioPlayer, setAudioModeAsync } from "../src/expo/audio.ts";
-import { resetNowPlayingForTesting } from "../src/mobile/now-playing.ts";
+import { resetNowPlayingForTesting } from "@denext/mobile/now-playing";
 import { type Any, fakePlugin, inShell, settle, withGlobals } from "./helpers/mobile-fakes.ts";
 
 // ---- expo-image-picker ------------------------------------------------------------------------

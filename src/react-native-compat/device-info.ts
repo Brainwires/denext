@@ -35,17 +35,17 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from "../runtime/hooks.ts";
-import { deviceInfo, parseUserAgent } from "../mobile/device.ts";
-import { nativePlatform } from "../mobile/bridge.ts";
+import { deviceInfo, parseUserAgent } from "@denext/mobile/device";
+import { nativePlatform } from "@denext/mobile/bridge";
 import {
   applicationId,
   applicationInfoAsync,
   applicationName,
-  getAndroidId as expoAndroidId,
-  getIosIdForVendorAsync,
   nativeApplicationVersion,
   nativeBuildVersion,
-} from "../expo/application.ts";
+  readAndroidId,
+  readIosIdForVendorAsync,
+} from "@denext/mobile/app-info";
 
 /** High-level classification of the device hardware. */
 export type DeviceType = "Handset" | "Tablet" | "Tv" | "Desktop" | "GamingConsole" | "unknown";
@@ -131,9 +131,9 @@ async function readNative(): Promise<Facts> {
 /** The Android ID or identifierForVendor, or null. */
 async function readUniqueId(): Promise<string | null> {
   try {
-    if (nativePlatform() === "ios") return await getIosIdForVendorAsync();
+    if (nativePlatform() === "ios") return await readIosIdForVendorAsync();
     await applicationInfoAsync();
-    return expoAndroidId();
+    return readAndroidId();
   } catch {
     return null;
   }

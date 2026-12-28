@@ -22,7 +22,7 @@ import {
   setOtaChannel,
   writeOtaChannels,
 } from "../src/build/ota-channels.ts";
-import { checkForUiUpdate, otaInstallId, prepareUiUpdate } from "../src/mobile/ota.ts";
+import { checkForUiUpdate, otaInstallId, prepareUiUpdate } from "@denext/mobile/ota";
 import { type Any, withGlobals } from "./helpers/mobile-fakes.ts";
 
 const V = "a".repeat(64);

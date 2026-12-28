@@ -15,7 +15,7 @@ import RNMapView, {
   zoomForDelta,
 } from "../src/react-native-compat/maps.ts";
 import RNVideo, { type VideoRef } from "../src/react-native-compat/video.ts";
-import { pageTracker, type TrackerEnv } from "../src/mobile/native-view-tracker.ts";
+import { pageTracker, type TrackerEnv } from "../packages/mobile/native-view-tracker.ts";
 import { resetNativeViewWarningsForTesting } from "../src/expo/internal/native-view.ts";
 import { getViewManagerConfig, nativeHostComponent } from "../src/react-native/native-modules.ts";
 // What React Native mode's build calls on react-native-web's UIManager, and what its

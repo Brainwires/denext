@@ -31,8 +31,8 @@
  */
 
 import { type Subscription, subscription } from "./internal/common.ts";
-import { nativePlugin } from "../mobile/plugin.ts";
-import { reloadWidgets, setWidgetData } from "../mobile/widgets.ts";
+import { nativePlugin } from "@denext/mobile/plugin";
+import { reloadWidgets, setWidgetData } from "@denext/mobile/widgets";
 import {
   endLiveActivity,
   listLiveActivities,
@@ -43,7 +43,7 @@ import {
   onLiveActivityPushToStartToken,
   startLiveActivity,
   updateLiveActivity,
-} from "../mobile/live-activity.ts";
+} from "@denext/mobile/live-activity";
 
 export type { Subscription };
 

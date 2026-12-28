@@ -9,7 +9,7 @@
 import { h } from "../jsx/jsx-runtime.ts";
 import type { VNode, VNodeChildren, VNodeType } from "../jsx/types.ts";
 import { useEffect, useState } from "../runtime/hooks.ts";
-import { KeyboardStickyView } from "../mobile/keyboard-views.ts";
+import { KeyboardStickyView } from "@denext/mobile/keyboard-views";
 
 /** Props of React Native's `InputAccessoryView`. */
 export interface InputAccessoryViewProps {

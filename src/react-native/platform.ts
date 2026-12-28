@@ -9,7 +9,7 @@
  * @module
  */
 
-import { nativePlatform, type RuntimePlatform, runtimePlatform } from "../mobile/bridge.ts";
+import { nativePlatform, type RuntimePlatform, runtimePlatform } from "@denext/mobile/bridge";
 
 /** What `Platform.select` picks from. */
 export type PlatformSelectSpec<T> = {

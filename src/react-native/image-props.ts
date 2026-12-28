@@ -28,7 +28,7 @@
 import { h } from "../jsx/jsx-runtime.ts";
 import type { VNode, VNodeType, VProps } from "../jsx/types.ts";
 import { useEffect, useRef, useState } from "../runtime/hooks.ts";
-import { nativePlatform } from "../mobile/bridge.ts";
+import { nativePlatform } from "@denext/mobile/bridge";
 import { flattenStyle } from "./font-scaling.ts";
 import { pickImageScale, withImageStatics } from "./image-scale.ts";
 

@@ -13,7 +13,7 @@ import {
   otaAppSignaturePayload,
   type OtaManifest,
   otaSignaturePayload,
-} from "../src/mobile/ota-manifest.ts";
+} from "@denext/mobile/ota-manifest";
 import { writeOtaManifest, writePlatformStamp } from "../src/build/ota-manifest.ts";
 import {
   generateOtaKeyPair,
@@ -23,7 +23,7 @@ import {
 } from "../src/build/ota-signing.ts";
 import { OTA_APP_ID_ENV, otaAppIdFor } from "../src/build/ota-app-id.ts";
 import { createOtaHandler } from "../src/server/ota-handler.ts";
-import { checkForUiUpdate, resetOtaStampForTesting } from "../src/mobile/ota.ts";
+import { checkForUiUpdate, resetOtaStampForTesting } from "@denext/mobile/ota";
 import { checkForDesktopUpdate, DesktopUpdateError } from "../src/desktop/updater.ts";
 import { planMobileBuild } from "../src/build/mobile-build.ts";
 import { buildRegistry } from "../src/cli/register.ts";

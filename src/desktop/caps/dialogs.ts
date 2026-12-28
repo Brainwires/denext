@@ -45,7 +45,7 @@ import { withOwnModules } from "../../build/windows-powershell.ts";
 import { WINDOWS_POWERSHELL } from "../windows-programs.ts";
 import { basename } from "@std/path";
 import { allExtensions } from "@std/media-types";
-import { base64ToBytes, bytesToBase64 } from "../../mobile/base64.ts";
+import { base64ToBytes, bytesToBase64 } from "@denext/runtime/base64";
 import { type DesktopCapability, DesktopCapError } from "../extension.ts";
 import type { PickedPaths } from "../picked-paths.ts";
 import {

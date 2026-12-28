@@ -14,8 +14,12 @@
  * @module
  */
 
-import { base64ToBytes } from "../mobile/base64.ts";
-import { clippingAncestors, type ClipStyle, visiblePart } from "../mobile/native-view-geometry.ts";
+import { base64ToBytes } from "@denext/runtime/base64";
+import {
+  clippingAncestors,
+  type ClipStyle,
+  visiblePart,
+} from "@denext/mobile/native-view-geometry";
 import { desktopError, desktopRpc, subscribeDesktopEvent } from "./bridge-client.ts";
 import {
   clearBrowsingDataResultOf,

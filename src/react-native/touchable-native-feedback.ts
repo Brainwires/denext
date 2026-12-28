@@ -16,7 +16,7 @@
 
 import { h } from "../jsx/jsx-runtime.ts";
 import type { VNode, VNodeChild, VNodeChildren } from "../jsx/types.ts";
-import { nativePlatform } from "../mobile/bridge.ts";
+import { nativePlatform } from "@denext/mobile/bridge";
 import { useMemo, useRef } from "../runtime/hooks.ts";
 import { Children, cloneElement } from "../runtime/react-core.ts";
 import { setRef } from "./internal.ts";

@@ -42,7 +42,7 @@ import {
   stackFrames,
   swipeFrame,
   viewTransitionCss,
-} from "../src/navigation/animation.ts";
+} from "@denext/mobile/gestures/animation";
 import { navigationContexts } from "../src/navigation/context.ts";
 
 // 5-9: src/client/*
@@ -67,7 +67,7 @@ import { ErrorBoundary, notFound, redirect } from "../src/runtime/error-boundary
 import { navigate as clientNavigate } from "../src/client/navigation.ts";
 
 // 10-12: src/mobile/*
-import { pickFolder, saveFile } from "../src/mobile/file-dialogs.ts";
+import { pickFolder, saveFile } from "../packages/mobile/file-dialogs.ts";
 import {
   measureSlot,
   type NativeViewsPlugin,
@@ -77,7 +77,7 @@ import {
   registeredTypes,
   type TrackedSlot,
   type TrackerEnv,
-} from "../src/mobile/native-view-tracker.ts";
+} from "../packages/mobile/native-view-tracker.ts";
 import {
   applyFontScale,
   fontScaleNow,
@@ -91,7 +91,7 @@ import {
   useFontScale,
   useReducedMotion,
   useScreenReader,
-} from "../src/mobile/accessibility.ts";
+} from "@denext/mobile/accessibility";
 
 // 13-17: src/react-native/*
 import {

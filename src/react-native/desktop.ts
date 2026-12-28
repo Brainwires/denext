@@ -20,8 +20,8 @@ import {
   watchMedia,
 } from "./internal.ts";
 import { DynamicColorIOS, type DynamicColorIOSTuple } from "./platform-color.ts";
-import { runtimePlatform } from "../mobile/bridge.ts";
-import { type DesktopWindowModule, loadDesktopWindow } from "../mobile/desktop-branch.ts";
+import { runtimePlatform } from "@denext/mobile/bridge";
+import { type DesktopWindowModule, loadDesktopWindow } from "@denext/mobile/desktop-branch";
 import "../desktop/register-bridge.ts";
 
 /** Which desktop package a {@linkcode createDesktopView} stands in for (their key semantics differ). */

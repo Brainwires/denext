@@ -26,8 +26,8 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from "../runtime/hooks.ts";
-import { bytesToBase64 } from "../mobile/base64.ts";
-import { nativePlatform } from "../mobile/bridge.ts";
+import { bytesToBase64 } from "@denext/runtime/base64";
+import { nativePlatform } from "@denext/mobile/bridge";
 import { createURL } from "./linking.ts";
 import {
   type AuthSessionOpenOptions,

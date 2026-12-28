@@ -14,7 +14,7 @@
 
 import { h } from "../jsx/jsx-runtime.ts";
 import type { VNode, VNodeType, VProps } from "../jsx/types.ts";
-import { nativePlatform } from "../mobile/bridge.ts";
+import { nativePlatform } from "@denext/mobile/bridge";
 
 /** The props the wrapper reads (the rest go on). */
 interface SwitchProps {

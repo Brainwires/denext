@@ -61,6 +61,7 @@ on:
       - "drive-v*" # @denext/drive
       - "runtime-v*" # @denext/runtime
       - "virtual-v*" # @denext/virtual
+      - "mobile-v*" # @denext/mobile
       - "lean-v*" # @denext/lean
       - "supabase-v*" # @denext/supabase
 
@@ -132,6 +133,7 @@ jobs:
             drive-v*)        cfg=packages/drive/deno.json ;;
             runtime-v*)      cfg=packages/runtime/deno.json ;;
             virtual-v*)      cfg=packages/virtual/deno.json ;;
+            mobile-v*)       cfg=packages/mobile/deno.json ;;
             lean-v*)         cfg=packages/lean/deno.json ;;
             supabase-v*)     cfg=packages/supabase/deno.json ;;
             v*)              cfg=deno.json ;;

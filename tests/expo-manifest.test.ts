@@ -171,11 +171,15 @@ Deno.test("expo bridge: only the shims' import of internal/react-native.ts is ex
 Deno.test("sqlite bridge: only denext/mobile's import of sqlite-wasm.ts is externalized", () => {
   const cases: Array<[string, string, boolean]> = [
     ["./sqlite-wasm.ts", "file:///fw/src/mobile/sqlite.ts", true],
+    ["./sqlite-wasm.ts", "file:///fw/packages/mobile/sqlite.ts", true],
+    ["./sqlite-wasm.ts", "https://jsr.io/@denext/mobile/0.1.0/sqlite.ts", true],
     ["./sqlite-wasm.ts", "https://jsr.io/@denext/denext/2.10.0/src/mobile/sqlite.ts", true],
     ["./sqlite-wasm.ts", "/fw/src/mobile/sqlite.ts", true],
+    ["./sqlite-wasm.ts", "/fw/packages/mobile/sqlite.ts", true],
     ["./sqlite-wasm.ts", "file:///fw/src/expo/sqlite.ts", false],
     ["../mobile/sqlite-wasm.ts", "file:///app/src/mobile/x.ts", true],
     ["./other.ts", "file:///fw/src/mobile/sqlite.ts", false],
+    ["./other.ts", "file:///fw/packages/mobile/sqlite.ts", false],
   ];
   for (const [path, importer, expected] of cases) {
     assertEquals(isSqliteWasmBridgeImport(path, importer), expected, `${path} from ${importer}`);

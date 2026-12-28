@@ -6,13 +6,13 @@
  * @module
  */
 
-import { showDialog } from "../mobile/dialog.ts";
+import { showDialog } from "@denext/mobile/dialog";
 import {
   checkPermission,
   type PermissionName,
   type PermissionState,
   requestPermission,
-} from "../mobile/permissions.ts";
+} from "@denext/mobile/permissions";
 
 /** React Native's `PermissionsAndroid.PERMISSIONS`: each Android permission's full name. */
 const ANDROID_PERMISSIONS = {

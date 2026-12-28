@@ -9,9 +9,9 @@
  */
 
 import type { VNode, VNodeType } from "../jsx/types.ts";
-import { type RefreshControlProps, useRefreshControlView } from "../mobile/refresh-control.ts";
+import { type RefreshControlProps, useRefreshControlView } from "@denext/mobile/refresh-control";
 
-export type { RefreshControlProps } from "../mobile/refresh-control.ts";
+export type { RefreshControlProps } from "@denext/mobile/refresh-control";
 
 /** React Native's `RefreshControl.SIZE` (Android's spinner sizes; `size` is accepted). */
 const REFRESH_CONTROL_SIZE = { DEFAULT: "default", LARGE: "large" } as const;

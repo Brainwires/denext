@@ -13,7 +13,7 @@ import { ViewabilityTracker, type ViewableItemsChanged } from "../packages/virtu
 import { VirtualList } from "../packages/virtual/virtual-list.ts";
 import { VirtualMasonry, type VirtualMasonryHandle } from "../packages/virtual/virtual-masonry.ts";
 import { useVirtualReorder, type VirtualReorder } from "../packages/virtual/reorder.ts";
-import { SwipeableRow, type SwipeableRowHandle } from "../src/client/swipe-row/swipeable-row.ts";
+import { SwipeableRow, type SwipeableRowHandle } from "@denext/mobile/swipe-row";
 import type { VirtualListHandle, VirtualListScrollEvent } from "../packages/virtual/types.ts";
 
 // deno-lint-ignore no-explicit-any

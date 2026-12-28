@@ -46,8 +46,8 @@ import Purchases, {
   UnsupportedPlatformError,
 } from "../src/react-native-compat/purchases.ts";
 import ReactNativeBiometrics, { BiometryTypes } from "../src/react-native-compat/biometrics.ts";
-import { resetSocialLoginForTesting } from "../src/mobile/social-login.ts";
-import { resetPurchasesForTesting } from "../src/mobile/purchases.ts";
+import { resetSocialLoginForTesting } from "@denext/mobile/social-login";
+import { resetPurchasesForTesting } from "@denext/mobile/purchases";
 import { type Any, fakePlugin, inShell } from "./helpers/mobile-fakes.ts";
 
 const PERMISSION_METHODS = ["checkPermissions", "requestPermissions"];

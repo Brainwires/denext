@@ -50,7 +50,7 @@
  * @module
  */
 
-import { type RuntimePlatform, runtimePlatform } from "../mobile/bridge.ts";
+import { type RuntimePlatform, runtimePlatform } from "@denext/mobile/bridge";
 import type {
   UpdateProgressListener,
   UpdatesCheck,

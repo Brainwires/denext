@@ -27,7 +27,7 @@
  * @module
  */
 
-import { type KeyValueStore, openKeyValueStore } from "../mobile/kv-store.ts";
+import { type KeyValueStore, openKeyValueStore } from "@denext/mobile/kv-store";
 
 /** A key and its value (`null` when missing), as `multiGet` returns them. */
 export type KeyValuePair = [string, string | null];

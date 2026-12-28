@@ -27,8 +27,8 @@
  * @module
  */
 
-import { nativePlatform } from "../mobile/bridge.ts";
-import { applyUiUpdate, prepareUiUpdate } from "../mobile/ota.ts";
+import { nativePlatform } from "@denext/mobile/bridge";
+import { applyUiUpdate, prepareUiUpdate } from "@denext/mobile/ota";
 import { expoConfigGlobal, nativeOnly } from "./internal/common.ts";
 
 /** Why no update is available. */

@@ -63,7 +63,7 @@ import {
   otaPlatformMismatch,
   otaSignaturePayload,
   sha256Hex,
-} from "../mobile/ota-manifest.ts";
+} from "@denext/mobile/ota-manifest";
 import { parseOtaPublicKey } from "../build/ota-signing.ts";
 import { importVerifyingKeyDer, verifyWithKey } from "../build/signing-algorithms.ts";
 import { env, osDataDir } from "./app-dirs.ts";
@@ -78,7 +78,7 @@ import {
 } from "./updater-delta.ts";
 
 /** The signed manifest format the feed serves, shared with mobile OTA (`denext/mobile`). */
-export type { OtaManifest, OtaManifestFile } from "../mobile/ota-manifest.ts";
+export type { OtaManifest, OtaManifestFile } from "@denext/mobile/ota-manifest";
 
 /** The default timeout for the manifest and each file download, in ms. */
 const DEFAULT_TIMEOUT_MS = 30_000;

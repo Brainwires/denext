@@ -17,7 +17,7 @@
  * @module
  */
 
-import { bytesToBase64 } from "../mobile/base64.ts";
+import { bytesToBase64 } from "@denext/runtime/base64";
 
 /** A digest algorithm. */
 export enum CryptoDigestAlgorithm {

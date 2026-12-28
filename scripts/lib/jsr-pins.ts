@@ -16,6 +16,7 @@ export const RUNTIME_MEMBERS: readonly string[] = [
   "avif",
   "docs-corpus",
   "drive",
+  "mobile",
   "og",
   "photon",
   "runtime",

@@ -27,7 +27,7 @@ import { runMobileDoctor } from "../src/build/mobile-doctor.ts";
 import { writtenOtaTemplatesAt } from "./_release-templates.ts";
 import { IGNORE_WITHOUT_JDK, requireJdk } from "./_jdk.ts";
 import { renderMarkedTemplate } from "../src/build/native-template-marker.ts";
-import { otaAppSignaturePayload, otaSignaturePayload } from "../src/mobile/ota-manifest.ts";
+import { otaAppSignaturePayload, otaSignaturePayload } from "@denext/mobile/ota-manifest";
 import { SETTINGS_IOS_FILES } from "../src/build/settings-native-templates.ts";
 import { PRINT_IOS_FILES } from "../src/build/expo-sdk-native-templates.ts";
 

@@ -20,7 +20,7 @@
  * @module
  */
 
-import { openExternal } from "../mobile/bridge.ts";
+import { openExternal } from "@denext/mobile/bridge";
 import { CodedError } from "./internal/common.ts";
 
 /** A mail app (`getClients`). */

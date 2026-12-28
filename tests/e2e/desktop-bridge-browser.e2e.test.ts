@@ -31,7 +31,7 @@ async function bundleClient(): Promise<string> {
       `import { desktopExtension, isDesktopBridgeError, onDesktopEvent } from "${
         src("src/desktop/client.ts")
       }";\n` +
-        `import { readClipboard } from "${src("src/mobile/clipboard.ts")}";\n` +
+        `import { readClipboard } from "${src("packages/mobile/clipboard.ts")}";\n` +
         "(globalThis as Record<string, unknown>).__bridge = " +
         "{ desktopExtension, isDesktopBridgeError, onDesktopEvent, readClipboard };\n",
     );

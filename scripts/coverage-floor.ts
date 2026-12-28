@@ -25,7 +25,7 @@ export const FLOORED: readonly { dir: string; match: RegExp }[] = [
   },
   { dir: "src/cli/commands", match: /^desktop[^/]*\.ts$/ }, // the `denext desktop` verbs
   // the desktop paths of the shared mobile/desktop client modules
-  { dir: "src/mobile", match: /^(desktop-queue|open-file|notification-trigger)\.ts$/ },
+  { dir: "packages/mobile", match: /^(desktop-queue|open-file|notification-trigger)\.ts$/ },
   { dir: "src/react-native", match: /^desktop\.ts$/ }, // React Native's desktop runtime
 ];
 

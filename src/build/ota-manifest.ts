@@ -17,7 +17,7 @@ import {
   type OtaManifestFile,
   type OtaManifestMeta,
   sha256Hex,
-} from "../mobile/ota-manifest.ts";
+} from "@denext/mobile/ota-manifest";
 import { signOtaManifest } from "./ota-signing.ts";
 
 /** Every regular file under `dir`, as forward-slash paths prefixed with `prefix`. */

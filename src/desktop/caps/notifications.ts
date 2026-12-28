@@ -59,7 +59,7 @@ import {
   nextMatch,
   secondsOf,
   triggerComponents,
-} from "../../mobile/notification-trigger.ts";
+} from "@denext/mobile/notification-trigger";
 import { platformFacts } from "./platform.ts";
 import { createPullQueue, type PullQueue } from "./queue.ts";
 import {

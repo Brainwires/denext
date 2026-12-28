@@ -20,7 +20,7 @@
  * @module
  */
 
-import { nativePlatform } from "../mobile/bridge.ts";
+import { nativePlatform } from "@denext/mobile/bridge";
 import { CodedError, unavailable } from "./internal/common.ts";
 
 /** What happened to the message (`unknown` here: the Messages app reports nothing). */

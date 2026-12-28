@@ -22,7 +22,7 @@
  * @module
  */
 
-import { sha256Hex } from "../mobile/ota-manifest.ts";
+import { sha256Hex } from "@denext/mobile/ota-manifest";
 import { importVerifyingKeyDer, signWithKey, verifyWithKey } from "../build/signing-algorithms.ts";
 
 /** Four-byte ASCII magic header for Denext binary delta patches. */

@@ -26,7 +26,7 @@ import {
   onQuickAction,
   resetQuickActionsForTesting,
   setQuickActions,
-} from "../src/mobile/quick-actions.ts";
+} from "@denext/mobile/quick-actions";
 import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
 import {
   createFakeDesktopRuntime,

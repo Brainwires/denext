@@ -26,9 +26,9 @@
 import { h } from "../jsx/jsx-runtime.ts";
 import type { VNode, VNodeChild, VNodeType, VProps } from "../jsx/types.ts";
 import { useCallback, useEffect, useRef } from "../runtime/hooks.ts";
-import { nativePlatform } from "../mobile/bridge.ts";
-import { attachSheetDrag } from "../navigation/sheet-drag.ts";
-import type { ListenerTarget } from "../navigation/listen.ts";
+import { nativePlatform } from "@denext/mobile/bridge";
+import { attachSheetDrag } from "@denext/mobile/gestures/sheet-drag";
+import type { ListenerTarget } from "@denext/mobile/gestures/listen";
 import { BackHandler } from "./back-handler.ts";
 
 /** The props the wrapper reads (all go on to react-native-web's `Modal`). */

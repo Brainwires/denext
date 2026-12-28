@@ -28,14 +28,14 @@
  */
 
 import { useEffect, useState } from "../runtime/hooks.ts";
-import { nativePlugin } from "../mobile/plugin.ts";
+import { nativePlugin } from "@denext/mobile/plugin";
 import {
   onPushReceived,
   onPushTapped,
   type PushNotification,
   registerForPush,
   requestPushPermission,
-} from "../mobile/push.ts";
+} from "@denext/mobile/push";
 import {
   cancelNotification,
   type LocalNotification,
@@ -46,7 +46,7 @@ import {
   onLocalNotificationTapped,
   scheduleNotification,
   setNotificationCategories,
-} from "../mobile/local-notifications.ts";
+} from "@denext/mobile/local-notifications";
 import {
   createEmitter,
   type Emitter,

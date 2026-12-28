@@ -30,7 +30,7 @@
 import { h } from "../jsx/jsx-runtime.ts";
 import type { VNode } from "../jsx/types.ts";
 import { useEffect, useRef } from "../runtime/hooks.ts";
-import { runtimePlatform } from "../mobile/bridge.ts";
+import { runtimePlatform } from "@denext/mobile/bridge";
 import { hostView, viewStyle } from "../expo/internal/common.ts";
 import {
   clampDate,

@@ -19,7 +19,7 @@ import {
 import { overscrollStyle, scrollToStart } from "../src/react-native/scroll-view.ts";
 import { fitFontScale } from "../src/react-native/text-fit.ts";
 import { endRipple, rippleGeometry, startRipple } from "../src/react-native/pressable.ts";
-import { resetBackForTesting } from "../src/mobile/back-handler.ts";
+import { resetBackForTesting } from "@denext/mobile/back-handler";
 import {
   createTouchableNativeFeedback,
   rippleConfigOf,

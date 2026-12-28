@@ -21,14 +21,14 @@
  * @module
  */
 
-import { bytesToBase64 } from "../mobile/base64.ts";
+import { bytesToBase64 } from "@denext/runtime/base64";
 import {
   type PickedImage,
   type PickedMedia,
   pickImage,
   pickMedia,
   type PickMediaTypes,
-} from "../mobile/pickers.ts";
+} from "@denext/mobile/pickers";
 import {
   createPermissionHook,
   measureImage,

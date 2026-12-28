@@ -27,8 +27,8 @@ import { resetStatusBarForTesting } from "../src/react-native/status-bar.ts";
 import { resetAccessibilityInfoForTesting } from "../src/react-native/accessibility-info.ts";
 import { resetI18nManagerForTesting } from "../src/react-native/i18n-manager.ts";
 import { resetAppStateForTesting } from "../src/react-native/app-state.ts";
-import { resetBackForTesting } from "../src/mobile/back-handler.ts";
-import { resetDeepLinksForTesting } from "../src/mobile/deep-link.ts";
+import { resetBackForTesting } from "@denext/mobile/back-handler";
+import { resetDeepLinksForTesting } from "@denext/mobile/deep-link";
 import { type FakeElement, makeDom } from "./helpers/dom.ts";
 import {
   type Any,

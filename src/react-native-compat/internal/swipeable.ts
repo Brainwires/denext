@@ -17,7 +17,7 @@ import {
   SwipeableRow,
   type SwipeableRowHandle,
   type SwipeableRowSide,
-} from "../../client/swipe-row/swipeable-row.ts";
+} from "@denext/mobile/swipe-row";
 import { flattenStyle } from "../../expo/internal/common.ts";
 import * as RN from "./react-native.ts";
 

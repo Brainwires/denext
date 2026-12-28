@@ -28,7 +28,7 @@ import {
   updateLiveActivity,
   useShareReceived,
 } from "../src/mobile/mod.ts";
-import { isShareHandoff, resetShareReceiveForTesting } from "../src/mobile/share-handoff.ts";
+import { isShareHandoff, resetShareReceiveForTesting } from "../packages/mobile/share-handoff.ts";
 import * as ExpoWidgets from "../src/expo/widgets.ts";
 
 // deno-lint-ignore no-explicit-any

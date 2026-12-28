@@ -9,7 +9,7 @@
  */
 
 import type { VNodeChildren } from "../jsx/types.ts";
-import type { ScreenOptions } from "./types.ts";
+import type { ScreenOptions } from "@denext/mobile/gestures/types";
 
 /** One screen of the stack. */
 export interface StackModelEntry {

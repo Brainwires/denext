@@ -15,8 +15,8 @@ import {
   signInWithGoogle,
   useEntitlement,
 } from "../src/mobile/mod.ts";
-import { resetSocialLoginForTesting } from "../src/mobile/social-login.ts";
-import { resetPurchasesForTesting } from "../src/mobile/purchases.ts";
+import { resetSocialLoginForTesting } from "@denext/mobile/social-login";
+import { resetPurchasesForTesting } from "@denext/mobile/purchases";
 import { nativeSession } from "../src/runtime/native-session.ts";
 import { RevenueCatWebhookError, verifyRevenueCatWebhook } from "../src/server/mod.ts";
 import { type Any, fakePlugin, inShell, mount, settle, Target } from "./helpers/mobile-fakes.ts";

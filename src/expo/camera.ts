@@ -36,9 +36,9 @@
 import { h } from "../jsx/jsx-runtime.ts";
 import type { VNode } from "../jsx/types.ts";
 import { useEffect, useImperativeHandle, useRef, useState } from "../runtime/hooks.ts";
-import { type BarcodeFormat, scanBarcode } from "../mobile/barcode.ts";
-import { nativePlugin } from "../mobile/plugin.ts";
-import { pickImage } from "../mobile/pickers.ts";
+import { type BarcodeFormat, scanBarcode } from "@denext/mobile/barcode";
+import { nativePlugin } from "@denext/mobile/plugin";
+import { pickImage } from "@denext/mobile/pickers";
 import {
   createEmitter,
   createPermissionHook,

@@ -56,7 +56,7 @@ import {
   toBase64,
   verifyOtaManifest,
 } from "../src/build/ota-signing.ts";
-import { type OtaManifest, otaManifestVersion } from "../src/mobile/ota-manifest.ts";
+import { type OtaManifest, otaManifestVersion } from "@denext/mobile/ota-manifest";
 import {
   type AppUpdatePayload,
   signAppUpdatePayload,

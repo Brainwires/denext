@@ -12,8 +12,8 @@
  */
 
 import { withUIManagerStatics } from "./ui-manager.ts";
-import { nativeModule, nativeModuleName } from "../mobile/native-module.ts";
-import { nativeViewComponent, nativeViewSlotCommand } from "../mobile/native-view.ts";
+import { nativeModule, nativeModuleName } from "@denext/mobile/native-module";
+import { nativeViewComponent, nativeViewSlotCommand } from "@denext/mobile/native-view";
 import { h } from "../jsx/jsx-runtime.ts";
 import type { VNode } from "../jsx/types.ts";
 

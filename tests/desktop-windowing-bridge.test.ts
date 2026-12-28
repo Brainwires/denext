@@ -34,7 +34,7 @@ import {
   toggleTrayPanel,
 } from "../src/desktop/app.ts";
 import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
-import { speak, stopSpeaking } from "../src/mobile/speech.ts";
+import { speak, stopSpeaking } from "../packages/mobile/speech.ts";
 import { createDesktopHandler, desktopAppUrl, injectDesktopGlobal } from "../src/build/desktop.ts";
 import {
   createFakeDesktopRuntime,

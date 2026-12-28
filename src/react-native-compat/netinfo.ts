@@ -25,7 +25,7 @@
  */
 
 import { useCallback, useEffect, useState } from "../runtime/hooks.ts";
-import { type NetworkStatus, networkStatus, watchNetwork } from "../mobile/network.ts";
+import { type NetworkStatus, networkStatus, watchNetwork } from "@denext/mobile/network";
 
 /** The connection types the package reports. */
 export enum NetInfoStateType {

@@ -41,7 +41,7 @@ import type { CommandContext, CommandSpec } from "../command.ts";
 import { defaultOtaExpiry, readPlatformStamp, writeOtaManifest } from "../../build/ota-manifest.ts";
 import { otaAppIdFor } from "../../build/ota-app-id.ts";
 import { parseRfc3339 } from "../../build/app-update.ts";
-import { isOtaAppId, type OtaManifest } from "../../mobile/ota-manifest.ts";
+import { isOtaAppId, type OtaManifest } from "@denext/mobile/ota-manifest";
 import {
   generateOtaKeyPair,
   loadOtaPqcSigningKey,

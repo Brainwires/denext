@@ -7,10 +7,10 @@
  * @module
  */
 
-import { nativePlatform } from "../mobile/bridge.ts";
-import { showContextMenu } from "../mobile/context-menu.ts";
-import { type DialogButton, showDialog } from "../mobile/dialog.ts";
-import { nativePlugin } from "../mobile/plugin.ts";
+import { nativePlatform } from "@denext/mobile/bridge";
+import { showContextMenu } from "@denext/mobile/context-menu";
+import { type DialogButton, showDialog } from "@denext/mobile/dialog";
+import { nativePlugin } from "@denext/mobile/plugin";
 import { Share } from "./device-apis.ts";
 
 /** `ActionSheetIOS.showActionSheetWithOptions`'s options. */

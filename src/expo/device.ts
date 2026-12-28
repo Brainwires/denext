@@ -18,8 +18,8 @@
  * @module
  */
 
-import { deviceInfo, parseUserAgent } from "../mobile/device.ts";
-import { nativePlatform } from "../mobile/bridge.ts";
+import { deviceInfo, parseUserAgent } from "@denext/mobile/device";
+import { nativePlatform } from "@denext/mobile/bridge";
 
 /** The kind of device. */
 export enum DeviceType {

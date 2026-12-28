@@ -19,13 +19,13 @@
  * @module
  */
 
-import { isNativeShell, openExternal } from "../mobile/bridge.ts";
+import { isNativeShell, openExternal } from "@denext/mobile/bridge";
 import {
   AUTH_SESSION_WINDOW,
   type AuthSessionError,
   completeAuthSession,
   openAuthSession,
-} from "../mobile/auth-session.ts";
+} from "@denext/mobile/auth-session";
 import { hasPkce, warnWithoutPkce } from "./internal/pkce-warning.ts";
 
 /** How a browser session ended. */

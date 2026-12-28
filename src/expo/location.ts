@@ -32,8 +32,12 @@ import {
   type GeoPositionOptions,
   getCurrentPosition,
   watchPosition,
-} from "../mobile/geolocation.ts";
-import { checkPermission, type PermissionState, requestPermission } from "../mobile/permissions.ts";
+} from "@denext/mobile/geolocation";
+import {
+  checkPermission,
+  type PermissionState,
+  requestPermission,
+} from "@denext/mobile/permissions";
 import {
   createPermissionHook,
   type PermissionExpiration,

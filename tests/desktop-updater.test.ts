@@ -21,7 +21,7 @@ import {
 import { desktopUiFiles } from "../src/build/desktop-ui-files.ts";
 import { createDesktopHandler } from "../src/build/desktop.ts";
 import { refuseReservedDataPath } from "../src/desktop/path-scope.ts";
-import { makeOtaManifest, type OtaManifest, sha256Hex } from "../src/mobile/ota-manifest.ts";
+import { makeOtaManifest, type OtaManifest, sha256Hex } from "@denext/mobile/ota-manifest";
 import { writeOtaManifest } from "../src/build/ota-manifest.ts";
 import {
   generateOtaKeyPair,

@@ -27,9 +27,9 @@
  * @module
  */
 
-import { authenticateBiometric, isBiometricAvailable } from "../mobile/biometrics.ts";
-import { nativePlatform } from "../mobile/bridge.ts";
-import { secureStore } from "../mobile/secure-store.ts";
+import { authenticateBiometric, isBiometricAvailable } from "@denext/mobile/biometrics";
+import { nativePlatform } from "@denext/mobile/bridge";
+import { secureStore } from "@denext/mobile/secure-store";
 
 /** The biometry kind a device reports. */
 export type BiometryType = "TouchID" | "FaceID" | "Biometrics";

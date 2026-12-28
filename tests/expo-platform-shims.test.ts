@@ -10,9 +10,9 @@ import * as AppleAuthentication from "../src/expo/apple-authentication.ts";
 import * as Notifications from "../src/expo/notifications.ts";
 import * as SecureStore from "../src/expo/secure-store.ts";
 import * as Linking from "../src/expo/linking.ts";
-import { resetSocialLoginForTesting } from "../src/mobile/social-login.ts";
-import { resetLocalNotificationsForTesting } from "../src/mobile/local-notifications.ts";
-import { resetPushForTesting } from "../src/mobile/push.ts";
+import { resetSocialLoginForTesting } from "@denext/mobile/social-login";
+import { resetLocalNotificationsForTesting } from "@denext/mobile/local-notifications";
+import { resetPushForTesting } from "@denext/mobile/push";
 import { type Any, fakePlugin, inShell, settle, withGlobals } from "./helpers/mobile-fakes.ts";
 
 const BIO_METHODS = ["checkBiometry", "internalAuthenticate"];

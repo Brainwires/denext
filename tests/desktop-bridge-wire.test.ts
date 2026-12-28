@@ -19,7 +19,7 @@ import {
 import { echoCapability } from "../src/desktop/caps/echo.ts";
 import { fsCapability } from "../src/desktop/caps/fs.ts";
 import type { DesktopCapability } from "../src/desktop/extension.ts";
-import { readClipboard } from "../src/mobile/clipboard.ts";
+import { readClipboard } from "@denext/mobile/clipboard";
 import {
   cancelFileTransfer,
   FileTransferError,
@@ -29,8 +29,8 @@ import {
   pauseFileTransfer,
   resetFileTransfersForTesting,
   resumeFileTransfer,
-} from "../src/mobile/file-transfer.ts";
-import { downloadToFile } from "../src/mobile/filesystem.ts";
+} from "../packages/mobile/file-transfer.ts";
+import { downloadToFile } from "@denext/mobile/filesystem";
 import {
   type BridgeServer,
   injectedGlobal,

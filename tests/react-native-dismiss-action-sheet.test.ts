@@ -11,8 +11,8 @@ import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { join } from "@std/path";
 import { ActionSheetIOS } from "../src/react-native/mod.ts";
 import { resetActionSheetIOSForTesting } from "../src/react-native/action-sheet-ios.ts";
-import { showContextMenu } from "../src/mobile/context-menu.ts";
-import { showDialog } from "../src/mobile/dialog.ts";
+import { showContextMenu } from "@denext/mobile/context-menu";
+import { showDialog } from "@denext/mobile/dialog";
 import {
   CONTEXT_MENU_ANDROID_FILES,
   CONTEXT_MENU_IOS_FILES,

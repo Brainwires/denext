@@ -17,8 +17,8 @@
  * @module
  */
 
-import { nativePlugin } from "../mobile/plugin.ts";
-import { onQuickAction, setQuickActions } from "../mobile/quick-actions.ts";
+import { nativePlugin } from "@denext/mobile/plugin";
+import { onQuickAction, setQuickActions } from "@denext/mobile/quick-actions";
 
 /** One quick action. */
 export interface Action {

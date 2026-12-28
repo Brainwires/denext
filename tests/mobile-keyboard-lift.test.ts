@@ -13,7 +13,7 @@ import {
   NO_LIFT,
   pinsOnShrink,
   useKeyboardLift,
-} from "../src/mobile/keyboard-lift.ts";
+} from "@denext/mobile/keyboard-lift";
 import { KeyboardChatScrollView } from "../src/react-native-compat/keyboard-controller.ts";
 import {
   type Any,

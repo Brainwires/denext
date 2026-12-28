@@ -22,7 +22,7 @@
 
 import { h } from "../jsx/jsx-runtime.ts";
 import type { VNode, VNodeChildren } from "../jsx/types.ts";
-import { share } from "../mobile/share.ts";
+import { share } from "@denext/mobile/share";
 import { hostView, viewStyle } from "../expo/internal/common.ts";
 import * as RN from "./internal/react-native.ts";
 

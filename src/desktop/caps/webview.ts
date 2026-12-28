@@ -48,7 +48,7 @@
  */
 
 import { dirname, fromFileUrl, isAbsolute, join, resolve, SEPARATOR } from "@std/path";
-import { bytesToBase64 } from "../../mobile/base64.ts";
+import { bytesToBase64 } from "@denext/runtime/base64";
 import type { DesktopAppDirs } from "../app-dirs.ts";
 import { type DesktopCapability, DesktopCapError } from "../extension.ts";
 import {

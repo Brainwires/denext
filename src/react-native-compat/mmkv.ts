@@ -32,7 +32,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "../runtime/hooks.ts";
 import { useSyncExternalStore } from "../runtime/hooks/use-sync-external-store.ts";
-import { type KeyValueStore, openKeyValueStore } from "../mobile/kv-store.ts";
+import { type KeyValueStore, openKeyValueStore } from "@denext/mobile/kv-store";
 
 /** 3.x's process mode (accepted and ignored). */
 export enum Mode {

@@ -28,7 +28,7 @@ import {
 } from "../src/desktop/app.ts";
 import { shareFromWindow } from "../src/desktop/window.ts";
 import { desktopShare, showNativeContextMenu } from "../src/desktop/native.ts";
-import { share } from "../src/mobile/share.ts";
+import { share } from "@denext/mobile/share";
 import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
 import {
   desktopUserActivityTypes,

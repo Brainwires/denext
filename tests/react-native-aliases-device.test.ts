@@ -20,7 +20,7 @@ import DeviceInfo, {
   resetDeviceInfoForTesting,
 } from "../src/react-native-compat/device-info.ts";
 import { reloadApplicationInfoForTesting } from "../src/expo/application.ts";
-import { resetLocalNotificationsForTesting } from "../src/mobile/local-notifications.ts";
+import { resetLocalNotificationsForTesting } from "@denext/mobile/local-notifications";
 import { type Any, fakePlugin, inShell, settle, withGlobals } from "./helpers/mobile-fakes.ts";
 
 const IPHONE_UA =

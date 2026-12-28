@@ -128,6 +128,7 @@ on:
       - "src/cli/commands/doctor.ts"
       - "src/client/live-client.ts"
       - "src/mobile/**"
+      - "packages/mobile/**"
       - "src/react-native/desktop*.ts"
       # The CLI, build and testing modules the desktop tests import directly (the tests drive the
       # desktop verbs through the CLI's registry and render with denext/testing).

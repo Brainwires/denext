@@ -13,7 +13,7 @@ import { h } from "../../jsx/jsx-runtime.ts";
 import type { VNode, VNodeChild, VNodeType } from "../../jsx/types.ts";
 import { useImperativeHandle, useMemo, useRef } from "../../runtime/hooks.ts";
 import type { ViewToken } from "@denext/virtual/types";
-import { nativePlatform } from "../../mobile/bridge.ts";
+import { nativePlatform } from "@denext/mobile/bridge";
 import { type CoreHandle, CoreList, defaultRNKey, type EngineOptions } from "./virtualized.ts";
 import { afterFrames } from "./kit.ts";
 import type {

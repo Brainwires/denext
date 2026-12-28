@@ -23,13 +23,13 @@ import { h } from "../jsx/jsx-runtime.ts";
 import type { VNode, VNodeChildren } from "../jsx/types.ts";
 import { useEffect, useLayoutEffect, useRef, useState } from "../runtime/hooks.ts";
 import { createPortal } from "../client/reconciler.ts";
-import { clamp, resolveDetents } from "./gesture.ts";
-import { ensureStyles, prefersReducedMotion } from "./animation.ts";
-import { attachSheetDrag } from "./sheet-drag.ts";
-export { attachSheetDrag } from "./sheet-drag.ts";
-import { useBackHandler } from "../mobile/back-handler.ts";
-import { nativePlatform } from "../mobile/bridge.ts";
-import type { SheetDetent } from "./types.ts";
+import { clamp, resolveDetents } from "@denext/mobile/gestures/gesture";
+import { ensureStyles, prefersReducedMotion } from "@denext/mobile/gestures/animation";
+import { attachSheetDrag } from "@denext/mobile/gestures/sheet-drag";
+export { attachSheetDrag } from "@denext/mobile/gestures/sheet-drag";
+import { useBackHandler } from "@denext/mobile/back-handler";
+import { nativePlatform } from "@denext/mobile/bridge";
+import type { SheetDetent } from "@denext/mobile/gestures/types";
 
 /** Props of {@linkcode Sheet}. */
 export interface SheetProps {

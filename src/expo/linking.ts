@@ -21,10 +21,10 @@
  */
 
 import { useEffect, useState } from "../runtime/hooks.ts";
-import { nativePlatform, openExternal } from "../mobile/bridge.ts";
-import { onDeepLink } from "../mobile/deep-link.ts";
-import { openAppSettings } from "../mobile/permissions.ts";
-import { nativePlugin } from "../mobile/plugin.ts";
+import { nativePlatform, openExternal } from "@denext/mobile/bridge";
+import { onDeepLink } from "@denext/mobile/deep-link";
+import { openAppSettings } from "@denext/mobile/permissions";
+import { nativePlugin } from "@denext/mobile/plugin";
 import { Linking as RNLinking } from "../react-native/linking.ts";
 import {
   expoConfigGlobal,

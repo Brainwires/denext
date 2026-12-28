@@ -30,7 +30,7 @@ import {
   type MediaAlbum,
   type MediaItem,
   saveToLibrary,
-} from "../mobile/media-library.ts";
+} from "@denext/mobile/media-library";
 import { unavailable } from "./internal/common.ts";
 
 export {

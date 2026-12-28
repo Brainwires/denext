@@ -17,7 +17,7 @@
  * @module
  */
 
-import { base64ToBytes, bytesToBase64 } from "../mobile/base64.ts";
+import { base64ToBytes, bytesToBase64 } from "@denext/runtime/base64";
 import type {
   DesktopContextMenuEntry,
   DesktopDeviceFacts,
@@ -27,9 +27,14 @@ import type {
   DesktopNotificationTap,
   DesktopNotificationWire,
   DesktopOpenedFile,
-} from "../mobile/desktop-branch.ts";
-import type { FileDirectory, FileEncoding, FileEntry, PickedHandle } from "../mobile/filesystem.ts";
-import type { PickedDocument } from "../mobile/pickers.ts";
+} from "@denext/mobile/desktop-branch";
+import type {
+  FileDirectory,
+  FileEncoding,
+  FileEntry,
+  PickedHandle,
+} from "@denext/mobile/filesystem";
+import type { PickedDocument } from "@denext/mobile/pickers";
 import type {
   SqliteBindValue,
   SqliteDriver,
@@ -37,7 +42,7 @@ import type {
   SqliteRows,
   SqliteRunResult,
   SqliteValue,
-} from "../mobile/sqlite-web.ts";
+} from "@denext/mobile/sqlite-web";
 import { desktopError, desktopRpc, subscribeDesktopEvent } from "./bridge-client.ts";
 import { onAppAction } from "./app-actions.ts";
 import { pullQueue, type PullSubscribe } from "./pull.ts";

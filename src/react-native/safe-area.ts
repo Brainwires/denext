@@ -17,7 +17,7 @@
 import { h } from "../jsx/jsx-runtime.ts";
 import type { VNode, VNodeChildren, VNodeType } from "../jsx/types.ts";
 import { useEffect, useRef, useState } from "../runtime/hooks.ts";
-import { listenAll, type SafeAreaInsets, watchSafeAreaInsets } from "../mobile/safe-area.ts";
+import { listenAll, type SafeAreaInsets, watchSafeAreaInsets } from "@denext/mobile/safe-area";
 
 /** A side's inset as CSS: Capacitor's injected value, else `env()`, else `0px`. */
 function inset(side: "top" | "right" | "bottom" | "left"): string {

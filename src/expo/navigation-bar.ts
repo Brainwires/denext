@@ -20,8 +20,8 @@
  */
 
 import { useEffect, useState } from "../runtime/hooks.ts";
-import { nativePlatform } from "../mobile/bridge.ts";
-import { setSystemBars, watchScheme } from "../mobile/system-bars.ts";
+import { nativePlatform } from "@denext/mobile/bridge";
+import { setSystemBars, watchScheme } from "@denext/mobile/system-bars";
 import { createEmitter, type Emitter, type Subscription } from "./internal/common.ts";
 
 export type { Subscription };

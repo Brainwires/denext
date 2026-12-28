@@ -12,7 +12,7 @@ import {
   nextTriggerDate,
   secondsOf,
   triggerComponents,
-} from "../src/mobile/notification-trigger.ts";
+} from "@denext/mobile/notification-trigger";
 
 /** A local time. */
 const at = (y: number, mo: number, d: number, h = 0, mi = 0, s = 0) =>

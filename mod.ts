@@ -436,13 +436,13 @@ export type {
 } from "@denext/virtual/types";
 export type { ScrollSnapAlign, ScrollSnapOptions } from "@denext/virtual/snap";
 // Swipe-to-reveal row actions (leading/trailing, full swipe), VirtualList-safe; its own module.
-export { SwipeableRow } from "./src/client/swipe-row/swipeable-row.ts";
+export { SwipeableRow } from "@denext/mobile/swipe-row";
 export type {
   SwipeableRowHandle,
   SwipeableRowProps,
   SwipeableRowSide,
   SwipeAction,
-} from "./src/client/swipe-row/swipeable-row.ts";
+} from "@denext/mobile/swipe-row";
 
 // `spa.shell` handoff (denext-specific): the app's side of the prerendered static shell — swap
 // it in (`shellReady`) and take what the user typed into it before the app started.

@@ -18,7 +18,7 @@ import type {
   VirtualListProps,
 } from "../packages/virtual/types.ts";
 import { type DomEl, fireEventOn, walkElements } from "../src/testing/dom.ts";
-import { useKeyboardInset } from "../src/mobile/keyboard.ts";
+import { useKeyboardInset } from "../packages/mobile/keyboard.ts";
 import { fakePlugin, inShell, settle } from "./helpers/mobile-fakes.ts";
 
 // ---- harness ---------------------------------------------------------------------------------
@@ -1300,7 +1300,7 @@ Deno.test("handle: scrollToOffset / scrollToEnd / isAtEnd / getRange", async () 
 });
 
 Deno.test("iOS: with the REAL installMomentumSafeScroll shim (forced), deferral and flush stay consistent", async () => {
-  const { installMomentumSafeScroll } = await import("../src/mobile/momentum.ts");
+  const { installMomentumSafeScroll } = await import("../packages/mobile/momentum.ts");
   const { DomEl } = await import("../src/testing/dom.ts");
   // Give the test DOM's elements the scroll members the shim patches, and a document.
   const pos = new WeakMap<object, { top: number; left: number }>();

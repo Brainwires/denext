@@ -25,7 +25,7 @@
 import { h } from "../jsx/jsx-runtime.ts";
 import type { VNode } from "../jsx/types.ts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "../runtime/hooks.ts";
-import { NativeViewSlot, type NativeViewSlotHandle } from "../mobile/native-view.ts";
+import { NativeViewSlot, type NativeViewSlotHandle } from "@denext/mobile/native-view";
 import {
   createEmitter,
   type Emitter,

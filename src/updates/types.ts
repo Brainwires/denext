@@ -4,8 +4,8 @@
  * @module
  */
 
-import type { OtaCheckOptions } from "../mobile/ota.ts";
-import type { RuntimePlatform } from "../mobile/bridge.ts";
+import type { OtaCheckOptions } from "@denext/mobile/ota";
+import type { RuntimePlatform } from "@denext/mobile/bridge";
 
 /**
  * What an update replaces:

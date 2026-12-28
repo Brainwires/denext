@@ -46,7 +46,7 @@ import {
 } from "./mobile-flavor.ts";
 import { loadNativeDirs, nativeJoin, nativeRel, nativeText } from "./capacitor-native-dirs.ts";
 import { OTA_APP_ID_ENV } from "./ota-app-id.ts";
-import { isOtaAppId } from "../mobile/ota-manifest.ts";
+import { isOtaAppId } from "@denext/mobile/ota-manifest";
 import {
   type MobileDoctorFinding,
   type MobileDoctorOptions,

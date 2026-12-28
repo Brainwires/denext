@@ -10,7 +10,7 @@
 import { useContext, useEffect, useState } from "../runtime/hooks.ts";
 import { useReducer } from "../runtime/hooks/use-reducer.ts";
 import { navigationContexts, type StackNavigatorApi, type TabScope } from "./context.ts";
-import type { ScreenOptions } from "./types.ts";
+import type { ScreenOptions } from "@denext/mobile/gestures/types";
 
 /** A stack owner's per-render state. */
 export interface StackOwnerState {

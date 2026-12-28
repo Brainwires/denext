@@ -20,7 +20,7 @@ import {
   Settings,
   withImageStatics,
 } from "../src/react-native/mod.ts";
-import { useReducedMotion } from "../src/mobile/accessibility.ts";
+import { useReducedMotion } from "@denext/mobile/accessibility";
 import {
   type Any,
   fakePlugin,

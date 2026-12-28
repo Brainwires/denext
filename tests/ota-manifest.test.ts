@@ -17,7 +17,7 @@ import {
   otaManifestVersion,
   otaSignaturePayload,
   sha256Hex,
-} from "../src/mobile/ota-manifest.ts";
+} from "@denext/mobile/ota-manifest";
 import {
   collectOtaManifest,
   defaultOtaExpiry,

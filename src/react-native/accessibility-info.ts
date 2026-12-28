@@ -17,7 +17,7 @@ import {
   isScreenReaderEnabled,
   onAccessibilitySettingChange,
   onScreenReaderChange,
-} from "../mobile/accessibility.ts";
+} from "@denext/mobile/accessibility";
 import {
   type EmitterSubscription,
   type HandlerSubscriptions,

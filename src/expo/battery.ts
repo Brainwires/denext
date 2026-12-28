@@ -23,7 +23,7 @@
  */
 
 import { useEffect, useState } from "../runtime/hooks.ts";
-import { nativePlugin } from "../mobile/plugin.ts";
+import { nativePlugin } from "@denext/mobile/plugin";
 import { createEmitter, type Emitter, type Subscription, subscription } from "./internal/common.ts";
 
 export type { Subscription };

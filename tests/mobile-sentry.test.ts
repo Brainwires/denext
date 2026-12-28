@@ -19,7 +19,7 @@ import { spaExportFiles } from "./helpers/spa-export.ts";
 import {
   initCrashReporting,
   resetCrashReportingForTesting,
-} from "../src/mobile/crash-reporting.ts";
+} from "../packages/mobile/crash-reporting.ts";
 
 const VERSION = "a".repeat(64);
 /** A manifest `isOtaManifest` accepts. */

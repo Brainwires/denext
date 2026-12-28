@@ -25,7 +25,7 @@ import {
   authenticateBiometric,
   type BiometricErrorCode,
   isBiometricAvailable,
-} from "../mobile/biometrics.ts";
+} from "@denext/mobile/biometrics";
 
 /** A biometric sensor kind. */
 export enum AuthenticationType {

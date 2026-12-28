@@ -17,8 +17,8 @@
  * @module
  */
 
-import { nativePlatform } from "../mobile/bridge.ts";
-import { nativePlugin } from "../mobile/plugin.ts";
+import { nativePlatform } from "@denext/mobile/bridge";
+import { nativePlugin } from "@denext/mobile/plugin";
 import { unavailable } from "./internal/common.ts";
 
 /** The intent actions Expo names (any other action string works too). */

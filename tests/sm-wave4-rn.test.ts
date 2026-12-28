@@ -28,7 +28,7 @@ import {
 import { PagerView } from "../src/react-native-compat/pager-view.ts";
 import { Drawer, useDrawerProgress } from "../src/react-native-compat/drawer.ts";
 import { createMMKV, mmkvReady, resetMMKVForTesting } from "../src/react-native-compat/mmkv.ts";
-import { openKeyValueStore, resetKeyValueStoreForTesting } from "../src/mobile/kv-store.ts";
+import { openKeyValueStore, resetKeyValueStoreForTesting } from "@denext/mobile/kv-store";
 import {
   KeyboardEvents,
   resetKeyboardControllerForTesting,

@@ -40,7 +40,7 @@ import {
   unmaximizeWindow,
   windowCapabilities,
 } from "../src/desktop/window.ts";
-import { clipboardFormats, readClipboard, writeClipboard } from "../src/mobile/clipboard.ts";
+import { clipboardFormats, readClipboard, writeClipboard } from "@denext/mobile/clipboard";
 import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
 import { isDesktopBridgeError } from "../src/desktop/client.ts";
 import {

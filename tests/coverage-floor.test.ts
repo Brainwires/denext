@@ -94,10 +94,10 @@ Deno.test("flooredFiles: src/desktop recursively, plus the named desktop files e
         "src/cli/commands/desktop.ts",
         "src/cli/commands/desktop-add.ts",
         "src/cli/commands/dev.ts",
-        "src/mobile/desktop-queue.ts",
-        "src/mobile/open-file.ts",
-        "src/mobile/notification-trigger.ts",
-        "src/mobile/haptics.ts",
+        "packages/mobile/desktop-queue.ts",
+        "packages/mobile/open-file.ts",
+        "packages/mobile/notification-trigger.ts",
+        "packages/mobile/haptics.ts",
         "src/react-native/desktop.ts",
         "src/react-native/web.ts",
       ]
@@ -106,6 +106,9 @@ Deno.test("flooredFiles: src/desktop recursively, plus the named desktop files e
       await Deno.writeTextFile(join(root, f), "");
     }
     assertEquals(await flooredFiles(root), [
+      "packages/mobile/desktop-queue.ts",
+      "packages/mobile/notification-trigger.ts",
+      "packages/mobile/open-file.ts",
       "src/build/app-update.ts",
       "src/build/desktop-runtime.ts",
       "src/build/desktop.ts",
@@ -116,9 +119,6 @@ Deno.test("flooredFiles: src/desktop recursively, plus the named desktop files e
       "src/cli/commands/desktop.ts",
       "src/desktop/a.ts",
       "src/desktop/caps/b.ts",
-      "src/mobile/desktop-queue.ts",
-      "src/mobile/notification-trigger.ts",
-      "src/mobile/open-file.ts",
       "src/react-native/desktop.ts",
     ]);
   } finally {

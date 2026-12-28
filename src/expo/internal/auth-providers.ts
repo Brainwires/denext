@@ -6,7 +6,7 @@
  * @module
  */
 
-import { nativePlatform } from "../../mobile/bridge.ts";
+import { nativePlatform } from "@denext/mobile/bridge";
 
 /** The per-platform client ids a provider config may carry. */
 export interface ProviderClientIds {

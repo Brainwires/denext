@@ -22,8 +22,8 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "../runtime/hooks.ts";
-import { hideSplash } from "../mobile/splash.ts";
-import { isNativeShell } from "../mobile/bridge.ts";
+import { hideSplash } from "@denext/mobile/splash";
+import { isNativeShell } from "@denext/mobile/bridge";
 
 /** Options for {@linkcode hide}. */
 export type Config = {

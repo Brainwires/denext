@@ -29,8 +29,8 @@
  * @module
  */
 
-import { nativePlatform } from "../mobile/bridge.ts";
-import { nativePlugin } from "../mobile/plugin.ts";
+import { nativePlatform } from "@denext/mobile/bridge";
+import { nativePlugin } from "@denext/mobile/plugin";
 import { unavailable } from "./internal/common.ts";
 
 /** The orientation values Expo takes. */

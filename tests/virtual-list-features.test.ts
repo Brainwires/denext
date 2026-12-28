@@ -14,7 +14,7 @@ import { useVirtualReorder, type VirtualReorder } from "../packages/virtual/reor
 import { useRef } from "../src/runtime/hooks.ts";
 import { VirtualMasonry } from "../packages/virtual/virtual-masonry.ts";
 import type { VirtualMasonryHandle } from "../packages/virtual/virtual-masonry.ts";
-import { RefreshControl } from "../src/mobile/refresh-control.ts";
+import { RefreshControl } from "@denext/mobile/refresh-control";
 import type {
   UseVirtualListResult,
   ViewableItemsChanged,

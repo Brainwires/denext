@@ -11,7 +11,7 @@ import {
   type OtaManifest,
   otaManifestVersion,
   otaSignaturePayload,
-} from "../mobile/ota-manifest.ts";
+} from "@denext/mobile/ota-manifest";
 import {
   DEFAULT_SIGNING_ALGORITHM,
   generateSigningKeyPair,

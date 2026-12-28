@@ -23,7 +23,7 @@ import {
 } from "../src/react-native-compat/mmkv.ts";
 import { act, render } from "../src/testing/mod.ts";
 import { h } from "../src/jsx/jsx-runtime.ts";
-import { openKeyValueStore, resetKeyValueStoreForTesting } from "../src/mobile/kv-store.ts";
+import { openKeyValueStore, resetKeyValueStoreForTesting } from "@denext/mobile/kv-store";
 import { withGlobals } from "./helpers/mobile-fakes.ts";
 import { fakeIndexedDB, fakeIndexedDBIdle } from "./helpers/fake-indexeddb.ts";
 

@@ -26,13 +26,13 @@
  * @module
  */
 
-import { nativePlatform } from "../mobile/bridge.ts";
-import { nativePlugin } from "../mobile/plugin.ts";
+import { nativePlatform } from "@denext/mobile/bridge";
+import { nativePlugin } from "@denext/mobile/plugin";
 import {
   getTrackingStatus,
   requestTrackingPermission,
   type TrackingStatus,
-} from "../mobile/tracking.ts";
+} from "@denext/mobile/tracking";
 import {
   createPermissionHook,
   type PermissionExpiration,

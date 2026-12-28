@@ -8,9 +8,9 @@
  * @module
  */
 
-import { readClipboard, writeClipboard } from "../mobile/clipboard.ts";
-import { nativePlugin } from "../mobile/plugin.ts";
-import { share } from "../mobile/share.ts";
+import { readClipboard, writeClipboard } from "@denext/mobile/clipboard";
+import { nativePlugin } from "@denext/mobile/plugin";
+import { share } from "@denext/mobile/share";
 
 /** React Native's `Vibration` module. */
 export interface VibrationStatic {

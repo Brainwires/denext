@@ -46,7 +46,7 @@ import {
   NativeViewTracker,
   type TrackedSlot,
   type TrackerEnv,
-} from "../src/mobile/native-view-tracker.ts";
+} from "../packages/mobile/native-view-tracker.ts";
 
 // Build, Dev Server & Compat
 import { applyPatches } from "../src/build/patches.ts";

@@ -6,9 +6,9 @@
  * @module
  */
 
-import { isNativeShell, nativePlatform } from "../mobile/bridge.ts";
-import { onBack } from "../mobile/back-handler.ts";
-import { nativePlugin } from "../mobile/plugin.ts";
+import { isNativeShell, nativePlatform } from "@denext/mobile/bridge";
+import { onBack } from "@denext/mobile/back-handler";
+import { nativePlugin } from "@denext/mobile/plugin";
 import {
   type EmitterSubscription,
   type HandlerSubscriptions,

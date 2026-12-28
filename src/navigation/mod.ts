@@ -79,7 +79,7 @@ export {
   type TanStackHistoryLike,
   type TanStackRouterLike,
 } from "./history-source.ts";
-export { announceRoute } from "./announcer.ts";
+export { announceRoute } from "@denext/mobile/gestures/announcer";
 export {
   type IosBarMaterial,
   type NavigationTheme,
@@ -115,4 +115,4 @@ export type {
   StackAnimation,
   StackPresentation,
   StackViewEntry,
-} from "./types.ts";
+} from "@denext/mobile/gestures/types";

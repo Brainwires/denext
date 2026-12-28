@@ -26,7 +26,7 @@
 import { h } from "../jsx/jsx-runtime.ts";
 import type { VNode } from "../jsx/types.ts";
 import { useCallback, useEffect, useImperativeHandle, useRef } from "../runtime/hooks.ts";
-import { NativeViewSlot, type NativeViewSlotHandle } from "../mobile/native-view.ts";
+import { NativeViewSlot, type NativeViewSlotHandle } from "@denext/mobile/native-view";
 import { flattenStyle } from "../expo/internal/common.ts";
 
 /** How the video fills its view. */

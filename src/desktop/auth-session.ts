@@ -19,7 +19,7 @@ import type {
   AuthSessionError,
   AuthSessionErrorCode,
   AuthSessionOptions,
-} from "../mobile/auth-session.ts";
+} from "@denext/mobile/auth-session";
 import { desktopRpc, isDesktopBridgeError } from "./bridge-client.ts";
 import { showAuthCancelOverlay } from "./auth-cancel-overlay.ts";
 

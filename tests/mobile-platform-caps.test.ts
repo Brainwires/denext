@@ -32,7 +32,7 @@ import {
   useOrientation,
   usePrivacyScreen,
 } from "../src/mobile/mod.ts";
-import { resetRestoreRouteForTesting } from "../src/mobile/restore.ts";
+import { resetRestoreRouteForTesting } from "../packages/mobile/restore.ts";
 import {
   type Any,
   fakePlugin,

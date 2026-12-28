@@ -22,7 +22,7 @@
  * @module
  */
 
-import { listenerDisposer, type ListenerHandle, nativePlugin } from "../mobile/plugin.ts";
+import { listenerDisposer, type ListenerHandle, nativePlugin } from "@denext/mobile/plugin";
 import { CodedError, unavailable } from "./internal/common.ts";
 
 /** A web speech event callback (`this` is the utterance). */

@@ -11,8 +11,8 @@
 import { h } from "../../jsx/jsx-runtime.ts";
 import type { VNode, VNodeChildren } from "../../jsx/types.ts";
 import { useCallback, useRef } from "../../runtime/hooks.ts";
-import { nativePlatform } from "../../mobile/bridge.ts";
-import { NativeViewSlot, type NativeViewSlotHandle } from "../../mobile/native-view.ts";
+import { nativePlatform } from "@denext/mobile/bridge";
+import { NativeViewSlot, type NativeViewSlotHandle } from "@denext/mobile/native-view";
 import { flattenStyle, hostView, viewStyle } from "./common.ts";
 
 /** A marker, as the native `"map"` view takes it. */

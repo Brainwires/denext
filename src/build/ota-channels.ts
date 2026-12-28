@@ -16,7 +16,7 @@ import {
   isOtaManifestExpired,
   OTA_MANIFEST_PATH,
   type OtaManifest,
-} from "../mobile/ota-manifest.ts";
+} from "@denext/mobile/ota-manifest";
 import {
   isOtaRolloutPercent,
   OTA_CHANNEL_NAME,

@@ -11,7 +11,7 @@
 import { h } from "../jsx/jsx-runtime.ts";
 import type { VNode, VNodeChildren } from "../jsx/types.ts";
 import { useEffect, useImperativeHandle, useRef, useState } from "../runtime/hooks.ts";
-import { onBack } from "../mobile/back-handler.ts";
+import { onBack } from "@denext/mobile/back-handler";
 
 // ---- DrawerLayoutAndroid ------------------------------------------------------------------------
 

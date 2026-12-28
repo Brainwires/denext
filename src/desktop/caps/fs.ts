@@ -24,8 +24,8 @@
  */
 
 import { dirname, join, resolve } from "@std/path";
-import { base64ToBytes, bytesToBase64 } from "../../mobile/base64.ts";
-import type { FileEntry } from "../../mobile/filesystem.ts";
+import { base64ToBytes, bytesToBase64 } from "@denext/runtime/base64";
+import type { FileEntry } from "@denext/mobile/filesystem";
 import type { DesktopAppDirs } from "../app-dirs.ts";
 import { type DesktopCapability, type DesktopCapCtx, DesktopCapError } from "../extension.ts";
 import {

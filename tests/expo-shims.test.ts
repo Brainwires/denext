@@ -64,9 +64,9 @@ import * as Legacy from "../src/expo/file-system-legacy.ts";
 import { deepEqual } from "../src/expo/sqlite.ts";
 import { FlipType, manipulateAsync, SaveFormat } from "../src/expo/image-manipulator.ts";
 import { resetFileSystemForTesting, settled } from "../src/expo/internal/fs.ts";
-import { resetPushForTesting } from "../src/mobile/push.ts";
-import { resetQuickActionsForTesting } from "../src/mobile/quick-actions.ts";
-import { resetSplashAutoHide } from "../src/mobile/splash.ts";
+import { resetPushForTesting } from "@denext/mobile/push";
+import { resetQuickActionsForTesting } from "@denext/mobile/quick-actions";
+import { resetSplashAutoHide } from "@denext/mobile/splash";
 
 // deno-lint-ignore no-explicit-any
 type Any = any;

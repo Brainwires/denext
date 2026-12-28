@@ -43,8 +43,8 @@ import {
   type PurchaseProduct,
   type PurchaseResult,
   restorePurchases,
-} from "../mobile/purchases.ts";
-import { isNativeShell } from "../mobile/bridge.ts";
+} from "@denext/mobile/purchases";
+import { isNativeShell } from "@denext/mobile/bridge";
 
 export type {
   CustomerInfo,

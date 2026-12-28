@@ -21,8 +21,8 @@
  */
 
 import { useEffect } from "../runtime/hooks.ts";
-import { nativePlugin } from "../mobile/plugin.ts";
-import { setPrivacyScreen } from "../mobile/privacy-screen.ts";
+import { nativePlugin } from "@denext/mobile/plugin";
+import { setPrivacyScreen } from "@denext/mobile/privacy-screen";
 import {
   createPermissionHook,
   type PermissionHookOptions,

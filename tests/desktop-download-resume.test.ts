@@ -23,7 +23,7 @@ import {
   onFileTransfer,
   resumeFileTransfer,
 } from "../src/mobile/mod.ts";
-import { resetFileTransfersForTesting } from "../src/mobile/file-transfer.ts";
+import { resetFileTransfersForTesting } from "../packages/mobile/file-transfer.ts";
 import {
   createFakeDesktopRuntime,
   type FakeMethod,

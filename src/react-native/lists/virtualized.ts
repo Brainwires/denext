@@ -41,7 +41,7 @@ import type {
   VirtualListScrollEvent,
 } from "@denext/virtual/types";
 import { cloneElement } from "../../runtime/react-core.ts";
-import { useOverlap } from "../../mobile/keyboard-views.ts";
+import { useOverlap } from "@denext/mobile/keyboard-views";
 import { Keyboard } from "../keyboard.ts";
 import { ensureHiddenScrollbarRule, HIDE_SCROLLBAR_CLASS, resolveStyle } from "./style.ts";
 import type {

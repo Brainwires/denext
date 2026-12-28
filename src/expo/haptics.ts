@@ -16,7 +16,7 @@
  * @module
  */
 
-import { haptic, type HapticKind } from "../mobile/haptics.ts";
+import { haptic, type HapticKind } from "@denext/mobile/haptics";
 
 /** A notification feedback kind for {@linkcode notificationAsync}. */
 export enum NotificationFeedbackType {

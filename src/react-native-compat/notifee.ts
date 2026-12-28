@@ -63,13 +63,13 @@ import {
   pendingNotifications,
   scheduleNotification,
   setNotificationCategories as setLocalCategories,
-} from "../mobile/local-notifications.ts";
+} from "@denext/mobile/local-notifications";
 import {
   checkPermission,
   openAppSettings,
   type PermissionState,
   requestPermission as requestOsPermission,
-} from "../mobile/permissions.ts";
+} from "@denext/mobile/permissions";
 
 // ---- the package's enums (their real values) ---------------------------------------------------
 

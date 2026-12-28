@@ -29,7 +29,7 @@ import type { VNode, VNodeChildren } from "../jsx/types.ts";
 import { useContext, useEffect, useLayoutEffect, useRef } from "../runtime/hooks.ts";
 import { createContext } from "../runtime/context.ts";
 import type { Context } from "../runtime/hooks.ts";
-import { detectPlatform } from "./animation.ts";
+import { detectPlatform } from "@denext/mobile/gestures/animation";
 import { navigationContexts, type StackNavigatorApi } from "./context.ts";
 import { plainLinkHref, stackNavigator, useStackInTab, useStackOwner } from "./stack-owner.ts";
 import {
@@ -48,7 +48,11 @@ import {
 import { StackView, type StackViewAnimate, type StackViewHandle } from "./stack-view.ts";
 import { type HistoryLocation, type HistorySource, matchScreenPath } from "./history-source.ts";
 import type { NavigationThemeProps } from "./theme.ts";
-import type { NavigationPlatform, ScreenOptions, StackViewEntry } from "./types.ts";
+import type {
+  NavigationPlatform,
+  ScreenOptions,
+  StackViewEntry,
+} from "@denext/mobile/gestures/types";
 
 /** What a screen renders from: the location it was pushed at, matched against its path. */
 export interface ScreenMatch {

@@ -15,7 +15,7 @@
  */
 
 import { useEffect, useState } from "../runtime/hooks.ts";
-import { type NetworkStatus, networkStatus, watchNetwork } from "../mobile/network.ts";
+import { type NetworkStatus, networkStatus, watchNetwork } from "@denext/mobile/network";
 import { type Subscription, subscription } from "./internal/common.ts";
 
 export type { Subscription };

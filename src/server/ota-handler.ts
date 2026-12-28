@@ -11,7 +11,7 @@ import {
   OTA_MANIFEST_PATH,
   OTA_PLATFORM_HEADER,
   type OtaManifest,
-} from "../mobile/ota-manifest.ts";
+} from "@denext/mobile/ota-manifest";
 import {
   inOtaRollout,
   OTA_CHANNEL_HEADER,

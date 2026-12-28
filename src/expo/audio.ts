@@ -47,7 +47,7 @@ import {
   onMediaControl,
   setAudioSession,
   setNowPlaying,
-} from "../mobile/now-playing.ts";
+} from "@denext/mobile/now-playing";
 
 export { PermissionStatus };
 export type { PermissionExpiration, PermissionResponse, Subscription };

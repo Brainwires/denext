@@ -22,15 +22,15 @@ import {
   prefetch,
   subscribeNavigating,
 } from "../client/navigation.ts";
-import { detectPlatform } from "./animation.ts";
+import { detectPlatform } from "@denext/mobile/gestures/animation";
 import { navigationContexts, type TabScope, type TabStackHandle } from "./context.ts";
-import { useRouteAnnouncer } from "./announcer.ts";
+import { useRouteAnnouncer } from "@denext/mobile/gestures/announcer";
 import { suspendViewTransitions } from "./vt-hold.ts";
 import { type NavigationThemeProps, themeAttributes, useNavigationTheme } from "./theme.ts";
-import { isNativeShell } from "../mobile/bridge.ts";
-import { haptic } from "../mobile/haptics.ts";
+import { isNativeShell } from "@denext/mobile/bridge";
+import { haptic } from "@denext/mobile/haptics";
 import { plainClick } from "./stack-owner.ts";
-import type { NavigationPlatform } from "./types.ts";
+import type { NavigationPlatform } from "@denext/mobile/gestures/types";
 
 /** One tab of a {@linkcode TabsLayout}. */
 export interface TabDefinition {

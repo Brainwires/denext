@@ -21,7 +21,7 @@
 import { h } from "../jsx/jsx-runtime.ts";
 import type { VNode, VNodeChildren, VNodeType } from "../jsx/types.ts";
 import { useEffect, useState } from "../runtime/hooks.ts";
-import { hideSplashAfterFirstFrame } from "../mobile/splash.ts";
+import { hideSplashAfterFirstFrame } from "@denext/mobile/splash";
 
 /** What React Native's `registerComponent` takes: a function returning the root component. */
 type ComponentProvider = () => VNodeType;

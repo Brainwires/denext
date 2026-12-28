@@ -19,7 +19,7 @@
  * @module
  */
 
-import { nativePlatform } from "../mobile/bridge.ts";
+import { nativePlatform } from "@denext/mobile/bridge";
 import { expoConfigGlobal } from "./internal/common.ts";
 
 /** Who owns the running app (`expo` only inside Expo Go; null here). */

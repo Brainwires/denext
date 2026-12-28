@@ -55,7 +55,7 @@
  */
 
 import { basename } from "@std/path";
-import { base64ToBytes } from "../../mobile/base64.ts";
+import { base64ToBytes } from "@denext/runtime/base64";
 import type { DesktopAppDirs } from "../app-dirs.ts";
 import { type DesktopCapability, DesktopCapError } from "../extension.ts";
 import type { DesktopAppApi, DesktopRect, DesktopScreen } from "../launch-events.ts";

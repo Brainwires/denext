@@ -5,7 +5,7 @@
 import { assert, assertEquals, assertMatch, assertRejects, assertThrows } from "@std/assert";
 import { createRoot, flushSync, setDocument } from "../src/client/reconciler.ts";
 import { h } from "../src/jsx/jsx-runtime.ts";
-import { otaManifestVersion } from "../src/mobile/ota-manifest.ts";
+import { otaManifestVersion } from "@denext/mobile/ota-manifest";
 import * as Font from "../src/expo/font.ts";
 import { getWorkletContext, GLLoggingOption, GLView, type GLViewHandle } from "../src/expo/gl.ts";
 import * as Linking from "../src/expo/linking.ts";
@@ -1903,7 +1903,7 @@ Deno.test("expo-auth-session: errors, TokenResponse, AuthRequest, redirect URIs,
 // ============================================================================
 
 import * as FS from "../src/expo/file-system.ts";
-import { bytesToBase64 } from "../src/mobile/base64.ts";
+import { bytesToBase64 } from "@denext/runtime/base64";
 
 Deno.test("expo-file-system: File, Directory, Paths, downloads, digest, sync/async IO, and legacy stubs", async () => {
   const store = new Map<string, string>();
@@ -2651,7 +2651,7 @@ Deno.test("expo-video: VideoPlayer element & events, useVideoPlayer, WebVideoVie
 // ============================================================================
 
 import * as Audio from "../src/expo/audio.ts";
-import { resetNowPlayingForTesting } from "../src/mobile/now-playing.ts";
+import { resetNowPlayingForTesting } from "@denext/mobile/now-playing";
 
 Deno.test("expo-audio: AudioPlayer, lock screen controls, hooks, AudioRecorder metering/lifecycle, mode, native-only stubs", async () => {
   // Native-only stand-ins and AudioModule rejections

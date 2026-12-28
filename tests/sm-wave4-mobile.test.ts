@@ -31,31 +31,26 @@ import {
   pageDownload,
   resetFileTransfersForTesting,
   trackedDownload,
-} from "../src/mobile/file-transfer.ts";
+} from "../packages/mobile/file-transfer.ts";
 import {
   openKeyValueStore,
   rekeyKeyValueStore,
   resetKeyValueStoreForTesting,
-} from "../src/mobile/kv-store.ts";
-import { openSqlite, resetSqliteForTesting, SqliteEncryptionError } from "../src/mobile/sqlite.ts";
-import { openWebSqlite, resetSqliteWorkerForTesting } from "../src/mobile/sqlite-web.ts";
-import { isAuthSessionCallback, resetAuthSessionForTesting } from "../src/mobile/auth-session.ts";
-import { type ShellKeyboardReport, watchShellKeyboard } from "../src/mobile/keyboard.ts";
-import {
-  type LiftMetrics,
-  liftStep,
-  NO_LIFT,
-  useKeyboardLift,
-} from "../src/mobile/keyboard-lift.ts";
-import { resetBackForTesting } from "../src/mobile/back-handler.ts";
+} from "@denext/mobile/kv-store";
+import { openSqlite, resetSqliteForTesting, SqliteEncryptionError } from "@denext/mobile/sqlite";
+import { openWebSqlite, resetSqliteWorkerForTesting } from "@denext/mobile/sqlite-web";
+import { isAuthSessionCallback, resetAuthSessionForTesting } from "@denext/mobile/auth-session";
+import { type ShellKeyboardReport, watchShellKeyboard } from "../packages/mobile/keyboard.ts";
+import { type LiftMetrics, liftStep, NO_LIFT, useKeyboardLift } from "@denext/mobile/keyboard-lift";
+import { resetBackForTesting } from "@denext/mobile/back-handler";
 import {
   NativeViewTracker,
   pageTracker,
   type TrackedSlot,
   type TrackerEnv,
-} from "../src/mobile/native-view-tracker.ts";
-import { PARK_MS } from "../src/mobile/native-view-park.ts";
-import { resetDeepLinksForTesting } from "../src/mobile/deep-link.ts";
+} from "../packages/mobile/native-view-tracker.ts";
+import { PARK_MS } from "../packages/mobile/native-view-park.ts";
+import { resetDeepLinksForTesting } from "@denext/mobile/deep-link";
 import {
   type Any,
   fakePlugin,

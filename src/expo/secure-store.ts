@@ -33,12 +33,12 @@
  * @module
  */
 
-import { biometricPlugin } from "../mobile/biometrics.ts";
+import { biometricPlugin } from "@denext/mobile/biometrics";
 import {
   secureStore,
   type SecureStoreAccessibility,
   secureStoreIsSecret,
-} from "../mobile/secure-store.ts";
+} from "@denext/mobile/secure-store";
 
 /** A Keychain accessibility class (`keychainAccessible`). */
 export type KeychainAccessibilityConstant = number;

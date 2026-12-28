@@ -11,8 +11,8 @@ import { onDeepLink, onOpenFile, openAuthSession, useOpenFile } from "../src/mob
 import { createRoot, flushSync, setDocument } from "../src/client/reconciler.ts";
 import { h } from "../src/jsx/jsx-runtime.ts";
 import { makeDom } from "./helpers/dom.ts";
-import { resetDeepLinksForTesting } from "../src/mobile/deep-link.ts";
-import { resetOpenFilesForTesting } from "../src/mobile/open-file.ts";
+import { resetDeepLinksForTesting } from "@denext/mobile/deep-link";
+import { resetOpenFilesForTesting } from "../packages/mobile/open-file.ts";
 import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
 import { claimDeepLinkScheme, deepLinkSchemeOwner } from "../src/desktop/client.ts";
 import { usesSchemeCallback } from "../src/desktop/auth-session.ts";

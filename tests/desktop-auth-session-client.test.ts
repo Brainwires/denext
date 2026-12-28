@@ -309,7 +309,7 @@ Deno.test("startDesktopSchemeAuthSession: a signal aborted during the capability
 });
 
 Deno.test("openAuthSession (desktop, loopback): signal and cancelOverlay reach the browser flow", async () => {
-  const { openAuthSession } = await import("../src/mobile/auth-session.ts");
+  const { openAuthSession } = await import("@denext/mobile/auth-session");
   const { doc, restore } = installFakeDocument();
   const ep = cancellableEndpoint();
   try {
@@ -332,7 +332,7 @@ Deno.test("openAuthSession (desktop, loopback): signal and cancelOverlay reach t
 
 Deno.test("openAuthSession (desktop): a URL without PKCE → pkce_required, no session started", async () => {
   const { openAuthSession, resetAuthSessionForTesting } = await import(
-    "../src/mobile/auth-session.ts"
+    "@denext/mobile/auth-session"
   );
   resetAuthSessionForTesting();
   await withDesktop("tok-1", neverFetch, async () => {
@@ -348,7 +348,7 @@ Deno.test("openAuthSession (desktop): a URL without PKCE → pkce_required, no s
 
 Deno.test("openAuthSession (desktop, loopback): the PKCE waiver reaches the runtime", async () => {
   const { openAuthSession, resetAuthSessionForTesting } = await import(
-    "../src/mobile/auth-session.ts"
+    "@denext/mobile/auth-session"
   );
   resetAuthSessionForTesting();
   let body: Record<string, unknown> | undefined;

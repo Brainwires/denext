@@ -14,7 +14,7 @@ import {
   writeNativeFingerprint,
 } from "../src/build/mobile-fingerprint.ts";
 import { withDevServerUrl } from "../src/build/mobile-dev.ts";
-import { sha256Hex } from "../src/mobile/ota-manifest.ts";
+import { sha256Hex } from "@denext/mobile/ota-manifest";
 import { buildRegistry } from "../src/cli/register.ts";
 
 const encoder = new TextEncoder();

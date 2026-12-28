@@ -15,9 +15,9 @@
  * @module
  */
 
-import { nativePlatform } from "../mobile/bridge.ts";
-import { requestReview as requestNativeReview } from "../mobile/app-review.ts";
-import { nativePlugin } from "../mobile/plugin.ts";
+import { nativePlatform } from "@denext/mobile/bridge";
+import { requestReview as requestNativeReview } from "@denext/mobile/app-review";
+import { nativePlugin } from "@denext/mobile/plugin";
 import { expoConfigGlobal } from "./internal/common.ts";
 
 /** Whether the shell has an in-app review plugin (`denext mobile add app-review`). */

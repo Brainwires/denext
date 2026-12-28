@@ -17,7 +17,7 @@
 import { h } from "../jsx/jsx-runtime.ts";
 import type { VNode, VNodeChild, VNodeType, VProps } from "../jsx/types.ts";
 import { useRef } from "../runtime/hooks.ts";
-import { nativePlatform } from "../mobile/bridge.ts";
+import { nativePlatform } from "@denext/mobile/bridge";
 
 /** React Native's `android_ripple` config. */
 export interface RippleConfig {

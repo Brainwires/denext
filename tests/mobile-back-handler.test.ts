@@ -13,7 +13,7 @@ import {
   useBackHandler,
   useBackProgress,
 } from "../src/mobile/mod.ts";
-import { resetBackForTesting } from "../src/mobile/back-handler.ts";
+import { resetBackForTesting } from "@denext/mobile/back-handler";
 import {
   type Any,
   fakePlugin,

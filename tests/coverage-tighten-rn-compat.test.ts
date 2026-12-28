@@ -163,7 +163,7 @@ import {
   resetGoogleSigninForTesting,
   statusCodes,
 } from "../src/react-native-compat/google-signin.ts";
-import { resetSocialLoginForTesting } from "../src/mobile/social-login.ts";
+import { resetSocialLoginForTesting } from "@denext/mobile/social-login";
 
 // 10. mmkv
 import {
@@ -190,7 +190,7 @@ import Purchases, {
   UninitializedPurchasesError,
   UnsupportedPlatformError,
 } from "../src/react-native-compat/purchases.ts";
-import { resetPurchasesForTesting } from "../src/mobile/purchases.ts";
+import { resetPurchasesForTesting } from "@denext/mobile/purchases";
 
 // 12. netinfo
 import NetInfo, {
@@ -214,7 +214,7 @@ import notifee, {
   TimeUnit,
   TriggerType,
 } from "../src/react-native-compat/notifee.ts";
-import { resetLocalNotificationsForTesting } from "../src/mobile/local-notifications.ts";
+import { resetLocalNotificationsForTesting } from "@denext/mobile/local-notifications";
 
 // 15. webview
 import { WebView, type WebViewHandle } from "../src/react-native-compat/webview.ts";
@@ -238,7 +238,7 @@ import MapView, {
   UrlTile,
   WMSTile,
 } from "../src/react-native-compat/maps.ts";
-import { pageTracker, type TrackerEnv } from "../src/mobile/native-view-tracker.ts";
+import { pageTracker, type TrackerEnv } from "../packages/mobile/native-view-tracker.ts";
 
 // 17. async-storage
 import AsyncStorage, {
@@ -247,7 +247,7 @@ import AsyncStorage, {
   createAsyncStorage,
   resetAsyncStorageForTesting,
 } from "../src/react-native-compat/async-storage.ts";
-import { resetKeyValueStoreForTesting } from "../src/mobile/kv-store.ts";
+import { resetKeyValueStoreForTesting } from "@denext/mobile/kv-store";
 
 import { type FakeElement, makeDom } from "./helpers/dom.ts";
 import { fakeIndexedDB, fakeIndexedDBIdle } from "./helpers/fake-indexeddb.ts";

@@ -36,7 +36,7 @@ import {
 } from "../../runtime/hooks.ts";
 import { memo } from "../../runtime/memo.ts";
 import { forwardRef } from "../../runtime/react-core.ts";
-import { type KeyboardLiftBehavior, useKeyboardLift } from "../../mobile/keyboard-lift.ts";
+import { type KeyboardLiftBehavior, useKeyboardLift } from "@denext/mobile/keyboard-lift";
 
 /** The slice of a Reanimated shared value these modules use. */
 export interface SharedValueLike<T> {

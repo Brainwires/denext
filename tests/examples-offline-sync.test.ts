@@ -7,7 +7,7 @@ import { assert, assertEquals, assertRejects } from "@std/assert";
 import { DatabaseSync } from "node:sqlite";
 import { fromFileUrl } from "@std/path";
 import { createTestApp } from "denext/testing";
-import type { SqliteDatabase } from "../src/mobile/sqlite.ts";
+import type { SqliteDatabase } from "@denext/mobile/sqlite";
 import {
   type BindValue,
   createSyncClient,

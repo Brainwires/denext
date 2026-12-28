@@ -8,7 +8,7 @@
  * @module
  */
 
-import { isOtaManifest, OTA_MANIFEST_PATH } from "../mobile/ota-manifest.ts";
+import { isOtaManifest, OTA_MANIFEST_PATH } from "@denext/mobile/ota-manifest";
 import type {
   UpdateFailure,
   UpdateProgressListener,

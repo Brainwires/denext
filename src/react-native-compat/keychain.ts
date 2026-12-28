@@ -33,9 +33,9 @@ import {
   secureStore,
   type SecureStoreAccessibility,
   secureStoreIsSecret,
-} from "../mobile/secure-store.ts";
-import { authenticateBiometric, isBiometricAvailable } from "../mobile/biometrics.ts";
-import { nativePlatform } from "../mobile/bridge.ts";
+} from "@denext/mobile/secure-store";
+import { authenticateBiometric, isBiometricAvailable } from "@denext/mobile/biometrics";
+import { nativePlatform } from "@denext/mobile/bridge";
 
 /** When the item may be read (iOS Keychain class). */
 export enum ACCESSIBLE {

@@ -10,8 +10,8 @@ import { h } from "../src/jsx/jsx-runtime.ts";
 import { makeDom } from "./helpers/dom.ts";
 import { StackView } from "../src/navigation/stack-view.ts";
 import { TabsView } from "../src/navigation/tabs.ts";
-import { announceRoute } from "../src/navigation/announcer.ts";
-import type { StackViewEntry } from "../src/navigation/types.ts";
+import { announceRoute } from "@denext/mobile/gestures/announcer";
+import type { StackViewEntry } from "@denext/mobile/gestures/types";
 
 // deno-lint-ignore no-explicit-any
 type Any = any;

@@ -30,7 +30,7 @@ import {
   rubberband,
   snapSheet,
   VelocityTracker,
-} from "../src/navigation/gesture.ts";
+} from "@denext/mobile/gestures/gesture";
 import {
   detectPlatform,
   predictiveFrame,
@@ -40,7 +40,7 @@ import {
   stackFrames,
   swipeFrame,
   viewTransitionCss,
-} from "../src/navigation/animation.ts";
+} from "@denext/mobile/gestures/animation";
 
 const route = (href: string, element: unknown = href) => ({
   key: routeKey(href),

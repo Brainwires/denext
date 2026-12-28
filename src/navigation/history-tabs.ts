@@ -16,7 +16,7 @@ import { useReducer } from "../runtime/hooks/use-reducer.ts";
 import { type TabDefinition, tabFor, tabPressHandler, TabsView, useTabScopes } from "./tabs.ts";
 import type { HistorySource } from "./history-source.ts";
 import type { NavigationThemeProps } from "./theme.ts";
-import type { NavigationPlatform } from "./types.ts";
+import type { NavigationPlatform } from "@denext/mobile/gestures/types";
 
 /** One tab of a {@linkcode HistoryTabs}: a {@linkcode TabDefinition} that renders itself. */
 export interface HistoryTab extends TabDefinition {

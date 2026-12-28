@@ -33,7 +33,7 @@ import {
   type SqliteDatabase,
   type SqliteParams,
   type SqliteRows,
-} from "../mobile/sqlite.ts";
+} from "@denext/mobile/sqlite";
 
 /** A value a statement binds. */
 export type SQLiteBindValue = SqliteBindValue;

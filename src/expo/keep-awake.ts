@@ -17,7 +17,7 @@
 
 import { useEffect } from "../runtime/hooks.ts";
 import { useId } from "../runtime/hooks/use-id.ts";
-import { holdAwake } from "../mobile/keep-awake.ts";
+import { holdAwake } from "@denext/mobile/keep-awake";
 import { type Subscription, subscription } from "./internal/common.ts";
 
 export type { Subscription };
