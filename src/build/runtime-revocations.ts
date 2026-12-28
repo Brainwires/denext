@@ -35,7 +35,7 @@
 // none. With no public key compiled in, the whole check is a no-op: no cache read, no fetch.
 
 import { join } from "@std/path";
-import { acquireFileLock } from "./file-lock.ts";
+import { acquireFileLock, lockTask } from "./file-lock.ts";
 import {
   checkPayloadHeader,
   type EnvGet,
@@ -673,45 +673,47 @@ async function readHeld(
 }
 
 /** Remember a fetch: lock the two-file update so concurrent writers never downgrade `CACHE_FILE`. */
-async function record(
+function record(
   root: string,
   keys: readonly string[],
   held: HeldRevocations,
   now: number,
   fetched: Fetched | null,
 ): Promise<void> {
-  const lock = await acquireFileLock(join(root, ".revocations.lock"), {
-    mode: "exclusive",
-    rank: 6,
-    description: "runtime revocations cache",
-    timeoutMs: 2_000,
-    onBlocking: () => {},
-    onWarning: () => {},
-  }).catch(() => null);
-  try {
-    const base = { schema: 1 as const, keys: held.keySet };
-    if (fetched === null) {
-      const currentState = await readState(root, held.keySet);
-      const failed: RevocationState = {
-        ...base,
-        sequence: Math.max(held.minSequence, currentState?.sequence ?? 0),
-        fetchedAt: Math.max(held.state?.fetchedAt ?? 0, currentState?.fetchedAt ?? 0),
-        failedAt: now,
-      };
-      await writeQuietly(root, STATE_FILE, JSON.stringify(failed) + "\n");
-      return;
+  return lockTask(async () => {
+    const lock = await acquireFileLock(join(root, ".revocations.lock"), {
+      mode: "exclusive",
+      rank: 6,
+      description: "runtime revocations cache",
+      timeoutMs: 2_000,
+      onBlocking: () => {},
+      onWarning: () => {},
+    }).catch(() => null);
+    try {
+      const base = { schema: 1 as const, keys: held.keySet };
+      if (fetched === null) {
+        const currentState = await readState(root, held.keySet);
+        const failed: RevocationState = {
+          ...base,
+          sequence: Math.max(held.minSequence, currentState?.sequence ?? 0),
+          fetchedAt: Math.max(held.state?.fetchedAt ?? 0, currentState?.fetchedAt ?? 0),
+          failedAt: now,
+        };
+        await writeQuietly(root, STATE_FILE, JSON.stringify(failed) + "\n");
+        return;
+      }
+      // Re-check disk under the lock: never overwrite a newer verified list with an older one.
+      const expired = { list: null as RuntimeRevocationList | null };
+      const onDisk = await readCached(root, keys, { now, minSequence: 0 }, expired);
+      const diskSeq = (onDisk ?? expired.list)?.sequence ?? 0;
+      if (diskSeq > fetched.list.sequence) return;
+      await writeQuietly(root, CACHE_FILE, fetched.text);
+      const next: RevocationState = { ...base, sequence: fetched.list.sequence, fetchedAt: now };
+      await writeQuietly(root, STATE_FILE, JSON.stringify(next) + "\n");
+    } finally {
+      lock?.release();
     }
-    // Re-check disk under the lock: never overwrite a newer verified list with an older one.
-    const expired = { list: null as RuntimeRevocationList | null };
-    const onDisk = await readCached(root, keys, { now, minSequence: 0 }, expired);
-    const diskSeq = (onDisk ?? expired.list)?.sequence ?? 0;
-    if (diskSeq > fetched.list.sequence) return;
-    await writeQuietly(root, CACHE_FILE, fetched.text);
-    const next: RevocationState = { ...base, sequence: fetched.list.sequence, fetchedAt: now };
-    await writeQuietly(root, STATE_FILE, JSON.stringify(next) + "\n");
-  } finally {
-    lock?.release();
-  }
+  });
 }
 
 /**

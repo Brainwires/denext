@@ -27,7 +27,7 @@
 // reports what it found.
 
 import { join } from "@std/path";
-import { acquireFileLock } from "./file-lock.ts";
+import { acquireFileLock, lockTask } from "./file-lock.ts";
 import { compareDenoVersions } from "./deno-version.ts";
 import type { DenoToolchainArtifact, DenoToolchainPin } from "./deno-toolchain.ts";
 import type { DesktopRuntimeArtifact, DesktopRuntimePin } from "./desktop-runtime.ts";
@@ -1012,52 +1012,54 @@ async function readHeld(
 }
 
 /** Remember a fetch round under an exclusive lock so concurrent writers never downgrade cache. */
-async function record(
+function record(
   root: string,
   keys: readonly string[],
   verify: VerifyChannelOptions,
   held: Held,
   now: number,
   fetched: Fetched | null,
-) {
-  const lock = await acquireFileLock(join(root, ".channel.lock"), {
-    mode: "exclusive",
-    rank: 6,
-    description: "runtime channel cache",
-    timeoutMs: 2_000,
-    onBlocking: () => {},
-    onWarning: () => {},
-  }).catch(() => null);
-  try {
-    const base = { schema: 1 as const, keys: held.keySet };
-    if (fetched) {
-      const diskSeen: Seen = { expired: null, revokedKey: false };
-      const diskText = await Deno.readTextFile(join(root, CACHE_FILE)).catch(() => null);
-      const diskChannel = diskText === null
-        ? null
-        : await tryVerify(diskText, keys, { ...verify, minSequence: 0 }, diskSeen);
-      const diskSeq = (diskChannel ?? diskSeen.expired)?.sequence ?? 0;
-      if (diskSeq > fetched.channel.sequence) return;
-      await writeQuietly(root, CACHE_FILE, fetched.text);
-      const next: SignedCacheState = {
-        ...base,
-        sequence: fetched.channel.sequence,
-        fetchedAt: now,
-      };
-      await writeQuietly(root, STATE_FILE, JSON.stringify(next) + "\n");
-    } else {
-      const currentState = await readCacheState(root, STATE_FILE, held.keySet);
-      const next: SignedCacheState = {
-        ...base,
-        sequence: Math.max(held.floor, currentState?.sequence ?? 0),
-        fetchedAt: Math.max(held.state?.fetchedAt ?? 0, currentState?.fetchedAt ?? 0),
-        failedAt: now,
-      };
-      await writeQuietly(root, STATE_FILE, JSON.stringify(next) + "\n");
+): Promise<void> {
+  return lockTask(async () => {
+    const lock = await acquireFileLock(join(root, ".channel.lock"), {
+      mode: "exclusive",
+      rank: 6,
+      description: "runtime channel cache",
+      timeoutMs: 2_000,
+      onBlocking: () => {},
+      onWarning: () => {},
+    }).catch(() => null);
+    try {
+      const base = { schema: 1 as const, keys: held.keySet };
+      if (fetched) {
+        const diskSeen: Seen = { expired: null, revokedKey: false };
+        const diskText = await Deno.readTextFile(join(root, CACHE_FILE)).catch(() => null);
+        const diskChannel = diskText === null
+          ? null
+          : await tryVerify(diskText, keys, { ...verify, minSequence: 0 }, diskSeen);
+        const diskSeq = (diskChannel ?? diskSeen.expired)?.sequence ?? 0;
+        if (diskSeq > fetched.channel.sequence) return;
+        await writeQuietly(root, CACHE_FILE, fetched.text);
+        const next: SignedCacheState = {
+          ...base,
+          sequence: fetched.channel.sequence,
+          fetchedAt: now,
+        };
+        await writeQuietly(root, STATE_FILE, JSON.stringify(next) + "\n");
+      } else {
+        const currentState = await readCacheState(root, STATE_FILE, held.keySet);
+        const next: SignedCacheState = {
+          ...base,
+          sequence: Math.max(held.floor, currentState?.sequence ?? 0),
+          fetchedAt: Math.max(held.state?.fetchedAt ?? 0, currentState?.fetchedAt ?? 0),
+          failedAt: now,
+        };
+        await writeQuietly(root, STATE_FILE, JSON.stringify(next) + "\n");
+      }
+    } finally {
+      lock?.release();
     }
-  } finally {
-    lock?.release();
-  }
+  });
 }
 
 /** The cache directory, or `null` when there is none to be had. */

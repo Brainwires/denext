@@ -29,6 +29,7 @@ import {
   type RevocationMode,
   type RuntimeComponent,
 } from "../build/runtime-revocations.ts";
+import { lockTask } from "../build/file-lock.ts";
 import { RUNTIME_INTEGRITY_ENV, RUNTIME_NOTICED_ENV } from "../build/runtime-select.ts";
 
 /** The config file names a Deno project may use, in resolution order. */
@@ -887,9 +888,9 @@ export interface ReexecToolchainDeps {
  */
 async function resolveWithNotice(deps: ReexecToolchainDeps): Promise<DenoToolchainChoice> {
   const ask = deps.runtimeNotice && deps.env(RUNTIME_NOTICED_ENV) !== "1"
-    ? deps.runtimeNotice().catch(() => null)
+    ? lockTask(() => deps.runtimeNotice!()).catch(() => null)
     : Promise.resolve(null);
-  const [choice, notice] = await Promise.all([deps.resolve(), ask]);
+  const [choice, notice] = await Promise.all([lockTask(() => deps.resolve()), ask]);
   if (notice) {
     deps.warn(notice);
     deps.setEnv(RUNTIME_NOTICED_ENV, "1");

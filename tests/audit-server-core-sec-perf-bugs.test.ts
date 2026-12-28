@@ -623,10 +623,11 @@ Deno.test("sqlite-cache: prepared statement cache, queryOne, INSERT OR REPLACE, 
     openDb: (p) => (rawDb = openSqliteFile(p)),
   });
   try {
-    // Write a short-lived tagged entry so it survives #maybeSweep on write, then expires before read
+    // Write a tagged entry with a long TTL so it always survives #maybeSweep on write, then
+    // backdate its expires_at directly so the expiry read path is tested deterministically.
     await store.setData("exp1", {
       value: "gone",
-      expiresAt: Date.now() + 15,
+      expiresAt: Date.now() + 60_000,
       tags: ["orphan-tag"],
     });
     const tagsBefore = rawDb.query<{ tag: string }>(
@@ -635,7 +636,7 @@ Deno.test("sqlite-cache: prepared statement cache, queryOne, INSERT OR REPLACE, 
     );
     assertEquals(tagsBefore.length, 1);
 
-    await new Promise((r) => setTimeout(r, 25));
+    rawDb.exec("UPDATE data SET expires_at = ? WHERE key = ?", [Date.now() - 1_000, "exp1"]);
     // Reading expired entry must evict BOTH the data row AND its orphan tag row
     assertEquals(await store.getData("exp1"), undefined);
     const tagsAfter = rawDb.query<{ tag: string }>(

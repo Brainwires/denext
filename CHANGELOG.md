@@ -8,6 +8,10 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- **CLI Toolchain Lock-Order Isolation (`self-exec.ts`, `runtime-channel.ts`, `runtime-revocations.ts`)**: Isolated concurrent runtime update notice checks (`.channel.lock` / `.revocations.lock`, rank 6) from toolchain installation (`Deno toolchain cache`, rank 3/4) in separate `lockTask` frames so fresh installs never fail with a false lock-order violation.
+
 ## [5.3.0] - 2026-12-28
 
 ### Added
