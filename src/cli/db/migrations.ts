@@ -518,7 +518,7 @@ async function rewriteHistory(
   last: MigrationFile,
   text: string,
 ): Promise<void> {
-  await withHistory(run, false, async (history, local, target) => {
+  await withHistory(run, false, async (history) => {
     const applied = new Map((await history.applied()).map((row) => [row.key, row]));
     const rows = chosen.map((file) => applied.get(history.keyOf(file)));
     if (rows.every((row) => !row)) return;
@@ -530,26 +530,12 @@ async function rewriteHistory(
     }
     const { up, down } = splitMigration(text);
     const recordEntry = { ...last, up, ...(down ? { down } : {}) };
-    if (target.dialect === "sqlite") {
-      const db = target.sqlite!;
-      db.exec("BEGIN IMMEDIATE");
-      try {
-        for (const row of rows) await history.forget(row!);
-        await history.record(recordEntry);
-        db.exec("COMMIT");
-      } catch (err) {
-        try {
-          db.exec("ROLLBACK");
-        } catch { /* already rolled back */ }
-        throw err;
-      }
+    const appliedRows = rows.filter((row): row is NonNullable<typeof row> => row !== undefined);
+    if (history.replace) {
+      await history.replace(appliedRows, recordEntry);
     } else {
-      const sql = await keyed(target.sql!);
-      await sql.begin(async (tx) => {
-        const txHistory = await historyFor({ ...target, sql: tx }, local.dir, local.exists);
-        for (const row of rows) await txHistory.forget(row!);
-        await txHistory.record(recordEntry);
-      });
+      for (const row of appliedRows) await history.forget(row);
+      await history.record(recordEntry);
     }
     run.io.log(`  history: ${chosen.length} rows → ${last.name}`);
   });

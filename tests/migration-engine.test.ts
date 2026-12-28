@@ -336,3 +336,74 @@ Deno.test("supabaseHistory: the Supabase CLI's table, keyed by version, statemen
   );
   assertStringIncludes(new NoDownScriptError(["a.sql"]).message, "--force-reset");
 });
+
+Deno.test("MigrationHistory.replace: atomic single-transaction squash across postgres, supabase, and sqlite", async () => {
+  // Wrap scriptedSql with a non-reentrant begin() guard matching real Postgres connections
+  // (which throw "Already in a transaction: use savepoint() to nest one" on nested begin()).
+  function nonReentrantSql() {
+    const base = scriptedSql(() => []);
+    let inTx = false;
+    let begins = 0;
+    const origBegin = base.begin.bind(base);
+    base.begin = (<T>(fn: (tx: typeof base) => Promise<T>) => {
+      if (inTx) throw new Error("Already in a transaction: use savepoint() to nest one");
+      inTx = true;
+      begins++;
+      return origBegin(async () => {
+        try {
+          return await fn(base);
+        } finally {
+          inTx = false;
+        }
+      });
+    }) as typeof base.begin;
+    return { sql: base, getBegins: () => begins };
+  }
+
+  // Postgres `_migrations`: deletes old rows and inserts the squashed one inside ONE begin().
+  {
+    const { sql, getBegins } = nonReentrantSql();
+    const history = postgresHistory(sql);
+    await history.replace!(
+      [{ key: "1_m1.sql", version: "1" }, { key: "2_m2.sql", version: "2" }],
+      file("2", "create table a(); create table b();"),
+    );
+    assertEquals(getBegins(), 1);
+    const deletes = sql.calls.filter((c) => c.text.startsWith('DELETE FROM "_migrations"'));
+    assertEquals(deletes.map((d) => d.params), [["1_m1.sql"], ["2_m2.sql"]]);
+    assert(sql.calls.some((c) => c.text.includes('INSERT INTO "_migrations"')));
+  }
+
+  // Supabase `supabase_migrations.schema_migrations`: single begin(), deletes then inserts.
+  {
+    const { sql, getBegins } = nonReentrantSql();
+    const history = supabaseHistory(sql);
+    await history.replace!(
+      [{ key: "1", version: "1" }, { key: "2", version: "2" }],
+      file("2", "create table a();"),
+    );
+    assertEquals(getBegins(), 1);
+    const deletes = sql.calls.filter((c) =>
+      c.text.startsWith("DELETE FROM supabase_migrations.schema_migrations")
+    );
+    assert(deletes.length >= 2);
+    assert(sql.calls.some((c) => c.text.startsWith("INSERT INTO supabase_migrations")));
+  }
+
+  // SQLite `_migrations`: removes old rows and records the squashed one atomically.
+  {
+    const db = new DatabaseSync(":memory:");
+    try {
+      const history = sqliteHistory(db);
+      await history.record(file("1", "create table a();"));
+      await history.record(file("2", "create table b();"));
+      await history.replace!(
+        [{ key: "1_m1.sql", version: "1" }, { key: "2_m2.sql", version: "2" }],
+        file("2", "create table a(); create table b();"),
+      );
+      assertEquals((await history.applied()).map((r) => r.key), ["2_m2.sql"]);
+    } finally {
+      db.close();
+    }
+  }
+});
