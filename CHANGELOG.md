@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [5.3.1] - 2026-12-28
+
 ### Fixed
 
 - **CLI Toolchain Lock-Order Isolation (`self-exec.ts`, `runtime-channel.ts`, `runtime-revocations.ts`)**: Isolated concurrent runtime update notice checks (`.channel.lock` / `.revocations.lock`, rank 6) from toolchain installation (`Deno toolchain cache`, rank 3/4) in separate `lockTask` frames so fresh installs never fail with a false lock-order violation.
@@ -24187,7 +24189,8 @@ reconciler, the router, the middleware runner, **and** the linter together.
   `notFound()`, middleware, client navigation, and the lint plugin — 75 passing.
   Ships a tiny in-memory DOM shim so reconciler tests need no third-party DOM.
 
-[Unreleased]: https://github.com/Brainwires/denext/compare/v5.3.0...development
+[Unreleased]: https://github.com/Brainwires/denext/compare/v5.3.1...development
+[5.3.1]: https://jsr.io/@denext/denext@5.3.1
 [5.3.0]: https://jsr.io/@denext/denext@5.3.0
 [5.2.1]: https://jsr.io/@denext/denext@5.2.1
 [5.2.0]: https://jsr.io/@denext/denext@5.2.0
