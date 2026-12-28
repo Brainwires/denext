@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [5.3.0] - 2026-12-28
+
 ### Added
 
 - **Embedded Child WebView Autoplay Gating, Native Background Color & Media Playback Suspension (`denext/desktop/window`)**: Added `autoplayPolicy?: "allow" | "user-gesture" | "no-audio"` and `backgroundColor?: string` (`"#rgb"`, `"#rrggbb"`, `"#rrggbbaa"`, `"transparent"`) to `CreateWebViewOptions`, `pauseAllMediaPlayback()` and `setMediaPlaybackSuspended(boolean)` to `WebViewHandle`, and `autoplayPolicy` / `backgroundColor` / `mediaPlaybackSuspension` to `WebViewCapabilities` (backed by Laufey v0.20.0 API 73 across macOS WKWebView, Windows WebView2, Linux WebKitGTK, and CEF).
@@ -24181,7 +24183,8 @@ reconciler, the router, the middleware runner, **and** the linter together.
   `notFound()`, middleware, client navigation, and the lint plugin — 75 passing.
   Ships a tiny in-memory DOM shim so reconciler tests need no third-party DOM.
 
-[Unreleased]: https://github.com/Brainwires/denext/compare/v5.2.1...development
+[Unreleased]: https://github.com/Brainwires/denext/compare/v5.3.0...development
+[5.3.0]: https://jsr.io/@denext/denext@5.3.0
 [5.2.1]: https://jsr.io/@denext/denext@5.2.1
 [5.2.0]: https://jsr.io/@denext/denext@5.2.0
 [5.1.1]: https://jsr.io/@denext/denext@5.1.1
