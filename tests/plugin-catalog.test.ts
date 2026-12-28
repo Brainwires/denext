@@ -110,7 +110,7 @@ Deno.test("plugin catalog: kinds, verbs and libraries have the expected shape", 
     }
   }
   assertEquals(plugins.map((e) => e.verb).filter(Boolean).sort(), VERBS, "plugin CLI verbs");
-  assertEquals(entries.length - plugins.length, 7, "seven packages are plain libraries");
+  assertEquals(entries.length - plugins.length, 8, "eight packages are plain libraries");
 });
 
 Deno.test("plugin catalog: every row carries a plain-text title and blurb", () => {

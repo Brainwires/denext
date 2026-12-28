@@ -12,7 +12,14 @@ const ROOT = fromFileUrl(new URL("../../", import.meta.url));
  * The `packages/<dir>` members the published framework imports (tests/release-tools.test.ts
  * checks this list against the published sources' `@denext/*` specifiers).
  */
-export const RUNTIME_MEMBERS: readonly string[] = ["avif", "docs-corpus", "drive", "og", "photon"];
+export const RUNTIME_MEMBERS: readonly string[] = [
+  "avif",
+  "docs-corpus",
+  "drive",
+  "og",
+  "photon",
+  "runtime",
+];
 
 /** One pinned member: its JSR name, the version a release would pin, and its release tag. */
 export interface MemberPin {

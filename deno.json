@@ -21,6 +21,7 @@
     "./packages/swc",
     "./packages/docs-corpus",
     "./packages/drive",
+    "./packages/runtime",
     "./packages/lean",
     "./packages/supabase"
   ],

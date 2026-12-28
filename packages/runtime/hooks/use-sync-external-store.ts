@@ -1,23 +1,28 @@
-// useSyncExternalStore on the client fiber dispatcher, in its own module so an app that never
-// calls it ships none of it (see ../hooks-dispatcher.ts). Linked by the public hook,
-// src/runtime/hooks/use-sync-external-store.ts.
+/**
+ * Tree-shakeable `useSyncExternalStore` hook and its client fiber implementation.
+ *
+ * @module
+ */
 
-// It imports nothing of the reconciler: what it needs is the client dispatcher's
-// {@linkcode ClientHookHost} members, which the public hook hands it.
-
-import type { DependencyList } from "../../../compat/react-types.ts";
-import type { HookCell, QueuedEffect } from "../fiber.ts";
+import type { DependencyList } from "../react-types.ts";
+import type {
+  RuntimeClientHookHost,
+  RuntimeHookCell,
+  RuntimeQueuedEffect,
+} from "../fiber-types.ts";
 import { HK_STORE } from "../hook-kinds.ts";
-import type { ClientHookHost } from "../hooks-dispatcher.ts";
+import { activeDispatcher } from "../hooks.ts";
+
+export type { RuntimeClientHookHost } from "../fiber-types.ts";
 
 /**
  * Whether a store's snapshot differs from the last-rendered one. Reads the latest
- * `cell.getSnapshot` so an inline selector closing over changing props/state never goes stale
+ * `cell.snap` so an inline selector closing over changing props/state never goes stale
  * when `subscribe` is referentially stable. A `getSnapshot` that THROWS here is treated as
  * "changed" (React's `checkIfSnapshotChanged`) so the throw surfaces during render where an
  * error boundary can catch it.
  */
-function snapshotChanged(cell: HookCell): boolean {
+function snapshotChanged(cell: RuntimeHookCell): boolean {
   try {
     return !Object.is(cell.snap!(), cell.value);
   } catch {
@@ -32,14 +37,14 @@ function subscribeChanged(prev: DependencyList | undefined, subscribe: unknown):
 
 /**
  * The commit-phase entry that subscribes a `useSyncExternalStore` cell. Returned as a
- * {@linkcode QueuedEffect} object (like `HookEffect`) so `<Activity>` parking preserves it
- * instead of filtering it out as a class-lifecycle thunk.
+ * {@linkcode RuntimeQueuedEffect} object so `<Activity>` parking preserves it instead of
+ * filtering it out as a class-lifecycle thunk.
  */
 function storeSubscriptionEffect(
-  host: ClientHookHost,
-  cell: HookCell,
+  host: RuntimeClientHookHost,
+  cell: RuntimeHookCell,
   subscribe: (onChange: () => void) => () => void,
-): QueuedEffect {
+): RuntimeQueuedEffect {
   // Always SYNC, never the transition lane, even when the store's notify fires inside a
   // startTransition — React's `forceStoreRerender` does the same (see scheduleStoreUpdate).
   const notify = () => {
@@ -82,7 +87,7 @@ function storeSubscriptionEffect(
  * @returns The snapshot this render shows.
  */
 export function clientUseSyncExternalStore<T>(
-  host: ClientHookHost,
+  host: RuntimeClientHookHost,
   subscribe: (onChange: () => void) => () => void,
   getSnapshot: () => T,
   getServerSnapshot?: () => T,
@@ -100,4 +105,31 @@ export function clientUseSyncExternalStore<T>(
     host.passive(inst, storeSubscriptionEffect(host, cell, subscribe));
   }
   return value;
+}
+
+/**
+ * Subscribe to an external (non-React) store and re-render when it changes.
+ * `subscribe` registers a change listener and returns an unsubscribe function;
+ * `getSnapshot` reads the current value; `getServerSnapshot` (optional) provides
+ * the value used during server rendering.
+ *
+ * @param subscribe Registers a change listener; returns its unsubscribe.
+ * @param getSnapshot Reads the store's current value.
+ * @param getServerSnapshot The value for the server render (and hydration).
+ * @returns The store's snapshot.
+ */
+export function useSyncExternalStore<T>(
+  subscribe: (onChange: () => void) => () => void,
+  getSnapshot: () => T,
+  getServerSnapshot?: () => T,
+): T {
+  const d = activeDispatcher();
+  return d.useSyncExternalStore
+    ? d.useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot)
+    : clientUseSyncExternalStore(
+      d as RuntimeClientHookHost,
+      subscribe,
+      getSnapshot,
+      getServerSnapshot,
+    );
 }

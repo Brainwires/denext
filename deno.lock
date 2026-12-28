@@ -2549,6 +2549,11 @@
           "jsr:@std/path@1"
         ]
       },
+      "packages/runtime": {
+        "dependencies": [
+          "jsr:@std/encoding@1"
+        ]
+      },
       "packages/skia": {
         "dependencies": [
           "jsr:@denext/denext@^4.30.0",

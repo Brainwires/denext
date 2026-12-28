@@ -1,0 +1,67 @@
+{
+  "name": "@denext/runtime",
+  "version": "0.1.0",
+  "license": "MIT",
+  "exports": {
+    ".": "./mod.ts",
+    "./jsx-runtime": "./jsx/jsx-runtime.ts",
+    "./jsx-dev-runtime": "./jsx/jsx-runtime.ts",
+    "./jsx-types": "./jsx/types.ts",
+    "./tree-id": "./jsx/tree-id.ts",
+    "./jsx-directives": "./jsx-directives.ts",
+    "./react-types": "./react-types.ts",
+    "./react-brands": "./react-brands.ts",
+    "./hook-kinds": "./hook-kinds.ts",
+    "./fiber-types": "./fiber-types.ts",
+    "./hooks": "./hooks.ts",
+    "./hooks/use-id": "./hooks/use-id.ts",
+    "./hooks/use-insertion-effect": "./hooks/use-insertion-effect.ts",
+    "./hooks/use-reducer": "./hooks/use-reducer.ts",
+    "./hooks/use-sync-external-store": "./hooks/use-sync-external-store.ts",
+    "./context-propagation": "./context-propagation.ts",
+    "./context": "./context.ts",
+    "./memo": "./memo.ts",
+    "./react-core": "./react-core.ts",
+    "./root-seam": "./root-seam.ts",
+    "./dev-family": "./dev-family.ts",
+    "./clerk-native": "./clerk-native.ts",
+    "./base64": "./base64.ts",
+    "./opfs-paths": "./opfs-paths.ts",
+    "./packed-text": "./packed-text.ts"
+  },
+  "imports": {
+    "@std/encoding": "jsr:@std/encoding@^1.0.0"
+  },
+  "denext": {
+    "catalog": {
+      "kind": "library"
+    }
+  },
+  "publish": {
+    "include": [
+      "mod.ts",
+      "jsx/",
+      "hooks/",
+      "jsx-directives.ts",
+      "react-types.ts",
+      "react-brands.ts",
+      "hook-kinds.ts",
+      "fiber-types.ts",
+      "hooks.ts",
+      "context-propagation.ts",
+      "context.ts",
+      "memo.ts",
+      "react-core.ts",
+      "root-seam.ts",
+      "dev-family.ts",
+      "clerk-native.ts",
+      "base64.ts",
+      "opfs-paths.ts",
+      "packed-text.ts",
+      "README.md",
+      "CHANGELOG.md",
+      "LICENSE",
+      "deno.json"
+    ]
+  }
+}

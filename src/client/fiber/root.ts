@@ -33,9 +33,16 @@ import { bootMomentumSafeScroll } from "../momentum-boot.ts";
 import { nextMacrotask } from "../../runtime/next-macrotask.ts";
 import { setBeforeDiscreteEvent } from "../event-priority.ts";
 import { preactOptions } from "./preact-options-seam.ts";
+import {
+  registerRootFactory,
+  type RuntimeRoot,
+  type RuntimeRootOptions,
+} from "@denext/runtime/root-seam";
 
 // Wire the work loop into the scheduler (see `FlushHandlers` for why it is injected).
 setFlushHandlers(renderRoot, beginConcurrentRender, resumeConcurrent);
+// Register `createRoot` on the runtime root seam so standalone packages can mount roots.
+registerRootFactory(createRoot);
 // Pending passive effects run before a discrete event is dispatched (React's
 // `flushPassiveEffects` ahead of a discrete event), except mid-render and in a Preact app.
 setBeforeDiscreteEvent(() => duringRender || preactOptions || flushPassiveEffects());
@@ -58,35 +65,11 @@ export function createPortal(
 
 /**
  * Options accepted by {@link createRoot}/{@link hydrateRoot} for React parity.
- * `identifierPrefix` is wired into the root's `useId` scope; the three error callbacks
- * observe error handling without changing denext's default behavior (a boundary still
- * catches, an uncaught error still surfaces, a hydration mismatch still keeps the
- * client render).
  */
-export interface RootOptions {
-  /** Invoked when an error boundary catches an error (render, effect, or event). */
-  onCaughtError?: (error: unknown, errorInfo: { componentStack?: string }) => void;
-  /** Invoked when an error reaches the root uncaught (it still surfaces afterward). */
-  onUncaughtError?: (error: unknown, errorInfo: { componentStack?: string }) => void;
-  /**
-   * Invoked when denext recovers from an error — currently a hydration mismatch,
-   * where the client render is kept. Replaces the dev-only mismatch console warning.
-   */
-  onRecoverableError?: (error: unknown, errorInfo: { componentStack?: string }) => void;
-  /**
-   * Prefix seeded into this root's `useId` scope so ids don't collide across multiple
-   * roots on one page. On hydration it must match the server render's `identifierPrefix`.
-   */
-  identifierPrefix?: string;
-}
+export type RootOptions = RuntimeRootOptions;
 
 /** A mounted (or hydrated) render root that can be re-rendered or torn down. */
-export interface Root {
-  /** Render (or re-render) `vnode` into this root's container. */
-  render(vnode: VNode): void;
-  /** Unmount the tree and remove its DOM nodes from the container. */
-  unmount(): void;
-}
+export type Root = RuntimeRoot;
 
 function makeRootFiber(container: Element, identifierPrefix = ""): Fiber {
   const fiber = createFiber("root", { type: "#root", props: {}, key: null });
