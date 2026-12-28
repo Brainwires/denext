@@ -126,7 +126,7 @@
         ]
       },
       "jsr:@denext/docs-corpus@5.2.1": {},
-      "jsr:@denext/drive@5.2.1": {
+      "jsr:@denext/drive@0.1.0": {
         "dependencies": [
           "jsr:@std/encoding@1",
           "jsr:@std/path@1"
