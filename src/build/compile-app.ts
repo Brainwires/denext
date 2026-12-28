@@ -437,29 +437,21 @@ export interface DenortBinaryDeps {
    */
   readonly shippable?: (version: string, triple: string) => Promise<void>;
   /** Fetch and verify one (default {@linkcode ensureDenort}). */
-  readonly ensure?: (options: { pin: DenoToolchainPin; target: string }) => Promise<
-    { denort: string }
-  >;
+  readonly ensure?: (
+    options: { pin: DenoToolchainPin; target: string; slim?: boolean },
+  ) => Promise<{ denort: string }>;
 }
 
-/**
- * The `denort` (Deno's standalone runtime) a compiled app is built on, for `target` (undefined:
- * this machine), as a path for `DENORT_BIN`: on denext's toolchain, the release's own `denort`
- * from the toolchain pin (2.9.7-denext.20 on), downloaded into the toolchain cache and
- * SHA-256-verified like the toolchain itself ({@linkcode ensureDenort}), so a compiled app has
- * `Deno.SQL` and the toolchain's patches. `undefined` — `deno compile` then picks its own — when the
- * compile runs on another build of denext's runtime (`DENEXT_DENO=<path>`, or a `deno` given
- * explicitly) than the pinned version, or when the pin names no denort for the target. A
- * failed download or a hash mismatch throws: nothing is compiled onto an unverified runtime.
- *
- * @param target The `deno compile --target` triple, or undefined for this machine.
- * @param deps Test seams.
- * @returns The denort path, or undefined to let `deno compile` choose.
- */
-export async function denortBinary(
+/** Verified `denort` (and optional `denort-slim`) paths handed to `deno compile`. */
+export interface ResolvedCompileDenorts {
+  readonly denort: string;
+  readonly denortSlim?: string;
+}
+
+async function resolveDenortContext(
   target: string | undefined,
-  deps: DenortBinaryDeps = {},
-): Promise<string | undefined> {
+  deps: DenortBinaryDeps,
+): Promise<{ pin: DenoToolchainPin; key: string } | undefined> {
   const version = (deps.toolchain ?? toolchainVersion)();
   if (version === undefined) return undefined;
   const pin = await (deps.pin ?? (() => shippingToolchainPin()))();
@@ -470,7 +462,52 @@ export async function denortBinary(
   // Never compile onto a runtime the maintainers revoked for this target (the pin's rollback,
   // when there is one, is what this process already runs on).
   await (deps.shippable ?? shippableDenort)(version, triple);
-  return (await (deps.ensure ?? ensureDenort)({ pin, target: key })).denort;
+  return { pin, key };
+}
+
+/**
+ * The `denort` (and optional `denort-slim`, 3.0.0-denext.54 on) paths a compiled app is built on,
+ * for `target` (undefined: this machine), handed to `deno compile` as `DENORT_BIN` and
+ * `DENORT_SLIM_BIN`: on denext's toolchain, both come from the toolchain pin, downloaded into the
+ * toolchain cache and SHA-256-verified ({@linkcode ensureDenort}), so `deno compile` uses the
+ * verified slim runtime whenever the module graph omits optional extensions and falls back to
+ * verified full `denort` otherwise.
+ *
+ * @param target The `deno compile --target` triple, or undefined for this machine.
+ * @param deps Test seams.
+ * @returns The verified binary paths, or undefined to let `deno compile` choose.
+ */
+export async function denortBinaries(
+  target: string | undefined,
+  deps: DenortBinaryDeps = {},
+): Promise<ResolvedCompileDenorts | undefined> {
+  const ctx = await resolveDenortContext(target, deps);
+  if (!ctx) return undefined;
+  const ensure = deps.ensure ?? ensureDenort;
+  const [full, slim] = await Promise.all([
+    ensure({ pin: ctx.pin, target: ctx.key }),
+    ctx.pin.denortSlim?.[ctx.key]
+      ? ensure({ pin: ctx.pin, target: ctx.key, slim: true })
+      : Promise.resolve(undefined),
+  ]);
+  return { denort: full.denort, ...(slim ? { denortSlim: slim.denort } : {}) };
+}
+
+/**
+ * The `denort` (Deno's standalone runtime) a compiled app is built on, for `target` (undefined:
+ * this machine), as a path for `DENORT_BIN` (see {@linkcode denortBinaries}).
+ *
+ * @param target The `deno compile --target` triple, or undefined for this machine.
+ * @param deps Test seams.
+ * @returns The denort path, or undefined to let `deno compile` choose.
+ */
+export async function denortBinary(
+  target: string | undefined,
+  deps: DenortBinaryDeps = {},
+): Promise<string | undefined> {
+  const ctx = await resolveDenortContext(target, deps);
+  if (!ctx) return undefined;
+  return (await (deps.ensure ?? ensureDenort)({ pin: ctx.pin, target: ctx.key })).denort;
 }
 
 /**
@@ -797,14 +834,20 @@ async function runDenoCompile(
   deno: string,
   args: string[],
   cwd: string,
-  denort: string | undefined,
+  denorts: ResolvedCompileDenorts | undefined,
   lock: CompileLock,
   output: string,
 ): Promise<void> {
+  const env = denorts
+    ? {
+      DENORT_BIN: denorts.denort,
+      ...(denorts.denortSlim ? { DENORT_SLIM_BIN: denorts.denortSlim } : {}),
+    }
+    : undefined;
   const { code } = await new Deno.Command(deno, {
     args,
     cwd,
-    ...(denort ? { env: { DENORT_BIN: denort } } : {}),
+    ...(env ? { env } : {}),
     stdin: "null",
     stdout: "inherit",
     stderr: "inherit",
@@ -902,8 +945,8 @@ export async function compileApp(
   const { included, skipped } = await embeddedPaths(paths, compile);
   const excluded = await excludedPaths(paths, included, output);
   // Only for the toolchain compile ({@linkcode onToolchain}): an explicit `deno` keeps its own.
-  const denort = options.deno ? undefined : await denortBinary(options.target);
-  const permissions = compilePermissionFlags(compile, denort !== undefined, options.warn);
+  const denorts = options.deno ? undefined : await denortBinaries(options.target);
+  const permissions = compilePermissionFlags(compile, denorts !== undefined, options.warn);
   await Deno.mkdir(dirname(output), { recursive: true });
   const deno = options.deno ?? denoExecutable();
   const args = [
@@ -926,7 +969,7 @@ export async function compileApp(
     output,
     entry,
   ];
-  await runDenoCompile(deno, args, paths.projectDir, denort, lock, output);
+  await runDenoCompile(deno, args, paths.projectDir, denorts, lock, output);
   const signing = await signOutput(output, paths.projectDir, compile, permissions, options);
-  return { output, permissions, runtime: compiledRuntime(denort), signing, skipped };
+  return { output, permissions, runtime: compiledRuntime(denorts?.denort), signing, skipped };
 }

@@ -232,6 +232,28 @@ Deno.test("ensureDenort: the pinned denort, verified into its own cache dir; a m
   }
 });
 
+Deno.test("ensureDenort({ slim: true }): verifies denort-slim into its own cache dir", async () => {
+  const body = await zip([{ name: "denort", data: "fake slim denort", unixMode: 0o100755 }]);
+  const f = await fixture(body);
+  try {
+    const slimPin: DenoToolchainPin = { ...f.pin, targets: {}, denortSlim: f.pin.targets };
+    const opts = { pin: slimPin, target: TARGET, cacheRoot: f.root, log: quiet, slim: true };
+    const first = await ensureDenort(opts);
+    assertEquals(first.cached, false);
+    assertEquals(first.denort, join(f.root, VERSION, `${TARGET}-denort-slim`, "denort"));
+    assertEquals(await Deno.readTextFile(first.denort), "fake slim denort");
+    assertEquals((await ensureDenort(opts)).cached, true);
+    assertEquals(f.hits(), 1);
+    const none = await assertRejects(
+      () => ensureDenort({ ...opts, pin: f.pin }),
+      DenoToolchainUnavailableError,
+    );
+    assertStringIncludes(none.message, "has no denort-slim for linux-x86_64");
+  } finally {
+    await f.close();
+  }
+});
+
 Deno.test("denortTargetKey: deno compile's triples to the pin's keys", () => {
   assertEquals(denortTargetKey("x86_64-unknown-linux-gnu"), "linux-x86_64");
   assertEquals(denortTargetKey("aarch64-apple-darwin"), "darwin-aarch64");

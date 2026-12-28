@@ -467,11 +467,11 @@ function binaryDir(root: string, version: string, target: string): string {
   return join(root, version, target);
 }
 
-/** The pinned artifact for `target`, or why there is none (`denort`: the pin's denort zips). */
+/** The pinned artifact for `target`, or why there is none (`kind`: cli, denort, or denortSlim). */
 function pinnedArtifact(
   pin: DenoToolchainPin,
   target: string,
-  denort = false,
+  kind: "cli" | "denort" | "denortSlim" = "cli",
 ): DenoToolchainArtifact {
   if (pin.version === null) {
     throw new DenoToolchainUnavailableError(
@@ -479,11 +479,13 @@ function pinnedArtifact(
         "(no CLI archives are pinned).",
     );
   }
-  const table = (denort ? pin.denort : pin.targets) ?? {};
+  const table =
+    (kind === "denortSlim" ? pin.denortSlim : kind === "denort" ? pin.denort : pin.targets) ?? {};
   const artifact = table[target];
   if (artifact) return artifact;
+  const label = kind === "denortSlim" ? "denort-slim" : kind === "denort" ? "denort" : "build";
   throw new DenoToolchainUnavailableError(
-    `denext: denext's Deno toolchain ${pin.version} has no ${denort ? "denort" : "build"} for ` +
+    `denext: denext's Deno toolchain ${pin.version} has no ${label} for ` +
       `${target} (it has: ${Object.keys(table).join(", ") || "none"}).`,
   );
 }
@@ -1267,28 +1269,36 @@ export function toolchainTargetTriple(key: string): string | undefined {
   return Object.keys(COMPILE_TARGET_KEYS).find((triple) => COMPILE_TARGET_KEYS[triple] === key);
 }
 
+/** Options for {@linkcode ensureDenort}. */
+export interface EnsureDenortOptions extends EnsureDenoToolchainOptions {
+  /** Fetch the slim `denort-slim` binary (`pin.denortSlim`) instead of full `denort`. */
+  readonly slim?: boolean;
+}
+
 /**
- * Make the pinned `denort` for `options.target` (an `<os>-<arch>` key, default this host's)
- * available in the cache — SHA-256-verified exactly like the toolchain binary, under
- * `<cache>/<version>/<target>-denort/` — and return its path. Throws
- * {@linkcode DenoToolchainUnavailableError} when the pin names no denort for the target (a pin
- * from before 2.9.7-denext.20), and the toolchain's download / hash errors otherwise.
+ * Make the pinned `denort` (or `denort-slim` when `options.slim` is true) for `options.target`
+ * (an `<os>-<arch>` key, default this host's) available in the cache — SHA-256-verified exactly
+ * like the toolchain binary, under `<cache>/<version>/<target>-denort[-slim]/` — and return its
+ * path. Throws {@linkcode DenoToolchainUnavailableError} when the pin names no matching archive
+ * for the target, and the toolchain's download / hash errors otherwise.
  *
  * @param options What to fetch and how (`os` defaults to the target's).
- * @returns The verified `denort`.
+ * @returns The verified `denort` (or `denort-slim`).
  */
 export async function ensureDenort(
-  options: EnsureDenoToolchainOptions = {},
+  options: EnsureDenortOptions = {},
 ): Promise<ResolvedDenort> {
   const pin = options.pin ?? loadDenoToolchainPin();
   const target = options.target ?? denoToolchainTarget();
-  const artifact = pinnedArtifact(pin, target, true);
+  const slim = options.slim === true;
+  const artifact = pinnedArtifact(pin, target, slim ? "denortSlim" : "denort");
   const version = pin.version!;
   const root = options.cacheRoot ?? denoToolchainCacheRoot();
-  const dir = join(root, version, `${target}-denort`);
+  const suffix = slim ? "denort-slim" : "denort";
+  const dir = join(root, version, `${target}-${suffix}`);
   const os = options.os ?? target.split("-")[0];
   const exe = os === "windows" ? "denort.exe" : "denort";
-  const slot = { root, dir, exe, os, version, target, artifact, what: "denort" };
+  const slot = { root, dir, exe, os, version, target, artifact, what: suffix };
   const cached = await ensureCached(slot, options);
   return { denort: join(dir, exe), version, target, cached };
 }

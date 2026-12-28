@@ -15,6 +15,7 @@ import {
   compileFrameworkImports,
   compilePermissionFlags,
   compileScope,
+  denortBinaries,
   denortBinary,
   neverEmbedded,
   relativeCssRedirects,
@@ -162,6 +163,41 @@ Deno.test("denortBinary: the pinned denort on the toolchain, nothing elsewhere",
     ensure: () => Promise.reject(new Error("SHA-256 mismatch")),
   };
   await assertRejects(() => denortBinary("x86_64-unknown-linux-gnu", failing), Error, "mismatch");
+});
+
+Deno.test("denortBinaries: returns verified denort and denortSlim when pinned", async () => {
+  const full = { file: "deno-denort-x.zip", url: "https://example.invalid/f", sha256: "0" };
+  const slim = { file: "deno-denort-slim-x.zip", url: "https://example.invalid/s", sha256: "1" };
+  const pin: DenoToolchainPin = {
+    schema: 1,
+    version: "3.0.0-denext.54",
+    targets: {},
+    denort: { "linux-x86_64": full },
+    denortSlim: { "linux-x86_64": slim },
+  };
+  const calls: Array<{ target: string; slim?: boolean }> = [];
+  const res = await denortBinaries("x86_64-unknown-linux-gnu", {
+    toolchain: () => "3.0.0-denext.54",
+    pin: () => pin,
+    shippable: () => Promise.resolve(),
+    ensure: (o) => {
+      calls.push({ target: o.target, slim: o.slim });
+      return Promise.resolve({ denort: o.slim ? "/d-slim" : "/d-full" });
+    },
+  });
+  assertEquals(res, { denort: "/d-full", denortSlim: "/d-slim" });
+  assertEquals(calls, [
+    { target: "linux-x86_64", slim: undefined },
+    { target: "linux-x86_64", slim: true },
+  ]);
+  // Without denortSlim in the pin, only full denort is returned.
+  const noSlim = await denortBinaries("x86_64-unknown-linux-gnu", {
+    toolchain: () => "3.0.0-denext.54",
+    pin: () => ({ ...pin, denortSlim: undefined }),
+    shippable: () => Promise.resolve(),
+    ensure: () => Promise.resolve({ denort: "/d-full" }),
+  });
+  assertEquals(noSlim, { denort: "/d-full" });
 });
 
 Deno.test("neverEmbedded: env files, SQLite databases and locks stay out of the binary", () => {
