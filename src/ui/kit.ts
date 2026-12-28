@@ -50,6 +50,6 @@ export {
 } from "./form/widget.ts";
 export { decode, encode, type FormEntry } from "./form/value.ts";
 export type { SchemaNode } from "./form/schema.ts";
-export type { BadgeTone } from "./components.ts";
+export type { BadgeTone } from "./form/control.ts";
 export { renderView } from "./view.ts";
 export type { RawHtml } from "./view.ts";

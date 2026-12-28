@@ -29,6 +29,8 @@ import {
   releaseSubject,
   resumeCommand,
   resumeFromArg,
+  UI_DIR,
+  uiLockstepRefusal,
   waitForJsrVersion,
   writeGatePass,
 } from "../scripts/lib/release-publish.ts";
@@ -37,6 +39,7 @@ const VERSION = await corpusVersion();
 const TARGET = { version: VERSION, tag: `v${VERSION}`, branch: "development" };
 const LOCAL_HASH = moduleSourceHash(await Deno.readTextFile(CORPUS_MODULE))!;
 const AUTH = await memberPin(AUTH_DIR);
+const UI = await memberPin(UI_DIR);
 const DENEXT = "@denext/denext";
 /** The corpus package's data modules as this tree has them (JSR serves the same). */
 const LOCAL_DATA: Record<string, string> = Object.fromEntries(
@@ -200,10 +203,11 @@ Deno.test("release resume: a stopped corpus wait names the command that resumes 
   jsr.list(CORPUS_PACKAGE, VERSION);
   jsr.list("@denext/denext", VERSION);
   git.calls = [];
-  // publish.yml lists denext, then (once auth-v is pushed) auth.
+  // publish.yml lists denext, then (once auth-v and ui-v are pushed) auth and ui.
   const resumed = deps(git, jsr, () => {
     jsr.list(DENEXT, VERSION);
     if (git.remote.has(AUTH.tag)) jsr.list(AUTH.name, VERSION);
+    if (git.remote.has(UI.tag)) jsr.list(UI.name, VERSION);
   });
   await publishFrom(TARGET, "corpus", resumed.d);
   assertEquals(git.calls, [
@@ -212,6 +216,8 @@ Deno.test("release resume: a stopped corpus wait names the command that resumes 
     `push origin ${TARGET.tag}`,
     `tag -a ${AUTH.tag} -m ${AUTH.name} ${VERSION} ${TARGET.tag}^{}`,
     `push origin ${AUTH.tag}`,
+    `tag -a ${UI.tag} -m ${UI.name} ${VERSION} ${TARGET.tag}^{}`,
+    `push origin ${UI.tag}`,
   ]);
   assert(resumed.logs.some((l) => l.includes(`✓ Released ${VERSION}`)));
   assert(resumed.logs.some((l) => l.includes("gh pr create --base main --head development")));
@@ -237,7 +243,8 @@ Deno.test("release resume: a failed push resumes at the push, with the tag alrea
   git.failPush = false;
   git.calls = [];
   jsr.list(DENEXT, VERSION);
-  jsr.list(AUTH.name, VERSION); // auth published by hand meanwhile: not tagged again
+  jsr.list(AUTH.name, VERSION); // auth and ui published by hand meanwhile: not tagged again
+  jsr.list(UI.name, VERSION);
   await publishFrom(TARGET, "push", d);
   assertEquals(git.calls, ["push origin development", `push origin ${TARGET.tag}`]);
 });
@@ -272,15 +279,19 @@ Deno.test("release auth: auth-v waits for denext on JSR, is tagged on the releas
       jsr.list(DENEXT, VERSION); // publish.yml's gate + publish of v<version>
     }
     if (git.remote.has(AUTH.tag) && now >= 90 * MINUTE) jsr.list(AUTH.name, VERSION);
+    if (git.remote.has(UI.tag) && now >= 110 * MINUTE) jsr.list(UI.name, VERSION);
   });
   await publishFrom(TARGET, "auth", d);
   assertEquals(tagsBeforeDenext, [], "nothing tagged while JSR lacks the denext auth pins");
   assertEquals(git.calls, [
     `tag -a ${AUTH.tag} -m ${AUTH.name} ${VERSION} ${TARGET.tag}^{}`,
     `push origin ${AUTH.tag}`,
+    `tag -a ${UI.tag} -m ${UI.name} ${VERSION} ${TARGET.tag}^{}`,
+    `push origin ${UI.tag}`,
   ]);
-  assert(elapsed() >= 90 * MINUTE, "waited for JSR to list auth, not just the push");
+  assert(elapsed() >= 110 * MINUTE, "waited for JSR to list auth and ui, not just the push");
   assertEquals(AUTH.tag, `auth-v${VERSION}`);
+  assertEquals(UI.tag, `ui-v${VERSION}`);
 });
 
 Deno.test("release auth: denext never listed stops before tagging, resumable at auth", async () => {
@@ -307,6 +318,7 @@ Deno.test("release auth: an unlisted auth publish stops; the resume neither re-t
   assertStringIncludes(err.message, resumeCommand(TARGET, "auth"));
   assertEquals(await detectResume(TARGET, d), "auth");
   git.calls = [];
+  jsr.list(UI.name, VERSION);
   const resumed = deps(git, jsr, () => jsr.list(AUTH.name, VERSION)); // publish.yml re-run
   await publishFrom(TARGET, "auth", resumed.d);
   assertEquals(git.calls, [], "the tag exists here and on origin");
@@ -322,21 +334,27 @@ Deno.test("release auth: an unlisted auth publish stops; the resume neither re-t
   assertStringIncludes(pushErr.message, resumeCommand(TARGET, "auth"));
 });
 
-Deno.test("release auth: an auth manifest out of lockstep refuses v<version> before tagging", async () => {
-  const root = await Deno.makeTempDir({ prefix: "denext-auth-lockstep-" });
-  const write = async (manifest: unknown) => {
-    await Deno.mkdir(`${root}/packages/${AUTH_DIR}`, { recursive: true });
-    await Deno.writeTextFile(`${root}/packages/${AUTH_DIR}/deno.json`, JSON.stringify(manifest));
+Deno.test("release auth/ui: a lockstep manifest out of sync refuses v<version> before tagging", async () => {
+  const root = await Deno.makeTempDir({ prefix: "denext-lockstep-" });
+  const write = async (dir: string, manifest: unknown) => {
+    await Deno.mkdir(`${root}/packages/${dir}`, { recursive: true });
+    await Deno.writeTextFile(`${root}/packages/${dir}/deno.json`, JSON.stringify(manifest));
   };
   try {
-    assertEquals(await authLockstepRefusal(VERSION), null, "this checkout is in lockstep");
-    await write({
+    assertEquals(await authLockstepRefusal(VERSION), null, "auth is in lockstep");
+    assertEquals(await uiLockstepRefusal(VERSION), null, "ui is in lockstep");
+    await write(UI_DIR, {
+      name: UI.name,
+      version: VERSION,
+      imports: { [DENEXT]: `jsr:${DENEXT}@${VERSION}` },
+    });
+    await write(AUTH_DIR, {
       name: AUTH.name,
       version: "0.0.1",
       imports: { [DENEXT]: `jsr:${DENEXT}@0.0.1` },
     });
     assertStringIncludes((await authLockstepRefusal(VERSION, root))!, `at 0.0.1, not ${VERSION}`);
-    await write({
+    await write(AUTH_DIR, {
       name: AUTH.name,
       version: VERSION,
       imports: { [DENEXT]: `jsr:${DENEXT}@^${VERSION}` },
@@ -352,6 +370,28 @@ Deno.test("release auth: an auth manifest out of lockstep refuses v<version> bef
       ReleaseAbort,
     );
     assertStringIncludes(authErr.message, "this one cannot ship auth");
+    // Now fix auth and drift ui: tagStep and uiStep must both refuse.
+    await write(AUTH_DIR, {
+      name: AUTH.name,
+      version: VERSION,
+      imports: { [DENEXT]: `jsr:${DENEXT}@${VERSION}` },
+    });
+    await write(UI_DIR, {
+      name: UI.name,
+      version: "0.0.1",
+      imports: { [DENEXT]: `jsr:${DENEXT}@0.0.1` },
+    });
+    assertStringIncludes((await uiLockstepRefusal(VERSION, root))!, `at 0.0.1, not ${VERSION}`);
+    const uiTagErr = await assertRejects(
+      () => publishFrom(TARGET, "tag", { ...d, root }),
+      ReleaseAbort,
+    );
+    assertStringIncludes(uiTagErr.message, "packages/ui/deno.json");
+    const uiStepErr = await assertRejects(
+      () => publishFrom(TARGET, "ui", { ...deps(pushedGit(), new FakeJsr({})).d, root }),
+      ReleaseAbort,
+    );
+    assertStringIncludes(uiStepErr.message, "this one cannot ship ui");
   } finally {
     await Deno.remove(root, { recursive: true });
   }
@@ -378,7 +418,7 @@ Deno.test("release resume: a fresh tree is not a resume; --resume-from is valida
 
 Deno.test("release resume: no recorded gate pass refuses every resume, naming --regate", () => {
   const current = { version: VERSION, base: "a".repeat(40), tree: "b".repeat(40) };
-  for (const step of ["commit", "corpus", "tag", "push", "auth", "pr"] as const) {
+  for (const step of ["commit", "corpus", "tag", "push", "auth", "ui", "pr"] as const) {
     const refusal = gateRefusal(null, current, TARGET, step);
     assert(refusal, `${step} resumed without a gate pass`);
     assertStringIncludes(refusal, "never passed");

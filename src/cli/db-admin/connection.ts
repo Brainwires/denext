@@ -18,7 +18,7 @@ import {
   type SqlClient,
   type SqlQuery,
 } from "../../server/postgres.ts";
-import { type DbActor, maskSecrets } from "../../ui/database/protocol.ts";
+import { type DbActor, maskSecrets } from "./protocol.ts";
 
 /** The slot `@denext/backend` installs its client in (see packages/backend/src/postgres.ts). */
 const BACKEND_POSTGRES = Symbol.for("denext.backend.postgres");

@@ -62,7 +62,6 @@ on:
       - "packages/expo/package-root.ts"
       - "src/mcp/inspect.ts"
       - "src/mcp/next-denext-map.ts"
-      - "src/ui/signing.ts"
       - "src/platform.ts"
       - "src/version.ts"
       - "src/plugin/mod.ts"

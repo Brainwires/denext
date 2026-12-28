@@ -25,8 +25,8 @@ import {
   type DbReplies,
   type DbStatement,
   type DbUserAction,
-} from "../../ui/database/protocol.ts";
-import { quoteIdent } from "../../ui/database/sql.ts";
+} from "./protocol.ts";
+import { quoteIdent } from "./sql.ts";
 import { authTables } from "./catalog.ts";
 import { AdminRefusal, assertWritable, readTx, writeTx } from "./tables.ts";
 

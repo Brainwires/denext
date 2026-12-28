@@ -13,14 +13,9 @@
 import type { CommandContext, CommandSpec } from "../command.ts";
 import { projectDir } from "../shared.ts";
 import { installShutdown } from "../shutdown.ts";
-import { openBrowser } from "../../ui/open.ts";
 import { workspaceVerbTarget } from "../../build/workspace-imports.ts";
-import {
-  DEFAULT_UI_PORT,
-  startUiServer,
-  type UiServer,
-  type UiServerOptions,
-} from "../../ui/server.ts";
+import { loadUiPackage } from "../ui-package.ts";
+import { DEFAULT_UI_PORT, type UiServer, type UiServerOptions } from "../ui-wire.ts";
 import { commandMeta } from "../command-meta.ts";
 
 /**
@@ -118,6 +113,10 @@ export const uiCommand: CommandSpec = {
     const controller = new AbortController();
     const options = await uiTargetOptions(uiServerOptions(ctx, controller.signal));
     const stopTrapping = installShutdown(controller);
+    const { openBrowser, startUiServer } = await loadUiPackage().catch((err) => {
+      stopTrapping();
+      throw err;
+    });
     const server = await startUiServer(options).catch((err) => {
       stopTrapping();
       throw err;

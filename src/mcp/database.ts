@@ -4,7 +4,7 @@
 // plugins load there and never in the MCP server.
 
 import type { Tool } from "./tools.ts";
-import { cliInvocation, runDeno } from "../ui/proc.ts";
+import { cliInvocation, runDeno } from "../cli/proc.ts";
 
 /** Runs the CLI in `dir` (injectable for tests); resolves the exit code and output. */
 export type CliRunner = (

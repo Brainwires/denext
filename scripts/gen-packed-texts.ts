@@ -1,7 +1,7 @@
 // Generate the `*.packed.ts` modules that ship hand-written texts and data tables Brotli-compressed
 // (src/build/packed-text.ts), against JSR's 20 MiB cap on the @denext/denext package:
 //
-//   src/ui/assets.packed.ts                        UI_CSS, UI_JS (src/ui/styles.ts, client.ts)
+//   packages/ui/assets.packed.ts                   UI_CSS, UI_JS (packages/ui/styles.ts, client.ts)
 //   src/build/dev-server/dev-scripts.packed.ts     the dev console capture and reload scripts
 //   src/build/fallow-texts.packed.ts               the `denext fallow init` texts (src/build/fallow-texts.ts)
 //   packages/expo/manifest-data.packed.ts               EXPO_SHIMS (packages/expo/manifest-data.ts)
@@ -61,12 +61,12 @@ function reexport(path: string, name: string, doc: string, type = "string"): Pac
 /** Every module this script writes. */
 export const PACKED_MODULES: readonly PackedModule[] = [
   {
-    out: "src/ui/assets.packed.ts",
-    sources: ["src/ui/styles.ts", "src/ui/client.ts"],
+    out: "packages/ui/assets.packed.ts",
+    sources: ["packages/ui/styles.ts", "packages/ui/client.ts"],
     about: "the `denext ui` stylesheet and client module",
     values: [
-      reexport("src/ui/styles.ts", "UI_CSS", "The stylesheet served at `/_ui/ui.css`."),
-      reexport("src/ui/client.ts", "UI_JS", "The client module served at `/_ui/ui.js`."),
+      reexport("packages/ui/styles.ts", "UI_CSS", "The stylesheet served at `/_ui/ui.css`."),
+      reexport("packages/ui/client.ts", "UI_JS", "The client module served at `/_ui/ui.js`."),
     ],
   },
   {

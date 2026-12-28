@@ -29,8 +29,8 @@ import { sqliteMetaStore } from "../packages/backend/src/storage-meta-sqlite.ts"
 import type { ResolvedBucket, StorageRuntime } from "../packages/backend/src/runtime.ts";
 import { SERVICE_CALLER } from "../packages/backend/src/storage-ops.ts";
 import type { StorageDriver } from "../packages/backend/src/types.ts";
-import { composeSubmit } from "../src/ui/features/docker-compose.ts";
-import type { UiContext } from "../src/ui/html.ts";
+import { composeSubmit } from "../packages/ui/features/docker-compose.ts";
+import type { UiContext } from "../packages/ui/html.ts";
 import { NativeViewSlot } from "@denext/mobile/native-view";
 import { StackView } from "../src/navigation/stack-view.ts";
 import { createTabScope, tabPressHandler } from "../src/navigation/tabs.ts";

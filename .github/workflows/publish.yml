@@ -65,6 +65,7 @@ on:
       - "react-native-v*" # @denext/react-native
       - "expo-v*" # @denext/expo
       - "desktop-v*" # @denext/desktop
+      - "ui-v*" # @denext/ui
       - "lean-v*" # @denext/lean
       - "supabase-v*" # @denext/supabase
 
@@ -140,6 +141,7 @@ jobs:
             react-native-v*) cfg=packages/react-native/deno.json ;;
             expo-v*)         cfg=packages/expo/deno.json ;;
             desktop-v*)      cfg=packages/desktop/deno.json ;;
+            ui-v*)           cfg=packages/ui/deno.json ;;
             lean-v*)         cfg=packages/lean/deno.json ;;
             supabase-v*)     cfg=packages/supabase/deno.json ;;
             v*)              cfg=deno.json ;;

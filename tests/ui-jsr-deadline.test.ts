@@ -5,7 +5,7 @@
 // connection made. Served from a LOOPBACK server; no network.
 
 import { assertEquals } from "@std/assert";
-import { searchJsr } from "../src/ui/jsr.ts";
+import { searchJsr } from "../src/build/jsr-client.ts";
 
 /** Keep the event loop busy for `ms` without yielding. */
 function busy(ms: number): void {

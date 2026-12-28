@@ -27,11 +27,16 @@ const TOKEN = /^(\*|\d+(?:-\d+)?)(?:\/(\d+))?$/;
 
 /** A parsed 5-field cron expression. */
 export interface CronExpr {
-  minute: Field;
-  hour: Field;
-  dom: Field;
-  month: Field;
-  dow: Field;
+  /** Matching minute values (0–59). */
+  minute: Set<number>;
+  /** Matching hour values (0–23). */
+  hour: Set<number>;
+  /** Matching day-of-month values (1–31). */
+  dom: Set<number>;
+  /** Matching month values (1–12). */
+  month: Set<number>;
+  /** Matching day-of-week values (0–6, Sunday = 0). */
+  dow: Set<number>;
   /** True when BOTH day-of-month and day-of-week are restricted (Vixie OR semantics apply). */
   domAndDowRestricted: boolean;
 }

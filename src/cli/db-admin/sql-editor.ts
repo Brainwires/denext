@@ -14,7 +14,7 @@ import {
   DB_SQL_MAX_ROWS,
   DB_SQL_TIMEOUT_MS,
   type DbSqlResult,
-} from "../../ui/database/protocol.ts";
+} from "./protocol.ts";
 import { inTransaction } from "./connection.ts";
 import { AdminRefusal, assertWritable } from "./tables.ts";
 

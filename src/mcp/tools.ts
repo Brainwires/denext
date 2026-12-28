@@ -6,7 +6,7 @@
 // result shape.
 
 import { isAbsolute, relative, resolve } from "@std/path";
-import { realPathOfNearestSync, within } from "../ui/security.ts";
+import { realPathOfNearestSync, within } from "../utils/path-containment.ts";
 import { GENERATE_KINDS, generateArtifact, type GenerateKind } from "../build/generate.ts";
 import {
   dockerPortAndTag,
@@ -19,7 +19,7 @@ import { collectDoctorReport, doctorReportMarkdown } from "../cli/commands/docto
 import { runCodemod } from "../build/codemod.ts";
 import { collectRoutes, formatRouteListText } from "../build/route-list.ts";
 import type { DevEvent } from "../build/dev-events.ts";
-import { fetchDevState } from "./dev-client.ts";
+import { fetchDevState } from "../build/dev-client.ts";
 import { databaseTools } from "./database.ts";
 import { UI_TOOL_NAMES, uiTools } from "./ui.ts";
 import { devtoolsTools } from "./devtools.ts";

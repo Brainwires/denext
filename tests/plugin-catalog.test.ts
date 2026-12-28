@@ -110,7 +110,7 @@ Deno.test("plugin catalog: kinds, verbs and libraries have the expected shape", 
     }
   }
   assertEquals(plugins.map((e) => e.verb).filter(Boolean).sort(), VERBS, "plugin CLI verbs");
-  assertEquals(entries.length - plugins.length, 13, "thirteen packages are plain libraries");
+  assertEquals(entries.length - plugins.length, 14, "fourteen packages are plain libraries");
 });
 
 Deno.test("plugin catalog: every row carries a plain-text title and blurb", () => {
@@ -135,9 +135,11 @@ Deno.test("plugin catalog: every package's @denext/denext range is the framework
   const version = (JSON.parse(Deno.readTextFileSync("deno.json")) as { version: string }).version;
   const ranged = entries.filter((e) => e.denext !== undefined);
   assert(ranged.length >= 8, "the plugins carry their denext range");
-  // @denext/auth is versioned with denext and built on its internals: it pins the version exactly.
+  // @denext/auth and @denext/ui are versioned with denext and built on its internals: they pin
+  // the version exactly.
+  const lockstep = new Set(["@denext/auth", "@denext/ui"]);
   for (const e of ranged) {
-    const want = e.name === "@denext/auth" ? version : `^${version}`;
+    const want = lockstep.has(e.name) ? version : `^${version}`;
     assertEquals(e.denext, want, `${e.name}'s @denext/denext range`);
   }
 });

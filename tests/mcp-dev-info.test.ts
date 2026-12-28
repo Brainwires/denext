@@ -3,7 +3,7 @@
 
 import { assert, assertEquals } from "@std/assert";
 import { join } from "@std/path";
-import { fetchDevInspect, fetchDevState, readDevInfo } from "../src/mcp/dev-client.ts";
+import { fetchDevInspect, fetchDevState, readDevInfo } from "../src/build/dev-client.ts";
 import { writeDevInfo } from "../src/build/dev-server/dev-info.ts";
 
 /** Run `fn` against a temp project holding `.denext/dev.json` = `body`. */

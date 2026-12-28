@@ -15,7 +15,7 @@
 
 import { isAbsolute, relative, resolve, SEPARATOR, toFileUrl } from "@std/path";
 import { resolveProjectLayout } from "../build/paths.ts";
-import { realPathOfNearest, within } from "../ui/security.ts";
+import { realPathOfNearest, within } from "../utils/path-containment.ts";
 import { scanRoutes } from "../router/manifest.ts";
 import type { PageRoute, RouteManifest } from "../router/manifest.ts";
 import type { RouteParams } from "../router/segments.ts";

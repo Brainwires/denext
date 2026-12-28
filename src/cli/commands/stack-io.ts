@@ -93,10 +93,15 @@ export async function readEnvFile(dir: string): Promise<Record<string, string>> 
 
 /** One service of `docker compose ps --format json`. */
 export interface PsRow {
+  /** Compose service name. */
   Service: string;
+  /** Container state (`"running"`, `"exited"`, …). */
   State: string;
+  /** Container health status, when a healthcheck is configured. */
   Health?: string;
+  /** Exit code, when exited. */
   ExitCode?: number;
+  /** Published port mappings, when any. */
   Publishers?: { URL?: string; TargetPort: number; PublishedPort: number }[];
 }
 

@@ -47,7 +47,7 @@ import {
   withSigntoolCertificate,
 } from "./code-signing.ts";
 import { macosSigningEntitlements } from "./desktop-macos-signing.ts";
-import { hasCommand } from "../ui/signing.ts";
+import { hasCommand } from "./signing-identities.ts";
 
 /** What a signing command printed. */
 export interface SignCommandResult {

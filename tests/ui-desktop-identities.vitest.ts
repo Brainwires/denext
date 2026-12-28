@@ -8,11 +8,11 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { join } from "@std/path";
 import type { SseClients } from "../src/build/sse.ts";
-import type { UiContext } from "../src/ui/html.ts";
-import { desktopPanel } from "../src/ui/features/desktop.ts";
-import { listSigningIdentities, type SigningIdentity } from "../src/ui/signing.ts";
+import type { UiContext } from "../packages/ui/html.ts";
+import { desktopPanel } from "../packages/ui/features/desktop.ts";
+import { listSigningIdentities, type SigningIdentity } from "../src/build/signing-identities.ts";
 
-vi.mock("../src/ui/signing.ts", async (importOriginal: () => Promise<object>) => ({
+vi.mock("../src/build/signing-identities.ts", async (importOriginal: () => Promise<object>) => ({
   ...(await importOriginal()),
   listSigningIdentities: vi.fn(),
   hasCommand: vi.fn(() => Promise.resolve(true)), // `codesign` / `signtool` on PATH: no `which`

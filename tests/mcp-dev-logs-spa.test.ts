@@ -7,7 +7,7 @@ import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { fromFileUrl, join } from "@std/path";
 import { resolveProject } from "../src/build/paths.ts";
 import { startSpaDevServer } from "../src/build/spa.ts";
-import { fetchDevState, readDevInfo } from "../src/mcp/dev-client.ts";
+import { fetchDevState, readDevInfo } from "../src/build/dev-client.ts";
 import { runTool } from "../src/mcp/tools.ts";
 
 const SPA = fromFileUrl(new URL("../examples/spa", import.meta.url));

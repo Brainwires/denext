@@ -16,7 +16,7 @@ import { fromFileUrl, join } from "@std/path";
 import { type Fetch, jsrHasVersion, type MemberPin, memberPin, missingPins } from "./jsr-pins.ts";
 
 /** The publish steps, in order. `commit` is the release commit the earlier steps prepared. */
-export const PUBLISH_STEPS = ["commit", "corpus", "tag", "push", "auth", "pr"] as const;
+export const PUBLISH_STEPS = ["commit", "corpus", "tag", "push", "auth", "ui", "pr"] as const;
 
 /** One publish step. */
 export type PublishStep = (typeof PUBLISH_STEPS)[number];
@@ -252,17 +252,23 @@ async function corpusStep(target: ReleaseTarget, deps: PublishDeps): Promise<voi
 }
 
 /**
- * The tag step: refuse while a pinned member is not on JSR, or while `@denext/auth` is not in
- * lockstep (it would publish only after `v<version>` is out, too late to fix), else tag
- * `v<version>`.
+ * The tag step: refuse while a pinned member is not on JSR, or while `@denext/auth` or
+ * `@denext/ui` is not in lockstep (they publish only after `v<version>` is out, too late to fix),
+ * else tag `v<version>`.
  */
 async function tagStep(target: ReleaseTarget, deps: PublishDeps): Promise<void> {
-  const lockstep = await authLockstepRefusal(target.version, deps.root);
-  if (lockstep) {
-    throw new ReleaseAbort(
-      `refusing to tag ${target.tag}: ${lockstep}.\n${target.tag} is not tagged, so ` +
-        "denext is not published: fix packages/auth/deno.json and release again.",
-    );
+  for (
+    const [dir, refusal] of [
+      [AUTH_DIR, await authLockstepRefusal(target.version, deps.root)],
+      [UI_DIR, await uiLockstepRefusal(target.version, deps.root)],
+    ] as const
+  ) {
+    if (refusal) {
+      throw new ReleaseAbort(
+        `refusing to tag ${target.tag}: ${refusal}.\n${target.tag} is not tagged, so ` +
+          `denext is not published: fix packages/${dir}/deno.json and release again.`,
+      );
+    }
   }
   const refusal = pinRefusal(await missingPins(deps.fetch, deps.root), target.tag);
   if (refusal) {
@@ -289,6 +295,33 @@ const DENEXT_PACKAGE = RELEASE_PACKAGE;
 /** `@denext/auth`'s `packages/<dir>`: versioned with denext, and pinning it exactly. */
 export const AUTH_DIR = "auth";
 
+/** `@denext/ui`'s `packages/<dir>`: versioned with denext, and pinning it exactly. */
+export const UI_DIR = "ui";
+
+/** Why a lockstep sibling's `deno.json` cannot be published beside denext `version`, or `null`. */
+async function lockstepRefusal(
+  pkgDir: string,
+  pkgName: string,
+  version: string,
+  root?: string,
+): Promise<string | null> {
+  const dir = join(root ?? fromFileUrl(new URL("../../", import.meta.url)), "packages", pkgDir);
+  const json = JSON.parse(await Deno.readTextFile(join(dir, "deno.json"))) as {
+    version?: string;
+    imports?: Record<string, string>;
+  };
+  const pin = json.imports?.[DENEXT_PACKAGE];
+  if (json.version !== version) {
+    return `packages/${pkgDir}/deno.json is at ${json.version}, not ${version}: ${pkgName} is ` +
+      "released in lockstep with denext (scripts/bump-version.ts moves it)";
+  }
+  if (pin !== `jsr:${DENEXT_PACKAGE}@${version}`) {
+    return `packages/${pkgDir}/deno.json maps ${DENEXT_PACKAGE} to ${pin ?? "nothing"}, not ` +
+      `jsr:${DENEXT_PACKAGE}@${version}: ${pkgName} pins the denext it ships with exactly`;
+  }
+  return null;
+}
+
 /**
  * Why `packages/auth/deno.json` cannot be published beside denext `version`, or `null`. The
  * package is released in lockstep: its version is denext's and it imports
@@ -298,67 +331,82 @@ export const AUTH_DIR = "auth";
  * @param version The denext release.
  * @param root The repository root (default: this checkout).
  */
-export async function authLockstepRefusal(version: string, root?: string): Promise<string | null> {
-  const dir = join(root ?? fromFileUrl(new URL("../../", import.meta.url)), "packages", AUTH_DIR);
-  const json = JSON.parse(await Deno.readTextFile(join(dir, "deno.json"))) as {
-    version?: string;
-    imports?: Record<string, string>;
-  };
-  const pin = json.imports?.[DENEXT_PACKAGE];
-  if (json.version !== version) {
-    return `packages/auth/deno.json is at ${json.version}, not ${version}: @denext/auth is ` +
-      "released in lockstep with denext (scripts/bump-version.ts moves it)";
-  }
-  if (pin !== `jsr:${DENEXT_PACKAGE}@${version}`) {
-    return `packages/auth/deno.json maps ${DENEXT_PACKAGE} to ${pin ?? "nothing"}, not ` +
-      `jsr:${DENEXT_PACKAGE}@${version}: @denext/auth pins the denext it ships with exactly`;
-  }
-  return null;
+export function authLockstepRefusal(version: string, root?: string): Promise<string | null> {
+  return lockstepRefusal(AUTH_DIR, "@denext/auth", version, root);
 }
 
 /**
- * The auth step: once JSR lists `@denext/denext` <version> (the `v<version>` publish), tag
- * `auth-v<version>` on the release commit (unless it exists), push it (unless origin has it) and
- * wait for JSR to list `@denext/auth` <version>. Denext goes first because auth pins it exactly:
- * an auth publish before denext's would fail to resolve its own dependency. Skipped when JSR
- * already lists that auth version.
+ * Why `packages/ui/deno.json` cannot be published beside denext `version`, or `null`. The
+ * package is released in lockstep: its version is denext's and it imports
+ * `jsr:@denext/denext@<version>` exactly (scripts/bump-version.ts moves both).
+ *
+ * @param version The denext release.
+ * @param root The repository root (default: this checkout).
  */
-async function authStep(target: ReleaseTarget, deps: PublishDeps): Promise<void> {
-  const resume = resumeCommand(target, "auth");
-  const lockstep = await authLockstepRefusal(target.version, deps.root);
+export function uiLockstepRefusal(version: string, root?: string): Promise<string | null> {
+  return lockstepRefusal(UI_DIR, "@denext/ui", version, root);
+}
+
+/**
+ * Publish one lockstep sibling (`auth` or `ui`): once JSR lists `@denext/denext` <version>, tag
+ * `<dir>-v<version>` on the release commit (unless it exists), push it (unless origin has it) and
+ * wait for JSR to list `@denext/<dir>` <version>.
+ */
+async function lockstepStep(
+  pkgDir: "auth" | "ui",
+  check: (version: string, root?: string) => Promise<string | null>,
+  target: ReleaseTarget,
+  deps: PublishDeps,
+): Promise<void> {
+  const resume = resumeCommand(target, pkgDir);
+  const lockstep = await check(target.version, deps.root);
   if (lockstep) {
-    throw new ReleaseAbort(`${lockstep}. Fix it in a new release; this one cannot ship auth.`);
+    throw new ReleaseAbort(
+      `${lockstep}. Fix it in a new release; this one cannot ship ${pkgDir}.`,
+    );
   }
-  const auth = await memberPin(AUTH_DIR, deps.root);
-  const listed = await jsrHasVersion(auth.name, auth.version, deps.fetch).catch(() => false);
+  const pkg = await memberPin(pkgDir, deps.root);
+  const listed = await jsrHasVersion(pkg.name, pkg.version, deps.fetch).catch(() => false);
   if (listed) {
-    deps.log(`   ${auth.name}@${auth.version} is on JSR`);
+    deps.log(`   ${pkg.name}@${pkg.version} is on JSR`);
     return;
   }
-  deps.log(`   waiting for ${DENEXT_PACKAGE}@${target.version} before ${auth.tag} (auth pins it)`);
+  deps.log(
+    `   waiting for ${DENEXT_PACKAGE}@${target.version} before ${pkg.tag} (${pkgDir} pins it)`,
+  );
   if (!await waitForJsrVersion(DENEXT_PACKAGE, target.version, deps)) {
     throw new ReleaseAbort(
       `${target.tag} is pushed but jsr.io does not list ${DENEXT_PACKAGE}@${target.version} yet ` +
-        `(check publish.yml's run for ${target.tag}). ${auth.name} pins it exactly, so ` +
-        `${auth.tag} waits. Once JSR lists it, resume:\n  ${resume}`,
+        `(check publish.yml's run for ${target.tag}). ${pkg.name} pins it exactly, so ` +
+        `${pkg.tag} waits. Once JSR lists it, resume:\n  ${resume}`,
     );
   }
-  const tag = await tagState(auth.tag, deps);
+  const tag = await tagState(pkg.tag, deps);
   if (!tag.local) {
-    const args = ["tag", "-a", auth.tag, "-m", `${auth.name} ${auth.version}`, `${target.tag}^{}`];
-    await gitOrAbort(deps, args, `git tag ${auth.tag} failed`, resume);
+    const args = ["tag", "-a", pkg.tag, "-m", `${pkg.name} ${pkg.version}`, `${target.tag}^{}`];
+    await gitOrAbort(deps, args, `git tag ${pkg.tag} failed`, resume);
   }
   if (!tag.remote) {
-    await gitOrAbort(deps, ["push", "origin", auth.tag], `git push (${auth.tag}) failed`, resume);
+    await gitOrAbort(deps, ["push", "origin", pkg.tag], `git push (${pkg.tag}) failed`, resume);
   }
-  if (!await waitForJsrVersion(auth.name, auth.version, deps)) {
+  if (!await waitForJsrVersion(pkg.name, pkg.version, deps)) {
     throw new ReleaseAbort(
-      `${auth.tag} is pushed but jsr.io does not list ${auth.name}@${auth.version} yet ` +
-        `(check publish.yml's run for ${auth.tag}; a failed run is re-run from the Actions ` +
+      `${pkg.tag} is pushed but jsr.io does not list ${pkg.name}@${pkg.version} yet ` +
+        `(check publish.yml's run for ${pkg.tag}; a failed run is re-run from the Actions ` +
         `page). Once JSR lists it, resume:\n  ${resume}`,
     );
   }
-  deps.log(`   ${auth.name}@${auth.version} is on JSR`);
+  deps.log(`   ${pkg.name}@${pkg.version} is on JSR`);
+}
+
+/** The auth step (see {@linkcode lockstepStep}). */
+function authStep(target: ReleaseTarget, deps: PublishDeps): Promise<void> {
+  return lockstepStep(AUTH_DIR, authLockstepRefusal, target, deps);
+}
+
+/** The ui step (see {@linkcode lockstepStep}). */
+function uiStep(target: ReleaseTarget, deps: PublishDeps): Promise<void> {
+  return lockstepStep(UI_DIR, uiLockstepRefusal, target, deps);
 }
 
 /** The message for a publish run that failed: what to do for a transient cause and a real one. */
@@ -462,9 +510,9 @@ async function verifyPublished(target: ReleaseTarget, deps: PublishDeps): Promis
 async function prStep(target: ReleaseTarget, deps: PublishDeps): Promise<void> {
   await verifyPublished(target, deps);
   deps.log(
-    `\n✓ Released ${target.version}: JSR lists ${RELEASE_PACKAGE} and @denext/auth ` +
-      `${target.version} (${target.tag} and auth-v${target.version}), and the ${target.tag} ` +
-      "publish run succeeded (binaries, GitHub release, package managers).\n" +
+    `\n✓ Released ${target.version}: JSR lists ${RELEASE_PACKAGE}, @denext/auth and @denext/ui ` +
+      `${target.version} (${target.tag}, auth-v${target.version} and ui-v${target.version}), and ` +
+      `the ${target.tag} publish run succeeded (binaries, GitHub release, package managers).\n` +
       "  REQUIRED next: open a PR so `main` catches up to this tag —\n" +
       `    gh pr create --base main --head ${target.branch}\n` +
       "  (every release tag gets a `development → main` PR; see AGENTS.md).\n" +
@@ -494,6 +542,7 @@ export async function publishFrom(
     else if (step === "tag") await tagStep(target, deps);
     else if (step === "push") await pushStep(target, deps);
     else if (step === "auth") await authStep(target, deps);
+    else if (step === "ui") await uiStep(target, deps);
     else await prStep(target, deps);
   }
 }

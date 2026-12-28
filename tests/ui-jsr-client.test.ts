@@ -15,7 +15,7 @@ import {
   type JsrSearchOptions,
   type JsrSearchResult,
   searchJsr,
-} from "../src/ui/jsr.ts";
+} from "../src/build/jsr-client.ts";
 import { makeCtx } from "./_cli-coverage-helpers.ts";
 import meta from "./fixtures/jsr/meta.json" with { type: "json" };
 import badMeta from "./fixtures/jsr/meta-malformed.json" with { type: "json" };

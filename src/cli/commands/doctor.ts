@@ -100,7 +100,7 @@ import {
   signingReadinessLines,
   signingReady,
 } from "../../build/code-signing.ts";
-import { hasCommand, listSigningIdentities } from "../../ui/signing.ts";
+import { hasCommand, listSigningIdentities } from "../../build/signing-identities.ts";
 import { workspaceRootHint } from "../../build/workspace-imports.ts";
 import {
   explainJailFailures,

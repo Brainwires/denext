@@ -17,7 +17,7 @@ import type { CommandContext, CommandLocks } from "../command.ts";
 import type { MobileConfig } from "../../server/config.ts";
 import { resolveProject } from "../../build/paths.ts";
 import { denoExecutable } from "../../build/bundle.ts";
-import { cliInvocation } from "../../ui/proc.ts";
+import { cliInvocation } from "../proc.ts";
 import {
   type AssetPlatform,
   type AssetSources,

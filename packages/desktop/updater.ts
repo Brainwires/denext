@@ -1842,6 +1842,7 @@ async function verifyStagedFiles(staging: string, manifest: OtaManifest): Promis
   }
 }
 
+/** Promote a staged desktop UI overlay update to pending active status. */
 export async function applyDesktopUpdate(
   version: string,
   config: DesktopUpdaterConfig,

@@ -12,7 +12,7 @@ import {
   DB_OBJECTS_PAGE,
   DB_UPLOAD_MAX_BYTES,
   type DbReplies,
-} from "../../ui/database/protocol.ts";
+} from "./protocol.ts";
 import { AdminRefusal, assertWritable } from "./tables.ts";
 
 /** The parts of an object's info the admin reads. */

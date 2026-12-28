@@ -13,10 +13,9 @@
 
 import { Fragment, h } from "../../jsx/jsx-runtime.ts";
 import type { VNode, VNodeChild, VNodeChildren } from "../../jsx/types.ts";
-import { UI_CSRF_FIELD } from "../security.ts";
-import type { BadgeTone } from "../components.ts";
+import { UI_CSRF_FIELD } from "../../cli/ui-wire.ts";
 import { inlineMarkdown } from "../markdown.ts";
-import { Control, Field, OpButton } from "./control.ts";
+import { type BadgeTone, Control, Field, OpButton } from "./control.ts";
 import { resolveAt, type SchemaNode } from "./schema.ts";
 import {
   BRANCH_SUFFIX,

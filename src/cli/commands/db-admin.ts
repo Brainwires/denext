@@ -11,7 +11,7 @@
 import { resolve } from "@std/path";
 import type { CommandContext, CommandSpec } from "../command.ts";
 import { runPluginTeardown } from "../../plugin/mod.ts";
-import type { DbEnvelope, DbReply } from "../../ui/database/protocol.ts";
+import type { DbEnvelope, DbReply } from "../db-admin/protocol.ts";
 import { openConnection } from "../db-admin/connection.ts";
 import { failureOf, handleDbRequest } from "../db-admin/handle.ts";
 import { setUpProject } from "../db/project.ts";

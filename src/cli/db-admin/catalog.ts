@@ -11,7 +11,7 @@ import {
   type DbPolicy,
   type DbTableInfo,
   type DbTableSummary,
-} from "../../ui/database/protocol.ts";
+} from "./protocol.ts";
 
 /** `pg_class.relkind` → what the UI calls it. */
 const KINDS: Record<string, string> = {

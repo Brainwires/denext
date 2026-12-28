@@ -5,8 +5,8 @@
 
 import { assert, assertEquals, assertMatch, assertStringIncludes } from "@std/assert";
 import { join, toFileUrl } from "@std/path";
-import { cliConfigArgs, cliInvocation, runDeno, taskkillPath } from "../src/ui/proc.ts";
-import { parseJsonDocument } from "../src/ui/child-json.ts";
+import { cliConfigArgs, cliInvocation, runDeno, taskkillPath } from "../src/cli/proc.ts";
+import { parseJsonDocument } from "../src/cli/child-json.ts";
 import { exited, spawnsOf } from "./helpers/spawns.ts";
 import { removeTempDir } from "./helpers/temp.ts";
 
@@ -341,7 +341,7 @@ Deno.test("runDeno jsonDocument: a document followed by more output is not the a
 Deno.test("runDeno jsonDocument: only the verbs that print last and exit opt in", async () => {
   // `denext db-admin` (statements and migrations write) and `denext doctor` (route probes) run
   // project work after project code may have printed JSON: they wait for their exit.
-  const root = new URL("../src/ui/features/", import.meta.url);
+  const root = new URL("../packages/ui/features/", import.meta.url);
   const optIn: string[] = [];
   for await (const entry of Deno.readDir(root)) {
     if (!entry.isFile || !entry.name.endsWith(".ts")) continue;

@@ -118,6 +118,13 @@
           "npm:ws@8"
         ]
       },
+      "jsr:@denext/desktop@0.1.0": {
+        "dependencies": [
+          "jsr:@std/encoding@1",
+          "jsr:@std/media-types@1",
+          "jsr:@std/path@1"
+        ]
+      },
       "jsr:@denext/docs-corpus@5.3.1": {},
       "jsr:@denext/drive@0.1.0": {
         "dependencies": [
@@ -201,6 +208,16 @@
       "jsr:@denext/tanstack-start@0.2.0": {
         "dependencies": [
           "jsr:@denext/denext@^5.3.1",
+          "jsr:@std/path@1"
+        ]
+      },
+      "jsr:@denext/ui@5.3.1": {
+        "dependencies": [
+          "jsr:@denext/denext@5.3.1",
+          "jsr:@denext/runtime@0.1",
+          "jsr:@std/encoding@1",
+          "jsr:@std/fs@1",
+          "jsr:@std/jsonc@1",
           "jsr:@std/path@1"
         ]
       },

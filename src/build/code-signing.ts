@@ -619,6 +619,7 @@ export async function windowsSignTool(
 
 /** What this machine has for signing, as `denext doctor` and `denext ui` report it. */
 export interface SigningReadiness {
+  /** macOS codesign / notarisation readiness. */
   readonly macos: {
     /** `DENEXT_CODESIGN_IDENTITY` (a name, not a secret), or `null`. */
     readonly identity: string | null;
@@ -629,6 +630,7 @@ export interface SigningReadiness {
     /** `codesign` on PATH. */
     readonly codesign: boolean;
   };
+  /** Windows Authenticode readiness. */
   readonly windows: {
     /** Which certificate is set, or `null`. */
     readonly certificate: WindowsCertificate["kind"] | null;
@@ -641,12 +643,15 @@ export interface SigningReadiness {
 
 /** The probes {@linkcode signingReadiness} runs (tests pass fakes). */
 export interface SigningReadinessDeps {
+  /** Environment reader (defaults to `Deno.env.get`). */
   readonly env?: SigningEnv;
+  /** Checks whether a CLI tool is available on `PATH`. */
   readonly has: (cmd: string) => Promise<boolean>;
   /** The keychain's Developer ID identities (names and SHA-1s). */
   readonly identities: () => Promise<
     ReadonlyArray<{ readonly name: string; readonly sha1: string }>
   >;
+  /** Target OS override (defaults to `Deno.build.os`). */
   readonly os?: string;
 }
 

@@ -139,15 +139,15 @@ export const SERIAL_TESTS: readonly string[] = [
   "tests/toolchain-audit.test.ts",
   "tests/toolchain-download-timeouts.test.ts",
   // Sets and restores DENEXT_SECRET_KEY (the admin endpoint's key).
-  "tests/ui-app-admin.test.ts",
+  "packages/ui/tests/ui-app-admin.test.ts",
   // Points DENO_BIN at a stand-in `deno` (the database child runner).
-  "tests/ui-database-kit.test.ts",
-  "tests/ui-desktop-feature.test.ts",
+  "packages/ui/tests/ui-database-kit.test.ts",
+  "packages/ui/tests/ui-desktop-feature.test.ts",
   // Points DENO_BIN at a stand-in `deno` (the dev server the panel starts).
-  "tests/ui-dev-start.test.ts",
+  "packages/ui/tests/ui-dev-start.test.ts",
   // Point PATH at a stand-in `docker` / opener / `security`.
-  "tests/ui-logs-sources.test.ts",
-  "tests/ui-open.test.ts",
+  "packages/ui/tests/ui-logs-sources.test.ts",
+  "packages/ui/tests/ui-open.test.ts",
   "tests/ui-signing.test.ts",
 ];
 
@@ -236,7 +236,7 @@ export const WINDOWS_SERIAL_TESTS: readonly string[] = [
   "tests/tanstack-start-plugin.test.ts",
   "tests/test-app-plugins.test.ts",
   "tests/test-client-remote-addr.test.ts",
-  "tests/ui-config-cron.test.ts",
+  "packages/ui/tests/ui-config-cron.test.ts",
 ];
 
 /**

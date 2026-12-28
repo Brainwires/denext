@@ -15,7 +15,7 @@ import {
   verifyLeanProject,
 } from "../packages/lean/verify.ts";
 import { cloneForwardHeaders } from "../src/server/response-headers.ts";
-import { uiOriginAllowed } from "../src/ui/security.ts";
+import { uiOriginAllowed } from "../packages/ui/security.ts";
 import { safeEntryPath, symlinkStaysInside } from "../src/build/safe-extract.ts";
 import { sameOriginUpgrade, verifyOrigin } from "../src/server/origin-check.ts";
 import { compareSpecificity, type Segment, type SegmentKind } from "../src/router/segments.ts";

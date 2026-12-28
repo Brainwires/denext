@@ -57,6 +57,7 @@ function bindReadAbort(
   };
 }
 
+/** Read a request body as UTF-8 up to `max` bytes with total and idle timeouts. */
 export async function readCapped(
   request: Request,
   max: number,

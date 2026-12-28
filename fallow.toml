@@ -317,6 +317,10 @@ entry = [
   "packages/lean/oracle.ts",
   "packages/lean/runtime.ts",
   "packages/lean/command.ts",
+  # `@denext/ui`: loaded on demand via `src/cli/ui-package.ts` (computed import) and
+  # `packages/ui/styles.ts` packed by `scripts/gen-packed-texts.ts`.
+  "packages/ui/mod.ts",
+  "packages/ui/styles.ts",
   "bench/realtime-source.ts",
 ]
 

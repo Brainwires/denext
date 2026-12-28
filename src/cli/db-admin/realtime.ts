@@ -7,8 +7,8 @@
 // interpolated.
 
 import type { SqlClient } from "../../server/postgres.ts";
-import type { DbRealtimeTable, DbReplies, DbStatement } from "../../ui/database/protocol.ts";
-import { quoteIdent } from "../../ui/database/sql.ts";
+import type { DbRealtimeTable, DbReplies, DbStatement } from "./protocol.ts";
+import { quoteIdent } from "./sql.ts";
 import { USER_SCHEMAS } from "./catalog.ts";
 import { AdminRefusal, assertWritable, readTx, writeTx } from "./tables.ts";
 

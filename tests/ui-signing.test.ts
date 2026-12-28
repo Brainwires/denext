@@ -12,7 +12,7 @@ import {
   identityCommand,
   listSigningIdentities,
   parseIdentities,
-} from "../src/ui/signing.ts";
+} from "../src/build/signing-identities.ts";
 
 /** Real `security find-identity -v -p codesigning` output, as a developer Mac prints it. */
 const REAL = [

@@ -68,8 +68,8 @@ Deno.test("packed texts: the consumers read the packed copies", async () => {
   assert(SPA_DEV_RELOAD.startsWith(consoleCaptureScript(DEV_LOG_PATH)), "SPA capture");
   for (
     const [consumer, packed] of [
-      ["src/ui/routes.ts", "./assets.packed.ts"],
-      ["src/ui/server.ts", "./assets.packed.ts"],
+      ["packages/ui/routes.ts", "./assets.packed.ts"],
+      ["packages/ui/server.ts", "./assets.packed.ts"],
       ["src/build/dev-server/handler.ts", "./dev-scripts.packed.ts"],
       ["src/build/dev-server.ts", "./dev-server/dev-scripts.packed.ts"],
       ["src/build/spa/dev-reload-script.ts", "../dev-server/dev-scripts.packed.ts"],

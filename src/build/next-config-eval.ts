@@ -50,7 +50,7 @@ const EMIT_RESULT_FN = "__denextEmitResult";
  * so a config that replaces `console.log` (or those) afterwards never sees the line or the
  * per-run marker in it. Use it instead of `console.log`; the caller still checks what it reads.
  */
-export const EMIT_RESULT = EMIT_RESULT_FN;
+export const EMIT_RESULT: string = EMIT_RESULT_FN;
 
 /** The program's first lines: {@linkcode EMIT_RESULT}, defined before anything else runs. */
 const RESULT_WRITER = `

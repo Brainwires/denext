@@ -211,10 +211,16 @@ const AUTH_SPOTS: Array<[file: string, re: RegExp]> = [
   ["packages/auth/deno.json", /(?<="jsr:@denext\/denext@)[^"]*(?=")/],
 ];
 
+/** `@denext/ui`'s version and its exact pin of denext: both are denext's version. */
+const UI_SPOTS: Array<[file: string, re: RegExp]> = [
+  ["packages/ui/deno.json", /(?<="version":\s*")[^"]*(?=")/],
+  ["packages/ui/deno.json", /(?<="jsr:@denext\/denext@)[^"]*(?=")/],
+];
+
 /**
  * Set the versions that ARE denext's — `@denext/docs-corpus`'s (and denext's pin of it),
- * `@denext/auth`'s (and its pin of denext) — to `newVersion` where the old-version replace did
- * not: a spot that had drifted from `oldVersion`. One hit per spot set.
+ * `@denext/auth`'s and `@denext/ui`'s (and their pins of denext) — to `newVersion` where the
+ * old-version replace did not: a spot that had drifted from `oldVersion`. One hit per spot set.
  */
 async function syncCorpusVersion(
   oldVersion: string,
@@ -222,7 +228,7 @@ async function syncCorpusVersion(
   dry: boolean,
 ): Promise<Array<{ file: string; hits: number }>> {
   const out: Array<{ file: string; hits: number }> = [];
-  for (const [file, re] of [...CORPUS_SPOTS, ...AUTH_SPOTS]) {
+  for (const [file, re] of [...CORPUS_SPOTS, ...AUTH_SPOTS, ...UI_SPOTS]) {
     const text = await readOrNull(join(ROOT, file));
     const current = text === null ? null : re.exec(text)?.[0];
     if (current === undefined) throw new Error(`${file}: no version to set at ${re}`);

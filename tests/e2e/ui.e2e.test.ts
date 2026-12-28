@@ -12,7 +12,7 @@
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { join } from "@std/path";
-import { startUiServer, type UiServer } from "../../src/ui/server.ts";
+import { startUiServer, type UiServer } from "../../packages/ui/server.ts";
 import { assertNoConsoleErrors, collectConsoleErrors, launchBrowser, pollFor } from "./harness.ts";
 
 /** A project directory with a `deno.json`. */
