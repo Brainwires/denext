@@ -96,6 +96,7 @@ export {
   setWebViewPrivacyPolicy,
   type WebViewAnchor,
   type WebViewAttachment,
+  type WebViewAutoplayPolicy,
   type WebViewBounds,
   type WebViewCapabilities,
   webViewCapabilities,
@@ -1105,8 +1106,14 @@ const closeHandlers = new Set<CloseRequestHandler>();
 const quitHandlers = new Set<BeforeQuitHandler>();
 /** The close-request subscription, while there are handlers. */
 let closeSubscription: (() => void) | undefined;
+/** The close-guard modes sent to the runtime. */
+type GuardMode = "off" | "quit" | "all";
 /** The guard the runtime was last asked for: off, quits only, or every close. */
-let guardMode: "off" | "quit" | "all" = "off";
+let guardMode: GuardMode = "off";
+/** Whether a `setCloseGuard` RPC is currently in flight (serializes rapid transitions). */
+let guardSyncing = false;
+/** The latest target mode queued while a `setCloseGuard` RPC is in flight. */
+let guardQueued: GuardMode | undefined;
 
 /** Ask `handlers` in turn; `false` when one answers `false` (or throws). */
 async function askHandlers(
@@ -1145,22 +1152,44 @@ async function answerCloseRequest(data: unknown): Promise<void> {
   await desktopRpc(CAP, "closeRespond", { id, close }).catch(() => {});
 }
 
+function guardRpcArgs(mode: GuardMode): Record<string, unknown> {
+  if (mode === "off") return { enabled: false };
+  return mode === "quit" ? { enabled: true, quitOnly: true } : { enabled: true };
+}
+
+function flushCloseGuard(mode: GuardMode): void {
+  if (guardSyncing) {
+    guardQueued = mode;
+    return;
+  }
+  guardSyncing = true;
+  let ok = false;
+  void desktopRpc(CAP, "setCloseGuard", guardRpcArgs(mode))
+    .then(() => {
+      ok = true;
+    }, () => {})
+    .finally(() => {
+      guardSyncing = false;
+      const next = guardQueued;
+      guardQueued = undefined;
+      if (next !== undefined && (!ok || next !== mode)) flushCloseGuard(next);
+    });
+}
+
 /** Ask the runtime for the guard the registered handlers need (and follow its requests). */
 function syncCloseGuard(): void {
-  const mode = closeHandlers.size > 0 ? "all" : quitHandlers.size > 0 ? "quit" : "off";
+  const mode: GuardMode = closeHandlers.size > 0 ? "all" : quitHandlers.size > 0 ? "quit" : "off";
   if (mode === guardMode) return;
   guardMode = mode;
   if (mode === "off") {
     closeSubscription?.();
     closeSubscription = undefined;
-    desktopRpc(CAP, "setCloseGuard", { enabled: false }).catch(() => {});
-    return;
+  } else {
+    closeSubscription ??= subscribeDesktopEvent(CAP, "closeRequested", (data) => {
+      void answerCloseRequest(data);
+    });
   }
-  closeSubscription ??= subscribeDesktopEvent(CAP, "closeRequested", (data) => {
-    void answerCloseRequest(data);
-  });
-  const args = mode === "quit" ? { enabled: true, quitOnly: true } : { enabled: true };
-  desktopRpc(CAP, "setCloseGuard", args).catch(() => {});
+  flushCloseGuard(mode);
 }
 
 /** Add `handler` to `set` and return its once-only removal, keeping the guard in step. */
@@ -1467,17 +1496,18 @@ export function makeWindowDraggable(element: DraggableElement): () => void {
     element.style.removeProperty("app-region");
   };
   if (engineHasDragRegions() || !hasDesktopBridge()) return restoreCss;
+  let active = true;
   let scale = legacyPositionScale();
   if (scale !== 1) {
     windowCapabilities().then((caps) => {
-      if (caps.dipGeometry) scale = 1;
+      if (active && caps.dipGeometry) scale = 1;
     }, () => {});
   }
   let drag: { id: number; sx: number; sy: number; origin?: WindowBounds } | undefined;
   let inFlight = false;
   let next: [number, number] | undefined;
   const flush = () => {
-    if (inFlight || !next) return;
+    if (!active || !drag || inFlight || !next) return;
     const [x, y] = next;
     next = undefined;
     inFlight = true;
@@ -1494,11 +1524,15 @@ export function makeWindowDraggable(element: DraggableElement): () => void {
       typeof drag
     >;
     drag = current;
+    next = undefined;
     element.setPointerCapture?.(ev.pointerId);
     getWindowState().then((s) => {
-      if (drag === current && s.bounds) current.origin = s.bounds;
+      if (active && drag === current && s.bounds) current.origin = s.bounds;
     }, () => {
-      if (drag === current) drag = undefined;
+      if (drag === current) {
+        drag = undefined;
+        next = undefined;
+      }
     });
   };
   const onMove = (e: Event) => {
@@ -1515,6 +1549,7 @@ export function makeWindowDraggable(element: DraggableElement): () => void {
     if (!drag || ev.pointerId !== drag.id) return;
     element.releasePointerCapture?.(ev.pointerId);
     drag = undefined;
+    next = undefined;
   };
   const onDoubleClick = (e: Event) => {
     const ev = e as MouseEvent;
@@ -1528,6 +1563,7 @@ export function makeWindowDraggable(element: DraggableElement): () => void {
   element.addEventListener("pointercancel", onUp);
   element.addEventListener("dblclick", onDoubleClick);
   return () => {
+    active = false;
     restoreCss();
     element.removeEventListener("pointerdown", onDown);
     element.removeEventListener("pointermove", onMove);
@@ -1535,6 +1571,7 @@ export function makeWindowDraggable(element: DraggableElement): () => void {
     element.removeEventListener("pointercancel", onUp);
     element.removeEventListener("dblclick", onDoubleClick);
     drag = undefined;
+    next = undefined;
   };
 }
 

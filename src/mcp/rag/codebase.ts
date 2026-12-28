@@ -94,21 +94,35 @@ async function cachePath(root: string): Promise<string> {
   return join(paths.outDir, "rag", "codebase.json");
 }
 
-/** Load a previously persisted index for `root`, or `null` if absent/unreadable/foreign. */
+/** Load a previously persisted index for `root`, or `null` if absent/unreadable/foreign/corrupt. */
 async function loadCache(root: string): Promise<CodeIndex | null> {
   try {
-    const parsed = JSON.parse(await Deno.readTextFile(await cachePath(root))) as CodeIndex;
-    return parsed.root === root && Array.isArray(parsed.chunks) ? parsed : null;
+    const parsed = JSON.parse(await Deno.readTextFile(await cachePath(root))) as Partial<CodeIndex>;
+    if (
+      parsed === null || typeof parsed !== "object" || parsed.root !== root ||
+      !Array.isArray(parsed.chunks) || parsed.files === null ||
+      typeof parsed.files !== "object" || Array.isArray(parsed.files)
+    ) {
+      return null;
+    }
+    return parsed as CodeIndex;
   } catch {
     return null;
   }
 }
 
-/** Persist `index` to the project cache. */
+/** Persist `index` to the project cache atomically via temp file + rename. */
 async function persist(index: CodeIndex): Promise<void> {
   const path = await cachePath(index.root);
   await ensureDir(dirname(path));
-  await Deno.writeTextFile(path, JSON.stringify(index) + "\n");
+  const tmp = `${path}.${crypto.randomUUID()}.tmp`;
+  try {
+    await Deno.writeTextFile(tmp, JSON.stringify(index) + "\n");
+    await Deno.rename(tmp, path);
+  } catch (err) {
+    await Deno.remove(tmp).catch(() => {});
+    throw err;
+  }
 }
 
 // ---------- refresh ----------
@@ -121,7 +135,7 @@ async function chunksFor(
 ): Promise<{ mtimeMs: number; chunks: CodeChunk[] } | null> {
   try {
     const mtimeMs = (await Deno.stat(join(root, rel))).mtime?.getTime() ?? 0;
-    if (prev?.files[rel]?.mtimeMs === mtimeMs) {
+    if (mtimeMs > 0 && prev?.files[rel]?.mtimeMs === mtimeMs) {
       return { mtimeMs, chunks: prev.chunks.filter((c) => c.file === rel) };
     }
     return { mtimeMs, chunks: chunkFile(rel, await Deno.readTextFile(join(root, rel))) };
@@ -148,6 +162,7 @@ async function refresh(root: string, prev: CodeIndex | null): Promise<CodeIndex>
 // ---------- public API ----------
 
 const memo = new Map<string, CodeIndex>();
+const inFlight = new Map<string, Promise<CodeIndex>>();
 
 /** Whether two file-maps differ (a file added, dropped, or re-stat'd to a new mtime). */
 function changed(a: Record<string, { mtimeMs: number }>, b: Record<string, { mtimeMs: number }>) {
@@ -158,16 +173,25 @@ function changed(a: Record<string, { mtimeMs: number }>, b: Record<string, { mti
 
 /**
  * Build or incrementally refresh the code index for `dir`. Memoized per resolved root across
- * calls (the MCP process is long-lived); each call re-stats so edits are reflected. Persists
- * to `.denext/rag/codebase.json` only when something changed.
+ * calls (the MCP process is long-lived); concurrent refreshes for the same root share one pass,
+ * and each new call re-stats so edits are reflected. Persists to `.denext/rag/codebase.json`
+ * only when something changed.
  */
-export async function ensureCodeIndex(dir: string): Promise<CodeIndex> {
+export function ensureCodeIndex(dir: string): Promise<CodeIndex> {
   const root = resolve(dir);
-  const prev = memo.get(root) ?? await loadCache(root);
-  const next = await refresh(root, prev);
-  memo.set(root, next);
-  if (!prev || changed(prev.files, next.files)) await persist(next);
-  return next;
+  const active = inFlight.get(root);
+  if (active) return active;
+  const run = (async () => {
+    const prev = memo.get(root) ?? await loadCache(root);
+    const next = await refresh(root, prev);
+    memo.set(root, next);
+    if (!prev || changed(prev.files, next.files)) await persist(next);
+    return next;
+  })().finally(() => {
+    if (inFlight.get(root) === run) inFlight.delete(root);
+  });
+  inFlight.set(root, run);
+  return run;
 }
 
 /** A one-line summary for `denext_index_codebase`. */

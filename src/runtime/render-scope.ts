@@ -17,6 +17,8 @@ export type SettledHeadCallback = (html: string) => VNodeChildren | Promise<VNod
 export interface RenderScope {
   /** Signal values recorded during the render (`null` when not collecting). */
   signals: Record<string, unknown> | null;
+  /** Outer collectors saved by nested `beginSignalCollection()` calls. */
+  signalStack?: Array<Record<string, unknown> | null>;
   /** The active `useServerInsertedHTML` sink (`null`/`undefined` when none). */
   insertSink: ((cb: () => VNodeChildren) => void) | null | undefined;
   /**
@@ -45,9 +47,38 @@ const fallback: RenderScope = ((globalThis as Record<symbol, RenderScope>)[FALLB
   insertSink: null,
 });
 
+let fallbackRenderDepth = 0;
+
 type ContextBridge = {
   __denextCurrentRequestContext?: () => { renderScope?: RenderScope } | undefined;
 };
+
+/** Whether a per-request context is currently active (false → using the process-wide fallback). */
+export function isRequestScoped(): boolean {
+  return (globalThis as ContextBridge).__denextCurrentRequestContext?.() !== undefined;
+}
+
+/** Clear any stale worker-script nonce on the process-wide fallback scope. */
+export function resetFallbackScriptNonce(): void {
+  fallback.scriptNonce = undefined;
+}
+
+/**
+ * Mark an out-of-request render boundary so sequential renders outside a request context each
+ * mint a fresh `scriptNonce` instead of reusing one cached on the process-wide fallback scope.
+ * Nested renders within the same call share the outer render's nonce.
+ */
+export function beginFallbackRender(): () => void {
+  if (isRequestScoped()) return () => {};
+  if (fallbackRenderDepth === 0) fallback.scriptNonce = undefined;
+  fallbackRenderDepth++;
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    if (fallbackRenderDepth > 0) fallbackRenderDepth--;
+  };
+}
 
 /** The render scope of the active request, or the process-wide fallback outside one. */
 export function renderScope(): RenderScope {

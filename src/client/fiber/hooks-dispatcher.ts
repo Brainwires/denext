@@ -160,6 +160,7 @@ class HookEffect implements QueuedEffect {
     readonly deps: DependencyList | undefined,
     readonly strictMount: boolean,
     readonly offscreenAware: boolean,
+    readonly passive: boolean,
   ) {}
 
   cleanup(): void {
@@ -179,11 +180,13 @@ class HookEffect implements QueuedEffect {
     // effects are excluded — they aren't part of the offscreen cycle.
     if (this.offscreenAware) {
       cell.reconnect = mountEffect;
+      cell.passive = this.passive;
       // Inside a hidden <Activity>: mount nothing now; the reveal reconnects it.
       if (parking) {
         cell.disconnected = true;
         return;
       }
+      cell.disconnected = false;
     }
     mountEffect(cell);
     if ((typeof __DENEXT_DEV__ === "undefined" || __DENEXT_DEV__) && this.strictMount) {
@@ -215,7 +218,14 @@ function scheduleEffect(
   const strictMount = (typeof __DENEXT_DEV__ === "undefined" || __DENEXT_DEV__) &&
     cell.mounted !== true && hasBit(inst, StrictBit) && devHydrationActive();
   cell.mounted = true;
-  const entry = new HookEffect(cell, effect, deps, strictMount, offscreenAware);
+  const entry = new HookEffect(
+    cell,
+    effect,
+    deps,
+    strictMount,
+    offscreenAware,
+    queue === "passiveEffects",
+  );
   if (queue === "insertionEffects") (fiberExt(inst).insertionEffects ??= []).push(entry);
   else (inst[queue] ??= []).push(entry);
   // Mark the fiber as effect-bearing so the commit-phase collectors can prune to it

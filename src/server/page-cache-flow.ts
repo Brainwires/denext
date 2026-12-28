@@ -98,11 +98,16 @@ export function withCdnCacheControl(
 const pageRenderInFlight = new Map<string, Promise<void>>();
 
 /**
- * Cache keys with a stale-while-revalidate background regeneration in flight, keyed to a
- * unique token per attempt so a timed-out regen's late `.finally()` cannot clear a newer
- * retry's lock.
+ * Per-key background regeneration state machine:
+ * - `"in-flight"`: one regen attempt is running under `token` (late completions with a stale
+ *   `token` cannot clear or modify a newer attempt's backoff).
+ * - `"backed-off"`: previous attempt(s) failed or timed out; skip new regens until `until`.
  */
-const pageRegenInFlight = new Map<string, symbol>();
+type RegenState =
+  | { kind: "in-flight"; token: symbol; controller: AbortController; fails: number }
+  | { kind: "backed-off"; fails: number; until: number };
+
+const regenStates = new Map<string, RegenState>();
 
 /** Lazily pre-encoded / pre-compressed representations of a live `CachedPage` entry. */
 interface CachedPagePrecomputed {
@@ -213,27 +218,42 @@ function regenHeaders(incoming: Headers): Headers {
  * would otherwise mean one failing regen per request. Doubles from 5 s to 5 min; cleared on
  * success. Bounded so a flood of distinct failing keys can't grow it without limit.
  */
-const regenBackoff = new Map<string, { until: number; fails: number }>();
 const REGEN_BACKOFF_BASE_MS = 5_000;
 const REGEN_BACKOFF_MAX_MS = 5 * 60_000;
 const REGEN_BACKOFF_MAX_KEYS = 1_000;
 
-function noteRegenFailure(cacheKey: string): void {
-  const fails = (regenBackoff.get(cacheKey)?.fails ?? 0) + 1;
-  const delay = Math.min(REGEN_BACKOFF_MAX_MS, REGEN_BACKOFF_BASE_MS * 2 ** (fails - 1));
-  regenBackoff.delete(cacheKey);
-  regenBackoff.set(cacheKey, { until: Date.now() + delay, fails });
-  while (regenBackoff.size > REGEN_BACKOFF_MAX_KEYS) {
-    regenBackoff.delete(regenBackoff.keys().next().value!);
+function trimRegenStates(): void {
+  while (regenStates.size > REGEN_BACKOFF_MAX_KEYS) {
+    let victim: string | undefined;
+    for (const [key, state] of regenStates) {
+      if (state.kind === "backed-off") {
+        victim = key;
+        break;
+      }
+    }
+    regenStates.delete(victim ?? regenStates.keys().next().value!);
   }
 }
 
-/** True while `cacheKey` is inside its post-failure backoff window. */
-function regenBackedOff(cacheKey: string): boolean {
-  const b = regenBackoff.get(cacheKey);
-  if (!b) return false;
-  if (b.until > Date.now()) return true;
-  return false;
+function noteRegenFailure(
+  cacheKey: string,
+  token: symbol,
+  baseDelayMs = REGEN_BACKOFF_BASE_MS,
+): void {
+  const cur = regenStates.get(cacheKey);
+  if (cur?.kind !== "in-flight" || cur.token !== token) return;
+  const fails = cur.fails + 1;
+  const delay = Math.min(REGEN_BACKOFF_MAX_MS, baseDelayMs * 2 ** (fails - 1));
+  regenStates.delete(cacheKey);
+  regenStates.set(cacheKey, { kind: "backed-off", fails, until: Date.now() + delay });
+  trimRegenStates();
+}
+
+function noteRegenSuccess(cacheKey: string, token: symbol): void {
+  const cur = regenStates.get(cacheKey);
+  if (cur?.kind === "in-flight" && cur.token === token) {
+    regenStates.delete(cacheKey);
+  }
 }
 
 // The regen is shared, detached work the visiting request only triggered: its deadline timer and
@@ -245,10 +265,20 @@ function scheduleBackgroundRegen(pr: PageRequest): void {
 function startBackgroundRegen(pr: PageRequest): void {
   const { app, request } = pr.state;
   const { cacheKey } = pr;
-  if (pageRegenInFlight.has(cacheKey) || regenBackedOff(cacheKey)) return;
+  const cur = regenStates.get(cacheKey);
+  if (cur?.kind === "in-flight") return;
+  if (cur?.kind === "backed-off" && cur.until > Date.now()) return;
+  const prevFails = cur?.kind === "backed-off" ? cur.fails : 0;
   const token = Symbol(cacheKey);
-  pageRegenInFlight.set(cacheKey, token);
   const regenController = new AbortController();
+  regenStates.delete(cacheKey);
+  regenStates.set(cacheKey, {
+    kind: "in-flight",
+    token,
+    controller: regenController,
+    fails: prevFails,
+  });
+  trimRegenStates();
   // A background regeneration is NOT the triggering visitor: forward only the negotiation
   // headers, never their Cookie/Authorization (a page side effect would run as them) or
   // their request id (their logs would collide with the regen's).
@@ -259,9 +289,15 @@ function startBackgroundRegen(pr: PageRequest): void {
   });
   regenReq.headers.set(REGEN_HEADER, REGEN_TOKEN);
   const regenDeadline = app.config.requestTimeout ?? DEFAULT_REQUEST_TIMEOUT;
+  // On timeout, back off with the standard 5 s base (capped to half the configured deadline when
+  // an explicit sub-10 s deadline is set, e.g. tight timeouts or tests).
+  const timeoutBackoffBase = Math.min(
+    REGEN_BACKOFF_BASE_MS,
+    Math.max(1, Math.floor(regenDeadline / 2)),
+  );
   const timer = regenDeadline > 0
     ? setTimeout(() => {
-      if (pageRegenInFlight.get(cacheKey) === token) pageRegenInFlight.delete(cacheKey);
+      noteRegenFailure(cacheKey, token, timeoutBackoffBase);
       regenController.abort(); // reclaim the hung render
     }, regenDeadline)
     : undefined;
@@ -269,14 +305,13 @@ function startBackgroundRegen(pr: PageRequest): void {
   Promise.resolve()
     .then(() => app.handle(regenReq))
     .then((res) => {
-      if (res.status >= 500) noteRegenFailure(cacheKey);
-      else regenBackoff.delete(cacheKey);
-      return res.body?.cancel();
+      if (res.status >= 500) noteRegenFailure(cacheKey, token);
+      else noteRegenSuccess(cacheKey, token);
+      return res.body?.cancel().catch(() => {});
     })
-    .catch(() => noteRegenFailure(cacheKey))
+    .catch(() => noteRegenFailure(cacheKey, token))
     .finally(() => {
       if (timer !== undefined) clearTimeout(timer);
-      if (pageRegenInFlight.get(cacheKey) === token) pageRegenInFlight.delete(cacheKey);
     });
 }
 

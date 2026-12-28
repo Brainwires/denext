@@ -45,7 +45,7 @@ import { emitAuthEvent } from "./events.ts";
 import { constantTimeEqualHex, sha256Hex } from "@denext/denext/auth-kit";
 import { base64UrlDecode, base64UrlEncode, randomToken } from "./oauth.ts";
 import { resolveAuthOptions } from "./options.ts";
-import { buildSessionPayload } from "./session.ts";
+import { buildSessionPayload, endedByUser } from "./session.ts";
 import type { AuthConfig, AuthNativeConfig, AuthSession, AuthUser } from "./types.ts";
 
 /** The MAC domain of a native access token (never verifies as a cookie or a refresh token). */
@@ -629,7 +629,7 @@ function withinReuseInterval(
 ): boolean {
   return native.reuseInterval > 0 && family.revokedAt === undefined &&
     generation === family.generation - 1 && family.rotatedAt !== undefined &&
-    at - family.rotatedAt <= native.reuseInterval;
+    at >= family.rotatedAt && at - family.rotatedAt <= native.reuseInterval;
 }
 
 /**
@@ -706,6 +706,7 @@ export async function refreshNativeSession(
   );
   if (!swapped) {
     const after = await native.adapter.getNativeSession(family.id) ?? family;
+    if (after.revokedAt !== undefined) return { ok: false, reason: "revoked" };
     return await olderGeneration(config, native, after, parts.generation, at);
   }
   const rotated: NativeSessionRecord = {
@@ -770,12 +771,24 @@ async function userMayUse(
   userId: string,
   snapshot: NativeSnapshot,
   at: number,
+  familyCreatedAt: number,
 ): Promise<boolean> {
   const adapter = resolveAuthOptions(config).adapter;
   if (!adapter) return true;
   const user = await adapter.getUser(userId);
   // A deleted user's family is dead at every use, whether or not the deletion revoked it.
   if (!user || isBanned(user, at)) return false;
+  if (
+    endedByUser(user, {
+      user: snapshot.user,
+      provider: snapshot.provider,
+      expiresAt: 0,
+      authTime: snapshot.authTime ?? familyCreatedAt,
+      ...(typeof snapshot.authTimeMs === "number" ? { authTimeMs: snapshot.authTimeMs } : {}),
+    })
+  ) {
+    return false;
+  }
   return ssoSessionAllowed(user, snapshot.amr ?? []);
 }
 
@@ -811,11 +824,16 @@ export async function verifyNativeAccessToken(
     return null;
   }
   const family = await native.adapter.getNativeSession(payload.f);
-  if (!family || family.revokedAt !== undefined || family.expiresAt <= at) return null;
+  if (
+    !family || family.revokedAt !== undefined || family.expiresAt <= at ||
+    pastMaxAge(native, family, at)
+  ) {
+    return null;
+  }
   if (family.userId !== payload.u) return null;
   const snapshot = parseSnapshot(family.session);
   if (!snapshot) return null;
-  if (!(await userMayUse(config, family.userId, snapshot, at))) return null;
+  if (!(await userMayUse(config, family.userId, snapshot, at, family.createdAt))) return null;
   return {
     user: snapshot.user,
     provider: snapshot.provider,

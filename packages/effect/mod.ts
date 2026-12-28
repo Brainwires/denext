@@ -91,8 +91,9 @@ export const DenextRequest: Context.Tag<DenextRequest, DenextRequestService> = C
   .GenericTag<DenextRequest, DenextRequestService>("denext/DenextRequest");
 
 /** Read the current request as a {@linkcode DenextRequestService} (throws if none). */
-function requestService(): DenextRequestService {
-  const ctx = currentContext();
+function requestServiceFrom(
+  ctx: ReturnType<typeof currentContext>,
+): DenextRequestService {
   if (!ctx) {
     throw new Error(
       "@denext/effect: no active denext request context. Run an Effect inside a " +
@@ -104,16 +105,18 @@ function requestService(): DenextRequestService {
 }
 
 /**
- * Provide {@linkcode DenextRequest} to `effect` **fresh, at run time** — read from the
- * ambient context each run, never memoized. This is deliberate: a `ManagedRuntime`
- * memoizes its layers, so putting the request in the runtime's layer would capture one
- * request and serve it to every later run (a cross-request leak). Providing it per run
- * keeps each run bound to the request actually being handled.
+ * Provide {@linkcode DenextRequest} to `effect` **fresh, at run time**, bound to the exact
+ * request context captured synchronously when `runEffect`/`runEffectExit` was invoked.
+ * Capturing eagerly prevents cross-request AsyncLocalStorage loss or drift while an async
+ * `ManagedRuntime` layer is being constructed, while keeping each run isolated from others.
  */
 function provideRequest<A, E, R>(
   effect: Effect.Effect<A, E, R>,
+  capturedCtx: ReturnType<typeof currentContext>,
 ): Effect.Effect<A, E, Exclude<R, DenextRequest>> {
-  return Effect.suspend(() => Effect.provideService(effect, DenextRequest, requestService()));
+  return Effect.suspend(() =>
+    Effect.provideService(effect, DenextRequest, requestServiceFrom(capturedCtx))
+  );
 }
 
 /**
@@ -154,9 +157,8 @@ export interface EffectRunner<RApp, EApp = never> {
   dispose(): Promise<void>;
 }
 
-/** Provide the current request's abort signal as the Effect run's interrupt signal. */
-function runSignal(): { signal?: AbortSignal } {
-  const ctx = currentContext();
+/** Provide the captured request's abort signal as the Effect run's interrupt signal. */
+function runSignalFrom(ctx: ReturnType<typeof currentContext>): { signal?: AbortSignal } {
   return ctx?.signal ? { signal: ctx.signal } : {};
 }
 
@@ -186,9 +188,17 @@ export function createEffectRuntime<RApp, EApp>(
 ): EffectRunner<RApp, EApp> {
   const runtime = ManagedRuntime.make(layer);
   return {
-    runEffect: (effect) => runtime.runPromise(Effect.scoped(provideRequest(effect)), runSignal()),
-    runEffectExit: (effect) =>
-      runtime.runPromiseExit(Effect.scoped(provideRequest(effect)), runSignal()),
+    runEffect: (effect) => {
+      const ctx = currentContext();
+      return runtime.runPromise(Effect.scoped(provideRequest(effect, ctx)), runSignalFrom(ctx));
+    },
+    runEffectExit: (effect) => {
+      const ctx = currentContext();
+      return runtime.runPromiseExit(
+        Effect.scoped(provideRequest(effect, ctx)),
+        runSignalFrom(ctx),
+      );
+    },
     runtime,
     dispose: () => runtime.dispose(),
   };
@@ -204,10 +214,29 @@ export function createEffectRuntime<RApp, EApp>(
 // deno-lint-ignore no-explicit-any
 type LooseRuntime = ManagedRuntime.ManagedRuntime<any, any>;
 
-let ambientRuntime: LooseRuntime | null = null;
+type AmbientRuntimeState =
+  | { kind: "uninitialized" }
+  | { kind: "lazy"; runtime: LooseRuntime }
+  | { kind: "managed"; runtime: LooseRuntime; gen: number }
+  | { kind: "disposing"; runtime: LooseRuntime; gen: number };
+
+let ambientState: AmbientRuntimeState = { kind: "uninitialized" };
+let ambientGen = 0;
 
 function getAmbient(): LooseRuntime {
-  return (ambientRuntime ??= ManagedRuntime.make(Layer.empty) as unknown as LooseRuntime);
+  switch (ambientState.kind) {
+    case "managed":
+    case "lazy":
+    case "disposing":
+      // During teardown (`disposing`), keep routing draining calls to the disposing runtime
+      // so they fail cleanly instead of resurrecting a leaked `Layer.empty` runtime.
+      return ambientState.runtime;
+    case "uninitialized": {
+      const runtime = ManagedRuntime.make(Layer.empty) as unknown as LooseRuntime;
+      ambientState = { kind: "lazy", runtime };
+      return runtime;
+    }
+  }
 }
 
 /**
@@ -226,7 +255,8 @@ function getAmbient(): LooseRuntime {
 export function runEffect<A, E>(
   effect: Effect.Effect<A, E, DenextRequest | Scope.Scope>,
 ): Promise<A> {
-  return getAmbient().runPromise(Effect.scoped(provideRequest(effect)), runSignal());
+  const ctx = currentContext();
+  return getAmbient().runPromise(Effect.scoped(provideRequest(effect, ctx)), runSignalFrom(ctx));
 }
 
 /**
@@ -239,7 +269,11 @@ export function runEffect<A, E>(
 export function runEffectExit<A, E>(
   effect: Effect.Effect<A, E, DenextRequest | Scope.Scope>,
 ): Promise<Exit.Exit<A, E>> {
-  return getAmbient().runPromiseExit(Effect.scoped(provideRequest(effect)), runSignal());
+  const ctx = currentContext();
+  return getAmbient().runPromiseExit(
+    Effect.scoped(provideRequest(effect, ctx)),
+    runSignalFrom(ctx),
+  );
 }
 
 /** Options for the {@linkcode effect} plugin. */
@@ -276,11 +310,24 @@ export function effect(options: EffectPluginOptions = {}): DenextPlugin {
   return {
     name: "@denext/effect",
     setup(ctx: PluginContext) {
-      ambientRuntime = ManagedRuntime.make(options.layer ?? Layer.empty) as unknown as LooseRuntime;
+      const prev = ambientState.kind === "managed" || ambientState.kind === "lazy"
+        ? ambientState.runtime
+        : null;
+      const gen = ++ambientGen;
+      const runtime = ManagedRuntime.make(options.layer ?? Layer.empty) as unknown as LooseRuntime;
+      ambientState = { kind: "managed", runtime, gen };
+      if (prev) void prev.dispose().catch(() => {});
       ctx.addTeardown(async () => {
-        const rt = ambientRuntime;
-        ambientRuntime = null;
-        if (rt) await rt.dispose();
+        if (ambientState.kind !== "managed" || ambientState.gen !== gen) return;
+        const rt = ambientState.runtime;
+        ambientState = { kind: "disposing", runtime: rt, gen };
+        try {
+          await rt.dispose();
+        } finally {
+          if (ambientState.kind === "disposing" && ambientState.gen === gen) {
+            ambientState = { kind: "uninitialized" };
+          }
+        }
       });
     },
   };

@@ -187,13 +187,11 @@ export function watchPositionInBackground(
     if (replacing) await plugin.stop().catch(() => {});
     if (!live()) return;
     try {
-      Promise.resolve(
-        plugin.start(startOptions(options), (location, error) => {
-          if (!live()) return;
-          if (error) fail(error);
-          else if (location) callback(toPosition(location));
-        }),
-      ).catch(fail);
+      await plugin.start(startOptions(options), (location, error) => {
+        if (!live()) return;
+        if (error) fail(error);
+        else if (location) callback(toPosition(location));
+      });
     } catch (err) {
       fail(err);
     }

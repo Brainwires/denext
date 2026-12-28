@@ -393,6 +393,12 @@ function returnParams(url: string): Record<string, string> {
   return { ...params, ...Object.fromEntries(hash) };
 }
 
+/** The explicit PKCE setup state of an {@linkcode AuthRequest}, deduping concurrent generation. */
+type PkceState =
+  | { kind: "idle" }
+  | { kind: "generating"; promise: Promise<void> }
+  | { kind: "ready" };
+
 /** One authorization request: its URL, PKCE verifier and state. */
 export class AuthRequest {
   /** The `state` sent (and expected back). */
@@ -403,6 +409,7 @@ export class AuthRequest {
   codeVerifier?: string;
   /** The PKCE challenge. */
   codeChallenge?: string;
+  #pkce: PkceState = { kind: "idle" };
   /** The response type. */
   readonly responseType: ResponseType | string;
   /** The client id. */
@@ -513,13 +520,30 @@ export class AuthRequest {
     return { ...base, type: "success", errorCode: null, error: null, authentication };
   }
 
-  /** Create the PKCE verifier and challenge when missing. */
-  private async ensureCodeIsSetupAsync(): Promise<void> {
-    if (this.codeVerifier) return;
-    this.codeVerifier = randomString(64);
-    this.codeChallenge = this.codeChallengeMethod === CodeChallengeMethod.Plain
-      ? this.codeVerifier
-      : await s256(this.codeVerifier);
+  /** Create the PKCE verifier and challenge when missing (deduped across concurrent calls). */
+  private ensureCodeIsSetupAsync(): Promise<void> {
+    if (this.#pkce.kind === "ready") return Promise.resolve();
+    if (this.#pkce.kind === "generating") return this.#pkce.promise;
+    if (this.codeVerifier && this.codeChallenge) {
+      this.#pkce = { kind: "ready" };
+      return Promise.resolve();
+    }
+    const verifier = this.codeVerifier ?? randomString(64);
+    const promise = (async () => {
+      try {
+        const challenge = this.codeChallengeMethod === CodeChallengeMethod.Plain
+          ? verifier
+          : await s256(verifier);
+        this.codeVerifier = verifier;
+        this.codeChallenge = challenge;
+        this.#pkce = { kind: "ready" };
+      } catch (err) {
+        this.#pkce = { kind: "idle" };
+        throw err;
+      }
+    })();
+    this.#pkce = { kind: "generating", promise };
+    return promise;
   }
 }
 

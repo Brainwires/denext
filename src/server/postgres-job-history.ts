@@ -102,6 +102,13 @@ function toRun(row: Record<string, unknown>): JobHistoryRun {
   };
 }
 
+/** Explicit lifecycle state of {@link PostgresJobHistory}. */
+type HistoryState =
+  | { kind: "active"; failures: number; lastSuccessSeq: number }
+  | { kind: "disabled" }
+  | { kind: "closing"; done: Promise<void> }
+  | { kind: "closed" };
+
 /** The {@link JobHistoryStore} behind {@linkcode postgresJobHistoryStore}. */
 class PostgresJobHistory implements JobHistoryStore {
   readonly #sql: SqlClient;
@@ -111,9 +118,8 @@ class PostgresJobHistory implements JobHistoryStore {
   readonly #options: PostgresJobHistoryStoreOptions;
   readonly #pending = new Set<Promise<void>>();
   #migrated: Promise<unknown> | undefined;
-  #disabled = false;
-  #closed = false;
-  #failures = 0;
+  #state: HistoryState = { kind: "active", failures: 0, lastSuccessSeq: 0 };
+  #writeSeq = 0;
   #sincePrune = 0;
   #lastPrune = 0;
   #prunedOnce = false;
@@ -137,12 +143,20 @@ class PostgresJobHistory implements JobHistoryStore {
     });
   }
 
+  /** Current lifecycle state (helper avoids stale TypeScript narrowing across `await`). */
+  #currentState(): HistoryState {
+    return this.#state;
+  }
+
   /** The client, once the migration has run (shared by concurrent first calls). */
-  async #db(): Promise<SqlClient> {
-    if (this.#closed) throw new Error(`${FEATURE}: this store has been closed`);
+  async #db(allowClosing = false): Promise<SqlClient> {
+    const before = this.#currentState();
+    if (before.kind === "closed" || (!allowClosing && before.kind === "closing")) {
+      throw new Error(`${FEATURE}: this store has been closed`);
+    }
     if (this.#options.migrate !== false) {
       // Shared by every caller, so started in the root context (see root-context.ts).
-      this.#migrated ??= inRootContext(() =>
+      const p = this.#migrated ??= inRootContext(() =>
         bootMigrate(this.#sql, {
           migrations: historyMigrations(schemaPrefix(this.#options.schema, FEATURE)),
           table: "job_history_migrations",
@@ -150,10 +164,14 @@ class PostgresJobHistory implements JobHistoryStore {
           feature: FEATURE,
         })
       ).catch((error) => {
-        this.#migrated = undefined; // retry on the next call
+        if (this.#migrated === p) this.#migrated = undefined; // retry on the next call
         throw error;
       });
-      await this.#migrated;
+      await p;
+      const after = this.#currentState();
+      if (after.kind === "closed" || (!allowClosing && after.kind === "closing")) {
+        throw new Error(`${FEATURE}: this store has been closed`);
+      }
     }
     return this.#sql;
   }
@@ -164,22 +182,35 @@ class PostgresJobHistory implements JobHistoryStore {
    * the caller reports as {@linkcode NOTHING_YET}.
    */
   async #reader(): Promise<SqlClient> {
-    if (this.#closed) throw new Error(`${FEATURE}: this store has been closed`);
+    const before = this.#currentState();
+    if (before.kind === "closing" || before.kind === "closed") {
+      throw new Error(`${FEATURE}: this store has been closed`);
+    }
     await this.#migrated?.catch(() => {});
+    const after = this.#currentState();
+    if (after.kind === "closing" || after.kind === "closed") {
+      throw new Error(`${FEATURE}: this store has been closed`);
+    }
     return this.#sql;
   }
 
   record(run: JobRunRecord): Promise<void> {
-    if (this.#disabled || this.#closed) return Promise.resolve();
+    if (this.#state.kind !== "active") return Promise.resolve();
+    const seq = ++this.#writeSeq;
     // Started in the root context: `runJob` may be called from a request, and the insert (or
     // the pool connection it opens) must not carry that request along. Never rejects.
     const write: Promise<void> = inRootContext(() => this.#insert(run)).then(
       () => {
-        this.#failures = 0;
+        if (this.#state.kind === "active") {
+          this.#state.failures = 0;
+          if (seq > this.#state.lastSuccessSeq) this.#state.lastSuccessSeq = seq;
+        }
       },
       () => {
-        this.#failures += 1;
-        if (this.#failures >= FAILURE_LATCH) this.#disabled = true;
+        if (this.#state.kind === "active" && seq > this.#state.lastSuccessSeq) {
+          this.#state.failures += 1;
+          if (this.#state.failures >= FAILURE_LATCH) this.#state = { kind: "disabled" };
+        }
       },
     ).finally(() => this.#pending.delete(write));
     this.#pending.add(write);
@@ -187,7 +218,7 @@ class PostgresJobHistory implements JobHistoryStore {
   }
 
   async #insert(run: JobRunRecord): Promise<void> {
-    const db = await this.#db();
+    const db = await this.#db(true);
     await db.unsafe(
       `INSERT INTO ${this.#t} (id, job, trigger, started_at, duration_ms, ok, detail, attempt, ` +
         "will_retry) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
@@ -303,12 +334,21 @@ class PostgresJobHistory implements JobHistoryStore {
     }
   }
 
-  async close(): Promise<void> {
-    if (this.#closed) return;
-    // Let the writes already started land, then stop: no later record reaches the database.
-    await Promise.all(this.#pending);
-    this.#closed = true;
-    if (this.#owned) await this.#sql.close();
+  close(): Promise<void> {
+    if (this.#state.kind === "closed") return Promise.resolve();
+    if (this.#state.kind === "closing") return this.#state.done;
+    // Transition synchronously so no new writes or reads enter while draining in-flight writes,
+    // and concurrent `close()` calls share one teardown without double-closing `#sql`.
+    const done = (async () => {
+      try {
+        await Promise.all([...this.#pending]);
+        if (this.#owned) await this.#sql.close();
+      } finally {
+        this.#state = { kind: "closed" };
+      }
+    })();
+    this.#state = { kind: "closing", done };
+    return done;
   }
 }
 

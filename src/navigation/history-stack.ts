@@ -190,6 +190,18 @@ function splitHref(href: string): { pathname: string; search: string; hash: stri
   };
 }
 
+/** Explicit pending operation initiated by {@linkcode HistoryStack} (mutually exclusive). */
+type HistoryPendingOp =
+  | { readonly kind: "idle" }
+  | { readonly kind: "intent"; readonly key: string; readonly routeIntent: RouteIntent }
+  | {
+    readonly kind: "replace-pop";
+    readonly key: string;
+    readonly index: number;
+    readonly animated: boolean;
+  }
+  | { readonly kind: "pop"; readonly animated: boolean };
+
 /** The binding's state that lives across renders outside React state. */
 interface HistoryRt {
   props: HistoryStackProps;
@@ -201,12 +213,8 @@ interface HistoryRt {
   seen: { href: string; index: number | undefined } | null;
   /** The history index each screen was shown at (seeded deep-link ancestors have none). */
   readonly indexOf: Map<string, number>;
-  /** A push / replace from the navigator, for the route it navigates to. */
-  intent: { key: string; kind: RouteIntent } | null;
-  /** A pop through a history replace (to a seeded ancestor): the key and index it pops to. */
-  replacePop: { key: string; index: number } | null;
-  /** A pop through `go(-n)` that must not animate again (a gesture already did). */
-  popHow: { animated: boolean } | null;
+  /** Any in-flight push/replace intent or pop operation. */
+  pending: HistoryPendingOp;
   handle: StackViewHandle | null;
   force: () => void;
   setOverrides: (
@@ -259,9 +267,11 @@ function indexedChange(
 
 /** The stack popped to a replace-pop's target, when `route` is the one it navigated to. */
 function replacePopped(rt: HistoryRt, model: StackModel, route: RouteContent): StackModel | null {
-  const rp = rt.replacePop;
-  if (rp?.key !== route.key || rp.index >= model.entries.length - 1) return null;
-  return popToIndex(model, rp.index);
+  const op = rt.pending;
+  if (op.kind !== "replace-pop" || op.key !== route.key || op.index >= model.entries.length - 1) {
+    return null;
+  }
+  return popToIndex(model, op.index);
 }
 
 /** What a change to `route` does to `model`: the navigator's intent, a replace-pop, or history. */
@@ -272,7 +282,9 @@ function changeStack(
   route: RouteContent,
 ): StackModel {
   const maxDepth = rt.props.maxDepth ?? 10;
-  if (rt.intent?.key === route.key) return applyRoute(model, route, rt.intent.kind, maxDepth).model;
+  if (rt.pending.kind === "intent" && rt.pending.key === route.key) {
+    return applyRoute(model, route, rt.pending.routeIntent, maxDepth).model;
+  }
   const popped = replacePopped(rt, model, route);
   if (popped) return applyRoute(popped, route, "auto", maxDepth).model;
   const from = rt.seen?.index;
@@ -313,28 +325,33 @@ function commitStack(
   loc: HistoryLocation,
   route: RouteContent | null,
 ): void {
-  if (!model || !route) return;
+  const locHref = loc.pathname + loc.search + loc.hash;
+  const locMoved = !rt.seen || rt.seen.href !== locHref || rt.seen.index !== loc.index;
+  if (!model || !route) {
+    // Location moved outside this stack's base/screens: never leak a pending op into later navs.
+    if (locMoved) rt.pending = { kind: "idle" };
+    return;
+  }
   const changed = model !== rt.model;
   rt.model = model;
   rt.seen = { href: route.href, index: loc.index };
   recordIndex(rt, model, loc.index);
-  if (rt.intent?.key === route.key) rt.intent = null;
-  if (rt.replacePop?.key === route.key) rt.replacePop = null;
-  if (changed) rt.popHow = null;
+  // Any committed location change (including a redirect to a different key) consumes the pending op.
+  if (changed || locMoved) rt.pending = { kind: "idle" };
 }
 
 /** Pop so the screen at `index` is on top: back through history, or a replace to a seeded one. */
 function popTo(rt: HistoryRt, index: number, animated: boolean): void {
   const m = rt.model;
   if (!m || index < 0 || index >= m.entries.length - 1) return;
-  rt.popHow = { animated };
   const target = m.entries[index];
   const to = rt.indexOf.get(target.id);
   if (to === undefined && rt.seen?.index !== undefined) {
     // A deep link's ancestor has no history entry of its own: replace the top with it.
-    rt.replacePop = { key: target.key, index };
+    rt.pending = { kind: "replace-pop", key: target.key, index, animated };
     return rt.props.history.replace(target.href);
   }
+  rt.pending = { kind: "pop", animated };
   rt.props.history.go(historyDelta(rt, m, index, to));
 }
 
@@ -348,8 +365,11 @@ function historyDelta(rt: HistoryRt, m: StackModel, index: number, to: number | 
 /** How the view animates this render's change: a gesture-driven pop must not animate again. */
 function animateMode(rt: HistoryRt, next: StackModel | null): StackViewAnimate {
   const prev = rt.model;
-  if (!rt.popHow || !prev || !next || next === prev) return "auto";
-  return rt.popHow.animated ? "auto" : "none";
+  const op = rt.pending;
+  if ((op.kind !== "pop" && op.kind !== "replace-pop") || !prev || !next || next === prev) {
+    return "auto";
+  }
+  return op.animated ? "auto" : "none";
 }
 
 /** The screens as the view draws them: each rendered from its own location. */
@@ -381,7 +401,7 @@ function viewEntries(
 function createNavigator(rt: HistoryRt): StackNavigatorApi {
   return stackNavigator({
     go: (href, kind) => {
-      rt.intent = { key: rt.getKey(href), kind };
+      rt.pending = { kind: "intent", key: rt.getKey(href), routeIntent: kind };
       if (kind === "replace") rt.props.history.replace(href);
       else rt.props.history.push(href);
     },
@@ -440,9 +460,7 @@ function createRuntime(props: HistoryStackProps): HistoryRt {
     model: null,
     seen: null,
     indexOf: new Map(),
-    intent: null,
-    replacePop: null,
-    popHow: null,
+    pending: { kind: "idle" },
     handle: null,
     force: () => {},
     setOverrides: () => {},

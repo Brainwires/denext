@@ -54,10 +54,17 @@ export function stagingLocation(bucket: string, version: string): Location {
 /**
  * Whether a write stages its bytes and lands them with its row ({@linkcode commitStaged}): when a
  * request's user writes under SQL-RLS (the policies must judge the row that is there when the
- * write lands, not when it was checked), or when a signed upload is pinned to the object's state.
+ * write lands, not when it was checked), when a signed upload is pinned to the object's state, or
+ * when the bucket is versioned (so backing up the previous version and archiving it happen under
+ * one lock with no window for a concurrent upload to be lost).
  */
-export function stagesWrite(actor: Actor, expect: string | null | undefined): boolean {
-  return actor.kind === "scoped" || expect !== undefined;
+export function stagesWrite(
+  actor: Actor,
+  expect: string | null | undefined,
+  bucket?: ResolvedBucket,
+): boolean {
+  return actor.kind === "scoped" || expect !== undefined ||
+    (bucket !== undefined && isVersioned(bucket));
 }
 
 /**
@@ -147,26 +154,33 @@ async function rawCopy(rt: StorageRuntime, from: Location, to: Location): Promis
 
 /**
  * Before an object's bytes are overwritten in a versioned bucket: keep a copy of the current
- * version's bytes when it will become noncurrent. Returns what undoes it (a failed write).
+ * version's bytes when it will become noncurrent. Returns what undoes it (a failed write) and
+ * the `expectedVersion` that was backed up (verified by {@linkcode replaceVersioned}).
  *
  * @param rt The runtime.
  * @param bucket The bucket.
  * @param key The object.
- * @returns The undo.
+ * @returns The undo callback and expected version.
  */
 export async function prepareOverwrite(
   rt: StorageRuntime,
   bucket: ResolvedBucket,
   key: string,
-): Promise<() => Promise<void>> {
+): Promise<{ undo: () => Promise<void>; expectedVersion: string | null }> {
   const none = () => Promise.resolve();
-  if (!isVersioned(bucket)) return none;
+  if (!isVersioned(bucket)) return { undo: none, expectedVersion: null };
   const current = await rt.meta.currentRow(bucket.name, key);
-  if (!current || current.is_delete_marker || !current.metadata) return none;
-  if (!keepsCurrent(bucket, current)) return none;
+  const expectedVersion = current?.version ?? null;
+  if (!current || current.is_delete_marker || !current.metadata) {
+    return { undo: none, expectedVersion };
+  }
+  if (!keepsCurrent(bucket, current)) return { undo: none, expectedVersion };
   const copy = versionLocation(bucket.name, current.version);
   await rawCopy(rt, { bucket: bucket.name, key }, copy);
-  return () => rt.driver.remove(copy.bucket, copy.key).catch(() => {});
+  return {
+    undo: () => rt.driver.remove(copy.bucket, copy.key).catch(() => {}),
+    expectedVersion,
+  };
 }
 
 /**
@@ -179,13 +193,21 @@ export async function replaceVersioned(
   rt: StorageRuntime,
   bucket: ResolvedBucket,
   write: ObjectWrite,
+  expectedVersion?: string | null,
 ): Promise<ObjectRow> {
   const current = await rt.meta.currentRow(bucket.name, write.name);
+  if (expectedVersion !== undefined && (current?.version ?? null) !== expectedVersion) {
+    throw new StorageError("conflict", "the object changed before the write completed");
+  }
   const keep = current !== null && keepsCurrent(bucket, current);
-  const row = await rt.meta.replaceCurrent({
-    ...write,
-    is_versioned: bucket.versioning === "ENABLED",
-  }, keep);
+  const row = await rt.meta.replaceCurrent(
+    {
+      ...write,
+      is_versioned: bucket.versioning === "ENABLED",
+    },
+    keep,
+    expectedVersion,
+  );
   sweepLifecycle(rt, bucket);
   return row;
 }
@@ -193,7 +215,8 @@ export async function replaceVersioned(
 /**
  * Delete a versioned bucket's object (by its path) atomically under `actor`: locks the current
  * row, verifies RLS, archives (`keep`) or removes the locked row pinned by `id` + `version`,
- * copies its bytes to the version store while locked, and inserts a delete marker.
+ * copies its bytes to the version store and removes the live key while locked, and inserts a
+ * delete marker.
  *
  * @returns The deleted (now noncurrent) row, or `null` when absent or hidden by RLS.
  */
@@ -219,11 +242,11 @@ export async function deleteCurrent(
           kept = versionLocation(bucket.name, current.version);
           await rawCopy(rt, { bucket: bucket.name, key: current.name }, kept);
         }
+        await rt.driver.remove(bucket.name, current.name);
       },
     );
     if (!deleted) return null;
     kept = undefined;
-    await rt.driver.remove(bucket.name, deleted.name);
     sweepLifecycle(rt, bucket);
     return deleted;
   } finally {
@@ -233,7 +256,9 @@ export async function deleteCurrent(
 
 /**
  * Permanently delete one version under `actor`. When it was the current one, the newest noncurrent
- * version (or delete marker) becomes current again, its bytes moved back to the object's key.
+ * version (or delete marker) becomes current again inside the same lock/transaction, its bytes
+ * copied to the object's key before commit so a crash cannot leave a permanent 404 and a
+ * concurrent upload cannot have its bytes deleted or overwritten.
  *
  * @returns The deleted row, or `null` when absent or hidden by RLS.
  */
@@ -244,19 +269,30 @@ export async function deleteVersion(
   versionId: string,
   actor: Actor,
 ): Promise<ObjectRow | null> {
-  const row = await rt.meta.deleteVersion(bucket.name, key, versionId, actor);
+  let promotedOldBlob: Location | undefined;
+  const row = await rt.meta.deleteVersion(
+    bucket.name,
+    key,
+    versionId,
+    actor,
+    async (deleted, promoted) => {
+      if (deleted.archived_at !== null) return;
+      if (promoted && !promoted.is_delete_marker) {
+        const from = versionLocation(bucket.name, promoted.version);
+        await rawCopy(rt, from, { bucket: bucket.name, key: deleted.name });
+        promotedOldBlob = from;
+      } else if (!deleted.is_delete_marker) {
+        await rt.driver.remove(bucket.name, deleted.name);
+      }
+    },
+  );
   if (!row) return null;
-  if (!row.is_delete_marker) {
+  if (row.archived_at !== null && !row.is_delete_marker) {
     const at = locationOf(bucket.name, row.name, row);
-    await rt.driver.remove(at.bucket, at.key);
+    await rt.driver.remove(at.bucket, at.key).catch(() => {});
   }
-  if (row.archived_at === null) {
-    const promoted = await rt.meta.promoteLatest(bucket.name, row.name);
-    if (promoted && !promoted.is_delete_marker) {
-      const from = versionLocation(bucket.name, promoted.version);
-      await rawCopy(rt, from, { bucket: bucket.name, key: row.name });
-      await rt.driver.remove(from.bucket, from.key);
-    }
+  if (promotedOldBlob) {
+    await rt.driver.remove(promotedOldBlob.bucket, promotedOldBlob.key).catch(() => {});
   }
   return row;
 }

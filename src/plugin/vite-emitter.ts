@@ -156,35 +156,36 @@ function emittedFileName(build: ViteEmitterBuildContext, file: ViteEmittedFile):
       `denext: a Vite plugin emitted a "${file.type}"; only type "asset" files are supported`,
     );
   }
-  if (file.fileName) return file.fileName;
-  if (!file.name) {
+  if (!file.fileName && !file.name) {
     throw new Error(
       "denext: a Vite plugin emitted an asset without a fileName or a name (unsupported)",
     );
   }
   if (file.source === undefined) {
     throw new Error(
-      `denext: a Vite plugin emitted the asset ${JSON.stringify(file.name)} without a source ` +
-        "(setAssetSource is unsupported)",
+      `denext: a Vite plugin emitted the asset ${
+        JSON.stringify(file.fileName ?? file.name)
+      } without a source (setAssetSource is unsupported)`,
     );
   }
-  return hashedAssetFileName(file.name, file.source, build.config);
+  if (file.fileName) return file.fileName;
+  return hashedAssetFileName(file.name!, file.source, build.config);
 }
 
 /** The `this` a hook runs with, collecting the writes its `emitFile` calls start. */
 function emitterContext(
   build: ViteEmitterBuildContext,
   writes: Promise<unknown>[],
+  emitted: Set<string> = new Set<string>(),
 ): ViteEmitterContext {
   // Every published file name (a reference is its file name): an asset emitted twice with the
   // same name and contents is written once, as Rollup deduplicates it.
-  const emitted = new Set<string>();
   return {
     emitFile(file) {
       const fileName = emittedFileName(build, file);
       if (emitted.has(fileName) && !file.fileName) return fileName;
       emitted.add(fileName);
-      const source = file.source ?? "";
+      const source = file.source!;
       writes.push(
         file.fileName ? build.emitFile({ fileName, source }) : build.emitFile({
           name: file.name!,
@@ -376,12 +377,15 @@ async function runViteBuildHooks(
   build: ViteEmitterBuildContext,
 ): Promise<void> {
   for (const p of plugins) warnUnsupported(p);
+  // Shared across all hooks in one build so `emitFile()` in `buildStart` is visible to
+  // `getFileName(ref)` in `generateBundle` / `writeBundle`.
+  const emitted = new Set<string>();
   for (const name of VITE_BUILD_HOOKS) {
     for (const plugin of plugins) {
       const fn = hookFn(plugin, name);
       if (!fn) continue;
       const writes: Promise<unknown>[] = [];
-      await fn.call(emitterContext(build, writes), ...hookArgs(name, build));
+      await fn.call(emitterContext(build, writes, emitted), ...hookArgs(name, build));
       await Promise.all(writes);
     }
   }

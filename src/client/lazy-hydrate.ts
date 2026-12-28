@@ -177,6 +177,11 @@ export function registerLazyIsland(island: LazyIsland): void {
     wasConnected: island.container.isConnected === true,
   };
   islands.add(r);
+  const setTeardown = (fn: (() => void) | void): void => {
+    if (!fn) return;
+    if (r.done) fn();
+    else r.teardown = fn;
+  };
   switch (r.strategy) {
     case "load":
     case "only":
@@ -185,13 +190,13 @@ export function registerLazyIsland(island: LazyIsland): void {
       runHydrate(r);
       break;
     case "idle":
-      r.teardown = scheduler.idle(() => runHydrate(r)) ?? undefined;
+      setTeardown(scheduler.idle(() => runHydrate(r)));
       break;
     case "visible":
-      r.teardown = scheduler.visible(r.container, () => runHydrate(r));
+      setTeardown(scheduler.visible(r.container, () => runHydrate(r)));
       break;
     case "media":
-      r.teardown = scheduler.media(r.param ?? "", () => runHydrate(r));
+      setTeardown(scheduler.media(r.param ?? "", () => runHydrate(r)));
       break;
     case "interaction":
       // Hydrated by the delegated dispatcher on first interaction (see below).

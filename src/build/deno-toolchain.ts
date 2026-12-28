@@ -202,6 +202,11 @@ export interface DenoToolchainPin {
    */
   readonly denort?: Readonly<Record<string, DenoToolchainArtifact>>;
   /**
+   * The release's slim `denort` zips (holding slim `denort[.exe]` without optional extensions such
+   * as WebGPU/FFI/Canvas/WebRTC), keyed like `targets`; absent before 3.0.0-denext.54.
+   */
+  readonly denortSlim?: Readonly<Record<string, DenoToolchainArtifact>>;
+  /**
    * The previous pin, run instead of this one when the signed revoked-runtimes list revokes this
    * one for the host (src/build/runtime-revocations.ts). Never nests another `rollback`.
    */
@@ -217,6 +222,7 @@ export interface DenoToolchainRollback {
   readonly minGlibc?: string;
   readonly targets: Readonly<Record<string, DenoToolchainArtifact>>;
   readonly denort?: Readonly<Record<string, DenoToolchainArtifact>>;
+  readonly denortSlim?: Readonly<Record<string, DenoToolchainArtifact>>;
 }
 
 /** The toolchain denext pins (see the module header). */
@@ -461,11 +467,11 @@ function binaryDir(root: string, version: string, target: string): string {
   return join(root, version, target);
 }
 
-/** The pinned artifact for `target`, or why there is none (`denort`: the pin's denort zips). */
+/** The pinned artifact for `target`, or why there is none (`kind`: cli, denort, or denortSlim). */
 function pinnedArtifact(
   pin: DenoToolchainPin,
   target: string,
-  denort = false,
+  kind: "cli" | "denort" | "denortSlim" = "cli",
 ): DenoToolchainArtifact {
   if (pin.version === null) {
     throw new DenoToolchainUnavailableError(
@@ -473,11 +479,13 @@ function pinnedArtifact(
         "(no CLI archives are pinned).",
     );
   }
-  const table = (denort ? pin.denort : pin.targets) ?? {};
+  const table =
+    (kind === "denortSlim" ? pin.denortSlim : kind === "denort" ? pin.denort : pin.targets) ?? {};
   const artifact = table[target];
   if (artifact) return artifact;
+  const label = kind === "denortSlim" ? "denort-slim" : kind === "denort" ? "denort" : "build";
   throw new DenoToolchainUnavailableError(
-    `denext: denext's Deno toolchain ${pin.version} has no ${denort ? "denort" : "build"} for ` +
+    `denext: denext's Deno toolchain ${pin.version} has no ${label} for ` +
       `${target} (it has: ${Object.keys(table).join(", ") || "none"}).`,
   );
 }
@@ -1034,9 +1042,12 @@ async function install(
   if (slot.minGlibc !== undefined && slot.os === "linux") {
     await assertLinuxLibc(`denext's ${slot.what} ${version}`, slot.minGlibc, opts.host);
   }
-  await Deno.mkdir(dir, { recursive: true });
-  await sweepLeftovers(dir);
-  const scratch = await Deno.makeTempDir({ dir, prefix: ".tmp-" });
+  const parentDir = dirname(dir);
+  await Deno.mkdir(parentDir, { recursive: true });
+  await sweepLeftovers(parentDir);
+  const scratch = await Deno.makeTempDir({ dir: parentDir, prefix: ".tmp-" });
+  const staged = join(scratch, "slot");
+  await Deno.mkdir(staged, { recursive: true });
   try {
     const downloaded = join(scratch, artifact.file.replace(/[\\/]/g, "_"));
     const mb = artifact.size ? ` (${(artifact.size / 1024 / 1024).toFixed(1)} MB)` : "";
@@ -1047,17 +1058,35 @@ async function install(
     const os = slot.os;
     const { binary, extracted } = await binaryFrom(artifact, downloaded, scratch, exe);
     if (os !== "windows" && Deno.build.os !== "windows") await Deno.chmod(binary, 0o755);
-    // A stale stamp goes first: a crash between here and the new stamp leaves NO stamp, which
-    // the next run treats as missing (a fresh download), never as a verified binary.
-    await Deno.remove(join(dir, TOOLCHAIN_STAMP)).catch(() => {});
-    const esbuild = await installEsbuild(artifact, extracted, dir, os);
-    const tsgo = await installTsgo(TS_CHECK, artifact, extracted, dir, os);
-    const tsgoLsp = await installTsgo(TS_LSP, artifact, extracted, dir, os);
-    await renameRetrying(binary, join(dir, exe));
+    // Stage every binary and stamp into `staged`, then swap atomically into `dir` so no reader
+    // ever observes a partially overwritten toolchain directory.
+    const esbuild = await installEsbuild(artifact, extracted, staged, os);
+    const tsgo = await installTsgo(TS_CHECK, artifact, extracted, staged, os);
+    const tsgoLsp = await installTsgo(TS_LSP, artifact, extracted, staged, os);
+    await renameRetrying(binary, join(staged, exe));
     await writeStamp(
-      dir,
-      await stampFor(join(dir, exe), version, target, artifact, { esbuild, tsgo, tsgoLsp }),
+      staged,
+      await stampFor(join(staged, exe), version, target, artifact, { esbuild, tsgo, tsgoLsp }),
     );
+    const existing = await Deno.lstat(dir).catch(() => null);
+    if (!existing) {
+      await renameRetrying(staged, dir);
+    } else {
+      const aside = join(parentDir, `.stale-${crypto.randomUUID()}`);
+      await renameRetrying(dir, aside);
+      let swapped = false;
+      try {
+        await renameRetrying(staged, dir);
+        swapped = true;
+      } catch (err) {
+        if (!(await Deno.lstat(dir).catch(() => null))) {
+          await renameRetrying(aside, dir).catch(() => {});
+        }
+        throw err;
+      } finally {
+        if (swapped) await Deno.remove(aside, { recursive: true }).catch(() => {});
+      }
+    }
   } finally {
     await Deno.remove(scratch, { recursive: true }).catch(() => {});
   }
@@ -1112,25 +1141,34 @@ async function ensureCachedInTask(
     using _shared = await acquireCacheLock(root, "shared", descr);
     if (await cacheVerdict(dir, exe, version, target, artifact, false) === "ok") return true;
   }
-  const present = await cacheVerdict(dir, exe, version, target, artifact, false) !== "missing";
-  using _write = await acquireCacheLock(root, present ? "mutate" : "download", descr);
-  // Re-check once granted: the process this one waited on may have installed it.
-  const verdict = await cacheVerdict(dir, exe, version, target, artifact, true);
-  if (verdict === "ok") return true;
-  if (verdict === "rehashed") {
-    await restamp(dir, exe, version, target, artifact);
-    return true;
+  const initialVerdict = await cacheVerdict(dir, exe, version, target, artifact, false);
+  let mode: "download" | "mutate" = initialVerdict === "missing" ? "download" : "mutate";
+  for (;;) {
+    using _write = await acquireCacheLock(root, mode, descr);
+    // Re-check once granted: the process this one waited on may have installed it.
+    const verdict = await cacheVerdict(dir, exe, version, target, artifact, true);
+    if (verdict === "ok") return true;
+    // Escalate `"download"` → `"mutate"` if an existing dir/stamp appeared while waiting so we
+    // never overwrite/delete existing files while concurrent `"shared"` readers execute them.
+    if (mode === "download" && verdict !== "missing") {
+      mode = "mutate";
+      continue;
+    }
+    if (verdict === "rehashed") {
+      await restamp(dir, exe, version, target, artifact);
+      return true;
+    }
+    if (verdict === "bad") {
+      (options.log ?? ((l: string) => console.error(l)))(
+        `  denext: the cached ${slot.what} at ${dir} failed verification; re-downloading.`,
+      );
+    }
+    await install(slot, options);
+    if (await cacheVerdict(dir, exe, version, target, artifact, false) !== "ok") {
+      throw new Error(`denext: the ${slot.what} at ${dir} did not verify after install`);
+    }
+    return false;
   }
-  if (verdict === "bad") {
-    (options.log ?? ((l: string) => console.error(l)))(
-      `  denext: the cached ${slot.what} at ${dir} failed verification; re-downloading.`,
-    );
-  }
-  await install(slot, options);
-  if (await cacheVerdict(dir, exe, version, target, artifact, false) !== "ok") {
-    throw new Error(`denext: the ${slot.what} at ${dir} did not verify after install`);
-  }
-  return false;
 }
 
 /**
@@ -1231,28 +1269,36 @@ export function toolchainTargetTriple(key: string): string | undefined {
   return Object.keys(COMPILE_TARGET_KEYS).find((triple) => COMPILE_TARGET_KEYS[triple] === key);
 }
 
+/** Options for {@linkcode ensureDenort}. */
+export interface EnsureDenortOptions extends EnsureDenoToolchainOptions {
+  /** Fetch the slim `denort-slim` binary (`pin.denortSlim`) instead of full `denort`. */
+  readonly slim?: boolean;
+}
+
 /**
- * Make the pinned `denort` for `options.target` (an `<os>-<arch>` key, default this host's)
- * available in the cache — SHA-256-verified exactly like the toolchain binary, under
- * `<cache>/<version>/<target>-denort/` — and return its path. Throws
- * {@linkcode DenoToolchainUnavailableError} when the pin names no denort for the target (a pin
- * from before 2.9.7-denext.20), and the toolchain's download / hash errors otherwise.
+ * Make the pinned `denort` (or `denort-slim` when `options.slim` is true) for `options.target`
+ * (an `<os>-<arch>` key, default this host's) available in the cache — SHA-256-verified exactly
+ * like the toolchain binary, under `<cache>/<version>/<target>-denort[-slim]/` — and return its
+ * path. Throws {@linkcode DenoToolchainUnavailableError} when the pin names no matching archive
+ * for the target, and the toolchain's download / hash errors otherwise.
  *
  * @param options What to fetch and how (`os` defaults to the target's).
- * @returns The verified `denort`.
+ * @returns The verified `denort` (or `denort-slim`).
  */
 export async function ensureDenort(
-  options: EnsureDenoToolchainOptions = {},
+  options: EnsureDenortOptions = {},
 ): Promise<ResolvedDenort> {
   const pin = options.pin ?? loadDenoToolchainPin();
   const target = options.target ?? denoToolchainTarget();
-  const artifact = pinnedArtifact(pin, target, true);
+  const slim = options.slim === true;
+  const artifact = pinnedArtifact(pin, target, slim ? "denortSlim" : "denort");
   const version = pin.version!;
   const root = options.cacheRoot ?? denoToolchainCacheRoot();
-  const dir = join(root, version, `${target}-denort`);
+  const suffix = slim ? "denort-slim" : "denort";
+  const dir = join(root, version, `${target}-${suffix}`);
   const os = options.os ?? target.split("-")[0];
   const exe = os === "windows" ? "denort.exe" : "denort";
-  const slot = { root, dir, exe, os, version, target, artifact, what: "denort" };
+  const slot = { root, dir, exe, os, version, target, artifact, what: suffix };
   const cached = await ensureCached(slot, options);
   return { denort: join(dir, exe), version, target, cached };
 }

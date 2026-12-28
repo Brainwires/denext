@@ -274,7 +274,29 @@ interface GraphCache {
   info: DenoInfo;
   resolved: Map<string, string>;
 }
-const graphCaches = new Map<string, GraphCache>();
+
+/**
+ * Wholesale-swapped cache epoch: `resetModuleGraphCache()` replaces the entire epoch so any
+ * in-flight `deno info` crawl or npm-boundary scan from a previous generation cannot poison
+ * the new epoch's caches or delete a newer epoch's in-flight promise.
+ */
+interface GraphEpoch {
+  readonly id: number;
+  readonly caches: Map<string, GraphCache>;
+  readonly inFlight: Map<string, Promise<ModuleGraph>>;
+  readonly npmBoundary: Map<string, NpmBoundaryFound>;
+}
+
+let nextGraphEpochId = 1;
+function createGraphEpoch(): GraphEpoch {
+  return {
+    id: nextGraphEpochId++,
+    caches: new Map(),
+    inFlight: new Map(),
+    npmBoundary: new Map(),
+  };
+}
+let currentEpoch: GraphEpoch = createGraphEpoch();
 
 /**
  * A set of import-map redirects a crawl resolves through, keyed for the graph caches; `originals`
@@ -312,19 +334,14 @@ function activeScope(): GraphScope {
   return scopedRedirects.getStore() ?? graphScope;
 }
 
-/** The redirects the current crawl resolves through: its scope's, else the process-wide set. */
-function activeRedirects(): GraphRedirects {
-  return activeScope().redirects;
-}
-
 /**
  * The folder `deno info` runs in so it discovers the app's own config, as Deno does for a command
  * run in the project: the import map (`"@/": "./"`) then resolves an aliased import even when the
  * build runs from another directory (`denext build ./app`, an in-process `build(dir)`). Null when
  * no local config is known (a framework config fetched over the network, or none set).
  */
-function appConfigDir(): string | null {
-  const { configPath } = activeScope();
+function appConfigDir(scope: GraphScope): string | null {
+  const { configPath } = scope;
   if (!configPath) return null;
   if (!configPath.startsWith("file://") && /^[a-z][a-z0-9+.-]+:\/\//i.test(configPath)) return null;
   const path = configPath.startsWith("file://") ? fromFileUrl(configPath) : configPath;
@@ -392,14 +409,11 @@ function renameCopies(info: DenoInfo, originals: Readonly<Record<string, string>
     }
   }
 }
-const graphInFlight = new Map<string, Promise<ModuleGraph>>();
 let graphSpawns = 0;
 
 /** Drop every cached graph (the dev watcher calls this when a source file changes). */
 export function resetModuleGraphCache(): void {
-  graphCaches.clear();
-  graphInFlight.clear();
-  npmBoundaryCache.clear();
+  currentEpoch = createGraphEpoch();
 }
 
 /**
@@ -420,7 +434,7 @@ export function cachedGraphHas(path: string, projectDir: string): boolean | null
   } catch { /* removed: its logical path is all there is */ }
   const ours = (url: string) => [...roots].some((r) => url.startsWith(r));
   let known = false;
-  for (const cache of graphCaches.values()) {
+  for (const cache of currentEpoch.caches.values()) {
     if (![...cache.entries].some(ours)) continue;
     known = true;
     if (cache.info.modules.some((m) => urls.has(m.specifier))) return true;
@@ -434,11 +448,13 @@ export function moduleGraphSpawnCount(): number {
 }
 
 /** The cache a request reads/feeds: `false` → none, `true`/unset → "default", else by name. */
-function cacheNameOf(cache: boolean | string | undefined): string | null {
+function cacheNameOf(cache: boolean | string | undefined, scope: GraphScope): string | null {
   if (cache === false) return null;
   const name = cache === true || cache === undefined ? "default" : cache;
-  const redirects = activeRedirects();
-  return redirects ? `${name}@${redirects.key}` : name;
+  const scopeKey = scope.redirects
+    ? `${scope.redirects.configPath}@${scope.redirects.key}`
+    : scope.configPath ?? "";
+  return scopeKey ? `${name}@${shortHash(scopeKey)}` : name;
 }
 
 /** An import edge's position, for sorting into source order (unknown positions keep theirs). */
@@ -510,9 +526,10 @@ export function peekDenoInfoGraph(
   entryFiles: string[],
   cache: boolean | string | undefined = undefined,
 ): ModuleGraph | null {
-  const name = cacheNameOf(cache);
+  const scope = activeScope();
+  const name = cacheNameOf(cache, scope);
   if (!name) return null;
-  const cached = graphCaches.get(name);
+  const cached = currentEpoch.caches.get(name);
   if (!cached) return null;
   const wanted = entryFiles.map((f) => toFileUrl(f).href);
   if (!wanted.every((w) => cached.entries.has(w))) return null;
@@ -535,31 +552,40 @@ export function denoInfoGraph(
   entryFiles: string[],
   opts: { cache?: boolean | string; deadlineMs?: number } = {},
 ): Promise<ModuleGraph> {
-  const hit = peekDenoInfoGraph(entryFiles, opts.cache);
-  if (hit) return Promise.resolve(hit);
-  const name = cacheNameOf(opts.cache);
+  // Snapshot epoch and scope once at entry so async redirect/reset changes cannot poison caches.
+  const epoch = currentEpoch;
+  const scope = activeScope();
+  const name = cacheNameOf(opts.cache, scope);
   const wanted = entryFiles.map((f) => toFileUrl(f).href);
+  if (name) {
+    const cached = epoch.caches.get(name);
+    if (cached && wanted.every((w) => cached.entries.has(w))) {
+      return Promise.resolve({
+        info: cached.info,
+        roots: wanted.map((w) => cached.resolved.get(w) ?? w),
+      });
+    }
+  }
   const key = `${name}\n${[...new Set(wanted)].sort().join("\n")}`;
   if (name) {
-    const pending = graphInFlight.get(key);
+    const pending = epoch.inFlight.get(key);
     if (pending) return pending;
   }
-  const run = spawnDenoInfo(entryFiles, opts.deadlineMs).then((graph) => {
-    if (name) {
+  const run = spawnDenoInfo(entryFiles, scope, opts.deadlineMs).then((graph) => {
+    if (name && currentEpoch === epoch) {
       const entries = new Set(wanted);
       // Keep the largest graph: a later, smaller request must not evict the superset.
-      const prev = graphCaches.get(name);
+      const prev = epoch.caches.get(name);
       if (!prev || [...prev.entries].every((e) => entries.has(e))) {
-        graphCaches.set(name, { entries, info: graph.info, resolved: graph.resolvedEntries });
+        epoch.caches.set(name, { entries, info: graph.info, resolved: graph.resolvedEntries });
       }
     }
     return { info: graph.info, roots: graph.roots };
   }).finally(() => {
-    // Settled either way: a failed crawl (a stall, a bad config) must not answer every later
-    // request for the same graph until the cache is reset.
-    if (name) graphInFlight.delete(key);
+    // Identity-checked delete: only evict our own in-flight entry in our own epoch.
+    if (name && epoch.inFlight.get(key) === run) epoch.inFlight.delete(key);
   });
-  if (name) graphInFlight.set(key, run);
+  if (name) epoch.inFlight.set(key, run);
   return run;
 }
 
@@ -574,9 +600,9 @@ function liveCwd(): boolean {
   }
 }
 
-/** `--config` with the active graph redirects merged in, or nothing. */
-async function redirectConfigArgs(tmpDir: string): Promise<string[]> {
-  const redirects = activeRedirects();
+/** `--config` with the snapshotted graph redirects merged in, or nothing. */
+async function redirectConfigArgs(tmpDir: string, scope: GraphScope): Promise<string[]> {
+  const redirects = scope.redirects;
   if (!redirects) return [];
   const { configPath, importMap } = redirects;
   return ["--config", await prepareConfig(tmpDir, { configPath, importMap })];
@@ -584,6 +610,7 @@ async function redirectConfigArgs(tmpDir: string): Promise<string[]> {
 
 async function spawnDenoInfo(
   entryFiles: string[],
+  scope: GraphScope,
   deadlineMs: number = childDeadlineMs(DENO_INFO_DEADLINE_MS),
 ): Promise<ModuleGraph & { resolvedEntries: Map<string, string> }> {
   graphSpawns++;
@@ -592,13 +619,13 @@ async function spawnDenoInfo(
   try {
     const body = entryFiles.map((f) => `import ${JSON.stringify(toFileUrl(f).href)};`).join("\n");
     await Deno.writeTextFile(barrel, body + "\n");
-    const configDir = appConfigDir();
+    const configDir = appConfigDir(scope);
     const args = [
       "info",
       "--unstable-sloppy-imports",
       ...minDepAgeArgs(),
       "--json",
-      ...await redirectConfigArgs(tmpDir),
+      ...await redirectConfigArgs(tmpDir, scope),
       // A file URL, not the path: `deno info C:\…` reads the drive letter as a URL scheme.
       toFileUrl(barrel).href,
     ];
@@ -645,7 +672,7 @@ async function spawnDenoInfo(
       throw new Error(`deno info failed (${output.code}):\n${stderr}`);
     }
     const info = JSON.parse(new TextDecoder().decode(output.stdout)) as DenoInfo;
-    renameCopies(info, activeRedirects()?.originals ?? {});
+    renameCopies(info, scope.redirects?.originals ?? {});
     // The barrel's dependency list maps each entry as WRITTEN (`file://…` of the given path)
     // to the specifier `deno info` reports for it (resolved/realpath'd), so BFS roots match
     // the module records exactly.
@@ -703,9 +730,6 @@ export type NpmBoundaryFinder = (
   localFiles: readonly string[],
 ) => Promise<Map<string, NpmBoundaryFound>>;
 
-/** The npm boundary modules per local file, from {@link npmBoundaryFor} (reset with the graph). */
-const npmBoundaryCache = new Map<string, NpmBoundaryFound>();
-
 /**
  * Every package (by name) on an import path from a local module to an npm island or action
  * module, over every walk this process has made since the graph cache was last reset. The
@@ -714,30 +738,44 @@ const npmBoundaryCache = new Map<string, NpmBoundaryFound>();
  */
 export function npmBoundaryPackageNames(): string[] {
   const names = new Set<string>();
-  for (const found of npmBoundaryCache.values()) found.packages?.forEach((n) => names.add(n));
+  for (const found of currentEpoch.npmBoundary.values()) {
+    found.packages?.forEach((n) => names.add(n));
+  }
   return [...names].sort();
 }
 
 /**
- * The npm islands and action modules `locals` reach, answered from {@link npmBoundaryCache}; the
- * files not cached yet go through ONE `find` call.
+ * The npm islands and action modules `locals` reach, answered from the current epoch's cache;
+ * the files not cached yet go through ONE `find` call and only commit if the epoch is still live.
  */
 async function npmBoundaryFor(
   locals: string[],
   find: NpmBoundaryFinder,
-): Promise<{ client: Set<string>; server: Set<string> }> {
-  const missing = locals.filter((f) => !npmBoundaryCache.has(f));
+): Promise<{
+  client: Set<string>;
+  server: Set<string>;
+  byFile: Map<string, NpmBoundaryFound>;
+}> {
+  const epoch = currentEpoch;
+  const missing = locals.filter((f) => !epoch.npmBoundary.has(f));
+  let fresh: Map<string, NpmBoundaryFound> | undefined;
   if (missing.length > 0) {
-    for (const [file, found] of await find(missing)) npmBoundaryCache.set(file, found);
+    fresh = await find(missing);
+    if (currentEpoch === epoch) {
+      for (const [file, found] of fresh) epoch.npmBoundary.set(file, found);
+    }
   }
   const client = new Set<string>();
   const server = new Set<string>();
+  const byFile = new Map<string, NpmBoundaryFound>();
   for (const f of locals) {
-    const found = npmBoundaryCache.get(f);
-    found?.client.forEach((p) => client.add(p));
-    found?.server.forEach((p) => server.add(p));
+    const found = epoch.npmBoundary.get(f) ?? fresh?.get(f);
+    if (!found) continue;
+    byFile.set(f, found);
+    found.client.forEach((p) => client.add(p));
+    found.server.forEach((p) => server.add(p));
   }
-  return { client, server };
+  return { client, server, byFile };
 }
 
 /**
@@ -1156,9 +1194,9 @@ async function findBoundaryTriggers(
 ): Promise<Set<string>> {
   const triggers = new Set<string>();
   if (npm && localModules.length > 0) {
-    await npmBoundaryFor(localModules.map((m) => m.filePath), npm).catch(() => {});
+    const found = await npmBoundaryFor(localModules.map((m) => m.filePath), npm).catch(() => null);
     for (const { specifier, filePath } of localModules) {
-      if ((npmBoundaryCache.get(filePath)?.client.length ?? 0) > 0) triggers.add(specifier);
+      if ((found?.byFile.get(filePath)?.client.length ?? 0) > 0) triggers.add(specifier);
     }
   }
   await Promise.all(

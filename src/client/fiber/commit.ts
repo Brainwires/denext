@@ -19,7 +19,7 @@ import { stampFiber } from "../dom-fiber-map.ts";
 import { FOREIGN_PROP } from "../../runtime/lazy-directive.ts";
 import { adoptServerHtml } from "./hydration.ts";
 import { getClassSupport } from "./class-support.ts";
-import { profilerCommit, takeOffscreen } from "./state.ts";
+import { profilerCommit } from "./state.ts";
 import { getActivitySupport } from "./activity-support.ts";
 import { getSingletonSupport } from "./singleton-support.ts";
 import { fragmentRefs } from "./fragment-ref-support.ts";
@@ -32,14 +32,18 @@ import {
   DidRenderBit,
   DirectChildSync,
   type Fiber,
+  ForceRenderBit,
   hasBit,
   type HookCell,
   NoFlags,
   NoLane,
   OffscreenBit,
+  OffscreenChange,
   placePortalChildren,
   RefAttach,
+  Rendered,
   Snapshot,
+  StateUpdateBit,
   syncChildren,
   UnmountedBit,
   Update,
@@ -59,6 +63,18 @@ export function setOffscreenCommit(fn: ((f: Fiber) => void) | null): void {
 export const offscreenCommitDeps = {
   collectDom,
   onEffectError: scheduleEffectError,
+  schedulePassive(fiber: Fiber, cell: HookCell): void {
+    (fiber.passiveEffects ??= []).push({
+      cleanup() {},
+      run() {
+        if (cell.disconnected !== true) return;
+        cell.disconnected = false;
+        cell.reconnect!(cell);
+      },
+    });
+    pendingPassive.push(fiber);
+    schedulePassiveFlush();
+  },
   setClassVisible: (fiber: Fiber, reveal: boolean) => {
     if (__DENEXT_CLASS_COMPONENTS__) getClassSupport()!.setClassVisible(fiber as never, reveal);
   },
@@ -210,6 +226,14 @@ function mergeHookQueue(cell: HookCell): HookCell["q"] {
 function promoteRenderedHooks(hooks: HookCell[]): void {
   for (let i = 0; i < hooks.length; i++) {
     const cell = hooks[i];
+    if (cell.hasWv) {
+      cell.value = cell.wv;
+      if (cell.ws) cell.snap = cell.ws;
+      if (cell.wo) cell.owner = cell.wo;
+      cell.hasWv = false;
+      cell.ws = undefined;
+      cell.wo = undefined;
+    }
     if (!("rendered" in cell)) continue;
     cell.committed = cell.rendered;
     cell.base = cell.wb;
@@ -227,6 +251,9 @@ function clearFiberFlags(f: Fiber, hidden = false): void {
   // handler while rendering"). An update's ref rode its commit-phase `applyProps`. Under a
   // hidden `<Activity>` no ref attaches (React skips its layout phase): the reveal does it.
   if ((f.flags & RefAttach) !== 0) attachMountRef(f, hidden);
+  if ((f.flags & Rendered) !== 0 && f.alternate !== null) {
+    f.alternate.bits &= ~(ForceRenderBit | StateUpdateBit);
+  }
   f.flags = NoFlags;
   f.subtreeFlags = NoFlags;
   f.deletions = null;
@@ -305,13 +332,14 @@ export function commitRoot(handle: RootHandle, wipRoot: Fiber): void {
   const layoutFibers: Fiber[] = [];
   const parked: Fiber[] = [];
   collectEffects(wipRoot, layoutFibers, parked);
+  const hasOffscreen = ((wipRoot.flags | wipRoot.subtreeFlags) & OffscreenChange) !== 0;
   // Preact's `options.diffed`: each vnode this commit rendered or changed, child before parent.
   preactLifecycle?.diffed(wipRoot);
   clearCommittedFlags(wipRoot);
   // 4c. Offscreen visibility: hide the primary portion of a boundary that re-suspended
   //     urgently (display:none, kept mounted so its state survives), and restore it on
   //     reveal. Skipped entirely unless a boundary changed Offscreen state this commit.
-  if (takeOffscreen() && offscreenApply) walk(wipRoot, offscreenApply);
+  if (hasOffscreen && offscreenApply) walk(wipRoot, offscreenApply);
   // Effects under a hidden <Activity> are parked (mounted on reveal) by its gated runtime.
   if (parked.length > 0) getActivitySupport()!.park(parked);
   commitLayoutEffects(layoutFibers);

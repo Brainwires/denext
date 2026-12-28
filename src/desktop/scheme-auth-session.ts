@@ -119,6 +119,14 @@ interface StartRequest {
   readonly key: string;
 }
 
+/**
+ * Who owns the open session's callback right now:
+ * - `"starting"`: choosing / starting the transport or checking scheme ownership (deep links swallowed).
+ * - `"os"`: the OS auth-session sheet owns it (deep links swallowed, never resolve).
+ * - `"browser"`: the system browser owns it (matching deep links resolve; never entered when `osSessionOnly` is true).
+ */
+type PendingMode = "starting" | "os" | "browser";
+
 /** The open session. */
 interface Pending {
   readonly target: Target;
@@ -127,8 +135,8 @@ interface Pending {
   readonly nonce: string | null;
   readonly resolve: (url: string) => void;
   readonly reject: (err: DesktopCapError) => void;
-  /** Set while the OS's auth session (the sheet) owns the session: deep links never resolve it. */
-  viaOs: boolean;
+  /** Explicit callback-ownership state: deep links only resolve in `"browser"` mode. */
+  mode: PendingMode;
   /** The OS session whose sheet is up for this session (closed when the session ends early). */
   os?: DesktopAuthSessionApi;
 }
@@ -580,7 +588,7 @@ export function createSchemeAuthSessions(options: SchemeAuthOptions): SchemeAuth
     open: Pending,
   ): Promise<void> => {
     let url: string;
-    open.viaOs = true;
+    open.mode = "os";
     open.os = os;
     try {
       ({ url } = await os.start({
@@ -589,15 +597,19 @@ export function createSchemeAuthSessions(options: SchemeAuthOptions): SchemeAuth
         ...(req.ephemeral ? { ephemeral: true } : {}),
       }));
     } catch (err) {
-      open.viaOs = false;
       open.os = undefined;
       if ((err as { code?: unknown } | null)?.code === "not_supported" && pending === open) {
         if (req.osSessionOnly) {
           endIf(open, "unsupported", "this sign-in needs the OS's auth session", 501);
           return;
         }
-        // No OS session after all: the system browser, whose callback is a deep link (rule 5).
-        if (await ownerOk(open, req.scheme) && pending === open) await options.openBrowser(req.url);
+        // No OS session after all: stay in `"starting"` while rule 5 checks scheme ownership,
+        // then switch to `"browser"` only once the browser fallback actually opens.
+        open.mode = "starting";
+        if (await ownerOk(open, req.scheme) && pending === open) {
+          open.mode = "browser";
+          await options.openBrowser(req.url);
+        }
         return;
       }
       endIf(open, ...osSessionError(err));
@@ -619,16 +631,22 @@ export function createSchemeAuthSessions(options: SchemeAuthOptions): SchemeAuth
   };
 
   /** Hand the sign-in to the OS session where there is one, else to the system browser. */
-  const launch = async (req: StartRequest, open: Pending): Promise<void> => {
-    const os = await osAuthSession(options.api);
+  const launch = async (
+    req: StartRequest,
+    open: Pending,
+    os: DesktopAuthSessionApi | undefined,
+  ): Promise<void> => {
     if (pending !== open) return;
     if (os) await runOsSession(os, req, open);
     else if (req.osSessionOnly) {
       endIf(open, "unsupported", "this sign-in needs the OS's auth session", 501);
-    } else await options.openBrowser(req.url);
+    } else {
+      open.mode = "browser";
+      await options.openBrowser(req.url);
+    }
   };
 
-  const run = (req: StartRequest): Promise<string> =>
+  const run = (req: StartRequest, os: DesktopAuthSessionApi | undefined): Promise<string> =>
     new Promise<string>((resolve, reject) => {
       if (cancelEarly) {
         reject(new DesktopCapError("cancelled", "the sign-in was cancelled", { status: 499 }));
@@ -645,11 +663,13 @@ export function createSchemeAuthSessions(options: SchemeAuthOptions): SchemeAuth
         nonce: req.nonce,
         resolve: (url) => (settle(), resolve(url)),
         reject: (err) => (settle(), reject(err)),
-        viaOs: false,
+        // Never allow deep links to resolve before launch decides/opens the browser, or at all
+        // for OS-session / `osSessionOnly` flows.
+        mode: os || req.osSessionOnly ? "os" : "starting",
       };
       pending = open;
       // Fire-and-forget like the loopback flow, but a failed launch ends the session.
-      Promise.resolve().then(() => launch(req, open)).catch(() =>
+      Promise.resolve().then(() => launch(req, open, os)).catch(() =>
         endIf(open, "unsupported", "the system browser could not be opened", 500)
       );
     });
@@ -672,9 +692,22 @@ export function createSchemeAuthSessions(options: SchemeAuthOptions): SchemeAuth
     ctx.signal?.addEventListener("abort", gone, { once: true });
     try {
       if (ctx.signal?.aborted) cancelEarly = true;
-      // Rule 5 guards a callback that travels as a deep link; the OS's sheet catches its own.
-      if (!(await osAuthSession(options.api))) await ensureSchemeOwner(options.api, req.scheme);
-      return { url: await run(req) };
+      const os = await osAuthSession(options.api);
+      if (cancelEarly) {
+        throw new DesktopCapError("cancelled", "the sign-in was cancelled", { status: 499 });
+      }
+      if (!os) {
+        if (req.osSessionOnly) {
+          throw new DesktopCapError(
+            "unsupported",
+            "this sign-in needs the OS's auth session",
+            { status: 501 },
+          );
+        }
+        // Rule 5 guards a callback that travels as a deep link; the OS's sheet catches its own.
+        await ensureSchemeOwner(options.api, req.scheme);
+      }
+      return { url: await run(req, os) };
     } finally {
       ctx.signal?.removeEventListener("abort", gone);
       busy = false;
@@ -725,8 +758,8 @@ export function createSchemeAuthSessions(options: SchemeAuthOptions): SchemeAuth
       const match = matchCallback(open, url);
       if (match === "other") return hasClerkNonce(url);
       if (match === "bad_state") return true; // a forged / stale callback: swallowed, keep waiting
-      // The OS's sheet owns the session: only it can complete it (rule 6, OS session).
-      if (open.viaOs) return true;
+      // Only a browser-mode session accepts a deep-link callback (never starting or OS sheet).
+      if (open.mode !== "browser") return true;
       pending = undefined;
       open.resolve(url);
       return true;

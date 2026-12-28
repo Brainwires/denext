@@ -125,9 +125,12 @@ export function openTarget(
   options: TargetOptions,
   env: EnvReader = readEnv,
 ): DbTarget {
+  if (options.dbUrl && options.linked) {
+    throw new Error("pass either --db-url or --linked, not both");
+  }
   const target = pickTarget(projectDir, options, env);
   if (options.postgresOnly && target.dialect !== "postgres") {
-    target.close();
+    void target.close().catch(() => {});
     throw new Error(
       `${options.postgresOnly} needs Postgres: set DATABASE_URL to a postgres:// URL, add ` +
         "backend({ postgres }), or pass --db-url / --linked",

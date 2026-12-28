@@ -53,11 +53,13 @@ export function redisChannelLog(
     async append(channelId, key, entry, history) {
       // Seed the counter from the clock once (NX: never moves it back), so a counter lost with a
       // flushed Redis still issues cursors past the ones clients hold.
-      seeded ??= client.command("SET", seqKey, String(Date.now() * 1000), "NX");
-      await seeded.catch((err) => {
-        seeded = undefined; // a failed seed is retried by the next append
+      const p = seeded ??= client.command("SET", seqKey, String(Date.now() * 1000), "NX");
+      try {
+        await p;
+      } catch (err) {
+        if (seeded === p) seeded = undefined; // a failed seed is retried by the next append
         throw err;
-      });
+      }
       const cursor = String(await client.command("INCR", seqKey));
       // Whole milliseconds: PEXPIREAT refuses a fraction (a `ttlSeconds` of 0.5005, say).
       const expires = Math.ceil(Date.now() + history.ttlSeconds * 1000);

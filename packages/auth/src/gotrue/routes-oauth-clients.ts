@@ -297,8 +297,10 @@ export async function revokeFamilies(ctx: GoTrueContext, ids: string[]): Promise
 export async function deleteClient(ctx: GoTrueContext): Promise<Response> {
   const store = oauthStore(ctx);
   const client = await clientById(ctx, store);
-  await revokeFamilies(ctx, await store.listOAuthClientSessions(client.id));
-  await store.deleteOAuthClient(client.id);
+  const before = await store.listOAuthClientSessions(client.id);
+  const deleted = await store.deleteOAuthClient(client.id);
+  const after = await store.listOAuthClientSessions(client.id);
+  await revokeFamilies(ctx, [...new Set([...before, ...(deleted ?? []), ...after])]);
   return new Response(null, { status: 204 });
 }
 

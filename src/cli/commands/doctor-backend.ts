@@ -37,6 +37,8 @@ function message(error: unknown): string {
 }
 
 async function withTimeout<T>(work: Promise<T>, what: string): Promise<T> {
+  // Suppress late rejections when the timer wins and cleanup closes the underlying client/driver.
+  work.catch(() => {});
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(

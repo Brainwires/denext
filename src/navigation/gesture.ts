@@ -154,13 +154,21 @@ export function releaseSwipe(
  * decides commit or cancel from the progress and the release velocity. It never touches the
  * DOM (and so never writes a scroll position).
  */
+/** Explicit state of {@linkcode EdgeSwipeTracker}: idle, awaiting axis lock, or tracking. */
+type EdgeSwipeState =
+  | { readonly phase: "idle" }
+  | { readonly phase: "pending"; readonly origin: Sample; readonly width: number }
+  | {
+    readonly phase: "tracking";
+    readonly origin: Sample;
+    readonly width: number;
+    dx: number;
+    progress: number;
+  };
+
 export class EdgeSwipeTracker {
   readonly #config: EdgeSwipeConfig;
-  #origin: Sample | null = null;
-  #width = 1;
-  #locked = false;
-  #progress = 0;
-  #dx = 0;
+  #state: EdgeSwipeState = { phase: "idle" };
   readonly #velocity = new VelocityTracker();
 
   constructor(config: EdgeSwipeConfig = {}) {
@@ -169,12 +177,12 @@ export class EdgeSwipeTracker {
 
   /** Whether a swipe is being tracked (started and not rejected or ended). */
   get active(): boolean {
-    return this.#origin !== null;
+    return this.#state.phase !== "idle";
   }
 
   /** Whether the axis locked horizontal (the screen is following the finger). */
   get tracking(): boolean {
-    return this.#locked;
+    return this.#state.phase === "tracking";
   }
 
   /**
@@ -184,22 +192,21 @@ export class EdgeSwipeTracker {
   start(x: number, y: number, t: number, left: number, width: number): boolean {
     this.cancel();
     if (!inEdgeZone(x, left, this.#config.edgeWidth ?? 20)) return false;
-    this.#origin = { t, x, y };
-    this.#width = Math.max(1, width);
+    this.#state = { phase: "pending", origin: { t, x, y }, width: Math.max(1, width) };
     this.#velocity.add(t, x, y);
     return true;
   }
 
   /** Report a move; see {@linkcode SwipeMove}. A rejected swipe stops tracking. */
   move(x: number, y: number, t: number): SwipeMove {
-    const origin = this.#origin;
-    if (!origin) return { phase: "rejected" };
+    const state = this.#state;
+    if (state.phase === "idle") return { phase: "rejected" };
     this.#velocity.add(t, x, y);
-    const dx = x - origin.x;
-    if (!this.#locked) {
+    const dx = x - state.origin.x;
+    if (state.phase === "pending") {
       const axis = lockAxis(
         dx,
-        y - origin.y,
+        y - state.origin.y,
         this.#config.lockDistance ?? 10,
         this.#config.lockRatio ?? 1,
       );
@@ -208,12 +215,21 @@ export class EdgeSwipeTracker {
         this.cancel();
         return { phase: "rejected" };
       }
-      this.#locked = true;
+      const offset = clamp(dx, 0, state.width);
+      const progress = offset / state.width;
+      this.#state = {
+        phase: "tracking",
+        origin: state.origin,
+        width: state.width,
+        dx: offset,
+        progress,
+      };
+      return { phase: "tracking", dx: offset, progress };
     }
-    const offset = clamp(dx, 0, this.#width);
-    this.#dx = offset;
-    this.#progress = offset / this.#width;
-    return { phase: "tracking", dx: offset, progress: this.#progress };
+    const offset = clamp(dx, 0, state.width);
+    state.dx = offset;
+    state.progress = offset / state.width;
+    return { phase: "tracking", dx: offset, progress: state.progress };
   }
 
   /**
@@ -221,23 +237,18 @@ export class EdgeSwipeTracker {
    * locked. Tracking stops either way.
    */
   end(t: number): { decision: SwipeRelease; progress: number; velocityX: number } | null {
-    const locked = this.#locked && this.#origin !== null;
-    const progress = this.#progress;
-    const distance = this.#dx;
+    const state = this.#state;
     const velocityX = this.#velocity.velocity().x;
     void t;
     this.cancel();
-    if (!locked) return null;
-    const decision = releaseSwipe(progress, velocityX, this.#config, distance);
-    return { decision, progress, velocityX };
+    if (state.phase !== "tracking") return null;
+    const decision = releaseSwipe(state.progress, velocityX, this.#config, state.dx);
+    return { decision, progress: state.progress, velocityX };
   }
 
   /** Stop tracking without a decision. */
   cancel(): void {
-    this.#origin = null;
-    this.#locked = false;
-    this.#progress = 0;
-    this.#dx = 0;
+    this.#state = { phase: "idle" };
     this.#velocity.reset();
   }
 }

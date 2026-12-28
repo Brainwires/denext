@@ -7805,7 +7805,7 @@
           "name": "VERSION",
           "slug": "VERSION",
           "kind": "variable",
-          "signature": "VERSION: \"5.2.1\"",
+          "signature": "VERSION: \"5.3.0\"",
           "doc": "The denext framework version.",
           "docFull": "The denext framework version.",
           "params": [],
@@ -24416,6 +24416,12 @@
             },
             {
               "kind": "property",
+              "name": "signalStack",
+              "signature": "signalStack?: Array<Record<string, unknown> | null>",
+              "doc": "Outer collectors saved by nested `beginSignalCollection()` calls."
+            },
+            {
+              "kind": "property",
               "name": "insertSink",
               "signature": "insertSink: ((cb: () => VNodeChildren) => void) | null | undefined",
               "doc": "The active `useServerInsertedHTML` sink (`null`/`undefined` when none)."
@@ -31141,6 +31147,23 @@
             },
             {
               "kind": "method",
+              "name": "renamePasskey",
+              "signature": "renamePasskey?(id: string, name: string): MaybePromise<boolean>",
+              "doc": "Update a passkey's display label in place without touching its `signCount`, key material, or\ndeleting the row.",
+              "params": [
+                {
+                  "name": "id",
+                  "doc": "The credential ID."
+                },
+                {
+                  "name": "name",
+                  "doc": "The new display label."
+                }
+              ],
+              "returns": "true when the passkey existed and was renamed."
+            },
+            {
+              "kind": "method",
               "name": "deletePasskey",
               "signature": "deletePasskey?(id: string): MaybePromise<void>",
               "doc": "Remove a passkey. Removing an unknown one is not an error.",
@@ -33283,7 +33306,7 @@
           "name": "GoTrueErrorCode",
           "slug": "GoTrueErrorCode",
           "kind": "typeAlias",
-          "signature": "type GoTrueErrorCode = \"anonymous_provider_disabled\" | \"bad_code_verifier\" | \"bad_json\" | \"bad_jwt\" | \"bad_oauth_callback\" | \"bad_oauth_state\" | \"captcha_failed\" | \"custom_provider_not_found\" | \"email_address_invalid\" | \"email_address_not_authorized\" | \"email_exists\" | \"email_not_confirmed\" | \"email_provider_disabled\" | \"flow_state_expired\" | \"flow_state_not_found\" | \"identity_already_exists\" | \"identity_not_found\" | \"insufficient_aal\" | \"invalid_credentials\" | \"manual_linking_disabled\" | \"mfa_challenge_expired\" | \"mfa_factor_not_found\" | \"mfa_verification_failed\" | \"mfa_verification_rejected\" | \"mfa_phone_enroll_not_enabled\" | \"no_authorization\" | \"oauth_authorization_not_found\" | \"oauth_client_not_found\" | \"not_admin\" | \"otp_disabled\" | \"otp_expired\" | \"over_email_send_rate_limit\" | \"over_request_rate_limit\" | \"over_sms_send_rate_limit\" | \"phone_exists\" | \"phone_provider_disabled\" | \"provider_disabled\" | \"reauthentication_needed\" | \"reauthentication_not_valid\" | \"refresh_token_already_used\" | \"refresh_token_not_found\" | \"same_password\" | \"saml_entity_id_mismatch\" | \"saml_idp_already_exists\" | \"saml_metadata_expired\" | \"saml_metadata_fetch_failed\" | \"saml_provider_disabled\" | \"session_not_found\" | \"signup_disabled\" | \"single_identity_not_deletable\" | \"sms_send_failed\" | \"sso_domain_already_exists\" | \"sso_provider_not_found\" | \"unexpected_failure\" | \"user_already_exists\" | \"user_banned\" | \"user_not_found\" | \"user_sso_managed\" | \"validation_failed\" | \"weak_password\" | \"web3_provider_disabled\" | \"web3_unsupported_chain\" | \"not_found\" | \"method_not_allowed\"",
+          "signature": "type GoTrueErrorCode = \"anonymous_provider_disabled\" | \"bad_code_verifier\" | \"bad_json\" | \"bad_jwt\" | \"bad_oauth_callback\" | \"bad_oauth_state\" | \"captcha_failed\" | \"custom_provider_not_found\" | \"email_address_invalid\" | \"email_address_not_authorized\" | \"email_exists\" | \"email_not_confirmed\" | \"email_provider_disabled\" | \"flow_state_expired\" | \"flow_state_not_found\" | \"identity_already_exists\" | \"identity_not_found\" | \"insufficient_aal\" | \"invalid_credentials\" | \"manual_linking_disabled\" | \"mfa_challenge_expired\" | \"mfa_factor_not_found\" | \"mfa_verification_failed\" | \"mfa_verification_rejected\" | \"mfa_phone_enroll_not_enabled\" | \"no_authorization\" | \"oauth_authorization_not_found\" | \"oauth_client_not_found\" | \"not_admin\" | \"otp_disabled\" | \"otp_expired\" | \"over_email_send_rate_limit\" | \"over_request_rate_limit\" | \"over_sms_send_rate_limit\" | \"phone_exists\" | \"phone_not_confirmed\" | \"phone_provider_disabled\" | \"provider_disabled\" | \"reauthentication_needed\" | \"reauthentication_not_valid\" | \"refresh_token_already_used\" | \"refresh_token_not_found\" | \"same_password\" | \"saml_entity_id_mismatch\" | \"saml_idp_already_exists\" | \"saml_metadata_expired\" | \"saml_metadata_fetch_failed\" | \"saml_provider_disabled\" | \"session_not_found\" | \"signup_disabled\" | \"single_identity_not_deletable\" | \"sms_send_failed\" | \"sso_domain_already_exists\" | \"sso_provider_not_found\" | \"unexpected_failure\" | \"user_already_exists\" | \"user_banned\" | \"user_not_found\" | \"user_sso_managed\" | \"validation_failed\" | \"weak_password\" | \"web3_provider_disabled\" | \"web3_unsupported_chain\" | \"not_found\" | \"method_not_allowed\"",
           "doc": "A GoTrue error code (the subset denext answers with).",
           "docFull": "A GoTrue error code (the subset denext answers with).",
           "params": [],
@@ -34829,8 +34852,8 @@
             {
               "kind": "property",
               "name": "status",
-              "signature": "status: \"pending\" | \"approved\" | \"denied\" | \"used\"",
-              "doc": "`pending` → `approved` (a code was issued) or `denied`; `approved` → `used`."
+              "signature": "status: \"pending\" | \"approved\" | \"denied\" | \"exchanging\" | \"used\" | \"replayed\"",
+              "doc": "`pending` → `approved` (a code was issued) or `denied`; `approved` → `exchanging` → `used`\n(or `replayed` when a concurrent replay hits the exchange before it settles)."
             },
             {
               "kind": "property",
@@ -35247,8 +35270,8 @@
             {
               "kind": "method",
               "name": "deleteOAuthClient",
-              "signature": "deleteOAuthClient?(id: string): MaybePromise<void>",
-              "doc": "Delete a client with its authorizations, consents and session links."
+              "signature": "deleteOAuthClient?(id: string): MaybePromise<void | string[]>",
+              "doc": "Delete a client with its authorizations, consents and session links, optionally returning\nthe session ids whose links were removed so callers can revoke them after the delete."
             },
             {
               "kind": "method",
@@ -46652,6 +46675,18 @@
               "name": "isolatedProcess",
               "signature": "isolatedProcess?: boolean",
               "doc": "Strict per-tab process isolation: unrelated tabs never coalesce onto a shared web content\nprocess (only `window.opener` popups share)."
+            },
+            {
+              "kind": "property",
+              "name": "autoplayPolicy",
+              "signature": "autoplayPolicy?: WebViewAutoplayPolicy",
+              "doc": "Media autoplay policy for this view (default `\"allow\"` for backwards compatibility):\n`\"allow\"` permits autoplay, `\"user-gesture\"` blocks all audio/video autoplay until a user\ngesture (WKWebView `WKAudiovisualMediaTypeAll`, WebView2\n`--autoplay-policy=user-gesture-required`, WebKitGTK `WEBKIT_AUTOPLAY_DENY`), and `\"no-audio\"`\npermits muted video autoplay while requiring a user gesture for audible media (WKWebView\n`WKAudiovisualMediaTypeAudio`, WebView2\n`--autoplay-policy=document-user-activation-required`, WebKitGTK\n`WEBKIT_AUTOPLAY_ALLOW_WITHOUT_SOUND`). Passed through after validation; engines or runtimes\nwhere `webViewCapabilities().autoplayPolicy` is `false` ignore it rather than rejecting\ncreation."
+            },
+            {
+              "kind": "property",
+              "name": "backgroundColor",
+              "signature": "backgroundColor?: string",
+              "doc": "Native blank-canvas background color for this view before the first paint and across\ncross-document navigations, eliminating bright-white unrendered canvas flashes. Accepts\n`\"#rgb\"`, `\"#rrggbb\"`, `\"#rrggbbaa\"`, or `\"transparent\"` (case-insensitive, e.g. `\"#0d1015\"`\nor `\"transparent\"`); normalized to lowercase (`#rgb` expanded to `#rrggbb`) before reaching\nthe native backend. Passed through after validation; engines or runtimes where\n`webViewCapabilities().backgroundColor` is `false` ignore it rather than rejecting creation."
             }
           ]
         },
@@ -57483,6 +57518,18 @@
           ]
         },
         {
+          "name": "WebViewAutoplayPolicy",
+          "slug": "WebViewAutoplayPolicy",
+          "kind": "typeAlias",
+          "signature": "type WebViewAutoplayPolicy = \"allow\" | \"user-gesture\" | \"no-audio\"",
+          "doc": "Media autoplay policy for an embedded web view (CreateWebViewOptions.autoplayPolicy):",
+          "docFull": "Media autoplay policy for an embedded web view ({@linkcode CreateWebViewOptions.autoplayPolicy}):\n\n- `\"allow\"` (default): allow media autoplay without a user gesture (backwards compatible;\n  WKWebView `WKAudiovisualMediaTypeNone`, WebView2 default autoplay, WebKitGTK\n  `WEBKIT_AUTOPLAY_ALLOW`).\n- `\"user-gesture\"`: require a user gesture before any audio or video playback starts (WKWebView\n  `WKAudiovisualMediaTypeAll`, WebView2 `--autoplay-policy=user-gesture-required`, WebKitGTK\n  `WEBKIT_AUTOPLAY_DENY`).\n- `\"no-audio\"`: allow muted/silent video autoplay, but require a user gesture for audible media\n  (WKWebView `WKAudiovisualMediaTypeAudio`, WebView2\n  `--autoplay-policy=document-user-activation-required`, WebKitGTK\n  `WEBKIT_AUTOPLAY_ALLOW_WITHOUT_SOUND`).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
           "name": "WebViewBounds",
           "slug": "WebViewBounds",
           "kind": "interface",
@@ -58603,6 +58650,18 @@
               "name": "isMuted",
               "signature": "isMuted(): Promise<boolean>",
               "doc": "Whether audio playback is currently muted in this view."
+            },
+            {
+              "kind": "method",
+              "name": "pauseAllMediaPlayback",
+              "signature": "pauseAllMediaPlayback(): Promise<void>",
+              "doc": "Pause all active HTML media playback (`<audio>` / `<video>`) in this view (macOS 12+\nWKWebView `pauseAllMediaPlayback`; rejects `unsupported` where\n`webViewCapabilities().mediaPlaybackSuspension` is `false`)."
+            },
+            {
+              "kind": "method",
+              "name": "setMediaPlaybackSuspended",
+              "signature": "setMediaPlaybackSuspended(suspended: boolean): Promise<void>",
+              "doc": "Suspend (`true`) or resume (`false`) all HTML media playback in this view (macOS 12+ WKWebView\n`setAllMediaPlaybackSuspended`; rejects `unsupported` where\n`webViewCapabilities().mediaPlaybackSuspension` is `false`)."
             },
             {
               "kind": "method",
@@ -60469,7 +60528,7 @@
           "name": "desktopBooted",
           "slug": "desktopBooted",
           "kind": "function",
-          "signature": "desktopBooted(config: DesktopUpdaterConfig): Promise<void>",
+          "signature": "desktopBooted(config: DesktopUpdaterConfig, runningVersion?: string): Promise<void>",
           "doc": "Confirm that the active overlay booted. Call it once the app has served and rendered (the desktop runtime calls it behind a short delay after Deno.serve is up). It flips a PENDING pointer to confirmed and clears the watchdog marker, so a crash BEFORE this call leaves the version pending and the next resolveDesktopUiDir rolls it back. Best effort: it never throws.",
           "docFull": "Confirm that the active overlay booted. Call it once the app has served and rendered (the\ndesktop runtime calls it behind a short delay after `Deno.serve` is up). It flips a PENDING\npointer to confirmed and clears the watchdog marker, so a crash BEFORE this call leaves the\nversion pending and the next {@linkcode resolveDesktopUiDir} rolls it back. Best effort: it\nnever throws.",
           "params": [],
@@ -65010,6 +65069,18 @@
               "name": "isolatedProcess",
               "signature": "isolatedProcess?: boolean",
               "doc": "Strict per-tab process isolation: unrelated tabs never coalesce onto a shared web content\nprocess (only `window.opener` popups share)."
+            },
+            {
+              "kind": "property",
+              "name": "autoplayPolicy",
+              "signature": "autoplayPolicy?: WebViewAutoplayPolicy",
+              "doc": "Media autoplay policy for this view (default `\"allow\"` for backwards compatibility):\n`\"allow\"` permits autoplay, `\"user-gesture\"` blocks all audio/video autoplay until a user\ngesture (WKWebView `WKAudiovisualMediaTypeAll`, WebView2\n`--autoplay-policy=user-gesture-required`, WebKitGTK `WEBKIT_AUTOPLAY_DENY`), and `\"no-audio\"`\npermits muted video autoplay while requiring a user gesture for audible media (WKWebView\n`WKAudiovisualMediaTypeAudio`, WebView2\n`--autoplay-policy=document-user-activation-required`, WebKitGTK\n`WEBKIT_AUTOPLAY_ALLOW_WITHOUT_SOUND`). Passed through after validation; engines or runtimes\nwhere `webViewCapabilities().autoplayPolicy` is `false` ignore it rather than rejecting\ncreation."
+            },
+            {
+              "kind": "property",
+              "name": "backgroundColor",
+              "signature": "backgroundColor?: string",
+              "doc": "Native blank-canvas background color for this view before the first paint and across\ncross-document navigations, eliminating bright-white unrendered canvas flashes. Accepts\n`\"#rgb\"`, `\"#rrggbb\"`, `\"#rrggbbaa\"`, or `\"transparent\"` (case-insensitive, e.g. `\"#0d1015\"`\nor `\"transparent\"`); normalized to lowercase (`#rgb` expanded to `#rrggbb`) before reaching\nthe native backend. Passed through after validation; engines or runtimes where\n`webViewCapabilities().backgroundColor` is `false` ignore it rather than rejecting creation."
             }
           ]
         },
@@ -67691,6 +67762,18 @@
           ]
         },
         {
+          "name": "WebViewAutoplayPolicy",
+          "slug": "WebViewAutoplayPolicy",
+          "kind": "typeAlias",
+          "signature": "type WebViewAutoplayPolicy = \"allow\" | \"user-gesture\" | \"no-audio\"",
+          "doc": "Media autoplay policy for an embedded web view (CreateWebViewOptions.autoplayPolicy):",
+          "docFull": "Media autoplay policy for an embedded web view ({@linkcode CreateWebViewOptions.autoplayPolicy}):\n\n- `\"allow\"` (default): allow media autoplay without a user gesture (backwards compatible;\n  WKWebView `WKAudiovisualMediaTypeNone`, WebView2 default autoplay, WebKitGTK\n  `WEBKIT_AUTOPLAY_ALLOW`).\n- `\"user-gesture\"`: require a user gesture before any audio or video playback starts (WKWebView\n  `WKAudiovisualMediaTypeAll`, WebView2 `--autoplay-policy=user-gesture-required`, WebKitGTK\n  `WEBKIT_AUTOPLAY_DENY`).\n- `\"no-audio\"`: allow muted/silent video autoplay, but require a user gesture for audible media\n  (WKWebView `WKAudiovisualMediaTypeAudio`, WebView2\n  `--autoplay-policy=document-user-activation-required`, WebKitGTK\n  `WEBKIT_AUTOPLAY_ALLOW_WITHOUT_SOUND`).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
           "name": "WebViewBounds",
           "slug": "WebViewBounds",
           "kind": "interface",
@@ -68027,6 +68110,24 @@
               "name": "isolatedProcess",
               "signature": "isolatedProcess: boolean",
               "doc": "Whether strict per-tab process isolation (`isolatedProcess: true`) is supported."
+            },
+            {
+              "kind": "property",
+              "name": "autoplayPolicy",
+              "signature": "autoplayPolicy: boolean",
+              "doc": "Whether creation-time media autoplay gating (`autoplayPolicy`) is supported."
+            },
+            {
+              "kind": "property",
+              "name": "backgroundColor",
+              "signature": "backgroundColor: boolean",
+              "doc": "Whether creation-time native blank-canvas background color (`backgroundColor`) is supported."
+            },
+            {
+              "kind": "property",
+              "name": "mediaPlaybackSuspension",
+              "signature": "mediaPlaybackSuspension: boolean",
+              "doc": "Whether native media playback pausing & suspension (`pauseAllMediaPlayback`,\n`setMediaPlaybackSuspended`) are supported (e.g. macOS 12+ WKWebView)."
             }
           ]
         },
@@ -69125,6 +69226,18 @@
               "name": "isMuted",
               "signature": "isMuted(): Promise<boolean>",
               "doc": "Whether audio playback is currently muted in this view."
+            },
+            {
+              "kind": "method",
+              "name": "pauseAllMediaPlayback",
+              "signature": "pauseAllMediaPlayback(): Promise<void>",
+              "doc": "Pause all active HTML media playback (`<audio>` / `<video>`) in this view (macOS 12+\nWKWebView `pauseAllMediaPlayback`; rejects `unsupported` where\n`webViewCapabilities().mediaPlaybackSuspension` is `false`)."
+            },
+            {
+              "kind": "method",
+              "name": "setMediaPlaybackSuspended",
+              "signature": "setMediaPlaybackSuspended(suspended: boolean): Promise<void>",
+              "doc": "Suspend (`true`) or resume (`false`) all HTML media playback in this view (macOS 12+ WKWebView\n`setAllMediaPlaybackSuspended`; rejects `unsupported` where\n`webViewCapabilities().mediaPlaybackSuspension` is `false`)."
             },
             {
               "kind": "method",
@@ -117417,7 +117530,7 @@
               "kind": "method",
               "name": "release",
               "signature": "release(): void",
-              "doc": "Release the image (revokes its `blob:` URL)."
+              "doc": "Release the image (releases its `blob:` URL reference)."
             }
           ]
         },
@@ -126983,7 +127096,7 @@
             {
               "kind": "constructor",
               "name": "constructor",
-              "signature": "constructor(databasePath: string, options: SQLiteOpenOptions, db: SqliteDatabase, lock?: Lock, holdsLock?: boolean)"
+              "signature": "constructor(databasePath: string, options: SQLiteOpenOptions, db: SqliteDatabase, lock?: Lock, holdsLock?: boolean | { readonly active: boolean })"
             },
             {
               "kind": "property",
@@ -134939,7 +135052,7 @@
               "kind": "getter",
               "name": "element",
               "signature": "get element(): HTMLVideoElement",
-              "doc": "The player's `<video>` element (created on first use)."
+              "doc": "The player's `<video>` element (created on first use when not bound to a native view)."
             },
             {
               "kind": "getter",

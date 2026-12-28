@@ -113,19 +113,30 @@ async function hydratingRoutes(
 /**
  * Load a target's client outputs into the dev caches: `flight.js` → its Flight bundle, route
  * entries → its route bundles (keyed by target), everything else → shared chunks (named by
- * their content, so two targets' chunks never collide).
+ * their content, so two targets' chunks never collide). Only commits if `st.generation === gen`
+ * so a stale finishing build never overwrites a newer generation's caches.
  */
-async function loadCompatOutputs(
-  st: DevState,
+async function readCompatOutputs(
   clientOut: string,
-  clientRoutes: PageRoute[],
-  platform: Platform,
-): Promise<void> {
-  const idToRoute = new Map(clientRoutes.map((r) => [routeId(r.routePath), r.routePath]));
+): Promise<Array<{ name: string; code: string }>> {
+  const files: Array<{ name: string; code: string }> = [];
   for await (const e of Deno.readDir(clientOut)) {
     if (!e.isFile || !e.name.endsWith(".js")) continue;
     const code = await Deno.readTextFile(join(clientOut, e.name));
-    storeCompatOutput(st, idToRoute, e.name, code, platform);
+    files.push({ name: e.name, code });
+  }
+  return files;
+}
+
+function commitCompatOutputs(
+  st: DevState,
+  files: ReadonlyArray<{ name: string; code: string }>,
+  clientRoutes: PageRoute[],
+  platform: Platform,
+): void {
+  const idToRoute = new Map(clientRoutes.map((r) => [routeId(r.routePath), r.routePath]));
+  for (const { name, code } of files) {
+    storeCompatOutput(st, idToRoute, name, code, platform);
   }
 }
 
@@ -165,7 +176,7 @@ export interface CompatBoundary {
 export function compatBuildOf(st: DevState, platform: Platform): CompatBuild {
   let build = st.compatBuilds.get(platform);
   if (!build) {
-    build = { gen: -1, building: null, load: null, clientDir: null };
+    build = { gen: -1, building: null, buildingGen: -1, load: null, clientDir: null };
     st.compatBuilds.set(platform, build);
   }
   return build;
@@ -183,10 +194,10 @@ async function buildCompat(
   m: RouteManifest,
   platform: Platform,
   boundary: CompatBoundary,
+  gen: number,
 ): Promise<void> {
   const build = compatBuildOf(st, platform);
   const prevGen = build.gen;
-  const gen = st.generation;
   const outDir = compatGenDir(st, gen, platform);
   const clientOut = join(outDir, "client");
   await ensureDir(clientOut);
@@ -228,7 +239,16 @@ async function buildCompat(
       instrumentationClient: st.paths.instrumentationClientPath,
     });
   }
-  await loadCompatOutputs(st, clientOut, clientRoutes, platform);
+  const outputs = await readCompatOutputs(clientOut);
+  // A newer generation started while we were building: never commit stale JS into the newer
+  // generation's caches or overwrite `build.load` / `build.gen`.
+  if (st.generation !== gen) {
+    if (prevGen !== gen) {
+      await Deno.remove(outDir, { recursive: true }).catch(() => {});
+    }
+    return;
+  }
+  commitCompatOutputs(st, outputs, clientRoutes, platform);
   build.load = createNextCompatServerLoader(baseLoaderFor(st), { moduleMap });
   build.clientDir = clientOut;
   build.gen = gen;
@@ -250,17 +270,29 @@ async function buildCompat(
  * @param platform The target (`devBuildTarget`'s in ./platform.ts).
  * @param boundary The target's Flight boundary (web's: `st.compatBoundary` / `st.flightRoutes`).
  */
-export function ensureCompatBuilt(
+export async function ensureCompatBuilt(
   st: DevState,
   m: RouteManifest,
   platform: Platform = "web",
   boundary: CompatBoundary = { manifest: st.compatBoundary, routes: st.flightRoutes },
 ): Promise<void> {
   const build = compatBuildOf(st, platform);
-  if (build.gen === st.generation && build.load) return Promise.resolve();
-  if (build.building) return build.building;
-  build.building = buildCompat(st, m, platform, boundary).finally(() => {
-    build.building = null;
-  });
-  return build.building;
+  const targetGen = st.generation;
+  while (st.generation === targetGen && (build.gen !== targetGen || !build.load)) {
+    if (build.building) {
+      // Wait for the in-flight build (whether for this generation or an older one) before either
+      // reusing its result (if it built `targetGen`) or starting a fresh build for `targetGen`.
+      await build.building;
+      continue;
+    }
+    const run = buildCompat(st, m, platform, boundary, targetGen).finally(() => {
+      if (build.building === run) {
+        build.building = null;
+        build.buildingGen = -1;
+      }
+    });
+    build.building = run;
+    build.buildingGen = targetGen;
+    await run;
+  }
 }

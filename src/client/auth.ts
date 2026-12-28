@@ -206,16 +206,19 @@ function useSessionState(basePath: string, initial: SessionState): {
   const latest = useRef(state);
   latest.current = state;
   const holdUntil = useRef(0);
+  const reqId = useRef(0);
 
   const update: () => Promise<ClientSession> = useCallback(async () => {
+    const id = ++reqId.current;
     const fetched = await fetchSession(basePath);
-    let next: SessionState;
-    if (fetched.state === null) {
-      holdUntil.current = Date.now() + fetched.holdMs;
-      next = latest.current.status === "loading" ? SIGNED_OUT : latest.current;
-    } else {
-      next = fetched.state;
+    if (fetched.state === null && fetched.holdMs > 0) {
+      holdUntil.current = Math.max(holdUntil.current, Date.now() + fetched.holdMs);
     }
+    if (id !== reqId.current) return { ...latest.current, update };
+    const next = fetched.state === null
+      ? (latest.current.status === "loading" ? SIGNED_OUT : latest.current)
+      : fetched.state;
+    latest.current = next;
     if (mounted.current) setState(next);
     return { ...next, update };
   }, [basePath]);

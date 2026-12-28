@@ -28,7 +28,7 @@ import {
 } from "./fiber.ts";
 import { concurrentWipRoot, renderLanes, scheduleSyncFlush } from "./scheduler.ts";
 import { rootHandleOf } from "./state.ts";
-import { dropHydrationCursor, isHydrating } from "./hydration.ts";
+import { isHydrating, unwindHydration } from "./hydration.ts";
 
 /**
  * Thrown by {@link handleThrow} to abandon a *transition* render that re-suspended
@@ -122,7 +122,7 @@ function ensureOffscreenRuntime(): Promise<void> | null {
   );
 }
 
-function prepareFallbackRender(suspense: Fiber): Promise<void> | null {
+function prepareFallbackRender(suspense: Fiber, sourceFiber: Fiber): Promise<void> | null {
   const ext = suspense.ext;
   const inList = ext?.listState?.revealOrder != null;
   const alt = suspense.alternate;
@@ -138,7 +138,7 @@ function prepareFallbackRender(suspense: Fiber): Promise<void> | null {
   // Suspended → not ready, for SuspenseList ordering (indexed on the shared state).
   if (ext?.listState && ext.listIndex != null) ext.listState.ready[ext.listIndex] = false;
   reseedBoundary(suspense);
-  if (isHydrating) dropHydrationCursor();
+  unwindHydration(sourceFiber, suspense);
   return null;
 }
 
@@ -186,7 +186,7 @@ function handleSuspend(sourceFiber: Fiber, thenable: Promise<unknown>): Fiber {
     );
     throw SUSPENDED_TRANSITION;
   }
-  const offscreenLoad = prepareFallbackRender(suspense);
+  const offscreenLoad = prepareFallbackRender(suspense, sourceFiber);
   thenable.then(() => retrySuspense(suspense), () => retrySuspense(suspense));
   if (offscreenLoad) {
     const handle = rootHandleOf(suspense);
@@ -232,6 +232,7 @@ function handleRenderError(sourceFiber: Fiber, thrown: unknown): Fiber {
     ) boundary.lanes |= renderLanes;
   }
   reseedBoundary(boundary);
+  unwindHydration(sourceFiber, boundary);
   return boundary;
 }
 

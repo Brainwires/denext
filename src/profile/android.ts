@@ -17,15 +17,19 @@
 // `setWebContentsDebuggingEnabled`), https://chromedevtools.github.io/devtools-protocol/ (the
 // /json/list endpoint and the domains used), and adb's `forward` (tcp:0 prints the chosen port).
 
-import { adbDevices } from "../build/mobile-inspect.ts";
+import {
+  adbDevices,
+  type AdbRunner,
+  assertAndroidPackage as assertAndroidPackageWithPrefix,
+  devtoolsSockets,
+  type DevtoolsTarget,
+  pickPage as pickPageWithPrefix,
+} from "@denext/drive/targets";
 import { runToExit } from "../build/exited-output.ts";
 import { profilePage } from "./core.ts";
 import type { ProfileOptions, ProfileResult } from "./types.ts";
 
-/** Runs `adb` with `args` and resolves its exit code and output (tests pass a fake). */
-export type AdbRunner = (
-  args: readonly string[],
-) => Promise<{ code: number; stdout: string; stderr?: string }>;
+export { type AdbRunner, devtoolsSockets, type DevtoolsTarget };
 
 /** Options for an on-device run: the profile options plus which device and app. */
 export interface AndroidProfileOptions extends ProfileOptions {
@@ -43,18 +47,6 @@ export interface AndroidProfileDeps {
   run?: AdbRunner;
   /** Fetches the forwarded `/json/list` (default: `fetch`). */
   fetch?: typeof fetch;
-}
-
-/** One entry of a DevTools `/json/list` answer (the fields read). */
-export interface DevtoolsTarget {
-  id: string;
-  type: string;
-  title?: string;
-  url: string;
-  /** Absent while another DevTools client is attached to the page. */
-  webSocketDebuggerUrl?: string;
-  /** A WebView page's JSON-encoded `{ attached, visible, empty, … }`. */
-  description?: string;
 }
 
 /** How long one `adb` invocation may run before it is killed (ms). */
@@ -97,9 +89,6 @@ export function adbRunner(
 
 const PREFIX = "denext profile --android:";
 
-/** A Java package name, the only shape an Android application id takes (`com.example.app`). */
-const ANDROID_PACKAGE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/;
-
 /**
  * Refuse a package that is not a Java package name. `adb shell pidof <package>` joins its
  * arguments into one command line the device's `sh` parses, so anything else (`;`, `$(…)`,
@@ -109,11 +98,7 @@ const ANDROID_PACKAGE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/;
  * @throws {Error} When `pkg` is not a package name.
  */
 export function assertAndroidPackage(pkg: string): void {
-  if (ANDROID_PACKAGE.test(pkg)) return;
-  throw new Error(
-    `${PREFIX} ${JSON.stringify(pkg)} is not an Android package name (letters, digits and _ ` +
-      "in two or more dot-separated parts, each starting with a letter, such as com.example.app)",
-  );
+  assertAndroidPackageWithPrefix(pkg, PREFIX);
 }
 
 /** Run adb and return its stdout, or throw with its stderr. */
@@ -124,21 +109,6 @@ async function adb(run: AdbRunner, args: readonly string[]): Promise<string> {
     throw new Error(`${PREFIX} \`adb ${args.join(" ")}\` failed${why ? `: ${why}` : ""}`);
   }
   return out.stdout;
-}
-
-/**
- * The abstract DevTools socket names in `/proc/net/unix` (without the leading `@`).
- *
- * @param procNetUnix The file's content.
- * @returns The unique names ending in `devtools_remote` or `devtools_remote_<pid>`.
- */
-export function devtoolsSockets(procNetUnix: string): string[] {
-  const names = new Set<string>();
-  for (const line of procNetUnix.split("\n")) {
-    const last = line.trim().split(/\s+/).pop() ?? "";
-    if (/^@[\w.]*devtools_remote(_\d+)?$/.test(last)) names.add(last.slice(1));
-  }
-  return [...names];
 }
 
 /** The device to profile: `serial` when given (and ready), else the single ready one. */
@@ -201,24 +171,7 @@ async function pickSocket(
  * @throws {Error} No page, or every page already has a DevTools client.
  */
 export function pickPage(targets: readonly DevtoolsTarget[]): DevtoolsTarget {
-  const pages = targets.filter((t) => t.type === "page");
-  if (pages.length === 0) throw new Error(`${PREFIX} the WebView lists no page.`);
-  const free = pages.filter((t) => t.webSocketDebuggerUrl);
-  if (free.length === 0) {
-    throw new Error(
-      `${PREFIX} another DevTools client is attached to the page; close its chrome://inspect ` +
-        "window and run again.",
-    );
-  }
-  const shown = (t: DevtoolsTarget) => {
-    try {
-      const d = JSON.parse(t.description ?? "{}") as { attached?: boolean; visible?: boolean };
-      return d.attached === true && d.visible !== false;
-    } catch {
-      return false;
-    }
-  };
-  return free.find(shown) ?? free[0];
+  return pickPageWithPrefix(targets, PREFIX);
 }
 
 /** A pending CDP command. */
@@ -246,12 +199,22 @@ function parseMessage(raw: string): CdpMessage | null {
   }
 }
 
+/** A pending one-shot event waiter on {@linkcode CdpConnection}. */
+interface EventWaiter {
+  resolve: (params: unknown) => void;
+  reject: (err: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+  dispose: () => void;
+}
+
 /** A minimal CDP client over one page's WebSocket: commands and one-shot event waits. */
 export class CdpConnection {
   #ws: WebSocket;
+  #state: "open" | "closed" = "open";
+  #closedReason: Error | null = null;
   #next = 1;
   #pending = new Map<number, Pending>();
-  #waiters = new Map<string, Array<(params: unknown) => void>>();
+  #waiters = new Map<string, Set<EventWaiter>>();
   #timeoutMs: number;
 
   private constructor(ws: WebSocket, timeoutMs: number) {
@@ -259,6 +222,7 @@ export class CdpConnection {
     this.#timeoutMs = timeoutMs;
     ws.onmessage = (e) => this.#onMessage(String(e.data));
     ws.onclose = () => this.#failAll(new Error(`${PREFIX} the DevTools connection closed.`));
+    ws.onerror = () => this.#failAll(new Error(`${PREFIX} the DevTools connection errored.`));
   }
 
   /**
@@ -279,10 +243,12 @@ export class CdpConnection {
       }, timeoutMs);
       ws.onopen = () => {
         clearTimeout(timer);
+        ws.onopen = ws.onerror = null;
         resolve(new CdpConnection(ws, timeoutMs));
       };
       ws.onerror = () => {
         clearTimeout(timer);
+        ws.onopen = ws.onerror = null;
         reject(new Error(`${PREFIX} could not connect to ${url}.`));
       };
     });
@@ -308,17 +274,30 @@ export class CdpConnection {
 
   #onEvent(method: string, params: unknown): void {
     const waiting = this.#waiters.get(method);
-    if (!waiting?.length) return;
+    if (!waiting?.size) return;
     this.#waiters.delete(method);
-    for (const w of waiting) w(params);
+    for (const w of waiting) {
+      w.dispose();
+      w.resolve(params);
+    }
   }
 
   #failAll(err: Error): void {
+    if (this.#state === "closed") return;
+    this.#state = "closed";
+    this.#closedReason = err;
     for (const p of this.#pending.values()) {
       clearTimeout(p.timer);
       p.reject(err);
     }
     this.#pending.clear();
+    for (const set of this.#waiters.values()) {
+      for (const w of set) {
+        w.dispose();
+        w.reject(err);
+      }
+    }
+    this.#waiters.clear();
   }
 
   /**
@@ -329,6 +308,11 @@ export class CdpConnection {
    * @returns The result.
    */
   send<T = Record<string, unknown>>(method: string, params?: unknown): Promise<T> {
+    if (this.#state === "closed") {
+      return Promise.reject(
+        this.#closedReason ?? new Error(`${PREFIX} the DevTools connection closed.`),
+      );
+    }
     const id = this.#next++;
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -336,7 +320,15 @@ export class CdpConnection {
         reject(new Error(`${PREFIX} ${method} timed out after ${this.#timeoutMs} ms.`));
       }, this.#timeoutMs);
       this.#pending.set(id, { resolve: resolve as (v: unknown) => void, reject, timer });
-      this.#ws.send(JSON.stringify(params === undefined ? { id, method } : { id, method, params }));
+      try {
+        this.#ws.send(
+          JSON.stringify(params === undefined ? { id, method } : { id, method, params }),
+        );
+      } catch (err) {
+        this.#pending.delete(id);
+        clearTimeout(timer);
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
     });
   }
 
@@ -344,26 +336,70 @@ export class CdpConnection {
    * Resolve on the next `event`. Register before sending the command that causes it.
    *
    * @param event The CDP event (`Domain.event`).
+   * @param options Optional abort signal (or `{ signal }`) to cancel the wait immediately (freeing its timer).
    * @returns Its params.
    */
-  once(event: string): Promise<unknown> {
+  once(
+    event: string,
+    options?: AbortSignal | { readonly signal?: AbortSignal },
+  ): Promise<unknown> {
+    if (this.#state === "closed") {
+      return Promise.reject(
+        this.#closedReason ?? new Error(`${PREFIX} the DevTools connection closed.`),
+      );
+    }
+    const signal = options instanceof AbortSignal ? options : options?.signal;
+    if (signal?.aborted) {
+      return Promise.reject(
+        signal.reason instanceof Error
+          ? signal.reason
+          : new Error(`${PREFIX} wait for ${event} aborted.`),
+      );
+    }
     return new Promise((resolve, reject) => {
-      const waiter = (params: unknown) => {
-        clearTimeout(timer);
-        resolve(params);
+      const remove = () => {
+        const set = this.#waiters.get(event);
+        if (!set) return;
+        set.delete(waiter);
+        if (set.size === 0) this.#waiters.delete(event);
+      };
+      const onAbort = () => {
+        remove();
+        waiter.dispose();
+        reject(
+          signal?.reason instanceof Error
+            ? signal.reason
+            : new Error(`${PREFIX} wait for ${event} aborted.`),
+        );
       };
       const timer = setTimeout(() => {
-        const list = this.#waiters.get(event) ?? [];
-        this.#waiters.set(event, list.filter((w) => w !== waiter));
+        remove();
+        waiter.dispose();
         reject(new Error(`${PREFIX} no ${event} within ${this.#timeoutMs} ms.`));
       }, this.#timeoutMs);
-      this.#waiters.set(event, [...(this.#waiters.get(event) ?? []), waiter]);
+      const waiter: EventWaiter = {
+        resolve,
+        reject,
+        timer,
+        dispose: () => {
+          clearTimeout(timer);
+          signal?.removeEventListener("abort", onAbort);
+        },
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      let set = this.#waiters.get(event);
+      if (!set) {
+        set = new Set();
+        this.#waiters.set(event, set);
+      }
+      set.add(waiter);
     });
   }
 
-  /** Close the socket (pending commands reject). */
+  /** Close the socket (pending commands and event waiters reject immediately). */
   close(): void {
     this.#ws.onclose = null;
+    this.#ws.onerror = null;
     this.#failAll(new Error(`${PREFIX} the DevTools connection closed.`));
     try {
       this.#ws.close();
@@ -388,11 +424,21 @@ interface EvaluateResult {
 export function remotePage(conn: CdpConnection) {
   const page = {
     async goto(url: string): Promise<void> {
-      const loaded = conn.once("Page.loadEventFired");
-      // A failed navigation never loads; its waiter's timeout must not surface unhandled.
+      const ac = new AbortController();
+      const loaded = conn.once("Page.loadEventFired", { signal: ac.signal });
+      // A failed navigation never loads; cancel its waiter immediately so no 60s timer lingers.
       loaded.catch(() => {});
-      const nav = await conn.send<{ errorText?: string }>("Page.navigate", { url });
-      if (nav.errorText) throw new Error(`${PREFIX} could not open ${url}: ${nav.errorText}`);
+      let nav: { errorText?: string };
+      try {
+        nav = await conn.send<{ errorText?: string }>("Page.navigate", { url });
+      } catch (err) {
+        ac.abort();
+        throw err;
+      }
+      if (nav.errorText) {
+        ac.abort();
+        throw new Error(`${PREFIX} could not open ${url}: ${nav.errorText}`);
+      }
       await loaded;
     },
     async evaluate(expression: string): Promise<unknown> {
@@ -473,17 +519,26 @@ export async function profileAndroid(
     );
   }
   let conn: CdpConnection | undefined;
+  const onAbort = () => conn?.close();
+  options.signal?.throwIfAborted();
+  options.signal?.addEventListener("abort", onAbort, { once: true });
   try {
     const target = pickPage(await listTargets(port, fetchFn, options.timeoutMs ?? 60_000));
+    options.signal?.throwIfAborted();
     const origin = new URL(target.url).origin;
     if (origin === "null") throw new Error(`${PREFIX} the page (${target.url}) has no origin.`);
     conn = await CdpConnection.open(socketUrl(target, port), options.timeoutMs);
+    if (options.signal?.aborted) {
+      conn.close();
+      options.signal.throwIfAborted();
+    }
     const { page, cdp } = remotePage(conn);
     await conn.send("Page.enable");
     await conn.send("Runtime.enable");
     const result = await profilePage(page, cdp, origin, options);
     return { ...result, device: { serial, socket, ...(pkg ? { package: pkg } : {}) } };
   } finally {
+    options.signal?.removeEventListener("abort", onAbort);
     conn?.close();
     await run(["-s", serial, "forward", "--remove", `tcp:${port}`]).catch(() => {});
   }

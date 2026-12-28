@@ -29,8 +29,8 @@ export const RATCHETED: readonly string[] = [
   "packages",
 ];
 
-/** Paths under {@linkcode RATCHETED} that are not source: generated wasm-bindgen glue, npm trees. */
-const SKIPPED = /(^|\/)(lib|node_modules)\/|\.d\.ts$/;
+/** Paths under {@linkcode RATCHETED} that are not source: generated wasm-bindgen glue, npm trees, package tests. */
+const SKIPPED = /(^|\/)(lib|node_modules|tests)\/|\.d\.ts$|\.(?:test|vitest)\.ts$/;
 
 /** The floor a module new to the baseline must reach (the project's per-file target). */
 export const NEW_FILE_FLOOR = 85;

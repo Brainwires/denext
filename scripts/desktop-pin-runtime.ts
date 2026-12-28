@@ -100,6 +100,8 @@ const TOOLCHAIN_TARGETS: Readonly<Record<string, string>> = {
 const CLI_PREFIX = "deno-cli-";
 /** A denort archive's name prefix (the rest is `<version>-<target>.zip`). */
 const DENORT_PREFIX = "deno-denort-";
+/** A slim denort archive's name prefix (the rest is `<version>-<target>.zip`). */
+const DENORT_SLIM_PREFIX = "deno-denort-slim-";
 const BACKENDS = ["webview", "cef"] as const;
 
 /** One archive in the pin. */
@@ -160,6 +162,8 @@ export interface ToolchainPinFile {
   targets: Record<string, CliPinArtifact>;
   /** The `denort` archives per `<os>-<arch>` (2.9.7-denext.20 on). */
   denort?: Record<string, DenortPinArtifact>;
+  /** The slim `denort` archives per `<os>-<arch>` (3.0.0-denext.54 on). */
+  denortSlim?: Record<string, DenortPinArtifact>;
   /**
    * The newest glibc the Linux builds require (the manifest's `cli.glibc`, when recorded); the
    * host check reads it through `minGlibcFor` (src/build/linux-libc.ts).
@@ -376,20 +380,27 @@ function cliTsgo(where: string, t: Loose, name: string): PinTsgo | undefined {
   return { version, sha256, treeSha256 };
 }
 
-/** One denort archive entry, checked like {@linkcode cliArtifact} (a zip holding `denort[.exe]`). */
-function denortArtifact(ctx: ReleaseCtx, target: string, a: Loose): DenortPinArtifact {
-  const where = `denort ${target}`;
+/** One denort or denort-slim archive entry, checked like {@linkcode cliArtifact} (a zip holding `denort[.exe]`). */
+function denortZipArtifact(
+  ctx: ReleaseCtx,
+  name: string,
+  prefix: string,
+  target: string,
+  a: Loose,
+): DenortPinArtifact {
+  const where = `${name} ${target}`;
   const binary = target.includes("windows") ? "denort.exe" : "denort";
   if (a?.binary !== undefined && a.binary !== binary) {
     fail(`${where}: binary ${a.binary}, expected ${binary}`);
   }
-  return checkedArtifact(ctx, where, `${DENORT_PREFIX}${ctx.version}-${target}.zip`, "zip", a);
+  return checkedArtifact(ctx, where, `${prefix}${ctx.version}-${target}.zip`, "zip", a);
 }
 
 /**
- * A manifest section of per-target zips (`cli`, `denort`) as the pin's `<os>-<arch>` map, every
- * archive cross-checked against SHA256SUMS, and every SHA256SUMS archive named `prefix…` pinned.
- * `undefined` when the release has no such section (then SHA256SUMS may list none either).
+ * A manifest section of per-target zips (`cli`, `denort`, `denort_slim`) as the pin's `<os>-<arch>`
+ * map, every archive cross-checked against SHA256SUMS, and every SHA256SUMS archive named
+ * `prefix…` (excluding `excludePrefix…` when given) pinned. `undefined` when the release has no
+ * such section (then SHA256SUMS may list none either).
  */
 function sectionPin<A extends PinArtifact>(
   ctx: ReleaseCtx,
@@ -397,8 +408,11 @@ function sectionPin<A extends PinArtifact>(
   section: Loose,
   prefix: string,
   artifact: (ctx: ReleaseCtx, triple: string, a: Loose) => A,
+  excludePrefix?: string,
 ): Record<string, A> | undefined {
-  const listed = [...ctx.sums.keys()].filter((f) => f.startsWith(prefix));
+  const listed = [...ctx.sums.keys()].filter((f) =>
+    f.startsWith(prefix) && !(excludePrefix && f.startsWith(excludePrefix))
+  );
   if (section === undefined || section === null) {
     if (listed.length > 0) fail(`${listed[0]} is in SHA256SUMS only`);
     return undefined;
@@ -479,9 +493,23 @@ export function toolchainPinFromRelease(
   const { version, deno } = checkManifest(tag, m);
   const ctx = { tag, version, sums: parseSha256Sums(sumsText) };
   const targets = sectionPin(ctx, "cli", m.cli, CLI_PREFIX, cliArtifact);
-  const denort = sectionPin(ctx, "denort", m.denort, DENORT_PREFIX, denortArtifact);
+  const denort = sectionPin(
+    ctx,
+    "denort",
+    m.denort,
+    DENORT_PREFIX,
+    (c, t, a) => denortZipArtifact(c, "denort", DENORT_PREFIX, t, a),
+    DENORT_SLIM_PREFIX,
+  );
+  const denortSlim = sectionPin(
+    ctx,
+    "denort_slim",
+    m.denort_slim,
+    DENORT_SLIM_PREFIX,
+    (c, t, a) => denortZipArtifact(c, "denort_slim", DENORT_SLIM_PREFIX, t, a),
+  );
   if (!targets) {
-    if (denort) fail("the manifest has a denort section but no cli section");
+    if (denort || denortSlim) fail("the manifest has a denort section but no cli section");
     return null;
   }
   checkCliIdentity(version, m.cli);
@@ -495,6 +523,7 @@ export function toolchainPinFromRelease(
     ...(glibc ? { minGlibc: glibc } : {}),
     targets,
     ...(denort ? { denort } : {}),
+    ...(denortSlim ? { denortSlim } : {}),
   };
 }
 
@@ -530,6 +559,7 @@ function pinArchives(
     ...Object.values(pin.targets).flatMap((t) => BACKENDS.flatMap((b) => t[b] ? [t[b]!] : [])),
     ...Object.values(cli?.targets ?? {}),
     ...Object.values(cli?.denort ?? {}),
+    ...Object.values(cli?.denortSlim ?? {}),
   ];
 }
 
@@ -981,10 +1011,12 @@ export async function main(
     const toolchain = { ...cli, ...(rb.toolchain ? { rollback: rb.toolchain } : {}) };
     await Deno.writeTextFile(toolchainOut, JSON.stringify(toolchain, null, 2) + "\n");
     const denort = Object.keys(cli.denort ?? {}).length;
+    const denortSlim = Object.keys(cli.denortSlim ?? {}).length;
     console.log(
       `wrote ${toolchainOut}: deno toolchain ${cli.version}, ` +
         `${Object.keys(cli.targets).length} CLI archives` +
         (denort > 0 ? `, ${denort} denort archives` : "") +
+        (denortSlim > 0 ? `, ${denortSlim} denort-slim archives` : "") +
         (rb.toolchain ? `, rollback ${rb.toolchain.version}` : ""),
     );
   }

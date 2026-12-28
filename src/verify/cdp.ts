@@ -17,7 +17,8 @@ import {
 /** Minimal CDP client interface satisfied by WebSocketCdpTransport, CdpConnection, and mocks. */
 export interface VerifyCdpClient {
   send<T = Record<string, unknown>>(method: string, params?: unknown): Promise<T>;
-  once?(event: string): Promise<unknown>;
+  once?(event: string, signal?: AbortSignal): Promise<unknown>;
+  waitForLoad?(signal?: AbortSignal): Promise<void>;
   close?(): void | Promise<void>;
 }
 
@@ -55,13 +56,27 @@ async function evaluateJson<T>(client: VerifyCdpClient, expression: string): Pro
 }
 
 async function navigateTo(client: VerifyCdpClient, url: string): Promise<void> {
-  const loaded = client.once ? client.once("Page.loadEventFired") : null;
+  const loadAbort = new AbortController();
+  const loaded = client.once ? client.once("Page.loadEventFired", loadAbort.signal) : null;
   loaded?.catch(() => {});
-  const nav = await client.send<{ errorText?: string }>("Page.navigate", { url });
-  if (nav?.errorText) {
-    throw new Error(`denext verify: failed to load ${url}: ${nav.errorText}`);
+  let nav: { errorText?: string } | undefined;
+  try {
+    nav = await client.send<{ errorText?: string }>("Page.navigate", { url });
+  } catch (err) {
+    loadAbort.abort(err);
+    throw err;
   }
-  if (loaded) await loaded;
+  if (nav?.errorText) {
+    const err = new Error(`denext verify: failed to load ${url}: ${nav.errorText}`);
+    loadAbort.abort(err);
+    throw err;
+  }
+  try {
+    if (loaded) await loaded;
+    else if (client.waitForLoad) await client.waitForLoad(loadAbort.signal);
+  } finally {
+    loadAbort.abort();
+  }
 }
 
 async function auditVariant(
@@ -119,13 +134,27 @@ async function auditUrlAcrossSchemes(
   results: VerifyVariantResult[],
 ): Promise<void> {
   await navigateTo(client, url);
-  for (const colorScheme of colorSchemes) {
-    await client.send("Emulation.setEmulatedMedia", {
-      features: [{ name: "prefers-color-scheme", value: colorScheme }],
-    });
-    for (const width of widths) {
-      await auditWidthAcrossScales(client, url, colorScheme, width, textScales, options, results);
+  const prevFontSize = await evaluateJson<unknown>(
+    client,
+    `document.documentElement?.style?.fontSize ?? ""`,
+  ).catch(() => "");
+  const restoreSize = typeof prevFontSize === "string" ? prevFontSize : "";
+  try {
+    for (const colorScheme of colorSchemes) {
+      await client.send("Emulation.setEmulatedMedia", {
+        features: [{ name: "prefers-color-scheme", value: colorScheme }],
+      });
+      for (const width of widths) {
+        await auditWidthAcrossScales(client, url, colorScheme, width, textScales, options, results);
+      }
     }
+  } finally {
+    await evaluateJson<unknown>(
+      client,
+      `(() => { if (document.documentElement) document.documentElement.style.fontSize = ${
+        JSON.stringify(restoreSize)
+      }; return true; })()`,
+    ).catch(() => {});
   }
 }
 
@@ -147,16 +176,31 @@ export async function verifyMatrix(
   await client.send("Runtime.enable");
 
   const variantResults: VerifyVariantResult[] = [];
-  for (const url of options.urls) {
-    await auditUrlAcrossSchemes(
-      client,
-      url,
-      colorSchemes,
-      widths,
-      textScales,
-      options,
-      variantResults,
-    );
+  let failed = false;
+  try {
+    for (let i = 0; i < options.urls.length; i++) {
+      const url = options.urls[i];
+      await auditUrlAcrossSchemes(
+        client,
+        url,
+        colorSchemes,
+        widths,
+        textScales,
+        options,
+        variantResults,
+      );
+      if (i < options.urls.length - 1) {
+        await client.send("Emulation.setEmulatedMedia", { features: [] }).catch(() => {});
+      }
+    }
+  } catch (err) {
+    failed = true;
+    throw err;
+  } finally {
+    await client.send("Emulation.clearDeviceMetricsOverride").catch(() => {});
+    if (failed) {
+      await client.send("Emulation.setEmulatedMedia", { features: [] }).catch(() => {});
+    }
   }
   return buildVerifyReport(variantResults);
 }

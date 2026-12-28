@@ -225,9 +225,13 @@ Deno.test("ISR cached compression: reuses pre-compressed bytes & compressOptOut 
 Deno.test("Bug #17: pageRegenInFlight token prevents timed-out regen from clearing a newer retry's lock", async () => {
   setCacheStore(inMemoryCacheStore());
   let renders = 0;
+  let firstRegenEntered!: () => void;
+  let secondRegenEntered!: () => void;
   let releaseFirstRegen!: () => void;
   let releaseSecondRegen!: () => void;
   let secondRegenDone!: () => void;
+  const firstRegenStarted = new Promise<void>((r) => (firstRegenEntered = r));
+  const secondRegenStarted = new Promise<void>((r) => (secondRegenEntered = r));
   const firstRegenGate = new Promise<void>((r) => (releaseFirstRegen = r));
   const secondRegenGate = new Promise<void>((r) => (releaseSecondRegen = r));
   const secondRegenFinished = new Promise<void>((r) => (secondRegenDone = r));
@@ -235,10 +239,12 @@ Deno.test("Bug #17: pageRegenInFlight token prevents timed-out regen from cleari
   const Page = async (_p: PageProps): Promise<VNode> => {
     const n = ++renders;
     if (n === 2) {
+      firstRegenEntered();
       await firstRegenGate; // hangs past timeout, then fails on late unwind
       throw new Error("timed-out regen unwound");
     }
     if (n === 3) {
+      secondRegenEntered();
       await secondRegenGate; // retry in flight
       queueMicrotask(secondRegenDone);
     }
@@ -270,7 +276,7 @@ Deno.test("Bug #17: pageRegenInFlight token prevents timed-out regen from cleari
     load: () => Promise.resolve({ default: Page, revalidate: 60 }),
     csp: "off",
     pageCache,
-    requestTimeout: 40,
+    requestTimeout: 50,
   });
 
   // Initial MISS (render #1)
@@ -286,28 +292,29 @@ Deno.test("Bug #17: pageRegenInFlight token prevents timed-out regen from cleari
   const s1 = await app(new Request("http://localhost/"));
   assertEquals(s1.headers.get("x-denext-cache"), "STALE");
   await s1.text();
+  await firstRegenStarted;
 
-  // Wait past regenDeadline (40ms) so regen #1 times out and frees the key.
-  await new Promise((r) => setTimeout(r, 70));
+  // Wait generously past regenDeadline (50ms) so regen #1 times out and frees the key.
+  await new Promise((r) => setTimeout(r, 150));
   assertEquals(renders, 2);
 
   // Stale hit #2 starts regen #2 (render #3).
   const s2 = await app(new Request("http://localhost/"));
   assertEquals(s2.headers.get("x-denext-cache"), "STALE");
   await s2.text();
-  await new Promise((r) => setTimeout(r, 10));
+  await secondRegenStarted;
   assertEquals(renders, 3);
 
   // Now regen #1 finally unwinds and runs its `.finally()`!
   // Before the fix, regen #1 deleted regen #2's in-flight lock.
   releaseFirstRegen();
-  await new Promise((r) => setTimeout(r, 10));
+  await new Promise((r) => setTimeout(r, 20));
 
   // Stale hit #3 must NOT trigger regen #3 because regen #2's token is still active!
   const s3 = await app(new Request("http://localhost/"));
   assertEquals(s3.headers.get("x-denext-cache"), "STALE");
   await s3.text();
-  await new Promise((r) => setTimeout(r, 10));
+  await new Promise((r) => setTimeout(r, 20));
   assertEquals(renders, 3, "timed-out regen #1 must not clear regen #2's in-flight token");
 
   // Clean up regen #2 completely before exiting so its timeout timer is cleared.

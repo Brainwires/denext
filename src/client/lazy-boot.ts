@@ -31,6 +31,8 @@ const HYDRATED_ATTR = "data-dnx-hydrated";
  * instead of outliving its DOM.
  */
 const islandRoots = new Map<Element, { root: Root; id: string | null }>();
+/** Monotonic boot generation so an in-flight chunk load from a prior nav/reboot bails out. */
+let bootGen = 0;
 
 /** Unmount one island root and unmark its wrapper (a re-keyed wrapper then mounts afresh). */
 function unmountIsland(wrapper: Element, root: Root): void {
@@ -73,6 +75,7 @@ function mountRootlessPage(tree: VNode | null, adopt: boolean): Root {
     clearStaticAttributes(container);
     return hydrateRoot(container, tree, { onRecoverableError() {} });
   }
+  bootGen++;
   resetLazyIslands();
   for (const [wrapper, { root }] of islandRoots) unmountIsland(wrapper, root);
   container.textContent = "";
@@ -135,6 +138,7 @@ export function bootResumability(
   // still-pending registrations from a prior run, and never re-hydrate an island that is
   // already live — re-hydrating a live island would re-adopt now-stale server state (a
   // signal whose value has since advanced) and warn as a mismatch.
+  bootGen++;
   resetLazyIslands();
   // A flat query finds every island wrapper, including one NESTED inside another island's
   // wrapper: each hydrates independently on its own strategy. An enclosing island adopts a
@@ -181,11 +185,12 @@ async function hydrateIsland(
   mount: boolean,
 ): Promise<void> {
   if (!wrapper.isConnected) return;
+  const gen = bootGen;
   wrapper.setAttribute(HYDRATED_ATTR, "");
   try {
     await ensureFlightModules(reg, flight); // code-split islands: load this island's chunks
-    if (!(wrapper as { isConnected: boolean }).isConnected) {
-      wrapper.removeAttribute(HYDRATED_ATTR);
+    if (gen !== bootGen || !(wrapper as { isConnected: boolean }).isConnected) {
+      if (!islandRoots.has(wrapper)) wrapper.removeAttribute(HYDRATED_ATTR);
       return;
     }
     const tree = parseFlight(flight, reg) as never;
@@ -196,6 +201,7 @@ async function hydrateIsland(
       root.render(tree);
     } else islandRoots.set(wrapper, { root: hydrateRoot(wrapper, tree), id });
   } catch (err) {
+    if (!islandRoots.has(wrapper)) wrapper.removeAttribute(HYDRATED_ATTR);
     console.warn("denext: island hydration failed:", (err as Error)?.message);
   }
 }

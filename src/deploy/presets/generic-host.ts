@@ -259,6 +259,11 @@ function proxyOrTlsLines(manifest: DeployManifest, o: Resolved): string {
 Environment=DENEXT_TRUST_PROXY=1
 `;
   }
+  if (tls.certificates.length === 0) {
+    throw new Error(
+      "denext: deploy (generic-host): start.tls has no certificates configured",
+    );
+  }
   const names = tlsEnvNames(tls);
   const bind = o.port < 1024
     ? `# Port ${o.port} is privileged: let the unprivileged service user bind it, and nothing more.
@@ -529,9 +534,12 @@ export function genericHost(options: GenericHostPresetOptions = {}): DeployAdapt
       const o = resolveOptions(options, ctx);
       if (!o.domain) {
         ctx.warn(
-          "generic-host: no domain given (genericHost({ domain }), or `denext deploy prepare " +
-            "--preset generic-host --domain <host>`): set DENEXT_CANONICAL_ORIGIN in the env file, " +
-            "and the domain in nginx.conf's server_name or the Caddyfile's site address",
+          ctx.manifest.server.tls
+            ? "generic-host: no domain given (genericHost({ domain }), or `denext deploy prepare " +
+              "--preset generic-host --domain <host>`): set DENEXT_CANONICAL_ORIGIN in the env file"
+            : "generic-host: no domain given (genericHost({ domain }), or `denext deploy prepare " +
+              "--preset generic-host --domain <host>`): set DENEXT_CANONICAL_ORIGIN in the env file, " +
+              "and the domain in nginx.conf's server_name or the Caddyfile's site address",
         );
       }
       await ctx.writeFile(`${o.name}.service`, renderSystemdUnit(ctx.manifest, o));

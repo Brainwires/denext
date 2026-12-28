@@ -116,7 +116,10 @@ class MasonryController<T> {
   readonly live = new Set<Element>();
   ro: ResizeObserver | undefined;
   cleanup: (() => void) | undefined;
+  mountedTarget: EventTarget | null = null;
   settle: ReturnType<typeof setTimeout> | undefined;
+  smoothTarget: number | null = null;
+  smoothTimer: ReturnType<typeof setTimeout> | undefined;
   lastScroll = 0;
   dir = 0;
 
@@ -168,6 +171,7 @@ class MasonryController<T> {
     }
     this.keys = keys;
     this.keyIdx = keyIdx;
+    this.pending = 0;
     this.layout.rebuild(keys.length, (i) => this.sizeHint(i), cols, gap);
   }
 
@@ -222,7 +226,18 @@ class MasonryController<T> {
   }
 
   writeScroll(top: number, smooth = false): void {
+    clearTimeout(this.smoothTimer);
+    this.smoothTimer = undefined;
     const behavior: ScrollBehavior = smooth ? "smooth" : "instant";
+    if (smooth) {
+      this.smoothTarget = top;
+      this.smoothTimer = setTimeout(() => {
+        this.smoothTimer = undefined;
+        this.smoothTarget = null;
+      }, 300);
+    } else {
+      this.smoothTarget = null;
+    }
     if (this.isWindow()) {
       (globalThis as { scrollTo?: (o: ScrollToOptions) => void }).scrollTo?.({ top, behavior });
     } else if (this.root) {
@@ -249,6 +264,11 @@ class MasonryController<T> {
 
   onScroll = (): void => {
     const s = this.readScroll();
+    if (this.smoothTarget !== null && Math.abs(s - this.smoothTarget) < 1) {
+      this.smoothTarget = null;
+      clearTimeout(this.smoothTimer);
+      this.smoothTimer = undefined;
+    }
     const d = Math.sign(s - this.scroll);
     if (d !== 0) this.dir = d;
     this.scroll = s;
@@ -265,6 +285,10 @@ class MasonryController<T> {
   /** The fling ended: apply size corrections deferred during the touch and its momentum. */
   flush(): void {
     clearTimeout(this.settle);
+    this.settle = undefined;
+    clearTimeout(this.smoothTimer);
+    this.smoothTimer = undefined;
+    this.smoothTarget = null;
     this.momentum = false;
     if (this.touching || this.pending === 0) return;
     const d = this.pending;
@@ -311,35 +335,56 @@ class MasonryController<T> {
   }
 
   mount(): void {
-    if (this.cleanup) return;
     const target: EventTarget | null = this.isWindow()
       ? (typeof (globalThis as { addEventListener?: unknown }).addEventListener === "function"
         ? globalThis as EventTarget
         : null)
       : this.root;
+    if (this.cleanup && this.mountedTarget === target) return;
+    this.cleanup?.();
     const offs: (() => void)[] = [];
     const on = (type: string, fn: (e: Event) => void) => {
       if (!target || typeof target.addEventListener !== "function") return;
       target.addEventListener(type, fn, { passive: true });
       offs.push(() => target.removeEventListener(type, fn));
     };
-    on("scroll", this.onScroll);
-    on("touchstart", () => {
+    const onTouchStart = (e: Event) => {
+      // Ignore secondary touches while a touch is already active.
+      if (this.touching) return;
+      const touches = (e as TouchEvent).touches;
+      if (touches && touches.length > 1) return;
+      // Catching an in-flight momentum fling flushes deferred corrections first.
+      if (this.momentum) this.flush();
       this.touching = true;
-    });
-    on("touchend", () => {
+    };
+    const onTouchEnd = (e: Event) => {
+      if (((e as TouchEvent).touches?.length ?? 0) > 0) return;
+      if (!this.touching) return;
       this.touching = false;
       this.momentum = true;
       this.armSettle();
-    });
+    };
+    on("scroll", this.onScroll);
+    on("touchstart", onTouchStart);
+    on("touchend", onTouchEnd);
+    on("touchcancel", onTouchEnd);
     on("scrollend", () => this.flush());
     this.observer();
     for (const el of this.live) this.ro?.observe(el);
+    this.mountedTarget = target;
     this.cleanup = () => {
       for (const off of offs) off();
       this.ro?.disconnect();
       this.ro = undefined;
       clearTimeout(this.settle);
+      this.settle = undefined;
+      clearTimeout(this.smoothTimer);
+      this.smoothTimer = undefined;
+      this.smoothTarget = null;
+      this.touching = false;
+      this.momentum = false;
+      this.pending = 0;
+      this.mountedTarget = null;
       this.cleanup = undefined;
     };
   }
@@ -418,8 +463,8 @@ export function VirtualMasonry<T>(props: VirtualMasonryProps<T>): VNode {
   useLayoutEffect(() => {
     ctl.mount();
     ctl.readMetrics();
-    const s = ctl.readScroll();
-    ctl.scroll = s;
+    // Do not revert `ctl.scroll` back to the pre-animation scrollTop while a smooth jump is running.
+    if (ctl.smoothTarget === null) ctl.scroll = ctl.readScroll();
     ctl.notify();
     if (ctl.range()) force();
   });
@@ -427,6 +472,10 @@ export function VirtualMasonry<T>(props: VirtualMasonryProps<T>): VNode {
     scrollToIndex: (index, options) => {
       const n = ctl.layout.count;
       if (n === 0) return;
+      clearTimeout(ctl.settle);
+      ctl.settle = undefined;
+      ctl.momentum = false;
+      ctl.pending = 0;
       const i = Math.max(0, Math.min(n - 1, Math.floor(index)));
       const p = ctl.layout.placement(i);
       const align = options?.align ?? "start";
@@ -439,6 +488,10 @@ export function VirtualMasonry<T>(props: VirtualMasonryProps<T>): VNode {
       if (ctl.range()) force();
     },
     scrollToOffset: (offset, options) => {
+      clearTimeout(ctl.settle);
+      ctl.settle = undefined;
+      ctl.momentum = false;
+      ctl.pending = 0;
       ctl.writeScroll(Math.max(0, offset + ctl.lead), options?.behavior === "smooth");
       if (ctl.range()) force();
     },

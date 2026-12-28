@@ -261,6 +261,9 @@ export async function registrationRefusal(
   if (stored.email && !isVerified(stored.emailVerified)) {
     return json({ error: "email_unverified" }, 403);
   }
+  if (stored.phone && !isVerified(stored.phoneVerified)) {
+    return json({ error: "phone_unverified" }, 403);
+  }
   return null;
 }
 

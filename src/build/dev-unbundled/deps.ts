@@ -68,9 +68,15 @@ async function buildDeps(st: UnbundledState): Promise<void> {
   });
 }
 
-/** The native `@dep` pre-bundle (built once, awaited by every caller). */
+/** The native `@dep` pre-bundle (built once, awaited by every caller; clears on rejection). */
 export function ensureDeps(st: UnbundledState): Promise<void> {
-  return st.depsBuilt ??= buildDeps(st);
+  if (st.depsBuilt) return st.depsBuilt;
+  const p = buildDeps(st).catch((err) => {
+    if (st.depsBuilt === p) st.depsBuilt = null;
+    throw err;
+  });
+  st.depsBuilt = p;
+  return p;
 }
 
 /**
@@ -79,12 +85,21 @@ export function ensureDeps(st: UnbundledState): Promise<void> {
  * instance). Served under DEP_PREFIX; the app's own react/npm imports point here.
  */
 function ensureRuntime(st: UnbundledState): Promise<void> {
-  return st.runtimeBuilt ??= prebuildDenextRuntime({
+  if (st.runtimeBuilt) return st.runtimeBuilt;
+  const p = prebuildDenextRuntime({
     outDir: st.runtimeDir,
     configPath: st.opts.configPath,
     classComponents: st.opts.classComponents ?? true,
     projectDir: st.opts.projectDir,
-  }).then(() => {});
+  }).then(
+    () => {},
+    (err) => {
+      if (st.runtimeBuilt === p) st.runtimeBuilt = null;
+      throw err;
+    },
+  );
+  st.runtimeBuilt = p;
+  return p;
 }
 
 /** The @dep pre-bundle the client entry needs before it runs: runtime (compat) or denext (native). */
@@ -194,21 +209,24 @@ export default (m.default ?? m);
 
 /** One npm optimizeDeps pass over every discovered specifier (see ensureNpmBundle). */
 async function buildNpmBundle(st: UnbundledState): Promise<void> {
+  if (st.stopped) return;
   await ensureDir(st.npmDir);
   // A rebuild renames the shared chunks: a page that already loaded the previous bundle (a
   // module discovered a new package after the first build) would fetch chunks that are gone.
   const underLivePage = st.npmBuiltOnce;
   do {
+    if (st.stopped) return;
     // A rebuild waits a moment first: a lazily loaded route discovers its packages in a burst
     // of module requests, and they should ride one build (and one reload), not one each.
     if (st.npmBuiltOnce) await new Promise((r) => setTimeout(r, NPM_REBUILD_DEBOUNCE_MS));
+    if (st.stopped) return;
     const specs = [...st.npmSpecs];
     await npmBuildIsolated(st, specs);
     st.npmBuilds++;
     st.npmBuilt = new Set(specs);
     st.npmBuiltOnce = true;
-  } while (!npmBundleCurrent(st));
-  if (underLivePage) st.opts.onDepsRebuilt?.();
+  } while (!st.stopped && !npmBundleCurrent(st));
+  if (underLivePage && !st.stopped) st.opts.onDepsRebuilt?.();
 }
 
 /** How long a rebuild under a live page waits to batch a burst of newly found packages. */
@@ -258,8 +276,13 @@ export function prewarmNpmBundle(st: UnbundledState, roots: readonly string[]): 
  */
 export async function stopUnbundledWork(st: UnbundledState): Promise<void> {
   st.stopped = true;
-  while (st.npmCrawl || st.npmBuilding) {
-    await (st.npmCrawl ?? st.npmBuilding)!.catch(() => {});
+  const awaited = new Set<Promise<void>>();
+  for (;;) {
+    const pending = [st.npmCrawl, st.npmBuilding, st.depsBuilt, st.runtimeBuilt]
+      .filter((p): p is Promise<void> => p !== null && !awaited.has(p));
+    if (pending.length === 0) break;
+    for (const p of pending) awaited.add(p);
+    await Promise.allSettled(pending);
   }
   await esbuild.stop().catch(() => {});
 }
@@ -422,19 +445,25 @@ async function npmBuild(
  * of its imports fails to load.
  */
 async function ensureReactNativeBundle(st: UnbundledState): Promise<void> {
+  if (st.stopped) return;
   const epoch = st.graphEpoch;
-  await crawlReactNativeGraph(st, (abs) => transform(st, abs));
+  await crawlReactNativeGraph(
+    st,
+    (abs) => st.stopped ? Promise.resolve({ deps: [] }) : transform(st, abs),
+  );
+  if (st.stopped) return;
   const sig = dependencySignature(st);
   if (sig !== st.npmBuiltSig) {
     // A rebuild over a current bundle (not the first build, not an invalidation that already
     // reloaded the page): the page holds the previous bundle's modules.
     const underLivePage = st.npmBuiltSig !== null;
     await ensureRuntime(st);
+    if (st.stopped) return;
     // A package that fails to bundle fails only the modules importing it (an App Router graph
     // may reach a server-only one).
     await buildIsolated(st, [...st.npmSpecs], (specs) => buildReactNativeDeps(st, specs));
     st.npmBuiltSig = sig;
-    if (underLivePage) {
+    if (underLivePage && !st.stopped) {
       st.npmLiveRebuilds++;
       st.opts.onDepsRebuilt?.();
     }

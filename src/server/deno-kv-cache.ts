@@ -130,12 +130,23 @@ class DenoKvCache implements CacheStore {
     if (bytes.length <= INLINE) return { v: bytes };
     const gen = crypto.randomUUID();
     const n = Math.ceil(bytes.length / CHUNK);
-    for (let first = 0; first < n; first += BATCH) {
-      const op = kv.atomic();
-      for (let i = first; i < Math.min(n, first + BATCH); i++) {
-        op.set(this.#chunk(gen, i), bytes.subarray(i * CHUNK, (i + 1) * CHUNK));
+    let written = 0;
+    try {
+      for (let first = 0; first < n; first += BATCH) {
+        const op = kv.atomic();
+        const end = Math.min(n, first + BATCH);
+        for (let i = first; i < end; i++) {
+          op.set(this.#chunk(gen, i), bytes.subarray(i * CHUNK, (i + 1) * CHUNK));
+        }
+        await op.commit();
+        written = end;
       }
-      await op.commit();
+    } catch (err) {
+      if (written > 0) {
+        await this.#dropChunks(kv, { t: [], e: null, s: null, w: 0, g: gen, n: written })
+          .catch(() => {});
+      }
+      throw err;
     }
     return { g: gen, n };
   }
@@ -180,18 +191,24 @@ class DenoKvCache implements CacheStore {
     const kv = await this.#handle.db();
     const stored = await this.#writeChunks(kv, encoder.encode(JSON.stringify(value) ?? "null"));
     const next: Head = { ...head, w: Date.now(), ...stored };
-    const previous = await retryCommit<Head | undefined>(async () => {
-      const current = await kv.get(this.#head(ns, key));
-      const old = current.value as Head | null;
-      const op = kv.atomic().check({
-        key: this.#head(ns, key),
-        versionstamp: current.versionstamp,
-      });
-      if (old) this.#indexes(op, ns, key, old, true);
-      op.set(this.#head(ns, key), next);
-      this.#indexes(op, ns, key, next, false);
-      return (await op.commit()).ok ? { done: true, value: old ?? undefined } : { done: false };
-    }, "denoKvCacheStore");
+    let previous: Head | undefined;
+    try {
+      previous = await retryCommit<Head | undefined>(async () => {
+        const current = await kv.get(this.#head(ns, key));
+        const old = current.value as Head | null;
+        const op = kv.atomic().check({
+          key: this.#head(ns, key),
+          versionstamp: current.versionstamp,
+        });
+        if (old) this.#indexes(op, ns, key, old, true);
+        op.set(this.#head(ns, key), next);
+        this.#indexes(op, ns, key, next, false);
+        return (await op.commit()).ok ? { done: true, value: old ?? undefined } : { done: false };
+      }, "denoKvCacheStore");
+    } catch (err) {
+      await this.#dropChunks(kv, next).catch(() => {});
+      throw err;
+    }
     await this.#dropChunks(kv, previous);
     await this.#maybeSweep(kv);
   }
@@ -266,7 +283,8 @@ class DenoKvCache implements CacheStore {
   async getData(key: string): Promise<DataEntry | undefined> {
     const live = await this.#live("data", key);
     if (!live) return undefined;
-    return dataOf(live.head, await this.#readValue(live.kv, live.head));
+    const value = await this.#readValue(live.kv, live.head);
+    return value === undefined ? undefined : dataOf(live.head, value);
   }
 
   async takeData(key: string): Promise<DataEntry | undefined> {

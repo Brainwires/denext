@@ -28,7 +28,9 @@ import { resolveAuthOptions, type ResolvedAuthOptions } from "./options.ts";
 import { consumeHitBudget, mfaLimiter, subjectBucketKeys } from "./rate-limit.ts";
 import { currentContext } from "@denext/denext/auth-kit";
 import type { AuthRouteContext } from "./routes-shared.ts";
-import { issueAuthSession } from "./session.ts";
+import { endedByUser, issueAuthSession } from "./session.ts";
+import { revokeStatelessSid, sidRevocationOf } from "./sid-revocation.ts";
+import { ssoSessionAllowed } from "./sso-user.ts";
 import {
   factorStoreOf,
   hasVerifiedFactor,
@@ -416,22 +418,26 @@ export async function pendingSessionLive(
 ): Promise<boolean> {
   const adapter = resolveAuthOptions(config).adapter;
   if (!adapter) return true;
+  if (session.authTime === undefined) return false;
   const user = await adapter.getUser(session.user.id);
   if (!user || isBanned(user, Math.floor(nowMs / 1000))) return false;
+  if (endedByUser(user, session)) return false;
+  if (!ssoSessionAllowed(user, session.amr ?? [])) return false;
   const proofs = [user.emailVerified, user.phoneVerified].filter((t): t is number =>
     typeof t === "number"
   );
-  const firstProof = proofs.length ? Math.min(...proofs) : undefined;
-  return firstProof === undefined || session.authTime === undefined ||
-    session.authTime >= firstProof;
+  const latestProof = proofs.length ? Math.max(...proofs) : undefined;
+  return latestProof === undefined || session.authTime >= latestProof;
 }
 
 /**
  * Finish a step-up: mint a **fresh** complete session for the pending one's user —
  * never upgrade the pending session in place (session fixation). A store-backed pending
- * session's record is deleted first; a stateless one is replaced by the new cookie. The
- * new session's `amr` is the pending one's plus `method`. Fires `signIn` — the event a
- * pending sign-in deferred.
+ * session's record is deleted first; a stateless one's `sid` is revoked (when the adapter keeps
+ * a revocation list) and its cookie replaced by the new one. The new session's `amr` is the
+ * pending one's plus `method` (with `"mfa"` for passkey and SMS step-ups, which otherwise share
+ * their method tag with one-factor sign-ins). Fires `signIn` — the event a pending sign-in
+ * deferred.
  *
  * @param ctx The route context.
  * @param session The pending session the second factor was proven for.
@@ -444,9 +450,17 @@ export async function completeStepUp(
   method: MfaMethod,
 ): Promise<AuthSession> {
   if (session.sessionId) await ctx.options.sessionStore?.delete(session.sessionId);
-  // A passkey step-up records the key AND that the session is now multi-factor (`mfa`), which
-  // is what `hasFreshFactor` reads — `hwk` alone is also what a one-factor passkey sign-in says.
-  const added = method === "hwk" ? ["hwk", "mfa"] : [method];
+  else if (session.sid) {
+    const revoker = sidRevocationOf(ctx.options.adapter);
+    if (revoker) {
+      const expiresAt = Math.max(session.expiresAt, Math.floor(Date.now() / 1000) + 60);
+      await revokeStatelessSid(revoker, session.sid, expiresAt);
+    }
+  }
+  // A passkey or SMS step-up records the factor AND that the session is now multi-factor (`mfa`),
+  // which is what `hasFreshFactor` reads — `hwk` or `sms` alone is also what a one-factor sign-in
+  // says.
+  const added = method === "hwk" || method === "sms" ? [method, "mfa"] : [method];
   const fresh = await issueAuthSession(ctx.config, session.user, session.provider, {
     amr: [...(session.amr ?? []), ...added],
     ...(session.saml ? { saml: session.saml } : {}),

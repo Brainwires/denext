@@ -190,6 +190,8 @@ interface MountTicket {
   readonly vid: string | null;
   /** Ended before it was placed: it places nothing and answers nothing more. */
   cancelled: boolean;
+  /** Wakes an in-flight `bounded` race immediately when cancelled so later mounts are not blocked. */
+  wakeCancel?: () => void;
 }
 
 /** A connection's mount queue: its tail and the mounts waiting in it or running. */
@@ -250,17 +252,29 @@ export function createMountQueue<C extends object>(deps: ViewHubBaseDeps<C>): Mo
   const queues = new WeakMap<C, QueueState>();
 
   const bounded = async (conn: C, ticket: MountTicket, work: Promise<void>): Promise<void> => {
+    if (ticket.cancelled) {
+      work.catch(() => {});
+      return;
+    }
     const seconds = deps.limits().renderTimeoutSeconds ?? DEFAULT_MOUNT_TIMEOUT_SECONDS;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const expired = new Promise<"timeout">((resolve) => {
+    const settled = new Promise<"timeout" | "cancelled">((resolve) => {
+      ticket.wakeCancel = () => resolve("cancelled");
       timer = setTimeout(() => resolve("timeout"), seconds * 1000);
     });
+    const safeWork = work.then(() => "done" as const);
     try {
-      if ((await Promise.race([work, expired])) !== "timeout" || ticket.cancelled) return;
+      const outcome = await Promise.race([safeWork, settled]);
+      if (outcome !== "timeout" || ticket.cancelled) {
+        if (outcome !== "done") safeWork.catch(() => {});
+        return;
+      }
     } finally {
       clearTimeout(timer);
+      ticket.wakeCancel = undefined;
     }
     ticket.cancelled = true;
+    safeWork.catch(() => {});
     if (ticket.vid !== null && deps.isConnected(conn)) {
       deps.sendError(conn, "failed", "view mount timed out", { subId: ticket.vid });
     }
@@ -297,7 +311,10 @@ export function createMountQueue<C extends object>(deps: ViewHubBaseDeps<C>): Mo
 
     cancel(conn, vid) {
       for (const ticket of queues.get(conn)?.tickets ?? []) {
-        if (vid === undefined || ticket.vid === vid) ticket.cancelled = true;
+        if (vid === undefined || ticket.vid === vid) {
+          ticket.cancelled = true;
+          ticket.wakeCancel?.();
+        }
       }
     },
   };

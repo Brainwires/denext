@@ -61,7 +61,7 @@ interface ViewState extends LiveViewSpec {
   flight: FlightNode[] | null;
   /** The server answered the current mount (events go straight out). */
   live: boolean;
-  queue: Array<{ h: number; payload: EventPayload }>;
+  queue: Array<{ rev: number; h: number; payload: EventPayload }>;
   chain: Promise<void>;
   /** Refused for good: not re-mounted on reconnect. */
   dead?: boolean;
@@ -89,37 +89,45 @@ function mountFrame(vid: string, v: ViewState) {
 }
 
 /** Parse `flight` and hand it to the view, in order after anything already pending. */
-function show(v: ViewState, flight: FlightNode[]): void {
+function show(vid: string, v: ViewState, flight: FlightNode[]): void {
   v.chain = v.chain.then(async () => {
+    if (v.dead || views.get(vid) !== v) return;
     const tree = parseLiveFlight(flight);
     if (tree === null) return;
-    v.cb.onTree(await tree);
+    const resolved = await tree;
+    if (v.dead || views.get(vid) !== v) return;
+    v.cb.onTree(resolved);
   }).catch((err) => console.warn("denext: live view render failed:", (err as Error)?.message));
 }
 
-function flush(vid: string, v: ViewState): void {
+function flush(vid: string, v: ViewState, freshInit: boolean): void {
   const queued = v.queue.splice(0);
-  for (const e of queued) send(vid, v, e.h, e.payload);
+  // A fresh server `init` (new `iid`) invalidated the old view's handler indices; drop queued events.
+  if (freshInit) return;
+  for (const e of queued) {
+    send(vid, v.rev, e.h, e.payload);
+  }
 }
 
-function send(vid: string, v: ViewState, h: number, payload: EventPayload): void {
-  sendLiveFrame({ type: "view-event", vid, rev: v.rev, h, payload });
+function send(vid: string, rev: number, h: number, payload: EventPayload): void {
+  sendLiveFrame({ type: "view-event", vid, rev, h, payload });
 }
 
 function onRender(msg: Extract<LiveServerMessage, { type: "view-render" }>): void {
   const v = views.get(msg.vid);
-  if (!v || !Array.isArray(msg.flight)) return;
+  if (!v || v.dead || !Array.isArray(msg.flight)) return;
+  const freshInit = v.iid !== undefined && msg.iid !== v.iid;
   v.rev = msg.rev;
   v.iid = msg.iid;
   v.flight = msg.flight;
   v.live = true;
-  show(v, msg.flight);
-  flush(msg.vid, v);
+  show(msg.vid, v, msg.flight);
+  flush(msg.vid, v, freshInit);
 }
 
 function onPatch(msg: Extract<LiveServerMessage, { type: "view-patch" }>): void {
   const v = views.get(msg.vid);
-  if (!v) return;
+  if (!v || v.dead) return;
   if (!v.flight || msg.base !== v.rev || !Array.isArray(msg.ops)) {
     return sendLiveFrame({ type: "view-resync", vid: msg.vid });
   }
@@ -132,13 +140,14 @@ function onPatch(msg: Extract<LiveServerMessage, { type: "view-patch" }>): void 
   }
   v.flight = next;
   v.rev = msg.rev;
-  show(v, next);
+  show(msg.vid, v, next);
 }
 
 function onError(msg: Extract<LiveServerMessage, { type: "error" }>): boolean {
   const v = msg.subId === undefined ? undefined : views.get(msg.subId);
   if (!v) return false;
   applyViewError(v, msg, "live view");
+  if (v.dead) v.queue.length = 0;
   v.cb.onError?.(msg);
   return true;
 }
@@ -185,12 +194,12 @@ export function mountLiveView(spec: LiveViewSpec, cb: LiveViewCallbacks): LiveVi
   sendLiveFrame(mountFrame(vid, v));
   return {
     event(h, payload) {
-      if (!views.has(vid) || v.dead) return;
+      if (views.get(vid) !== v || v.dead) return;
       if (!v.live) {
-        if (v.queue.length < MAX_QUEUED) v.queue.push({ h, payload });
+        if (v.queue.length < MAX_QUEUED) v.queue.push({ rev: v.rev, h, payload });
         return;
       }
-      send(vid, v, h, payload);
+      send(vid, v.rev, h, payload);
     },
     unmount: () => unmountView(views, vid, { type: "view-unmount", vid }),
   };

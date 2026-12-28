@@ -138,7 +138,6 @@ export class Authenticator {
   }
 
   /** An `AuthenticationResponseJSON` for `options`, as this authenticator signs it. */
-  // fallow-ignore-next-line unused-class-member -- called by the passkey suites (auth.assert)
   async assert(
     options: { challenge: string; rpId: string },
     over: { origin?: string; userHandle?: string; counter?: number } = {},

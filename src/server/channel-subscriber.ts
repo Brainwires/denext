@@ -114,6 +114,9 @@ export async function tapChannelAuthorized<T>(
       if (held && (held.grant === undefined || held.grant === grant)) {
         options.onPayload(held.payload, held.seq);
       }
+    }).catch((err) => {
+      reauth = null;
+      console.error(`denext channels: subscriber callback on ${id}/${key} threw`, err);
     });
   };
   const stop = tapChannel<T>(id, key, {

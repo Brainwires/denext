@@ -130,6 +130,12 @@ interface Driven {
   ran: number;
 }
 
+/** The paused Reanimated loop state when the compositor took over a running animation. */
+interface LoopPause {
+  phase: "pending" | "paused";
+  onSettle?: (stamp: number) => void;
+}
+
 /** A shared-value animation on the compositor. */
 interface ValueOffload {
   mutable: SharedValue;
@@ -139,7 +145,7 @@ interface ValueOffload {
   mappers: Mapper[];
   anims: Animation[];
   /** Taken from Reanimated's running loop: whether that loop's frame step is still pending. */
-  loop?: { pending: boolean };
+  loop?: LoopPause;
 }
 
 /** A style-returned animation on the compositor. */
@@ -152,6 +158,7 @@ interface StyleOffload {
   anims: Animation[];
   isAnimatedProps: boolean;
   updateProps: UpdateProps;
+  phase: "active" | "finished" | "interrupted";
 }
 
 /** `useAnimatedStyle`'s remote state (`useAnimatedStyleCommon.js`). */
@@ -543,9 +550,21 @@ function play(elements: HTMLElement[], keyframes: Keyframe[], timing: Timing, t0
   });
 }
 
+/** Invoke `onDone` once every animation in `anims` has finished. */
+function watchFinish(anims: Animation[], onDone: () => void): void {
+  const pending = new Set(anims);
+  for (const a of anims) {
+    a.onfinish = () => {
+      pending.delete(a);
+      if (pending.size === 0) onDone();
+    };
+  }
+}
+
 /** Leave the current visual inline and stop the compositor animations. */
 function stop(anims: Animation[]): void {
   for (const a of anims) {
+    a.onfinish = null;
     try {
       a.commitStyles();
     } catch { /* not rendered: nothing to keep */ }
@@ -730,7 +749,7 @@ function hold(o: ValueOffload, infinite: boolean): void {
   candidates.delete(o.mutable);
   activeValues.set(o.mutable, o);
   for (const mapper of o.mappers) heldBy.set(mapper, o);
-  if (!infinite) o.anims[0].onfinish = () => finishValue(o);
+  if (!infinite) watchFinish(o.anims, () => finishValue(o));
 }
 
 /** Every reader's plan (the due ones run first); null when one can't go on the compositor. */
@@ -752,12 +771,19 @@ function planAll(
 
 /**
  * Pause Reanimated's running loop for `animation` (its frame step checks `cancelled`). Its next
- * step, already requested, runs before this frame callback and stops on the flag.
+ * step, already requested, normally runs before this frame callback and stops on the flag. If
+ * `handBack` runs before this frame callback, `onSettle` checks whether that step ran and
+ * restarts it if the step had already exited on `cancelled`.
  */
-function pauseLoop(animation: AnimationObject): { pending: boolean } {
-  const loop = { pending: true };
+function pauseLoop(animation: AnimationObject): LoopPause {
+  const loop: LoopPause = { phase: "pending" };
   animation.cancelled = true;
-  requestAnimationFrame(() => (loop.pending = false));
+  requestAnimationFrame((stamp) => {
+    const onSettle = loop.phase === "pending" ? loop.onSettle : undefined;
+    loop.phase = "paused";
+    loop.onSettle = undefined;
+    onSettle?.(stamp);
+  });
   return loop;
 }
 
@@ -807,10 +833,36 @@ function handBack(o: ValueOffload): void {
   const done = advance(o.driven, o.t0, now());
   settleValue(o, done);
   if (done) return;
-  if (o.loop) o.driven.real.cancelled = false;
-  // A paused loop whose frame step is still pending resumes by itself.
-  if (!o.loop?.pending) requestAnimationFrame(o.origin.step);
+  const real = o.driven.real;
+  if (o.loop) real.cancelled = false;
   candidates.set(o.mutable, o.origin);
+  if (o.loop?.phase === "pending") {
+    // Reanimated's pending step may still be queued ahead of pauseLoop's rAF, OR it may have
+    // already executed and exited on `cancelled = true` earlier in the same frame. Probe
+    // `onFrame` once so pauseLoop's rAF restarts `step` iff it did not run on its own.
+    let stepped = false;
+    const origOnFrame = real.onFrame;
+    const probe: AnimationObject["onFrame"] = (a, t) => {
+      stepped = true;
+      if (real.onFrame === probe) real.onFrame = origOnFrame;
+      return origOnFrame.call(real, a, t);
+    };
+    real.onFrame = probe;
+    o.loop.onSettle = (stamp) => {
+      if (real.onFrame === probe) real.onFrame = origOnFrame;
+      if (
+        !stepped &&
+        !real.finished &&
+        !real.cancelled &&
+        candidates.get(o.mutable) === o.origin &&
+        o.mutable._animation === real
+      ) {
+        o.origin.step(stamp);
+      }
+    };
+  } else {
+    requestAnimationFrame(o.origin.step);
+  }
 }
 
 /**
@@ -910,32 +962,34 @@ export function offloadStyle(input: StyleOffloadInput): boolean {
     anims: play(elements!, keyframesOf(styles, keys), timing, input.t0),
     isAnimatedProps: input.isAnimatedProps,
     updateProps: input.updateProps,
+    phase: "active",
   };
   state.animations = animations;
   state.isAnimationRunning = false;
   activeStyles.set(state, o);
-  if (!timing.infinite) o.anims[0].onfinish = () => finishStyle(o);
+  if (!timing.infinite) watchFinish(o.anims, () => finishStyle(o));
   return true;
 }
 
-/** Fast-forward every animation of `o` to `until`; true when all of them are done. */
-function advanceLeaves(o: StyleOffload, until: number): boolean {
+/**
+ * Fast-forward every animation of `o` to `until`, collecting completion callbacks so callers
+ * can commit style state and stop WAAPI animations before user callbacks re-enter.
+ */
+function advanceLeaves(o: StyleOffload, until: number, callbacks: (() => void)[]): boolean {
   let all = true;
   for (const d of o.leaves.values()) {
     if (d.real.finished) continue;
     if (advance(d, o.t0, until)) {
       d.real.finished = true;
-      d.real.callback?.(true);
+      const cb = d.real.callback;
+      if (cb) callbacks.push(() => cb(true));
     } else all = false;
   }
   return all;
 }
 
-/** The compositor finished: the final values go inline and into the style's last state. */
-function finishStyle(o: StyleOffload): void {
-  if (activeStyles.get(o.state) !== o) return;
-  activeStyles.delete(o.state);
-  advanceLeaves(o, Infinity);
+/** Write `o`'s settled leaf values inline and into `o.state.last`, then stop its WAAPI anims. */
+function commitStyleFinish(o: StyleOffload): void {
   const updates: Record<string, unknown> = {};
   for (const key of o.keys) {
     updates[key] = rebuild(o.state.animations[key], (a) => a.current);
@@ -946,17 +1000,32 @@ function finishStyle(o: StyleOffload): void {
   stop(o.anims);
 }
 
+/** The compositor finished: the final values go inline and into the style's last state. */
+function finishStyle(o: StyleOffload): void {
+  if (o.phase !== "active" || activeStyles.get(o.state) !== o) return;
+  o.phase = "finished";
+  activeStyles.delete(o.state);
+  const callbacks: (() => void)[] = [];
+  advanceLeaves(o, Infinity, callbacks);
+  commitStyleFinish(o);
+  for (const cb of callbacks) cb();
+}
+
 /**
  * The style updater runs again while the compositor runs its animations: stop them where they
  * are (the real animations fast-forwarded to now), so what follows starts from there.
  */
 export function interruptStyle(state: object): void {
   const o = activeStyles.get(state);
-  if (!o) return;
-  if (advanceLeaves(o, now())) {
-    finishStyle(o);
-    return;
-  }
+  if (!o || o.phase !== "active") return;
   activeStyles.delete(state);
-  stop(o.anims);
+  const callbacks: (() => void)[] = [];
+  if (advanceLeaves(o, now(), callbacks)) {
+    o.phase = "finished";
+    commitStyleFinish(o);
+  } else {
+    o.phase = "interrupted";
+    stop(o.anims);
+  }
+  for (const cb of callbacks) cb();
 }

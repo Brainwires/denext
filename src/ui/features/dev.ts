@@ -95,9 +95,20 @@ function opStartDev(ctx: UiContext, state: DevState): Promise<DevOutcome> {
  * to stop a server the panel is actively showing as running would be indefensible.
  */
 async function opStopDev(ctx: UiContext): Promise<DevOutcome> {
+  // Abort any in-flight startup/polling owned by this UI process before stopping the server.
+  const active = devProcesses.get(ctx.dir);
+  if (active) {
+    devProcesses.delete(ctx.dir);
+    active.controller.abort();
+  }
   const outcome = await stopDevServer(ctx.dir);
   // Keep a failed stop's log: it is the only evidence of why the server would not go.
-  if (outcome.status === "stopped") clearDevLog(ctx.dir);
+  if (
+    outcome.status === "stopped" || outcome.status === "stale" ||
+    outcome.status === "not-running"
+  ) {
+    clearDevLog(ctx.dir);
+  }
   // Every other open page is still offering to stop a server that is now gone.
   broadcast(ctx.events, { type: "dev-stopped" });
   return {
@@ -114,11 +125,22 @@ const OPS: Record<string, DevOp> = {
 };
 
 /**
- * The projects this process has already started a `denext dev` for. Two quick POSTs (a
- * double-click, or a no-JS submit the user repeated) would otherwise race two dev servers onto
- * the same project, the second one falling forward onto a different port.
+ * Explicit lifecycle state of a `denext dev` child started by this UI process.
+ *
+ * Each active project holds its own `AbortController` so stopping the server, a child crash/exit,
+ * or UI shutdown immediately cancels `pollDevInfo` (leaving zero dangling timers) and prevents
+ * stale callbacks from writing into a restarted server's log.
  */
-const devStarting = new Set<string>();
+type DevProcessState =
+  | { readonly phase: "starting"; readonly controller: AbortController }
+  | { readonly phase: "running"; readonly controller: AbortController; readonly origin: string };
+
+/**
+ * The projects this process has an active `denext dev` for. Two quick POSTs (a double-click, or a
+ * no-JS submit the user repeated) would otherwise race two dev servers onto the same project, the
+ * second one falling forward onto a different port.
+ */
+const devProcesses = new Map<string, DevProcessState>();
 
 /**
  * Spawn `denext dev` (the framework's own `cli.ts`, in whatever scheme denext itself runs
@@ -133,38 +155,84 @@ const devStarting = new Set<string>();
  * @returns Whether a dev server was started (`false` when one is already coming up).
  */
 function startDevServer(ctx: UiContext): boolean {
-  if (devStarting.has(ctx.dir)) return false;
-  devStarting.add(ctx.dir);
+  if (devProcesses.has(ctx.dir)) return false;
+  const controller = new AbortController();
+  devProcesses.set(ctx.dir, { phase: "starting", controller });
+  // Start each run against a clean log rather than appending to a crashed/stopped server's tail.
+  clearDevLog(ctx.dir);
+  const shutdown = ctx.signal;
+  const signal = shutdown ? AbortSignal.any([shutdown, controller.signal]) : controller.signal;
+  const onShutdown = (): void => {
+    const current = devProcesses.get(ctx.dir);
+    if (current?.controller === controller) devProcesses.delete(ctx.dir);
+    controller.abort();
+    clearDevLog(ctx.dir);
+  };
+  shutdown?.addEventListener("abort", onShutdown, { once: true });
   const push = (event: unknown): void => broadcast(ctx.events, event);
+  const isOwner = (): boolean => devProcesses.get(ctx.dir)?.controller === controller;
   runDeno([...cliInvocation({ dir: ctx.dir }), "dev", ctx.dir], {
     cwd: ctx.dir,
     onLine: (line) => {
+      if (!isOwner() || signal.aborted) return;
       recordDevLine(ctx.dir, line);
       push({ type: "dev-output", line });
     },
-    signal: ctx.signal,
+    signal,
   })
     .then((run) => {
+      if (!isOwner() || signal.aborted) return;
       recordDevLine(ctx.dir, exitLine(run.code));
       push({ type: "dev-exit", code: run.code });
     })
     .catch((error) => {
+      if (!isOwner() || signal.aborted) return;
       const line = `denext dev failed: ${reason(error)}`;
       recordDevLine(ctx.dir, line);
       push({ type: "dev-output", line });
     })
-    .finally(() => devStarting.delete(ctx.dir));
-  pollDevInfo(ctx.dir, push).catch(() => {/* the UI shut down */});
+    .finally(() => {
+      shutdown?.removeEventListener("abort", onShutdown);
+      if (isOwner()) devProcesses.delete(ctx.dir);
+      // Cancel `pollDevInfo` immediately so a crashed/exited child never leaves a 30 s timer.
+      controller.abort();
+    });
+  pollDevInfo(ctx.dir, signal, (origin) => {
+    if (!isOwner() || signal.aborted) return;
+    devProcesses.set(ctx.dir, { phase: "running", controller, origin });
+    push({ type: "dev-ready", url: origin });
+  }).catch(() => {/* cancelled or the UI shut down */});
   return true;
 }
 
-/** Poll `.denext/dev.json` for at most 30 s, then push the address it published. */
-async function pollDevInfo(dir: string, push: (event: unknown) => void): Promise<void> {
+/** Sleep for `ms`, resolving `false` immediately and clearing the timer if `signal` aborts. */
+function waitAbortable(ms: number, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve(true);
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/** Poll `.denext/dev.json` for at most 30 s (or until `signal` aborts), then report the address. */
+async function pollDevInfo(
+  dir: string,
+  signal: AbortSignal,
+  onReady: (origin: string) => void,
+): Promise<void> {
   for (let attempt = 0; attempt < 60; attempt++) {
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    if (!await waitAbortable(500, signal)) return;
     const info = await readDevInfo(dir);
+    if (signal.aborted) return;
     if (info !== null) {
-      push({ type: "dev-ready", url: info.origin });
+      onReady(info.origin);
       return;
     }
   }

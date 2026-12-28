@@ -325,6 +325,34 @@ export function sqliteMetaStore(path: string): MetaStore {
       }
       : null;
   const later = <T>(fn: () => T): Promise<T> => Promise.resolve().then(fn);
+  const keyLocks = new Map<string, Promise<void>>();
+  /** Serialize async read-modify-write operations on the same `(bucket, name)` key(s). */
+  const withKeyLock = async <T>(
+    targets: ReadonlyArray<{ bucket: string; name: string }>,
+    fn: () => Promise<T>,
+  ): Promise<T> => {
+    const keys = [...new Set(targets.map((t) => `${t.bucket}\0${t.name}`))].sort();
+    const releases: Array<() => void> = [];
+    for (const key of keys) {
+      let release!: () => void;
+      const next = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const prev = keyLocks.get(key);
+      const tail = prev ? prev.then(() => next) : next;
+      keyLocks.set(key, tail);
+      releases.push(() => {
+        release();
+        if (keyLocks.get(key) === tail) keyLocks.delete(key);
+      });
+      if (prev) await prev;
+    }
+    try {
+      return await fn();
+    } finally {
+      for (let i = releases.length - 1; i >= 0; i--) releases[i]();
+    }
+  };
   const deleteRows = (rows: ObjectRow[]) => {
     for (const row of rows) run("delete from objects where id = ?", row.id);
     return rows;
@@ -448,51 +476,71 @@ export function sqliteMetaStore(path: string): MetaStore {
       });
     },
     writeObject(row, upsert) {
-      return later(() => {
-        const existing = currentRow(row.bucket_id, row.name);
-        if (existing && !upsert) throw new StorageError("duplicate", "The resource already exists");
-        return existing ? updateCurrent(existing.id, row) : insertObject(row);
-      });
+      return withKeyLock([{ bucket: row.bucket_id, name: row.name }], () =>
+        later(() => {
+          const existing = currentRow(row.bucket_id, row.name);
+          if (existing && !upsert) {
+            throw new StorageError("duplicate", "The resource already exists");
+          }
+          return existing ? updateCurrent(existing.id, row) : insertObject(row);
+        }));
     },
     checkWrite() {
       return Promise.resolve();
     },
-    // No row-level security here (the SQL-RLS mode needs Postgres): the same checks against the
-    // current row, then the bytes, then the row.
-    async commitObject(c, _as, during) {
+    // No row-level security here (the SQL-RLS mode needs Postgres): serialized per key across
+    // `during()` so pinned `expect` versions and versioned overwrites cannot interleave.
+    commitObject(c, _as, during) {
       const { row } = c;
-      const current = await later(() => currentRow(row.bucket_id, row.name));
-      const refusal = commitRefusal(c, current);
-      if (refusal) throw refusal;
-      const keep = commitKeeps(c, current);
-      await during(current, keep);
-      return await later(() => transaction(() => landRow(c, keep)));
-    },
-    finishObject(bucket, name, version, metadata) {
-      return later(() => {
-        const changed = run(
-          `update objects set metadata = ?, updated_at = ?
-           where bucket_id = ? and name = ? and version = ? and archived_at is null`,
-          JSON.stringify(metadata),
-          now(),
-          bucket,
-          name,
-          version,
-        ).changes;
-        return changed ? currentRow(bucket, name) : null;
+      return withKeyLock([{ bucket: row.bucket_id, name: row.name }], async () => {
+        const current = await later(() => currentRow(row.bucket_id, row.name));
+        const refusal = commitRefusal(c, current);
+        if (refusal) throw refusal;
+        const keep = commitKeeps(c, current);
+        await during(current, keep);
+        return await later(() =>
+          transaction(() => {
+            const live = currentRow(row.bucket_id, row.name);
+            const lateRefusal = commitRefusal(c, live);
+            if (lateRefusal) throw lateRefusal;
+            return landRow(c, commitKeeps(c, live));
+          })
+        );
       });
     },
-    deleteObjects(bucket, names, _as, version) {
-      return later(() =>
-        deleteRows(
-          names.map((name) => getObject(bucket, name))
-            .filter((row): row is ObjectRow =>
-              row !== null && (version === undefined || row.version === version)
-            ),
-        )
+    finishObject(bucket, name, version, metadata) {
+      return withKeyLock([{ bucket, name }], () =>
+        later(() => {
+          const changed = run(
+            `update objects set metadata = ?, updated_at = ?
+             where bucket_id = ? and name = ? and version = ? and archived_at is null`,
+            JSON.stringify(metadata),
+            now(),
+            bucket,
+            name,
+            version,
+          ).changes;
+          return changed ? currentRow(bucket, name) : null;
+        }));
+    },
+    deleteObjects(bucket, names, _as, version, during) {
+      return withKeyLock(
+        names.map((name) => ({ bucket, name })),
+        async () => {
+          const deleted = await later(() =>
+            deleteRows(
+              names.map((name) => getObject(bucket, name))
+                .filter((row): row is ObjectRow =>
+                  row !== null && (version === undefined || row.version === version)
+                ),
+            )
+          );
+          if (during) await during(deleted);
+          return deleted;
+        },
       );
     },
-    async moveObject(from, to, _as, dryRun, during) {
+    moveObject(from, to, _as, dryRun, during) {
       const rename = (id: string, at: { bucket: string; name: string }) =>
         run(
           "update objects set bucket_id = ?, name = ?, updated_at = ? where id = ?",
@@ -501,24 +549,29 @@ export function sqliteMetaStore(path: string): MetaStore {
           now(),
           id,
         );
-      const source = await later(() => {
-        const source = getObject(from.bucket, from.name);
-        if (!source) return null;
-        if (currentRow(to.bucket, to.name)) {
-          throw new StorageError("duplicate", "The resource already exists");
+      const runMove = async () => {
+        const source = await later(() => {
+          const source = getObject(from.bucket, from.name);
+          if (!source) return null;
+          if (currentRow(to.bucket, to.name)) {
+            throw new StorageError("duplicate", "The resource already exists");
+          }
+          if (!dryRun) rename(source.id, to);
+          return source;
+        });
+        if (!source || dryRun) return source;
+        // The destination's name is taken first, then the bytes copied; a failed copy undoes it.
+        try {
+          await during?.();
+        } catch (err) {
+          await later(() => {
+            if (!currentRow(from.bucket, from.name)) rename(source.id, from);
+          }).catch(() => {});
+          throw err;
         }
-        if (!dryRun) rename(source.id, to);
-        return source;
-      });
-      if (!source || dryRun) return source;
-      // The destination's name is taken first, then the bytes copied; a failed copy undoes it.
-      try {
-        await during?.();
-      } catch (err) {
-        await later(() => rename(source.id, from));
-        throw err;
-      }
-      return await later(() => getObject(to.bucket, to.name));
+        return await later(() => getObject(to.bucket, to.name));
+      };
+      return dryRun ? runMove() : withKeyLock([from, to], runMove);
     },
     listObjects(bucket, query: ListQuery): Promise<ListEntry[]> {
       return later(() => {
@@ -545,67 +598,108 @@ export function sqliteMetaStore(path: string): MetaStore {
     currentRow(bucket, name) {
       return later(() => currentRow(bucket, name));
     },
-    replaceCurrent(row, keep) {
-      return later(() =>
-        transaction(() => {
-          const current = currentRow(row.bucket_id, row.name);
-          if (current && keep) {
-            run("update objects set archived_at = ? where id = ?", now(), current.id);
-          } else if (current) run("delete from objects where id = ?", current.id);
-          return insertObject(row);
-        })
+    replaceCurrent(row, keep, expectedVersion) {
+      return withKeyLock(
+        [{ bucket: row.bucket_id, name: row.name }],
+        () =>
+          later(() =>
+            transaction(() => {
+              const current = currentRow(row.bucket_id, row.name);
+              if (expectedVersion !== undefined && (current?.version ?? null) !== expectedVersion) {
+                throw new StorageError("conflict", "the object changed before the write completed");
+              }
+              if (current && keep) {
+                run("update objects set archived_at = ? where id = ?", now(), current.id);
+              } else if (current) run("delete from objects where id = ?", current.id);
+              return insertObject(row);
+            })
+          ),
       );
     },
-    async deleteCurrentVersion(target, _as, during) {
-      const current = await later(() => {
-        const row = currentRow(target.bucket, target.name);
-        return row && !row.is_delete_marker ? row : null;
+    deleteCurrentVersion(target, _as, during) {
+      return withKeyLock([{ bucket: target.bucket, name: target.name }], async () => {
+        const current = await later(() => {
+          const row = currentRow(target.bucket, target.name);
+          return row && !row.is_delete_marker ? row : null;
+        });
+        if (!current) return null;
+        const keep = target.keep(current);
+        await during(current, keep);
+        return await later(() =>
+          transaction(() => {
+            const live = currentRow(target.bucket, target.name);
+            if (!live || live.id !== current.id || live.version !== current.version) return null;
+            if (keep) {
+              run(
+                "update objects set archived_at = ? where id = ? and version = ?",
+                now(),
+                current.id,
+                current.version,
+              );
+            } else {
+              run(
+                "delete from objects where id = ? and version = ?",
+                current.id,
+                current.version,
+              );
+            }
+            insertObject({
+              bucket_id: target.bucket,
+              name: target.name,
+              owner_id: current.owner_id,
+              version: target.markerVersion,
+              metadata: null,
+              user_metadata: null,
+              is_delete_marker: true,
+              is_versioned: target.isVersioned,
+            });
+            return current;
+          })
+        );
       });
-      if (!current) return null;
-      const keep = target.keep(current);
-      await during(current, keep);
-      return await later(() =>
-        transaction(() => {
-          const live = currentRow(target.bucket, target.name);
-          if (!live || live.id !== current.id || live.version !== current.version) return null;
-          if (keep) {
-            run(
-              "update objects set archived_at = ? where id = ? and version = ?",
-              now(),
-              current.id,
-              current.version,
-            );
-          } else {
-            run(
-              "delete from objects where id = ? and version = ?",
-              current.id,
-              current.version,
-            );
-          }
-          insertObject({
-            bucket_id: target.bucket,
-            name: target.name,
-            owner_id: current.owner_id,
-            version: target.markerVersion,
-            metadata: null,
-            user_metadata: null,
-            is_delete_marker: true,
-            is_versioned: target.isVersioned,
-          });
-          return current;
-        })
-      );
     },
     checkDelete(bucket, name, version) {
       return later(() =>
         version === undefined ? getObject(bucket, name) : byVersion(bucket, name, version)
       );
     },
-    deleteVersion(bucket, name, version) {
-      return later(() => {
-        const row = byVersion(bucket, name, version);
-        if (row) deleteRows([row]);
-        return row;
+    deleteVersion(bucket, name, version, _as, during) {
+      return withKeyLock([{ bucket, name }], async () => {
+        const found = await later(() => {
+          const row = byVersion(bucket, name, version);
+          if (!row) return null;
+          if (!during) {
+            deleteRows([row]);
+            return { row, promoted: null as ObjectRow | null };
+          }
+          if (row.archived_at !== null) {
+            deleteRows([row]);
+            return { row, promoted: null as ObjectRow | null };
+          }
+          const next = one(
+            `select * from objects where bucket_id = ? and name = ? and archived_at is not null
+             and id != ? order by archived_at desc limit 1`,
+            bucket,
+            name,
+            row.id,
+          );
+          return { row, promoted: next ? objectRow(next) : null };
+        });
+        if (!found) return null;
+        if (during) {
+          await during(found.row, found.promoted);
+          if (found.row.archived_at === null) {
+            await later(() =>
+              transaction(() => {
+                deleteRows([found.row]);
+                if (found.promoted) {
+                  run("update objects set archived_at = null where id = ?", found.promoted.id);
+                }
+              })
+            );
+          }
+        }
+        return found.row;
       });
     },
     promoteLatest(bucket, name) {
@@ -703,7 +797,7 @@ export function sqliteMetaStore(path: string): MetaStore {
     leaseResumable(id, offset, lease, until) {
       return later(() => {
         const current = resumable(one("select * from resumable_uploads where id = ?", id));
-        if (!current || current.upload_offset !== offset) return false;
+        if (!current || (offset !== null && current.upload_offset !== offset)) return false;
         return run(
           `update resumable_uploads set lease = ?, lease_until = ?
            where id = ? and (lease is null or lease_until < ?)`,
@@ -727,13 +821,23 @@ export function sqliteMetaStore(path: string): MetaStore {
         ).changes > 0
       );
     },
-    deleteResumable(id) {
-      return later(() => void run("delete from resumable_uploads where id = ?", id));
+    deleteResumable(id, expectedLease) {
+      return later(() =>
+        expectedLease === undefined
+          ? run("delete from resumable_uploads where id = ?", id).changes > 0
+          : run("delete from resumable_uploads where id = ? and lease = ?", id, expectedLease)
+            .changes > 0
+      );
     },
     expiredResumables(at, limit) {
       return later(() =>
-        all("select * from resumable_uploads where expires_at < ? limit ?", at, limit)
-          .map((r) => resumable(r)!)
+        all(
+          `select * from resumable_uploads
+           where expires_at < ? and (lease is null or lease_until < ?) limit ?`,
+          at,
+          at,
+          limit,
+        ).map((r) => resumable(r)!)
       );
     },
     close() {

@@ -106,9 +106,10 @@ function detached<T>(fn: () => T): T {
   return run ? run(fn) : fn();
 }
 
-/** Read + parse the built store once, deriving each entry's `slug`. Missing store → empty. */
+/** Read + parse the built store once, deriving each entry's `slug`. Missing/transient read errors do not poison the cache. */
 function loadStore(): Promise<Record<string, CollectionEntry[]>> {
-  return cache ??= detached(async () => {
+  if (cache) return cache;
+  const p = detached(async () => {
     try {
       const raw = JSON.parse(await Deno.readTextFile(resolvedStorePath())) as Record<
         string,
@@ -128,9 +129,13 @@ function loadStore(): Promise<Record<string, CollectionEntry[]>> {
       }
       return out;
     } catch {
+      // Do not permanently cache `{}` on a missing file or transient read/parse failure.
+      if (cache === p) cache = null;
       return {};
     }
   });
+  cache = p;
+  return p;
 }
 
 /**
@@ -196,9 +201,12 @@ export interface RenderContentOptions {
 /** What {@linkcode renderContent} resolves to: a denext element (the `h()` return type). */
 export type RenderedContent = ReturnType<typeof h>;
 
-/** The collection an entry came from: found by identity in the loaded store. */
+/** The collection an entry came from: prefer exact identity in the loaded store. */
 async function collectionOf(entry: CollectionEntry): Promise<string> {
   const store = await loadStore();
+  for (const [name, list] of Object.entries(store)) {
+    if (list.includes(entry)) return name;
+  }
   for (const [name, list] of Object.entries(store)) {
     if (list.some((e) => e.id === entry.id && e.body === entry.body)) return name;
   }

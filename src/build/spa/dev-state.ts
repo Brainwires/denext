@@ -70,6 +70,8 @@ export interface SpaTargetBuild {
    * and plain (deno bundle) paths are served identically.
    */
   dir: string | null;
+  /** The generation {@linkcode dir} was built for (-1 before the first committed build). */
+  gen: number;
   /**
    * The generation built before the latest one, kept on disk: a page loaded from it still asks
    * for its chunks after a rebuild (esbuild names chunks by content, so the new build may not
@@ -82,6 +84,8 @@ export interface SpaTargetBuild {
   hasStyles: boolean;
   /** The build in flight, if any. */
   building: Promise<string> | null;
+  /** The generation {@linkcode building} is building (-1 when idle). */
+  buildingGen: number;
 }
 
 /** Everything the SPA dev server's stages share. */
@@ -109,11 +113,17 @@ export interface SpaDevState extends DevInspectState {
   unbundled: UnbundledDev | null;
   unbundledReady: Promise<boolean> | null;
   /**
-   * Set on the abort that stops the server: settles once the warm build services and the
-   * unbundled loop's background work have stopped (see dev-watch.ts). The server's `finished`
-   * waits for it.
+   * Set on the abort or server shutdown that stops the server: settles once the warm build
+   * services and the unbundled loop's background work have stopped (see dev-watch.ts). The
+   * server's `finished` waits for it.
    */
   shutdown: Promise<void> | null;
+  /** True once shutdown has begun (blocks late unbundled init and watch flushes). */
+  stopped: boolean;
+  /** Watcher teardown callback registered by `watch()` so `server.shutdown()` can close it. */
+  stopWatch: (() => void) | null;
+  /** In-flight serialized `flushBatch` drain promise, awaited during shutdown. */
+  watchFlush: Promise<void> | null;
   /** The unbundled loop's stylesheet per target, for generation {@linkcode unbundledCssGen}. */
   readonly unbundledCss: Map<Platform, string>;
   unbundledCssGen: number;
@@ -157,6 +167,9 @@ export function createSpaDevState(options: SpaDevServerOptions): SpaDevState {
     unbundled: null,
     unbundledReady: null,
     shutdown: null,
+    stopped: false,
+    stopWatch: null,
+    watchFlush: null,
     unbundledCss: new Map(),
     unbundledCssGen: -1,
     pluginsReady: Promise.resolve(),
@@ -206,10 +219,18 @@ async function buildGeneration(
   await Deno.remove(dir, { recursive: true }).catch(() => {});
   await ensureDir(dir);
   const res = await bundleSpaInto(st.paths, st.entryPath, dir, false, true, platform);
+  // Only commit as the live build if no newer edit invalidated this generation mid-build.
+  if (st.generation !== gen) {
+    if (build.latest !== dir && build.previous !== dir) {
+      await Deno.remove(dir, { recursive: true }).catch(() => {});
+    }
+    return dir;
+  }
   build.hasStyles = res.hasStyles;
   build.previous = build.latest !== dir ? build.latest : build.previous;
   build.latest = dir;
   build.dir = dir;
+  build.gen = gen;
   await pruneGenerations(
     root,
     build.previous ? [name, basename(build.previous)] : [name],
@@ -236,7 +257,15 @@ function spaBuildTarget(st: SpaDevState, platform: Platform): Promise<Platform> 
 function buildOf(st: SpaDevState, platform: Platform): SpaTargetBuild {
   let build = st.builds.get(platform);
   if (!build) {
-    build = { dir: null, previous: null, latest: null, hasStyles: false, building: null };
+    build = {
+      dir: null,
+      gen: -1,
+      previous: null,
+      latest: null,
+      hasStyles: false,
+      building: null,
+      buildingGen: -1,
+    };
     st.builds.set(platform, build);
   }
   return build;
@@ -255,18 +284,47 @@ export async function ensureBuilt(
   st: SpaDevState,
   platform: Platform = "web",
 ): Promise<{ dir: string; previous: string | null; hasStyles: boolean }> {
+  if (st.stopped) return { dir: "", previous: null, hasStyles: false };
   const target = await spaBuildTarget(st, platform);
+  if (st.stopped) return { dir: "", previous: null, hasStyles: false };
   const build = buildOf(st, target);
-  if (build.dir) return { dir: build.dir, previous: build.previous, hasStyles: build.hasStyles };
-  if (!build.building) {
+  let lastDir: string | null = null;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    if (st.stopped) break;
     const gen = st.generation;
-    build.building = st.pluginsReady.then(() => buildGeneration(st, build, gen, target))
+    if (build.dir && build.gen === gen) {
+      return { dir: build.dir, previous: build.previous, hasStyles: build.hasStyles };
+    }
+    if (build.building) {
+      if (build.buildingGen === gen) {
+        lastDir = await build.building;
+        if (build.dir && build.gen === st.generation) {
+          return { dir: build.dir, previous: build.previous, hasStyles: build.hasStyles };
+        }
+        continue;
+      }
+      await build.building.catch(() => {});
+      continue;
+    }
+    const run = st.pluginsReady.then(() => buildGeneration(st, build, gen, target))
       .finally(() => {
-        build.building = null;
+        if (build.building === run) {
+          build.building = null;
+          build.buildingGen = -1;
+        }
       });
+    build.building = run;
+    build.buildingGen = gen;
+    lastDir = await run;
+    if (build.dir && build.gen === st.generation) {
+      return { dir: build.dir, previous: build.previous, hasStyles: build.hasStyles };
+    }
   }
-  const dir = await build.building;
-  return { dir, previous: build.previous, hasStyles: build.hasStyles };
+  return {
+    dir: build.dir ?? build.latest ?? lastDir!,
+    previous: build.previous,
+    hasStyles: build.hasStyles,
+  };
 }
 
 /** Drop every target's build: the next request for each rebuilds it (a source edit). */
@@ -293,15 +351,20 @@ export function broadcastUpdate(st: SpaDevState, urls: string[]): void {
  * ({@linkcode getUnbundledCss}), mirroring the App Router unbundled loop.
  */
 export function ensureUnbundled(st: SpaDevState): Promise<boolean> {
-  return st.unbundledReady ??= (async () => {
-    if (!st.unbundledOptIn) return false;
+  if (st.stopped || st.options.signal?.aborted) return Promise.resolve(false);
+  if (st.unbundledReady) return st.unbundledReady;
+  const p = (async () => {
+    if (!st.unbundledOptIn || st.stopped || st.options.signal?.aborted) return false;
     await st.pluginsReady; // the module graph may import what a prepare step generates
+    if (st.stopped || st.options.signal?.aborted) return false;
     const { paths, entryPath } = st;
     // React Native mode: react-native → react-native-web and the rest of its resolvers run in
     // the loop's dependency bundle; it needs the compat (react→denext) runtime.
     const rn = reactNativeBundleOptions(paths.config, paths.projectDir, true);
     const compat = rn !== null || await detectNextCompat(paths);
+    if (st.stopped || st.options.signal?.aborted) return false;
     const spaInstall = await unbundledSpaInstall(st, rn !== null);
+    if (st.stopped || st.options.signal?.aborted) return false;
     st.unbundled = createUnbundledDev({
       projectDir: paths.projectDir,
       appDir: resolve(entryPath, ".."),
@@ -333,7 +396,12 @@ export function ensureUnbundled(st: SpaDevState): Promise<boolean> {
       onDepsRebuilt: () => broadcastFrame(st, "reload"),
     });
     return true;
-  })();
+  })().catch((err) => {
+    if (st.unbundledReady === p) st.unbundledReady = null;
+    throw err;
+  });
+  st.unbundledReady = p;
+  return p;
 }
 
 /**

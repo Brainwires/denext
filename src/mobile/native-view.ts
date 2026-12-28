@@ -158,8 +158,17 @@ function warnOpaqueAncestor(el: Element): void {
   }
 }
 
+/** Imperative lifecycle phase of a slot, guarding `command()` against unready/unmounted views. */
+type SlotPhase =
+  | { readonly kind: "web" }
+  | { readonly kind: "pending" }
+  | { readonly kind: "native"; readonly plugin: NativeViewsPlugin; readonly viewId: string }
+  | { readonly kind: "error" }
+  | { readonly kind: "unmounted" };
+
 interface Live {
   plugin: NativeViewsPlugin | undefined;
+  phase: SlotPhase;
   /** The native view's id: the slot's id and a count, new for every view made. */
   viewId: string;
   made: number;
@@ -194,11 +203,13 @@ function usePlacement(
     registeredTypes(plugin).then((types) => {
       if (cancelled || !types.includes(type)) return;
       state.live.plugin = plugin;
+      state.live.phase = { kind: "pending" };
       state.setPlacement(resolvePlacement(option, type));
       state.setStatus("pending");
     });
     return () => {
       cancelled = true;
+      state.live.phase = { kind: "web" };
       state.setStatus("web");
       state.setPlacement(null);
     };
@@ -227,6 +238,7 @@ function makeView(
   // A new id per view: a slot re-made before the old view's destroy lands never collides.
   const viewId = reused?.viewId ?? `${state.id}.${++live.made}`;
   live.viewId = viewId;
+  live.phase = { kind: "pending" };
   const stopEvents = onNativeViewEvent(plugin, viewId, (name, data) => live.onEvent?.(name, data));
   if (placement === "under") warnOpaqueAncestor(el);
   const follow = () => {
@@ -240,6 +252,7 @@ function makeView(
       overlay: () => live.overlay as unknown as GeometryElement | null,
       active: () => live.active,
     });
+    live.phase = { kind: "native", plugin, viewId };
     state.setStatus("native");
   };
   if (reused) {
@@ -255,6 +268,7 @@ function makeView(
     };
     const failed = (err: unknown) => {
       if (gone) return;
+      live.phase = { kind: "error" };
       state.setError(messageOf(err));
       state.setStatus("error");
     };
@@ -272,6 +286,7 @@ function makeView(
   }
   return () => {
     gone = true;
+    live.phase = { kind: "unmounted" };
     stopEvents();
     pageTracker(plugin).remove(viewId);
     if (made) parkView(identity, plugin, viewId, placement, used);
@@ -316,6 +331,7 @@ export function useNativeViewSlot(
   const [el, setEl] = useState<Element | null>(null);
   const live = useRef<Live>({
     plugin: undefined,
+    phase: { kind: "web" },
     viewId: "",
     made: 0,
     overlay: null,
@@ -349,9 +365,10 @@ export function useNativeViewSlot(
 
   const command = useCallback(
     (name: string, args: Readonly<Record<string, unknown>> = {}): Promise<unknown> => {
-      const plugin = live.plugin;
-      if (!plugin) return Promise.reject(new Error("the native view is not ready"));
-      return plugin.command({ id: live.viewId, name, args });
+      if (live.phase.kind !== "native") {
+        return Promise.reject(new Error("the native view is not ready"));
+      }
+      return live.phase.plugin.command({ id: live.phase.viewId, name, args });
     },
     [],
   );

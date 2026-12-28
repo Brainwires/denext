@@ -116,7 +116,14 @@ function clientMethods(
       clients.delete(id);
       dropWhere(authorizations, (a) => a.clientId === id);
       dropWhere(consents, (c) => c.clientId === id);
-      dropWhere(links, (l) => l.clientId === id);
+      const sessions: string[] = [];
+      for (const [key, value] of [...links]) {
+        if (value.clientId === id) {
+          sessions.push(value.sessionId);
+          links.delete(key);
+        }
+      }
+      return sessions;
     },
   };
 }

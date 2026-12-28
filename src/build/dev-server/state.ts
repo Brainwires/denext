@@ -39,6 +39,8 @@ export interface CompatBuild {
   gen: number;
   /** The build in flight, if any (a burst of requests in one generation builds once). */
   building: Promise<void> | null;
+  /** The generation {@linkcode building} is building (-1 when idle). */
+  buildingGen: number;
   /** The server loader over its server bundles (null before the first build). */
   load: ModuleLoader | null;
   /**
@@ -47,6 +49,16 @@ export interface CompatBuild {
    */
   clientDir: string | null;
 }
+
+/** Per-platform import-map entry: either in flight for a generation or committed for one. */
+export type PlatformImportsEntry =
+  | {
+    readonly gen: number;
+    readonly phase: "building";
+    readonly promise: Promise<PlatformImportMap>;
+    readonly prevGen?: number;
+  }
+  | { readonly gen: number; readonly phase: "ready"; readonly imports: PlatformImportMap };
 
 /**
  * The bundle cache key of a target's bundle: the route path for web, else the target and the
@@ -302,9 +314,9 @@ export interface DevState extends DevInspectState {
    */
   readonly platformScanner: PlatformScanner;
   /** Each target's client import map (`devPlatformImports`), per generation. */
-  readonly platformImports: Map<Platform, { gen: number; imports: PlatformImportMap }>;
+  readonly platformImports: Map<Platform, PlatformImportsEntry>;
   /** A next-compat app's stylesheet-crawl import map per target (`devStylesheetImports`). */
-  readonly stylesheetImports: Map<Platform, { gen: number; imports: PlatformImportMap }>;
+  readonly stylesheetImports: Map<Platform, PlatformImportsEntry>;
 
   /** Cache Components (opt-in): the `"use cache"` loader wrapper, rebuilt per generation. */
   readonly useCacheEnabled: boolean;
@@ -347,6 +359,10 @@ export interface DevState extends DevInspectState {
   middlewareGen: number;
   /** Loaded at boot (async); `onRequestError` forwards through it once loaded. */
   instrumentation: Instrumentation;
+  /** Disposer returned by `bootScheduledJobs`, invoked on server teardown. */
+  disposeJobs: (() => void) | null;
+  /** True once server teardown has started (suppresses late boot side-effects). */
+  stopped: boolean;
 
   /** Live-reload subscribers. */
   readonly reloadClients: Set<ReadableStreamDefaultController<Uint8Array>>;
@@ -427,6 +443,8 @@ export function createDevState(options: DevServerOptions): DevState {
     middlewareRunner: null,
     middlewareGen: -1,
     instrumentation: {},
+    disposeJobs: null,
+    stopped: false,
     reloadClients: new Set(),
     devEvents: new DevEventLog(),
     ...createDevInspectState(),

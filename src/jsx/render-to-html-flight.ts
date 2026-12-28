@@ -132,6 +132,8 @@ interface Ctx {
   carvedNested?: WeakMap<VNode, CarvedIsland>;
   /** See {@link HtmlFlightOptions.deferValues}. */
   deferred?: DeferredValueSink;
+  /** Active scopes setter backing `dispatcher` so derived child scopes are visible to `useContext`. */
+  setScopes: (s: ProviderScope[]) => void;
   /** Cached DualHost adapter for this ctx (avoids per-host closure allocations). */
   host?: DualHost;
 }
@@ -147,10 +149,11 @@ export async function renderToHtmlFlight(
   node: VNodeChildren,
   options: HtmlFlightOptions = {},
 ): Promise<HtmlFlight> {
-  const scopes: ProviderScope[] = [];
+  let activeScopes: ProviderScope[] = [];
+  const scopes: ProviderScope[] = activeScopes;
   const ids: IdHolder = { scope: rootScope() };
   const effects = { count: 0 };
-  const dispatcher = createSSRDispatcher(scopes, ids, effects);
+  const dispatcher = createSSRDispatcher(() => activeScopes, ids, effects);
   const ctx: Ctx = {
     scopes,
     dispatcher,
@@ -161,6 +164,9 @@ export async function renderToHtmlFlight(
     effects,
     carvedNested: new WeakMap(),
     deferred: options.deferValues,
+    setScopes: (s) => {
+      activeScopes = s;
+    },
   };
   const prev = setDispatcher(dispatcher);
   beginSignalCollection();
@@ -192,14 +198,28 @@ export async function renderToHtmlFlight(
  */
 async function renderRootSettled(node: VNodeChild, ctx: Ctx): Promise<Dual> {
   const rootScope = ctx.ids.scope;
+  const head = ctx.head;
+  const headTags = head?.tags.length ?? 0;
+  const headTitle = head?.title;
   for (;;) {
     try {
       return await renderChildDual(node, ctx);
     } catch (err) {
       if (!isThenable(err)) throw err;
       await err;
+      rootScope.count = 0;
+      rootScope.local = 0;
       ctx.ids.scope = rootScope;
       ctx.islands.length = 0;
+      ctx.carvedNested = new WeakMap();
+      ctx.effects.count = 0;
+      ctx.scopes.length = 0;
+      ctx.insideIsland = false;
+      ctx.host = undefined;
+      if (head) {
+        head.tags.length = headTags;
+        head.title = headTitle;
+      }
     }
   }
 }
@@ -297,7 +317,10 @@ async function renderErrorBoundaryDual(props: Record<string, unknown>, ctx: Ctx)
   const rendered = await renderErrorBoundaryWith(props, ctx.ids, {
     render: (children) => renderChildrenDual(children, ctx),
     renderFallback: (child) => renderChildDual(child, ctx),
-    activate: () => setDispatcher(ctx.dispatcher),
+    activate: () => {
+      ctx.setScopes(ctx.scopes);
+      setDispatcher(ctx.dispatcher);
+    },
   });
   return dualBoundary(props, rendered);
 }
@@ -318,6 +341,7 @@ function renderComponentDual(
   const { parent, scope } = pushScope(ctx.ids);
   let res: Dual | Promise<Dual>;
   try {
+    ctx.setScopes(ctx.scopes);
     setDispatcher(ctx.dispatcher);
     const ref = clientRefOf(type);
     if (ref) {
@@ -361,9 +385,12 @@ function renderIslandDual(
     insideIsland: ctx.insideIsland ?? false,
     carvedNested: ctx.carvedNested ?? new WeakMap(),
     recordIsland: (island) => ctx.islands.push(island),
-    renderChild: (child) => renderChildDual(child, insideCtx),
-    serializeValue: (value) => serializeValue(value, ctx),
-    flightChildren: (children) => flightOfChildren(children, ctx),
+    renderChild: (child, s) =>
+      renderChildDual(child, s === ctx.scopes ? insideCtx : { ...insideCtx, scopes: s }),
+    serializeValue: (value, s) =>
+      serializeValue(value, s === ctx.scopes ? ctx : { ...ctx, scopes: s, host: undefined }),
+    flightChildren: (children, s) =>
+      flightOfChildren(children, s === ctx.scopes ? ctx : { ...ctx, scopes: s, host: undefined }),
   };
   return renderClientIsland(renderer, node, type, ref, props, prefix, ctx.scopes, ctx.head);
 }
@@ -379,7 +406,10 @@ function renderIslandDual(
 function walkerOf(ctx: Ctx): FlightWalker {
   return {
     ids: ctx.ids,
-    activate: () => setDispatcher(ctx.dispatcher),
+    activate: (s) => {
+      ctx.setScopes(s);
+      setDispatcher(ctx.dispatcher);
+    },
     carvedNested: ctx.carvedNested,
     serializeProps: (props, scopes) =>
       serializeFlightProps(props, (v) => serializeValue(v, { ...ctx, scopes, host: undefined })),

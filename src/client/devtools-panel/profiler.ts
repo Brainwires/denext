@@ -346,7 +346,13 @@ export function renderProfilerTab(ctx: PanelCtx): void {
     detailPane.append(el(doc, "div", S.empty, text));
     return;
   }
-  const selectedIndex = state.profilerCommit ?? commits[commits.length - 1].index;
-  renderCommitStrip(ctx, commits, selectedIndex);
-  renderCommit(ctx, commits.find((c) => c.index === selectedIndex) as CommitSummary);
+  const selected =
+    (state.profilerCommit !== null
+      ? commits.find((c) => c.index === state.profilerCommit)
+      : undefined) ?? commits[commits.length - 1];
+  if (state.profilerCommit !== null && selected.index !== state.profilerCommit) {
+    state.profilerCommit = null;
+  }
+  renderCommitStrip(ctx, commits, selected.index);
+  renderCommit(ctx, selected);
 }

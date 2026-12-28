@@ -225,8 +225,10 @@ async function pendingOf(
   const live = await pendingSessionLive(ctx.config, {
     user: pending.user,
     provider: pending.provider,
+    amr: pending.amr ?? ["ext"],
     expiresAt: pending.expiresAt,
     authTime: pending.authTime,
+    ...(typeof pending.authTimeMs === "number" ? { authTimeMs: pending.authTimeMs } : {}),
   });
   return live ? pending : null;
 }

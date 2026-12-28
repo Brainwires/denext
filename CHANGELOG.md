@@ -8,6 +8,23 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- **CLI Toolchain Lock-Order Isolation (`self-exec.ts`, `runtime-channel.ts`, `runtime-revocations.ts`)**: Isolated concurrent runtime update notice checks (`.channel.lock` / `.revocations.lock`, rank 6) from toolchain installation (`Deno toolchain cache`, rank 3/4) in separate `lockTask` frames so fresh installs never fail with a false lock-order violation.
+
+## [5.3.0] - 2026-12-28
+
+### Added
+
+- **Embedded Child WebView Autoplay Gating, Native Background Color & Media Playback Suspension (`denext/desktop/window`)**: Added `autoplayPolicy?: "allow" | "user-gesture" | "no-audio"` and `backgroundColor?: string` (`"#rgb"`, `"#rrggbb"`, `"#rrggbbaa"`, `"transparent"`) to `CreateWebViewOptions`, `pauseAllMediaPlayback()` and `setMediaPlaybackSuspended(boolean)` to `WebViewHandle`, and `autoplayPolicy` / `backgroundColor` / `mediaPlaybackSuspension` to `WebViewCapabilities` (backed by Laufey v0.20.0 API 73 across macOS WKWebView, Windows WebView2, Linux WebKitGTK, and CEF).
+- **Bundled `3.0.0-denext.54` Runtime & Lean `denort-slim` Standalone Binaries**: Pinned and published `denext-runtime-v3.0.0-denext.54` (Laufey v0.20.0 API 73, `denort-slim` archives pinned and SLSA-attested alongside `denort`) and wired `denext build --compile` to pass verified `DENORT_SLIM_BIN` + `DENORT_BIN` so `deno compile` automatically selects the ~15–20 MB smaller `denort-slim` binary when optional extensions (WebGPU/FFI/WebRTC/KV/cron/telemetry) are unused.
+- **Standalone `@denext/drive` Workspace Package**: Extracted the CDP UI driver (`packages/drive/`) with zero imports into core `src/` and isolated tests (`packages/drive/tests/drive.test.ts`).
+- **Fast Affected-Test Runner & Input-Closure Release Gate**: Added reverse-dependency module-graph selection (`deno task test:affected [--unit]`) for fast `development` push CI (~95 s `check` job) and input-closure ancestor carry-forward (`deno task release:gate [--dispatch]`) in `scripts/release-ci.ts`.
+
+### Fixed
+
+- **6-Wave Explicit State-Machine Refactoring**: Replaced implicit boolean/timer state machines across auth/backend/server, fiber/SSR/client, build/dev/CLI/MCP, desktop/mobile/UI, navigation/virtualization, and compat layers with explicit discriminated transitions and regression tests.
+
 ## [5.2.1] - 2026-12-24
 
 ### Fixed
@@ -24170,7 +24187,8 @@ reconciler, the router, the middleware runner, **and** the linter together.
   `notFound()`, middleware, client navigation, and the lint plugin — 75 passing.
   Ships a tiny in-memory DOM shim so reconciler tests need no third-party DOM.
 
-[Unreleased]: https://github.com/Brainwires/denext/compare/v5.2.1...development
+[Unreleased]: https://github.com/Brainwires/denext/compare/v5.3.0...development
+[5.3.0]: https://jsr.io/@denext/denext@5.3.0
 [5.2.1]: https://jsr.io/@denext/denext@5.2.1
 [5.2.0]: https://jsr.io/@denext/denext@5.2.0
 [5.1.1]: https://jsr.io/@denext/denext@5.1.1

@@ -9,6 +9,7 @@ import type { CommandContext, CommandSpec } from "../command.ts";
 import {
   commandCwd,
   denoGlobalArgs,
+  relayingSignals,
   spawnDenoAndExit,
   spawnDenoExplainedAndExit,
 } from "../shared.ts";
@@ -51,8 +52,8 @@ function runDenoExplained(sub: string, ctx: CommandContext, json = false): Promi
 
 export { coverageDir };
 
-/** Run one `deno` argument list in `cwd`, inheriting the terminal; its exit code. */
-async function runDenoStep(args: string[], cwd: string): Promise<number> {
+/** Run one `deno` argument list in `cwd`, inheriting the terminal and relaying signals. */
+async function runDenoStep(args: string[], cwd: string): Promise<Deno.CommandStatus> {
   const child = new Deno.Command(denoExecutable(), {
     args,
     cwd,
@@ -60,7 +61,12 @@ async function runDenoStep(args: string[], cwd: string): Promise<number> {
     stdout: "inherit",
     stderr: "inherit",
   }).spawn();
-  return (await child.status).code;
+  return await relayingSignals(child);
+}
+
+/** Whether a child ended because of a termination signal (Unix 128+N or `signal !== null`). */
+function endedBySignal(status: Deno.CommandStatus): boolean {
+  return status.signal !== null || status.code >= 128;
 }
 
 /**
@@ -79,8 +85,16 @@ async function runTests(ctx: CommandContext): Promise<never> {
   }
   if (plan.clean) await clearCoverageProfiles(join(cwd, plan.clean)).catch(() => {});
   let code = 0;
-  for (const pass of plan.passes) code = (await runDenoStep(pass, cwd)) || code;
-  for (const report of plan.report) code = (await runDenoStep(report, cwd)) || code;
+  for (const pass of plan.passes) {
+    const status = await runDenoStep(pass, cwd);
+    if (endedBySignal(status)) Deno.exit(status.code);
+    code = status.code || code;
+  }
+  for (const report of plan.report) {
+    const status = await runDenoStep(report, cwd);
+    if (endedBySignal(status)) Deno.exit(status.code);
+    code = status.code || code;
+  }
   Deno.exit(code);
 }
 

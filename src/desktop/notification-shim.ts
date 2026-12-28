@@ -253,9 +253,18 @@ export function installDesktopNotificationShim(
           body: self.body,
           ...(self.silent === true ? { silent: true } : {}),
         }).then(
-          () => fire(this, "show"),
           () => {
-            if (live.get(key) === this) live.delete(key);
+            if (live.get(key) !== this) {
+              // Closed while `webShow` was in flight: make sure the OS does not keep a zombie copy
+              // (unless a newer notification replaced the same tag).
+              if (!live.has(key)) void rpc("webClose", { key }).catch(() => {});
+              return;
+            }
+            fire(this, "show");
+          },
+          () => {
+            if (live.get(key) !== this) return;
+            live.delete(key);
             fire(this, "error");
           },
         );

@@ -134,8 +134,17 @@ function getTracker(): Tracker {
     visible: false,
     lastFocused: null,
   };
-  t.events = createEmitter<NamedEvent>((emit) =>
-    onKeyboardChange((state: MobileKeyboardState) => {
+  t.events = createEmitter<NamedEvent>((emit) => {
+    let didTimer: ReturnType<typeof setTimeout> | undefined;
+    let gen = 0;
+    let stopped = false;
+    const clearDid = () => {
+      if (didTimer !== undefined) {
+        clearTimeout(didTimer);
+        didTimer = undefined;
+      }
+    };
+    const stop = onKeyboardChange((state: MobileKeyboardState) => {
       const duration = state.animationDuration ?? 0;
       const data: KeyboardEventData = {
         ...initialData(),
@@ -143,15 +152,33 @@ function getTracker(): Tracker {
         duration,
       };
       if (state.visible === t.visible && !state.visible) return;
+      clearDid();
+      const myGen = ++gen;
       const showing = state.visible;
       t.visible = showing;
       t.last = data;
       emit({ name: showing ? "keyboardWillShow" : "keyboardWillHide", data });
-      const did = () => emit({ name: showing ? "keyboardDidShow" : "keyboardDidHide", data });
-      if (duration > 0) setTimeout(did, duration);
-      else did();
-    })
-  );
+      if (stopped || myGen !== gen) return;
+      const did = () => {
+        if (stopped || myGen !== gen) return;
+        emit({ name: showing ? "keyboardDidShow" : "keyboardDidHide", data });
+      };
+      if (duration > 0) {
+        didTimer = setTimeout(() => {
+          didTimer = undefined;
+          did();
+        }, duration);
+      } else {
+        did();
+      }
+    });
+    return () => {
+      stopped = true;
+      gen++;
+      clearDid();
+      stop();
+    };
+  });
   tracker = t;
   return t;
 }
@@ -409,48 +436,70 @@ function ease(t: number): number {
  * unknown), then `onEnd`. Returns the unsubscribe.
  */
 function watchKeyboardMotion(get: () => KeyboardHandler): () => void {
-  let from = 0;
+  let currentHeight = 0;
+  let peak = 0;
   let frame: number | undefined;
+  let gen = 0;
+  let disposed = false;
   const raf = (globalThis as { requestAnimationFrame?: (cb: (t: number) => void) => number })
     .requestAnimationFrame;
   const caf = (globalThis as { cancelAnimationFrame?: (id: number) => void }).cancelAnimationFrame;
+  const cancelFrame = () => {
+    if (frame !== undefined) {
+      caf?.(frame);
+      frame = undefined;
+    }
+  };
   const stop = onKeyboardChange((state) => {
+    if (disposed) return;
+    cancelFrame();
+    const myGen = ++gen;
     const to = state.visible ? state.height : 0;
     const duration = state.animationDuration ?? 0;
-    const max = Math.max(from, to) || 1;
+    if (to > 0) peak = Math.max(peak, to);
+    const max = Math.max(peak, currentHeight, to) || 1;
     const event = (height: number): NativeEvent => ({
       height,
       progress: Math.max(0, Math.min(1, height / max)),
       duration,
       target: -1,
     });
-    if (frame !== undefined) caf?.(frame);
-    frame = undefined;
-    const start = from;
-    from = to;
+    const start = currentHeight;
     get().onStart?.(event(to));
+    if (disposed || myGen !== gen) return;
     if (duration <= 0 || typeof raf !== "function") {
+      currentHeight = to;
+      if (to === 0) peak = 0;
       get().onMove?.(event(to));
+      if (disposed || myGen !== gen) return;
       get().onEnd?.(event(to));
       return;
     }
     let t0: number | undefined;
     const step = (stamp: number) => {
+      if (disposed || myGen !== gen) return;
       const now = typeof stamp === "number" ? stamp : Date.now();
       t0 ??= now;
       const t = Math.min(1, (now - t0) / duration);
       const height = start + (to - start) * ease(t);
+      currentHeight = height;
       get().onMove?.(event(height));
-      if (t < 1) frame = raf(step);
-      else {
+      if (disposed || myGen !== gen) return;
+      if (t < 1) {
+        frame = raf(step);
+      } else {
         frame = undefined;
+        currentHeight = to;
+        if (to === 0) peak = 0;
         get().onEnd?.(event(to));
       }
     };
     frame = raf(step);
   });
   return () => {
-    if (frame !== undefined) caf?.(frame);
+    disposed = true;
+    gen++;
+    cancelFrame();
     stop();
   };
 }
@@ -1166,12 +1215,22 @@ export function KeyboardAwareScrollView(props: KeyboardAwareScrollViewProps): VN
   const latest = useRef({ bottomOffset, enabled });
   latest.current = { bottomOffset, enabled };
   useEffect(() => {
+    let revealTimer: ReturnType<typeof setTimeout> | undefined;
     const reveal = () => {
       if (latest.current.enabled) revealFocused(node.current, latest.current.bottomOffset);
     };
     const stop = onKeyboardChange((state) => {
       setCovered(state.visible ? coveredPx() || state.height : 0);
-      if (state.visible) setTimeout(reveal, 0);
+      if (revealTimer !== undefined) {
+        clearTimeout(revealTimer);
+        revealTimer = undefined;
+      }
+      if (state.visible) {
+        revealTimer = setTimeout(() => {
+          revealTimer = undefined;
+          reveal();
+        }, 0);
+      }
     });
     const doc = (globalThis as {
       document?: {
@@ -1181,6 +1240,7 @@ export function KeyboardAwareScrollView(props: KeyboardAwareScrollViewProps): VN
     }).document;
     doc?.addEventListener?.("focusin", reveal);
     return () => {
+      if (revealTimer !== undefined) clearTimeout(revealTimer);
       stop();
       doc?.removeEventListener?.("focusin", reveal);
     };

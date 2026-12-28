@@ -71,8 +71,8 @@ export interface ConcurrentHost {
   resume(): void;
   /** Schedule a transition macrotask flush. */
   flush(): void;
-  /** Interrupt an in-flight concurrent render and re-queue its transition lane. */
-  abandon(): void;
+  /** Interrupt an in-flight concurrent render; requeues its transition lane when `requeue` is true. */
+  abandon(requeue?: boolean): void;
   /** Cancel a scheduled transition macrotask and reclaim an in-flight slice (flushSync). */
   reclaim(): void;
   /** Fire queued transition completion callbacks. */
@@ -121,11 +121,12 @@ export interface ConcurrentBridge {
 
 // The render entry point this module drives. It lives in the work loop, above this
 // module, and is injected once by `root.ts` so the fiber module graph stays acyclic.
-let renderRootImpl: (handle: RootHandle, lanes: number) => void = null!;
+let renderRootImpl: (handle: RootHandle, lanes: number, allowViewTransition?: boolean) => void =
+  null!;
 
 /** Wire the work loop's entry points (called once, at module init, by `root.ts`). */
 export function setFlushHandlers(
-  renderRoot: (handle: RootHandle, lanes: number) => void,
+  renderRoot: (handle: RootHandle, lanes: number, allowViewTransition?: boolean) => void,
   _beginConcurrentRender?: () => void,
   _resumeConcurrent?: () => void,
 ): void {
@@ -287,9 +288,11 @@ export function scheduleSyncFlush(): void {
 }
 
 /** Render every root with pending work in `lanes`, to completion (never yields). */
-export function flushRoots(lanes: number): void {
+export function flushRoots(lanes: number, allowViewTransition = true): void {
   for (const handle of activeRoots) {
-    if ((handle.pendingLanes & lanes) !== NoLane) renderRootImpl(handle, lanes);
+    if ((handle.pendingLanes & lanes) !== NoLane) {
+      renderRootImpl(handle, lanes, allowViewTransition);
+    }
   }
 }
 
@@ -317,9 +320,9 @@ export function settleTransitions(): void {
   concurrent?.settle();
 }
 
-/** Interrupt an in-flight concurrent transition render and reschedule it. */
-function abandonConcurrent(): void {
-  concurrent?.abandon();
+/** Interrupt an in-flight concurrent transition render (and reschedule it unless `requeue` is false). */
+export function abandonConcurrent(requeue = true): void {
+  concurrent?.abandon(requeue);
 }
 
 /** Cancel any scheduled transition macrotask and reclaim an in-flight slice (`flushSync`). */

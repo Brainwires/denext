@@ -335,6 +335,7 @@ async function completeCallback(
   if (gotrue) return gotrue;
   const providerError = params.get("error");
   if (providerError) {
+    await clearTx(ctx);
     return await refuseProviderError(ctx, provider.id, providerError);
   }
 

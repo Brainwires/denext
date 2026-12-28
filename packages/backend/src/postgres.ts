@@ -92,11 +92,15 @@ export function openPostgres(
   if (options.sql) {
     if (!options.directUrl) return { slot: { sql: options.sql, rls }, owned: false };
     // Yours stays open: closing the pair closes only the direct connection it opened.
-    const direct = postgresClient(options.directUrl, "backend({ postgres })");
-    return {
-      slot: { sql: withDirectConnection(options.sql, direct, { pooled: false }), rls },
-      owned: true,
-    };
+    try {
+      const direct = postgresClient(options.directUrl, "backend({ postgres })");
+      return {
+        slot: { sql: withDirectConnection(options.sql, direct, { pooled: false }), rls },
+        owned: true,
+      };
+    } catch (error) {
+      return { slot: { error: error as Error }, owned: false };
+    }
   }
   const url = options.url ?? env("DATABASE_URL");
   if (!url) {
@@ -105,13 +109,15 @@ export function openPostgres(
       owned: false,
     };
   }
+  let pooled: SqlClient | undefined;
   try {
-    const pooled = postgresClient(url, "backend({ postgres })");
+    pooled = postgresClient(url, "backend({ postgres })");
     const sql = directUrl
       ? withDirectConnection(pooled, postgresClient(directUrl, "backend({ postgres })"))
       : pooled;
     return { slot: { sql, rls }, owned: true };
   } catch (error) {
+    pooled?.close().catch(() => {});
     return { slot: { error: error as Error }, owned: false };
   }
 }

@@ -59,8 +59,18 @@ function cssOnly(changedPaths: string[]): boolean {
  * ON an unbundled route that changed structurally (propagated to the route entry) needs a
  * full reload.
  */
-async function applyUnbundledChange(st: DevState, changedPaths: string[]): Promise<void> {
+async function applyUnbundledChange(
+  st: DevState,
+  changedPaths: string[],
+  depsInvalidated?: Promise<boolean>,
+): Promise<void> {
   const unbundled = getUnbundled(st);
+  // Await async dependency invalidation (e.g. expo-router route set change) BEFORE computing
+  // HMR vs reload so `refreshDeps()` observes the invalidated `npmBuiltSig`.
+  if (depsInvalidated && await depsInvalidated) {
+    broadcast(st, "reload");
+    return;
+  }
   const { updates, reload, unknownOnly } = unbundled.onChange(changedPaths);
   // React Native mode: an edit importing a name its dependency bundle lacks rebuilds it, and the
   // rebuild reloads the page — a hot-swap now would link against the old bundle.
@@ -99,6 +109,7 @@ function bumpGeneration(st: DevState): void {
  * reload the page.
  */
 function applyPlatformFilesChange(st: DevState): void {
+  if (st.options.signal?.aborted) return;
   bumpGeneration(st);
   st.unbundled?.invalidateTransforms();
   broadcast(st, "reload");
@@ -110,6 +121,7 @@ function applyPlatformFilesChange(st: DevState): void {
  * full reload.
  */
 function applyChanges(st: DevState, changedPaths: string[]): void {
+  if (st.options.signal?.aborted) return;
   // Before the new generation's loaders exist: each edited module (and its importers) renders
   // as a fresh copy from now on.
   st.devCopies.markEdited(changedPaths);
@@ -117,14 +129,21 @@ function applyChanges(st: DevState, changedPaths: string[]): void {
   typeCheck(st, changedPaths);
   // React Native mode: a changed dependency manifest drops the dependency bundle (the reload
   // such an edit gets rebuilds it).
-  void st.unbundled?.depsInvalidated(changedPaths);
-  if (cssOnly(changedPaths)) broadcast(st, "css");
-  else if (st.unbundledActive && refreshable(st, changedPaths)) {
-    void applyUnbundledChange(st, changedPaths).catch((err) => {
-      console.warn(`denext: hot update failed, reloading — ${err}`);
-      broadcast(st, "reload");
-    });
+  const depsInvalidated = st.unbundled?.depsInvalidated(changedPaths);
+  if (cssOnly(changedPaths)) {
+    if (depsInvalidated) trackBackground(st, Promise.resolve(depsInvalidated).then(() => {}));
+    broadcast(st, "css");
+  } else if (st.unbundledActive && refreshable(st, changedPaths)) {
+    trackBackground(
+      st,
+      applyUnbundledChange(st, changedPaths, depsInvalidated).catch((err) => {
+        if (st.options.signal?.aborted) return;
+        console.warn(`denext: hot update failed, reloading — ${err}`);
+        broadcast(st, "reload");
+      }),
+    );
   } else {
+    if (depsInvalidated) trackBackground(st, Promise.resolve(depsInvalidated).then(() => {}));
     // Bundled path: source-only edits Fast-Refresh (whole route entry); everything else
     // (assets/middleware/server) needs a full reload.
     broadcast(st, refreshable(st, changedPaths) ? "refresh" : "reload");
@@ -253,7 +272,9 @@ async function watchWorkspaceMembers(
   st: DevState,
   onEdit: (paths: string[]) => void,
 ): Promise<void> {
-  for (const dir of await workspaceMemberDirs(st.paths.projectDir)) {
+  const dirs = await workspaceMemberDirs(st.paths.projectDir);
+  if (st.options.signal?.aborted) return;
+  for (const dir of dirs) {
     watchProjectStructure(dir, () => {}, st.options.signal, onEdit);
   }
 }
@@ -308,19 +329,27 @@ export async function watch(st: DevState): Promise<void> {
     // left its context behind (stock Deno).
     debounce = setTimeout(() => {
       debounce = undefined;
-      if (closed) return;
+      if (closed || st.options.signal?.aborted) return;
       outsideLockTasks(() => {
         const changedPaths = changed;
         changed = [];
         // Regenerate any plugin prepare outputs whose watch globs matched FIRST (awaited), so the
         // reload the change set triggers serves freshly generated types/store — then apply the
         // set. Under the build-dir lock: this is one dev rebuild's codegen into `.denext/`.
-        void withBuildDirLock(
-          st.paths.projectDir,
-          () => runMatchingPrepareSteps(prepareContext(st), changedPaths),
-        )
-          .catch(() => false)
-          .finally(() => handleChangeSet(st, configBasenames, changedPaths));
+        // Tracked on `st.background` so `server.finished` waits for the lock release and never
+        // races with a caller removing the project dir right after abort.
+        trackBackground(
+          st,
+          withBuildDirLock(
+            st.paths.projectDir,
+            () => runMatchingPrepareSteps(prepareContext(st), changedPaths),
+          )
+            .catch(() => false)
+            .then(() => {
+              if (closed || st.options.signal?.aborted) return;
+              handleChangeSet(st, configBasenames, changedPaths);
+            }),
+        );
       });
     }, 60);
   };

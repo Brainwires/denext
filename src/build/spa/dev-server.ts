@@ -6,7 +6,7 @@ import { compressEncodings, compressOrPassThrough } from "../../server/compress.
 import { displayHost, serveWithPortFallback } from "../../server/serve-utils.ts";
 import { createSpaDevHandler } from "./dev-handler.ts";
 import { createSpaDevState, type SpaDevServerOptions } from "./dev-state.ts";
-import { watch } from "./dev-watch.ts";
+import { shutdownSpaDev, watch } from "./dev-watch.ts";
 import { startSpaDevPlugins } from "./dev-plugins.ts";
 import { removeDevInfo, writeDevInfo } from "../dev-server/dev-info.ts";
 import { withDevTokenGate, withDevTokenParam } from "../dev-server/dev-token.ts";
@@ -48,12 +48,13 @@ export function startSpaDevServer(options: SpaDevServerOptions): Deno.HttpServer
     withDevTokenGate(serve, options.devToken),
   );
   const cleanup = () => removeDevInfo(outDir);
-  options.signal?.addEventListener("abort", cleanup, { once: true });
-  server.finished.then(cleanup);
-  // A stopped server is finished once its shutdown has stopped the esbuild service and the
-  // unbundled loop's background work (a graph crawl still transforming) has settled: a caller
-  // (a test under Deno's sanitizers) must not see a child process still running after it.
-  return Object.assign(server, {
-    finished: server.finished.then(() => st.shutdown ?? undefined),
+  if (options.signal?.aborted) cleanup();
+  else options.signal?.addEventListener("abort", cleanup, { once: true });
+  // A stopped server is finished once its watcher, SSE clients, esbuild service and unbundled
+  // background work have all settled — whether stopped via `options.signal` OR `server.shutdown()`.
+  const finished = server.finished.then(async () => {
+    cleanup();
+    await shutdownSpaDev(st);
   });
+  return Object.assign(server, { finished });
 }

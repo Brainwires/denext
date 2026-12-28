@@ -686,6 +686,23 @@ async function deletePasskeys(
  * @param userId The account whose access is retired.
  * @param reason The `apiTokenRevoked` reason.
  */
+/** Run every eviction/revocation step so a failure in one never leaves later ones skipped. */
+async function runAllEvictions(steps: Array<() => Promise<void>>): Promise<void> {
+  let firstError: unknown;
+  let failed = false;
+  for (const step of steps) {
+    try {
+      await step();
+    } catch (error) {
+      if (!failed) {
+        failed = true;
+        firstError = error;
+      }
+    }
+  }
+  if (failed) throw firstError;
+}
+
 export async function evictUnprovenAccess(
   config: AuthConfig,
   options: ResolvedAuthOptions,
@@ -693,11 +710,13 @@ export async function evictUnprovenAccess(
   userId: string,
   reason: ApiTokenRevokedReason = "email_verified",
 ): Promise<void> {
-  await retirePassword(options, adapter, userId);
-  await retireSecondFactor(config, adapter, userId);
-  await deletePasskeys(config, adapter, userId);
-  await revokeApiTokens(options, adapter, userId, reason);
-  await revokeUserSessions(options, userId);
+  await runAllEvictions([
+    () => revokeUserSessions(options, userId),
+    () => revokeApiTokens(options, adapter, userId, reason),
+    () => retirePassword(options, adapter, userId),
+    () => retireSecondFactor(config, adapter, userId),
+    () => deletePasskeys(config, adapter, userId),
+  ]);
 }
 
 /**
@@ -785,14 +804,18 @@ export async function resetPassword(
   // everything set up without that proof (and its sessions revoked) before it is marked
   // verified, exactly as a first email sign-in would.
   const wasVerified = isVerified(user.emailVerified);
+  // Hash the new password before mutating the account so a hasher failure leaves nothing half-done.
+  const hash = await options.hasher.hash(input.password);
   const owner = await markVerified(config, options, adapter, user);
-  // (An unverified account's passkeys went with the eviction above.)
-  if (wasVerified) await deletePasskeys(config, adapter, user.id);
-  await adapter.setCredential!(user.id, await options.hasher.hash(input.password));
+  // (An unverified account's sessions, API tokens and passkeys went with the eviction above.)
   if (wasVerified) {
-    await revokeUserSessions(options, user.id);
-    await revokeApiTokens(options, adapter, user.id, "password_reset");
+    await runAllEvictions([
+      () => revokeUserSessions(options, user.id),
+      () => revokeApiTokens(options, adapter, user.id, "password_reset"),
+      () => deletePasskeys(config, adapter, user.id),
+    ]);
   }
+  await adapter.setCredential!(user.id, hash);
   await emitAuthEvent(options, "passwordReset", { user: owner });
   return { ok: true, user: owner };
 }

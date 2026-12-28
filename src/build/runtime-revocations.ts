@@ -35,6 +35,7 @@
 // none. With no public key compiled in, the whole check is a no-op: no cache read, no fetch.
 
 import { join } from "@std/path";
+import { acquireFileLock, lockTask } from "./file-lock.ts";
 import {
   checkPayloadHeader,
   type EnvGet,
@@ -595,10 +596,28 @@ export async function loadRuntimeRevocations(
   const env = options.env ?? processEnv;
   const mode = options.mode ?? "fetch";
   const keys = checkKeys(mode, env, options.keys);
-  const root = keys === null ? null : cacheRootOf(options, env);
-  if (keys === null || root === null) return NOT_CONFIGURED;
+  if (keys === null) return NOT_CONFIGURED;
   const now = (options.now ?? Date.now)();
-  const held = await readHeld(root, keys, now, options.minSequence);
+  const compiled = options.minSequence ?? RUNTIME_REVOCATION_MIN_SEQUENCE;
+  const root = cacheRootOf(options, env);
+  // Missing cache root must NOT silently disable revocation checks: run network-only when allowed.
+  if (root === null) {
+    if (mode === "cache-only") return result(null, "cache", null);
+    const expired = { list: null as RuntimeRevocationList | null };
+    const budgetMs = options.budgetMs ??
+      (mode === "force" ? REVOCATION_FORCE_BUDGET_MS : REVOCATION_FETCH_BUDGET_MS);
+    const fetched = await fetchVerified(
+      options.urls ?? REVOCATION_URLS,
+      keys,
+      { budgetMs, now, minSequence: compiled, fetch: options.fetch ?? fetch },
+      options.netGranted ?? netGrantedByQuery,
+      expired,
+    );
+    return fetched === null
+      ? result(null, "cache", expired.list)
+      : result(fetched.list, "network", null);
+  }
+  const held = await readHeld(root, keys, now, compiled);
   if (!fetchDue(mode, held.state, now)) return result(held.cached, "cache", held.expired.list);
   const budgetMs = options.budgetMs ??
     (mode === "force" ? REVOCATION_FORCE_BUDGET_MS : REVOCATION_FETCH_BUDGET_MS);
@@ -610,7 +629,7 @@ export async function loadRuntimeRevocations(
     held.expired,
   );
   // A run on test keys (DENEXT_REVOCATION_KEYS_FILE) never writes what a later run reads.
-  if (!env(REVOCATION_KEYS_FILE_ENV)) await record(root, held, now, fetched);
+  if (!env(REVOCATION_KEYS_FILE_ENV)) await record(root, keys, held, now, fetched);
   return fetched === null
     ? result(held.cached, "cache", held.expired.list)
     : result(fetched.list, "network", null);
@@ -649,42 +668,60 @@ async function readHeld(
   const state = await readState(root, keySet);
   const expired = { list: null as RuntimeRevocationList | null };
   const cached = await readCached(root, keys, { now, minSequence: compiled }, expired);
-  const minSequence = Math.max(compiled, replayFloor(cached ?? expired.list, state));
+  const minSequence = Math.max(compiled, replayFloor(cached ?? expired.list));
   return { keySet, state, cached, expired, minSequence } satisfies HeldRevocations;
 }
 
-/** Remember a fetch: the list and its bookkeeping, or (`null`) when it failed. */
-async function record(
+/** Remember a fetch: lock the two-file update so concurrent writers never downgrade `CACHE_FILE`. */
+function record(
   root: string,
+  keys: readonly string[],
   held: HeldRevocations,
   now: number,
   fetched: Fetched | null,
 ): Promise<void> {
-  const base = { schema: 1 as const, keys: held.keySet };
-  if (fetched === null) {
-    const failed: RevocationState = {
-      ...base,
-      sequence: held.minSequence,
-      fetchedAt: held.state?.fetchedAt ?? 0,
-      failedAt: now,
-    };
-    await writeQuietly(root, STATE_FILE, JSON.stringify(failed) + "\n");
-    return;
-  }
-  await writeQuietly(root, CACHE_FILE, fetched.text);
-  const next: RevocationState = { ...base, sequence: fetched.list.sequence, fetchedAt: now };
-  await writeQuietly(root, STATE_FILE, JSON.stringify(next) + "\n");
+  return lockTask(async () => {
+    const lock = await acquireFileLock(join(root, ".revocations.lock"), {
+      mode: "exclusive",
+      rank: 6,
+      description: "runtime revocations cache",
+      timeoutMs: 2_000,
+      onBlocking: () => {},
+      onWarning: () => {},
+    }).catch(() => null);
+    try {
+      const base = { schema: 1 as const, keys: held.keySet };
+      if (fetched === null) {
+        const currentState = await readState(root, held.keySet);
+        const failed: RevocationState = {
+          ...base,
+          sequence: Math.max(held.minSequence, currentState?.sequence ?? 0),
+          fetchedAt: Math.max(held.state?.fetchedAt ?? 0, currentState?.fetchedAt ?? 0),
+          failedAt: now,
+        };
+        await writeQuietly(root, STATE_FILE, JSON.stringify(failed) + "\n");
+        return;
+      }
+      // Re-check disk under the lock: never overwrite a newer verified list with an older one.
+      const expired = { list: null as RuntimeRevocationList | null };
+      const onDisk = await readCached(root, keys, { now, minSequence: 0 }, expired);
+      const diskSeq = (onDisk ?? expired.list)?.sequence ?? 0;
+      if (diskSeq > fetched.list.sequence) return;
+      await writeQuietly(root, CACHE_FILE, fetched.text);
+      const next: RevocationState = { ...base, sequence: fetched.list.sequence, fetchedAt: now };
+      await writeQuietly(root, STATE_FILE, JSON.stringify(next) + "\n");
+    } finally {
+      lock?.release();
+    }
+  });
 }
 
 /**
- * The replay floor: the sequence of the list this machine holds (`held`, verified under the keys
- * in force, expired or not), lowered by the bookkeeping's when that is lower — the unsigned file
- * can never raise it, so a forged `sequence` cannot make every genuine list a replay. No list
- * held: 0.
+ * The replay floor: derived solely from the verified signed list this machine holds (`held`,
+ * expired or not). The unsigned bookkeeping file can never lower or raise it. No list held: 0.
  */
-function replayFloor(held: RuntimeRevocationList | null, state: RevocationState | null): number {
-  if (held === null) return 0;
-  return Math.min(held.sequence, state?.sequence ?? held.sequence);
+function replayFloor(held: RuntimeRevocationList | null): number {
+  return held === null ? 0 : held.sequence;
 }
 
 /** A configured {@linkcode LoadedRevocations}. */

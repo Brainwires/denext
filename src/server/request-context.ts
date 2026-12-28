@@ -1239,16 +1239,28 @@ export interface DraftMode {
  */
 export function draftMode(): AwaitableDraftMode {
   const store = cookies();
-  const token = store.get(DRAFT_COOKIE)?.value;
+  let activeToken = store.get(DRAFT_COOKIE)?.value;
   return awaitable({
-    isEnabled: token !== undefined && draftTokenStore.has(token),
+    get isEnabled(): boolean {
+      return activeToken !== undefined && draftTokenStore.has(activeToken);
+    },
     enable: () => {
+      const ctx = currentContext();
+      if (ctx?.headersCommitted) {
+        // Trigger the committed-headers guard (throws in dev, warns & ignores in prod) without
+        // minting a server token that the client can never receive.
+        store.set(DRAFT_COOKIE, "", { httpOnly: true, path: "/", sameSite: "Lax" });
+        return;
+      }
       const t = newDraftToken();
-      draftTokenStore.add(t);
       store.set(DRAFT_COOKIE, t, { httpOnly: true, path: "/", sameSite: "Lax" });
+      draftTokenStore.add(t);
+      activeToken = t;
     },
     disable: () => {
-      if (token) draftTokenStore.delete(token);
+      const current = activeToken ?? store.get(DRAFT_COOKIE)?.value;
+      if (current) draftTokenStore.delete(current);
+      activeToken = undefined;
       store.delete(DRAFT_COOKIE, { path: "/" });
     },
   });

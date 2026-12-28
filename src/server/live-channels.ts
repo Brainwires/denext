@@ -34,6 +34,22 @@ import { type ChannelLogEntry, compareCursors, isCursor } from "../runtime/chann
 import { inRootContext } from "./root-context.ts";
 import type { LiveError, LiveServerMessage } from "../runtime/live-protocol.ts";
 
+/** An unlogged frame held back with the grant it was published under (re-checked on flush). */
+interface HeldFrame {
+  text: string;
+  grant?: string;
+}
+
+/** Serialized replay state for one subscription (at most one active replay loop). */
+interface ReplayState {
+  /** Active replay loop promise; overlapping callers coalesce onto this loop. */
+  promise: Promise<void>;
+  /** Earlier cursor queued by an overlapping replay request while this loop runs. */
+  queuedFrom?: string;
+  /** Set when a logged live frame arrived while a replay was running. */
+  missed: boolean;
+}
+
 /** One connection's subscription to a (channel, key). */
 export interface ChannelSub {
   /** The channel id. */
@@ -49,18 +65,16 @@ export interface ChannelSub {
    */
   grant?: string;
   /** An unlogged frame held back (back-pressure or pending re-auth); latest wins. */
-  pending?: string;
+  pending?: HeldFrame;
   /** An `ordered` channel's held frames, oldest first (bounded; see `ORDERED_HOLD_LIMIT`). */
-  held?: string[];
+  held?: HeldFrame[];
   /**
    * A logged frame was held back: once it can go, the log is replayed after this cursor (every
    * held publish, not just the latest).
    */
   resumeFrom?: string;
-  /** Replay steps in flight for this sub: a logged live frame meanwhile is left to them. */
-  replaying?: number;
-  /** Bumped when a logged live frame was left to an in-flight replay (it reads again). */
-  missed?: number;
+  /** Active serialized replay state (at most one replay loop runs per subscription). */
+  replay?: ReplayState;
   /** A re-authorization in flight. */
   reauth?: Promise<void>;
   /** This subscription's entry in the fan-out index (so removal is a Set delete, not a scan). */
@@ -196,9 +210,12 @@ export function createChannelHub<C extends ChannelConn>(deps: ChannelHubDeps<C>)
     text: string,
     msg: LiveServerMessage,
     cursor?: string,
+    grant?: string,
+    fromReplay = false,
   ): void => {
+    if (grant !== undefined && grant !== sub.grant) return;
     if (cursor && sub.cursor && compareCursors(cursor, sub.cursor) <= 0) return;
-    if (deferred(conn, subId, sub, text, cursor)) return;
+    if (deferred(conn, subId, sub, text, cursor, grant, fromReplay)) return;
     // No await between this check and `sendFrame`'s own `bufferedAmount` check, so the two
     // reads see the same buffer — a frame that clears this branch is never shed by `sendFrame`
     // (which drops `channel` frames). `fanOut` re-enters `sendTo` per subscriber, so a send that
@@ -217,21 +234,30 @@ export function createChannelHub<C extends ChannelConn>(deps: ChannelHubDeps<C>)
     sub: ChannelSub,
     text: string,
     cursor?: string,
+    grant?: string,
+    fromReplay = false,
   ): boolean => {
-    if (cursor && sub.replaying) {
-      // A replay is reading the log: this publish is in it (logged before it was sent), so the
-      // replay sends it in order — sent now, it would advance the cursor past entries the read
-      // has yet to return, and those would be skipped.
-      sub.missed = (sub.missed ?? 0) + 1;
-      return true;
+    if (cursor && !fromReplay) {
+      if (sub.replay) {
+        // A replay is reading the log: this publish is in it (logged before it was sent), so the
+        // replay sends it in order — sent now, it would advance the cursor past entries the read
+        // has yet to return, and those would be skipped.
+        sub.replay.missed = true;
+        return true;
+      }
+      if (sub.resumeFrom !== undefined) {
+        // Earlier logged entries are waiting to be replayed: do not jump the cursor past them.
+        if (sub.authExpires <= Date.now()) startReauth(conn, subId, sub);
+        return true;
+      }
     }
     if (sub.authExpires <= Date.now()) {
-      hold(sub, text, cursor);
+      hold(sub, text, cursor, grant);
       startReauth(conn, subId, sub);
       return true;
     }
     if (!deps.backPressured(conn)) return false;
-    hold(sub, text, cursor);
+    hold(sub, text, cursor, grant);
     (conn.recoverChannels ??= new Set()).add(subId);
     deps.armRecover(conn);
     return true;
@@ -241,16 +267,16 @@ export function createChannelHub<C extends ChannelConn>(deps: ChannelHubDeps<C>)
    * Hold a frame back: an unlogged one as the sub's `pending` (latest wins); a logged one as the
    * cursor to replay the log from (the first held one's predecessor), so none is lost.
    */
-  const hold = (sub: ChannelSub, text: string, cursor?: string): void => {
+  const hold = (sub: ChannelSub, text: string, cursor?: string, grant?: string): void => {
     if (!cursor && getChannel(sub.channelId)?.ordered) {
       // Every frame, in order: dropping one would lose the changes it carried.
       const held = sub.held ??= [];
-      held.push(text);
+      held.push(grant === undefined ? { text } : { text, grant });
       if (held.length > ORDERED_HOLD_LIMIT) held.splice(0, held.length - ORDERED_HOLD_LIMIT);
       return;
     }
     if (!cursor) {
-      sub.pending = text;
+      sub.pending = grant === undefined ? { text } : { text, grant };
       return;
     }
     sub.resumeFrom ??= sub.cursor ?? (BigInt(cursor) - 1n).toString();
@@ -258,14 +284,33 @@ export function createChannelHub<C extends ChannelConn>(deps: ChannelHubDeps<C>)
 
   /** Send what a sub held back: its unlogged frame, then the log after its resume cursor. */
   const flushHeld = (conn: C, subId: string, sub: ChannelSub): void => {
-    const text = sub.pending;
+    const pending = sub.pending;
     const held = sub.held ?? [];
     const from = sub.resumeFrom;
     sub.pending = sub.resumeFrom = sub.held = undefined;
-    if (text) sendTo(conn, subId, sub, text, { type: "channel", subId, seq: 0, value: null });
+    if (pending && (pending.grant === undefined || pending.grant === sub.grant)) {
+      sendTo(
+        conn,
+        subId,
+        sub,
+        pending.text,
+        { type: "channel", subId, seq: 0, value: null },
+        undefined,
+        pending.grant,
+      );
+    }
     // In order; one deferred again is held again, after any held before it.
     for (const frame of held) {
-      sendTo(conn, subId, sub, frame, { type: "channel", subId, seq: 0, value: null });
+      if (frame.grant !== undefined && frame.grant !== sub.grant) continue;
+      sendTo(
+        conn,
+        subId,
+        sub,
+        frame.text,
+        { type: "channel", subId, seq: 0, value: null },
+        undefined,
+        frame.grant,
+      );
     }
     if (from !== undefined && conn.channelSubs.get(subId) === sub) {
       void replay(conn, subId, sub, from);
@@ -281,49 +326,52 @@ export function createChannelHub<C extends ChannelConn>(deps: ChannelHubDeps<C>)
   /**
    * Send `sub` its key's logged publishes after `since` — only while it is still this
    * connection's live subscription and still authorized (re-checked when the TTL lapsed).
+   * Serialized per subscription so overlapping replay triggers coalesce without dropping frames.
    */
-  const replay = async (conn: C, subId: string, sub: ChannelSub, since: string): Promise<void> => {
+  const replay = (conn: C, subId: string, sub: ChannelSub, since: string): Promise<void> => {
     const history = getChannel(sub.channelId)?.history;
-    if (!history) return;
-    if (!(await whileReplaying(sub, () => replayAllowed(conn, subId, sub)))) return;
-    let from: string | null = since;
-    for (let round = 0; from !== null && round < MAX_REPLAY_ROUNDS; round++) {
-      from = await replayRound(conn, subId, sub, from, history.size);
+    if (!history) return Promise.resolve();
+    if (sub.replay) {
+      if (
+        sub.replay.queuedFrom === undefined || compareCursors(since, sub.replay.queuedFrom) < 0
+      ) {
+        sub.replay.queuedFrom = since;
+      }
+      return sub.replay.promise;
     }
-  };
-
-  /**
-   * One log read of a replay, sent. Returns the cursor to read again from when a live frame was
-   * left to this read, else `null` (done, the sub is gone, or held back: the drain resumes it).
-   */
-  const replayRound = async (
-    conn: C,
-    subId: string,
-    sub: ChannelSub,
-    from: string,
-    size: number,
-  ): Promise<string | null> => {
-    const missed = sub.missed ?? 0;
-    const entries = await whileReplaying(
-      sub,
-      () => channelLog().since(sub.channelId, sub.key, from, size).catch(() => []),
-    );
-    if (!sendEntries(conn, subId, sub, entries)) return null;
-    if ((sub.missed ?? 0) === missed || sub.resumeFrom !== undefined) return null;
-    return sub.cursor ?? from;
-  };
-
-  /**
-   * Run `fn` (a replay's `authorize` or log read) with the sub's logged live frames left to the
-   * replay: one arriving meanwhile is counted in `missed`, and the replay reads again.
-   */
-  const whileReplaying = async <T>(sub: ChannelSub, fn: () => Promise<T>): Promise<T> => {
-    sub.replaying = (sub.replaying ?? 0) + 1;
-    try {
-      return await fn();
-    } finally {
-      sub.replaying -= 1;
-    }
+    const state: ReplayState = { promise: Promise.resolve(), missed: false };
+    sub.replay = state;
+    const run = async (): Promise<void> => {
+      if (!(await replayAllowed(conn, subId, sub))) return;
+      let from: string | null = since;
+      for (let round = 0; from !== null && round < MAX_REPLAY_ROUNDS; round++) {
+        state.missed = false;
+        const entries = await channelLog()
+          .since(sub.channelId, sub.key, from, history.size)
+          .catch(() => []);
+        if (!sendEntries(conn, subId, sub, entries)) return;
+        if (sub.resumeFrom !== undefined) return;
+        const queued = state.queuedFrom;
+        state.queuedFrom = undefined;
+        if (!state.missed && queued === undefined) {
+          from = null;
+          break;
+        }
+        const nextFrom: string = sub.cursor ?? from;
+        from = queued !== undefined && compareCursors(queued, nextFrom) < 0 ? queued : nextFrom;
+      }
+      // Sustained traffic exhausted this replay budget: hand off to drain recovery instead of
+      // silently losing intermediate logged frames.
+      if (from !== null && sub.resumeFrom === undefined && conn.channelSubs.get(subId) === sub) {
+        sub.resumeFrom = from;
+        (conn.recoverChannels ??= new Set()).add(subId);
+        deps.armRecover(conn);
+      }
+    };
+    state.promise = run().finally(() => {
+      if (sub.replay === state) sub.replay = undefined;
+    });
+    return state.promise;
   };
 
   /** May the replay go on? Still this connection's sub, and allowed (re-checked past the TTL). */
@@ -357,7 +405,17 @@ export function createChannelHub<C extends ChannelConn>(deps: ChannelHubDeps<C>)
         continue;
       }
       const text = frameText(subId, 0, e.encoded, e.enc, e.cursor);
-      sendTo(conn, subId, sub, text, { type: "channel", subId, seq: 0, value: null }, e.cursor);
+      sendTo(
+        conn,
+        subId,
+        sub,
+        text,
+        { type: "channel", subId, seq: 0, value: null },
+        e.cursor,
+        e.grant,
+        true,
+      );
+      if (sub.resumeFrom !== undefined) break;
     }
     return true;
   };
@@ -447,7 +505,15 @@ export function createChannelHub<C extends ChannelConn>(deps: ChannelHubDeps<C>)
         continue;
       }
       const text = frameText(subId, ev.seq, ev.encoded ?? "null", ev.enc, cursor);
-      sendTo(conn, subId, sub, text, { type: "channel", subId, seq: ev.seq, value: null }, cursor);
+      sendTo(
+        conn,
+        subId,
+        sub,
+        text,
+        { type: "channel", subId, seq: ev.seq, value: null },
+        cursor,
+        ev.grant,
+      );
     }
   };
 

@@ -418,6 +418,18 @@ export async function stepUpSession(
   if (!live) throw new GoTrueError(401, "session_not_found", "Session not found");
   const families = familiesOf(ctx.config);
   const at = now();
+  // Atomically claim and retire the old family BEFORE minting the stepped-up family so two
+  // concurrent step-up calls against one `aal1` family cannot mint duplicate `aal2` families.
+  // Passing `rotatedAt: 0` also prevents a concurrent refresh in the tiny window before
+  // `revokeNativeSession` from taking the reuse-interval grace path.
+  const claimed = await families.rotateNativeSession(
+    live.family.id,
+    live.family.generation,
+    live.family.expiresAt,
+    { rotatedAt: 0 },
+  );
+  if (!claimed) throw new GoTrueError(401, "session_not_found", "Session not found");
+  await families.revokeNativeSession(live.family.id);
   const { pending: _pending, ...rest } = live.snapshot;
   const snapshot: GoTrueSnapshot = { ...rest, amr: [factor, ...live.snapshot.amr], aal: "aal2" };
   const family: NativeSessionRecord = {
@@ -431,7 +443,6 @@ export async function stepUpSession(
   };
   await families.createNativeSession(family);
   await recordSso(ctx.config, family, snapshot.sso);
-  await families.revokeNativeSession(live.family.id);
   return await sessionJson(ctx, user, family, snapshot, at);
 }
 
@@ -528,7 +539,7 @@ async function olderGeneration(
   const interval = reuseInterval(ctx.options);
   const graced = snapshot && family.revokedAt === undefined && interval > 0 &&
     generation === family.generation - 1 && family.rotatedAt !== undefined &&
-    at - family.rotatedAt <= interval;
+    at >= family.rotatedAt && at - family.rotatedAt <= interval;
   if (graced) return await sessionJson(ctx, user, family, snapshot, family.rotatedAt!);
   await familiesOf(ctx.config).revokeNativeSession(family.id);
   resolveAuthOptions(ctx.config).logger.warn(

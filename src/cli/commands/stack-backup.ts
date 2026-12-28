@@ -345,12 +345,11 @@ async function stageFull(
   return [...RESTORE_STEPS];
 }
 
-/** Write `path` as 0600 through `write`, via a temp name renamed into place. */
+/** Write `path` as 0600 through `write`, via a unique temp name renamed into place. */
 async function finishFile(path: string, write: (tmp: string) => Promise<void>): Promise<void> {
-  const tmp = `${path}.partial`;
+  const tmp = `${path}.${crypto.randomUUID()}.partial`;
   try {
     // Created 0600 before a byte is written: a backup holds the whole database.
-    await Deno.remove(tmp).catch(() => {});
     await Deno.writeFile(tmp, new Uint8Array(), { mode: 0o600, createNew: true });
     await write(tmp);
     if (Deno.build.os !== "windows") await Deno.chmod(tmp, 0o600);
@@ -491,7 +490,9 @@ async function stopApp(
 /** Start the app again (after {@linkcode stopApp}). */
 async function startApp(ctx: CommandContext, dir: string, io: StackIo): Promise<void> {
   const out = await io.docker([...composeArgs(ctx), "start", "web"], dir, true);
-  if (out.code !== 0) io.error(`docker compose start web failed: ${out.stderr.trim()}`);
+  if (out.code !== 0) {
+    throw new Error(`docker compose start web failed: ${out.stderr.trim() || `exit ${out.code}`}`);
+  }
 }
 
 /** A full backup's steps, each file present (storage may be absent). */
@@ -518,8 +519,8 @@ async function restoreFull(
     const path = join(root, step.replace(/\/$/, ""));
     if (step === "storage/") {
       if (app.running) {
-        await startApp(ctx, dir, io);
         app.running = false;
+        await startApp(ctx, dir, io);
       }
       if (await exists(path)) await restoreStorage(ctx, dir, io, source, path);
     } else if (step === "database.dump") {
@@ -653,11 +654,26 @@ export async function restoreAction(ctx: CommandContext, dir: string, io: StackI
       ? await storageSource(ctx, dir, rows, await readEnvFile(dir))
       : { kind: "none" as const };
     const app = { running: await stopApp(ctx, dir, io, rows) };
+    let failed = false;
     try {
       if (kind === "dump") await restoreDump(ctx, dir, io, file);
       else await restoreFull(ctx, dir, io, root, source, app);
+    } catch (error) {
+      failed = true;
+      throw error;
     } finally {
-      if (app.running) await startApp(ctx, dir, io);
+      if (app.running) {
+        app.running = false;
+        if (failed) {
+          try {
+            await startApp(ctx, dir, io);
+          } catch (startErr) {
+            io.error(startErr instanceof Error ? startErr.message : String(startErr));
+          }
+        } else {
+          await startApp(ctx, dir, io);
+        }
+      }
     }
     io.log(`Restored ${file}`);
   } finally {

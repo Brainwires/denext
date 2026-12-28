@@ -144,7 +144,10 @@ export function dynamic<P = Record<string, unknown>>(
     }
     const loaded = use(load());
     if ("error" in loaded) {
-      if (!Loading) throw loaded.error; // no fallback to show it in → the error boundary
+      if (!Loading) {
+        promise = null;
+        throw loaded.error; // no fallback to show it in → the error boundary
+      }
       return h(Loading, {
         error: loaded.error,
         isLoading: false,
@@ -166,7 +169,7 @@ export function dynamic<P = Record<string, unknown>>(
     };
     return h(Suspense, {
       fallback: Loading
-        ? h(LoadingState, { Loading, delay, timeout: options.timeout, retry })
+        ? h(LoadingState, { key: attempt, Loading, delay, timeout: options.timeout, retry })
         : undefined,
       children: h(LazyInner as Component<unknown>, {
         ...(props as VProps),
@@ -193,14 +196,34 @@ export function lazy<P = Record<string, unknown>>(
   loader: () => Promise<{ default: Component<P> }>,
 ): Component<P> {
   let promise: Promise<Component<P>> | null = null;
+  let failed = false;
   function load(): Promise<Component<P>> {
-    if (!promise) promise = Promise.resolve(loader()).then((mod) => mod.default);
+    if (!promise) {
+      failed = false;
+      const p = Promise.resolve().then(loader).then(
+        (mod) => mod.default,
+        (err) => {
+          failed = true;
+          throw err;
+        },
+      );
+      promise = p;
+    }
     return promise;
   }
   // Suspends synchronously via use(); the nearest <Suspense> catches it.
   function LazyComponent(props: P): VNode {
-    const Resolved = use(load());
-    return h(Resolved as Component<unknown>, props as VProps);
+    const p = load();
+    try {
+      const Resolved = use(p);
+      return h(Resolved as Component<unknown>, props as VProps);
+    } catch (err) {
+      if (failed && promise === p) {
+        promise = null;
+        failed = false;
+      }
+      throw err;
+    }
   }
   brand(LazyComponent, REACT_LAZY_TYPE);
   return LazyComponent as Component<P>;

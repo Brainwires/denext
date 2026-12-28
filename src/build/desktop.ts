@@ -186,6 +186,7 @@ export type {
   ClearBrowsingDataOptions,
   ClearBrowsingDataResult,
   CreateWebViewOptions,
+  WebViewAutoplayPolicy,
   WebViewBounds,
   WebViewCaptureClip,
   WebViewCaptureOptions,

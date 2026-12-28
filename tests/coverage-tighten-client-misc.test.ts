@@ -2619,14 +2619,17 @@ Deno.test("pressability: reset on unmount, no onPressOut, idle release, terminat
     m4.handlers()!.onMouseEnter!({});
     advance(30);
     assertEquals(log4, ["hoverIn", "hoverOut"]);
-    // Leave before delayHoverIn completes -> cancels hoverIn timer, schedules hoverOut
+    // Leave before delayHoverIn completes -> cancels hoverIn timer, does not fire spurious hoverOut
     m4.handlers()!.onMouseLeave!({});
     advance(60);
-    assertEquals(log4, ["hoverIn", "hoverOut", "dOut"]);
-    // Enter and let delayHoverIn complete:
+    assertEquals(log4, ["hoverIn", "hoverOut"]);
+    // Enter and let delayHoverIn complete, then leave and let delayHoverOut complete:
     m4.handlers()!.onMouseEnter!({});
     advance(80);
-    assertEquals(log4, ["hoverIn", "hoverOut", "dOut", "dIn"]);
+    assertEquals(log4, ["hoverIn", "hoverOut", "dIn"]);
+    m4.handlers()!.onMouseLeave!({});
+    advance(60);
+    assertEquals(log4, ["hoverIn", "hoverOut", "dIn", "dOut"]);
     m4.unmount();
 
     // 5. Click edge cases: disabled, pointerType, trailing click within & after window, nested target,

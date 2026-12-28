@@ -1,7 +1,7 @@
 // Help text for `denext drive` (implemented in ../drive.ts).
 
 import type { CommandMeta } from "../../lazy-command.ts";
-import { DRIVE_ACTIONS, DRIVE_TARGETS } from "../../../drive/mod.ts";
+import { DRIVE_ACTIONS, DRIVE_TARGETS } from "@denext/drive";
 
 /** `denext drive`. */
 export const driveMeta: CommandMeta = {

@@ -1029,6 +1029,7 @@ function passkeyMethods(
   | "getPasskey"
   | "listPasskeys"
   | "updatePasskey"
+  | "renamePasskey"
   | "deletePasskey"
   | "createPasskeyChallenge"
   | "usePasskeyChallenge"
@@ -1062,6 +1063,13 @@ function passkeyMethods(
         "UPDATE auth_passkeys SET sign_count = ?, backed_up = ?, last_used_at = ? " +
           "WHERE id = ? AND sign_count = ? RETURNING id",
         [update.signCount, update.backedUp ? 1 : 0, update.lastUsedAt, id, fromSignCount],
+      );
+      return updated.length === 1;
+    },
+    renamePasskey(id, name) {
+      const updated = state.db().query(
+        "UPDATE auth_passkeys SET name = ? WHERE id = ? RETURNING id",
+        [name, id],
       );
       return updated.length === 1;
     },

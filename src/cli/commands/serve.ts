@@ -113,25 +113,31 @@ export const devCommand: CommandSpec = {
     markDevelopment();
     await warnDevHeapFlags(paths);
     const controller = new AbortController();
-    installShutdown(controller);
+    const stopTrapping = installShutdown(controller);
     // Shutdown aborts every job run's signal, `runJob()` calls that passed none included.
     controller.signal.addEventListener("abort", abortJobRuns, { once: true });
     const port = portOf(ctx);
-    startDevServer({
-      paths,
-      port: port ?? 3000,
-      hostname: bind.hostname,
-      devToken: bind.devToken,
-      onListen: bind.onListen,
-      allowedDevOrigins: allowed.origins,
-      strictPort: port !== undefined,
-      signal: controller.signal,
-      // The real dev CLI owns this process (one dev server), so it can safely capture the
-      // process console into the dev black box (readable via the `denext mcp` live tools).
-      // Opt out with DENEXT_DEV_CAPTURE_CONSOLE=0 — the buffer is local-readable, so anyone
-      // who logs secrets in dev may prefer to keep console out of it.
-      captureServerConsole: Deno.env.get("DENEXT_DEV_CAPTURE_CONSOLE") !== "0",
-    });
+    try {
+      const server = startDevServer({
+        paths,
+        port: port ?? 3000,
+        hostname: bind.hostname,
+        devToken: bind.devToken,
+        onListen: bind.onListen,
+        allowedDevOrigins: allowed.origins,
+        strictPort: port !== undefined,
+        signal: controller.signal,
+        // The real dev CLI owns this process (one dev server), so it can safely capture the
+        // process console into the dev black box (readable via the `denext mcp` live tools).
+        // Opt out with DENEXT_DEV_CAPTURE_CONSOLE=0 — the buffer is local-readable, so anyone
+        // who logs secrets in dev may prefer to keep console out of it.
+        captureServerConsole: Deno.env.get("DENEXT_DEV_CAPTURE_CONSOLE") !== "0",
+      });
+      void server.finished.finally(stopTrapping);
+    } catch (err) {
+      stopTrapping();
+      throw err;
+    }
   },
 };
 
@@ -287,17 +293,23 @@ export const startCommand: CommandSpec = {
     const dir = projectDir(ctx);
     await applyPatchesAtBoot(dir);
     const controller = new AbortController();
-    installShutdown(controller);
+    const stopTrapping = installShutdown(controller);
     // Shutdown aborts every job run's signal, `runJob()` calls that passed none included.
     controller.signal.addEventListener("abort", abortJobRuns, { once: true });
     const port = portOf(ctx);
-    await startProdServer({
-      projectDir: dir,
-      port: port ?? 3000,
-      hostname: ctx.flags.host as string | undefined,
-      strictPort: port !== undefined,
-      signal: controller.signal,
-      exitAfterShutdown: true, // this process is the server's
-    });
+    try {
+      const server = await startProdServer({
+        projectDir: dir,
+        port: port ?? 3000,
+        hostname: ctx.flags.host as string | undefined,
+        strictPort: port !== undefined,
+        signal: controller.signal,
+        exitAfterShutdown: true, // this process is the server's
+      });
+      void server.finished.finally(stopTrapping);
+    } catch (err) {
+      stopTrapping();
+      throw err;
+    }
   },
 };

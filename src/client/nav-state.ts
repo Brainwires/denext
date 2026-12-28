@@ -89,8 +89,20 @@ export let retainedRoot: Root | null = null;
 export const globalWin = globalThis as {
   __dnxRoot?: Root | null;
   __dnxRootless?: boolean;
+  /** Shared pass-through layout scope wrapper (stable across route bundles for soft nav). */
+  __dnxLayoutScope?: (props: { children?: unknown }) => unknown;
   /** Each evaluated route entry's `main`, by the entry's URL (bundle.ts's `ENTRY_REGISTRATION`). */
   __dnxEntries?: Record<string, () => unknown>;
   /** Set by the dev server's script. */
   __denextDev?: boolean;
 };
+
+/**
+ * Shared pass-through layout scope wrapper for generated route entries when the app does not
+ * use `useSelectedLayoutSegment(s)`. Mirrors the server's `LayoutSegmentContext` provider
+ * fiber scope so `useId()` paths match SSR without pulling in the Context runtime, while
+ * keeping one stable component identity across all route bundles so soft navigation reconciles
+ * shared layouts in place instead of unmounting and remounting them.
+ */
+export const layoutScope: (props: { children?: unknown }) => unknown =
+  (globalWin.__dnxLayoutScope ??= (p) => p.children);

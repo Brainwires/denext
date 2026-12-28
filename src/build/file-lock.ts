@@ -86,7 +86,7 @@ export interface FileLockOptions {
 const IN_PROCESS_NOTICE_MS = 3_000;
 
 /** `DENEXT_LOCK_TIMEOUT`: seconds to wait for a contended lock before failing (unset: forever). */
-const LOCK_TIMEOUT_ENV = "DENEXT_LOCK_TIMEOUT";
+export const LOCK_TIMEOUT_ENV = "DENEXT_LOCK_TIMEOUT";
 
 /**
  * The lock wait limit in ms from a `DENEXT_LOCK_TIMEOUT` value: a positive number of seconds, else
@@ -100,7 +100,7 @@ export function lockTimeoutMs(value: string | undefined): number | undefined {
   return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : undefined;
 }
 
-function envLockTimeoutMs(): number | undefined {
+export function envLockTimeoutMs(): number | undefined {
   try {
     return lockTimeoutMs(Deno.env.get(LOCK_TIMEOUT_ENV));
   } catch {
@@ -183,13 +183,18 @@ export function lockTask<T>(fn: () => T): T {
   return taskStorage.run({ parent: currentTask() }, fn);
 }
 
+interface OwnerHold {
+  count: number;
+  rank: number;
+}
+
 interface Held {
   /** The mode of the holds (several tasks' shared holds, or one task's exclusive hold). */
   readonly mode: LockMode;
-  readonly rank: number;
+  phase: "acquiring" | "held";
   refs: number;
-  /** The tasks holding a reference, with each one's count. */
-  readonly owners: Map<LockTaskFrame, number>;
+  /** The tasks holding a reference, with each one's count and highest rank. */
+  readonly owners: Map<LockTaskFrame, OwnerHold>;
   /** Settles once the OS lock is held. */
   readonly ready: Promise<Deno.FsFile | null>;
   /** The open, locked file once `ready` settled — `null` on a filesystem without locking. */
@@ -293,8 +298,8 @@ async function lockWithin(
   path: string,
   opts: FileLockOptions,
   timeoutMs: number,
+  deadline: number,
 ): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, Math.min(200, Math.max(1, deadline - Date.now()))));
     if (await file.tryLock(exclusive)) return;
@@ -367,6 +372,11 @@ async function secureOpened(file: Deno.FsFile, path: string, uid: number | null)
   }
   if (opened.mode !== null && (opened.mode & 0o077) !== 0) {
     await Deno.chmod(path, LOCK_FILE_MODE);
+    // Re-verify path identity after chmod to detect a path swap during chmod.
+    const after = await checkLockPath(path, uid);
+    if (!after || after.ino !== opened.ino || after.dev !== opened.dev) {
+      refuseLockFile(path, "it changed while its mode was being narrowed");
+    }
   }
 }
 
@@ -396,7 +406,12 @@ async function openLockFile(path: string): Promise<Deno.FsFile> {
   return file;
 }
 
-async function lockFile(path: string, opts: FileLockOptions): Promise<Deno.FsFile | null> {
+async function lockFile(
+  path: string,
+  opts: FileLockOptions,
+  timeoutMs: number | undefined,
+  deadline: number | undefined,
+): Promise<Deno.FsFile | null> {
   let file: Deno.FsFile;
   try {
     file = await openLockFile(path);
@@ -409,9 +424,8 @@ async function lockFile(path: string, opts: FileLockOptions): Promise<Deno.FsFil
   try {
     if (!await file.tryLock(exclusive)) {
       (opts.onBlocking ?? writeStderr)(blockingLine(opts.description, path));
-      const timeoutMs = opts.timeoutMs ?? envLockTimeoutMs();
-      if (timeoutMs === undefined) await file.lock(exclusive);
-      else await lockWithin(file, exclusive, path, opts, timeoutMs);
+      if (timeoutMs === undefined || deadline === undefined) await file.lock(exclusive);
+      else await lockWithin(file, exclusive, path, opts, timeoutMs, deadline);
     }
     return file;
   } catch (err) {
@@ -427,7 +441,9 @@ function highestHeldRank(task: LockTaskFrame): number {
   for (let t: LockTaskFrame | undefined = task; t; t = t.parent) chain.add(t);
   let max = -1;
   for (const h of held.values()) {
-    if (h.rank > max && [...h.owners.keys()].some((o) => chain.has(o))) max = h.rank;
+    for (const [owner, info] of h.owners) {
+      if (chain.has(owner) && info.rank > max) max = info.rank;
+    }
   }
   return max;
 }
@@ -465,19 +481,25 @@ function admitWaiters(key: string): void {
 }
 
 /** Take a new reference to `key` for `task`: join the compatible hold, or start locking. */
-function claim(key: string, opts: FileLockOptions, task: LockTaskFrame): Held {
+function claim(
+  key: string,
+  opts: FileLockOptions,
+  task: LockTaskFrame,
+  timeoutMs: number | undefined,
+  deadline: number | undefined,
+): Held {
   const existing = held.get(key);
   if (existing) {
     existing.refs++;
-    addOwner(existing, task);
+    addOwner(existing, task, opts.rank);
     return existing;
   }
   const entry: Held = {
     mode: opts.mode,
-    rank: opts.rank,
+    phase: "acquiring",
     refs: 1,
-    owners: new Map([[task, 1]]),
-    ready: lockFile(key, opts),
+    owners: new Map([[task, { count: 1, rank: opts.rank }]]),
+    ready: lockFile(key, opts, timeoutMs, deadline),
   };
   held.set(key, entry);
   return entry;
@@ -487,9 +509,16 @@ function claim(key: string, opts: FileLockOptions, task: LockTaskFrame): Held {
  * Wait for `task`'s turn on `key` (other tasks' conflicting holds and earlier waiters first). A
  * wait that lasts {@linkcode FileLockOptions.noticeAfterMs} prints the one Blocking line, naming
  * another task of this process as the holder; one that lasts the lock timeout
- * (`DENEXT_LOCK_TIMEOUT`, as for another process's hold) leaves the queue and fails.
+ * (`DENEXT_LOCK_TIMEOUT`, as for another process's hold) leaves the queue and fails. Shares the
+ * single `deadline` budget with the subsequent OS lock acquisition.
  */
-function turn(key: string, opts: FileLockOptions, task: LockTaskFrame): Promise<Held> {
+function turn(
+  key: string,
+  opts: FileLockOptions,
+  task: LockTaskFrame,
+  timeoutMs: number | undefined,
+  deadline: number | undefined,
+): Promise<Held> {
   const { promise, resolve, reject } = Promise.withResolvers<Held>();
   const queue = waiting.get(key) ?? [];
   const timers: ReturnType<typeof setTimeout>[] = [];
@@ -497,7 +526,9 @@ function turn(key: string, opts: FileLockOptions, task: LockTaskFrame): Promise<
     mode: opts.mode,
     admit: () => {
       for (const t of timers) clearTimeout(t);
-      resolve(claim(key, opts, task));
+      // Run admission inside the WAITING task's AsyncLocalStorage context, not the releaser's.
+      const claimed = taskStorage.run(task, () => claim(key, opts, task, timeoutMs, deadline));
+      resolve(claimed);
     },
   };
   queue.push(waiter);
@@ -505,13 +536,13 @@ function turn(key: string, opts: FileLockOptions, task: LockTaskFrame): Promise<
   timers.push(setTimeout(() => {
     (opts.onBlocking ?? writeStderr)(blockingLine(opts.description, key, "task"));
   }, opts.noticeAfterMs ?? IN_PROCESS_NOTICE_MS));
-  const timeoutMs = opts.timeoutMs ?? envLockTimeoutMs();
-  if (timeoutMs !== undefined) {
+  if (timeoutMs !== undefined && deadline !== undefined) {
+    const remaining = Math.max(0, deadline - Date.now());
     timers.push(setTimeout(() => {
       for (const t of timers) clearTimeout(t);
       leaveQueue(key, waiter);
       reject(gaveUp(opts, key, timeoutMs, "task"));
-    }, timeoutMs));
+    }, remaining));
   }
   return promise;
 }
@@ -530,6 +561,7 @@ function leaveQueue(key: string, waiter: Waiter): void {
 async function settle(key: string, entry: Held, task: LockTaskFrame): Promise<FileLock> {
   try {
     entry.file = await entry.ready;
+    entry.phase = "held";
   } catch (err) {
     entry.refs--;
     dropOwner(entry, task);
@@ -543,14 +575,20 @@ async function settle(key: string, entry: Held, task: LockTaskFrame): Promise<Fi
   return handle(key, entry, task);
 }
 
-function addOwner(entry: Held, task: LockTaskFrame): void {
-  entry.owners.set(task, (entry.owners.get(task) ?? 0) + 1);
+function addOwner(entry: Held, task: LockTaskFrame, rank: number): void {
+  const prev = entry.owners.get(task);
+  if (prev) {
+    prev.count++;
+    if (rank > prev.rank) prev.rank = rank;
+  } else {
+    entry.owners.set(task, { count: 1, rank });
+  }
 }
 
 function dropOwner(entry: Held, task: LockTaskFrame): void {
-  const n = (entry.owners.get(task) ?? 0) - 1;
-  if (n > 0) entry.owners.set(task, n);
-  else entry.owners.delete(task);
+  const prev = entry.owners.get(task);
+  if (!prev) return;
+  if (--prev.count <= 0) entry.owners.delete(task);
 }
 
 function handle(path: string, entry: Held, task: LockTaskFrame): FileLock {
@@ -601,6 +639,8 @@ function handle(path: string, entry: Held, task: LockTaskFrame): FileLock {
 export async function acquireFileLock(path: string, opts: FileLockOptions): Promise<FileLock> {
   const key = resolve(path);
   const task = currentTask();
+  const timeoutMs = opts.timeoutMs ?? envLockTimeoutMs();
+  const deadline = timeoutMs !== undefined ? Date.now() + timeoutMs : undefined;
   const existing = held.get(key);
   if (existing && heldByTask(existing, task)) {
     if (existing.mode === "shared" && opts.mode === "exclusive") {
@@ -609,7 +649,7 @@ export async function acquireFileLock(path: string, opts: FileLockOptions): Prom
           `exclusive one (release it first; locks are not upgraded in place)`,
       );
     }
-    return await settle(key, claim(key, opts, task), task);
+    return await settle(key, claim(key, opts, task, timeoutMs, deadline), task);
   }
   // A new hold for this task (it may wait, even to join another task's shared hold): in order.
   const top = highestHeldRank(task);
@@ -619,7 +659,9 @@ export async function acquireFileLock(path: string, opts: FileLockOptions): Prom
         `holding a rank-${top} lock`,
     );
   }
-  const entry = mustWait(key, opts.mode) ? await turn(key, opts, task) : claim(key, opts, task);
+  const entry = mustWait(key, opts.mode)
+    ? await turn(key, opts, task, timeoutMs, deadline)
+    : claim(key, opts, task, timeoutMs, deadline);
   return await settle(key, entry, task);
 }
 

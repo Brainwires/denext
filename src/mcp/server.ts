@@ -22,6 +22,7 @@ import { IMPORT_RULES } from "./next-denext-map.ts";
 import { loadCorpus } from "./rag/corpus.ts";
 import { readDocs } from "./rag/read.ts";
 import { runTool, setToolRoot, type Tool, TOOLS } from "./tools.ts";
+import { stopUiBridges } from "./ui.ts";
 
 /** The MCP protocol revision this server implements. */
 const PROTOCOL_VERSION = "2024-11-05";
@@ -145,9 +146,14 @@ export async function dispatch(
   msg: JsonRpcRequest,
   tools: readonly Tool[] = TOOLS,
 ): Promise<JsonRpcResponse | null> {
+  if (msg === null || typeof msg !== "object" || Array.isArray(msg)) {
+    return rpcError(null, -32600, "invalid request");
+  }
   const id = msg.id ?? null;
-  // Notifications (no id, or the initialized notice) get no response.
-  if (msg.method.startsWith("notifications/")) return null;
+  // Notifications (JSON-RPC 2.0: omitted `id`, or `notifications/*`) get no response.
+  if (msg.method.startsWith("notifications/") || !("id" in msg) || msg.id === undefined) {
+    return null;
+  }
 
   switch (msg.method) {
     case "initialize":
@@ -205,7 +211,7 @@ export interface StdioStreams {
  */
 export async function runStdioServer(streams: StdioStreams = {}): Promise<void> {
   // Over the wire, every tool's `dir` is confined to the launch directory (see setToolRoot).
-  setToolRoot(Deno.cwd());
+  const prevRoot = setToolRoot(Deno.cwd());
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
   const input = streams.input ?? Deno.stdin.readable;
@@ -214,25 +220,48 @@ export async function runStdioServer(streams: StdioStreams = {}): Promise<void> 
   const write = (res: JsonRpcResponse) => sink(encoder.encode(JSON.stringify(res) + "\n"));
 
   // A single JSON-RPC message is small; cap the pending buffer so a client that streams a
-  // huge payload with no newline can't grow it without bound (OOM guard).
+  // huge payload with no newline can't grow it without bound (OOM guard). Once a line overflows,
+  // stay in `dropping` state until its terminating `\n` so the tail cannot be smuggled as a
+  // second message.
   const MAX_LINE = 8 * 1024 * 1024;
-  let buf = "";
-  for await (const chunk of input) {
-    buf += decoder.decode(chunk, { stream: true });
-    let nl = buf.indexOf("\n");
-    while (nl >= 0) {
-      const line = buf.slice(0, nl).trim();
-      buf = buf.slice(nl + 1);
-      nl = buf.indexOf("\n");
-      if (!line) continue;
-      // Outside every lock task: a tool that locks the project (doctor's probe, a route render)
-      // runs as its own task, whatever context an earlier call's `import()` left behind.
-      await outsideLockTasks(() => handleLine(line, write, tools));
+  let state: { kind: "buffering"; buf: string } | { kind: "dropping" } = {
+    kind: "buffering",
+    buf: "",
+  };
+  try {
+    for await (const chunk of input) {
+      let text = decoder.decode(chunk, { stream: true });
+      if (state.kind === "dropping") {
+        const nl = text.indexOf("\n");
+        if (nl < 0) continue;
+        state = { kind: "buffering", buf: text.slice(nl + 1) };
+      } else {
+        state.buf += text;
+      }
+      text = "";
+      let nl = state.buf.indexOf("\n");
+      while (nl >= 0) {
+        const raw = state.buf.slice(0, nl);
+        state.buf = state.buf.slice(nl + 1);
+        nl = state.buf.indexOf("\n");
+        if (raw.length > MAX_LINE) {
+          await write(rpcError(null, -32700, "message too large"));
+          continue;
+        }
+        const line = raw.trim();
+        if (!line) continue;
+        // Outside every lock task: a tool that locks the project (doctor's probe, a route render)
+        // runs as its own task, whatever context an earlier call's `import()` left behind.
+        await outsideLockTasks(() => handleLine(line, write, tools));
+      }
+      if (state.buf.length > MAX_LINE) {
+        await write(rpcError(null, -32700, "message too large"));
+        state = { kind: "dropping" };
+      }
     }
-    if (buf.length > MAX_LINE) {
-      await write(rpcError(null, -32700, "message too large"));
-      buf = "";
-    }
+  } finally {
+    setToolRoot(prevRoot);
+    await stopUiBridges();
   }
 }
 
@@ -242,13 +271,18 @@ async function handleLine(
   write: (res: JsonRpcResponse) => unknown,
   tools: readonly Tool[],
 ): Promise<void> {
-  let msg: JsonRpcRequest;
+  let parsed: unknown;
   try {
-    msg = JSON.parse(line);
+    parsed = JSON.parse(line);
   } catch {
     await write(rpcError(null, -32700, "parse error"));
     return;
   }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    await write(rpcError(null, -32600, "invalid request"));
+    return;
+  }
+  const msg = parsed as JsonRpcRequest;
   try {
     const res = await dispatch(msg, tools);
     if (res) await write(res);

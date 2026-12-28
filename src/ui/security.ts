@@ -73,6 +73,12 @@ export interface UiCookie {
   readonly csrf: string;
 }
 
+/** Explicit state of the single-use `?t=` handshake for one {@linkcode UiSession}. */
+export type HandshakeState =
+  | { readonly phase: "unclaimed" }
+  | { readonly phase: "minting"; readonly pending: Promise<UiCookie> }
+  | { readonly phase: "claimed"; readonly cookie: UiCookie };
+
 /** One launch's credentials. */
 export interface UiSession {
   /** The 256-bit launch token (base64url) handed over in `?t=`; never stored in the cookie. */
@@ -84,6 +90,11 @@ export interface UiSession {
    * `open` argv cannot be replayed into a second session.
    */
   cookie: UiCookie | null;
+  /**
+   * Explicit handshake phase (`unclaimed` → `minting` → `claimed`), closing the TOCTOU window
+   * while `deriveCsrf` is awaited so two concurrent `?t=` requests cannot both mint cookies.
+   */
+  handshake?: HandshakeState;
 }
 
 /**
@@ -105,7 +116,7 @@ export function createUiSession(token?: string): Promise<UiSession> {
     );
   }
   const value = token && token.length > 0 ? token : newToken();
-  return Promise.resolve({ token: value, cookie: null });
+  return Promise.resolve({ token: value, cookie: null, handshake: { phase: "unclaimed" } });
 }
 
 /**
@@ -247,6 +258,29 @@ function loopbackHost(hostname: string): boolean {
  * @param session The launch credentials (the cookie is minted by the first successful exchange).
  * @returns The redirect, the 401 for a wrong or replayed token, or `null` when there was no `?t=`.
  */
+/** A 401 JSON refusal for an invalid, concurrent, or replayed `?t=` handshake. */
+function unauthorizedResponse(): Response {
+  return new Response(JSON.stringify({ ok: false, reason: "unauthorized" }), {
+    status: 401,
+    headers: { "content-type": "application/json; charset=utf-8" },
+  });
+}
+
+/** Current explicit handshake phase, keeping manual `session.cookie` mutations consistent. */
+function handshakeStateOf(session: UiSession): HandshakeState {
+  if (session.handshake !== undefined) {
+    if (session.handshake.phase === "unclaimed" && session.cookie !== null) {
+      session.handshake = { phase: "claimed", cookie: session.cookie };
+    }
+    return session.handshake;
+  }
+  const state: HandshakeState = session.cookie !== null
+    ? { phase: "claimed", cookie: session.cookie }
+    : { phase: "unclaimed" };
+  session.handshake = state;
+  return state;
+}
+
 export async function handshake(
   request: Request,
   url: URL,
@@ -254,16 +288,31 @@ export async function handshake(
 ): Promise<Response | null> {
   const presented = url.searchParams.get("t");
   if (presented === null) return null;
-  const correct = constantTimeEqual(presented, session.token);
-  if (!correct || (session.cookie !== null && authorized(request, session) === null)) {
-    return new Response(JSON.stringify({ ok: false, reason: "unauthorized" }), {
-      status: 401,
-      headers: { "content-type": "application/json; charset=utf-8" },
-    });
-  }
-  if (session.cookie === null) {
+  if (!constantTimeEqual(presented, session.token)) return unauthorizedResponse();
+
+  const state = handshakeStateOf(session);
+  let minted: UiCookie;
+  if (state.phase === "minting") {
+    // Another caller has already claimed the single-use launch token synchronously.
+    return unauthorizedResponse();
+  } else if (state.phase === "claimed") {
+    if (authorized(request, session) === null) return unauthorizedResponse();
+    minted = state.cookie;
+  } else {
+    // Synchronously transition `unclaimed` → `minting` before awaiting `deriveCsrf`.
     const secret = newToken();
-    session.cookie = { secret, csrf: await deriveCsrf(secret) };
+    const pending = deriveCsrf(secret).then((csrf): UiCookie => ({ secret, csrf }));
+    session.handshake = { phase: "minting", pending };
+    try {
+      minted = await pending;
+    } catch (error) {
+      if (session.handshake.phase === "minting" && session.handshake.pending === pending) {
+        session.handshake = { phase: "unclaimed" };
+      }
+      throw error;
+    }
+    session.cookie = minted;
+    session.handshake = { phase: "claimed", cookie: minted };
   }
   // A fixed destination, so nothing from the request reaches the `Location` header: a request
   // for `//evil.example/` cannot become a protocol-relative redirect off the loopback origin,
@@ -271,7 +320,7 @@ export async function handshake(
   const headers = new Headers({ location: "/" });
   headers.append(
     "set-cookie",
-    `${UI_COOKIE}=${session.cookie.secret}; HttpOnly; SameSite=Strict; Path=/`,
+    `${UI_COOKIE}=${minted.secret}; HttpOnly; SameSite=Strict; Path=/`,
   );
   return new Response(null, { status: 302, headers });
 }

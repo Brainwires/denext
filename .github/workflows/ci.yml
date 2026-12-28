@@ -194,6 +194,21 @@ jobs:
         # The toolchain's checker: native TypeScript 7, as `denext check` and the dev overlay run it.
         run: deno check cli.ts mod.ts
 
+      - name: Unit tests (affected on development push)
+        # Fast feedback on intermediate `development` pushes (release-ci.ts never counts a
+        # `development` push run — PRs, `main` and release dispatches run the full suite below).
+        # Falls back to the full suite automatically if a global/config file changed or `before`
+        # is unavailable.
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/development' }}
+        run: |
+          before="${{ github.event.before }}"
+          if [ -n "$before" ] && ! [[ "$before" =~ ^0+$ ]]; then
+            git fetch --no-tags --depth=1 origin "$before" || true
+          fi
+          deno task test:affected --unit --base "$before"
+        env:
+          DENEXT_TEST_GLEAM: ${{ steps.gleam-pin.outputs.path }}/gleam
+
       - name: Unit tests
         # Includes the security suites (security / safe-fetch / nextjs-cve-parity).
         # Excludes tests/e2e/ (real headless Chromium; `deno task test:e2e`) and
@@ -201,6 +216,7 @@ jobs:
         # --unstable-kv enables the Deno KV cache-store tests.
         # DENEXT_TEST_GLEAM: the pinned Gleam installed above, so the suites that compile real
         # Gleam run (and fail, rather than skip, if that install is broken).
+        if: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/development') }}
         run: deno task test:unit
         env:
           DENEXT_TEST_GLEAM: ${{ steps.gleam-pin.outputs.path }}/gleam
@@ -724,9 +740,9 @@ jobs:
       DENEXT_TEST_S3_SECRET_KEY: dnxtest-secret
       DENEXT_TEST_REDIS_URL: redis://127.0.0.1:6379/0
       # denext's Deno toolchain (Deno.SQL): the Brainwires/deno fork's CLI release, verified.
-      DENEXT_DENO_RELEASE: denext-runtime-v3.0.0-denext.52
-      DENEXT_DENO_ZIP: deno-cli-3.0.0-denext.52-x86_64-unknown-linux-gnu.zip
-      DENEXT_DENO_SHA256: 670285fe3012312688e74b8551ed9d20c20fa196bc4fa207d7f101f40956aba3
+      DENEXT_DENO_RELEASE: denext-runtime-v3.0.0-denext.54
+      DENEXT_DENO_ZIP: deno-cli-3.0.0-denext.54-x86_64-unknown-linux-gnu.zip
+      DENEXT_DENO_SHA256: a55923d5cf05a0986c985a3ef86e2e854c2e301eb6b1dadb965674d632c4ba16
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 

@@ -74,8 +74,8 @@ function headMarkup(head: HeadCollector | null | undefined): string {
 
 /** One tracked boundary. */
 interface Slot<S extends SettledBoundary> {
-  /** Settles (never rejects) once the content's completion is visible. */
-  done: Promise<S>;
+  /** Settles (never rejects) once the content's completion is visible, or null before `track`. */
+  done: Promise<S> | null;
   /** The fallback HTML (holding the tokens of boundaries nested in it). */
   fallback: string;
   /** The settled content once its completion is visible, else null. */
@@ -138,10 +138,22 @@ export class StreamBoundaries<S extends SettledBoundary> {
    * content renders in, which name the boundary (so a suspension inside it is attributed).
    */
   open(id: string, scopes: Map<symbol, unknown>[]): Map<symbol, unknown>[] {
-    const slot = { fallback: "", settled: null, suspended: false, busy: true } as Slot<S>;
+    const slot: Slot<S> = { done: null, fallback: "", settled: null, suspended: false, busy: true };
     this.busy++;
     this.slots.set(id, slot);
     return [...scopes, new Map([[BOUNDARY, id]])];
+  }
+
+  /**
+   * Release a boundary opened with {@link open} that threw before {@link track} ran, so
+   * `this.busy` never leaks and any flush marks the boundary failed instead of dereferencing
+   * an uninitialized `done` promise.
+   */
+  cancel(id: string): void {
+    const slot = this.slots.get(id);
+    if (!slot) return;
+    this.idle(slot);
+    if (!slot.settled) slot.settled = { id, html: "", ok: false } as S;
   }
 
   /**
@@ -156,6 +168,11 @@ export class StreamBoundaries<S extends SettledBoundary> {
       if (slot.suspended) await nextMacrotask();
       slot.settled = settled;
       return settled;
+    }, () => {
+      this.idle(slot);
+      const failed = { id, html: "", ok: false } as S;
+      slot.settled = failed;
+      return failed;
     });
     return slot.done;
   }
@@ -221,10 +238,10 @@ export class StreamBoundaries<S extends SettledBoundary> {
       if (settled.head && head) mergeHead(head, settled.head);
       return `<!--$-->${own}${this.expand(settled.html, streamed, head)}<!--/$-->`;
     }
-    if (!settled) streamed.add(this.flushed(slot, streamed));
-    // A boundary that already failed keeps its fallback for good: marked, so `denext
-    // doctor` finds it stuck in a document that streams nothing.
-    const failed = settled ? " data-dnx-failed" : "";
+    if (!settled && slot.done) streamed.add(this.flushed(slot, streamed));
+    // A boundary that already failed (or never got tracked) keeps its fallback for good:
+    // marked, so `denext doctor` finds it stuck in a document that streams nothing.
+    const failed = settled || !slot.done ? " data-dnx-failed" : "";
     return `<div data-dnx-b="${id}"${failed}>${this.expand(slot.fallback, streamed)}</div>`;
   }
 
@@ -254,7 +271,7 @@ export class StreamBoundaries<S extends SettledBoundary> {
    * head tags (its own and its inline descendants') as `headHtml`.
    */
   private flushed(slot: Slot<S>, streamed: Set<Promise<S>>): Promise<S> {
-    return slot.done.then((s) => {
+    return slot.done!.then((s) => {
       if (!s.ok) return s;
       const html = this.expand(s.html, streamed, s.head ?? null);
       return { ...s, html, headHtml: headMarkup(s.head) };

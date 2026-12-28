@@ -302,6 +302,9 @@ const ALL_ON = {
   captureClip: false,
   cookies: false,
   isolatedProcess: false,
+  autoplayPolicy: false,
+  backgroundColor: false,
+  mediaPlaybackSuspension: false,
 };
 /** What an older runtime (or no engine) answers. */
 const NONE = {
@@ -351,6 +354,9 @@ const NONE = {
   captureClip: false,
   cookies: false,
   isolatedProcess: false,
+  autoplayPolicy: false,
+  backgroundColor: false,
+  mediaPlaybackSuspension: false,
 };
 const BOUNDS = { x: 10, y: 20, width: 300, height: 200 };
 

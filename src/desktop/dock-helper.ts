@@ -494,12 +494,28 @@ export function createDockPresence(o: DockPresenceOptions): DockPresence {
   const grace = o.exitGraceMs ?? 3_000;
   let state: ReturnType<DockPresence["state"]> = "idle";
   let child: DockHelperChild | undefined;
+  let poll: ReturnType<typeof setInterval> | undefined;
   let stopTimer: ReturnType<typeof setTimeout> | undefined;
   let killTimer: ReturnType<typeof setTimeout> | undefined;
   const crashes: number[] = [];
+  const clearTimers = () => {
+    if (poll !== undefined) {
+      clearInterval(poll);
+      poll = undefined;
+    }
+    if (stopTimer !== undefined) {
+      clearTimeout(stopTimer);
+      stopTimer = undefined;
+    }
+    if (killTimer !== undefined) {
+      clearTimeout(killTimer);
+      killTimer = undefined;
+    }
+  };
   const give = (why: string) => {
-    if (state === "disposed") return;
+    if (state === "disposed" || state === "failed") return;
     state = "failed";
+    clearTimers();
     o.warn(
       `desktop.app.dock "while-window-open": ${why}; the app's windows open without a Dock icon`,
     );
@@ -587,14 +603,12 @@ export function createDockPresence(o: DockPresenceOptions): DockPresence {
     }
   };
   const pollMs = o.pollMs ?? 500;
-  const poll = pollMs > 0 ? setInterval(sync, pollMs) : undefined;
+  poll = pollMs > 0 ? setInterval(sync, pollMs) : undefined;
   if (poll !== undefined) Deno.unrefTimer(poll);
   return {
     sync,
     dispose: () => {
-      if (poll !== undefined) clearInterval(poll);
-      if (stopTimer !== undefined) clearTimeout(stopTimer);
-      if (killTimer !== undefined) clearTimeout(killTimer);
+      clearTimers();
       state = "disposed";
       child?.exit();
     },

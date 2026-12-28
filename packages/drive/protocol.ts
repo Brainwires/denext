@@ -6,9 +6,13 @@ export type CdpEventListener = (params: unknown) => void;
 
 /** Minimal CDP transport interface shared by WebSocket connections and test mocks. */
 export interface CdpTransport {
+  /** Send a CDP command and resolve with its result object. */
   send<T = Record<string, unknown>>(method: string, params?: unknown): Promise<T>;
+  /** Subscribe to a CDP event; returns an unsubscribe callback. */
   on?(event: string, listener: CdpEventListener): () => void;
+  /** Resolve once with the next matching CDP event payload. */
   once?(event: string): Promise<unknown>;
+  /** Close the underlying transport and reject any inflight commands. */
   close(): void | Promise<void>;
 }
 
@@ -31,31 +35,40 @@ interface EvaluateResult {
   exceptionDetails?: { text?: string; exception?: { description?: string } };
 }
 
+type TransportState = "open" | "closed";
+
 function openCdpSocket(url: string, timeoutMs: number): Promise<WebSocket> {
   return new Promise((resolve, reject) => {
     const socket = new WebSocket(url);
+    let settled = false;
     const cleanup = () => {
       clearTimeout(deadline);
       socket.removeEventListener("open", handleOpen);
       socket.removeEventListener("error", handleError);
+      socket.removeEventListener("close", handleClose);
     };
-    const handleOpen = () => {
+    const settle = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
       cleanup();
-      resolve(socket);
+      fn();
     };
-    const handleError = () => {
-      cleanup();
-      reject(new Error(`denext drive: could not connect to ${url}.`));
-    };
+    const handleOpen = () => settle(() => resolve(socket));
+    const handleError = () =>
+      settle(() => reject(new Error(`denext drive: could not connect to ${url}.`)));
+    const handleClose = () =>
+      settle(() => reject(new Error(`denext drive: connection to ${url} closed before opening.`)));
     const deadline = setTimeout(() => {
-      cleanup();
-      try {
-        socket.close();
-      } catch { /* ignore */ }
-      reject(new Error(`denext drive: connecting to ${url} timed out after ${timeoutMs} ms.`));
+      settle(() => {
+        try {
+          socket.close();
+        } catch { /* ignore */ }
+        reject(new Error(`denext drive: connecting to ${url} timed out after ${timeoutMs} ms.`));
+      });
     }, timeoutMs);
     socket.addEventListener("open", handleOpen);
     socket.addEventListener("error", handleError);
+    socket.addEventListener("close", handleClose);
   });
 }
 
@@ -101,6 +114,7 @@ export class WebSocketCdpTransport implements CdpTransport {
   readonly #timeoutMs: number;
   readonly #inflight = new Map<number, InflightEntry>();
   readonly #subscribers = new Map<string, Set<CdpEventListener>>();
+  #state: TransportState = "open";
   #seq = 0;
   readonly #handleMessage: (event: MessageEvent) => void;
   readonly #handleClose: () => void;
@@ -109,8 +123,7 @@ export class WebSocketCdpTransport implements CdpTransport {
     this.#socket = socket;
     this.#timeoutMs = timeoutMs;
     this.#handleMessage = (event: MessageEvent) => this.#dispatchRaw(String(event.data));
-    this.#handleClose = () =>
-      abortInflight(this.#inflight, new Error("denext drive: CDP connection closed."));
+    this.#handleClose = () => this.#terminate(false);
     this.#socket.addEventListener("message", this.#handleMessage);
     this.#socket.addEventListener("close", this.#handleClose);
   }
@@ -121,7 +134,22 @@ export class WebSocketCdpTransport implements CdpTransport {
     return new WebSocketCdpTransport(socket, timeoutMs);
   }
 
+  #terminate(closeSocket: boolean): void {
+    if (this.#state === "closed") return;
+    this.#state = "closed";
+    this.#socket.removeEventListener("message", this.#handleMessage);
+    this.#socket.removeEventListener("close", this.#handleClose);
+    abortInflight(this.#inflight, new Error("denext drive: CDP connection closed."));
+    this.#subscribers.clear();
+    if (closeSocket) {
+      try {
+        this.#socket.close();
+      } catch { /* ignore */ }
+    }
+  }
+
   #dispatchRaw(raw: string): void {
+    if (this.#state === "closed") return;
     let msg: WireMessage;
     try {
       msg = JSON.parse(raw) as WireMessage;
@@ -135,9 +163,21 @@ export class WebSocketCdpTransport implements CdpTransport {
     }
   }
 
+  /** Send a CDP command and await its response within the configured timeout. */
   send<T = Record<string, unknown>>(method: string, params?: unknown): Promise<T> {
+    if (this.#state === "closed") {
+      return Promise.reject(new Error("denext drive: CDP connection closed."));
+    }
     const id = ++this.#seq;
     const frame = params === undefined ? { id, method } : { id, method, params };
+    let serialized: string;
+    try {
+      serialized = JSON.stringify(frame);
+    } catch (err) {
+      return Promise.reject(
+        err instanceof Error ? err : new Error(`denext drive: failed to serialize ${method}.`),
+      );
+    }
     return new Promise<T>((finish, fail) => {
       const timeoutId = setTimeout(() => {
         this.#inflight.delete(id);
@@ -148,11 +188,23 @@ export class WebSocketCdpTransport implements CdpTransport {
         fail,
         timeoutId,
       });
-      this.#socket.send(JSON.stringify(frame));
+      try {
+        this.#socket.send(serialized);
+      } catch (err) {
+        this.#inflight.delete(id);
+        clearTimeout(timeoutId);
+        fail(
+          err instanceof Error
+            ? err
+            : new Error(`denext drive: failed to send ${method}: ${String(err)}`),
+        );
+      }
     });
   }
 
+  /** Register a persistent listener for a CDP event; returns an unsubscribe function. */
   on(event: string, listener: CdpEventListener): () => void {
+    if (this.#state === "closed") return () => {};
     let set = this.#subscribers.get(event);
     if (!set) {
       set = new Set();
@@ -165,14 +217,9 @@ export class WebSocketCdpTransport implements CdpTransport {
     };
   }
 
+  /** Close the WebSocket and fail all inflight commands immediately. */
   close(): void {
-    this.#socket.removeEventListener("message", this.#handleMessage);
-    this.#socket.removeEventListener("close", this.#handleClose);
-    abortInflight(this.#inflight, new Error("denext drive: CDP connection closed."));
-    this.#subscribers.clear();
-    try {
-      this.#socket.close();
-    } catch { /* ignore */ }
+    this.#terminate(true);
   }
 }
 

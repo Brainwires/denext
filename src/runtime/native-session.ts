@@ -290,6 +290,7 @@ export function nativeSession(options: NativeSessionOptions): NativeSession {
   const doFetch = options.fetch ?? fetch;
   let access: { token: string; expiresAt: number } | null = null;
   let refreshing: Promise<string | null> | null = null;
+  let gen = 0;
 
   const post = async (
     path: string,
@@ -320,31 +321,46 @@ export function nativeSession(options: NativeSessionOptions): NativeSession {
     return json;
   };
 
-  const accept = async (answer: TokenAnswer): Promise<NativeSessionUser> => {
-    access = { token: answer.access_token, expiresAt: Date.now() + answer.expires_in * 1000 };
+  const accept = async (
+    answer: TokenAnswer,
+    expectedGen?: number,
+  ): Promise<NativeSessionUser | null> => {
+    if (expectedGen !== undefined && expectedGen !== gen) return null;
     await options.storage.set(key, answer.refresh_token);
+    if (expectedGen !== undefined && expectedGen !== gen) {
+      await options.storage.delete(key).catch(() => {});
+      return null;
+    }
+    access = { token: answer.access_token, expiresAt: Date.now() + answer.expires_in * 1000 };
     return answer.user;
   };
 
   const forget = async () => {
+    gen++;
     access = null;
+    refreshing = null;
     await options.storage.delete(key);
   };
 
   const rotate = async (): Promise<string | null> => {
+    const myGen = gen;
     const stored = await options.storage.get(key);
-    if (!stored) return null;
+    if (!stored || myGen !== gen) return null;
     try {
       const answer = await post("/native/token", {
         grant_type: "refresh_token",
         refresh_token: stored,
       }) as unknown as TokenAnswer;
-      await accept(answer);
-      return answer.access_token;
+      if (myGen !== gen) return null;
+      const accepted = await accept(answer, myGen);
+      return accepted ? answer.access_token : null;
     } catch (error) {
       // A refused refresh token is dead (expired, revoked, replayed): forget it. A network
       // failure keeps it for the next attempt.
-      if (error instanceof NativeSessionError && error.status >= 400 && error.status < 500) {
+      if (
+        myGen === gen && error instanceof NativeSessionError && error.status >= 400 &&
+        error.status < 500
+      ) {
         await forget();
       }
       return null;
@@ -368,14 +384,14 @@ export function nativeSession(options: NativeSessionOptions): NativeSession {
       const error = callback.searchParams.get("error");
       const code = callback.searchParams.get("code");
       if (error || !code) throw new NativeSessionError(400, error ?? "no_code");
-      return await accept(
+      return (await accept(
         await post("/native/token", {
           grant_type: "authorization_code",
           code,
           code_verifier: verifier,
           redirect_uri: options.redirectUri,
         }) as unknown as TokenAnswer,
-      );
+      ))!;
     },
     async signInWithIdToken(provider, input) {
       const body: Record<string, string> = { id_token: input.idToken };
@@ -387,15 +403,15 @@ export function nativeSession(options: NativeSessionOptions): NativeSession {
       if (answer.mfa_required === true) {
         throw new NativeSessionError(401, "mfa_required", mfaOf(answer));
       }
-      return await accept(answer as unknown as TokenAnswer);
+      return (await accept(answer as unknown as TokenAnswer))!;
     },
     async completeMfa(mfa, code, mfaOptions = {}) {
       const body: Record<string, string> = { mfa_token: mfa.token, code };
       if (mfaOptions.factorId) body.factor_id = mfaOptions.factorId;
       if (mfaOptions.challengeId) body.challenge_id = mfaOptions.challengeId;
-      return await accept(
+      return (await accept(
         await post("/native/mfa", body, undefined, mfa) as unknown as TokenAnswer,
-      );
+      ))!;
     },
     async sendMfaSms(mfa, factorId) {
       const answer = await post(
@@ -427,7 +443,7 @@ export function nativeSession(options: NativeSessionOptions): NativeSession {
         mfa,
       );
       const backupCodes = Array.isArray(answer.backup_codes) ? answer.backup_codes.map(String) : [];
-      return { user: await accept(answer as unknown as TokenAnswer), backupCodes };
+      return { user: (await accept(answer as unknown as TokenAnswer))!, backupCodes };
     },
     async nonce() {
       const answer = await post("/native/nonce", {});
@@ -438,18 +454,24 @@ export function nativeSession(options: NativeSessionOptions): NativeSession {
       return await session.refresh();
     },
     refresh() {
-      refreshing ??= rotate().finally(() => {
-        refreshing = null;
-      });
+      if (!refreshing) {
+        const p = rotate().finally(() => {
+          if (refreshing === p) refreshing = null;
+        });
+        refreshing = p;
+      }
       return refreshing;
     },
     async signedIn() {
       return (await options.storage.get(key)) !== null;
     },
     async signOut() {
-      const stored = await options.storage.get(key);
+      gen++;
       const token = access?.token;
-      await forget();
+      access = null;
+      refreshing = null;
+      const stored = await options.storage.get(key);
+      await options.storage.delete(key);
       if (!stored && !token) return;
       try {
         await post("/native/revoke", stored ? { refresh_token: stored } : {}, token);

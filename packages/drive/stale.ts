@@ -5,24 +5,35 @@ import { join, relative, resolve } from "@std/path";
 
 /** Timestamp record for a single file on disk. */
 export interface FileStamp {
+  /** Project-relative path of the file. */
   readonly path: string;
+  /** Modification timestamp in milliseconds since the Unix epoch. */
   readonly mtimeMs: number;
 }
 
 /** Result of comparing a project's source tree against its build output directory. */
 export interface BuildFreshness {
+  /** Whether the build output is up to date relative to the project sources. */
   readonly fresh: boolean;
+  /** Absolute path to the project root directory. */
   readonly projectDir: string;
+  /** Absolute path to the checked build output directory. */
   readonly buildDir: string;
+  /** Newest source file discovered under `projectDir`, if any. */
   readonly newestSource?: FileStamp;
+  /** Newest build artifact discovered under `buildDir`, if any. */
   readonly newestBuild?: FileStamp;
+  /** Milliseconds by which the newest source file is newer than the newest build artifact. */
   readonly staleByMs?: number;
+  /** Human-readable freshness summary or stale explanation. */
   readonly reason: string;
 }
 
 /** Error thrown when attempting to drive a stale or missing build without `--allow-stale`. */
 export class StaleBuildError extends Error {
+  /** Freshness measurement that triggered this error. */
   readonly freshness: BuildFreshness;
+  /** Create a stale-build error from a {@linkcode BuildFreshness} report. */
   constructor(freshness: BuildFreshness) {
     super(freshness.reason);
     this.name = "StaleBuildError";

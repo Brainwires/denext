@@ -22,8 +22,11 @@ export const SHUTDOWN_SIGNALS: Deno.Signal[] = Deno.build.os === "windows"
  * @returns Stops trapping: for a server that ended another way (its `shutdown()`), whose
  *   listeners would otherwise keep the event loop alive and swallow the next Ctrl-C.
  */
-export function installShutdown(controller: AbortController): () => void {
+export function installShutdown(controller: AbortController): (() => void) & Disposable {
+  let installed = true;
   const uninstall = () => {
+    if (!installed) return;
+    installed = false;
     for (const sig of SHUTDOWN_SIGNALS) {
       try {
         Deno.removeSignalListener(sig, onSignal);
@@ -47,5 +50,5 @@ export function installShutdown(controller: AbortController): () => void {
       Deno.addSignalListener(sig, onSignal);
     } catch { /* signal unsupported on this platform */ }
   }
-  return uninstall;
+  return Object.assign(uninstall, { [Symbol.dispose]: uninstall });
 }

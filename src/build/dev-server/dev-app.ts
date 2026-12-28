@@ -31,73 +31,94 @@ import {
 import { bootScheduledJobs } from "../../server/job-loader.ts";
 import { bootServices } from "../../server/service-loader.ts";
 import { clientEntryFor, getMiddleware, styleHrefsFor } from "./bundles.ts";
-import { devLiveOriginAllowed } from "./dev-endpoints.ts";
+import { devLiveOriginAllowed, trackBackground } from "./dev-endpoints.ts";
 import { devActionScope, devBoundaryFor, getManifest } from "./manifest.ts";
 import { devPlatformOf } from "../platform-extensions.ts";
 import { broadcastError } from "./reload.ts";
 import { DEV_RELOAD_JS_PATH, type DevState, GLOBAL_ERROR_BUNDLE_PATH } from "./state.ts";
 
 /**
- * Config redirect/rewrite/header rules, resolved once (async; createApp compiles them
- * lazily on first request, by which time these arrays are populated).
+ * Config redirect/rewrite/header rules, resolved once (async; the first request awaits `ready`
+ * before `createApp` lazily compiles the arrays so an early hit never caches empty rules).
  */
 function startConfigRules(st: DevState) {
   const redirects: RedirectRule[] = [];
   const rewrites: RewriteRule[] = [];
   const headers: HeaderRule[] = [];
-  void (async () => {
-    const r = await resolveConfigRules(st.paths.config);
-    redirects.push(...r.redirects);
-    rewrites.push(...r.rewrites);
-    headers.push(...r.headers);
+  let settled = false;
+  const ready = (async () => {
+    try {
+      const r = await resolveConfigRules(st.paths.config);
+      redirects.push(...r.redirects);
+      rewrites.push(...r.rewrites);
+      headers.push(...r.headers);
+    } finally {
+      settled = true;
+    }
   })();
-  return { redirects, rewrites, headers };
+  trackBackground(st, ready.catch(() => {}));
+  return { redirects, rewrites, headers, ready, isSettled: () => settled };
 }
 
 /**
- * Instrumentation: load + run register() once at boot (async; requests arrive after).
- * `onRequestError` forwards through the state holder so it's live once loaded; `onLoaded`
- * runs right after the load (before `register()`), for the hooks createApp reads by value.
+ * Instrumentation: load + run register() once at boot (async; tracked in `st.background` so
+ * server shutdown waits for boot side-effects and disposes scheduled jobs cleanly).
  */
 function startInstrumentation(st: DevState, onLoaded: () => void): void {
   setNextRuntimeEnv();
-  void (async () => {
-    st.instrumentation = await loadInstrumentation(st.paths.instrumentationPath);
-    onLoaded();
-    await runRegister(st.instrumentation);
-    // Discover jobs/ and register cron schedules (dev uses the userland tick unless the dev
-    // server was started with --unstable-cron). The scheduler lives for the dev-server process;
-    // `startInstrumentation` runs once per process (no in-process reboot), so the disposer is
-    // intentionally not retained.
-    await bootScheduledJobs(st.paths.projectDir, st.paths.config ?? undefined, st.paths.outDir);
-    // The supervised services/ tree (a no-op without the directory); stopped on the drain. Like
-    // the jobs, discovered once per process: an edit to a service file needs a dev restart.
-    await bootServices(st.paths.projectDir, {
-      outDir: st.paths.outDir,
-      onServiceError: st.instrumentation.onServiceError,
-    });
-    // Plugin prepare steps (codegen the app imports — e.g. content-collections types + store):
-    // set plugins up once (idempotent; the first getManifest is a no-op then) and run them so the
-    // generated inputs exist before the first request. A no-op when no plugin registered one.
-    if (st.paths.config?.plugins?.length) {
-      await applyPlugins({
-        projectRoot: st.paths.projectDir,
-        appDir: st.paths.appDir,
-        config: st.paths.config ?? {},
-        mode: "dev",
-        load: st.load,
-        reportDevError: (title, error) => broadcastError(st, title, error),
+  trackBackground(
+    st,
+    (async () => {
+      if (st.stopped || st.options.signal?.aborted) return;
+      st.instrumentation = await loadInstrumentation(st.paths.instrumentationPath);
+      if (st.stopped || st.options.signal?.aborted) return;
+      onLoaded();
+      await runRegister(st.instrumentation);
+      if (st.stopped || st.options.signal?.aborted) return;
+      const disposeJobs = await bootScheduledJobs(
+        st.paths.projectDir,
+        st.paths.config ?? undefined,
+        st.paths.outDir,
+      );
+      if (st.stopped || st.options.signal?.aborted) {
+        disposeJobs();
+        return;
+      }
+      st.disposeJobs = disposeJobs;
+      // The supervised services/ tree (a no-op without the directory); stopped on the drain.
+      await bootServices(st.paths.projectDir, {
+        outDir: st.paths.outDir,
+        onServiceError: st.instrumentation.onServiceError,
       });
-      // The startup rebuild's codegen, under the build-dir lock (held per rebuild, not per session).
-      await withBuildDirLock(st.paths.projectDir, () =>
-        runPluginPrepareSteps({
+      if (st.stopped || st.options.signal?.aborted) return;
+      // Plugin prepare steps (codegen the app imports — e.g. content-collections types + store):
+      // set plugins up once (idempotent; the first getManifest is a no-op then) and run them so the
+      // generated inputs exist before the first request. A no-op when no plugin registered one.
+      if (st.paths.config?.plugins?.length) {
+        await applyPlugins({
           projectRoot: st.paths.projectDir,
           appDir: st.paths.appDir,
-          outDir: st.paths.outDir,
           config: st.paths.config ?? {},
-        }));
-    }
-  })();
+          mode: "dev",
+          load: st.load,
+          reportDevError: (title, error) => broadcastError(st, title, error),
+        });
+        if (st.stopped || st.options.signal?.aborted) return;
+        // The startup rebuild's codegen, under the build-dir lock (held per rebuild, not per session).
+        await withBuildDirLock(st.paths.projectDir, () =>
+          runPluginPrepareSteps({
+            projectRoot: st.paths.projectDir,
+            appDir: st.paths.appDir,
+            outDir: st.paths.outDir,
+            config: st.paths.config ?? {},
+          }));
+      }
+    })().catch((err) => {
+      if (!st.stopped && !st.options.signal?.aborted) {
+        console.error("denext: dev boot failed:", err);
+      }
+    }),
+  );
 }
 
 /**
@@ -107,8 +128,11 @@ function startInstrumentation(st: DevState, onLoaded: () => void): void {
 function installDefaultCacheStore(st: DevState): void {
   installCacheLifeProfiles(resolveCacheLifeProfiles(st.paths.config));
   const cache = st.paths.config?.cache;
-  void resolveDefaultCacheStore(
-    cache?.path ? cache : { ...cache, path: join(st.paths.outDir, "cache.db") },
+  trackBackground(
+    st,
+    resolveDefaultCacheStore(
+      cache?.path ? cache : { ...cache, path: join(st.paths.outDir, "cache.db") },
+    ).then(() => {}, () => {}),
   );
 }
 
@@ -144,7 +168,9 @@ export function createDevApp(st: DevState): RequestHandler {
   startInstrumentation(st, () => {
     if (st.instrumentation.onRequest) appConfig.onRequest = st.instrumentation.onRequest;
   });
-  const appHandler = createApp(appConfig);
+  const rawAppHandler = createApp(appConfig);
+  const appHandler: RequestHandler = (request) =>
+    rules.isSettled() ? rawAppHandler(request) : rules.ready.then(() => rawAppHandler(request));
   // Live Server Components hub (dev): push `<Live>` boundary updates over a WebSocket.
   // Same-origin gate reuses the dev-origin allowlist used for SSE; a `cors`-allowed origin may
   // open a socket that carries no cookie.

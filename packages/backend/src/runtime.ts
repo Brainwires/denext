@@ -130,10 +130,29 @@ export function bucketOf(rt: StorageRuntime, name: string): ResolvedBucket {
 
 /** How long a runtime bucket's row is reused before it is read again (ms). */
 const BUCKET_TTL = 2000;
-const bucketCache = new WeakMap<
-  StorageRuntime,
-  Map<string, { at: number; bucket: ResolvedBucket | null }>
->();
+/** Cap on cached unknown bucket names per runtime (bounds unauthenticated miss floods). */
+const NEGATIVE_BUCKET_CACHE_MAX = 256;
+/** Cap on cached positive runtime buckets per runtime. */
+const POSITIVE_BUCKET_CACHE_MAX = 1024;
+
+interface BucketCache {
+  positive: Map<string, { at: number; bucket: ResolvedBucket }>;
+  negative: Map<string, number>;
+}
+
+const bucketCache = new WeakMap<StorageRuntime, BucketCache>();
+
+function evictOldest<T>(map: Map<string, T>, max: number, isExpired: (v: T) => boolean): void {
+  if (map.size < max) return;
+  for (const [k, v] of map) {
+    if (isExpired(v)) map.delete(k);
+  }
+  while (map.size >= max) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
 
 /**
  * A bucket's rules: a config-declared bucket, else a bucket created at runtime (its
@@ -150,14 +169,37 @@ export async function resolveBucket(rt: StorageRuntime, name: string): Promise<R
     throw new StorageError("unknown_bucket", `unknown bucket ${JSON.stringify(name)}`);
   }
   let cache = bucketCache.get(rt);
-  if (!cache) bucketCache.set(rt, cache = new Map());
-  const hit = cache.get(name);
-  let bucket = hit && Date.now() - hit.at < BUCKET_TTL ? hit.bucket : undefined;
-  if (bucket === undefined) {
-    bucket = bucketFrom(rt, name, declared, await rt.meta.getBucket(name, { kind: "service" }));
-    cache.set(name, { at: Date.now(), bucket });
+  if (!cache) bucketCache.set(rt, cache = { positive: new Map(), negative: new Map() });
+  const now = Date.now();
+  const hit = cache.positive.get(name);
+  if (hit) {
+    if (now - hit.at < BUCKET_TTL) return hit.bucket;
+    cache.positive.delete(name);
   }
-  if (!bucket) throw new StorageError("unknown_bucket", `unknown bucket ${JSON.stringify(name)}`);
+  const negAt = cache.negative.get(name);
+  if (negAt !== undefined) {
+    if (now - negAt < BUCKET_TTL) {
+      throw new StorageError("unknown_bucket", `unknown bucket ${JSON.stringify(name)}`);
+    }
+    cache.negative.delete(name);
+  }
+  const bucket = bucketFrom(rt, name, declared, await rt.meta.getBucket(name, { kind: "service" }));
+  const storedAt = Date.now();
+  if (!bucket) {
+    cache.positive.delete(name);
+    cache.negative.delete(name);
+    evictOldest(cache.negative, NEGATIVE_BUCKET_CACHE_MAX, (at) => storedAt - at >= BUCKET_TTL);
+    cache.negative.set(name, storedAt);
+    throw new StorageError("unknown_bucket", `unknown bucket ${JSON.stringify(name)}`);
+  }
+  cache.negative.delete(name);
+  cache.positive.delete(name);
+  evictOldest(
+    cache.positive,
+    POSITIVE_BUCKET_CACHE_MAX,
+    (entry) => storedAt - entry.at >= BUCKET_TTL,
+  );
+  cache.positive.set(name, { at: storedAt, bucket });
   return bucket;
 }
 
@@ -199,7 +241,10 @@ function declaredVersioning(bucket: ResolvedBucket): VersioningStatus {
  * @param name The bucket name.
  */
 export function forgetBucket(rt: StorageRuntime, name: string): void {
-  bucketCache.get(rt)?.delete(name);
+  const cache = bucketCache.get(rt);
+  if (!cache) return;
+  cache.positive.delete(name);
+  cache.negative.delete(name);
 }
 
 /**

@@ -190,6 +190,19 @@ export function appLifecycle(): WindowLifecycle | undefined {
   return registered;
 }
 
+/** The quit state machine: mutually exclusive phases replace overlapping booleans. */
+type QuitState =
+  | { readonly kind: "idle"; readonly quitHooksRan: boolean }
+  | {
+    readonly kind: "guarding";
+    sessionEnd: boolean;
+    deadline: PausableDeadline | undefined;
+    readonly phase: Promise<boolean>;
+  }
+  | { readonly kind: "releasing"; readonly quitHooksRan: boolean }
+  | { readonly kind: "holding" }
+  | { readonly kind: "ending" };
+
 /** The lifecycle's state. */
 interface LifecycleState {
   readonly options: WindowLifecycleOptions;
@@ -199,32 +212,28 @@ interface LifecycleState {
   readonly guards: Set<GuardEntry>;
   /** `onWindowClosed` promises not settled yet (the quit waits for them). */
   readonly pending: Set<Promise<void>>;
-  /** The lifecycle itself is issuing the quit again (its `beforequit` passes). */
-  releasing: boolean;
-  /** The guards are being asked (a second quit meanwhile waits for their answer). */
-  guarding: boolean;
-  /** The quit hooks ran for the quit in progress (its last close is not held again). */
-  quitHooksRan: boolean;
-  /** `endApp` started (a second last-close changes nothing). */
-  ending: boolean;
+  /** Current quit lifecycle phase. */
+  quitState: QuitState;
   /** What issues the quit in progress when it is issued again (default `Deno.desktop.quit`). */
   issuer: (() => boolean) | undefined;
   /** `quit(issue)` is calling its issuer (its `beforequit` keeps the issuer). */
   issuing: boolean;
-  /** A quit's last close is held while the quit hooks run. */
-  holding: boolean;
-  /** The guards are being asked for the OS's session end (their deadline never pauses). */
-  sessionEnd: boolean;
-  /** The guards' deadline while they are asked. */
-  deadline: PausableDeadline | undefined;
-  /** The guards' answer for the quit being decided (with whether it was issued again). */
-  phase: Promise<boolean> | undefined;
   /** Owners whose guards are not asked again for this quit (they asked for it: `requestQuit`). */
   readonly approved: Set<string>;
   /** Owners with a guard not answered yet, and how many. */
   readonly asking: Map<string, number>;
   /** `requestQuit` is issuing the quit (its `beforequit` keeps the approvals). */
   requesting: boolean;
+}
+
+/** Whether quit hooks have already run for the quit in progress. */
+function quitHooksRan(state: QuitState): boolean {
+  return (state.kind === "idle" || state.kind === "releasing") && state.quitHooksRan;
+}
+
+/** The active guard decision promise, when the lifecycle is asking guards. */
+function guardingPhase(st: LifecycleState): Promise<boolean> | undefined {
+  return st.quitState.kind === "guarding" ? st.quitState.phase : undefined;
 }
 
 /** The message of a hook failure. */
@@ -331,27 +340,22 @@ function guardsToAsk(st: LifecycleState): GuardEntry[] {
 /** Ask one guard (its owner counted as asking until it answered): a throw counts as a yes (logged). */
 async function askGuard(st: LifecycleState, { fn, name, owner }: GuardEntry): Promise<boolean> {
   if (owner !== undefined) st.asking.set(owner, (st.asking.get(owner) ?? 0) + 1);
-  const answered = () => {
-    if (owner === undefined) return;
-    const left = (st.asking.get(owner) ?? 1) - 1;
-    if (left > 0) st.asking.set(owner, left);
-    else st.asking.delete(owner);
-  };
   try {
     const out = fn();
     // A plain answer has been given now (whatever it starts after returning is not the guard).
     if (typeof (out as Promise<boolean> | undefined)?.then !== "function") {
-      answered();
       return out !== false;
     }
-    try {
-      return (await out) !== false;
-    } finally {
-      answered();
-    }
+    return (await out) !== false;
   } catch (err) {
     st.options.warn(`${name}.onBeforeQuit failed (the quit goes on): ${failure(err)}`);
     return true;
+  } finally {
+    if (owner !== undefined) {
+      const left = (st.asking.get(owner) ?? 1) - 1;
+      if (left > 0) st.asking.set(owner, left);
+      else st.asking.delete(owner);
+    }
   }
 }
 
@@ -360,19 +364,22 @@ async function askGuard(st: LifecycleState, { fn, name, owner }: GuardEntry): Pr
  * unless this is the OS's session end): `false` when one answered so in time; a throw, or the
  * deadline, counts as a yes (logged).
  */
-async function askGuards(st: LifecycleState): Promise<boolean> {
+async function askGuards(
+  st: LifecycleState,
+  guarding: Extract<QuitState, { kind: "guarding" }>,
+): Promise<boolean> {
   const guards = guardsToAsk(st);
   if (guards.length === 0) return true;
   // The deadline first: a guard may open its box as it is called.
   const ms = st.options.guardTimeoutMs ?? QUIT_GUARD_TIMEOUT_MS;
   const deadline = pausableDeadline(ms);
-  st.deadline = deadline;
+  guarding.deadline = deadline;
   const all = Promise.all(guards.map((g) => askGuard(st, g))).then((list) =>
     list.every((ok) => ok)
   );
   const inTime = await Promise.race([all.then(() => true), deadline.expired.then(() => false)]);
   deadline.clear();
-  st.deadline = undefined;
+  guarding.deadline = undefined;
   if (!inTime) {
     st.options.warn(`an onBeforeQuit guard gave no answer within ${ms} ms: the quit goes on`);
     return true;
@@ -399,55 +406,70 @@ async function runQuitWork(st: LifecycleState): Promise<void> {
 }
 
 /** Issue the quit again (through its issuer), the pages' consents kept; `true` when quitting. */
-function reissue(st: LifecycleState): boolean {
+function reissue(st: LifecycleState, hooksRan: boolean): boolean {
   const api = st.options.api;
   const issue = st.issuer ?? (typeof api?.quit === "function" ? () => api.quit!() : undefined);
-  if (!issue) return false;
-  st.releasing = true;
+  if (!issue) {
+    st.quitState = { kind: "idle", quitHooksRan: hooksRan };
+    return false;
+  }
+  st.quitState = { kind: "releasing", quitHooksRan: hooksRan };
   try {
     return reissueAppQuit(api, () => issue() === true);
   } finally {
-    st.releasing = false;
+    if (st.quitState.kind === "releasing") {
+      st.quitState = { kind: "idle", quitHooksRan: hooksRan };
+    }
   }
 }
 
 /** The guards' turn: a `beforequit` was held; ask them, then cancel or issue the quit again. */
 function startQuit(st: LifecycleState, sessionEnd: boolean): void {
-  if (st.phase) {
+  if (st.quitState.kind === "guarding") {
     // The first quit's guards decide for a second one meanwhile; a session end among them keeps
     // its bound: the deadline counts again, box or not.
     if (sessionEnd) {
-      st.sessionEnd = true;
-      st.deadline?.release();
+      st.quitState.sessionEnd = true;
+      st.quitState.deadline?.release();
     }
     return;
   }
-  st.phase = decideQuit(st, sessionEnd);
+  let resolvePhase!: (ok: boolean) => void;
+  const phase = new Promise<boolean>((r) => (resolvePhase = r));
+  const guarding: Extract<QuitState, { kind: "guarding" }> = {
+    kind: "guarding",
+    sessionEnd,
+    deadline: undefined,
+    phase,
+  };
+  st.quitState = guarding;
+  void decideQuit(st, guarding).then(resolvePhase);
 }
 
 /** Ask the guards, then cancel or issue the quit again: whether the app is quitting. */
-async function decideQuit(st: LifecycleState, sessionEnd: boolean): Promise<boolean> {
-  st.guarding = true;
-  st.sessionEnd = sessionEnd;
+async function decideQuit(
+  st: LifecycleState,
+  guarding: Extract<QuitState, { kind: "guarding" }>,
+): Promise<boolean> {
   try {
-    const allowed = await askGuards(st);
+    const allowed = await askGuards(st, guarding);
     if (!allowed) {
       // A session end the OS holds for this answer is asked to stop (runtime 3.0.0-denext.8).
       st.options.api?.cancelQuit?.();
+      if (st.quitState === guarding) st.quitState = { kind: "idle", quitHooksRan: false };
       return false;
     }
     st.approved.clear();
+    let hooksRan = false;
     if (st.options.windows().length === 0 && hasQuitWork(st)) {
       // No close will come to hold: the quit hooks run here.
       await runQuitWork(st);
-      st.quitHooksRan = true;
+      hooksRan = true;
       st.options.beforeExit?.();
     }
-    return reissue(st) || st.holding;
+    return reissue(st, hooksRan) || st.quitState.kind === "holding";
   } finally {
-    st.guarding = false;
-    st.sessionEnd = false;
-    st.phase = undefined;
+    if (st.quitState === guarding) st.quitState = { kind: "idle", quitHooksRan: false };
   }
 }
 
@@ -472,8 +494,8 @@ async function requestQuit(st: LifecycleState, owner?: string): Promise<boolean>
   }
   if (owner !== undefined) st.approved.add(owner);
   // A quit being decided: its answer first (if it lets the quit go, this one is done).
-  while (st.phase) {
-    if (await st.phase) return true;
+  while (st.quitState.kind === "guarding") {
+    if (await st.quitState.phase) return true;
   }
   st.requesting = true;
   let quitting: boolean;
@@ -482,7 +504,8 @@ async function requestQuit(st: LifecycleState, owner?: string): Promise<boolean>
   } finally {
     st.requesting = false;
   }
-  return st.phase ? await st.phase : quitting;
+  const phase = guardingPhase(st);
+  return phase ? await phase : quitting;
 }
 
 /**
@@ -495,7 +518,7 @@ function quitThrough(st: LifecycleState, issue: () => boolean): boolean {
   try {
     const quitting = issue() === true;
     // Held by the guards (`decideQuit` is running) or the last-close hold: issued again.
-    return quitting || st.guarding || st.holding;
+    return quitting || st.quitState.kind === "guarding" || st.quitState.kind === "holding";
   } finally {
     st.issuing = false;
   }
@@ -503,15 +526,20 @@ function quitThrough(st: LifecycleState, issue: () => boolean): boolean {
 
 /** The runtime's `beforequit`: a new quit is held for the guards; one issued again passes. */
 function onBeforeQuitEvent(st: LifecycleState, event: Event): void {
-  if (st.releasing || isReissuingQuit(st.options.api)) return;
+  if (st.quitState.kind === "releasing" || isReissuingQuit(st.options.api)) return;
+  if (st.quitState.kind === "holding" || st.quitState.kind === "ending") {
+    event.preventDefault();
+    return;
+  }
   // A new quit: the hooks of a refused one are due again, and one not issued through `quit()`
   // is issued again with `Deno.desktop.quit()`.
-  st.quitHooksRan = false;
+  if (st.quitState.kind === "idle") st.quitState = { kind: "idle", quitHooksRan: false };
   if (!st.issuing) st.issuer = undefined;
   // A quit from anywhere but `requestQuit` starts over: every guard is asked again.
   if (!st.requesting) st.approved.clear();
   const needsHold = guardsToAsk(st).length > 0 ||
-    (hasQuitWork(st) && st.options.windows().length === 0) || st.phase !== undefined;
+    (hasQuitWork(st) && st.options.windows().length === 0) ||
+    st.quitState.kind === "guarding";
   if (!needsHold) {
     // Nothing to ask: the quit goes on, and the approvals were for it.
     st.approved.clear();
@@ -540,16 +568,9 @@ export function createWindowLifecycle(options: WindowLifecycleOptions): WindowLi
     quit: new Set(),
     guards: new Set(),
     pending: new Set(),
-    releasing: false,
-    guarding: false,
-    quitHooksRan: false,
-    ending: false,
+    quitState: { kind: "idle", quitHooksRan: false },
     issuer: undefined,
     issuing: false,
-    holding: false,
-    sessionEnd: false,
-    deadline: undefined,
-    phase: undefined,
     approved: new Set(),
     asking: new Map(),
     requesting: false,
@@ -582,8 +603,9 @@ export function createWindowLifecycle(options: WindowLifecycleOptions): WindowLi
     onBeforeQuit: (fn, owner) => onBeforeQuit(fn, owner),
     requestQuit: (owner) => requestQuit(st, owner),
     whileGuardAsks: (box) => {
-      const deadline = st.deadline;
-      if (!deadline || st.sessionEnd) return box;
+      if (st.quitState.kind !== "guarding") return box;
+      const deadline = st.quitState.deadline;
+      if (!deadline || st.quitState.sessionEnd) return box;
       deadline.pause();
       return box.finally(() => deadline.resume());
     },
@@ -612,18 +634,23 @@ export function createWindowLifecycle(options: WindowLifecycleOptions): WindowLi
     },
     hasQuitWork: () => hasQuitWork(st),
     holdQuitClose: (event, last, hide, closed) => {
-      if (!last || st.quitHooksRan || !isAppQuitting(options.api) || !hasQuitWork(st)) return false;
+      if (
+        !last ||
+        quitHooksRan(st.quitState) ||
+        st.quitState.kind === "holding" ||
+        st.quitState.kind === "ending" ||
+        !isAppQuitting(options.api) ||
+        !hasQuitWork(st)
+      ) return false;
       event.preventDefault();
       hide();
       closed();
-      st.holding = true;
+      st.quitState = { kind: "holding" };
       void runQuitWork(st).then(() => {
-        st.quitHooksRan = true;
         options.beforeExit?.();
-        st.holding = false;
         // `false`: a page holds the quit after all (a guard set meanwhile); it issues the quit
         // again when it lets go, and the hooks, which ran, are not run twice.
-        reissue(st);
+        reissue(st, true);
       });
       return true;
     },
@@ -634,8 +661,8 @@ export function createWindowLifecycle(options: WindowLifecycleOptions): WindowLi
         options.exit(0);
         return;
       }
-      if (st.ending) return;
-      st.ending = true;
+      if (st.quitState.kind === "ending") return;
+      st.quitState = { kind: "ending" };
       void runQuitWork(st).then(() => {
         options.beforeExit?.();
         options.exit(0);

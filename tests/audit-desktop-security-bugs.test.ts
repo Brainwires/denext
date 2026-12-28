@@ -55,9 +55,9 @@ import {
   verifyDeltaPatchSignature,
 } from "../src/desktop/updater-delta.ts";
 import { sha256Hex } from "../src/mobile/ota-manifest.ts";
-import { driveScreenshot } from "../src/drive/actions.ts";
-import { resolveDriveTarget } from "../src/drive/targets.ts";
-import type { CdpTransport } from "../src/drive/protocol.ts";
+import { driveScreenshot } from "@denext/drive/actions";
+import { resolveDriveTarget } from "@denext/drive/targets";
+import type { CdpTransport } from "@denext/drive/protocol";
 
 // ── 1. Desktop bridge & /quit fail-closed + inline JSON escaping ─────────────
 

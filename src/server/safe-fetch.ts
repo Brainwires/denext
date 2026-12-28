@@ -305,33 +305,54 @@ function closeQuietly(conn: Deno.Conn): void {
   } catch { /* already closed */ }
 }
 
-/** TCP connect (abortable) and, for `tls`, the TLS handshake against `hostname`. */
-async function openConnection(opts: Parameters<Transport>[0]): Promise<Deno.Conn> {
-  const tcp = await connectWithAbort(
-    Deno.connect({ hostname: opts.ip, port: opts.port }),
-    opts.signal,
-  );
-  if (!opts.tls) return tcp;
-  try {
-    return await Deno.startTls(tcp, { hostname: opts.hostname });
-  } catch (err) {
-    closeQuietly(tcp);
-    throw err;
-  }
-}
+/** Explicit connection phase so one abort listener covers connect, TLS handshake, and I/O. */
+type ConnPhase =
+  | { kind: "connecting" }
+  | { kind: "handshaking"; tcp: Deno.TcpConn }
+  | { kind: "io"; conn: Deno.Conn }
+  | { kind: "closed" };
 
 const defaultTransport: Transport = async (opts) => {
   throwIfAborted(opts.signal);
-  const conn = await openConnection(opts);
-  const onAbort = () => closeQuietly(conn);
+  let phase: ConnPhase = { kind: "connecting" };
+  const closePhase = () => {
+    const cur = phase;
+    phase = { kind: "closed" };
+    if (cur.kind === "handshaking") closeQuietly(cur.tcp);
+    else if (cur.kind === "io") closeQuietly(cur.conn);
+  };
+  const onAbort = () => closePhase();
   opts.signal?.addEventListener("abort", onAbort, { once: true });
   try {
+    const tcp = await connectWithAbort(
+      Deno.connect({ hostname: opts.ip, port: opts.port }),
+      opts.signal,
+    );
+    if (opts.signal?.aborted) {
+      closeQuietly(tcp);
+      throw new Error("aborted");
+    }
+    let conn: Deno.Conn;
+    if (opts.tls) {
+      phase = { kind: "handshaking", tcp };
+      if (opts.signal?.aborted) {
+        closePhase();
+        throw new Error("aborted");
+      }
+      conn = await connectWithAbort(
+        Deno.startTls(tcp, { hostname: opts.hostname }),
+        opts.signal,
+      );
+    } else {
+      conn = tcp;
+    }
+    phase = { kind: "io", conn };
     throwIfAborted(opts.signal);
     await writeAll(conn, opts.request);
     return await readToEnd(conn, opts.maxBytes);
   } finally {
     opts.signal?.removeEventListener("abort", onAbort);
-    closeQuietly(conn);
+    closePhase();
   }
 };
 

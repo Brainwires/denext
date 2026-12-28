@@ -40,6 +40,7 @@ import {
   isContinue,
   isPageResponse,
   type MatchedRoute,
+  outcomeOf,
 } from "./context.ts";
 import { HttpError } from "./http-error.ts";
 import type { LayoutConfig, RouteConfig } from "./types.ts";
@@ -444,14 +445,17 @@ async function codeErrorResult(
   if (!route) return null;
   if (!(error instanceof HttpError)) console.error(error);
   fr.ctx.error = error;
+  fr.outcome = undefined;
   const out = await callRouteObject(fr, route, spec.v1 === true);
   if (out instanceof Response && !isContinue(fr, out)) return out;
-  const rendered = out instanceof Response; // `ctx.render(<jsx />)`: the outcome is set
+  const rendered = out instanceof Response ? outcomeOf(out) : undefined;
   if (!spec.appRoute || (!rendered && typeof route.component !== "function")) return null;
-  const outcome = fr.outcome;
   adoptCodePage(fr, spec, "app:error", fr.path ?? fr.ctx.url.pathname, routeModule(route));
-  fr.outcome = rendered ? outcome : { kind: "page", data: pageData(out) };
-  return finish(fr, continueResponse(fr, status), rc);
+  fr.outcome = rendered ? rendered.outcome : { kind: "page", data: pageData(out) };
+  const res = rendered && out instanceof Response
+    ? continueResponse(fr, rendered.explicitStatus ? out.status : status, out.headers)
+    : continueResponse(fr, status);
+  return finish(fr, res, rc);
 }
 
 /** Call a route object's handler for the request's method (undefined: it has none). */

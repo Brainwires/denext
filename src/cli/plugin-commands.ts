@@ -53,6 +53,8 @@ const TIMED_OUT = Symbol("denext.command-load-timeout");
  * but its result is ignored, so the registry never changes after the budget.
  */
 async function withBudget<T>(work: Promise<T>, ms: number): Promise<T | typeof TIMED_OUT> {
+  // Suppress late rejections if the budget timer wins and the abandoned work rejects on cleanup.
+  work.catch(() => {});
   let timer: ReturnType<typeof setTimeout> | undefined;
   const budget = new Promise<typeof TIMED_OUT>((resolve) => {
     timer = setTimeout(() => resolve(TIMED_OUT), ms);

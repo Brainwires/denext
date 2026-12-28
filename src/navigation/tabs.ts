@@ -457,24 +457,42 @@ function scrollPanelToTop(event: MouseEvent, name: string): boolean {
   return true;
 }
 
+/** Explicit optimistic tab-switch state: idle, or waiting for a navigation to settle. */
+type TabSwitchState =
+  | { readonly kind: "idle" }
+  | { readonly kind: "switching"; readonly target: string; readonly fromUrlTab: string };
+
 /** The router's View Transition, held off while a tab switch shows a kept panel. */
-function useTransitionHold(): () => void {
-  const release = useRef<(() => void) | null>(null);
+function useTransitionHold(onSettled: () => void): { hold: () => void; release: () => void } {
+  const releaseRef = useRef<(() => void) | null>(null);
+  const settledRef = useRef(onSettled);
+  settledRef.current = onSettled;
+  const release = () => {
+    const fn = releaseRef.current;
+    releaseRef.current = null;
+    fn?.();
+  };
   useEffect(() =>
     subscribeNavigating(() => {
       if (getNavigatingHref() !== null) return;
-      release.current?.();
-      release.current = null;
+      release();
+      settledRef.current();
     }), []);
-  useEffect(() => () => release.current?.(), []);
-  return () => {
-    release.current?.();
-    const done = suspendViewTransitions();
-    const fallback = setTimeout(done, 5000); // in case the router never settles
-    release.current = () => {
-      clearTimeout(fallback);
-      done();
-    };
+  useEffect(() => () => release(), []);
+  return {
+    hold: () => {
+      release();
+      const done = suspendViewTransitions();
+      const fallback = setTimeout(() => {
+        releaseRef.current = null;
+        done();
+      }, 5000); // in case the router never settles
+      releaseRef.current = () => {
+        clearTimeout(fallback);
+        done();
+      };
+    },
+    release,
   };
 }
 
@@ -507,8 +525,12 @@ function nextPanels(
   const panels = new Map(kept);
   if (fresh && urlTab) panels.set(urlTab, props.children);
   const shown = active(panels);
+  // While optimistically switching (`shown !== urlTab`), keep `urlTab` mounted until the
+  // navigation actually succeeds so a blocked/failed switch never destroys its state.
   for (const tab of props.tabs) {
-    if (tab.name !== shown && (tab.unmountOnBlur ?? props.unmountOnBlur)) panels.delete(tab.name);
+    if (tab.name !== shown && tab.name !== urlTab && (tab.unmountOnBlur ?? props.unmountOnBlur)) {
+      panels.delete(tab.name);
+    }
   }
   return { panels, active: shown };
 }
@@ -547,6 +569,12 @@ export function tabPressHandler<T extends TabDefinition>(o: {
   };
 }
 
+/** Whether an in-flight optimistic switch has resolved to the target or redirected away. */
+function switchResolved(state: TabSwitchState, urlTab: string): boolean {
+  return state.kind === "switching" &&
+    (urlTab === state.target || urlTab !== state.fromUrlTab);
+}
+
 /**
  * A tab bar layout whose tabs keep their state; see the module docs. Render it from a
  * `"use client"` component your layout uses.
@@ -573,27 +601,31 @@ export function tabPressHandler<T extends TabDefinition>(o: {
 export function TabsLayout(props: TabsLayoutProps): VNode {
   const { tabs } = props;
   const urlTab = tabFor(tabs, currentUrl().pathname)?.name ?? "";
-  const [pending, setPending] = useState<string | null>(null);
+  const [switchState, setSwitchState] = useState<TabSwitchState>({ kind: "idle" });
+  const switchToken = useRef(0);
   const panelsRef = useRef<Map<string, VNodeChildren>>(new Map());
   const childrenRef = useRef<unknown>(NONE);
   const lastHref = useRef(new Map<string, string>());
   const latest = useRef(props);
   latest.current = props;
-  const hold = useTransitionHold();
+  const clearSwitch = () =>
+    setSwitchState((prev) => (prev.kind === "idle" ? prev : { kind: "idle" }));
+  const { hold, release } = useTransitionHold(clearSwitch);
 
+  const pendingTarget = switchState.kind === "switching" ? switchState.target : null;
   const { panels, active } = nextPanels(
     props,
     panelsRef.current,
     props.children !== childrenRef.current,
     urlTab,
-    (p) => (pending && p.has(pending) ? pending : urlTab),
+    (p) => (pendingTarget && p.has(pendingTarget) ? pendingTarget : urlTab),
   );
 
   useLayoutEffect(() => {
     panelsRef.current = panels;
     childrenRef.current = props.children;
     if (urlTab) lastHref.current.set(urlTab, currentUrl().href);
-    if (pending !== null && pending === urlTab) setPending(null);
+    if (switchResolved(switchState, urlTab)) clearSwitch();
   });
 
   // lazy: false warms every tab's first screen.
@@ -602,11 +634,13 @@ export function TabsLayout(props: TabsLayoutProps): VNode {
     for (const tab of tabs) if (tab.name !== urlTab) prefetch(tab.href);
   }, []);
 
-  const show = (name: string) => {
+  const show = (name: string): number => {
+    const token = ++switchToken.current;
     hold();
-    setPending(name);
+    setSwitchState({ kind: "switching", target: name, fromUrlTab: urlTab });
+    return token;
   };
-  useTabPopstate(() => latest.current.tabs, active, panelsRef, show);
+  useTabPopstate(() => latest.current.tabs, active, panelsRef, (name) => void show(name));
 
   const scopeFor = useTabScopes();
   const onTabPress = tabPressHandler({
@@ -615,9 +649,17 @@ export function TabsLayout(props: TabsLayoutProps): VNode {
     scopeFor,
     notify: (name) => latest.current.onTabPress?.(name),
     go: (tab) => {
-      if (panelsRef.current.has(tab.name)) show(tab.name);
+      const token = panelsRef.current.has(tab.name) ? show(tab.name) : null;
       const target = lastHref.current.get(tab.name) ?? tab.href;
-      void navigate(target, { replace: props.history === "replace", scroll: false });
+      void Promise.resolve(
+        navigate(target, { replace: props.history === "replace", scroll: false }),
+      )
+        .finally(() => {
+          if (token !== null && switchToken.current === token) {
+            release();
+            clearSwitch();
+          }
+        });
     },
   });
 

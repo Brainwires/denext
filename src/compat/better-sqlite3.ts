@@ -325,8 +325,20 @@ export default class Database {
     return this.#open;
   }
 
+  /** Read SQLite's authoritative `isTransaction` flag when `node:sqlite` exposes it. */
+  #sqliteInTransaction(): boolean | undefined {
+    const db = this.#db as { isTransaction?: boolean };
+    return typeof db.isTransaction === "boolean" ? db.isTransaction : undefined;
+  }
+
   /** Whether a transaction is currently active. */
   get inTransaction(): boolean {
+    if (!this.#open) return false;
+    const live = this.#sqliteInTransaction();
+    if (live !== undefined) {
+      if (!live) this.#depth = 0;
+      return live;
+    }
     return this.#depth > 0;
   }
 
@@ -395,7 +407,11 @@ export default class Database {
    */
   transaction<A extends unknown[], R>(fn: (...args: A) => R): TransactionFunction<A, R> {
     const runWith = (mode: string) => (...args: A): R => {
-      const nested = this.#depth > 0;
+      // Sync `#depth` with SQLite's real transaction state (handles raw `BEGIN`/`ROLLBACK`
+      // and prior auto-rollbacks such as `ON CONFLICT ROLLBACK` / `SQLITE_FULL`).
+      const liveBefore = this.#open ? this.#sqliteInTransaction() : false;
+      if (liveBefore === false) this.#depth = 0;
+      const nested = this.#depth > 0 || liveBefore === true;
       const name = `_dnx_sp_${this.#depth}`;
       this.#db.exec(nested ? `SAVEPOINT ${name}` : `BEGIN ${mode}`);
       this.#depth++;
@@ -404,17 +420,28 @@ export default class Database {
         this.#db.exec(nested ? `RELEASE ${name}` : "COMMIT");
         // Decrement only after a successful commit — so a throwing COMMIT lands
         // in catch with depth still un-decremented, decrementing exactly once.
-        this.#depth--;
+        this.#depth = Math.max(0, this.#depth - 1);
         return result;
       } catch (err) {
-        this.#depth--;
-        if (nested) {
-          // `ROLLBACK TO` rewinds the savepoint but leaves it on the stack, so also
-          // `RELEASE` it (matching better-sqlite3) — otherwise it lingers/leaks.
-          this.#db.exec(`ROLLBACK TO ${name}`);
-          this.#db.exec(`RELEASE ${name}`);
-        } else {
-          this.#db.exec("ROLLBACK");
+        this.#depth = Math.max(0, this.#depth - 1);
+        const stillInTx = this.#open ? this.#sqliteInTransaction() : false;
+        if (stillInTx === false) {
+          // SQLite already auto-rolled back (or the DB closed): don't run ROLLBACK and
+          // mask the original error.
+          this.#depth = 0;
+          throw err;
+        }
+        try {
+          if (nested) {
+            // `ROLLBACK TO` rewinds the savepoint but leaves it on the stack, so also
+            // `RELEASE` it (matching better-sqlite3) — otherwise it lingers/leaks.
+            this.#db.exec(`ROLLBACK TO ${name}`);
+            this.#db.exec(`RELEASE ${name}`);
+          } else {
+            this.#db.exec("ROLLBACK");
+          }
+        } catch {
+          if (this.#sqliteInTransaction() === false) this.#depth = 0;
         }
         throw err;
       }
@@ -526,6 +553,7 @@ export default class Database {
   close(): this {
     this.#db.close();
     this.#open = false;
+    this.#depth = 0;
     return this;
   }
 }

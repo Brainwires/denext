@@ -25,16 +25,17 @@ import { ContentBaseline } from "./content-baseline.ts";
  * forget it when a platform file comes or goes anywhere in the project: then rebuild, drop the
  * per-module loop's transforms (each names the files its imports resolved to) and reload.
  */
-function watchPlatformFiles(st: SpaDevState): void {
+function watchPlatformFiles(st: SpaDevState, signal: AbortSignal): void {
   const scanner = createPlatformScanner(st.paths.projectDir);
-  keepPlatformScanner(scanner, st.options.signal);
+  keepPlatformScanner(scanner, signal);
   watchProjectStructure(st.paths.projectDir, (changed) => {
+    if (st.stopped || signal.aborted) return;
     if (!scanner.invalidate(changed)) return;
     st.generation++;
     invalidateBuilds(st);
     st.unbundled?.invalidateTransforms();
     broadcastFrame(st, "reload");
-  }, st.options.signal);
+  }, signal);
 }
 
 function existingPaths(candidates: string[]): string[] {
@@ -48,28 +49,52 @@ function existingPaths(candidates: string[]): string[] {
   });
 }
 
-/** On shutdown: close the watcher + every SSE client, and stop the warm build services. */
-function installShutdown(st: SpaDevState, watcher: Deno.FsWatcher): void {
-  st.options.signal?.addEventListener("abort", () => {
+/**
+ * Idempotent SPA dev shutdown: close watchers + every SSE client, wait for any in-flight
+ * unbundled initialization or watch flush to settle, and stop the warm build services.
+ * Safe to invoke from both `options.signal` abort and `server.finished` (e.g. `server.shutdown()`).
+ */
+export function shutdownSpaDev(st: SpaDevState): Promise<void> {
+  if (st.shutdown) return st.shutdown;
+  st.stopped = true;
+  const stopWatch = st.stopWatch;
+  st.stopWatch = null;
+  stopWatch?.();
+  for (const c of st.reloadClients) {
     try {
-      watcher.close();
+      c.close();
     } catch { /* already closed */ }
-    for (const c of st.reloadClients) {
-      try {
-        c.close();
-      } catch { /* already closed */ }
-    }
-    st.reloadClients.clear();
-    // Dev rebuilds keep the esbuild service warm (see bundleSpaInto); stop it once here
-    // on shutdown. A no-op if the plain `deno bundle` path was used. The unbundled loop's
-    // stop goes first: it waits for its background graph crawl, which would otherwise start a
-    // new esbuild child after this one exited. The server's `finished` waits for both.
-    const unbundled = st.unbundled;
-    st.shutdown = (async () => {
-      await unbundled?.stop();
-      await stopNextCompat().catch(() => {});
-    })();
-  });
+  }
+  st.reloadClients.clear();
+  // Dev rebuilds keep the esbuild service warm (see bundleSpaInto); stop it once here
+  // on shutdown. Await any in-flight unbundled init and watch flush BEFORE stopping
+  // `st.unbundled` and `stopNextCompat`, so neither spawns a new child after shutdown.
+  st.shutdown = (async () => {
+    await st.watchFlush?.catch(() => {});
+    await st.unbundledReady?.catch(() => {});
+    await st.unbundled?.stop();
+    await stopNextCompat().catch(() => {});
+  })();
+  return st.shutdown;
+}
+
+/** On shutdown: close the watcher + every SSE client, and stop the warm build services. */
+function installShutdown(
+  st: SpaDevState,
+  watcher: Deno.FsWatcher | null,
+  watchStop: AbortController,
+): void {
+  st.stopWatch = () => {
+    watchStop.abort();
+    try {
+      watcher?.close();
+    } catch { /* already closed */ }
+  };
+  const onAbort = () => {
+    void shutdownSpaDev(st);
+  };
+  if (st.options.signal?.aborted) onAbort();
+  else st.options.signal?.addEventListener("abort", onAbort, { once: true });
 }
 
 /**
@@ -166,11 +191,19 @@ async function flushBatch(
  */
 export function watch(st: SpaDevState, observe?: (batch: string[]) => void): void {
   const { paths } = st;
-  watchPlatformFiles(st);
+  const watchStop = new AbortController();
+  if (st.stopped || st.options.signal?.aborted) {
+    installShutdown(st, null, watchStop);
+    return;
+  }
+  watchPlatformFiles(st, watchStop.signal);
   const framework = linkedFrameworkDir();
   const sources = existingPaths([resolve(st.entryPath, ".."), paths.publicDir]);
   const watched = [...sources, ...existingPaths(framework ? [framework] : [])];
-  if (watched.length === 0) return;
+  if (watched.length === 0) {
+    installShutdown(st, null, watchStop);
+    return;
+  }
   const ignored = (p: string): boolean =>
     p.startsWith(paths.outDir) || inNodeModules(p) || hasPathSegment(p, ".git") ||
     isSelfWrite(p);
@@ -180,11 +213,35 @@ export function watch(st: SpaDevState, observe?: (batch: string[]) => void): voi
   const baseline = new ContentBaseline();
   baseline.snapshot(sources, ignored);
   const watcher = Deno.watchFs(watched, { recursive: true });
-  installShutdown(st, watcher);
+  installShutdown(st, watcher, watchStop);
   const unchanged = (p: string): boolean => ignored(p) || !baseline.changed(p);
+  // Serialize watch batches through a single-slot queue so overlapping edits never race on
+  // `st.generation` / HMR broadcasts and errors never escape as unhandled rejections.
+  let queued: string[] = [];
+  const drain = async (): Promise<void> => {
+    while (queued.length > 0 && !st.stopped && !st.options.signal?.aborted) {
+      const next = [...new Set(queued)];
+      queued = [];
+      try {
+        await flushBatch(st, next, framework);
+      } catch (err) {
+        if (!st.stopped && !st.options.signal?.aborted) {
+          console.warn(`denext: SPA hot update failed, reloading — ${err}`);
+          broadcastFrame(st, "reload");
+        }
+      }
+    }
+  };
   watchBatches(watcher, unchanged, (batch) => {
     observe?.(batch);
-    void flushBatch(st, batch, framework);
+    if (st.stopped || st.options.signal?.aborted) return;
+    queued.push(...batch);
+    if (!st.watchFlush) {
+      const run = drain().finally(() => {
+        if (st.watchFlush === run) st.watchFlush = null;
+      });
+      st.watchFlush = run;
+    }
   });
 }
 
@@ -198,20 +255,33 @@ export function watchBatches(
   onBatch: (batch: string[]) => void,
 ): void {
   let debounce: ReturnType<typeof setTimeout> | undefined;
+  let closed = false;
   const pending = new Set<string>();
   (async () => {
     try {
       for await (const event of watcher) {
+        if (closed) break;
         const changed = event.paths.filter((p) => !ignored(p));
         if (changed.length === 0) continue;
         for (const p of changed) pending.add(p);
         if (debounce) clearTimeout(debounce);
         debounce = setTimeout(() => {
+          debounce = undefined;
+          if (closed) return;
           const batch = [...pending];
           pending.clear();
           onBatch(batch);
         }, 60);
       }
-    } catch { /* watcher closed on shutdown */ }
+    } catch {
+      /* watcher closed on shutdown */
+    } finally {
+      closed = true;
+      if (debounce) {
+        clearTimeout(debounce);
+        debounce = undefined;
+      }
+      pending.clear();
+    }
   })();
 }

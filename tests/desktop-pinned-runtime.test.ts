@@ -2067,6 +2067,47 @@ Deno.test("toolchainPinFromRelease: the denort archives, keyed like the CLI's", 
   assertEquals(toolchainPinFromRelease(TAG, cliOnly.manifest, cliOnly.sums)!.denort, undefined);
 });
 
+Deno.test("toolchainPinFromRelease: pins denort_slim alongside denort without prefix collision", () => {
+  const base = releaseWithDenort();
+  const sha = (n: number) => (0xe00 + n).toString(16).padStart(64, "0");
+  const slimTargets: Record<string, Record<string, unknown>> = {};
+  const slimSums: string[] = [];
+  let n = 1;
+  for (const t of ["x86_64-pc-windows-msvc", "aarch64-apple-darwin"]) {
+    const file = `deno-denort-slim-2.9.7-denext.1-${t}.zip`;
+    slimTargets[t] = {
+      binary: t.includes("windows") ? "denort.exe" : "denort",
+      file,
+      url: `https://github.com/Brainwires/deno/releases/download/${TAG}/${file}`,
+      sha256: sha(n),
+      size: 2000 + n,
+      format: "zip",
+    };
+    slimSums.push(`${sha(n++)}  ${file}`);
+  }
+  const manifest = {
+    ...base.manifest,
+    denort_slim: { version: "2.9.7-denext.1", targets: slimTargets },
+  };
+  const sums = base.sums + slimSums.join("\n") + "\n";
+  const pin = toolchainPinFromRelease(TAG, manifest, sums)!;
+  assertEquals(Object.keys(pin.denort ?? {}), ["darwin-aarch64", "windows-x86_64"]);
+  assertEquals(Object.keys(pin.denortSlim ?? {}), ["darwin-aarch64", "windows-x86_64"]);
+  assertEquals(
+    pin.denortSlim!["darwin-aarch64"].file,
+    "deno-denort-slim-2.9.7-denext.1-aarch64-apple-darwin.zip",
+  );
+  // Missing denort_slim section while SHA256SUMS lists slim archives is still refused.
+  let err: unknown;
+  try {
+    toolchainPinFromRelease(TAG, base.manifest, sums);
+  } catch (e) {
+    err = e;
+  }
+  assert(err instanceof Error);
+  assertStringIncludes(err.message, "SHA256SUMS only");
+});
+
 Deno.test("toolchainPinFromRelease refuses an inconsistent denort section", () => {
   // deno-lint-ignore no-explicit-any
   type R = { manifest: any; sums: string };

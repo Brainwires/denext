@@ -68,6 +68,7 @@ function stopFrame(id: number): void {
 interface Drag {
   readonly from: number;
   readonly pointer: boolean;
+  readonly pointerId: number | undefined;
   readonly startX: number;
   readonly startY: number;
   readonly startOffset: number;
@@ -279,17 +280,42 @@ export function useVirtualReorder(options: VirtualReorderOptions): VirtualReorde
     setDragging(null);
     setTarget(null);
     const n = latest.current.count;
-    if (drop && d.target !== d.from) {
-      latest.current.onReorder(d.from, d.target);
-      setAnnouncement(msg.dropped(d.from + 1, d.target + 1, n));
-    } else if (!d.pointer) setAnnouncement(msg.cancelled(d.from + 1));
+    if (drop && n > 0 && d.from >= 0 && d.from < n) {
+      const to = Math.max(0, Math.min(n - 1, d.target));
+      if (to !== d.from) {
+        latest.current.onReorder(d.from, to);
+        setAnnouncement(msg.dropped(d.from + 1, to + 1, n));
+        return;
+      }
+    }
+    if (!d.pointer) setAnnouncement(msg.cancelled(d.from + 1));
   };
 
-  const start = (from: number, el: HTMLElement | null, pointer: boolean, x = 0, y = 0): Drag => {
+  // Reconcile or cancel an active drag when `options.count` shrinks underneath it.
+  useEffect(() => {
+    const d = drag.current;
+    if (!d) return;
+    if (options.count <= 0 || d.from >= options.count) {
+      finish(false);
+    } else if (d.target >= options.count) {
+      d.target = options.count - 1;
+      setTarget(d.target);
+    }
+  }, [options.count]);
+
+  const start = (
+    from: number,
+    el: HTMLElement | null,
+    pointer: boolean,
+    x = 0,
+    y = 0,
+    pointerId?: number,
+  ): Drag => {
     const list = handle();
     const d: Drag = {
       from,
       pointer,
+      pointerId,
       startX: x,
       startY: y,
       startOffset: list ? list.getScrollOffset() : 0,
@@ -307,6 +333,8 @@ export function useVirtualReorder(options: VirtualReorderOptions): VirtualReorde
 
   const onPointerDown = (index: number) => (e: PointerEvent): void => {
     if (e.button !== undefined && e.button !== 0) return;
+    const n = latest.current.count;
+    if (n <= 0 || index < 0 || index >= n) return;
     const handleEl = e.currentTarget as HTMLElement;
     const el = closestWith(handleEl, "data-vl-item") ?? closestWith(handleEl, "data-vl-row");
     e.preventDefault?.();
@@ -316,23 +344,46 @@ export function useVirtualReorder(options: VirtualReorderOptions): VirtualReorde
     try {
       handleEl.setPointerCapture?.(e.pointerId);
     } catch { /* not capturable */ }
-    const d = start(index, el, true, e.clientX, e.clientY);
+    const d = start(index, el, true, e.clientX, e.clientY, e.pointerId);
+    let lastEvent: Event | null = null;
+    const mine = (ev: Event): boolean => {
+      if (ev === lastEvent) return false;
+      const pid = (ev as PointerEvent).pointerId;
+      if (pid !== undefined && d.pointerId !== undefined && pid !== d.pointerId) return false;
+      lastEvent = ev;
+      return true;
+    };
     const move = (ev: Event): void => {
+      if (!mine(ev)) return;
       const p = ev as PointerEvent;
       d.x = p.clientX;
       d.y = p.clientY;
       update(d);
     };
-    const up = (): void => finish(true);
-    const cancel = (): void => finish(false);
+    const up = (ev: Event): void => {
+      if (!mine(ev)) return;
+      finish(true);
+    };
+    const cancel = (ev: Event): void => {
+      if (!mine(ev)) return;
+      finish(false);
+    };
     const key = (ev: Event): void => {
       if ((ev as KeyboardEvent).key === "Escape") finish(false);
     };
+    // Listen on `globalThis` (window) so losing pointer capture or moving off the handle never
+    // strands the drag, and also on `handleEl` for synthetic DOMs that do not bubble to window.
+    globalThis.addEventListener?.("pointermove", move);
+    globalThis.addEventListener?.("pointerup", up);
+    globalThis.addEventListener?.("pointercancel", cancel);
     handleEl.addEventListener("pointermove", move);
     handleEl.addEventListener("pointerup", up);
     handleEl.addEventListener("pointercancel", cancel);
     globalThis.addEventListener?.("keydown", key);
     cleanup.current = () => {
+      globalThis.removeEventListener?.("pointermove", move);
+      globalThis.removeEventListener?.("pointerup", up);
+      globalThis.removeEventListener?.("pointercancel", cancel);
       handleEl.removeEventListener("pointermove", move);
       handleEl.removeEventListener("pointerup", up);
       handleEl.removeEventListener("pointercancel", cancel);
@@ -350,6 +401,7 @@ export function useVirtualReorder(options: VirtualReorderOptions): VirtualReorde
       e.preventDefault();
       e.stopPropagation?.();
       if (!d) {
+        if (n <= 0 || index < 0 || index >= n) return;
         start(index, null, false);
         setAnnouncement(msg.lifted(index + 1, n));
       } else if (!d.pointer) finish(true);

@@ -38,7 +38,12 @@ const decoder = new TextDecoder();
 const writer = Deno.stdout.writable.getWriter();
 let writeChain: Promise<void> = Promise.resolve();
 function reply(msg: Record<string, unknown>): void {
-  writeChain = writeChain.then(() => writer.write(encoder.encode(JSON.stringify(msg) + "\n")));
+  const bytes = encoder.encode(JSON.stringify(msg) + "\n");
+  // Isolate write errors so a single failure never permanently poisons `writeChain`.
+  writeChain = writeChain
+    .catch(() => {})
+    .then(() => writer.write(bytes))
+    .catch(() => {});
 }
 
 async function handle(line: string): Promise<void> {
@@ -56,6 +61,12 @@ async function handle(line: string): Promise<void> {
   }
 }
 
+const inflight = new Set<Promise<void>>();
+function dispatchLine(line: string): void {
+  const task = handle(line).finally(() => inflight.delete(task));
+  inflight.add(task);
+}
+
 let buf = "";
 for await (const chunk of Deno.stdin.readable) {
   buf += decoder.decode(chunk, { stream: true });
@@ -63,7 +74,11 @@ for await (const chunk of Deno.stdin.readable) {
   while ((nl = buf.indexOf("\n")) >= 0) {
     const line = buf.slice(0, nl).trim();
     buf = buf.slice(nl + 1);
-    if (line) void handle(line);
+    if (line) dispatchLine(line);
   }
 }
+const tail = buf.trim();
+if (tail) dispatchLine(tail);
+// Wait for every in-flight compile to enqueue its reply before flushing stdout and exiting.
+while (inflight.size > 0) await Promise.allSettled([...inflight]);
 await writeChain;

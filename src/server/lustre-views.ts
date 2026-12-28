@@ -237,10 +237,14 @@ export function createLustreViewHub<C extends LustreConn>(deps: LustreHubDeps<C>
 
   /** Re-run `authorize` (the TTL passed); `false` ended the view. */
   const reauthorize = async (inst: Instance<C>): Promise<boolean> => {
-    if (!(await authorizeView(deps, inst.owner, inst.def.authorize, inst.props))) {
-      if (!inst.stopped) endView(deps, inst, "denied", "view not permitted", () => stop(inst));
+    const conn = inst.owner;
+    if (!(await authorizeView(deps, conn, inst.def.authorize, inst.props))) {
+      if (!inst.stopped && inst.attached && inst.owner === conn) {
+        endView(deps, inst, "denied", "view not permitted", () => stop(inst));
+      }
       return false;
     }
+    if (inst.stopped || !inst.attached || inst.owner !== conn) return false;
     inst.authExpires = Date.now() + ttlMs();
     return true;
   };
@@ -341,7 +345,20 @@ export function createLustreViewHub<C extends LustreConn>(deps: LustreHubDeps<C>
     let self: Instance<C> | null = null;
     let runtime: LustreServerRuntime;
     try {
-      runtime = def.kit.start(def.app, lustreViewFlags(def, props), (err) => fail(self!, err));
+      runtime = def.kit.start(def.app, lustreViewFlags(def, props), (err) => {
+        if (self) {
+          fail(self, err);
+          return;
+        }
+        console.error(`denext lustre view ${def.id}:`, err);
+        if (deps.isConnected(conn)) {
+          const { message, digest } = toClientError(err);
+          deps.sendError(conn, "failed", message, {
+            subId: vid,
+            ...(digest ? { digest } : {}),
+          });
+        }
+      });
     } catch (err) {
       console.error(`denext lustre view ${def.id}: init failed`, err);
       deps.sendError(conn, "failed", toClientError(err).message, { subId: vid });
@@ -393,6 +410,7 @@ export function createLustreViewHub<C extends LustreConn>(deps: LustreHubDeps<C>
 
   /** The event after the view's `events` schema; `null` (answered) when it is refused. */
   const validEvent = async (
+    conn: C,
     inst: Instance<C>,
     message: LustreEvent,
   ): Promise<LustreEvent | null> => {
@@ -404,35 +422,51 @@ export function createLustreViewHub<C extends LustreConn>(deps: LustreHubDeps<C>
     const payload: LustreEventPayload = { name: message.name, event: message.event };
     const result = await schema["~standard"].validate(payload);
     if (!result.issues) return { ...message, event: result.value.event };
-    deps.sendError(inst.owner, "invalid-input", "invalid event payload", {
-      subId: inst.vid,
-      fieldErrors: fieldErrorsFrom(result.issues),
-    });
+    if (deps.isConnected(conn)) {
+      deps.sendError(conn, "invalid-input", "invalid event payload", {
+        subId: inst.vid,
+        fieldErrors: fieldErrorsFrom(result.issues),
+      });
+    }
     return null;
   };
 
   /** The event, shape-checked and schema-validated; `null` (answered) when refused. */
-  const acceptEvent = (inst: Instance<C>, raw: unknown): Promise<LustreEvent | null> => {
+  const acceptEvent = (conn: C, inst: Instance<C>, raw: unknown): Promise<LustreEvent | null> => {
     const message = checkLustreEvent(raw);
-    if (message !== null) return validEvent(inst, message);
-    deps.sendError(inst.owner, "invalid-input", "malformed event payload", { subId: inst.vid });
+    if (message !== null) return validEvent(conn, inst, message);
+    if (deps.isConnected(conn)) {
+      deps.sendError(conn, "invalid-input", "malformed event payload", { subId: inst.vid });
+    }
     return Promise.resolve(null);
   };
 
   /** Is the view still live, and its viewer still authorized (re-checked once the TTL passed)? */
-  const stillLive = async (inst: Instance<C>): Promise<boolean> => {
-    if (inst.stopped || !inst.attached) return false;
+  const stillLive = async (inst: Instance<C>, conn: C = inst.owner): Promise<boolean> => {
+    if (inst.stopped || !inst.attached || inst.owner !== conn) return false;
     if (Date.now() >= inst.authExpires && !(await reauthorize(inst))) return false;
-    return !inst.stopped && inst.attached;
+    return !inst.stopped && inst.attached && inst.owner === conn;
   };
 
-  const processEvent = async (inst: Instance<C>, raw: unknown): Promise<void> => {
-    if (inst.stopped || !inst.attached) return;
-    const event = await acceptEvent(inst, raw);
-    if (event === null || !(await stillLive(inst))) return;
+  const processEvent = async (conn: C, inst: Instance<C>, raw: unknown): Promise<void> => {
+    if (inst.stopped || !inst.attached || inst.owner !== conn) return;
+    const event = await acceptEvent(conn, inst, raw);
+    if (event === null || !(await stillLive(inst, conn))) return;
     if (!inst.def.kit.receive(inst.runtime, event)) {
-      deps.sendError(inst.owner, "bad-message", "undecodable event", { subId: inst.vid });
+      deps.sendError(conn, "bad-message", "undecodable event", { subId: inst.vid });
     }
+  };
+
+  /** Reconnect `inst` (fresh `mount`) only while authorized (re-checking past TTL). */
+  const reconnectIfAuthorized = (conn: C, inst: Instance<C>): void => {
+    if (inst.stopped || !inst.attached || inst.owner !== conn) return;
+    if (Date.now() < inst.authExpires) {
+      connect(inst);
+      return;
+    }
+    void stillLive(inst, conn).then((ok) => {
+      if (ok) connect(inst);
+    });
   };
 
   const park = (inst: Instance<C>): void => {
@@ -462,7 +496,7 @@ export function createLustreViewHub<C extends LustreConn>(deps: LustreHubDeps<C>
         inst.vid,
         inst,
         MAX_LUSTRE_INBOX,
-        () => processEvent(inst, msg.msg),
+        () => processEvent(conn, inst, msg.msg),
         (err) => fail(inst, err),
       );
     },
@@ -475,7 +509,7 @@ export function createLustreViewHub<C extends LustreConn>(deps: LustreHubDeps<C>
 
     resync(conn, vid) {
       const inst = typeof vid === "string" ? own(conn, vid) : undefined;
-      if (inst && !inst.stopped) connect(inst);
+      if (inst) reconnectIfAuthorized(conn, inst);
     },
 
     drop(conn) {
@@ -500,7 +534,7 @@ export function createLustreViewHub<C extends LustreConn>(deps: LustreHubDeps<C>
       conn.recoverLustre = undefined;
       for (const vid of ids ?? []) {
         const inst = own(conn, vid);
-        if (inst && !inst.stopped && inst.behind) connect(inst);
+        if (inst && !inst.stopped && inst.behind) reconnectIfAuthorized(conn, inst);
       }
     },
 

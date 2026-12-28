@@ -24,7 +24,9 @@ export * from "./actions.ts";
 
 /** Full options for driving a target with one action. */
 export interface DriveOptions {
+  /** Target platform (`web`, `desktop`, `android`, `ios`). */
   readonly target: DriveTarget;
+  /** Action to execute (`tree`, `screenshot`, `tap`, `type`, `state`, `logs`, `prefer`). */
   readonly action: DriveAction;
   /** Project directory used for the stale-build guard (skipped when omitted). */
   readonly projectDir?: string;
@@ -47,18 +49,31 @@ export interface DriveOptions {
   /** Injectable target resolution dependencies (for tests). */
   readonly targetDeps?: TargetResolveDeps;
   // Action-specific options:
+  /** Include only interactive nodes (`tree`). */
   readonly interactiveOnly?: boolean;
+  /** Maximum tree nodes to collect (`tree`). */
   readonly maxNodes?: number;
+  /** Screenshot image format (`screenshot`). */
   readonly format?: "png" | "jpeg" | "webp";
+  /** Capture beyond the viewport (`screenshot`). */
   readonly fullPage?: boolean;
+  /** Output file path for screenshot bytes (`screenshot`). */
   readonly outPath?: string;
+  /** Target element locator (`tap` / `type`). */
   readonly locator?: ElementLocator;
+  /** Text to insert (`type`). */
   readonly text?: string;
+  /** Clear existing input value before typing (`type`). */
   readonly clear?: boolean;
+  /** Press Enter after typing (`type`). */
   readonly submit?: boolean;
+  /** Component name filter (`state`). */
   readonly component?: string;
+  /** Milliseconds to collect live console/log events (`logs`). */
   readonly waitMs?: number;
+  /** Maximum log entries to return (`logs`). */
   readonly limit?: number;
+  /** Media and viewport emulation preferences (`prefer`). */
   readonly prefer?: DrivePreferOptions;
 }
 

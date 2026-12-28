@@ -163,12 +163,9 @@ export function refreshLiveRoute(): void {
 
 /** Any live subscription (boundary, data, or presence) that keeps the socket alive. */
 function hasSubscriptions(): boolean {
-  if (
-    boundaries.size > 0 || dataSubs.size > 0 || tagSubs.size > 0 || channelSubs.size > 0 ||
-    presenceRooms.size > 0
-  ) {
-    return true;
-  }
+  if (boundaries.size > 0 || tagSubs.size > 0 || presenceRooms.size > 0) return true;
+  for (const s of dataSubs.values()) if (!s.dead) return true;
+  for (const c of channelSubs.values()) if (!c.dead) return true;
   for (const ext of extensions) if (ext.active()) return true;
   return false;
 }
@@ -347,11 +344,16 @@ function ensureSocket(): void {
   ) {
     return;
   }
+  if (reconnectTimer !== null) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
   // `ws(s)://<host>` on the web; the runtime's loopback relay in a Deno Desktop window at a
   // custom app origin (`myapp://app` has no WebSocket of its own).
   const ws = new WebSocket(desktopWebSocketUrl(LIVE_ENDPOINT));
   socket = ws;
   ws.onopen = () => {
+    if (socket !== ws) return;
     reconnectDelay = RECONNECT_MIN;
     sendAllSubscriptions(); // boundaries + data subs + presence rooms
     // A reconnect may have missed invalidations while offline — reconcile once.
@@ -359,14 +361,17 @@ function ensureSocket(): void {
     hadConnection = true;
   };
   ws.onmessage = (ev) => {
+    if (socket !== ws) return;
     if (typeof ev.data === "string") handleServerMessage(ev.data);
   };
   ws.onclose = () => {
-    if (socket === ws) socket = null;
+    if (socket !== ws) return;
+    socket = null;
     for (const ext of extensions) ext.closed?.();
     scheduleReconnect();
   };
   ws.onerror = () => {
+    if (socket !== ws) return;
     try {
       ws.close();
     } catch { /* already closing */ }
@@ -584,6 +589,11 @@ function closeSocket(): void {
   const s = socket;
   socket = null;
   if (s) {
+    s.onopen =
+      s.onmessage =
+      s.onclose =
+      s.onerror =
+        null;
     try {
       s.close();
     } catch { /* already closing */ }

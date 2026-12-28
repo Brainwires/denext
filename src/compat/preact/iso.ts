@@ -283,6 +283,8 @@ interface RouterState {
   count: number;
   /** The current route element. */
   cur: VNode | null;
+  /** The last visibly committed route element (kept on screen during chained lazy navs). */
+  committed: VNode | null;
   /** The route kept on screen while the current one loads. */
   prev: VNode | null;
 }
@@ -360,6 +362,7 @@ export function Router(props: RouterProps): VNode {
     suspended: false,
     count: 1,
     cur: null,
+    committed: null,
     prev: null,
   }).current;
   const { route: incoming, matchProps } = matchRoute(props.children, rest, query, parent.params);
@@ -367,12 +370,16 @@ export function Router(props: RouterProps): VNode {
   const { path: matched, params, rest: tail } = matchProps;
   useMemo(() => {
     // A new slot only when the route component changes (a param change re-renders in place);
-    // the outgoing route is kept for the new one's load.
+    // keep the last visibly committed route on screen across chained lazy navigations.
     const outgoing = (state.cur?.props as { children?: VNode } | undefined)?.children;
     const same = outgoing && incoming && incoming.type === outgoing.type &&
       component === (outgoing.props as RouteProps).component;
-    state.prev = same ? null : state.cur;
-    if (!same) state.count++;
+    if (!same) {
+      state.prev = state.suspended ? (state.committed ?? state.cur) : state.cur;
+      state.count++;
+    } else {
+      state.prev = null;
+    }
   }, [url, JSON.stringify([matched, params, tail]), incoming?.type, component]);
   state.cur = h(RouteContext as never, { value: matchProps }, (incoming ?? null) as VNodeChildren);
   // Render the previous route only if the current one suspends (RouteLoading restores it).
@@ -384,19 +391,21 @@ export function Router(props: RouterProps): VNode {
       state.prev = previous;
     },
     started: () => {
+      if (count !== state.count) return;
       state.suspended = true;
       state.loading = true;
       props.onLoadStart?.(url);
     },
     ended: () => {
-      state.suspended = false;
       if (count !== state.count) return; // a later navigation took over
+      state.suspended = false;
       state.prev = null;
       update();
     },
   });
   useLayoutEffect(() => {
     if (state.suspended) return; // the new route has not rendered yet
+    state.committed = state.cur;
     if (state.prevRoute !== path) {
       if (wasPush && typeof scrollTo === "function") scrollTo(0, 0);
       props.onRouteChange?.(url);
@@ -448,11 +457,19 @@ export function lazy<P = Record<string, unknown>>(
   load: () => Promise<unknown>,
 ): LazyComponent<P> {
   let pending: Promise<{ default: (props: P) => VNode }> | undefined;
-  const loadModule = () =>
-    pending ??= load().then((m) => {
-      const c = (m as { default?: unknown })?.default ?? m;
-      return { default: c as (props: P) => VNode };
-    });
+  const loadModule = () => {
+    if (!pending) {
+      const p = load().then((m) => {
+        const c = (m as { default?: unknown })?.default ?? m;
+        return { default: c as (props: P) => VNode };
+      });
+      pending = p;
+      p.catch(() => {
+        if (pending === p) pending = undefined;
+      });
+    }
+    return pending;
+  };
   const Component = denextLazy(loadModule as never) as unknown as LazyComponent<P>;
   Component.preload = loadModule;
   return Component;

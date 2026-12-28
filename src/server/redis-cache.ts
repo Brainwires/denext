@@ -131,12 +131,15 @@ class RedisCache implements CacheStore {
   #written = (ns: Ns): string => `${this.#p}w:${ns}`;
   #expiry = (ns: Ns): string => `${this.#p}x:${ns}`;
 
-  /** One entry's hash, removing (and missing) it when hard-expired. */
+  /** One entry's hash, removing (and missing) it when hard-expired or missing payload fields. */
   async #live(ns: Ns, key: string): Promise<Fields | undefined> {
     const fields = toFields(await this.#redis.command("HGETALL", this.#entry(ns, key)));
     if (!Object.keys(fields).length) return undefined;
+    const complete = ns === "d"
+      ? fields.v !== undefined
+      : fields.b !== undefined && fields.pa !== undefined;
     const expiresAt = decodeTime(fields.e);
-    if (expiresAt === undefined || expiresAt <= Date.now()) {
+    if (!complete || expiresAt === undefined || expiresAt <= Date.now()) {
       await this.#remove(ns, [key]);
       return undefined;
     }
@@ -343,8 +346,6 @@ class RedisCache implements CacheStore {
     if (!entries.length) return;
     const commands: RedisCommand[] = [];
     for (const { ns, key } of entries) {
-      // HSET XX does not exist: a concurrent delete may leave a partial hash, which a read
-      // treats as corrupt (missing `v` / `b`) and removes.
       commands.push(
         [
           "HSET",
@@ -357,7 +358,17 @@ class RedisCache implements CacheStore {
         this.#expiryCommand(ns, key, timing.expiresAt),
       );
     }
-    await this.#redis.transaction(commands);
+    const replies = await this.#redis.transaction(commands);
+    // Existing entries already carry both `s` and `e`, so `HSET` returns 0. A positive reply means
+    // the key had been concurrently deleted and `HSET` created a phantom hash `{ s, e }` — verify
+    // the payload field and remove any phantom immediately.
+    const suspected = entries.filter((_, i) => Number(replies[i * 2]) > 0);
+    if (!suspected.length) return;
+    const payloads = await this.#redis.pipeline(
+      suspected.map(({ ns, key }) => ["HGET", this.#entry(ns, key), ns === "d" ? "v" : "b"]),
+    ) as (string | null)[];
+    const phantoms = suspected.filter((_, i) => payloads[i] === null);
+    if (phantoms.length) await this.#removeAll(phantoms);
   }
 
   async sweepPages(keep: string): Promise<number> {

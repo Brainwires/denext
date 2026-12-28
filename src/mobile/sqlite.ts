@@ -414,6 +414,13 @@ function lostConnection(err: unknown): boolean {
   return /no available connection|connection to .* not available/i.test(messageOf(err));
 }
 
+/** Lifecycle and encryption state of a native SQLite handle. */
+type NativeDbState =
+  | { readonly kind: "plain" }
+  | { readonly kind: "locked" }
+  | { readonly kind: "encrypted"; readonly key: string }
+  | { readonly kind: "closed" };
+
 /**
  * Open `name` through the plugin. A page reload keeps the native side's connections, so the
  * first open of a page closes them all (the plugin's own consistency check with an empty
@@ -431,13 +438,23 @@ async function openNative(
   nativeReset ??= plugin.checkConnectionsConsistency({ dbNames: [], openModes: [] })
     .catch(() => {});
   await nativeReset;
-  let encrypted = false;
-  /** Whether the file is encrypted and no key was given yet. */
-  let locked = false;
-  /** Whether the page closed it (a dropped connection is then not reopened). */
-  let closed = false;
-  /** The passphrase it was keyed with on this page (what a rekey proves it knows). */
-  let currentKey: string | undefined;
+  let state: NativeDbState = { kind: "plain" };
+  const isClosed = () => state.kind === "closed";
+  const assertNotClosed = () => {
+    if (isClosed()) {
+      throw new Error(`openSqlite: database "${name}" is closed`);
+    }
+  };
+  const assertUnlocked = () => {
+    assertNotClosed();
+    if (state.kind === "locked") {
+      throw new SqliteEncryptionError(
+        "KEY_REQUIRED",
+        `openSqlite("${name}"): the database is encrypted; run PRAGMA key = '…' first (or open ` +
+          "it with encryptionKey).",
+      );
+    }
+  };
   const connect = async (mode: string) => {
     try {
       await plugin.createConnection({
@@ -453,6 +470,7 @@ async function openNative(
     if (!(await plugin.isDBOpen(conn)).result) await plugin.open(conn);
   };
   const encrypt = async (key: string) => {
+    assertNotClosed();
     const cipher = cipherOf(plugin);
     if (!cipher) {
       throw new SqliteEncryptionError(
@@ -479,18 +497,19 @@ async function openNative(
     } catch (err) {
       throw err instanceof SqliteEncryptionError ? err : nativeFailure(name, err);
     }
-    encrypted = true;
-    locked = false;
-    currentKey = key;
+    assertNotClosed();
+    state = { kind: "encrypted", key };
   };
   const rekey = async (newKey: string) => {
-    if (!encrypted || currentKey === undefined) {
+    assertUnlocked();
+    if (state.kind !== "encrypted") {
       throw new SqliteEncryptionError(
         "KEY_REQUIRED",
         `openSqlite("${name}"): only a database keyed on this page (encryptionKey, or PRAGMA ` +
           "key = '…') can be rekeyed; nothing changed.",
       );
     }
+    const currentKey = state.key;
     if (newKey === currentKey) return;
     const change = cipherOf(plugin)?.changeEncryptionSecret;
     if (typeof change !== "function") {
@@ -512,7 +531,8 @@ async function openNative(
     } catch (err) {
       throw nativeFailure(name, err);
     }
-    currentKey = newKey;
+    if (isClosed()) return;
+    state = { kind: "encrypted", key: newKey };
     // Changing the secret closed every connection the plugin had: open anew under it.
     await plugin.closeConnection(conn).catch(() => {});
     await connect("secret");
@@ -527,23 +547,17 @@ async function openNative(
       const isEncrypted = cipher &&
         await cipher.isDatabaseEncrypted({ database }).then((r) => r.result === true, () => false);
       if (!isEncrypted) throw err;
-      locked = true;
+      state = { kind: "locked" };
     }
   }
   /** Run `call`, reconnecting once when the plugin dropped the connection. */
   const live = async <T>(call: () => Promise<T>): Promise<T> => {
-    if (locked) {
-      throw new SqliteEncryptionError(
-        "KEY_REQUIRED",
-        `openSqlite("${name}"): the database is encrypted; run PRAGMA key = '…' first (or open ` +
-          "it with encryptionKey).",
-      );
-    }
+    assertUnlocked();
     try {
       return await call();
     } catch (err) {
-      if (closed || !lostConnection(err)) throw err;
-      await connect(encrypted ? "secret" : "no-encryption");
+      if (state.kind === "closed" || !lostConnection(err)) throw err;
+      await connect(state.kind === "encrypted" ? "secret" : "no-encryption");
       return await call();
     }
   };
@@ -570,7 +584,12 @@ async function openNative(
     encrypt,
     rekey,
     async exec(sql) {
-      for (const statement of splitSqlStatements(sql)) {
+      const statements = splitSqlStatements(sql);
+      if (statements.length === 0) {
+        assertUnlocked();
+        return;
+      }
+      for (const statement of statements) {
         if (returnsRows(statement)) await query(statement, []);
         else await run(statement, []);
       }
@@ -584,13 +603,16 @@ async function openNative(
     query(sql, params) {
       return query(sql, positionalParams(sql, params));
     },
-    async inTransaction() {
-      return (await plugin.isTransactionActive(conn)).result === true;
+    inTransaction() {
+      return live(async () => (await plugin.isTransactionActive(conn)).result === true);
     },
     async close() {
-      closed = true;
+      if (state.kind === "closed") return;
+      const wasLocked = state.kind === "locked";
+      state = { kind: "closed" };
       await plugin.close(conn).catch(() => {});
-      await plugin.closeConnection(conn);
+      if (wasLocked) await plugin.closeConnection(conn).catch(() => {});
+      else await plugin.closeConnection(conn);
     },
   };
 }

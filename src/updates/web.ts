@@ -20,12 +20,15 @@ import type {
 /** The default request timeout, in ms. */
 const DEFAULT_TIMEOUT_MS = 15_000;
 
-/** The version this page was first seen to run (see {@linkcode WebUpdatesConfig.currentVersion}). */
-let baseline: string | undefined;
+/** The version this page was first seen to run, scoped per `versionUrl`. */
+const baselines = new Map<string, string>();
 
-/** Forget the remembered page version (tests). @internal */
+const WEB_FLIGHT_KEY = Symbol.for("denext.updates.webApplyActive");
+
+/** Forget the remembered page versions (tests). @internal */
 export function resetWebUpdatesForTesting(): void {
-  baseline = undefined;
+  baselines.clear();
+  (globalThis as Record<symbol, boolean | undefined>)[WEB_FLIGHT_KEY] = false;
 }
 
 /** A version from a response body: a manifest's `version`, a `version` / `buildId`, or text. */
@@ -80,7 +83,15 @@ async function compare(
 ): Promise<{ newer?: string; failure?: UpdateFailure }> {
   const deployed = await deployedVersion(config);
   if ("failure" in deployed) return { failure: deployed.failure };
-  const running = config.currentVersion ?? (baseline ??= deployed.version);
+  const urlKey = config.versionUrl ?? `/${OTA_MANIFEST_PATH}`;
+  let running = config.currentVersion;
+  if (running === undefined) {
+    running = baselines.get(urlKey);
+    if (running === undefined) {
+      running = deployed.version;
+      baselines.set(urlKey, running);
+    }
+  }
   return deployed.version === running ? {} : { newer: deployed.version };
 }
 
@@ -134,8 +145,20 @@ export async function applyWeb(
   }
   onProgress({ target: "web", stage: "ready", version: newer });
   onProgress({ target: "web", stage: "applying", version: newer });
+  const locReload = (globalThis as { location?: { reload?: () => void } }).location?.reload;
   const reload = config.reload ??
-    (() => (globalThis as { location?: { reload?: () => void } }).location?.reload?.());
+    (typeof locReload === "function"
+      ? () => locReload.call((globalThis as { location: unknown }).location)
+      : null);
+  if (!reload) {
+    const failure: UpdateFailure = {
+      target: "web",
+      code: "reload_unavailable",
+      message: "cannot reload in this environment (location.reload is unavailable)",
+    };
+    onProgress({ target: "web", stage: "failed", error: failure.message, code: failure.code });
+    return result([failure]);
+  }
   reload();
   // The page is being replaced by the new build.
   return await new Promise<never>(() => {});

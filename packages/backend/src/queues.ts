@@ -68,11 +68,15 @@ export interface Queue<T = unknown> {
   /** Read one message and delete it at once. */
   pop(): Promise<QueueMessage<T> | null>;
   /** Move messages to the archive. Resolves the ids moved. */
-  archive(ids: number | number[]): Promise<number[]>;
+  archive(ids: number | number[], options?: { expectedReadCt?: number }): Promise<number[]>;
   /** Delete messages. Resolves the ids deleted. */
-  delete(ids: number | number[]): Promise<number[]>;
+  delete(ids: number | number[], options?: { expectedReadCt?: number }): Promise<number[]>;
   /** Make a message visible again in `seconds`. Resolves it, or `null` when it is gone. */
-  setVt(id: number, seconds: number): Promise<QueueMessage<T> | null>;
+  setVt(
+    id: number,
+    seconds: number,
+    options?: { expectedReadCt?: number },
+  ): Promise<QueueMessage<T> | null>;
   /** Delete every message. Resolves how many. */
   purge(): Promise<number>;
   /** The queue's numbers. */
@@ -127,13 +131,16 @@ const migrated = new WeakMap<SqlClient, Promise<void>>();
 export function ensureQueuesMigrated(sql: SqlClient): Promise<void> {
   let pending = migrated.get(sql);
   if (!pending) {
-    pending = bootMigrate(sql, {
+    const p = bootMigrate(sql, {
       migrations: queuesMigrations(),
       table: "backend_migrations",
       feature: "backend({ queues })",
     });
-    pending.catch(() => migrated.delete(sql));
-    migrated.set(sql, pending);
+    pending = p;
+    p.catch(() => {
+      if (migrated.get(sql) === p) migrated.delete(sql);
+    });
+    migrated.set(sql, p);
   }
   return pending;
 }
@@ -252,25 +259,44 @@ export function queue<T = unknown>(name: string, opts: { as?: DbIdentity } = {})
       const [row] = await run<MessageRow>(`SELECT ${MESSAGE} FROM pgmq.pop($1)`, [name]);
       return row ? messageOf<T>(row) : null;
     },
-    async archive(value) {
-      const rows = await run<{ id: string }>(
-        "SELECT id::text AS id FROM pgmq.archive($1, $2::bigint[]) AS id",
-        [name, ids(value)],
-      );
+    async archive(value, o) {
+      const idList = ids(value);
+      const rows = o?.expectedReadCt === undefined
+        ? await run<{ id: string }>(
+          "SELECT id::text AS id FROM pgmq.archive($1, $2::bigint[]) AS id",
+          [name, idList],
+        )
+        : await run<{ id: string }>(
+          "SELECT id::text AS id FROM pgmq.archive($1, $2::bigint[], $3) AS id",
+          [name, idList, seconds(o.expectedReadCt, 0, "expectedReadCt")],
+        );
       return numbers(rows, "id");
     },
-    async delete(value) {
-      const rows = await run<{ id: string }>(
-        "SELECT id::text AS id FROM pgmq.delete($1, $2::bigint[]) AS id",
-        [name, ids(value)],
-      );
+    async delete(value, o) {
+      const idList = ids(value);
+      const rows = o?.expectedReadCt === undefined
+        ? await run<{ id: string }>(
+          "SELECT id::text AS id FROM pgmq.delete($1, $2::bigint[]) AS id",
+          [name, idList],
+        )
+        : await run<{ id: string }>(
+          "SELECT id::text AS id FROM pgmq.delete($1, $2::bigint[], $3) AS id",
+          [name, idList, seconds(o.expectedReadCt, 0, "expectedReadCt")],
+        );
       return numbers(rows, "id");
     },
-    async setVt(id, secs) {
-      const [row] = await run<MessageRow>(
-        `SELECT ${MESSAGE} FROM pgmq.set_vt($1, $2::bigint, $3)`,
-        [name, ids(id)[0], seconds(secs, 0, "seconds")],
-      );
+    async setVt(id, secs, o) {
+      const idText = ids(id)[0];
+      const vtSecs = seconds(secs, 0, "seconds");
+      const [row] = o?.expectedReadCt === undefined
+        ? await run<MessageRow>(
+          `SELECT ${MESSAGE} FROM pgmq.set_vt($1, $2::bigint, $3)`,
+          [name, idText, vtSecs],
+        )
+        : await run<MessageRow>(
+          `SELECT ${MESSAGE} FROM pgmq.set_vt($1, $2::bigint, $3, $4)`,
+          [name, idText, vtSecs, seconds(o.expectedReadCt, 0, "expectedReadCt")],
+        );
       return row ? messageOf<T>(row) : null;
     },
     async purge() {
@@ -406,12 +432,22 @@ export function queueConsumer<T = unknown>(o: QueueConsumerOptions<T>): Job<Queu
       const result: QueueConsumerResult = { handled: 0, failed: 0, dead: 0 };
       for (let batch = 0; batch < maxBatches && !ctx.signal.aborted; batch++) {
         const messages = await q.read({ vt, qty: batchSize });
-        for (const message of messages) {
+        for (let i = 0; i < messages.length; i++) {
+          if (ctx.signal.aborted) {
+            for (let j = i; j < messages.length; j++) {
+              const remaining = messages[j];
+              await q.setVt(remaining.msgId, 0, { expectedReadCt: remaining.readCt }).catch(
+                () => {},
+              );
+            }
+            break;
+          }
+          const message = messages[i];
           if (message.readCt > maxAttempts) {
             console.error(
               `[@denext/backend] queue ${o.queue}: message ${message.msgId} failed ${maxAttempts} times; archived`,
             );
-            await q.archive(message.msgId);
+            await q.archive(message.msgId, { expectedReadCt: message.readCt });
             result.dead++;
             continue;
           }
@@ -422,7 +458,7 @@ export function queueConsumer<T = unknown>(o: QueueConsumerOptions<T>): Job<Queu
             result.failed++;
             continue;
           }
-          await q[settle](message.msgId);
+          await q[settle](message.msgId, { expectedReadCt: message.readCt });
           result.handled++;
         }
         if (messages.length < batchSize) break;

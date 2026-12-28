@@ -93,7 +93,12 @@ export async function verifyApp(options: VerifyOptions): Promise<VerifyReport> {
     urls,
   };
   if (options.client) {
-    return await verifyMatrix(options.client, matrixOpts);
+    try {
+      return await verifyMatrix(options.client, matrixOpts);
+    } finally {
+      await options.client.send("Emulation.setEmulatedMedia", { features: [] }).catch(() => {});
+      await options.client.send("Emulation.clearDeviceMetricsOverride").catch(() => {});
+    }
   }
   const timeoutMs = options.timeoutMs ?? 30_000;
   if (options.cdpUrl) {
@@ -102,6 +107,7 @@ export async function verifyApp(options: VerifyOptions): Promise<VerifyReport> {
     try {
       return await verifyMatrix(conn, matrixOpts);
     } finally {
+      await conn.send("Emulation.setEmulatedMedia", { features: [] }).catch(() => {});
       conn.close();
     }
   }
@@ -111,20 +117,64 @@ export async function verifyApp(options: VerifyOptions): Promise<VerifyReport> {
   const browser = await launchManagedBrowser();
   try {
     const page = await browser.newPage("about:blank");
-    const bindings = page.unsafelyGetCelestialBindings() as unknown as Record<
-      string,
-      Record<string, (params?: unknown) => Promise<unknown>>
-    >;
-    const client: VerifyCdpClient = {
-      send: <T = Record<string, unknown>>(method: string, params?: unknown) => {
-        const [domain, command] = method.split(".");
-        const fn = bindings[domain]?.[command];
-        if (typeof fn !== "function") {
-          return Promise.reject(new Error(`denext verify: unsupported CDP method "${method}"`));
-        }
-        return fn(params) as Promise<T>;
-      },
+    const bindings = page.unsafelyGetCelestialBindings() as unknown as
+      & Record<
+        string,
+        unknown
+      >
+      & {
+        addEventListener?: (event: string, listener: (ev: unknown) => void) => void;
+        removeEventListener?: (event: string, listener: (ev: unknown) => void) => void;
+      };
+    const send = <T = Record<string, unknown>>(method: string, params?: unknown) => {
+      const [domain, command] = method.split(".");
+      const domainObj = bindings[domain] as
+        | Record<string, (params?: unknown) => Promise<unknown>>
+        | undefined;
+      const fn = domainObj?.[command];
+      if (typeof fn !== "function") {
+        return Promise.reject(new Error(`denext verify: unsupported CDP method "${method}"`));
+      }
+      return fn(params) as Promise<T>;
     };
+    const once = typeof bindings.addEventListener === "function"
+      ? (event: string, signal?: AbortSignal): Promise<unknown> =>
+        new Promise((resolve, reject) => {
+          if (signal?.aborted) return reject(signal.reason ?? new Error("aborted"));
+          const cleanup = () => {
+            clearTimeout(timer);
+            bindings.removeEventListener?.(event, onEvent);
+            signal?.removeEventListener("abort", onAbort);
+          };
+          const onEvent = (ev: unknown) => {
+            cleanup();
+            resolve(ev);
+          };
+          const onAbort = () => {
+            cleanup();
+            reject(signal?.reason ?? new Error(`denext verify: cancelled wait for ${event}`));
+          };
+          const timer = setTimeout(() => {
+            cleanup();
+            reject(new Error(`denext verify: timed out waiting for ${event} (${timeoutMs} ms)`));
+          }, timeoutMs);
+          bindings.addEventListener!(event, onEvent);
+          signal?.addEventListener("abort", onAbort, { once: true });
+        })
+      : undefined;
+    const waitForLoad = async (signal?: AbortSignal): Promise<void> => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (signal?.aborted) return;
+        const ans = await send<{ result?: { value?: unknown } }>("Runtime.evaluate", {
+          expression: "document.readyState === 'complete'",
+          returnByValue: true,
+        }).catch(() => null);
+        if (ans?.result?.value === true) return;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+    };
+    const client: VerifyCdpClient = { send, once, waitForLoad };
     return await verifyMatrix(client, matrixOpts);
   } finally {
     await browser.close();

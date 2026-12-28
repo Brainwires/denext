@@ -77,13 +77,14 @@ export function proxyToBackend(
   url: URL,
   cfg: SpaProxyConfig,
   extraHeaders: Readonly<Record<string, string>> = {},
+  scope?: WsBridgeScope,
 ): Response | Promise<Response> {
   const backend = new URL(cfg.target);
   const target = buildUpstreamUrl(url, backend);
   if (!target) return new Response("Bad Request", { status: 400 });
   if (isWebSocketUpgrade(req)) {
     try {
-      return proxyWebSocket(req, url, target, backend, extraHeaders);
+      return proxyWebSocket(req, url, target, backend, extraHeaders, scope);
     } catch (e) {
       console.error("denext proxy: ws upgrade failed", e);
       return new Response("ws proxy error", { status: 502 });
@@ -224,16 +225,65 @@ function safeCloseCode(code: number): number {
   return code >= 1000 && code <= 4999 && code !== 1005 && code !== 1006 ? code : 1000;
 }
 
-/** The two sockets being bridged plus the frames queued until upstream opens. */
+/** Maximum bytes queued client→upstream while the upstream handshake is still CONNECTING. */
+const MAX_PENDING_BYTES = 4 * 1024 * 1024;
+
+/** Explicit lifecycle of a proxied WebSocket bridge. */
+type BridgeState =
+  | { kind: "connecting"; pending: (string | ArrayBufferLike)[]; pendingBytes: number }
+  | { kind: "open" }
+  | { kind: "closing" }
+  | { kind: "closed" };
+
+/** The two sockets being bridged plus their explicit connection state. */
 interface WsBridge {
   client: WebSocket;
   upstream: NodeWebSocket;
-  pending: (string | ArrayBufferLike)[];
-  upstreamReady: boolean;
+  state: BridgeState;
   up2c: number;
   c2up: number;
   dbg: boolean;
   label: string;
+}
+
+/** Upper-bound byte size of a queued WebSocket frame (string or ArrayBufferLike). */
+function frameByteLength(data: string | ArrayBufferLike): number {
+  if (typeof data === "string") return data.length * 2;
+  return data.byteLength;
+}
+
+/**
+ * Close the upstream `npm:ws` socket safely from any state. Calling `upstream.close()` while
+ * `readyState === CONNECTING` throws in `ws`; from `"connecting"` (or `CONNECTING`), call
+ * `upstream.terminate()` so the handshake aborts immediately and `close` fires without hanging.
+ */
+function closeUpstreamSocket(b: WsBridge, code?: number, reason?: string): void {
+  if (b.state.kind === "closed") return;
+  const wasConnecting = b.state.kind === "connecting" ||
+    b.upstream.readyState === NodeWebSocket.CONNECTING;
+  b.state = { kind: "closing" };
+  if (wasConnecting) {
+    try {
+      b.upstream.terminate();
+    } catch { /* already closed */ }
+    return;
+  }
+  try {
+    if (code !== undefined) b.upstream.close(code, reason);
+    else b.upstream.close();
+  } catch {
+    try {
+      b.upstream.terminate();
+    } catch { /* already closed */ }
+  }
+}
+
+/** Close both sides of a single bridge safely. */
+function closeBridge(b: WsBridge, code = 1001, reason = "server shutting down"): void {
+  try {
+    b.client.close(code, reason);
+  } catch { /* already closed */ }
+  closeUpstreamSocket(b, code, reason);
 }
 
 /** Normalize a `npm:ws` binary `RawData` (`Buffer | ArrayBuffer | Buffer[]`) honoring view slice bounds. */
@@ -267,17 +317,23 @@ function wsBinaryBytes(data: unknown): Uint8Array {
 function wireUpstream(b: WsBridge): void {
   const { upstream, client } = b;
   upstream.on("open", () => {
-    b.upstreamReady = true;
+    if (b.state.kind !== "connecting") {
+      // Closed or aborted while the upstream handshake was in flight: never flush stale frames.
+      closeUpstreamSocket(b, 1001, "going away");
+      return;
+    }
+    const pending = b.state.pending;
+    b.state = { kind: "open" };
     if (b.dbg) console.error(`[ws] upstream OPEN ${b.label}`);
-    for (const m of b.pending) {
+    for (const m of pending) {
       try {
         upstream.send(m);
       } catch { /* dropped */ }
     }
-    b.pending.length = 0;
   });
   // deno-lint-ignore no-explicit-any
   upstream.on("message", (data: any, isBinary: boolean) => {
+    if (b.state.kind !== "open") return;
     b.up2c++;
     try {
       client.send(isBinary ? wsBinaryBytes(data) : data.toString());
@@ -285,6 +341,7 @@ function wireUpstream(b: WsBridge): void {
   });
   // deno-lint-ignore no-explicit-any
   upstream.on("close", (code: number, reason: any) => {
+    b.state = { kind: "closed" };
     const text = reason?.toString?.() ?? "";
     if (b.dbg) {
       console.error(
@@ -297,6 +354,7 @@ function wireUpstream(b: WsBridge): void {
   });
   // deno-lint-ignore no-explicit-any
   upstream.on("error", (e: any) => {
+    if (b.state.kind === "connecting") b.state = { kind: "closing" };
     if (b.dbg) console.error(`[ws] upstream ERROR`, e?.message ?? e);
     try {
       client.close();
@@ -307,17 +365,20 @@ function wireUpstream(b: WsBridge): void {
 /** Relay client → upstream (queued until upstream opens); a client close/error closes upstream. */
 function wireClient(b: WsBridge): void {
   const { upstream, client } = b;
-  const closeUpstream = () => {
-    try {
-      upstream.close();
-    } catch { /* already closed */ }
-  };
+  const closeUpstream = () => closeUpstreamSocket(b);
   client.onmessage = (e: MessageEvent) => {
     b.c2up++;
-    if (!b.upstreamReady) {
-      b.pending.push(e.data);
+    if (b.state.kind === "connecting") {
+      const size = frameByteLength(e.data);
+      if (b.state.pendingBytes + size > MAX_PENDING_BYTES) {
+        closeBridge(b, 1009, "pending buffer exceeded");
+        return;
+      }
+      b.state.pending.push(e.data);
+      b.state.pendingBytes += size;
       return;
     }
+    if (b.state.kind !== "open") return;
     try {
       upstream.send(e.data);
     } catch { /* upstream gone */ }
@@ -329,10 +390,40 @@ function wireClient(b: WsBridge): void {
   client.onerror = closeUpstream;
 }
 
-/** One promise per open WebSocket bridge, settled once its upstream socket has closed. */
-const openBridges = new Set<Promise<void>>();
-/** Every open bridge, until its upstream socket has closed (what {@link closeWsBridges} ends). */
-const liveBridges = new Set<WsBridge>();
+/** Per-server registry of active WebSocket bridges, isolated from other servers in the process. */
+export interface WsBridgeScope {
+  /** Close every bridge opened in this scope (leaving other servers' bridges untouched). */
+  close(code?: number, reason?: string): void;
+  /** Resolves once every bridge currently open in this scope has closed its upstream socket. */
+  closed(): Promise<void>;
+}
+
+interface WsBridgeScopeImpl extends WsBridgeScope {
+  readonly open: Set<Promise<void>>;
+  readonly live: Set<WsBridge>;
+}
+
+/** Create a per-server bridge scope so one server's shutdown never tears down another's sockets. */
+export function createWsBridgeScope(): WsBridgeScope {
+  const open = new Set<Promise<void>>();
+  const live = new Set<WsBridge>();
+  const scope: WsBridgeScopeImpl = {
+    open,
+    live,
+    close(code = 1001, reason = "server shutting down") {
+      for (const b of [...live]) closeBridge(b, code, reason);
+    },
+    async closed() {
+      await Promise.all([...open]);
+    },
+  };
+  return scope;
+}
+
+/** Default scope used by direct `proxyToBackend` callers that do not pass a per-server scope. */
+const defaultBridgeScope = createWsBridgeScope() as WsBridgeScopeImpl;
+/** Every open bridge promise across all scopes (awaited by the process-wide `wsBridgesClosed`). */
+const allOpenBridges = new Set<Promise<void>>();
 
 /**
  * Resolves once every WebSocket bridge open now has closed its upstream socket. A bridge closes
@@ -341,40 +432,36 @@ const liveBridges = new Set<WsBridge>();
  * test's teardown that must not leave that timer behind awaits this first.
  */
 export async function wsBridgesClosed(): Promise<void> {
-  await Promise.all([...openBridges]);
+  await Promise.all([...allOpenBridges]);
 }
 
 /**
- * Close every open WebSocket bridge, both sides (`1001` "going away" by default): a server
- * shutting down calls it as its shutdown begins, since a bridged socket never closes on its own
- * and the drain would wait on it. {@link wsBridgesClosed} then resolves once each upstream has
- * finished its close handshake (or `ws`'s close timer gave up on the backend).
+ * Close every open WebSocket bridge in the default scope, both sides (`1001` "going away" by
+ * default): a server shutting down calls it as its shutdown begins, since a bridged socket never
+ * closes on its own and the drain would wait on it. {@link wsBridgesClosed} then resolves once
+ * each upstream has finished its close handshake (or `ws`'s close timer gave up on the backend).
  *
  * @param code The close code both sockets get.
  * @param reason The close reason.
  */
 export function closeWsBridges(code = 1001, reason = "server shutting down"): void {
-  for (const b of liveBridges) {
-    try {
-      b.client.close(code, reason);
-    } catch { /* already closed */ }
-    try {
-      b.upstream.close(code, reason);
-    } catch { /* already closed */ }
-  }
+  defaultBridgeScope.close(code, reason);
 }
 
 /**
- * Track a bridge in {@link openBridges} and {@link liveBridges} until its upstream's `ws` emits
+ * Track a bridge in its scope (and in {@link allOpenBridges}) until its upstream's `ws` emits
  * `close` (after its timer is cleared).
  */
-function trackBridge(b: WsBridge): void {
+function trackBridge(b: WsBridge, scope?: WsBridgeScope): void {
+  const target = (scope as WsBridgeScopeImpl | undefined) ?? defaultBridgeScope;
   const closed = new Promise<void>((resolve) => b.upstream.once("close", () => resolve()));
-  openBridges.add(closed);
-  liveBridges.add(b);
+  target.open.add(closed);
+  target.live.add(b);
+  allOpenBridges.add(closed);
   void closed.then(() => {
-    openBridges.delete(closed);
-    liveBridges.delete(b);
+    target.open.delete(closed);
+    target.live.delete(b);
+    allOpenBridges.delete(closed);
   });
 }
 
@@ -384,6 +471,7 @@ function proxyWebSocket(
   target: URL,
   backend: URL,
   extraHeaders: Readonly<Record<string, string>>,
+  scope?: WsBridgeScope,
 ): Response {
   const backendWs = new URL(target.href);
   backendWs.protocol = backend.protocol === "https:" ? "wss:" : "ws:";
@@ -414,14 +502,13 @@ function proxyWebSocket(
   const bridge: WsBridge = {
     client,
     upstream,
-    pending: [],
-    upstreamReady: false,
+    state: { kind: "connecting", pending: [], pendingBytes: 0 },
     up2c: 0,
     c2up: 0,
     dbg,
     label: backendWs.pathname,
   };
-  trackBridge(bridge);
+  trackBridge(bridge, scope);
   wireUpstream(bridge);
   wireClient(bridge);
   return response;

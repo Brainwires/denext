@@ -242,14 +242,18 @@ export interface PostgresBusOptions {
  * @param options The client, this instance's id, the migration gate and the handlers.
  * @returns The bus.
  */
+type BusState = "idle" | "starting" | "running" | "stopping" | "stopped";
+
 export function postgresBus(options: PostgresBusOptions): RealtimeBus {
   const { client, instance, handlers } = options;
+  let state: BusState = "idle";
   let listening: Promise<void> | null = null;
   let listener: SqlListener | null = null;
   let listens = 0;
   let timer: ReturnType<typeof setInterval> | null = null;
   let beats = 0;
-  let stopped = false;
+  let heartbeatInFlight: Promise<void> | null = null;
+  let stopPromise: Promise<void> | null = null;
 
   const notify = async (body: Record<string, unknown>): Promise<void> => {
     await client().unsafe("select pg_notify($1, $2)", [REALTIME_BUS_CHANNEL, JSON.stringify(body)]);
@@ -284,14 +288,19 @@ export function postgresBus(options: PostgresBusOptions): RealtimeBus {
     };
   };
 
+  const isStopping = (): boolean => state === "stopping" || state === "stopped";
+  const isStarting = (): boolean => state === "starting";
+
   /** Heartbeat this instance; remove the presences of instances that stopped beating. */
   const heartbeat = async (): Promise<void> => {
+    if (isStopping()) return;
     const sql = client();
     await sql.unsafe(
       "insert into realtime.denext_instances (id, seen_at) values ($1::uuid, now()) " +
         "on conflict (id) do update set seen_at = now()",
       [instance],
     );
+    if (isStopping()) return;
     const gone = await sql.unsafe<
       { topic: string; private: boolean; ref: string; key: string; meta: unknown }
     >(
@@ -312,7 +321,7 @@ export function postgresBus(options: PostgresBusOptions): RealtimeBus {
     for (const group of byTopic.values()) {
       await announce(group.topic, group.private, [], group.leaves);
     }
-    if (++beats % CLEANUP_EVERY === 0) {
+    if (++beats % CLEANUP_EVERY === 0 && !isStopping()) {
       await sql.unsafe(
         `delete from realtime.messages where inserted_at < now() - interval '${RETENTION}'`,
       );
@@ -320,42 +329,57 @@ export function postgresBus(options: PostgresBusOptions): RealtimeBus {
   };
 
   const beat = () => {
-    if (stopped) return;
-    heartbeat().catch((error) =>
-      console.error("[@denext/backend] realtime presence heartbeat failed", error)
-    );
+    if (state !== "running" || heartbeatInFlight !== null) return;
+    const run = heartbeat()
+      .catch((error) =>
+        console.error("[@denext/backend] realtime presence heartbeat failed", error)
+      )
+      .finally(() => {
+        if (heartbeatInFlight === run) heartbeatInFlight = null;
+      });
+    heartbeatInFlight = run;
   };
 
   return {
     start() {
-      if (stopped) return Promise.reject(new Error("realtime: the server is shutting down"));
-      listening ??= inRoot(async () => {
-        await options.ready();
-        await heartbeat();
-        const sql = client();
-        listener = await sql.listen!(
-          REALTIME_BUS_CHANNEL,
-          (payload) =>
-            inRoot(() =>
-              void receiveBus(payload, handlers, fetchStored).catch((error) =>
-                console.error("[@denext/backend] realtime bus message failed", error)
-              )
-            ),
-          () =>
-            inRoot(() => {
-              if (++listens > 1) handlers.resync();
-            }),
-        );
-        if (stopped) {
-          await listener.unlisten().catch(() => {});
-          return;
-        }
-        timer = setInterval(beat, HEARTBEAT_MS);
-        Deno.unrefTimer?.(timer as unknown as number);
-      }).catch((error) => {
-        listening = null;
-        throw error;
-      });
+      if (isStopping()) {
+        return Promise.reject(new Error("realtime: the server is shutting down"));
+      }
+      if (!listening) {
+        state = "starting";
+        listening = inRoot(async () => {
+          await options.ready();
+          if (!isStarting()) return;
+          await heartbeat();
+          if (!isStarting()) return;
+          const sql = client();
+          const sub = await sql.listen!(
+            REALTIME_BUS_CHANNEL,
+            (payload) =>
+              inRoot(() =>
+                void receiveBus(payload, handlers, fetchStored).catch((error) =>
+                  console.error("[@denext/backend] realtime bus message failed", error)
+                )
+              ),
+            () =>
+              inRoot(() => {
+                if (++listens > 1) handlers.resync();
+              }),
+          );
+          if (!isStarting()) {
+            await sub.unlisten().catch(() => {});
+            return;
+          }
+          listener = sub;
+          state = "running";
+          timer = setInterval(beat, HEARTBEAT_MS);
+          Deno.unrefTimer?.(timer as unknown as number);
+        }).catch((error) => {
+          listening = null;
+          if (isStarting()) state = "idle";
+          throw error;
+        });
+      }
       return listening;
     },
 
@@ -449,32 +473,38 @@ export function postgresBus(options: PostgresBusOptions): RealtimeBus {
       }));
     },
 
-    async stop() {
-      stopped = true;
+    stop() {
+      if (stopPromise) return stopPromise;
+      state = "stopping";
       if (timer !== null) clearInterval(timer);
       timer = null;
-      await listening?.catch(() => {});
-      const current = listener;
-      listener = null;
-      await current?.unlisten().catch(() => {});
-      try {
-        const sql = client();
-        const gone = await sql.unsafe<
-          { topic: string; private: boolean; ref: string; key: string; meta: unknown }
-        >(
-          "delete from realtime.denext_presences where instance = $1::uuid " +
-            "returning topic, private, ref, key, meta",
-          [instance],
-        );
-        for (const row of gone) {
-          await announce(String(row.topic), row.private === true, [], [{
-            ref: String(row.ref),
-            key: String(row.key),
-            meta: metaOf(row.meta),
-          }]);
-        }
-        await sql.unsafe("delete from realtime.denext_instances where id = $1::uuid", [instance]);
-      } catch { /* the database is gone too: the others' sweep removes them */ }
+      stopPromise = (async () => {
+        await listening?.catch(() => {});
+        await heartbeatInFlight;
+        const current = listener;
+        listener = null;
+        await current?.unlisten().catch(() => {});
+        try {
+          const sql = client();
+          const gone = await sql.unsafe<
+            { topic: string; private: boolean; ref: string; key: string; meta: unknown }
+          >(
+            "delete from realtime.denext_presences where instance = $1::uuid " +
+              "returning topic, private, ref, key, meta",
+            [instance],
+          );
+          for (const row of gone) {
+            await announce(String(row.topic), row.private === true, [], [{
+              ref: String(row.ref),
+              key: String(row.key),
+              meta: metaOf(row.meta),
+            }]);
+          }
+          await sql.unsafe("delete from realtime.denext_instances where id = $1::uuid", [instance]);
+        } catch { /* the database is gone too: the others' sweep removes them */ }
+        state = "stopped";
+      })();
+      return stopPromise;
     },
   };
 }

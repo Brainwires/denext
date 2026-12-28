@@ -425,6 +425,7 @@ export async function prerenderPages(input: PrerenderInput): Promise<PrerenderRe
     for (const path of staticPaths(routes)) if (!known.has(path)) pages.push({ path });
   }
   const seen = new Set<string>();
+  const shellPaths = new Set<string>();
   const met: StartPage[] = [];
   const written: string[] = [];
   const refused = new Map<string, Refusal>();
@@ -432,9 +433,15 @@ export async function prerenderPages(input: PrerenderInput): Promise<PrerenderRe
   const queue: Array<() => Promise<void>> = [];
   const add = (page: StartPage) => {
     const path = pagePath(page.path, input.basePath);
-    const key = trimSlash(path);
+    const trimmed = trimSlash(path);
+    const shell = isShellPage(page);
+    // Keep explicit SPA `_shell.html` (`path: "/"`) distinct from an explicit `"/"` page so
+    // neither silently drops the other, while still letting a shell absorb crawled `"/"` links.
+    if (page.fromCrawl && shellPaths.has(trimmed)) return;
+    const key = shell ? `shell:${trimmed}` : trimmed;
     if (seen.has(key)) return;
     seen.add(key);
+    if (shell) shellPaths.add(trimmed);
     page = { ...page, path };
     met.push(page);
     if (!(page.prerender?.enabled ?? true)) return;

@@ -15,7 +15,7 @@ on:
         description: "Run one job only (`gh workflow run e2e.yml -f job=migration-beds`), or all"
         type: choice
         default: all
-        options: [all, e2e, migration-beds, timer-stress, no-deno, job-install]
+        options: [all, e2e, migration-beds, nest-bed, timer-stress, no-deno, job-install]
 
 permissions:
   contents: read
@@ -54,8 +54,9 @@ jobs:
         with:
           jobs: >-
             ${{ inputs.job == 'all'
-            && 'migration_beds=linux-x64 timer_stress=linux-x64 job_install_linux=linux-x64 job_install_macos=macos-arm64 job_install_windows=windows-x64'
+            && 'migration_beds=linux-x64 nest_bed_linux=linux-x64 nest_bed_macos=macos-arm64 nest_bed_windows=windows-x64 timer_stress=linux-x64 job_install_linux=linux-x64 job_install_macos=macos-arm64 job_install_windows=windows-x64'
             || inputs.job == 'migration-beds' && 'migration_beds=linux-x64'
+            || inputs.job == 'nest-bed' && 'nest_bed_linux=linux-x64 nest_bed_macos=macos-arm64 nest_bed_windows=windows-x64'
             || inputs.job == 'timer-stress' && 'timer_stress=linux-x64'
             || inputs.job == 'job-install' && 'job_install_linux=linux-x64 job_install_macos=macos-arm64 job_install_windows=windows-x64'
             || '' }}
@@ -209,6 +210,60 @@ jobs:
 
       - name: Migration beds
         run: deno task test:migration-bed
+
+  # NestJS Phase 1 acceptance bed (tests/e2e/nest-phase1.e2e.test.ts): unmodified NestJS 11 apps
+  # (Express, Fastify, nest start --watch + live edit, real Jest + Supertest + deno test without
+  # --no-check, jail-scripts reading package.json's "deno" object, and cross-platform shell:true
+  # spawns) on macOS, Linux and Windows with no real Node.js set up — only denext's Deno toolchain
+  # and `deno x --install-node-shims`.
+  nest-bed:
+    name: nest-bed (${{ matrix.label }})
+    if: ${{ !cancelled() && (inputs.job == 'all' || inputs.job == 'nest-bed') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, label: linux, pick: nest_bed_linux, deno_cache: ~/.cache/deno }
+          - {
+              os: macos-latest,
+              label: macos,
+              pick: nest_bed_macos,
+              deno_cache: ~/Library/Caches/deno,
+            }
+          - {
+              os: windows-latest,
+              label: windows,
+              pick: nest_bed_windows,
+              deno_cache: '~\AppData\Local\deno',
+            }
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.plan || '{}')[matrix.pick] || matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ github.ref }}
+
+      - name: Set up Deno
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: "2.9.6" # match ci.yml
+
+      - name: Cache Deno dependencies
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ matrix.deno_cache }}
+          key: ${{ runner.os }}-${{ runner.arch }}-deno-${{ hashFiles('deno.lock') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-deno-
+
+      - name: Put denext's Deno toolchain on PATH
+        run: deno run -A scripts/ci/toolchain-on-path.ts
+
+      - name: Nest Phase 1 acceptance bed
+        run: deno task test:nest-bed
 
   # Timer stress: the timer-heavy unit tests (client runtime, mobile, desktop, React Native, Expo,
   # VirtualList, navigation) under seeded timer jitter (`tests/stress/timer-jitter.ts`), several

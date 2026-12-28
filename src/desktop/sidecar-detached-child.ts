@@ -274,19 +274,27 @@ export async function runDetachedSidecarChild(options: RunDetachedChildOptions):
   let ending = false;
   let idleTimer: ReturnType<typeof setTimeout> | number | undefined;
   let pollTimer: ReturnType<typeof setInterval> | undefined;
-  const logTimer = startLogRotation(init, options.rotateLog);
+  let logTimer: ReturnType<typeof setInterval> | undefined;
   /** Armed once the endpoint serves: no app attaching within the budget ends the process. */
   // `number` too: with Node's types loaded (a packaged app's check), the global setTimeout and
   // ReturnType<typeof setTimeout> name different timer types.
   const firstAttach: { timer?: ReturnType<typeof setTimeout> | number } = {};
 
+  const clearTimers = (): void => {
+    clearTimeout(idleTimer);
+    idleTimer = undefined;
+    clearInterval(pollTimer);
+    pollTimer = undefined;
+    clearInterval(logTimer);
+    logTimer = undefined;
+    clearTimeout(firstAttach.timer);
+    firstAttach.timer = undefined;
+  };
+
   const shutdown = async (grace: number, reason: string): Promise<void> => {
     if (ending) return;
     ending = true;
-    clearTimeout(idleTimer);
-    clearInterval(pollTimer);
-    clearInterval(logTimer);
-    clearTimeout(firstAttach.timer);
+    clearTimers();
     // Unconditional: past the grace the process ends, whatever the handlers do.
     setTimeout(() => exit(0), grace);
     await Promise.allSettled(handlers.map((fn) => (async () => await fn())()));
@@ -309,6 +317,8 @@ export async function runDetachedSidecarChild(options: RunDetachedChildOptions):
   const firstAttachment = (): void => {
     everAttached = true;
     clearTimeout(firstAttach.timer);
+    firstAttach.timer = undefined;
+    if (ending) return;
     pollTimer = setInterval(
       () => void checkRecord(),
       init.recordPollMs ?? SIDECAR_DEFAULTS.detachedRecordPollMs,
@@ -317,10 +327,14 @@ export async function runDetachedSidecarChild(options: RunDetachedChildOptions):
 
   /** No app attached: check the record, and arm the idle exit (`exitAfterMs`). */
   const lastDetached = (): void => {
+    if (ending) return;
     void checkRecord();
     if (init.exitAfterMs === undefined || idleTimer !== undefined) return;
     idleTimer = (options.armIdleExit ?? setTimeout)(
-      () => void shutdown(graceMs, `no app attached for ${init.exitAfterMs} ms`),
+      () => {
+        idleTimer = undefined;
+        void shutdown(graceMs, `no app attached for ${init.exitAfterMs} ms`);
+      },
       init.exitAfterMs,
     );
   };
@@ -337,6 +351,7 @@ export async function runDetachedSidecarChild(options: RunDetachedChildOptions):
   };
 
   const onAttachedChange = (count: number): void => {
+    if (ending) return;
     const now = count > 0;
     if (now && !everAttached) firstAttachment();
     if (now) {
@@ -360,11 +375,28 @@ export async function runDetachedSidecarChild(options: RunDetachedChildOptions):
     onShutdown: (grace) => void shutdown(grace, "the app asked it to stop"),
     onAttachedChange,
   });
-  firstAttach.timer = (options.armFirstAttach ?? setTimeout)(
-    () => void shutdown(graceMs, "no app attached after the start"),
-    options.firstAttachMs ?? 30_000,
-  );
-  proc.send({ t: "control", port: server.port, pid: Deno.pid });
+  logTimer = startLogRotation(init, options.rotateLog);
+  if (!everAttached && !ending) {
+    const timer = (options.armFirstAttach ?? setTimeout)(
+      () => {
+        firstAttach.timer = undefined;
+        if (!everAttached && !ending) {
+          void shutdown(graceMs, "no app attached after the start");
+        }
+      },
+      options.firstAttachMs ?? 30_000,
+    );
+    if (everAttached || ending) clearTimeout(timer);
+    else firstAttach.timer = timer;
+  }
+  try {
+    proc.send({ t: "control", port: server.port, pid: Deno.pid });
+  } catch (err) {
+    ending = true;
+    clearTimers();
+    server.close();
+    throw err;
+  }
 
   (globalThis as { denextSidecar?: unknown }).denextSidecar = Object.freeze({
     name: init.name,
@@ -398,8 +430,8 @@ export async function runDetachedSidecarChild(options: RunDetachedChildOptions):
     // app's stop) already ends the process: never a second exit. Otherwise its deadline must not
     // fire after this exit (it held the event loop open).
     if (ending) return;
-    clearTimeout(firstAttach.timer);
     ending = true;
+    clearTimers();
     await server.bye({ code: 1, error: message, reason: "its module failed to load" });
     server.close();
     exit(1);

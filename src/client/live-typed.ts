@@ -80,7 +80,10 @@ export function useSubscription<In, Out>(
   const enabled = options.enabled ?? true;
   // A new input is a new subscription (compared structurally).
   const key = JSON.stringify([sub.denextActionId, input, enabled]);
+  const first = useRef(true);
   useEffect(() => {
+    if (first.current) first.current = false;
+    else setState({ data: options.initial, error: undefined, status: "idle" });
     if (!enabled) return;
     return subscribeLiveData(sub.denextActionId, [input], [], (value, err, info) => {
       if (!err) setState({ data: value as Out, error: undefined, status: "live" });
@@ -147,7 +150,10 @@ export function useChannel<T>(
   const id = channelIdOf(channel);
   const onMessage = useRef(options.onMessage);
   onMessage.current = options.onMessage;
+  const first = useRef(true);
   useEffect(() => {
+    if (first.current) first.current = false;
+    else setState({ data: options.initial, error: undefined, status: "idle" });
     if (!enabled) return;
     return subscribeChannel(
       id,

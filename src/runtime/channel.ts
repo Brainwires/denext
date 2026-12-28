@@ -338,6 +338,12 @@ const DEFAULT_KEY = /^[A-Za-z0-9_:.\-]{1,128}$/;
 /** How many held frames an {@linkcode ChannelConfig.ordered} channel keeps per subscriber. */
 export const ORDERED_HOLD_LIMIT = 256;
 
+/** Per-(channel, key) discard fence and discard counter (kept separate from seqs so cold key seq evictions never drop active fences). */
+interface FenceEntry {
+  fence: number;
+  discards: number;
+}
+
 /**
  * The process's channel state, shared by every copy of this module (see process-shared.ts): the
  * registry, sequence counters, the installed transport and its settings.
@@ -358,14 +364,14 @@ const shared = /* @__PURE__ */ processShared("channels", () => ({
   memoryLog: null as ChannelLog | null,
   /** Warned that the replay log failed (once per process). */
   warnedLog: false,
-  /** Per (channel, key): this instance's publishes up to this `seq` are discarded. */
-  fences: new Map<string, number>() as Map<string, number> | undefined,
+  /** Per (channel, key): discard fence and monotonic discard count. */
+  fences: new Map<string, FenceEntry>() as Map<string, FenceEntry> | undefined,
 }));
-/** Cap on remembered (channel, key) sequence counters (each is one short string + number). */
+/** Cap on remembered (channel, key) sequence/fence entries. */
 const MAX_SEQ_KEYS = 10_000;
 
-/** The discard fences (`shared.fences`; set here when an older copy of this module made it). */
-function fences(): Map<string, number> {
+/** The discard fences (`shared.fences`; created lazily for cross-copy compatibility). */
+function fences(): Map<string, FenceEntry> {
   return shared.fences ??= new Map();
 }
 
@@ -442,25 +448,37 @@ function superviseKeys<T>(
     LIVE_RESTART_DEFAULTS,
     "createChannel: publisherRestart",
   )!;
-  const running = new Map<string, AbortController>();
+  type KeyProducerState = { readonly gen: number; readonly controller: AbortController };
+  const producers = new Map<string, KeyProducerState>();
+  let nextGen = 0;
   internals.onActive = (key) => {
-    running.get(key)?.abort();
+    producers.get(key)?.controller.abort();
+    const gen = ++nextGen;
     const controller = new AbortController();
-    running.set(key, controller);
+    producers.set(key, { gen, controller });
     void restartLoop({
       path: `channel:${internals.id}/${key}`,
       signal: controller.signal,
       policy,
       run: (signal, attempt) =>
-        publisher({ key, signal, attempt, publish: (payload) => channel.publish(key, payload) }),
+        publisher({
+          key,
+          signal,
+          attempt,
+          publish: (payload) =>
+            signal.aborted || producers.get(key)?.gen !== gen
+              ? Promise.resolve()
+              : channel.publish(key, payload),
+        }),
     }).finally(() => {
-      if (running.get(key) === controller) running.delete(key);
+      if (producers.get(key)?.gen === gen) producers.delete(key);
     });
     config.onActive?.(key);
   };
   internals.onIdle = (key, reason) => {
-    running.get(key)?.abort();
-    running.delete(key);
+    const prev = producers.get(key);
+    producers.delete(key);
+    prev?.controller.abort();
     config.onIdle?.(key, reason);
   };
 }
@@ -601,11 +619,9 @@ export function resetChannels(): void {
   setChannelTransport(inMemoryChannelTransport());
 }
 
-/** The next `seq` of a (channel, key) on this instance, recorded. */
+/** The next `seq` of a (channel, key) on this instance, recorded past any active discard fence. */
 function nextSeq(seqKey: string): number {
-  // Past a discard fence even when the key's counter was evicted meanwhile.
-  const seq = Math.max(shared.seqs.get(seqKey) ?? 0, fences().get(seqKey) ?? 0) + 1;
-  // Bounded: a hot key keeps its counter (re-inserted at the tail); the oldest cold key goes.
+  const seq = Math.max(shared.seqs.get(seqKey) ?? 0, fences().get(seqKey)?.fence ?? 0) + 1;
   shared.seqs.delete(seqKey);
   if (shared.seqs.size >= MAX_SEQ_KEYS) shared.seqs.delete(shared.seqs.keys().next().value!);
   shared.seqs.set(seqKey, seq);
@@ -641,13 +657,16 @@ async function publish<T>(
       'channel.publish: the channel has no id — export it from a "use server" module or pass `id`',
     );
   }
+  const seqKey = `${ch.id}\0${key}`;
+  const discardsBefore = fences().get(seqKey)?.discards ?? 0;
   const value = schema ? await validate(schema, payload) : payload;
   const p = prepareWire(value);
   const encoded = JSON.stringify(p.value);
   if (new TextEncoder().encode(encoded).byteLength > shared.payloadCap) {
     throw new RangeError(`channel.publish: payload exceeds ${shared.payloadCap} bytes`);
   }
-  const seq = nextSeq(`${ch.id}\0${key}`);
+  if ((fences().get(seqKey)?.discards ?? 0) !== discardsBefore) return;
+  const seq = nextSeq(seqKey);
   const ev: ChannelEvent = {
     kind: "publish",
     channelId: ch.id,
@@ -660,6 +679,7 @@ async function publish<T>(
   const grant = options?.grant;
   if (typeof grant === "string" && grant !== "") ev.grant = grant;
   if (ch.history) await logPublish(ch.id, key, ev, ch.history);
+  if (channelEventDiscarded(ev)) return;
   await currentTransport().publish(ev);
 }
 
@@ -700,12 +720,12 @@ async function validate<T>(schema: StandardSchemaV1<T>, payload: T): Promise<T> 
 function discard(ch: ChannelInternals, key: string): void {
   if (!ch.id) return;
   const seqKey = `${ch.id}\0${key}`;
-  const seq = shared.seqs.get(seqKey);
-  if (seq === undefined) return; // nothing published here (or long ago): nothing in flight
   const all = fences();
+  const prev = all.get(seqKey);
+  const seq = Math.max(shared.seqs.get(seqKey) ?? 0, prev?.fence ?? 0);
   all.delete(seqKey);
   if (all.size >= MAX_SEQ_KEYS) all.delete(all.keys().next().value!);
-  all.set(seqKey, seq);
+  all.set(seqKey, { fence: seq, discards: (prev?.discards ?? 0) + 1 });
 }
 
 /**
@@ -717,8 +737,8 @@ function discard(ch: ChannelInternals, key: string): void {
  */
 export function channelEventDiscarded(ev: ChannelEvent): boolean {
   if (ev.kind !== "publish" || ev.instance !== shared.instance) return false;
-  const fence = fences().get(`${ev.channelId}\0${ev.key}`);
-  return fence !== undefined && ev.seq <= fence;
+  const entry = fences().get(`${ev.channelId}\0${ev.key}`);
+  return entry !== undefined && entry.fence > 0 && ev.seq <= entry.fence;
 }
 
 function revoke(ch: ChannelInternals, key: string, peerId?: string): void {

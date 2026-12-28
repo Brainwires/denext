@@ -29,6 +29,7 @@ import {
   type RevocationMode,
   type RuntimeComponent,
 } from "../build/runtime-revocations.ts";
+import { lockTask } from "../build/file-lock.ts";
 import { RUNTIME_INTEGRITY_ENV, RUNTIME_NOTICED_ENV } from "../build/runtime-select.ts";
 
 /** The config file names a Deno project may use, in resolution order. */
@@ -544,8 +545,11 @@ function runFlagTokens(argv: readonly string[], i: number): string[] {
 /** Record what one runtime flag (its {@linkcode runFlagTokens}) says about resolution. */
 function applyRunFlag(tokens: readonly string[], out: RunCommandLine): void {
   const name = flagName(tokens[0]);
-  if (name === "--no-config") out.noConfig = true;
-  else if (name === "--config" || name === "-c") {
+  if (name === "--no-config") {
+    out.noConfig = true;
+    out.config = undefined;
+  } else if (name === "--config" || name === "-c") {
+    out.noConfig = false;
     out.config = tokens[1] ?? (tokens[0].slice(name.length + 1) || undefined);
   } else if (RESOLUTION_FLAGS.has(name)) out.resolution.push(...tokens);
   else if (name === "--v8-flags") out.v8Flags.push(tokens[1] ?? tokens[0].slice(name.length + 1));
@@ -884,9 +888,9 @@ export interface ReexecToolchainDeps {
  */
 async function resolveWithNotice(deps: ReexecToolchainDeps): Promise<DenoToolchainChoice> {
   const ask = deps.runtimeNotice && deps.env(RUNTIME_NOTICED_ENV) !== "1"
-    ? deps.runtimeNotice().catch(() => null)
+    ? lockTask(() => deps.runtimeNotice!()).catch(() => null)
     : Promise.resolve(null);
-  const [choice, notice] = await Promise.all([deps.resolve(), ask]);
+  const [choice, notice] = await Promise.all([lockTask(() => deps.resolve()), ask]);
   if (notice) {
     deps.warn(notice);
     deps.setEnv(RUNTIME_NOTICED_ENV, "1");

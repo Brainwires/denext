@@ -181,9 +181,8 @@ Deno.test("useBlocker(false) never blocks", async () => {
     };
     await render(h(Guard, null));
     void navigate("/b");
-    await new Promise((r) => setTimeout(r, 0));
+    await waitFor(() => assert(fetched, "an unblocked nav proceeds to fetch the route"));
     assertEquals(latest?.state, "unblocked");
-    assert(fetched, "an unblocked nav proceeds to fetch the route");
   } finally {
     if (orig === undefined) delete g.location;
     else g.location = orig;

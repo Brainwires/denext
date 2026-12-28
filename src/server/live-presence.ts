@@ -18,12 +18,10 @@ export const PRESENCE_HEARTBEAT_MS = 10_000;
 /** A snapshot not refreshed for this long is from a dead instance: dropped. */
 export const PRESENCE_DEAD_AFTER_MS = 35_000;
 
-/** One instance's latest snapshot of a room. */
-interface Snapshot {
-  peers: LivePeer[];
-  seq: number;
-  seenAt: number;
-}
+/** One instance's latest state in a room: live peers, or a TTL-bounded leave tombstone. */
+type Snapshot =
+  | { kind: "live"; peers: LivePeer[]; seq: number; seenAt: number }
+  | { kind: "left"; seq: number; seenAt: number };
 
 /** What {@link RemotePresence.apply} found. */
 export interface PresenceApplied {
@@ -69,13 +67,14 @@ export class RemotePresence {
     const previous = room?.get(ev.instance);
     if (previous && ev.seq <= previous.seq) return undefined; // reordered: keep the newer
     if (peers.length === 0) {
-      room?.delete(ev.instance);
-      if (room?.size === 0) this.#rooms.delete(ev.key);
+      if (!room) this.#rooms.set(ev.key, room = new Map());
+      // Retain a TTL-bounded tombstone so out-of-order older packets cannot resurrect left peers.
+      room.set(ev.instance, { kind: "left", seq: ev.seq, seenAt: now });
       return { room: ev.key, newcomer: false };
     }
     if (!room) this.#rooms.set(ev.key, room = new Map());
-    room.set(ev.instance, { peers, seq: ev.seq, seenAt: now });
-    return { room: ev.key, newcomer: !previous };
+    room.set(ev.instance, { kind: "live", peers, seq: ev.seq, seenAt: now });
+    return { room: ev.key, newcomer: !previous || previous.kind === "left" };
   }
 
   /**
@@ -86,12 +85,14 @@ export class RemotePresence {
    */
   peers(room: string): LivePeer[] {
     const out: LivePeer[] = [];
-    for (const snapshot of this.#rooms.get(room)?.values() ?? []) out.push(...snapshot.peers);
+    for (const snapshot of this.#rooms.get(room)?.values() ?? []) {
+      if (snapshot.kind === "live") out.push(...snapshot.peers);
+    }
     return out;
   }
 
   /**
-   * Drop the snapshots of instances that stopped heartbeating.
+   * Drop the snapshots of instances that stopped heartbeating (and expired leave tombstones).
    *
    * @param now The current time (ms).
    * @returns The rooms that changed.
@@ -102,7 +103,7 @@ export class RemotePresence {
       for (const [instance, snapshot] of byInstance) {
         if (now - snapshot.seenAt <= PRESENCE_DEAD_AFTER_MS) continue;
         byInstance.delete(instance);
-        if (!changed.includes(room)) changed.push(room);
+        if (snapshot.kind === "live" && !changed.includes(room)) changed.push(room);
       }
       if (byInstance.size === 0) this.#rooms.delete(room);
     }

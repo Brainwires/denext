@@ -50,16 +50,24 @@ export async function drainUntilExit(
   })().catch(() => {});
   let grace: ReturnType<typeof setTimeout> | undefined;
   let read = false;
-  // No grace once the pipes have ended: an exit reported after the EOF must not start a timer
-  // nothing would clear.
-  const late = exited.then(() =>
-    new Promise<void>((r) => {
-      if (!read) grace = setTimeout(r, graceMs);
-    })
+  let settleLate!: () => void;
+  const late = new Promise<void>((r) => {
+    settleLate = r;
+  });
+  // No grace once the pipes have ended: an exit reported after EOF must not start a timer
+  // nothing would clear, and a rejecting `exited` must not escape as an unhandled rejection.
+  void exited.then(
+    () => {
+      if (!read) grace = setTimeout(settleLate, graceMs);
+    },
+    () => {
+      if (!read) settleLate();
+    },
   );
   await Promise.race([all, late]);
   read = true;
   clearTimeout(grace);
+  settleLate();
   await reader.cancel().catch(() => {});
   if (failed) throw failed.error;
 }

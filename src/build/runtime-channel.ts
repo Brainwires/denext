@@ -27,6 +27,7 @@
 // reports what it found.
 
 import { join } from "@std/path";
+import { acquireFileLock, lockTask } from "./file-lock.ts";
 import { compareDenoVersions } from "./deno-version.ts";
 import type { DenoToolchainArtifact, DenoToolchainPin } from "./deno-toolchain.ts";
 import type { DesktopRuntimeArtifact, DesktopRuntimePin } from "./desktop-runtime.ts";
@@ -576,6 +577,9 @@ function toolchainArtifacts(pin: DenoToolchainPin): [string, DenoToolchainArtifa
     ...Object.entries(pin.denort ?? {}).map(([k, a]) =>
       [`denort ${k}`, a] as [string, DenoToolchainArtifact]
     ),
+    ...Object.entries(pin.denortSlim ?? {}).map(([k, a]) =>
+      [`denortSlim ${k}`, a] as [string, DenoToolchainArtifact]
+    ),
   ];
 }
 
@@ -878,7 +882,9 @@ async function withdrawnChannelKeys(
     ...over,
   });
   return {
-    revoked: loaded.list?.revokedChannelKeys ?? [],
+    // Even if the cached revocation list expired (cache-only mode), preserve any channel keys
+    // already known to be withdrawn by that verified list so they are never silently un-revoked.
+    revoked: loaded.list?.revokedChannelKeys ?? loaded.expired?.revokedChannelKeys ?? [],
     current: !loaded.configured || loaded.list !== null,
   };
 }
@@ -942,7 +948,8 @@ const absentAs = (
 ): LoadedChannel => ({
   channel: null,
   source: "none",
-  absent: expired ? "expired" : absent,
+  // Security precedence: a withdrawn-key refusal must never be masked as a benign expiry.
+  absent: absent === "revoked-key" ? "revoked-key" : (expired ? "expired" : absent),
   expired,
 });
 
@@ -999,18 +1006,60 @@ async function readHeld(
   const text = await Deno.readTextFile(join(root, CACHE_FILE)).catch(() => null);
   const cached = text === null ? null : await tryVerify(text, keys, verify, seen);
   const held = cached ?? seen.expired;
-  const own = held ? Math.min(held.sequence, state?.sequence ?? held.sequence) : 0;
+  // Derive replay floor solely from the verified signed index, never lowered by unsigned state.
+  const own = held ? held.sequence : 0;
   return { keySet, state, cached, floor: Math.max(verify.minSequence ?? 0, own) };
 }
 
-/** Remember a fetch round: the index and its bookkeeping, or (`null`) that it failed. */
-async function record(root: string, held: Held, now: number, fetched: Fetched | null) {
-  const base = { schema: 1 as const, keys: held.keySet };
-  if (fetched) await writeQuietly(root, CACHE_FILE, fetched.text);
-  const next: SignedCacheState = fetched
-    ? { ...base, sequence: fetched.channel.sequence, fetchedAt: now }
-    : { ...base, sequence: held.floor, fetchedAt: held.state?.fetchedAt ?? 0, failedAt: now };
-  await writeQuietly(root, STATE_FILE, JSON.stringify(next) + "\n");
+/** Remember a fetch round under an exclusive lock so concurrent writers never downgrade cache. */
+function record(
+  root: string,
+  keys: readonly string[],
+  verify: VerifyChannelOptions,
+  held: Held,
+  now: number,
+  fetched: Fetched | null,
+): Promise<void> {
+  return lockTask(async () => {
+    const lock = await acquireFileLock(join(root, ".channel.lock"), {
+      mode: "exclusive",
+      rank: 6,
+      description: "runtime channel cache",
+      timeoutMs: 2_000,
+      onBlocking: () => {},
+      onWarning: () => {},
+    }).catch(() => null);
+    try {
+      const base = { schema: 1 as const, keys: held.keySet };
+      if (fetched) {
+        const diskSeen: Seen = { expired: null, revokedKey: false };
+        const diskText = await Deno.readTextFile(join(root, CACHE_FILE)).catch(() => null);
+        const diskChannel = diskText === null
+          ? null
+          : await tryVerify(diskText, keys, { ...verify, minSequence: 0 }, diskSeen);
+        const diskSeq = (diskChannel ?? diskSeen.expired)?.sequence ?? 0;
+        if (diskSeq > fetched.channel.sequence) return;
+        await writeQuietly(root, CACHE_FILE, fetched.text);
+        const next: SignedCacheState = {
+          ...base,
+          sequence: fetched.channel.sequence,
+          fetchedAt: now,
+        };
+        await writeQuietly(root, STATE_FILE, JSON.stringify(next) + "\n");
+      } else {
+        const currentState = await readCacheState(root, STATE_FILE, held.keySet);
+        const next: SignedCacheState = {
+          ...base,
+          sequence: Math.max(held.floor, currentState?.sequence ?? 0),
+          fetchedAt: Math.max(held.state?.fetchedAt ?? 0, currentState?.fetchedAt ?? 0),
+          failedAt: now,
+        };
+        await writeQuietly(root, STATE_FILE, JSON.stringify(next) + "\n");
+      }
+    } finally {
+      lock?.release();
+    }
+  });
 }
 
 /** The cache directory, or `null` when there is none to be had. */
@@ -1058,7 +1107,7 @@ export async function loadRuntimeChannel(options: LoadChannelOptions = {}): Prom
     netGranted: options.netGranted ?? netGrantedByQuery,
   }, seen);
   // A run on test keys never writes what a later run reads.
-  if (!env(CHANNEL_KEYS_FILE_ENV)) await record(root, held, now, fetched);
+  if (!env(CHANNEL_KEYS_FILE_ENV)) await record(root, k.keys, verify, held, now, fetched);
   return fetched ? found(fetched.channel, "network", seen) : found(held.cached, "cache", seen);
 }
 

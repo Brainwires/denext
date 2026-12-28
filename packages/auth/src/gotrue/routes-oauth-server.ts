@@ -38,6 +38,7 @@ import {
   nowSeconds,
   ok,
   readJson,
+  requireAal2WithFactor,
   requireUser,
   spendIp,
 } from "./context.ts";
@@ -320,7 +321,9 @@ async function alreadyConsented(
  */
 async function requireConsentingUser(ctx: GoTrueContext): Promise<CallerUser> {
   const caller = await requireUser(ctx);
-  if (caller.claims.aal === "aal2" || !caller.sessionId) return caller;
+  if (caller.claims.aal === "aal2") return caller;
+  await requireAal2WithFactor(ctx, caller, "answer an OAuth request");
+  if (!caller.sessionId) return caller;
   const family = await familiesOf(ctx.config).getNativeSession(caller.sessionId);
   let pending = false;
   try {
@@ -477,7 +480,11 @@ async function pkceMatches(verifier: string | null, challenge: string): Promise<
   return constantTimeEqualHex(base64UrlEncode(new Uint8Array(digest)), challenge);
 }
 
-/** Redeem a code once: a replay revokes what the code was exchanged for. */
+/**
+ * Redeem a code once: claim `approved → exchanging` so a concurrent replay during session minting
+ * flips the row to `replayed` (causing the exchanger to revoke its freshly minted session) and a
+ * replay after `used` revokes the recorded session family (OAuth 2.1 §4.1.3).
+ */
 async function redeemCode(
   ctx: GoTrueContext,
   store: OAuthServerStore,
@@ -488,13 +495,28 @@ async function redeemCode(
   const record = await store.getOAuthAuthorizationByCode(await codeHash(code));
   if (!record || record.clientId !== client.id) throw invalidGrant();
   const won = record.status === "approved" &&
-    await store.updateOAuthAuthorization(record.id, { status: "used" }, { status: "approved" });
+    await store.updateOAuthAuthorization(record.id, { status: "exchanging" }, {
+      status: "approved",
+    });
   if (!won) {
-    const used = await store.getOAuthAuthorization(record.id);
-    if (used?.sessionId) await revokeFamilies(ctx, [used.sessionId]);
+    const current = await store.getOAuthAuthorization(record.id);
+    if (current?.status === "exchanging") {
+      const marked = await store.updateOAuthAuthorization(record.id, { status: "replayed" }, {
+        status: "exchanging",
+      });
+      if (!marked) {
+        const after = await store.getOAuthAuthorization(record.id);
+        if (after?.sessionId) await revokeFamilies(ctx, [after.sessionId]);
+      }
+    } else if (current?.sessionId) {
+      await revokeFamilies(ctx, [current.sessionId]);
+    }
     throw invalidGrant();
   }
-  if (record.expiresAt <= nowSeconds()) throw invalidGrant();
+  if (record.expiresAt <= nowSeconds()) {
+    await store.updateOAuthAuthorization(record.id, { status: "used" }, { status: "exchanging" });
+    throw invalidGrant();
+  }
   return record;
 }
 
@@ -566,22 +588,32 @@ async function codeGrant(
   params: URLSearchParams,
 ): Promise<Response> {
   const record = await redeemCode(ctx, store, client, params.get("code") ?? "");
+  const settleUnused = () =>
+    store.updateOAuthAuthorization(record.id, { status: "used" }, { status: "exchanging" });
   if (!redirectMatches(client, record, params.get("redirect_uri"))) {
+    await settleUnused();
     throw invalidGrant("redirect_uri mismatch");
   }
   if (!(await pkceMatches(params.get("code_verifier"), record.codeChallenge))) {
+    await settleUnused();
     throw invalidGrant("code_verifier does not match the challenge");
   }
   const grant = await store.getOAuthConsent(record.userId!, client.id);
   const user = await ctx.adapter.getUser(record.userId!);
-  if (!grant || grant.revokedAt !== undefined || !user) throw invalidGrant();
+  if (!grant || grant.revokedAt !== undefined || !user) {
+    await settleUnused();
+    throw invalidGrant();
+  }
   // An SSO user's client tokens rest on a consent its identity provider's session gave.
   const oauth = {
     clientId: client.id,
     scope: record.scope,
     ...(record.ssoConsent === true ? { sso: true as const } : {}),
   };
-  if (!snapshotAllowed(user, { oauth })) throw invalidGrant();
+  if (!snapshotAllowed(user, { oauth })) {
+    await settleUnused();
+    throw invalidGrant();
+  }
   const session = await startSession(
     ctx.session,
     user,
@@ -596,7 +628,20 @@ async function codeGrant(
     clientId: client.id,
     createdAt: nowSeconds(),
   });
-  await store.updateOAuthAuthorization(record.id, { sessionId }, { status: "used" });
+  // Commit `exchanging → used` with `sessionId` AND re-verify the client and consent are still
+  // live after `linkOAuthSession`. A concurrent replay (flipped to `replayed`), grant revocation,
+  // or client deletion is caught here and revokes the freshly minted session before any token
+  // leaves the server.
+  const committed = await store.updateOAuthAuthorization(record.id, {
+    status: "used",
+    sessionId,
+  }, { status: "exchanging" });
+  const liveClient = committed ? await store.getOAuthClient(client.id) : undefined;
+  const liveGrant = liveClient ? await store.getOAuthConsent(user.id, client.id) : undefined;
+  if (!committed || !liveClient || !liveGrant || liveGrant.revokedAt !== undefined) {
+    await revokeFamilies(ctx, [sessionId]);
+    throw invalidGrant();
+  }
   return await tokenResponse(ctx, session, client.id, record.nonce);
 }
 

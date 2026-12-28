@@ -71,13 +71,20 @@ const RETRY_MAX_MS = 5_000;
 
 /** What one subscribed connection reports. */
 interface SubscribeHooks {
-  /** The socket is open (so `close()` can end a pending read). */
-  opened(conn: Deno.Conn): void;
+  /** The socket is open (`false` if the transport already closed, so the caller closes it). */
+  opened(conn: Deno.Conn): boolean;
   /** `SUBSCRIBE` was acknowledged. */
   subscribed(): void;
   /** A `message` push. */
   message(payload: string): void;
 }
+
+/** Explicit lifecycle of the subscriber connection loop. */
+type SubState =
+  | { kind: "dialing" }
+  | { kind: "connected"; conn: Deno.Conn }
+  | { kind: "backoff"; timer: ReturnType<typeof setTimeout>; wake: () => void }
+  | { kind: "closed" };
 
 /** Write every command, in order. */
 async function writeCommands(conn: Deno.Conn, commands: readonly (readonly (string | number)[])[]) {
@@ -95,7 +102,14 @@ async function writeCommands(conn: Deno.Conn, commands: readonly (readonly (stri
  */
 async function subscribeOnce(target: Target, channel: string, hooks: SubscribeHooks) {
   const conn = await dial(target);
-  hooks.opened(conn);
+  if (!hooks.opened(conn)) {
+    try {
+      conn.close();
+    } catch {
+      // already closed
+    }
+    return;
+  }
   try {
     const commands = [...handshake(target), ["SUBSCRIBE", channel]];
     await writeCommands(conn, commands);
@@ -159,25 +173,41 @@ export function redisChannelTransport(
   const id = crypto.randomUUID();
   const local = inMemoryChannelTransport();
   const publisher = redisClient(clientOptions(options.url));
-  const state = {
-    closed: false,
-    connected: false,
-    warned: false,
-    socket: undefined as Deno.Conn | undefined,
-  };
-  let markReady!: () => void;
-  const readyPromise = new Promise<void>((resolve) => (markReady = resolve));
-  let retryTimer: ReturnType<typeof setTimeout> | undefined;
-  let wake: (() => void) | undefined;
+  let subState: SubState = { kind: "dialing" };
+  let connectedThisAttempt = false;
+  const warnState = { warned: false };
+  let resolveReady!: () => void;
+  let rejectReady!: (err: Error) => void;
+  let readySettled = false;
+  const readyPromise = new Promise<void>((resolve, reject) => {
+    resolveReady = () => {
+      if (readySettled) return;
+      readySettled = true;
+      resolve();
+    };
+    rejectReady = (err: Error) => {
+      if (readySettled) return;
+      readySettled = true;
+      reject(err);
+    };
+  });
+  // Suppress unhandled rejection if `close()` runs before subscribe and nobody awaits `ready()`.
+  readyPromise.catch(() => {});
   let subscribedOnce = false;
+  let closeDone: Promise<void> | undefined;
 
   const hooks: SubscribeHooks = {
-    opened: (conn) => (state.socket = conn),
+    opened(conn) {
+      if (subState.kind === "closed") return false;
+      subState = { kind: "connected", conn };
+      return true;
+    },
     subscribed() {
-      state.connected = true;
+      if (subState.kind === "closed") return;
+      connectedThisAttempt = true;
       if (subscribedOnce) options.onResync?.();
       subscribedOnce = true;
-      markReady();
+      resolveReady();
     },
     message(text) {
       const envelope = parseEnvelope(text);
@@ -187,22 +217,37 @@ export function redisChannelTransport(
 
   const pause = (ms: number) =>
     new Promise<void>((resolve) => {
-      wake = resolve;
-      retryTimer = setTimeout(resolve, ms);
+      if (subState.kind === "closed") return resolve();
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        if (subState.kind === "backoff" && subState.timer === timer) {
+          subState = { kind: "dialing" };
+        }
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      subState = { kind: "backoff", timer, wake: done };
     });
+
+  const isClosed = (): boolean => subState.kind === "closed";
 
   const loop = async () => {
     let delay = RETRY_MIN_MS;
-    while (!state.closed) {
-      state.connected = false;
+    while (!isClosed()) {
+      subState = { kind: "dialing" };
+      connectedThisAttempt = false;
       try {
         await subscribeOnce(target, channel, hooks);
       } catch (error) {
-        if (!state.closed) warnOnce(state, `subscriber: ${(error as Error).message}`);
+        if (!isClosed()) {
+          warnOnce(warnState, `subscriber: ${(error as Error).message}`);
+        }
       }
-      if (state.closed) return;
+      if (isClosed()) return;
       // A connection that subscribed and then dropped starts the backoff over.
-      delay = state.connected ? RETRY_MIN_MS : Math.min(RETRY_MAX_MS, delay * 2);
+      delay = connectedThisAttempt ? RETRY_MIN_MS : Math.min(RETRY_MAX_MS, delay * 2);
       await pause(delay);
     }
   };
@@ -212,31 +257,41 @@ export function redisChannelTransport(
   return {
     publish(ev) {
       local.publish(ev);
-      if (state.closed) return;
+      if (subState.kind === "closed") return;
       const envelope: Envelope = { o: id, e: ev };
       // At most once, and never a rejection: the hub publishes revokes and invalidations
       // fire-and-forget, so a failed publish reaches this instance only (and is logged once).
       return publisher.command("PUBLISH", channel, JSON.stringify(envelope)).then(
         () => {},
-        (error) => warnOnce(state, `could not publish: ${error.message}`),
+        (error) => warnOnce(warnState, `could not publish: ${error.message}`),
       );
     },
     subscribe: (fn) => local.subscribe(fn),
     ...(options.log === false ? {} : { log: redisChannelLog(publisher, options.log) }),
     ready: () => readyPromise,
     async close() {
-      if (state.closed) return;
-      state.closed = true;
-      clearTimeout(retryTimer);
-      wake?.();
-      try {
-        state.socket?.close();
-      } catch {
-        // already closed
+      const prev = subState;
+      if (prev.kind === "closed") {
+        await closeDone;
+        return;
       }
-      markReady();
-      await publisher.close();
-      await running;
+      subState = { kind: "closed" };
+      if (prev.kind === "backoff") {
+        clearTimeout(prev.timer);
+        prev.wake();
+      } else if (prev.kind === "connected") {
+        try {
+          prev.conn.close();
+        } catch {
+          // already closed
+        }
+      }
+      rejectReady(new Error("redisChannelTransport closed before ready"));
+      closeDone = (async () => {
+        await publisher.close();
+        await running;
+      })();
+      await closeDone;
     },
   };
 }

@@ -22,6 +22,7 @@ import {
   type DenoToolchainPin,
   DenoToolchainRequiredError,
 } from "../src/build/deno-toolchain.ts";
+import { acquireFileLock } from "../src/build/file-lock.ts";
 import { denoCacheDir } from "../src/build/desktop-runtime.ts";
 import { sha256Hex } from "./_archive-fixtures.ts";
 import { boundedOutput } from "./helpers/bounded-command.ts";
@@ -724,4 +725,56 @@ Deno.test("maybeReexecToolchain: a selected release's document hash goes to the 
   await maybeReexecToolchain(true, binary.d);
   assertEquals(binary.vars.DENEXT_RUNTIME_INTEGRITY, `sha256-${"a".repeat(64)}`);
   assertEquals(binary.vars.DENEXT_TOOLCHAIN_ACTIVE, "3.0.0-denext.15");
+});
+
+Deno.test("maybeReexecToolchain: concurrent rank-6 runtimeNotice lock never violates rank-3/4 toolchain resolve", async () => {
+  const dir = await Deno.makeTempDir({ prefix: "denext-notice-lock-" });
+  try {
+    let noticeLocked!: () => void;
+    const noticeHeld = new Promise<void>((r) => (noticeLocked = r));
+    let releaseNotice!: () => void;
+    const holdNotice = new Promise<void>((r) => (releaseNotice = r));
+
+    const { d, seen } = deps(TOOLCHAIN, {
+      standalone: () => true,
+      runtimeNotice: async () => {
+        const lock = await acquireFileLock(join(dir, ".channel.lock"), {
+          mode: "exclusive",
+          rank: 6,
+          description: "runtime channel cache",
+        });
+        try {
+          noticeLocked();
+          await holdNotice;
+          return "denext: runtime X is available";
+        } finally {
+          lock.release();
+        }
+      },
+      resolve: async () => {
+        await noticeHeld;
+        const mutate = await acquireFileLock(join(dir, ".package-cache-mutate"), {
+          mode: "exclusive",
+          rank: 3,
+          description: "Deno toolchain cache",
+        });
+        try {
+          const dl = await acquireFileLock(join(dir, ".package-cache"), {
+            mode: "exclusive",
+            rank: 4,
+            description: "Deno toolchain cache",
+          });
+          dl.release();
+        } finally {
+          mutate.release();
+          releaseNotice();
+        }
+        return TOOLCHAIN;
+      },
+    });
+    assertEquals(await maybeReexecToolchain(true, d), false);
+    assertEquals(seen.warned, ["denext: runtime X is available"]);
+  } finally {
+    await Deno.remove(dir, { recursive: true }).catch(() => {});
+  }
 });

@@ -134,7 +134,10 @@ interface Channel {
   presenceEnabled: boolean;
   presenceKey: string;
   presence: PresenceEntry[];
+  presenceQueue: Promise<void>;
   bindings: Binding[];
+  rebinding: boolean;
+  tokenEpoch: number;
   expiry: ReturnType<typeof setTimeout> | null;
   closed: boolean;
 }
@@ -757,7 +760,10 @@ export class RealtimeHub {
         ? presence.key.slice(0, 255)
         : crypto.randomUUID(),
       presence: [],
+      presenceQueue: Promise.resolve(),
       bindings: [],
+      rebinding: false,
+      tokenEpoch: 0,
       expiry: null,
       closed: false,
     };
@@ -876,9 +882,12 @@ export class RealtimeHub {
     binding: Binding,
     scope: RlsScope,
     expectedIdentity?: SocketIdentity,
+    expectedTokenEpoch?: number,
   ): Promise<boolean> {
     const stale = () =>
-      channel.closed || (expectedIdentity !== undefined && channel.identity !== expectedIdentity);
+      channel.closed ||
+      (expectedIdentity !== undefined && channel.identity !== expectedIdentity) ||
+      (expectedTokenEpoch !== undefined && channel.tokenEpoch !== expectedTokenEpoch);
     for (const table of binding.tables) {
       binding.columns.set(table.name, await this.#engine.columns(table).catch(() => []));
       if (stale()) return false;
@@ -914,7 +923,7 @@ export class RealtimeHub {
     table: ResolvedTable,
     frame: TableChangesFrame,
   ): void {
-    if (channel.closed) return;
+    if (channel.closed || !channel.admitted) return;
     if (frame.resync) {
       this.#system(
         channel,
@@ -980,13 +989,12 @@ export class RealtimeHub {
     const key = this.#key(channel.private, channel.sub);
     const set = this.#topics.get(key);
     if (set?.delete(channel) && set.size === 0) this.#topics.delete(key);
-    if (channel.presence.length > 0) {
+    channel.presenceQueue = channel.presenceQueue.then(async () => {
+      if (channel.presence.length === 0) return;
       const entries = channel.presence;
       channel.presence = [];
-      this.#bus.untrack(channel.sub, channel.private, entries).catch((error) =>
-        console.error("[@denext/backend] realtime untrack failed", error)
-      );
-    }
+      await this.#bus.untrack(channel.sub, channel.private, entries);
+    }).catch((error) => console.error("[@denext/backend] realtime untrack failed", error));
   }
 
   /** A connection went away: forget its channel. */
@@ -1067,41 +1075,57 @@ export class RealtimeHub {
    * `access_token`: a refreshed token. Expired: the channel closes. The same subject: its scope
    * is refreshed. Another subject (an anonymous channel whose user signed in): the bindings are
    * re-created as that user and a private channel's policies evaluated again.
+   *
+   * Guarded per channel with a monotonic `tokenEpoch` and `rebinding` flag so a concurrent
+   * `access_token` arriving mid-rebind supersedes the older attempt cleanly and always rebinds
+   * every wildcard table instead of silently leaving remaining tables unbound.
    */
   async #accessToken(channel: Channel, token: unknown): Promise<void> {
+    const epoch = ++channel.tokenEpoch;
+    if (channel.closed) return;
     const resolved: SocketIdentity | ExpiredToken = await tokenIdentity(
       token,
       channel.conn.identity,
     );
-    if (channel.closed) return;
+    if (channel.closed || channel.tokenEpoch !== epoch) return;
     if ("expired" in resolved) {
       this.#system(channel, "system", "error", resolved.reason);
       this.#close(channel, true);
       return;
     }
     const changed = subjectOf(resolved) !== subjectOf(channel.identity);
-    const needsRebind = changed || channel.bindings.some((b) => b.handles.length === 0);
+    const incomplete = channel.rebinding ||
+      channel.bindings.some((b) => b.handles.length !== b.tables.length);
+    const needsRebind = changed || incomplete;
     channel.fromSession = resolved === channel.conn.identity;
     if (!needsRebind) {
       await this.rescope(channel, resolved);
-      if (!channel.closed && channel.identity === resolved) this.#armExpiry(channel);
+      if (!channel.closed && channel.identity === resolved && channel.tokenEpoch === epoch) {
+        this.#armExpiry(channel);
+      }
       return;
     }
     channel.identity = resolved;
-    await this.#rebindChannel(channel, resolved);
+    await this.#rebindChannel(channel, resolved, epoch);
   }
 
   /** Re-authorize (when private) and re-attach all `postgres_changes` bindings for `resolved`. */
-  async #rebindChannel(channel: Channel, resolved: SocketIdentity): Promise<void> {
+  async #rebindChannel(
+    channel: Channel,
+    resolved: SocketIdentity,
+    epoch: number,
+  ): Promise<void> {
+    channel.rebinding = true;
     if (channel.private) channel.perms = NO_PERMISSIONS;
     this.#unbind(channel);
     try {
-      if (!(await this.#reauthorizePrivate(channel, resolved))) return;
-      if (!(await this.#reattachBindings(channel, resolved))) return;
-      if (this.#rebindStale(channel, resolved)) return;
+      if (!(await this.#reauthorizePrivate(channel, resolved, epoch))) return;
+      if (!(await this.#reattachBindings(channel, resolved, epoch))) return;
+      if (this.#rebindStale(channel, resolved, epoch)) return;
+      channel.rebinding = false;
       this.#armExpiry(channel);
     } catch (error) {
-      if (this.#rebindStale(channel, resolved)) return;
+      if (this.#rebindStale(channel, resolved, epoch)) return;
       this.#system(
         channel,
         "system",
@@ -1113,17 +1137,23 @@ export class RealtimeHub {
   }
 
   /** Whether a rebind for `resolved` was superseded or its channel closed (cleaning up if closed). */
-  #rebindStale(channel: Channel, resolved: SocketIdentity): boolean {
-    if (!channel.closed && channel.identity === resolved) return false;
+  #rebindStale(channel: Channel, resolved: SocketIdentity, epoch: number): boolean {
+    if (!channel.closed && channel.identity === resolved && channel.tokenEpoch === epoch) {
+      return false;
+    }
     if (channel.closed) this.#unbind(channel);
     return true;
   }
 
   /** Re-check private-channel permissions for `resolved`; returns `false` if stopped/closed. */
-  async #reauthorizePrivate(channel: Channel, resolved: SocketIdentity): Promise<boolean> {
+  async #reauthorizePrivate(
+    channel: Channel,
+    resolved: SocketIdentity,
+    epoch: number,
+  ): Promise<boolean> {
     if (!channel.private) return true;
     const perms = await this.#permissions(resolved.scope, channel.sub);
-    if (this.#rebindStale(channel, resolved)) return false;
+    if (this.#rebindStale(channel, resolved, epoch)) return false;
     channel.perms = perms;
     if (perms.readBroadcast || perms.readPresence) return true;
     this.#system(
@@ -1137,10 +1167,14 @@ export class RealtimeHub {
   }
 
   /** Re-attach every `postgres_changes` binding for `resolved`; returns `false` if stale. */
-  async #reattachBindings(channel: Channel, resolved: SocketIdentity): Promise<boolean> {
+  async #reattachBindings(
+    channel: Channel,
+    resolved: SocketIdentity,
+    epoch: number,
+  ): Promise<boolean> {
     for (const binding of channel.bindings) {
-      const attached = await this.#attachBinding(channel, binding, resolved.scope, resolved);
-      if (!attached || this.#rebindStale(channel, resolved)) return false;
+      const attached = await this.#attachBinding(channel, binding, resolved.scope, resolved, epoch);
+      if (!attached || this.#rebindStale(channel, resolved, epoch)) return false;
     }
     return true;
   }
@@ -1179,50 +1213,56 @@ export class RealtimeHub {
     }
   }
 
-  /** `presence` track / untrack. */
-  async #presence(channel: Channel, message: PhxMessage): Promise<void> {
-    const body = record(message.payload);
-    const answer = answerer(channel, message, true);
-    if (!channel.admitted || channel.closed) {
-      return answer("error", "unmatched topic");
-    }
-    if (channel.private && !channel.perms.writePresence) {
-      return answer(
-        "error",
-        "Unauthorized: You do not have permissions to track presence on this Channel topic: " +
-          channel.sub,
-      );
-    }
-    try {
-      if (body.event === "track") {
-        const meta = record(body.payload);
-        if (sizeOf(meta) > this.limits.maxPayloadBytes) {
-          return answer(
-            "error",
-            `Presence payload too large: at most ${this.limits.maxPayloadBytes} bytes`,
-          );
-        }
-        const entry: PresenceEntry = { ref: randomId(), key: channel.presenceKey, meta };
-        const replaces = channel.presence;
-        channel.presence = [entry];
-        await this.#bus.track(channel.sub, channel.private, entry, replaces);
-        if (channel.closed) {
-          await this.#bus.untrack(channel.sub, channel.private, [entry]);
-          return;
-        }
-        return answer("ok");
+  /** `presence` track / untrack, serialized per channel so DB ops never reorder into ghost rows. */
+  #presence(channel: Channel, message: PhxMessage): Promise<void> {
+    const run = async (): Promise<void> => {
+      const body = record(message.payload);
+      const answer = answerer(channel, message, true);
+      if (!channel.admitted || channel.closed) {
+        return answer("error", "unmatched topic");
       }
-      if (body.event === "untrack") {
-        const entries = channel.presence;
-        channel.presence = [];
-        await this.#bus.untrack(channel.sub, channel.private, entries);
-        return answer("ok");
+      if (channel.private && !channel.perms.writePresence) {
+        return answer(
+          "error",
+          "Unauthorized: You do not have permissions to track presence on this Channel topic: " +
+            channel.sub,
+        );
       }
-      answer("error", "presence events are track and untrack");
-    } catch (error) {
-      console.error("[@denext/backend] realtime presence failed", error);
-      answer("error", "presence failed");
-    }
+      try {
+        if (body.event === "track") {
+          const meta = record(body.payload);
+          if (sizeOf(meta) > this.limits.maxPayloadBytes) {
+            return answer(
+              "error",
+              `Presence payload too large: at most ${this.limits.maxPayloadBytes} bytes`,
+            );
+          }
+          const entry: PresenceEntry = { ref: randomId(), key: channel.presenceKey, meta };
+          const replaces = channel.presence;
+          await this.#bus.track(channel.sub, channel.private, entry, replaces);
+          if (channel.closed) {
+            channel.presence = [];
+            await this.#bus.untrack(channel.sub, channel.private, [entry]);
+            return;
+          }
+          channel.presence = [entry];
+          return answer("ok");
+        }
+        if (body.event === "untrack") {
+          const entries = channel.presence;
+          await this.#bus.untrack(channel.sub, channel.private, entries);
+          channel.presence = [];
+          return answer("ok");
+        }
+        answer("error", "presence events are track and untrack");
+      } catch (error) {
+        console.error("[@denext/backend] realtime presence failed", error);
+        answer("error", "presence failed");
+      }
+    };
+    const next = channel.presenceQueue.then(run, run);
+    channel.presenceQueue = next.catch(() => {});
+    return next;
   }
 
   /** Presence as Phoenix's `{ key: { metas: [{ phx_ref, …meta }] } }`. */

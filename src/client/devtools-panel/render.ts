@@ -11,7 +11,7 @@ import { renderRenderModes } from "./render-modes.ts";
 import { refreshCacheTab, renderCacheTab } from "./cache.ts";
 import { refreshNetworkTab, renderNetworkTab } from "./network.ts";
 import { refreshRoutesTab, renderRoutesTab } from "./routes.ts";
-import { renderConsoleTab } from "./console.ts";
+import { captureConsoleScroll, renderConsoleTab } from "./console.ts";
 import { renderMvuTab } from "./mvu.ts";
 import { refreshLiveViewsTab, renderLiveViewsTab } from "./live-views.ts";
 import { refreshLiveTab, renderLiveTab } from "./live.ts";
@@ -90,6 +90,7 @@ function syncChrome(ctx: PanelCtx, shell: Shell): void {
  */
 export function renderPanel(ctx: PanelCtx, shell: Shell): void {
   syncChrome(ctx, shell);
+  if (ctx.state.tab === "console") captureConsoleScroll(ctx);
   ctx.treePane.replaceChildren();
   ctx.detailPane.replaceChildren();
   TAB_RENDERERS[ctx.state.tab](ctx);

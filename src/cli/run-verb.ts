@@ -250,12 +250,15 @@ export async function withCssRedirects<T>(
   run: () => Promise<T>,
 ): Promise<T> {
   if (!redirects) return await run();
+  let releaseGuard: (() => void) | undefined;
   try {
-    await injectCssRedirectsTransiently(configPath, outDir, redirects);
+    releaseGuard = await injectCssRedirectsTransiently(configPath, outDir, redirects);
     return await run();
   } catch (err) {
     await restoreAppConfig(configPath, outDir).catch(() => {});
     throw err;
+  } finally {
+    releaseGuard?.();
   }
 }
 
@@ -281,16 +284,17 @@ async function injectCssRedirectsTransiently(
   configPath: string,
   outDir: string,
   redirects: Record<string, string>,
-): Promise<void> {
+): Promise<() => void> {
   // A previous run killed mid-build (SIGKILL, power loss) skipped its restore and left the
   // redirects — and its backup — behind; put the committed config back before injecting
   // again, or the stale entries would be captured as the "original".
   await restoreAppConfig(configPath, outDir);
-  // Restore on Ctrl-C / SIGTERM / a closed terminal / Deno.exit too — the normal restore
-  // (the caller's, after reexecWithConfig) only runs once the child has exited. Before the child is spawned the guard
-  // restores and exits; while it runs, the child is stopped (forwardShutdown already relays
-  // SIGINT/SIGTERM) and this process exits with its code, as reexecWithConfig does.
-  guardRestore(() => restoreAppConfigSync(configPath, outDir), {
+  // Restore on Ctrl-C / SIGTERM / a closed terminal / Deno.exit BEFORE the child is spawned;
+  // once `runningChild` is alive, never strip `deno.json` out from underneath the draining child
+  // (reexecWithConfig restores it in its cleanup after `runningChild` exits).
+  const releaseGuard = guardRestore(() => {
+    if (!runningChild) restoreAppConfigSync(configPath, outDir);
+  }, {
     onSignal: (sig) => {
       if (!runningChild) Deno.exit(signalExitCode(sig));
       if (SHUTDOWN_SIGNALS.includes(sig)) return; // relayed by forwardShutdown
@@ -300,6 +304,7 @@ async function injectCssRedirectsTransiently(
     },
   });
   await injectAppConfigRedirects(configPath, outDir, redirects);
+  return releaseGuard;
 }
 
 /** The re-exec child while it runs (its exit, not a signal, then ends this process). */
@@ -968,16 +973,34 @@ async function unstableGate(command: CommandSpec, ctx: CommandContext): Promise<
   const dir = gateDir(command, ctx);
   if ((await lackedUnstableFlags(dir)).length === 0) return false;
   const runtime = ownRuntime();
+  // Preserve `start.limits` across the unstable-flags re-exec so an inherited
+  // `DENEXT_LIMITS_APPLIED` never causes `limitsGate` in the child to skip limits without the flags.
+  const isStart = (command.source ?? "core") === "core" && command.name === "start";
+  let limitFlags: string[] = [];
+  let limitEnv: Record<string, string> = {};
+  if (isStart) {
+    const applied = Deno.env.get(LIMITS_APPLIED_ENV);
+    if (applied) {
+      limitFlags = applied.split(" ").filter(Boolean);
+      limitEnv = { [LIMITS_APPLIED_ENV]: applied };
+    } else {
+      const configured = handedLimits(Deno.env.get(START_LIMITS_ENV)) ??
+        await startLimits(command, dir);
+      const planned = hopLimits(LIMIT_HOPS.limits, runtime ?? "", configured);
+      limitFlags = [...planned.flags];
+      limitEnv = { ...planned.env };
+    }
+  }
   const code = await spawnCliChild(
     Deno.execPath(),
     [
-      ...await toolchainChildFlags(dir, []),
+      ...await toolchainChildFlags(dir, limitFlags),
       ...(Deno.env.get("DENEXT_CSS_ACTIVE") || Deno.env.get("DENEXT_MODULE_ACTIVE")
         ? ["--unstable-sloppy-imports"]
         : []),
     ],
     entrypointArg(entryUrl()),
-    { ...hopCrashReportEnv(runtime), [UNSTABLE_FLAGS_ENV]: String(Deno.pid) },
+    { ...hopCrashReportEnv(runtime), ...limitEnv, [UNSTABLE_FLAGS_ENV]: String(Deno.pid) },
   );
   Deno.exit(code);
 }

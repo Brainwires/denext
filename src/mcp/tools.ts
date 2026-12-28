@@ -49,7 +49,8 @@ import {
   isDriveAction,
   isDriveTarget,
   normalizeDrivePrefer,
-} from "../drive/mod.ts";
+} from "@denext/drive";
+import { adbRunner } from "../profile/android.ts";
 import { IMPORT_RULES, lookupImport } from "./next-denext-map.ts";
 import { type DocsKind, formatHits, searchDocs } from "./rag/search.ts";
 import { readDocs } from "./rag/read.ts";
@@ -176,6 +177,7 @@ function parseDriveToolOptions(
     port: optNum(args.port),
     serial: optStr(args.serial),
     package: optStr(args.package),
+    ...(target === "android" ? { targetDeps: { adb: adbRunner() } } : {}),
     interactiveOnly: args.interactiveOnly === true,
     maxNodes: limit,
     outPath,
@@ -274,12 +276,15 @@ export function dockerRequestOf(args: Record<string, unknown>): DockerRequest {
 let toolRoot: string | null = null;
 
 /**
- * Confine tool `dir` arguments to `root` (pass `null` to lift). The MCP server is configured
- * per project; without this a prompt-injected client could pass `../../other-app` (or an
- * absolute path) and read, scaffold into or render any project the user can reach.
+ * Confine tool `dir` arguments to `root` (pass `null` to lift). Returns the previous root so a
+ * scoped server can restore it on shutdown. The MCP server is configured per project; without
+ * this a prompt-injected client could pass `../../other-app` (or an absolute path) and read,
+ * scaffold into or render any project the user can reach.
  */
-export function setToolRoot(root: string | null): void {
+export function setToolRoot(root: string | null): string | null {
+  const prev = toolRoot;
   toolRoot = root === null ? null : resolve(root);
+  return prev;
 }
 
 /** Resolve `raw` against `baseDir` (default `toolRoot ?? cwd`) and confine it to {@link toolRoot}. */

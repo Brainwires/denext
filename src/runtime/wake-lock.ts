@@ -108,6 +108,10 @@ function acquireSentinel(): Promise<void> {
   // `sentinel` and orphan the first real lock (leaked, never released).
   if (!acquiring) {
     acquiring = api.request(lastType).then((s) => {
+      if (claims.size === 0) {
+        void s.release().catch(() => {});
+        return;
+      }
       sentinel = s;
       // If the browser releases the lock (tab hidden), reflect it; the
       // visibilitychange handler re-acquires when the page returns to visible.
@@ -126,6 +130,8 @@ async function releaseSentinel(): Promise<void> {
       await acquiring; // don't null a sentinel an in-flight acquire is about to set
     } catch { /* acquire failed; nothing to release */ }
   }
+  // A new claim may have arrived while awaiting `acquiring`; keep the sentinel held.
+  if (claims.size > 0) return;
   const s = sentinel;
   sentinel = null;
   if (s && !s.released) {

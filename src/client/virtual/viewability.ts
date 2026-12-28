@@ -120,10 +120,23 @@ export interface ViewabilityHost<T> {
   clearTimeout(handle: unknown): void;
 }
 
+/** Pending dwell state for `minimumViewTime > 0`. */
+interface PendingDwell<T> {
+  config: ViewabilityConfig;
+  wait: number;
+  report: (info: ViewableItemsChanged<T>) => void;
+  recompute: () => { rows: readonly ViewportRow[]; vp: number };
+  /** Keys continuously viewable since the active timer was armed. */
+  armed: Set<string | number>;
+  /** Keys that entered while the active timer was already running (dwell in the next round). */
+  queued: Set<string | number>;
+}
+
 /** Tracks one config's viewable set and reports its changes. */
 export class ViewabilityTracker<T> {
   #viewable = new Map<string | number, ViewToken<T>>();
   #timer: unknown = undefined;
+  #pending: PendingDwell<T> | undefined;
   #interacted = false;
   readonly #host: ViewabilityHost<T>;
 
@@ -138,16 +151,18 @@ export class ViewabilityTracker<T> {
   }
 
   /** Stop any pending `minimumViewTime` report. */
-  // fallow-ignore-next-line unused-class-member -- called by the controller's cleanup
   dispose(): void {
     if (this.#timer !== undefined) this.#host.clearTimeout(this.#timer);
     this.#timer = undefined;
+    this.#pending = undefined;
   }
 
   /**
    * Recompute with the rows now near the viewport; `report` receives the change (if any).
    * `rows` is read now; with `minimumViewTime` the report comes later, for the rows viewable
-   * both now and then (`recompute` is called again at that time).
+   * continuously until the timer fires (`recompute` is called again at that time). Subsequent
+   * updates while a timer is running keep the active timer alive (preventing starvation of
+   * rows already dwelling) and queue newly-entered rows for the following dwell cycle.
    */
   update(
     config: ViewabilityConfig,
@@ -160,15 +175,81 @@ export class ViewabilityTracker<T> {
     const now = viewableIndices(config, rows, vp);
     const wait = config.minimumViewTime ?? 0;
     if (wait <= 0 || !recompute) {
+      // Cancel any stale minimumViewTime timer when switching to immediate reporting.
+      this.dispose();
       this.#commit(now, report);
       return;
     }
-    if (this.#timer !== undefined) this.#host.clearTimeout(this.#timer);
+    const nowKeys = new Set<string | number>(now.map((i) => this.#host.keyAt(i)));
+    if (this.#timer !== undefined && this.#pending) {
+      this.#mergeDwell(this.#pending, config, wait, report, recompute, nowKeys);
+      return;
+    }
+    this.#armDwell(config, wait, report, recompute, nowKeys);
+  }
+
+  /** Keep the active dwell timer alive, prune keys that left, and queue newly entered keys. */
+  #mergeDwell(
+    p: PendingDwell<T>,
+    config: ViewabilityConfig,
+    wait: number,
+    report: (info: ViewableItemsChanged<T>) => void,
+    recompute: () => { rows: readonly ViewportRow[]; vp: number },
+    nowKeys: Set<string | number>,
+  ): void {
+    p.config = config;
+    p.wait = wait;
+    p.report = report;
+    p.recompute = recompute;
+    for (const k of p.armed) if (!nowKeys.has(k)) p.armed.delete(k);
+    for (const k of p.queued) if (!nowKeys.has(k)) p.queued.delete(k);
+    for (const k of nowKeys) {
+      if (!p.armed.has(k) && !this.#viewable.has(k)) p.queued.add(k);
+    }
+  }
+
+  #armDwell(
+    config: ViewabilityConfig,
+    wait: number,
+    report: (info: ViewableItemsChanged<T>) => void,
+    recompute: () => { rows: readonly ViewportRow[]; vp: number },
+    armed: Set<string | number>,
+  ): void {
+    const pending: PendingDwell<T> = {
+      config,
+      wait,
+      report,
+      recompute,
+      armed,
+      queued: new Set(),
+    };
+    this.#pending = pending;
     this.#timer = this.#host.setTimeout(() => {
       this.#timer = undefined;
-      const later = recompute();
-      const still = new Set(viewableIndices(config, later.rows, later.vp));
-      this.#commit(now.filter((i) => still.has(i)), report);
+      if (this.#pending !== pending) return;
+      this.#pending = undefined;
+      const later = pending.recompute();
+      const still = viewableIndices(pending.config, later.rows, later.vp);
+      const committed: number[] = [];
+      const nextArmed = new Set<string | number>();
+      for (const i of still) {
+        const key = this.#host.keyAt(i);
+        if (pending.armed.has(key) || this.#viewable.has(key)) {
+          committed.push(i);
+        } else if (pending.queued.has(key)) {
+          nextArmed.add(key);
+        }
+      }
+      this.#commit(committed, pending.report);
+      if (nextArmed.size > 0 && pending.wait > 0) {
+        this.#armDwell(
+          pending.config,
+          pending.wait,
+          pending.report,
+          pending.recompute,
+          nextArmed,
+        );
+      }
     }, wait);
   }
 

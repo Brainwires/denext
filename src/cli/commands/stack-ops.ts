@@ -208,7 +208,18 @@ export async function passwdAction(ctx: CommandContext, dir: string, io: StackIo
     await staged.discard();
     throw error;
   }
-  await staged.commit();
+  try {
+    await staged.commit({ keepOnFailure: Boolean(values.postgres) });
+  } catch (error) {
+    if (values.postgres) {
+      io.error(
+        `Postgres roles were updated, but replacing ${path} failed. ` +
+          `The new .env was preserved at ${staged.path} — move it into place manually: ` +
+          `mv ${staged.path} ${path}`,
+      );
+    }
+    throw error;
+  }
   io.log(`Updated .env: ${Object.keys(updates).join(", ")}.`);
   if (ctx.flags["show-secrets"] === true) {
     for (const [name, value] of Object.entries(updates)) io.log(`  ${name}=${value}`);

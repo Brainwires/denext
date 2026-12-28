@@ -67,7 +67,7 @@ export interface BoundedOptions {
 }
 
 /** Kill `pid` and every descendant. */
-async function killProcessTree(pid: number): Promise<void> {
+export async function killProcessTree(pid: number): Promise<void> {
   if (Deno.build.os === "windows") {
     await new Deno.Command("taskkill", {
       args: ["/PID", String(pid), "/T", "/F"],

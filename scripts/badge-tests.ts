@@ -25,6 +25,7 @@ import { fromFileUrl } from "@std/path";
 
 const REPO_ROOT = fromFileUrl(new URL("../", import.meta.url));
 const TESTS_DIR = `${REPO_ROOT}tests`;
+const PACKAGES_DIR = `${REPO_ROOT}packages`;
 /** The badge file (a Shields.io endpoint document). */
 export const BADGE_PATH: string = `${REPO_ROOT}.github/badges/tests.json`;
 
@@ -38,8 +39,9 @@ function countIn(path: string, source: string): number {
   return source.match(re)?.length ?? 0;
 }
 
-/** Whether `path` is a test file the badge counts. */
-const isTestFile = (path: string) => /\.(?:test|vitest)\.ts$/.test(path);
+/** Whether `path` is a test file the badge counts (`tests/**` or `packages/*\/tests/**`). */
+const isTestFile = (path: string) =>
+  /^(?:tests|packages\/[^/]+\/tests)\/.*\.(?:test|vitest)\.ts$/.test(path);
 
 /** Run git in the repo, `stdin` piped in, and return stdout (throws on failure). */
 async function git(args: string[], stdin?: string): Promise<Uint8Array> {
@@ -65,7 +67,9 @@ async function git(args: string[], stdin?: string): Promise<Uint8Array> {
  * thousand on every commit).
  */
 async function countStagedTests(): Promise<number> {
-  const entries = new TextDecoder().decode(await git(["ls-files", "-s", "-z", "--", "tests"]))
+  const entries = new TextDecoder().decode(
+    await git(["ls-files", "-s", "-z", "--", "tests", "packages"]),
+  )
     .split("\0").filter(Boolean).map((line) => {
       // `<mode> <object> <stage>\t<path>`
       const tab = line.indexOf("\t");
@@ -86,13 +90,27 @@ async function countStagedTests(): Promise<number> {
   return total;
 }
 
-/** Count the tests in every *.test.ts / *.vitest.ts under tests/ in the working tree. */
+/** Count the tests in every *.test.ts / *.vitest.ts under tests/ and packages/*\/tests/. */
 async function countWorkingTreeTests(): Promise<number> {
   let total = 0;
   for await (
     const entry of walk(TESTS_DIR, { exts: [".ts"], match: [/\.(?:test|vitest)\.ts$/] })
   ) {
     total += countIn(entry.path, await Deno.readTextFile(entry.path));
+  }
+  for await (const pkg of Deno.readDir(PACKAGES_DIR)) {
+    if (!pkg.isDirectory) continue;
+    const pkgTests = `${PACKAGES_DIR}/${pkg.name}/tests`;
+    try {
+      if (!(await Deno.stat(pkgTests)).isDirectory) continue;
+    } catch {
+      continue;
+    }
+    for await (
+      const entry of walk(pkgTests, { exts: [".ts"], match: [/\.(?:test|vitest)\.ts$/] })
+    ) {
+      total += countIn(entry.path, await Deno.readTextFile(entry.path));
+    }
   }
   return total;
 }

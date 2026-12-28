@@ -50,7 +50,7 @@ import {
 } from "@denext/denext/auth-kit";
 import { emitAuthEvent } from "./events.ts";
 import { hasVerifiedFactor, userFactors } from "./factors.ts";
-import { mfaPendingFor, recentlyAuthenticated } from "./mfa.ts";
+import { mfaPendingFor, pendingSessionLive, recentlyAuthenticated } from "./mfa.ts";
 import {
   issueNativeMfaToken,
   nativeMfaExpiresIn,
@@ -304,8 +304,17 @@ async function redeemCode(
     redirectUri: fields.redirect_uri ?? "",
   });
   if (!snapshot) return invalidGrant();
-  // The user may have been deleted in the code's short life.
-  if (!(await ctx.options.adapter?.getUser(snapshot.user.id))) return invalidGrant();
+  // The user may have been deleted, banned, revoked sessions, or converted to SSO while the
+  // authorization code was in flight.
+  const live = await pendingSessionLive(ctx.config, {
+    user: snapshot.user,
+    provider: snapshot.provider,
+    amr: snapshot.amr,
+    authTime: snapshot.authTime,
+    ...(typeof snapshot.authTimeMs === "number" ? { authTimeMs: snapshot.authTimeMs } : {}),
+    expiresAt: 0,
+  });
+  if (!live) return invalidGrant();
   const tokens = await startNativeSession(ctx.config, native, snapshot);
   return json(tokens, 200, { pragma: "no-cache" });
 }

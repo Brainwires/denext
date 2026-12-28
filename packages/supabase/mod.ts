@@ -155,8 +155,22 @@ export function supabase(options: SupabasePluginOptions = {}): DenextPlugin {
         );
       }
       let cached: Promise<SupabaseResolvedAssets | null> | null = null;
-      const getResolved =
-        () => (cached ??= resolveSupabaseAssetsDir(ctx.projectRoot, options.sourceDir));
+      const getResolved = () => {
+        if (!cached) {
+          const p = resolveSupabaseAssetsDir(ctx.projectRoot, options.sourceDir).then(
+            (res) => {
+              if (res === null && cached === p) cached = null;
+              return res;
+            },
+            (err) => {
+              if (cached === p) cached = null;
+              throw err;
+            },
+          );
+          cached = p;
+        }
+        return cached;
+      };
       const cacheControl = ctx.mode === "dev"
         ? "public, max-age=3600"
         : "public, max-age=31536000, immutable";

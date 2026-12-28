@@ -88,11 +88,17 @@ let poolNote = null;
 const dbs = new Map();
 const num = (v) => (typeof v === "bigint" ? Number(v) : v);
 async function load(urls) {
-  engine ??= import(urls.moduleUrl).then((m) => m.default({
-    locateFile: urls.wasmUrl ? () => urls.wasmUrl : undefined,
-    print: () => {},
-    printErr: () => {},
-  }));
+  if (!engine) {
+    const loading = import(urls.moduleUrl).then((m) => m.default({
+      locateFile: urls.wasmUrl ? () => urls.wasmUrl : undefined,
+      print: () => {},
+      printErr: () => {},
+    })).catch((err) => {
+      if (engine === loading) engine = null;
+      throw err;
+    });
+    engine = loading;
+  }
   return await engine;
 }
 async function sahPool(sqlite3) {
@@ -194,16 +200,54 @@ function absolute(url: string): string {
   return base ? new URL(url, base).href : new URL(url).href;
 }
 
+/** Lifecycle state of the page's SQLite worker singleton. */
+type WorkerState =
+  | { readonly kind: "idle" }
+  | { readonly kind: "running"; readonly client: WorkerClient };
+
 /** Start the worker (once per page). */
-function startWorker(): WorkerClient {
+function startWorker(onCrash: (client: WorkerClient) => void): WorkerClient {
   if (typeof Worker === "undefined") {
     throw new Error("openSqlite: no Worker here (called during SSR?)");
   }
   const blob = new Blob([WORKER_SOURCE], { type: "text/javascript" });
-  const worker = new Worker(URL.createObjectURL(blob), { type: "module" });
+  let blobUrl: string | null = URL.createObjectURL(blob);
+  const revokeBlob = () => {
+    if (blobUrl === null) return;
+    const url = blobUrl;
+    blobUrl = null;
+    URL.revokeObjectURL?.(url);
+  };
+  let worker: Worker;
+  try {
+    worker = new Worker(blobUrl, { type: "module" });
+  } catch (err) {
+    revokeBlob();
+    throw err;
+  }
   const pending = new Map<number, Pending>();
   let next = 0;
+  let dead: Error | null = null;
+  const client: WorkerClient = {
+    call<T>(op: string, fields: Record<string, unknown>): Promise<T> {
+      if (dead) return Promise.reject(dead);
+      const id = next++;
+      return new Promise<T>((resolve, reject) => {
+        pending.set(id, { resolve: resolve as (value: unknown) => void, reject });
+        worker.postMessage({ id, op, ...fields });
+      });
+    },
+    terminate() {
+      revokeBlob();
+      const error = new Error("openSqlite: the SQLite worker was stopped");
+      dead ??= error;
+      worker.terminate();
+      for (const call of pending.values()) call.reject(error);
+      pending.clear();
+    },
+  };
   worker.onmessage = (event: MessageEvent) => {
+    revokeBlob();
     const { id, ok, value, error } = event.data as {
       id: number;
       ok: boolean;
@@ -218,32 +262,29 @@ function startWorker(): WorkerClient {
   };
   worker.onerror = (event: ErrorEvent) => {
     event.preventDefault?.();
+    revokeBlob();
     const error = new Error(`openSqlite: the SQLite worker failed: ${event.message}`);
+    dead ??= error;
+    worker.terminate?.();
     for (const call of pending.values()) call.reject(error);
     pending.clear();
+    onCrash(client);
   };
-  return {
-    call<T>(op: string, fields: Record<string, unknown>): Promise<T> {
-      const id = next++;
-      return new Promise<T>((resolve, reject) => {
-        pending.set(id, { resolve: resolve as (value: unknown) => void, reject });
-        worker.postMessage({ id, op, ...fields });
-      });
-    },
-    terminate() {
-      worker.terminate();
-      const error = new Error("openSqlite: the SQLite worker was stopped");
-      for (const call of pending.values()) call.reject(error);
-      pending.clear();
-    },
-  };
+  return client;
 }
 
-let client: WorkerClient | null = null;
+let workerState: WorkerState = { kind: "idle" };
 
 /** The page's one SQLite worker. */
 function sqliteWorker(): WorkerClient {
-  return client ??= startWorker();
+  if (workerState.kind === "running") return workerState.client;
+  const client = startWorker((failed) => {
+    if (workerState.kind === "running" && workerState.client === failed) {
+      workerState = { kind: "idle" };
+    }
+  });
+  workerState = { kind: "running", client };
+  return client;
 }
 
 /** Blobs as `Uint8Array`s and booleans as 1/0, the forms the engine binds. */
@@ -315,6 +356,9 @@ export async function deleteWebSqlite(name: string, urls: SqliteWasmUrls): Promi
 
 /** Stop the page's worker (tests): every open web database is gone with it. */
 export function resetSqliteWorkerForTesting(): void {
-  client?.terminate();
-  client = null;
+  if (workerState.kind === "running") {
+    const { client } = workerState;
+    workerState = { kind: "idle" };
+    client.terminate();
+  }
 }

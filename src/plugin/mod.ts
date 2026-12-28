@@ -292,13 +292,21 @@ const teardowns: PluginTeardown[] = [];
 // process-global and otherwise leaks across in-process runs).
 const synthDisposers: (() => void)[] = [];
 const applied = new Set<string>();
+/** In-flight per-plugin setups for the current generation (dedupes concurrent `applyPlugins`). */
+const inFlightSetup = new Map<string, Promise<void>>();
 /**
  * Bumped by {@linkcode resetPlugins}. An `applyPlugins` run that started under an older
- * generation abandons itself instead of marking names or storing verbs: a discovery that
+ * generation abandons itself instead of marking names or storing hooks: a discovery that
  * was cut off by a time budget must not be able to make the NEXT discovery skip a plugin
  * whose `setup` it never finished.
  */
 let generation = 0;
+
+/** Remove one item by identity from an array (no-op if already cleared by a reset). */
+function removeItem<T>(list: T[], item: T): void {
+  const idx = list.indexOf(item);
+  if (idx >= 0) list.splice(idx, 1);
+}
 
 /** The per-pipeline facts a {@linkcode PluginContext} is built from. */
 export interface ApplyPluginsBase {
@@ -327,27 +335,108 @@ export interface ApplyPluginsBase {
 export async function applyPlugins(base: ApplyPluginsBase): Promise<void> {
   const plugins = base.config.plugins ?? [];
   const startedUnder = generation;
-  const sinks: PluginSinks = {
-    synthesizer: (fn) => synthDisposers.push(registerRouteSynthesizer(fn)),
-    requestHandler: (handler) => requestHandlers.push(handler),
-    buildStep: (step) => buildSteps.push(step),
-    prepareStep: (entry) => prepareSteps.push(entry),
-    command: (command) => {
-      if (startedUnder === generation) pluginCommands.push(command);
-    },
-    deployAdapter: (adapter) => deployAdapters.push(adapter),
-    deployRoutes: (source) => deployRouteSources.push(source),
-    deployAssets: (source) => deployAssetSources.push(source),
-    teardown: (teardown) => teardowns.push(teardown),
-    // Read per app ({@linkcode setupAppPlugins}); the process registries have no reader for it.
-    servesRoutes: () => {},
-  };
   for (const plugin of plugins) {
     if (startedUnder !== generation) return; // superseded by a resetPlugins() — stale run
     if (applied.has(plugin.name)) continue;
-    applied.add(plugin.name);
-    await plugin.setup(pluginContext(base, plugin, sinks));
+    const inflight = inFlightSetup.get(plugin.name);
+    if (inflight) {
+      await inflight;
+      continue;
+    }
+    const addedSynths: (() => void)[] = [];
+    const addedHandlers: PluginRequestHandler[] = [];
+    const addedBuildSteps: PluginBuildStep[] = [];
+    const addedPrepareSteps: PrepareEntry[] = [];
+    const addedCommands: CommandSpec[] = [];
+    const addedDeployAdapters: DeployAdapter[] = [];
+    const addedDeployRoutes: PluginDeployRoutes[] = [];
+    const addedDeployAssets: PluginDeployAssets[] = [];
+    const addedTeardowns: PluginTeardown[] = [];
+    const sinks: PluginSinks = {
+      synthesizer: (fn) => {
+        if (startedUnder !== generation) return;
+        const dispose = registerRouteSynthesizer(fn);
+        synthDisposers.push(dispose);
+        addedSynths.push(dispose);
+      },
+      requestHandler: (handler) => {
+        if (startedUnder !== generation) return;
+        requestHandlers.push(handler);
+        addedHandlers.push(handler);
+      },
+      buildStep: (step) => {
+        if (startedUnder !== generation) return;
+        buildSteps.push(step);
+        addedBuildSteps.push(step);
+      },
+      prepareStep: (entry) => {
+        if (startedUnder !== generation) return;
+        prepareSteps.push(entry);
+        addedPrepareSteps.push(entry);
+      },
+      command: (command) => {
+        if (startedUnder !== generation) return;
+        pluginCommands.push(command);
+        addedCommands.push(command);
+      },
+      deployAdapter: (adapter) => {
+        if (startedUnder !== generation) return;
+        deployAdapters.push(adapter);
+        addedDeployAdapters.push(adapter);
+      },
+      deployRoutes: (source) => {
+        if (startedUnder !== generation) return;
+        deployRouteSources.push(source);
+        addedDeployRoutes.push(source);
+      },
+      deployAssets: (source) => {
+        if (startedUnder !== generation) return;
+        deployAssetSources.push(source);
+        addedDeployAssets.push(source);
+      },
+      teardown: (teardown) => {
+        if (startedUnder !== generation) return;
+        teardowns.push(teardown);
+        addedTeardowns.push(teardown);
+      },
+      // Read per app ({@linkcode setupAppPlugins}); the process registries have no reader for it.
+      servesRoutes: () => {},
+    };
+    const rollback = async () => {
+      if (startedUnder !== generation) return;
+      for (const dispose of addedSynths) {
+        dispose();
+        removeItem(synthDisposers, dispose);
+      }
+      for (const h of addedHandlers) removeItem(requestHandlers, h);
+      for (const s of addedBuildSteps) removeItem(buildSteps, s);
+      for (const p of addedPrepareSteps) removeItem(prepareSteps, p);
+      for (const c of addedCommands) removeItem(pluginCommands, c);
+      for (const a of addedDeployAdapters) removeItem(deployAdapters, a);
+      for (const r of addedDeployRoutes) removeItem(deployRouteSources, r);
+      for (const a of addedDeployAssets) removeItem(deployAssetSources, a);
+      for (const t of addedTeardowns) removeItem(teardowns, t);
+      await runTeardowns(addedTeardowns);
+    };
+    const setupRun: Promise<void> = (async () => {
+      try {
+        await plugin.setup(pluginContext(base, plugin, sinks));
+        if (startedUnder === generation) applied.add(plugin.name);
+      } catch (err) {
+        await rollback();
+        throw err;
+      }
+    })();
+    inFlightSetup.set(plugin.name, setupRun);
+    try {
+      await setupRun;
+    } finally {
+      if (inFlightSetup.get(plugin.name) === setupRun) {
+        inFlightSetup.delete(plugin.name);
+      }
+    }
   }
+  if (startedUnder !== generation) return;
   // DENEXT_BOOT_DDL=off: a server checks that every Postgres feature the config built (and each
   // plugin set up) finds its schema, and refuses to start without it.
   if (base.mode === "dev" || base.mode === "prod") await verifyBootSchemas();
@@ -859,16 +948,16 @@ export function runPluginTeardown(): Promise<void> {
   return runTeardowns(teardowns);
 }
 
-/** Run `list` most-recent-first (each failure logged), then empty it so a second call is a no-op. */
+/** Run `list` most-recent-first (each failure logged), draining it upfront so a second call is a no-op and new teardowns are kept. */
 async function runTeardowns(list: PluginTeardown[]): Promise<void> {
-  for (let i = list.length - 1; i >= 0; i--) {
+  const snapshot = list.splice(0);
+  for (let i = snapshot.length - 1; i >= 0; i--) {
     try {
-      await list[i]();
+      await snapshot[i]();
     } catch (error) {
       console.error(`denext: a plugin teardown failed:`, error);
     }
   }
-  list.length = 0;
 }
 
 /**
@@ -896,5 +985,6 @@ export function resetPlugins(): void {
   for (const dispose of synthDisposers) dispose();
   synthDisposers.length = 0;
   applied.clear();
+  inFlightSetup.clear();
   generation++;
 }

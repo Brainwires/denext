@@ -78,11 +78,16 @@ export function setEnterLeaveDispatcher(fn: ((event: Event) => void) | null): vo
  * Coalesced into one import; a failed load clears the pending promise so a later mount retries.
  */
 export function loadEnterLeave(): Promise<void> {
-  enterLeaveLoad ??= import("./events-enter-leave.ts").then((m) => {
-    enterLeaveDispatcher = m.createEnterLeaveDispatcher(enterLeaveHost());
-  }, () => {
-    enterLeaveLoad = undefined;
-  });
+  if (!enterLeaveLoad) {
+    const p = import("./events-enter-leave.ts").then((m) => {
+      if (enterLeaveLoad === p) {
+        enterLeaveDispatcher = m.createEnterLeaveDispatcher(enterLeaveHost());
+      }
+    }, () => {
+      if (enterLeaveLoad === p) enterLeaveLoad = undefined;
+    });
+    enterLeaveLoad = p;
+  }
   return enterLeaveLoad;
 }
 

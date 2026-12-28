@@ -138,6 +138,20 @@ class PPRRenderer extends PprVNodeRenderer<string> {
     return `<div data-dnx-b="${id}"></div>`;
   }
 
+  protected override snapshotPass(): () => void {
+    const restore = super.snapshotPass();
+    const head = this.head;
+    const headTags = head?.tags.length ?? 0;
+    const headTitle = head?.title;
+    return () => {
+      restore();
+      if (head) {
+        head.tags.length = headTags;
+        head.title = headTitle;
+      }
+    };
+  }
+
   protected inlineBoundary(html: string): string {
     return `<!--$-->${html}<!--/$-->`;
   }

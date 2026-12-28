@@ -727,10 +727,8 @@ function keptData(
   return { bytes: kept.bytes, total: kept.total, resumable: planFor(kept).from > 0 };
 }
 
-/** Why a download stopped, from outside (a pause or a cancel), or `undefined`. */
-function stopWhy(stop: AbortSignal): StopWhy | undefined {
-  return stop.aborted ? stop.reason as StopWhy : undefined;
-}
+/** Explicit control intent for a running download (cancel overrides pause). */
+type DownloadIntent = "running" | "pause" | "cancel";
 
 /**
  * The error a stopped download rejects with, its partial settled: `paused` (with the bytes kept)
@@ -740,11 +738,11 @@ function stopWhy(stop: AbortSignal): StopWhy | undefined {
 async function downloadFailure(
   err: unknown,
   job: DownloadJob,
+  why: StopWhy | undefined,
   stop: AbortSignal,
   ctxSignal: AbortSignal,
   timeout: AbortSignal,
 ): Promise<DesktopCapError> {
-  const why = stopWhy(stop);
   if (why === "pause") {
     const data = keptData(await settlePartial(job, false));
     return new DesktopCapError("paused", "the download was paused", { data });
@@ -860,10 +858,13 @@ function encodingOf(value: unknown): "utf8" | "base64" {
   throw badInput(`unknown encoding "${String(value)}"`);
 }
 
-/** A download running under a page-given id: how to stop it, and when it has. */
+/** A download running under a page-given id: its attempt id, control intent, and settlement. */
 interface RunningDownload {
+  readonly attemptId: string;
   readonly stop: AbortController;
   readonly settled: Promise<void>;
+  /** Explicit intent: `"cancel"` overrides `"pause"` even after `stop` has already aborted. */
+  intent: DownloadIntent;
   /** Set once it has stopped because of a pause (its partial kept). */
   paused: boolean;
   /** Set once it finished: a stop that came too late leaves it done. */
@@ -968,10 +969,11 @@ function downloadRecorder(
   records: TransferRecords,
   a: Record<string, unknown>,
   req: { url: string; id: string | undefined; headers: Headers },
+  attemptId: string,
 ): DownloadRecorder {
   const id = req.id;
   if (id === undefined || pickedHandle(a.directory) !== undefined) return NO_RECORD;
-  const attempt = crypto.randomUUID();
+  const attempt = attemptId;
   const cleared = { code: undefined, error: undefined, status: undefined };
   return {
     start: () =>
@@ -1102,7 +1104,7 @@ function downloadMethods(cfg: FsCapabilityConfig): DownloadMethods {
       privateTarget,
       signal: AbortSignal.any([ctx.signal, timeout, entry.stop.signal]),
     });
-    const record = downloadRecorder(records, a, req);
+    const record = downloadRecorder(records, a, req, entry.attemptId);
     try {
       await record.start();
       await mkdirp(root);
@@ -1113,11 +1115,27 @@ function downloadMethods(cfg: FsCapabilityConfig): DownloadMethods {
       await record.done(target, bytes);
       return { path: target, bytes };
     } catch (err) {
-      const failure = await downloadFailure(err, job, entry.stop.signal, ctx.signal, timeout);
+      let why: StopWhy | undefined = entry.intent === "running" ? undefined : entry.intent;
+      let failure = await downloadFailure(err, job, why, entry.stop.signal, ctx.signal, timeout);
+      if (why !== "cancel" && (entry.intent as DownloadIntent) === "cancel") {
+        // Cancel arrived while pause/failure cleanup was running: override to cancel.
+        why = "cancel";
+        await discardPartial(job.at);
+        failure = new DesktopCapError("cancelled", "the download was cancelled");
+      }
       entry.paused = failure.code === "paused";
       const keeps = (failure.data as { bytes?: unknown } | undefined)?.bytes;
       remember(req.id, at, typeof keeps === "number" && keeps > 0);
-      await record.stopped(failure, stopWhy(entry.stop.signal));
+      await record.stopped(failure, why);
+      if (why !== "cancel" && (entry.intent as DownloadIntent) === "cancel") {
+        // Cancel arrived while record.stopped was writing paused/failed: drop partial & record now.
+        await discardPartial(job.at);
+        remember(req.id, at, false);
+        entry.paused = false;
+        const cancelErr = new DesktopCapError("cancelled", "the download was cancelled");
+        await record.stopped(cancelErr, "cancel");
+        throw cancelErr;
+      }
       throw failure;
     } finally {
       busy.delete(target);
@@ -1163,8 +1181,10 @@ function downloadMethods(cfg: FsCapabilityConfig): DownloadMethods {
       // Registered before the first await, so a pause or cancel can never slip in ahead of it.
       const settled = Promise.withResolvers<void>();
       const entry: RunningDownload = {
+        attemptId: crypto.randomUUID(),
         stop: new AbortController(),
         settled: settled.promise,
+        intent: "running",
         paused: false,
         done: false,
       };
@@ -1174,7 +1194,9 @@ function downloadMethods(cfg: FsCapabilityConfig): DownloadMethods {
         const req = resume ? { ...checked, headers: resumeHeaders(a, checked) } : checked;
         return await transfer(a, ctx, req, entry);
       } finally {
-        if (checked.id !== undefined) running.delete(checked.id);
+        if (checked.id !== undefined && running.get(checked.id)?.attemptId === entry.attemptId) {
+          running.delete(checked.id);
+        }
         settled.resolve();
       }
     },
@@ -1185,6 +1207,7 @@ function downloadMethods(cfg: FsCapabilityConfig): DownloadMethods {
     const id = controlId(args);
     const entry = id === undefined ? undefined : running.get(id);
     if (entry) {
+      if (why === "cancel" || entry.intent === "running") entry.intent = why;
       entry.stop.abort(why);
       await entry.settled;
     }
@@ -1193,6 +1216,7 @@ function downloadMethods(cfg: FsCapabilityConfig): DownloadMethods {
 
   /** Drop the partial download `id` kept (and its record): whether there was one to drop. */
   const dropKept = async (id: string): Promise<boolean> => {
+    if (running.has(id)) return false;
     const at = kept.get(id);
     if (at !== undefined) {
       if (busy.has(at.target)) return false;

@@ -53,7 +53,7 @@ export type PasskeyAdapter =
       | "usePasskeyChallenge"
     >
   >
-  & Pick<AuthAdapter, "getUser">;
+  & Pick<AuthAdapter, "getUser" | "renamePasskey">;
 
 /** The passkey group of `adapter`, or `undefined` when any method is missing. */
 export function passkeyAdapterOf(adapter: AuthAdapter | undefined): PasskeyAdapter | undefined {
@@ -336,7 +336,12 @@ export async function redeemChallenge(
   challenge: string,
 ): Promise<ChallengeData | null> {
   const record = await adapter.usePasskeyChallenge(await sha256Hex(challenge));
-  if (!record) return null;
+  if (
+    !record || !Number.isFinite(record.expiresAt) ||
+    record.expiresAt <= Math.floor(Date.now() / 1000)
+  ) {
+    return null;
+  }
   try {
     const data = JSON.parse(record.data) as ChallengeData;
     return typeof data?.binding === "string" && typeof data.kind === "string" ? data : null;

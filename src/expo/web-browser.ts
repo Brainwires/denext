@@ -216,7 +216,7 @@ export async function openAuthSessionAsync(
         "(myapp://…) in the native shell; http(s) redirects only complete on the web",
     );
   }
-  rememberRedirect(redirectUrl);
+  const savedRedirect = rememberRedirect(redirectUrl);
   const withoutPkce = !hasPkce(url);
   if (withoutPkce) warnWithoutPkce();
   try {
@@ -227,9 +227,17 @@ export async function openAuthSessionAsync(
       // it (an AuthRequest with usePKCE: false, an implicit flow) keeps working here, warned.
       ...(withoutPkce ? { pkce: "not-applicable" as const, reason: EXPO_NO_PKCE_REASON } : {}),
     });
+    if (savedRedirect.wrote) forgetRedirect();
     return { type: "success", url: result.url };
   } catch (err) {
     const code = (err as AuthSessionError | undefined)?.code;
+    if (savedRedirect.wrote) {
+      if (code === "busy" && savedRedirect.previous !== null) {
+        restoreRedirect(savedRedirect.previous);
+      } else {
+        forgetRedirect();
+      }
+    }
     if (code === "cancelled") return { type: WebBrowserResultType.CANCEL };
     if (code === "busy") return { type: WebBrowserResultType.LOCKED };
     if (code === "timeout") return { type: WebBrowserResultType.DISMISS };
@@ -250,12 +258,37 @@ function storage(): Storage | undefined {
 }
 
 /** Keep an `http(s)` redirect URL for the popup to check its own URL against (as Expo's does). */
-function rememberRedirect(redirectUrl: string | null | undefined): void {
-  if (!redirectUrl || !/^https?:/i.test(redirectUrl)) return;
+function rememberRedirect(
+  redirectUrl: string | null | undefined,
+): { wrote: boolean; previous: string | null } {
+  if (!redirectUrl || !/^https?:/i.test(redirectUrl)) return { wrote: false, previous: null };
   try {
-    storage()?.setItem(REDIRECT_KEY, redirectUrl);
+    const store = storage();
+    if (!store) return { wrote: false, previous: null };
+    const previous = store.getItem(REDIRECT_KEY);
+    store.setItem(REDIRECT_KEY, redirectUrl);
+    return { wrote: true, previous };
   } catch {
     // Storage blocked: the popup's check then fails closed unless skipRedirectCheck.
+    return { wrote: false, previous: null };
+  }
+}
+
+/** Clear the remembered redirect URL (best effort). */
+function forgetRedirect(): void {
+  try {
+    storage()?.removeItem(REDIRECT_KEY);
+  } catch {
+    // Storage blocked: nothing to clean.
+  }
+}
+
+/** Restore a prior active session's remembered redirect URL after a `busy` rejection. */
+function restoreRedirect(previous: string): void {
+  try {
+    storage()?.setItem(REDIRECT_KEY, previous);
+  } catch {
+    // Storage blocked: nothing to restore.
   }
 }
 

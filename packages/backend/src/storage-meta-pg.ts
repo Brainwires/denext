@@ -575,17 +575,21 @@ export function postgresMetaStore(): MetaStore {
       );
       return row ?? null;
     },
-    deleteObjects(bucket, names, as, version) {
-      return query<ObjectRow>(
-        as,
-        dml(
-          `delete from storage.objects where bucket_id = $1 and name = any($2::text[])
-           and ${LIVE} and ($3::text is null or version = $3)`,
-          OBJECT_COLUMNS,
-        ),
-        [bucket, names, version ?? null],
-        false,
+    deleteObjects(bucket, names, as, version, during) {
+      const statement = dml(
+        `delete from storage.objects where bucket_id = $1 and name = any($2::text[])
+         and ${LIVE} and ($3::text is null or version = $3)`,
+        OBJECT_COLUMNS,
       );
+      const params = [bucket, names, version ?? null];
+      if (!during) return query<ObjectRow>(as, statement, params, false);
+      return transaction(as, async (tx, act, serve) => {
+        await act();
+        const rows = parse<ObjectRow>(await tx.unsafe<JsonRow>(statement, params) as JsonRow[]);
+        await serve();
+        await during(rows);
+        return rows;
+      });
     },
     async moveObject(from, to, as, isDryRun, during) {
       const text = `update storage.objects set bucket_id = $3, name = $4, updated_at = now()
@@ -699,10 +703,16 @@ export function postgresMetaStore(): MetaStore {
         [bucket, name],
       ))[0] ?? null;
     },
-    async replaceCurrent(row, keep) {
+    async replaceCurrent(row, keep, expectedVersion) {
       await ready();
       try {
         const rows = await db.service().begin(async (tx) => {
+          if (expectedVersion !== undefined) {
+            const current = await currentIn(tx, row.bucket_id, row.name, true);
+            if ((current?.version ?? null) !== expectedVersion) {
+              throw new StorageError("conflict", "the object changed before the write completed");
+            }
+          }
           await tx.unsafe(
             keep
               ? `update storage.objects set archived_at = now()
@@ -718,6 +728,7 @@ export function postgresMetaStore(): MetaStore {
         });
         return parse<ObjectRow>(rows as JsonRow[])[0];
       } catch (err) {
+        if (err instanceof StorageError) throw err;
         mapError(err);
       }
     },
@@ -803,16 +814,59 @@ export function postgresMetaStore(): MetaStore {
       }
       return (await dryRunRows<ObjectRow>(as, text, params))[0] ?? null;
     },
-    async deleteVersion(bucket, name, version, as = SERVICE) {
-      return (await query<ObjectRow>(
-        as,
-        dml(
-          "delete from storage.objects where bucket_id = $1 and name = $2 and version = $3",
-          OBJECT_COLUMNS,
-        ),
-        [bucket, name, version],
-        false,
-      ))[0] ?? null;
+    async deleteVersion(bucket, name, version, as = SERVICE, during) {
+      if (!during) {
+        return (await query<ObjectRow>(
+          as,
+          dml(
+            "delete from storage.objects where bucket_id = $1 and name = $2 and version = $3",
+            OBJECT_COLUMNS,
+          ),
+          [bucket, name, version],
+          false,
+        ))[0] ?? null;
+      }
+      return await transaction(as, async (tx, act, serve) => {
+        const target = parse<ObjectRow>(
+          await tx.unsafe<JsonRow>(
+            asJson(
+              `select ${OBJECT_COLUMNS} from storage.objects
+               where bucket_id = $1 and name = $2 and version = $3 for update`,
+            ),
+            [bucket, name, version],
+          ) as JsonRow[],
+        )[0];
+        if (!target) return null;
+        await act();
+        const deleted = parse<ObjectRow>(
+          await tx.unsafe<JsonRow>(
+            dml("delete from storage.objects where id = $1", OBJECT_COLUMNS),
+            [target.id],
+          ) as JsonRow[],
+        )[0];
+        await serve();
+        if (!deleted) return null;
+        let promoted: ObjectRow | null = null;
+        if (deleted.archived_at === null) {
+          promoted = parse<ObjectRow>(
+            await tx.unsafe<JsonRow>(
+              asJson(
+                `select ${OBJECT_COLUMNS} from storage.objects
+                 where bucket_id = $1 and name = $2 and archived_at is not null
+                 order by archived_at desc limit 1 for update`,
+              ),
+              [bucket, name],
+            ) as JsonRow[],
+          )[0] ?? null;
+          if (promoted) {
+            await tx.unsafe("update storage.objects set archived_at = null where id = $1", [
+              promoted.id,
+            ]);
+          }
+        }
+        await during(deleted, promoted);
+        return deleted;
+      });
     },
     async promoteLatest(bucket, name) {
       return (await query<ObjectRow>(
@@ -912,7 +966,7 @@ export function postgresMetaStore(): MetaStore {
         { kind: "service" },
         dml(
           `update storage.denext_resumable_uploads set lease = $3, lease_until = $4
-           where id = $1 and (state->>'upload_offset')::bigint = $2
+           where id = $1 and ($2::bigint is null or (state->>'upload_offset')::bigint = $2)
              and (lease is null or lease_until < $5)`,
           "id",
         ),
@@ -940,18 +994,24 @@ export function postgresMetaStore(): MetaStore {
       );
       return rows.length > 0;
     },
-    deleteResumable(id) {
-      return exec(
+    async deleteResumable(id, expectedLease) {
+      const rows = await query<{ id: string }>(
         { kind: "service" },
-        "delete from storage.denext_resumable_uploads where id = $1",
-        [id],
+        dml(
+          "delete from storage.denext_resumable_uploads where id = $1 " +
+            "and ($2::text is null or lease = $2)",
+          "id",
+        ),
+        [id, expectedLease ?? null],
+        false,
       );
+      return rows.length > 0;
     },
     async expiredResumables(at, limit) {
       const rows = await query<Parameters<typeof resumableOf>[0]>(
         { kind: "service" },
         `select state, lease, lease_until from storage.denext_resumable_uploads
-         where expires_at < $1 limit $2`,
+         where expires_at < $1 and (lease is null or lease_until < $1) limit $2`,
         [at, limit],
       );
       return rows.map(resumableOf);

@@ -284,9 +284,10 @@ export class RestCatalogCache {
   get(): Promise<RestCatalog> {
     if (!this.#pending) {
       this.#readAt = Date.now();
-      this.#pending = this.#load();
-      this.#pending.catch(() => {
-        this.#pending = undefined;
+      const pending = this.#load();
+      this.#pending = pending;
+      pending.catch(() => {
+        if (this.#pending === pending) this.#pending = undefined;
       });
     }
     return this.#pending;
@@ -301,12 +302,18 @@ export class RestCatalogCache {
   async find<T>(
     lookup: (catalog: RestCatalog) => T | undefined,
   ): Promise<{ found: T | undefined; catalog: RestCatalog }> {
-    let catalog = await this.get();
+    const first = this.get();
+    let catalog = await first;
     let found = lookup(catalog);
-    if (found === undefined && Date.now() - this.#readAt >= this.#refreshMs) {
-      this.#pending = undefined;
-      catalog = await this.get();
-      found = lookup(catalog);
+    if (found === undefined) {
+      if (this.#pending === first && Date.now() - this.#readAt >= this.#refreshMs) {
+        this.#pending = undefined;
+        catalog = await this.get();
+        found = lookup(catalog);
+      } else if (this.#pending !== first) {
+        catalog = await this.get();
+        found = lookup(catalog);
+      }
     }
     return { found, catalog };
   }

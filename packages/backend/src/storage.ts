@@ -43,7 +43,7 @@ import {
   updateBucket,
 } from "./storage-ops.ts";
 import { type BucketRow, type ObjectRow, SERVICE } from "./storage-meta.ts";
-import { sweepExpiredUploads, trackSignedUpload } from "./storage-tus.ts";
+import { signedUploadId, sweepExpiredUploads, trackSignedUpload } from "./storage-tus.ts";
 import { commitStaged, type Location, locationOf, stagingLocation } from "./storage-versions.ts";
 import type {
   BucketAccessOptions,
@@ -313,24 +313,51 @@ export async function completeUpload(token: unknown, parts?: CompletedPart[]): P
   const grant = await openGrant(token, secretsOf(rt));
   sweepExpiredUploads(rt);
   const bucket = await resolveBucket(rt, grant.b);
+  if (grant.u && !parts?.length) throw new StorageError("bad_request", "parts are required");
   const staged = stagingLocation(grant.b, grant.v);
+  const signedId = signedUploadId(grant.v);
+  const lease = crypto.randomUUID();
+  const leased = await rt.meta.leaseResumable(signedId, null, lease, Date.now() + 5 * 60 * 1000);
+  if (!leased) {
+    const existing = await rt.meta.getResumable(signedId);
+    if (!existing) {
+      throw new StorageError("conflict", "this upload has already been completed or aborted");
+    }
+    throw new StorageError("conflict", "this upload is already being completed");
+  }
+  const releaseLease = async () => {
+    const row = await rt.meta.getResumable(signedId);
+    if (row) await rt.meta.saveResumable(row, lease).catch(() => {});
+  };
   if (grant.u) {
-    if (!parts?.length) throw new StorageError("bad_request", "parts are required");
-    await rt.driver.direct!.completeMultipart(
-      staged.bucket,
-      staged.key,
-      grant.u,
-      checkParts(parts),
-    );
+    try {
+      await rt.driver.direct!.completeMultipart(
+        staged.bucket,
+        staged.key,
+        grant.u,
+        checkParts(parts!),
+      );
+    } catch (err) {
+      await releaseLease();
+      throw err;
+    }
   }
   const stored = await rt.driver.head(staged.bucket, staged.key);
-  if (!stored) throw new StorageError("not_found", "the upload was not received");
+  if (!stored) {
+    await releaseLease();
+    throw new StorageError("not_found", "the upload was not received");
+  }
   try {
     verifyStored(stored, grant);
     if (rt.driver.direct) await verifyContent(rt, bucket, grant, staged);
   } catch (err) {
     await rt.driver.remove(staged.bucket, staged.key);
+    await rt.meta.deleteResumable(signedId, lease).catch(() => {});
     throw err;
+  }
+  if (!(await rt.meta.deleteResumable(signedId, lease))) {
+    await rt.driver.remove(staged.bucket, staged.key).catch(() => {});
+    throw new StorageError("conflict", "this upload has already been completed");
   }
   const info: ObjectInfo = { ...stored, key: grant.k };
   await commitStaged(
@@ -394,6 +421,7 @@ export async function abortUpload(token: unknown): Promise<void> {
   const staged = stagingLocation(grant.b, grant.v);
   if (grant.u) await rt.driver.direct!.abortMultipart(staged.bucket, staged.key, grant.u);
   await rt.driver.remove(staged.bucket, staged.key).catch(() => {});
+  await rt.meta.deleteResumable(signedUploadId(grant.v)).catch(() => {});
 }
 
 /** A download URL (after `authorize`). */

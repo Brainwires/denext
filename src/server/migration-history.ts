@@ -68,6 +68,11 @@ export interface MigrationHistory {
   record(file: MigrationFile): Promise<void>;
   /** Remove a migration's record without running anything (`repair --status reverted`). */
   forget(row: AppliedMigration): Promise<void>;
+  /**
+   * Atomically replace a set of recorded migrations with one (used by `migration squash`) inside
+   * a single locked transaction.
+   */
+  replace?(remove: AppliedMigration[], add: MigrationFile): Promise<void>;
   /** The SQL each migration recorded (Supabase's history only). */
   statements?(): Promise<RecordedStatements[]>;
 }
@@ -138,6 +143,19 @@ export function postgresHistory(
     async forget(row) {
       await lockedMigrationTx(sql, table, setup, async (tx) => {
         await tx.unsafe(`DELETE FROM ${table} WHERE name = $1`, [row.key]);
+      });
+    },
+    async replace(remove, add) {
+      const sum = await checksum(add.up);
+      await lockedMigrationTx(sql, table, setup, async (tx) => {
+        for (const row of remove) {
+          await tx.unsafe(`DELETE FROM ${table} WHERE name = $1`, [row.key]);
+        }
+        await tx.unsafe(
+          `INSERT INTO ${table} (name, checksum, applied_at) VALUES ($1, $2, $3) ` +
+            "ON CONFLICT (name) DO UPDATE SET checksum = EXCLUDED.checksum",
+          [add.name, sum, new Date()],
+        );
       });
     },
   };
@@ -233,6 +251,15 @@ export function supabaseHistory(sql: SqlClient): MigrationHistory {
     async forget(row) {
       await lockedMigrationTx(sql, lock, setUpSupabase, async (tx) => {
         await tx.unsafe(`DELETE FROM ${SUPABASE_HISTORY} WHERE version = $1`, [row.key]);
+      });
+    },
+    async replace(remove, add) {
+      await lockedMigrationTx(sql, lock, setUpSupabase, async (tx) => {
+        for (const row of remove) {
+          await tx.unsafe(`DELETE FROM ${SUPABASE_HISTORY} WHERE version = $1`, [row.key]);
+        }
+        await tx.unsafe(`DELETE FROM ${SUPABASE_HISTORY} WHERE version = $1`, [add.version]);
+        await insert(tx, add);
       });
     },
     async statements() {
@@ -345,6 +372,21 @@ export function sqliteHistory(db: SqliteMigrationDb, table = "_migrations"): Mig
       await Promise.resolve();
       setup();
       remove(row.key);
+    },
+    async replace(rowsToRemove, add) {
+      await Promise.resolve();
+      setup();
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        for (const row of rowsToRemove) remove(row.key);
+        insert(add.name);
+        db.exec("COMMIT");
+      } catch (err) {
+        try {
+          db.exec("ROLLBACK");
+        } catch { /* already rolled back */ }
+        throw err;
+      }
     },
   };
 }

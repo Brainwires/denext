@@ -11,7 +11,7 @@
  * @module
  */
 
-import { useCallback, useEffect, useState } from "../runtime/hooks.ts";
+import { useCallback, useEffect, useRef, useState } from "../runtime/hooks.ts";
 
 /** A `useState`-style setter that also accepts an updater function. */
 export type SetStoredValue<T> = (value: T | ((previous: T) => T)) => void;
@@ -54,43 +54,66 @@ function useStorage<T>(kind: StorageKind, key: string, initialValue: T): UseStor
   // Start from `initialValue` on every first render — the SAME value the server rendered — so
   // hydration never mismatches; the persisted value (if any) is adopted in the mount effect
   // below. That means one extra render (initial → stored) when a value was persisted.
-  const [value, setValue] = useState<T>(initialValue);
+  const [state, setState] = useState<{ kind: StorageKind; key: string; value: T }>({
+    kind,
+    key,
+    value: initialValue,
+  });
+  const initialRef = useRef(initialValue);
+  initialRef.current = initialValue;
+
+  // If `key` or `kind` changed before the sync effect runs, expose `initialValue` (never the
+  // previous key's value) and keep `valueRef` aligned for functional updaters.
+  const currentValue = state.kind === kind && state.key === key ? state.value : initialValue;
+  const valueRef = useRef(currentValue);
+  valueRef.current = currentValue;
 
   useEffect(() => {
     const stored = storageArea(kind)?.getItem(key) ?? null;
-    if (stored !== null) setValue(parseStored(stored, initialValue));
+    const next = parseStored(stored, initialRef.current);
+    valueRef.current = next;
+    setState({ kind, key, value: next });
   }, [kind, key]);
 
   const set = useCallback<SetStoredValue<T>>((next) => {
-    setValue((previous) => {
-      const resolved = typeof next === "function" ? (next as (p: T) => T)(previous) : next;
-      try {
-        storageArea(kind)?.setItem(key, JSON.stringify(resolved));
-      } catch { /* quota exceeded or storage disabled */ }
-      return resolved;
-    });
+    const previous = valueRef.current;
+    const resolved = typeof next === "function" ? (next as (p: T) => T)(previous) : next;
+    valueRef.current = resolved;
+    try {
+      storageArea(kind)?.setItem(key, JSON.stringify(resolved));
+    } catch { /* quota exceeded or storage disabled */ }
+    setState({ kind, key, value: resolved });
   }, [kind, key]);
 
   const remove = useCallback(() => {
     try {
       storageArea(kind)?.removeItem(key);
     } catch { /* storage disabled */ }
-    setValue(initialValue);
+    const reset = initialRef.current;
+    valueRef.current = reset;
+    setState({ kind, key, value: reset });
   }, [kind, key]);
 
   // Cross-document sync: the `storage` event fires only in OTHER tabs/windows,
-  // and only for localStorage. Keep this document in step with them.
+  // and only for localStorage. Handle both per-key updates and `localStorage.clear()`
+  // (`event.key === null`).
   useEffect(() => {
     if (kind !== "local" || typeof globalThis.addEventListener !== "function") return;
     const onStorage = (event: StorageEvent) => {
-      if (event.key !== key) return;
-      setValue(parseStored(event.newValue, initialValue));
+      const area = storageArea(kind);
+      if (event.storageArea && area && event.storageArea !== area) return;
+      if (event.key !== null && event.key !== key) return;
+      const next = event.key === null
+        ? initialRef.current
+        : parseStored(event.newValue, initialRef.current);
+      valueRef.current = next;
+      setState({ kind, key, value: next });
     };
     globalThis.addEventListener("storage", onStorage);
     return () => globalThis.removeEventListener("storage", onStorage);
   }, [kind, key]);
 
-  return [value, set, remove];
+  return [currentValue, set, remove];
 }
 
 /**

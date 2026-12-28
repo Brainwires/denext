@@ -69,6 +69,12 @@ function listenerSet(onFirst: () => void, onLast: () => void) {
   };
 }
 
+/** Return `history.state` as a plain key-value record when it is an object, else `{}`. */
+function currentStateObject(): Record<string, unknown> {
+  const state = globalThis.history?.state;
+  return state !== null && typeof state === "object" ? (state as Record<string, unknown>) : {};
+}
+
 /**
  * The browser's own history as a {@linkcode HistorySource}, for an app with no router (or one
  * that navigates only through this source): `push` / `replace` write `history.pushState` /
@@ -90,21 +96,39 @@ export function browserHistory(): HistorySource {
     () => globalThis.addEventListener?.("popstate", onPop),
     () => globalThis.removeEventListener?.("popstate", onPop),
   );
+  let initialized = false;
+  let lastIndex = 0;
   function onPop(): void {
+    const idx = stampedIndex();
+    if (idx !== undefined) lastIndex = idx;
     set.notify();
   }
-  const ensureStamped = (): number => {
+  const stampInitial = (): number | undefined => {
+    if (!globalThis.history) return undefined;
     const index = stampedIndex();
-    if (index !== undefined || !globalThis.history) return index ?? 0;
-    const state = (history.state ?? {}) as Record<string, unknown>;
-    history.replaceState({ ...state, [INDEX_KEY]: 0 }, "", location.href);
+    if (index !== undefined) {
+      initialized = true;
+      lastIndex = index;
+      return index;
+    }
+    // Foreign entries navigated to later (after our initial entry was stamped) are left alone
+    // rather than stamped as index 0.
+    if (initialized) return undefined;
+    initialized = true;
+    lastIndex = 0;
+    history.replaceState({ ...currentStateObject(), [INDEX_KEY]: 0 }, "", location.href);
     return 0;
   };
   const write = (kind: "push" | "replace", href: string) => {
-    const current = ensureStamped();
-    const index = kind === "push" ? current + 1 : current;
-    if (kind === "push") history.pushState({ [INDEX_KEY]: index }, "", href);
-    else history.replaceState({ [INDEX_KEY]: index }, "", href);
+    const current = stampInitial();
+    const base = current ?? lastIndex;
+    const index = kind === "push" ? base + 1 : base;
+    lastIndex = index;
+    if (kind === "push") {
+      history.pushState({ [INDEX_KEY]: index }, "", href);
+    } else {
+      history.replaceState({ ...currentStateObject(), [INDEX_KEY]: index }, "", href);
+    }
     set.notify();
   };
   return {
@@ -112,7 +136,7 @@ export function browserHistory(): HistorySource {
       pathname: globalThis.location?.pathname ?? "/",
       search: globalThis.location?.search ?? "",
       hash: globalThis.location?.hash ?? "",
-      index: globalThis.history ? ensureStamped() : undefined,
+      index: stampInitial(),
     }),
     subscribe: (listener) => set.add(listener),
     push: (href) => write("push", href),

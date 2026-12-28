@@ -31,9 +31,7 @@ import {
 import { enterScope, type IdScope, rootScope, scopePrefix } from "./tree-id.ts";
 import { isoIsland, IsoIslandServer } from "./iso-island-server.ts";
 import {
-  checkpointScope,
   invokeServerComponent,
-  pushScope,
   renderBoundaryFallback,
   scopesWithProvider,
 } from "./render-shared.ts";
@@ -51,6 +49,16 @@ type Props = Record<string, unknown>;
  * Private to the renderers: `useContext` looks contexts up by their own ids.
  */
 const SIGNAL_BOUNDARY: unique symbol = /* @__PURE__ */ Symbol("denext.signalBoundary");
+/** Scope key carrying the branch-local `IdScope` so concurrent async branches never clobber `this.ids.scope`. */
+const ID_SCOPE: unique symbol = /* @__PURE__ */ Symbol("denext.idScope");
+
+function scopeIn(scopes: ProviderScope[]): IdScope | undefined {
+  for (let i = scopes.length - 1; i >= 0; i--) {
+    const s = scopes[i].get(ID_SCOPE) as IdScope | undefined;
+    if (s !== undefined) return s;
+  }
+  return undefined;
+}
 
 /**
  * The hole replacement for a `redirect()`/`permanentRedirect()` thrown inside a streamed
@@ -91,10 +99,22 @@ export abstract class VNodeRenderer<T> {
     this.dispatcher = createSSRDispatcher(() => this.activeScopes, this.ids, effects);
   }
 
+  /** The active branch's `IdScope` (from `scopes`, falling back to `this.ids.scope`). */
+  protected currentScope(scopes: ProviderScope[]): IdScope {
+    return scopeIn(scopes) ?? this.ids.scope;
+  }
+
+  /** Derive a child `scopes` carrying `scope` without mutating the parent array. */
+  protected withBranchScope(scopes: ProviderScope[], scope: IdScope): ProviderScope[] {
+    return [...scopes, new Map([[ID_SCOPE, scope]])];
+  }
+
   /** Install this renderer's hook dispatcher with `scopes` as the live context. */
   protected activate(scopes: ProviderScope[]): void {
     setDispatcher(this.dispatcher);
     this.activeScopes = scopes;
+    const s = scopeIn(scopes);
+    if (s !== undefined) this.ids.scope = s;
   }
 
   /**
@@ -176,11 +196,11 @@ export abstract class VNodeRenderer<T> {
     idRoot?: IdScope,
     head: HeadCollector | null = null,
   ): Promise<T> {
+    const branchScopes = idRoot ? this.withBranchScope(scopes, idRoot) : scopes;
     for (;;) {
       if (idRoot) {
         idRoot.count = 0;
         idRoot.local = 0;
-        this.ids.scope = idRoot;
         // A retried boundary render starts its hoisted head tags over too.
         if (head) {
           head.tags.length = 0;
@@ -188,10 +208,10 @@ export abstract class VNodeRenderer<T> {
         }
       }
       try {
-        return await this.renderChildren(children, scopes, head);
+        return await this.renderChildren(children, branchScopes, head);
       } catch (err) {
         if (!isThenable(err)) throw err;
-        this.suspended(scopes);
+        this.suspended(branchScopes);
         await err;
       }
     }
@@ -261,7 +281,8 @@ export abstract class VNodeRenderer<T> {
     scopes: ProviderScope[],
     head: HeadCollector | null,
   ): Promise<T> {
-    const checkpoint = checkpointScope(this.ids);
+    const scope = this.currentScope(scopes);
+    const checkpoint = { scope, count: scope.count, local: scope.local };
     // A signal boundary travels with the render path (like a provider) so a streamed hole
     // below it can still reach it once the boundary itself has already flushed.
     if (props.catches) scopes = [...scopes, new Map([[SIGNAL_BOUNDARY, props]])];
@@ -272,7 +293,7 @@ export abstract class VNodeRenderer<T> {
       if (boundaryLetsThrough(props, err, (e) => this.boundaryPassthrough(e))) throw err;
       const activate = () => this.activate(scopes);
       const fallback = await renderBoundaryFallback(props, err, this.ids, checkpoint, activate);
-      rendered = await this.renderChild(fallback, scopes, head);
+      rendered = await this.renderChild(fallback, this.withBranchScope(scopes, scope), head);
     }
     return this.wrapErrorBoundary(props, rendered);
   }
@@ -332,16 +353,21 @@ export abstract class VNodeRenderer<T> {
     const holeScope = rootScope(scopePrefix(boundaryScope));
     const holeScopes = boundaries.open(id, scopes);
     const holeHead: HeadCollector | null = head ? { tags: [] } : null;
-    return this.resolve(children, holeScopes, holeScope, holeHead)
-      .then((out) => {
-        this.release();
-        return { out, head: holeHead };
-      })
-      .catch(async (err) => {
-        const out = await this.resolveHoleSignal(err, holeScopes, holeScope, replacement);
-        this.release();
-        return { out, signal: err, head: holeHead };
-      });
+    try {
+      return this.resolve(children, holeScopes, holeScope, holeHead)
+        .then((out) => {
+          this.release();
+          return { out, head: holeHead };
+        })
+        .catch(async (err) => {
+          const out = await this.resolveHoleSignal(err, holeScopes, holeScope, replacement);
+          this.release();
+          return { out, signal: err, head: holeHead };
+        });
+    } catch (err) {
+      boundaries.cancel(id);
+      throw err;
+    }
   }
 
   /**
@@ -379,25 +405,19 @@ export abstract class VNodeRenderer<T> {
     scopes: ProviderScope[],
     head: HeadCollector | null,
   ): T | Promise<T> {
-    const { parent, scope } = pushScope(this.ids);
-    let pending: T | Promise<T>;
+    const parent = this.currentScope(scopes);
+    const scope = enterScope(parent);
+    const childScopes = this.withBranchScope(scopes, scope);
+    const prevScope = this.ids.scope;
     try {
-      this.activate(scopes);
+      this.activate(childScopes);
       const ref = clientRefOf(type);
-      pending = ref
-        ? this.renderClientRef(node, type, ref, props, scopePrefix(scope), scopes, head)
-        : this.renderServerComponent(type, props, scopes, head);
-    } catch (err) {
-      this.ids.scope = parent;
-      throw err;
+      return ref
+        ? this.renderClientRef(node, type, ref, props, scopePrefix(scope), childScopes, head)
+        : this.renderServerComponent(type, props, childScopes, head);
+    } finally {
+      this.ids.scope = prevScope;
     }
-    if (isThenable(pending)) {
-      return (pending as Promise<T>).finally(() => {
-        this.ids.scope = parent;
-      });
-    }
-    this.ids.scope = parent;
-    return pending;
   }
 
   /**
@@ -518,8 +538,10 @@ export abstract class PprVNodeRenderer<T> extends VNodeRenderer<T> {
    */
   protected snapshotPass(): () => void {
     const nextId = this.nextId;
+    const postponed = this.postponedIds.length;
     return () => {
       this.nextId = nextId;
+      this.postponedIds.length = postponed;
     };
   }
 
@@ -530,19 +552,14 @@ export abstract class PprVNodeRenderer<T> extends VNodeRenderer<T> {
     // content after it aligns), and its interior is rooted at this position — which is what
     // lets a hole/fallback, rendered in isolation, reproduce the ids the client computes
     // over the merged document.
-    const parentScope = this.ids.scope;
+    const parentScope = this.currentScope(scopes);
     const boundaryScope = enterScope(parentScope);
     // Render this boundary's real content inline in its own scope, restoring the parent
     // scope afterward (the boundary already took its parent slot). The scope is the retry
     // root: a child that suspends re-renders from slot 0 again, as the client numbers it —
     // else the retry's ids (`useId`, a `useApi` seed's key) shift by the suspended attempt.
-    const inScope = async (): Promise<T> => {
-      try {
-        return this.inlineBoundary(await this.resolve(children, scopes, boundaryScope));
-      } finally {
-        this.ids.scope = parentScope;
-      }
-    };
+    const inScope = async (): Promise<T> =>
+      this.inlineBoundary(await this.resolve(children, scopes, boundaryScope));
     if (this.mode === "buffered") return await inScope();
     if (this.mode === "resume") {
       if (this.holeIds.has(id)) return this.resumeHole(id, children, scopes, boundaryScope);
@@ -610,7 +627,7 @@ export class HoleQueue<T> {
   private readonly seen = new WeakSet<Promise<unknown>>();
   private readonly sources: WatchedSource<T>[] = [];
   private pending = 0;
-  private wake: (() => void) | null = null;
+  private readonly waiters: Array<() => void> = [];
 
   constructor(active?: Set<Promise<T>>) {
     if (active) this.watch(active, (v) => v);
@@ -636,17 +653,27 @@ export class HoleQueue<T> {
   adopt(): void {
     for (let i = 0; i < this.sources.length; i++) {
       const src = this.sources[i];
-      if (src.set.size <= src.tracked) continue;
+      const size = src.set.size;
+      if (size === 0) {
+        src.tracked = 0;
+        continue;
+      }
+      const first = src.set.values().next().value;
+      if (size === src.tracked && size >= 64 && first !== undefined && this.seen.has(first)) {
+        continue;
+      }
+      let present = 0;
       for (const p of src.set) {
+        present++;
         if (this.seen.has(p)) continue;
         this.seen.add(p);
-        src.tracked++;
         this.pending++;
         p.then(
           (value) => this.finish({ src, p, ok: true, value: src.wrap(value) }),
           (error) => this.finish({ src, p, ok: false, error }),
         );
       }
+      src.tracked = present;
     }
   }
 
@@ -654,9 +681,7 @@ export class HoleQueue<T> {
     this.pending--;
     this.ready.push(entry);
     this.adopt();
-    const wake = this.wake;
-    this.wake = null;
-    wake?.();
+    for (const wake of this.waiters.splice(0)) wake();
   }
 
   /** Wait for and dequeue the next settled value (`undefined` only when empty and idle). */
@@ -664,9 +689,7 @@ export class HoleQueue<T> {
     this.adopt();
     while (this.head >= this.ready.length) {
       if (this.pending === 0) return undefined;
-      await new Promise<void>((resolve) => {
-        this.wake = resolve;
-      });
+      await new Promise<void>((resolve) => void this.waiters.push(resolve));
       this.adopt();
     }
     const entry = this.ready[this.head++];
@@ -674,7 +697,7 @@ export class HoleQueue<T> {
       this.ready.length = 0;
       this.head = 0;
     }
-    if (entry.src.set.delete(entry.p)) entry.src.tracked--;
+    if (entry.src.set.delete(entry.p) && entry.src.tracked > 0) entry.src.tracked--;
     if (!entry.ok) throw entry.error;
     return entry.value;
   }

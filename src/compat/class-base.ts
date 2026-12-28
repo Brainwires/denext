@@ -20,9 +20,12 @@ import { getClassScheduleUpdate } from "../client/fiber/class-support.ts";
 /** Object marker on `Component.prototype` (React parity; Jest-automock safe). */
 const IS_REACT_COMPONENT: Record<never, never> = {};
 
+/** Explicit lifecycle phase of a class component instance. */
+export type ClassPhase = "constructed" | "mounted" | "hidden" | "unmounted";
+
 /** denext-internal per-instance state, stashed non-enumerably on a class instance. */
 export interface ClassInternals {
-  /** The reconciler Instance that owns this class instance. */
+  /** The reconciler Instance that owns this class instance (kept current across buffer swaps). */
   inst: ReconcilerInstance;
   /** Queued `setState` partials (objects or updater fns), applied in order. */
   pendingState: Array<unknown>;
@@ -30,8 +33,10 @@ export interface ClassInternals {
   pendingCallbacks: Array<() => void>;
   /** `forceUpdate` bypasses `shouldComponentUpdate` for the next render. */
   forced: boolean;
-  /** Whether `componentDidMount` has run. */
+  /** Whether `componentDidMount` has run and the instance is currently mounted/visible. */
   mounted: boolean;
+  /** Explicit lifecycle phase distinguishing constructed, mounted, hidden, and unmounted. */
+  phase?: ClassPhase;
 }
 
 /**
@@ -100,6 +105,7 @@ export class Component<P = Record<string, unknown>, S = Record<string, unknown>>
   setState(partial: Partial<S> | ((s: S, p: P) => Partial<S>), callback?: () => void): void {
     const i = internals(this);
     if (!i) return foreignUpdater(this).enqueueSetState(this, partial, callback, "setState");
+    if (i.phase === "unmounted") return;
     i.pendingState.push(partial);
     if (callback) i.pendingCallbacks.push(callback);
     getClassScheduleUpdate()(i.inst as Any);
@@ -109,6 +115,7 @@ export class Component<P = Record<string, unknown>, S = Record<string, unknown>>
   forceUpdate(callback?: () => void): void {
     const i = internals(this);
     if (!i) return foreignUpdater(this).enqueueForceUpdate(this, callback, "forceUpdate");
+    if (i.phase === "unmounted") return;
     i.forced = true;
     if (callback) i.pendingCallbacks.push(callback);
     getClassScheduleUpdate()(i.inst as Any);
@@ -178,6 +185,7 @@ export function instantiateClass(
     pendingCallbacks: [],
     forced: false,
     mounted: false,
+    phase: "constructed",
   };
   Object.defineProperty(c, "__denext", { value: own, enumerable: false, writable: true });
   c.state ??= {};

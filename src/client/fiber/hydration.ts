@@ -17,6 +17,7 @@ declare const __DENEXT_DEV__: boolean | undefined;
 export let isHydrating = false;
 let hydrationCursor: Cursor | null = null;
 let hydrationStack: (Cursor | null)[] = [];
+let hydrationOwners: Fiber[] = [];
 
 /** `parent.firstChild` in O(1); falls back to `childNodes[0]` only on minimal test stubs lacking `firstChild`. */
 function firstChildOf(parent: Node): Node | null {
@@ -45,11 +46,14 @@ export function beginHydration(container: Node, startNode?: Node | null): void {
     node: startNode ?? firstChildOf(container),
   };
   hydrationStack = [];
+  hydrationOwners = [];
 }
 
 export function endHydration(): void {
   isHydrating = false;
   hydrationCursor = null;
+  hydrationStack = [];
+  hydrationOwners = [];
   islandRoot = null;
 }
 
@@ -62,6 +66,7 @@ export function popHydrationCursor(wip: Fiber): boolean {
   const cur = hydrationCursor;
   const dirty = cur !== null && (cur.dirty === true || cur.node !== null);
   hydrationCursor = hydrationStack.pop() ?? null;
+  hydrationOwners.pop();
   if (wip === islandRoot) endHydration();
   return dirty;
 }
@@ -77,6 +82,7 @@ export function hydrateChildrenOf(wip: Fiber): void {
   isHydrating = true;
   islandRoot = wip;
   hydrationStack.push(hydrationCursor);
+  hydrationOwners.push(wip);
   const parent = wip.stateNode as Element;
   hydrationCursor = { parent, node: firstChildOf(parent) };
 }
@@ -93,8 +99,22 @@ export function setIslandHydration(fn: ((wip: Fiber) => void) | null): void {
 }
 
 /** Stop adopting server DOM below this point (e.g. a fallback must mount fresh). */
-export function dropHydrationCursor(): void {
+function dropHydrationCursor(): void {
   hydrationCursor = null;
+}
+
+/**
+ * Unwind any host cursors pushed between `sourceFiber` and `boundary` (exclusive) before
+ * `boundary` re-renders its fallback/error UI, then drop the cursor so the fallback mounts fresh.
+ */
+export function unwindHydration(sourceFiber: Fiber, boundary: Fiber): void {
+  if (!isHydrating) return;
+  for (let f: Fiber | null = sourceFiber; f !== null && f !== boundary; f = f.return) {
+    if (hydrationOwners.length > 0 && hydrationOwners[hydrationOwners.length - 1] === f) {
+      popHydrationCursor(f);
+    }
+  }
+  if (isHydrating) dropHydrationCursor();
 }
 
 function describeNode(node: Node | null): string {
@@ -198,6 +218,7 @@ function claimHost(wip: Fiber): void {
       hydrationCursor!.node = nextSiblingOf(existing, hydrationCursor!.parent);
     }
     hydrationStack.push(hydrationCursor);
+    hydrationOwners.push(wip);
     hydrationCursor = {
       parent: existing as Element,
       node: firstChildOf(existing),
@@ -210,6 +231,7 @@ function claimHost(wip: Fiber): void {
       );
     }
     hydrationStack.push(hydrationCursor);
+    hydrationOwners.push(wip);
     hydrationCursor = null; // subtree mounts fresh
   }
 }

@@ -862,6 +862,16 @@ export interface AuthAdapter extends OAuthServerAdapter, CustomProviderAdapter, 
   ): MaybePromise<boolean>;
 
   /**
+   * Update a passkey's display label in place without touching its `signCount`, key material, or
+   * deleting the row.
+   *
+   * @param id The credential ID.
+   * @param name The new display label.
+   * @returns `true` when the passkey existed and was renamed.
+   */
+  renamePasskey?(id: string, name: string): MaybePromise<boolean>;
+
+  /**
    * Remove a passkey. Removing an unknown one is not an error.
    *
    * @param id The credential ID.

@@ -197,20 +197,31 @@ export async function profileApp(
   dir: string,
   options: ProfileOptions = {},
 ): Promise<ProfileResult> {
+  options.signal?.throwIfAborted();
   const minify = options.minify ?? false;
   await buildForProfile(dir, minify);
+  options.signal?.throwIfAborted();
   const { origin, close: closeServer } = await serveEphemeral(dir);
-
-  // Lazy so importing this module never pulls Chromium in.
-  const { launchManagedBrowser } = await import("./browser.ts");
-  const browser = await launchManagedBrowser(["--enable-precise-memory-info"]);
+  let browser: Awaited<ReturnType<typeof import("./browser.ts")["launchManagedBrowser"]>> | null =
+    null;
+  const onAbort = () => {
+    void browser?.close().catch(() => {});
+    void closeServer().catch(() => {});
+  };
+  options.signal?.addEventListener("abort", onAbort, { once: true });
   try {
+    options.signal?.throwIfAborted();
+    // Lazy so importing this module never pulls Chromium in.
+    const { launchManagedBrowser } = await import("./browser.ts");
+    browser = await launchManagedBrowser(["--enable-precise-memory-info"]);
+    if (options.signal?.aborted) options.signal.throwIfAborted();
     const page = await browser.newPage();
     const cdp: Cdp = page.unsafelyGetCelestialBindings();
     const result = await profilePage(page, cdp, origin, options);
     return { ...result, minified: minify };
   } finally {
-    await browser.close().catch(() => {});
+    options.signal?.removeEventListener("abort", onAbort);
+    await browser?.close().catch(() => {});
     await closeServer();
   }
 }

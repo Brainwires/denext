@@ -104,26 +104,32 @@ async function runCache(args: string[], deadlineMs: number): Promise<CacheRun> {
     stdout: "null",
     stderr: "piped",
   }).spawn();
-  let timedOut = false;
+  let killed = false;
   const timer = Number.isFinite(deadlineMs)
     ? setTimeout(() => {
-      timedOut = true;
       try {
         child.kill("SIGKILL");
+        killed = true;
       } catch { /* it exited meanwhile */ }
     }, deadlineMs)
     : undefined;
+  // Clear the deadline timer the instant `child.status` resolves so a clean exit is never
+  // misclassified as timed out during the 2 s stderr drain.
+  const statusP = child.status.finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
   const decoder = new TextDecoder();
   let stderr = "";
   try {
     // Read until the child exits, not until every copy of its pipe closes.
-    await drainUntilExit(child.stderr, child.status, (chunk) => {
+    await drainUntilExit(child.stderr, statusP, (chunk) => {
       stderr = (stderr + decoder.decode(chunk, { stream: true })).slice(-STDERR_TAIL_BYTES);
     }, 2_000);
-    const status = await child.status;
+    const status = await statusP;
+    const timedOut = killed && (status.signal !== null || !status.success);
     return { success: status.success && !timedOut, code: status.code, timedOut, stderr };
   } finally {
-    clearTimeout(timer);
+    if (timer !== undefined) clearTimeout(timer);
   }
 }
 
@@ -174,8 +180,10 @@ const deadline = Number(env("DENEXT_CLI_CACHE_DEADLINE_MS"));
 const child = new Deno.Command(Deno.execPath(), {
   args: JSON.parse(env("DENEXT_CLI_CACHE_ARGS")), stdin: "null", stdout: "null", stderr: "piped",
 }).spawn();
-let timedOut = false;
-if (deadline > 0) setTimeout(() => { timedOut = true; try { child.kill("SIGKILL"); } catch {} }, deadline);
+let killed = false;
+const timer = deadline > 0
+  ? setTimeout(() => { try { child.kill("SIGKILL"); killed = true; } catch {} }, deadline)
+  : undefined;
 let stderr = "";
 const decoder = new TextDecoder();
 const reading = (async () => {
@@ -186,9 +194,12 @@ const reading = (async () => {
   } catch {}
 })();
 const status = await child.status;
+if (timer !== undefined) clearTimeout(timer);
 await Promise.race([reading, new Promise((r) => setTimeout(r, 2000))]);
+const timedOut = killed && (status.signal !== null || !status.success);
 if (status.success && !timedOut) {
   Deno.writeTextFileSync(marker, new Date().toISOString());
+  try { Deno.removeSync(marker + ".log"); } catch {}
 } else {
   Deno.writeTextFileSync(marker + ".log", JSON.stringify({
     at: new Date().toISOString(), code: status.code, timedOut, deadlineMs: deadline, stderr,
@@ -219,11 +230,14 @@ function reportFailedWarmUp(marker: string, log: (line: string) => void): void {
   } catch { /* not ours to judge */ }
 }
 
-/** Record that `url`'s graph is cached. */
+/** Record that `url`'s graph is cached and drop any stale failure `.log`. */
 function markCached(url: string, cacheDir?: string): void {
   const marker = cliCacheMarker(url, cacheDir);
   Deno.mkdirSync(join(marker, ".."), { recursive: true });
   Deno.writeTextFileSync(marker, new Date().toISOString());
+  try {
+    Deno.removeSync(`${marker}.log`);
+  } catch { /* absent */ }
 }
 
 /**
@@ -240,21 +254,25 @@ export async function warmCliModules(
   options: CliCacheOptions = {},
 ): Promise<void> {
   if (!isRemoteCli(url)) return;
+  let attemptPath: string | undefined;
   try {
     const marker = cliCacheMarker(url, options.cacheDir);
     if (fresh(marker) || fresh(`${marker}.attempt`, RETRY_AFTER_MS)) return;
     reportFailedWarmUp(marker, options.log ?? ((l) => console.error(l)));
+    // Resolve args BEFORE writing `.attempt` so a config/import failure doesn't trigger a 10m lockout.
+    const args = await cacheArgs(url, options.configArgs);
+    const deadlineMs = options.deadlineMs ?? childDeadlineMs(CACHE_DEADLINE_MS);
     Deno.mkdirSync(join(marker, ".."), { recursive: true });
-    Deno.writeTextFileSync(`${marker}.attempt`, new Date().toISOString());
+    attemptPath = `${marker}.attempt`;
+    Deno.writeTextFileSync(attemptPath, new Date().toISOString());
     // `deno eval` runs the cache (with its deadline) and writes the marker only when it
     // succeeded, else its failure to `<marker>.log`; it outlives this process (detached, unref'd,
     // no stdio). `detached` matters on Windows, where a child that is not detached ends with the
     // process that started it. It is in the background on purpose: no verb waits on it.
-    const deadlineMs = options.deadlineMs ?? childDeadlineMs(CACHE_DEADLINE_MS);
     const child = new Deno.Command(Deno.execPath(), {
       args: ["eval", "--quiet", WARM_SCRIPT],
       env: {
-        DENEXT_CLI_CACHE_ARGS: JSON.stringify(await cacheArgs(url, options.configArgs)),
+        DENEXT_CLI_CACHE_ARGS: JSON.stringify(args),
         DENEXT_CLI_CACHE_MARKER: marker,
         DENEXT_CLI_CACHE_DEADLINE_MS: String(Number.isFinite(deadlineMs) ? deadlineMs : 0),
       },
@@ -265,6 +283,11 @@ export async function warmCliModules(
     }).spawn();
     child.unref();
   } catch {
-    // Best effort: the next run tries again.
+    // Roll back `.attempt` if spawn failed so the next invocation retries immediately.
+    if (attemptPath) {
+      try {
+        Deno.removeSync(attemptPath);
+      } catch { /* ignore */ }
+    }
   }
 }

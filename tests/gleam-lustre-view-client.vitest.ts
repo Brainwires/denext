@@ -238,12 +238,22 @@ describe("Lustre view client", () => {
       const ws2 = latest();
       ws2.open();
       ws2.server({ type: "error", code: "denied", subId: "l2", reason: "view not permitted" });
+      // With only a dead view left, a drop does not wastefully reconnect.
       ws2.drop();
       vi.advanceTimersByTime(500);
+      expect(latest()).toBe(ws2);
+      // Even when another live view opens a new socket, the refused view is not re-mounted.
+      const keepAlive = lustre.mountLustreView(
+        spec,
+        new Root() as unknown as Element,
+        FakeReconciler,
+      );
       const ws3 = latest();
       expect(ws3).not.toBe(ws2);
       ws3.open();
-      expect(ws3.types()).not.toContain("lustre-mount");
+      expect(ws3.frames().some((f) => f.type === "lustre-mount" && f.vid === "l2")).toBe(false);
+      expect(ws3.frames().some((f) => f.type === "lustre-mount" && f.vid === "l3")).toBe(true);
+      keepAlive.unmount();
     } finally {
       vi.useRealTimers();
       warn.mockRestore();

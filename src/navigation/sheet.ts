@@ -100,17 +100,26 @@ function viewportMetrics(): { height: number; keyboard: number } {
   return { height, keyboard: keyboard > 80 ? keyboard : 0 };
 }
 
-/** The pointer-drag state of a sheet. */
-interface DragState {
-  readonly id: number;
-  readonly startY: number;
-  readonly startHeight: number;
-  /** `true` once the drag moves the sheet; `false` while it may still be a content scroll. */
-  sheet: boolean;
-  readonly inScroller: boolean;
-  height: number;
-  readonly velocity: VelocityTracker;
-}
+/** Explicit pointer-drag state of a sheet. */
+type SheetDragState =
+  | { readonly phase: "idle" }
+  | {
+    readonly phase: "pending-scroll";
+    readonly id: number;
+    readonly startY: number;
+    readonly startHeight: number;
+    height: number;
+    readonly velocity: VelocityTracker;
+  }
+  | {
+    readonly phase: "dragging";
+    readonly id: number;
+    readonly startY: number;
+    readonly startHeight: number;
+    height: number;
+    captured: boolean;
+    readonly velocity: VelocityTracker;
+  };
 
 /** What {@linkcode attachSheetDrag} needs from the sheet. */
 export interface SheetDragHost {
@@ -138,52 +147,92 @@ interface PointerLike {
 /** The sheet's panel or scroller, as the drag uses it. */
 interface DragTarget extends ListenerTarget {
   contains?(node: unknown): boolean;
+  setPointerCapture?(id: number): void;
+  releasePointerCapture?(id: number): void;
 }
 
-/** A pointer-down's drag, or `null` for a non-primary button. */
+/** A pointer-down's drag state, or `"idle"` for a non-primary button. */
 function startDrag(
   e: PointerLike,
   host: SheetDragHost,
   scroller: DragTarget | null,
-): DragState | null {
-  if (e.button !== undefined && e.button !== 0) return null;
+): SheetDragState {
+  if (e.button !== undefined && e.button !== 0) return { phase: "idle" };
   const { height } = host.metrics();
   const inScroller = !!scroller?.contains?.(e.target);
   const velocity = new VelocityTracker();
   velocity.add(e.timeStamp ?? Date.now(), 0, e.clientY);
   // Below the largest detent every drag moves the sheet (it expands before scrolling).
-  const sheet = !(inScroller && host.atLargest());
+  if (inScroller && host.atLargest()) {
+    return {
+      phase: "pending-scroll",
+      id: e.pointerId,
+      startY: e.clientY,
+      startHeight: height,
+      height,
+      velocity,
+    };
+  }
   return {
+    phase: "dragging",
     id: e.pointerId,
     startY: e.clientY,
     startHeight: height,
-    sheet,
-    inScroller,
     height,
+    captured: false,
     velocity,
   };
 }
 
+/** Capture the pointer on `panel` once the drag actually moves the sheet (never on bare clicks). */
+function captureDragPointer(
+  panel: DragTarget,
+  drag: Extract<SheetDragState, { phase: "dragging" }>,
+): void {
+  if (drag.captured) return;
+  drag.captured = true;
+  try {
+    panel.setPointerCapture?.(drag.id);
+  } catch { /* pointer gone or non-capturable */ }
+}
+
 /**
- * Advance `drag` to a pointer move; returns `false` once the drag turned out to be the
- * content's own scroll (so it is dropped).
+ * Advance `drag` to a pointer move; returns the next drag state (`{ phase: "idle" }` once
+ * the gesture turned out to be the content's own scroll).
  */
-function moveDrag(drag: DragState, e: PointerLike, host: SheetDragHost): boolean {
+function moveDrag(
+  drag: Exclude<SheetDragState, { phase: "idle" }>,
+  e: PointerLike,
+  panel: DragTarget,
+  host: SheetDragHost,
+): SheetDragState {
   const dy = e.clientY - drag.startY;
   drag.velocity.add(e.timeStamp ?? Date.now(), 0, e.clientY);
-  if (!drag.sheet) {
+  let active: Extract<SheetDragState, { phase: "dragging" }>;
+  if (drag.phase === "pending-scroll") {
     // At the largest detent, over the content: a downward drag from the top moves the sheet;
     // anything else is the content's own scroll.
-    if (Math.abs(dy) < 6) return true;
-    if (!(dy > 0 && host.scrollerAtTop())) return false;
-    drag.sheet = true;
+    if (Math.abs(dy) < 6) return drag;
+    if (!(dy > 0 && host.scrollerAtTop())) return { phase: "idle" };
+    active = {
+      phase: "dragging",
+      id: drag.id,
+      startY: drag.startY,
+      startHeight: drag.startHeight,
+      height: drag.height,
+      captured: false,
+      velocity: drag.velocity,
+    };
+  } else {
+    active = drag;
   }
+  if (Math.abs(dy) >= 4) captureDragPointer(panel, active);
   const { heights } = host.metrics();
-  const max = heights[heights.length - 1] ?? drag.startHeight;
-  const next = drag.startHeight - dy;
-  drag.height = Math.max(0, next > max ? max + rubberband(next - max, max) : next);
-  host.follow(drag.height);
-  return true;
+  const max = heights[heights.length - 1] ?? active.startHeight;
+  const next = active.startHeight - dy;
+  active.height = Math.max(0, next > max ? max + rubberband(next - max, max) : next);
+  host.follow(active.height);
+  return active;
 }
 
 /**
@@ -198,20 +247,30 @@ export function attachSheetDrag(
   scroller: DragTarget | null,
   host: SheetDragHost,
 ): () => void {
-  let drag: DragState | null = null;
-  const mine = (e: PointerLike) => drag !== null && e.pointerId === drag.id;
+  let drag: SheetDragState = { phase: "idle" };
+  const mine = (e: PointerLike): boolean => drag.phase !== "idle" && e.pointerId === drag.id;
+  const releaseCapture = (state: SheetDragState) => {
+    if (state.phase === "dragging" && state.captured) {
+      try {
+        panel.releasePointerCapture?.(state.id);
+      } catch { /* already released */ }
+    }
+  };
   /** End the drag; a sheet drag settles where `settle` says. */
-  const end = (settle: (d: DragState) => number | "dismiss") => {
-    const ended = drag!;
-    drag = null;
-    if (ended.sheet) host.release(settle(ended), ended.height);
+  const end = (
+    settle: (d: Extract<SheetDragState, { phase: "dragging" }>) => number | "dismiss",
+  ) => {
+    const ended = drag;
+    drag = { phase: "idle" };
+    releaseCapture(ended);
+    if (ended.phase === "dragging") host.release(settle(ended), ended.height);
   };
   const offPanel = listenAll(panel, {
     pointerdown: (e: PointerLike) => {
-      if (!drag) drag = startDrag(e, host, scroller);
+      if (drag.phase === "idle") drag = startDrag(e, host, scroller);
     },
     pointermove: (e: PointerLike) => {
-      if (mine(e) && !moveDrag(drag!, e, host)) drag = null;
+      if (drag.phase !== "idle" && e.pointerId === drag.id) drag = moveDrag(drag, e, panel, host);
     },
     pointerup: (e: PointerLike) => {
       if (!mine(e)) return;
@@ -228,11 +287,13 @@ export function attachSheetDrag(
   const offScroller = scroller
     ? listenAll(scroller, {
       touchmove: (e: { cancelable?: boolean; preventDefault?(): void }) => {
-        if (drag?.sheet && e.cancelable !== false) e.preventDefault?.();
+        if (drag.phase === "dragging" && e.cancelable !== false) e.preventDefault?.();
       },
     })
     : () => {};
   return () => {
+    releaseCapture(drag);
+    drag = { phase: "idle" };
     offPanel();
     offScroller();
   };
@@ -240,21 +301,44 @@ export function attachSheetDrag(
 
 /** The open sheets' roots, newest last (the newest one is the modal layer). */
 let openSheets: Element[] | null = null;
+/** Elements we marked `inert` → the set of open sheet roots keeping each one inert. */
+const inertOwners = new WeakMap<Element, Set<Element>>();
 
 /**
  * Mark every sibling of `root` under `<body>` inert (and hidden from assistive technology)
- * while it is open; returns the undo, which releases only what this call set.
+ * while it is open; returns the undo. Ref-counted per sibling so nested sheets closing in
+ * non-LIFO order keep shared background siblings inert until the last sheet closes, and
+ * app-owned `inert` attributes are never cleared.
  */
 function inertSiblings(root: Element): () => void {
-  const touched: Element[] = [];
+  const owned: Element[] = [];
   for (const el of Array.from(root.parentElement?.children ?? [])) {
-    if (el === root || el.hasAttribute("inert") || el.tagName === "SCRIPT") continue;
-    el.setAttribute("inert", "");
-    touched.push(el);
+    if (el === root || el.tagName === "SCRIPT") continue;
+    let owners = inertOwners.get(el);
+    if (!owners) {
+      // Leave elements that were already marked `inert` by the application untouched.
+      if (el.hasAttribute("inert")) continue;
+      owners = new Set();
+      inertOwners.set(el, owners);
+      el.setAttribute("inert", "");
+    }
+    owners.add(root);
+    owned.push(el);
   }
   (openSheets ??= []).push(root);
+  let released = false;
   return () => {
-    for (const el of touched) el.removeAttribute("inert");
+    if (released) return;
+    released = true;
+    for (const el of owned) {
+      const owners = inertOwners.get(el);
+      if (!owners) continue;
+      owners.delete(root);
+      if (owners.size === 0) {
+        inertOwners.delete(el);
+        el.removeAttribute("inert");
+      }
+    }
     openSheets = (openSheets ?? []).filter((r) => r !== root);
   };
 }
@@ -328,13 +412,59 @@ function placeSheet(els: SheetEls, g: Geometry, h: number): void {
   if (els.backdrop?.style) els.backdrop.style.opacity = String(dimFor(h, g));
 }
 
-/** Slide the panel from `from` px visible to rest at `to`, then run `done`. */
-function slideSheet(els: SheetEls, g: Geometry, from: number, to: number, done?: () => void): void {
+/** A running sheet slide animation (panel + backdrop WAAPI handles). */
+interface SheetSlideHandle {
+  readonly hasWaapi: boolean;
+  readonly finished: Promise<void>;
+  cancel(): void;
+}
+
+/** Explicit lifecycle of a sheet's animations and drag-to-dismiss handoff. */
+type SheetLifecycle =
+  | { readonly kind: "idle" }
+  | { readonly kind: "entering"; readonly gen: number; readonly anim: SheetSlideHandle }
+  | { readonly kind: "open" }
+  | {
+    readonly kind: "drag-dismissing";
+    readonly gen: number;
+    readonly anim: SheetSlideHandle;
+    finished: boolean;
+    refusalTimer?: ReturnType<typeof setTimeout>;
+  }
+  | { readonly kind: "closing"; readonly gen: number; readonly anim: SheetSlideHandle };
+
+/** Mutable animation controller shared between motion and drag hooks. */
+interface SheetMotionRt {
+  gen: number;
+  entered: boolean;
+  unmounted: boolean;
+  lifecycle: SheetLifecycle;
+  activeAnim: SheetSlideHandle | null;
+}
+
+/** Cancel any active slide animation and refusal timer on `rt`. */
+function cancelSheetMotion(rt: SheetMotionRt): void {
+  if (rt.lifecycle.kind === "drag-dismissing" && rt.lifecycle.refusalTimer !== undefined) {
+    clearTimeout(rt.lifecycle.refusalTimer);
+    rt.lifecycle.refusalTimer = undefined;
+  }
+  rt.activeAnim?.cancel();
+  rt.activeAnim = null;
+}
+
+/** Slide the panel from `from` px visible to rest at `to`, returning a cancellable handle. */
+function slideSheet(
+  els: SheetEls,
+  g: Geometry,
+  from: number,
+  to: number,
+  done?: () => void,
+): SheetSlideHandle {
   placeSheet(els, g, to);
   const panel = els.panel as (HTMLElement & Partial<Animatable>) | null;
   if (!panel || typeof panel.animate !== "function" || Math.abs(from - to) <= 0.5) {
     done?.();
-    return;
+    return { hasWaapi: false, finished: Promise.resolve(), cancel: () => {} };
   }
   const reduced = prefersReducedMotion();
   const timing = { duration: reduced ? 150 : DURATION, easing: EASING };
@@ -343,11 +473,28 @@ function slideSheet(els: SheetEls, g: Geometry, from: number, to: number, done?:
     { transform: `translateY(${Math.max(0, g.max - to)}px)` },
   ];
   const anim = panel.animate(frames, timing);
-  (els.backdrop as Partial<Animatable> | null)?.animate?.(
+  const bgAnim = (els.backdrop as Partial<Animatable> | null)?.animate?.(
     [{ opacity: dimFor(from, g) }, { opacity: dimFor(to, g) }],
     timing,
   );
-  anim.finished.then(() => done?.(), () => done?.());
+  let cancelled = false;
+  const finished = anim.finished.then(
+    () => {
+      if (!cancelled) done?.();
+    },
+    () => {
+      if (!cancelled) done?.();
+    },
+  );
+  return {
+    hasWaapi: true,
+    finished,
+    cancel() {
+      cancelled = true;
+      anim.cancel();
+      bgAnim?.cancel();
+    },
+  };
 }
 
 /** The detent heights and where the sheet rests, from the props and the viewport. */
@@ -388,29 +535,62 @@ function useSheetMotion(
   els: SheetEls,
   geo: { current: Geometry },
   fit: { needed: boolean; set: (h: number) => void; grabber: boolean },
+  motion: SheetMotionRt,
   onClosed: () => void,
-): { current: boolean } {
-  const entered = useRef(false);
-  const dragged = useRef(false);
+): void {
+  useEffect(() => () => {
+    motion.unmounted = true;
+    motion.gen++;
+    cancelSheetMotion(motion);
+    motion.lifecycle = { kind: "idle" };
+  }, []);
   useLayoutEffect(() => {
     if (phase !== "open" || !mounted || !els.panel) return;
     if (fit.needed) {
       const natural = els.content?.offsetHeight ?? 0;
       fit.set(natural > 0 ? natural + (fit.grabber ? 21 : 0) : 0);
-    } else if (!entered.current) {
-      entered.current = true;
-      slideSheet(els, geo.current, 0, geo.current.height);
-    } else placeSheet(els, geo.current, geo.current.height);
+    } else if (!motion.entered || motion.lifecycle.kind === "closing") {
+      // Cancel any in-flight exit animation if re-opened mid-close.
+      const gen = ++motion.gen;
+      cancelSheetMotion(motion);
+      motion.entered = true;
+      const anim = slideSheet(els, geo.current, 0, geo.current.height, () => {
+        if (motion.gen === gen && !motion.unmounted) motion.lifecycle = { kind: "open" };
+      });
+      motion.activeAnim = anim;
+      motion.lifecycle = { kind: "entering", gen, anim };
+    } else if (motion.lifecycle.kind !== "drag-dismissing") {
+      placeSheet(els, geo.current, geo.current.height);
+    }
   });
   useLayoutEffect(() => {
     if (phase !== "closing") return;
-    entered.current = false;
-    // A drag that dismissed the sheet already carried it off.
-    const from = dragged.current ? 0 : geo.current.height;
-    dragged.current = false;
-    slideSheet(els, geo.current, from, 0, onClosed);
+    motion.entered = false;
+    if (motion.lifecycle.kind === "drag-dismissing") {
+      const dd = motion.lifecycle;
+      if (dd.refusalTimer !== undefined) {
+        clearTimeout(dd.refusalTimer);
+        dd.refusalTimer = undefined;
+      }
+      const gen = dd.gen;
+      motion.lifecycle = { kind: "closing", gen, anim: dd.anim };
+      if (dd.finished) {
+        if (motion.gen === gen && !motion.unmounted) onClosed();
+      } else {
+        dd.anim.finished.then(() => {
+          if (motion.gen === gen && !motion.unmounted) onClosed();
+        });
+      }
+      return;
+    }
+    const gen = ++motion.gen;
+    cancelSheetMotion(motion);
+    const anim = slideSheet(els, geo.current, geo.current.height, 0, () => {
+      if (motion.gen === gen && !motion.unmounted) onClosed();
+    });
+    motion.activeAnim = anim;
+    motion.lifecycle = { kind: "closing", gen, anim };
   }, [phase]);
-  return dragged;
 }
 
 /** While open: the rest of the page inert, focus inside, Tab trapped, Escape dismisses. */
@@ -513,12 +693,12 @@ interface SheetCtl {
   readonly geo: { current: Geometry };
   readonly dismiss: () => void;
   readonly settleAt: (index: number, from: number) => void;
-  readonly dragged: { current: boolean };
+  readonly motion: SheetMotionRt;
 }
 
 /** The drag, attached while the sheet is open. */
 function useSheetDrag(c: SheetCtl, mounted: boolean): void {
-  const { els, geo } = c;
+  const { els, geo, motion } = c;
   useEffect(() => {
     if (c.phase !== "open" || !els.panel) return;
     return attachSheetDrag(els.panel, els.scroll, {
@@ -528,12 +708,45 @@ function useSheetDrag(c: SheetCtl, mounted: boolean): void {
       follow: (h) => placeSheet(els, geo.current, h),
       release: (result, from) => {
         if (result !== "dismiss") return c.settleAt(result, from);
-        c.dragged.current = true;
-        slideSheet(els, geo.current, from, 0);
+        const gen = ++motion.gen;
+        cancelSheetMotion(motion);
+        const anim = slideSheet(els, geo.current, from, 0);
+        motion.activeAnim = anim;
+        const dd: Extract<SheetLifecycle, { kind: "drag-dismissing" }> = {
+          kind: "drag-dismissing",
+          gen,
+          anim,
+          finished: !anim.hasWaapi,
+        };
+        motion.lifecycle = dd;
+        const restoreIfRefused = () => {
+          if (motion.unmounted || motion.lifecycle !== dd) return;
+          const rGen = ++motion.gen;
+          cancelSheetMotion(motion);
+          const back = slideSheet(els, geo.current, 0, geo.current.height, () => {
+            if (motion.gen === rGen && !motion.unmounted) motion.lifecycle = { kind: "open" };
+          });
+          motion.activeAnim = back;
+          motion.lifecycle = { kind: "entering", gen: rGen, anim: back };
+        };
+        if (anim.hasWaapi) {
+          anim.finished.then(() => {
+            dd.finished = true;
+            // If the parent still kept `open={true}` after the exit slide finished, restore it.
+            restoreIfRefused();
+          });
+        } else {
+          // Without WAAPI, give a controlled parent a tick to flip `open` to `false` before
+          // deciding the dismissal was refused.
+          dd.refusalTimer = setTimeout(() => {
+            dd.refusalTimer = undefined;
+            restoreIfRefused();
+          }, 50);
+        }
         c.dismiss();
       },
     });
-  }, [c.phase, mounted, geo.current.index]);
+  }, [c.phase, mounted]);
 }
 
 /** The backdrop: dims the page; a tap dismisses. */
@@ -608,6 +821,7 @@ function sheetActions(
   els: SheetEls,
   geo: { current: Geometry },
   latest: { current: SheetProps },
+  motion: SheetMotionRt,
   setDetent: (index: number) => void,
 ): { dismiss: () => void; settleAt: (index: number, from: number) => void } {
   return {
@@ -615,7 +829,10 @@ function sheetActions(
       if (geo.current.dismissible) latest.current.onOpenChange?.(false);
     },
     settleAt: (index, from) => {
-      slideSheet(els, geo.current, from, geo.current.heights[index]);
+      motion.gen++;
+      cancelSheetMotion(motion);
+      motion.activeAnim = slideSheet(els, geo.current, from, geo.current.heights[index]);
+      motion.lifecycle = { kind: "open" };
       if (index === geo.current.index) return;
       setDetent(index);
       latest.current.onDetentChange?.(index);
@@ -695,14 +912,21 @@ export function Sheet(props: SheetProps): VNode {
   const geo = useRef<Geometry>(null as unknown as Geometry);
   geo.current = useGeometry(props, st.detent, st.content);
 
-  const { dismiss, settleAt } = sheetActions(els, geo, latest, st.setDetent);
+  const motion = useRef<SheetMotionRt>({
+    gen: 0,
+    entered: false,
+    unmounted: false,
+    lifecycle: { kind: "idle" },
+    activeAnim: null,
+  }).current;
+  const { dismiss, settleAt } = sheetActions(els, geo, latest, motion, st.setDetent);
   const onClosed = () => {
     st.setPresent(false);
     latest.current.onExitComplete?.();
   };
   const fit = fitOf(props, st.content, st.setContent);
-  const dragged = useSheetMotion(phase, st.mounted, els, geo, fit, onClosed);
-  const ctl: SheetCtl = { props, phase, els, geo, dismiss, settleAt, dragged };
+  useSheetMotion(phase, st.mounted, els, geo, fit, motion, onClosed);
+  const ctl: SheetCtl = { props, phase, els, geo, dismiss, settleAt, motion };
   useModality(phase, st.mounted, els, props.portal === false, dismiss);
   useSheetBack(phase, geo, dismiss);
   useSheetDrag(ctl, st.mounted);

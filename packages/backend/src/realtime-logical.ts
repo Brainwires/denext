@@ -346,6 +346,7 @@ export class LogicalSource {
   readonly #slot = `denext_rt_${crypto.randomUUID().replaceAll("-", "").slice(0, 20)}`;
   #conn: Reserved | null = null;
   #stopped = false;
+  #opening: Promise<void> | null = null;
   #loop: Promise<void> | null = null;
   #wake: (() => void) | null = null;
   /** Reads made (diagnostics). */
@@ -359,21 +360,47 @@ export class LogicalSource {
 
   /** Open the slot, then read it until stopped. Resolves once the slot exists. */
   async start(): Promise<void> {
-    await this.#open();
+    if (this.#stopped) return;
+    const opening = this.#open();
+    this.#opening = opening;
+    try {
+      await opening;
+    } finally {
+      if (this.#opening === opening) this.#opening = null;
+    }
+    if (this.#stopped) {
+      const conn = this.#conn;
+      this.#conn = null;
+      if (conn) await this.#retire(conn);
+      return;
+    }
     this.#loop = inRoot(() => this.#run());
   }
 
   /** Reserve a connection and create the temporary slot on it. */
   async #open(): Promise<void> {
+    if (this.#stopped) return;
     const sql = this.#options.client();
     if (typeof sql.reserve !== "function") throw new LogicalUnsupportedError("no reserve()");
     const conn = await sql.reserve() as Reserved;
+    if (this.#stopped) {
+      await this.#retire(conn);
+      return;
+    }
     try {
       const [level] = await conn.unsafe<{ wal_level: string }>("show wal_level");
       if (level?.wal_level !== "logical") {
         throw new LogicalUnsupportedError(`wal_level is ${level?.wal_level ?? "unknown"}`);
       }
+      if (this.#stopped) {
+        await this.#retire(conn);
+        return;
+      }
       await conn.unsafe("set TimeZone = 'UTC'");
+      if (this.#stopped) {
+        await this.#retire(conn);
+        return;
+      }
       await conn.unsafe(
         "select pg_create_logical_replication_slot($1, 'pgoutput', true)",
         [this.#slot],
@@ -382,6 +409,10 @@ export class LogicalSource {
       await this.#retire(conn);
       if (error instanceof LogicalUnsupportedError) throw error;
       throw new LogicalUnsupportedError((error as Error).message);
+    }
+    if (this.#stopped) {
+      await this.#retire(conn);
+      return;
     }
     this.#decoder.reset();
     this.#conn = conn;
@@ -473,6 +504,7 @@ export class LogicalSource {
     // A loop asleep on an unref'd timer would otherwise keep stop() waiting with nothing else
     // alive to fire it.
     this.#wake?.();
+    await this.#opening?.catch(() => {});
     await this.#loop?.catch(() => {});
     const conn = this.#conn;
     this.#conn = null;

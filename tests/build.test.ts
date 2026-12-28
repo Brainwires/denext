@@ -263,7 +263,12 @@ Deno.test("generateRouteEntry: provideLayoutSegments is omitted when usesLayoutS
   );
   const off = generateRouteEntry(route, { usesLayoutSegments: false });
   assert(!off.includes("provideLayoutSegments"), "omitted when usesLayoutSegments is false");
-  assertStringIncludes(off, 'import { startClient } from "denext/client-runtime";');
+  assertStringIncludes(off, 'import { startClient, layoutScope } from "denext/client-runtime";');
+  assertStringIncludes(off, "h(layoutScope, { children: tree })");
+  const noLayout = generateRouteEntry({ ...route, layoutChain: [], layoutDepths: [] }, {
+    usesLayoutSegments: false,
+  });
+  assertStringIncludes(noLayout, 'import { startClient } from "denext/client-runtime";');
 });
 
 Deno.test("appUsesImageBlur: a blur placeholder or blurDataURL in code, not an input's placeholder", async () => {
