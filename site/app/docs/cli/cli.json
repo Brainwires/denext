@@ -160,10 +160,21 @@
           "description": "Also compile the app's server into one executable (deno compile on the toolchain)"
         },
         {
+          "name": "cloud",
+          "type": "boolean",
+          "description": "Run a remote platform build on Denext Cloud (--target ios|android|macos|windows|linux)"
+        },
+        {
+          "name": "app",
+          "type": "string",
+          "valueName": "<slug>",
+          "description": "With --cloud: Denext Cloud app slug (default: project directory name)"
+        },
+        {
           "name": "target",
           "type": "string",
-          "valueName": "<triple>",
-          "description": "With --compile: the target (x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-apple-darwin, aarch64-apple-darwin, x86_64-pc-windows-msvc, aarch64-pc-windows-msvc; default: this machine)"
+          "valueName": "<target>",
+          "description": "With --compile: the triple (x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-apple-darwin, aarch64-apple-darwin, x86_64-pc-windows-msvc, aarch64-pc-windows-msvc; default: this machine). With --cloud: ios, android, macos, windows or linux"
         },
         {
           "name": "output",
@@ -400,7 +411,7 @@
       "name": "db",
       "summary": "Migrate, roll back, push, reset, seed, diff, lint, inspect and test the app's database",
       "usage": "denext db <action> [args...] [options]",
-      "description": "Usage: denext db <action> [flags]\n\nPostgres or SQLite:\n  migrate     Apply the pending migrations (= denext migration up; --to, --include-all)\n  rollback    Revert the newest applied migrations (= migration down; --steps, --to,\n              --force-reset --yes)\n  status      Local and applied migrations (= migration list; --json)\n  push        @denext/backend's migrations, then the app's (--dry-run, --include-seed)\n  reset       Drop the app's tables, re-apply everything, then seed (--yes; --version, --no-seed)\n  seed        Run supabase/seed.sql (or seed.sql), then create the config's buckets\n  link        Check a remote Postgres URL and store it in .env for --linked (--url)\n\nPostgres, through @denext/backend (backend({ postgres })):\n  diff        DDL for what the database has that the migrations do not (--schema, --file <name>)\n  pull [name] The database's schema as a new migration (like `supabase db pull`)\n  dump        pg_dump the database (--data-only, --schema, --file <path>)\n  lint        plpgsql_check when installed, plus checks for RLS, search_path and grants\n              (--schema, --level warning|error, --fail-on none|warning|error; --json)\n  inspect <report>  bloat | blocking | cache-hit | calls | index-usage | locks |\n              long-running-queries | outliers | replication-slots | role-connections |\n              seq-scans | table-sizes | total-index-size | unused-indexes | vacuum-stats …\n  test [files]  Run pgTAP tests (supabase/tests/**/*.sql; needs the pgtap extension)\n  types       TypeScript types for the database (--schema, --file <path>; `denext gen types`)\n\nThe database is the project's own, or --db-url <url> / --linked (see `denext db link`).",
+      "description": "Usage: denext db <action> [flags]\n\nPostgres or SQLite:\n  migrate     Apply the pending migrations (= denext migration up; --to, --include-all)\n  rollback    Revert the newest applied migrations (= migration down; --steps, --to,\n              --force-reset --yes)\n  status      Local and applied migrations (= migration list; --json)\n  push        @denext/backend's migrations, then the app's (--dry-run, --include-seed)\n  reset       Drop the app's tables, re-apply everything, then seed (--yes; --version, --no-seed)\n  seed        Run supabase/seed.sql (or seed.sql), then create the config's buckets\n  link        Check a remote Postgres URL and store it in .env for --linked (--url)\n\nPostgres, through @denext/backend (backend({ postgres })):\n  diff        DDL for what the database has that the migrations do not (--schema, --file <name>)\n  pull [name] The database's schema as a new migration (like `supabase db pull`)\n  dump        pg_dump the database (--data-only, --schema, --file <path>)\n  lint        plpgsql_check when installed, plus checks for RLS, search_path and grants\n              (--schema, --level warning|error, --fail-on none|warning|error; --json)\n  inspect <report>  bloat | blocking | cache-hit | calls | index-usage | locks |\n              long-running-queries | outliers | replication-slots | role-connections |\n              seq-scans | table-sizes | total-index-size | unused-indexes | vacuum-stats …\n  test [files]  Run pgTAP tests (supabase/tests/**/*.sql; needs the pgtap extension)\n  types       TypeScript types for the database (--schema, --file <path>; `denext gen types`)\n\nDenext Cloud managed database:\n  backup      Create a database snapshot (--label <name>, --app <slug>)\n  snapshots   List database snapshots for an app (--app <slug>)\n  restore     Restore from a snapshot or point-in-time timestamp (--snapshot <id> | --timestamp <iso>, --app <slug>)\n\nThe database is the project's own, or --db-url <url> / --linked (see `denext db link`).",
       "flags": [
         {
           "name": "dry-run",
@@ -524,6 +535,30 @@
           "type": "string",
           "valueName": "<none|warning|error>",
           "description": "lint: exit 1 at this level (default error)"
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "valueName": "<name>",
+          "description": "backup: optional label for the Denext Cloud DB snapshot"
+        },
+        {
+          "name": "snapshot",
+          "type": "string",
+          "valueName": "<id>",
+          "description": "restore: Denext Cloud DB snapshot ID to restore from"
+        },
+        {
+          "name": "timestamp",
+          "type": "string",
+          "valueName": "<iso>",
+          "description": "restore: ISO-8601 point-in-time timestamp to restore to (Team plan)"
+        },
+        {
+          "name": "app",
+          "type": "string",
+          "valueName": "<slug>",
+          "description": "backup / snapshots / restore: Denext Cloud app slug (default: project directory name)"
         }
       ],
       "positionals": [
@@ -531,7 +566,7 @@
           "name": "action",
           "required": true,
           "variadic": false,
-          "description": "migrate | rollback | status | push | reset | seed | link | diff | dump | pull | lint | inspect | test | types"
+          "description": "migrate | rollback | status | push | reset | seed | link | backup | snapshots | restore | diff | dump | pull | lint | inspect | test | types"
         },
         {
           "name": "args",
@@ -558,9 +593,9 @@
     },
     {
       "name": "deploy",
-      "summary": "Prepare (and push) the app for a deploy target: docker, fly, deno-deploy, …",
+      "summary": "Prepare (and push) the app for Denext Cloud or another deploy target",
       "usage": "denext deploy [action] [dir] [options]",
-      "description": "Usage: denext deploy [prepare] [dir] [--preset <name>] [--domain <host>] [--dry-run] [--force]\n\n  prepare  Run the deploy adapter's prepare: write the target's files from the deploy\n           manifest (.denext/deploy-manifest.json) the last `denext build` wrote\n  (none)   prepare, then push with the target's CLI — fly (flyctl + FLY_API_TOKEN),\n           deno-deploy (deno deploy + DENO_DEPLOY_TOKEN), docker (docker build [+ push])\n\nThe adapter is denext.config's `deploy.adapter` (presets in denext/deploy), else one a\nplugin contributed, else --preset: docker | fly | deno-deploy | generic-host | static.\n`denext build` runs the configured adapter's prepare after every build. Credentials are\nread from the environment only, and nothing is pushed without `denext deploy`.\nDeno's own `deno deploy`: `denext deno deploy`. Docs: https://denext.dev/docs/deploy#deploy-adapters",
+      "description": "Usage: denext deploy [prepare] [dir] [--preset <name>] [--preview] [--branch <name>] [--app <slug>] [--domain <host>] [--dry-run] [--force]\n\n  prepare  Run the deploy adapter's prepare: write the target's files from the deploy\n           manifest (.denext/deploy-manifest.json) the last `denext build` wrote\n  (none)   prepare, then push — Denext Cloud (cloud.denext.dev, *.denext.app) when logged in,\n           fly (flyctl + FLY_API_TOKEN), or docker (docker build [+ push])\n\nThe adapter is denext.config's `deploy.adapter` (presets in denext/deploy), else one a\nplugin contributed, else Denext Cloud when logged in (`denext login`), else --preset:\ndenext-cloud | docker | fly | deno-deploy | generic-host | static.\n`denext build` runs the configured adapter's prepare after every build. Nothing is pushed\nwithout `denext deploy`. Docs: https://denext.dev/docs/deploy#deploy-adapters",
       "flags": [
         {
           "name": "preset",
@@ -573,6 +608,23 @@
           "type": "string",
           "valueName": "<host>",
           "description": "The public domain, for --preset generic-host (its unit, nginx and Caddy files)"
+        },
+        {
+          "name": "preview",
+          "type": "boolean",
+          "description": "Deploy as a branch preview (<slug>-<branch>.denext.app) on Denext Cloud"
+        },
+        {
+          "name": "branch",
+          "type": "string",
+          "valueName": "<name>",
+          "description": "Branch name recorded on the Denext Cloud deployment (and preview URL)"
+        },
+        {
+          "name": "app",
+          "type": "string",
+          "valueName": "<slug>",
+          "description": "Denext Cloud app slug override (<slug>.denext.app; default: project directory name)"
         },
         {
           "name": "dry-run",
@@ -911,6 +963,34 @@
       ]
     },
     {
+      "name": "domains",
+      "summary": "Manage custom domains on Denext Cloud (ls, add, verify, rm)",
+      "usage": "denext domains [action] [host] [options]",
+      "description": "Usage: denext domains <ls | add <host> | verify <host> | rm <host>> [--app <slug>]\n\n  ls             List custom domains attached to the app\n  add <host>     Register a custom domain and print its DNS TXT verification record\n  verify <host>  Verify DNS TXT ownership for a pending custom domain\n  rm <host>      Remove a custom domain from the app",
+      "flags": [
+        {
+          "name": "app",
+          "type": "string",
+          "valueName": "<slug>",
+          "description": "Denext Cloud app slug (default: project directory name)"
+        }
+      ],
+      "positionals": [
+        {
+          "name": "action",
+          "required": false,
+          "variadic": false,
+          "description": "ls | add | verify | rm (default: ls)"
+        },
+        {
+          "name": "host",
+          "required": false,
+          "variadic": false,
+          "description": "add / verify / rm: custom domain hostname"
+        }
+      ]
+    },
+    {
       "name": "drive",
       "summary": "Drive a running web, desktop, Android, or iOS app over CDP/inspector",
       "usage": "denext drive <target> <action> [args...] [options]",
@@ -1090,6 +1170,34 @@
           "required": false,
           "variadic": true,
           "description": "Action arguments (e.g. @ref / selector / text)"
+        }
+      ]
+    },
+    {
+      "name": "env",
+      "summary": "Manage encrypted Denext Cloud environment variables (ls, set, rm)",
+      "usage": "denext env [action] [args...] [options]",
+      "description": "Usage: denext env <ls | set KEY=VALUE... | rm KEY> [--app <slug>]\n\n  ls              List variable keys configured on the app\n  set KEY=VALUE   Encrypt and store one or more environment variables\n  rm KEY          Remove an environment variable",
+      "flags": [
+        {
+          "name": "app",
+          "type": "string",
+          "valueName": "<slug>",
+          "description": "Denext Cloud app slug (default: project directory name)"
+        }
+      ],
+      "positionals": [
+        {
+          "name": "action",
+          "required": false,
+          "variadic": false,
+          "description": "ls | set | rm (default: ls)"
+        },
+        {
+          "name": "args",
+          "required": false,
+          "variadic": true,
+          "description": "set: KEY=VALUE...; rm: KEY"
         }
       ]
     },
@@ -1583,6 +1691,62 @@
           "description": "Files/dirs to lint (default: project)"
         }
       ]
+    },
+    {
+      "name": "login",
+      "summary": "Authenticate the CLI with Denext Cloud (cloud.denext.dev)",
+      "usage": "denext login [options]",
+      "description": "Usage: denext login [--api-url <url>] [--token <token>]\n\nStarts an RFC 8628 device-code login flow against Denext Cloud, prints the user code\nand verification URL, and saves the scoped API token to ~/.config/denext/credentials.json\n(mode 0600). With --token, verifies the token via /v1/whoami and stores it directly.",
+      "flags": [
+        {
+          "name": "api-url",
+          "type": "string",
+          "valueName": "<url>",
+          "description": "Denext Cloud API origin (default: https://cloud.denext.dev or $DENEXT_CLOUD_URL)"
+        },
+        {
+          "name": "token",
+          "type": "string",
+          "valueName": "<token>",
+          "description": "Store an existing Denext Cloud API token directly (verified via /v1/whoami)"
+        }
+      ],
+      "positionals": []
+    },
+    {
+      "name": "logout",
+      "summary": "Sign out of Denext Cloud and remove stored CLI credentials",
+      "usage": "denext logout",
+      "description": "Usage: denext logout\n\nClears ~/.config/denext/credentials.json.",
+      "flags": [],
+      "positionals": []
+    },
+    {
+      "name": "logs",
+      "summary": "Stream deployment logs from Denext Cloud",
+      "usage": "denext logs [options]",
+      "description": "Usage: denext logs [--follow] [--deployment <id>] [--app <slug>]",
+      "flags": [
+        {
+          "name": "follow",
+          "alias": "f",
+          "type": "boolean",
+          "description": "Stream live log output via SSE"
+        },
+        {
+          "name": "deployment",
+          "type": "string",
+          "valueName": "<id>",
+          "description": "Deployment ID (default: latest deployment for the app)"
+        },
+        {
+          "name": "app",
+          "type": "string",
+          "valueName": "<slug>",
+          "description": "Denext Cloud app slug (default: project directory name)"
+        }
+      ],
+      "positionals": []
     },
     {
       "name": "mcp",
@@ -2161,7 +2325,7 @@
       "name": "ota",
       "summary": "Over-the-air UI manifest for Capacitor apps",
       "usage": "denext ota <action> [path] [options]",
-      "description": "  denext ota manifest out     Write out/_denext/ota.json (paths, SHA-256s, sizes, version)\n  denext ota manifest out --required --notes \"Fixes sign-in\"\n                              Also mark the UI required and attach release notes\n  denext ota manifest out --sign ota.key\n                              Also sign it (or set DENEXT_OTA_SIGNING_KEY to the PEM);\n                              signing stamps --sequence (default: the Unix time) so apps\n                              refuse an older release, and an expiry (default 30 days;\n                              --expires-in <days> / --expires-at <rfc3339>) after which\n                              apps refuse it (code expired; re-sign before then), and\n                              --min-native <build> refuses app binaries older than that\n                              build number\n  denext ota manifest out --native-fingerprint auto --dir .\n                              Also stamp the native fingerprint of the Capacitor project at\n                              --dir; a binary embedding another one (`denext mobile\n                              fingerprint --write`) refuses it (code native_mismatch)\n  denext ota manifest out --platform ios\n                              Name the target the export was built for (`denext export\n                              --platform ios` stamps it already); a shell of another target\n                              refuses it (code platform_mismatch)\n  denext ota keygen ota.key   Write a P-256 signing key (0600) and ota.key.pub\n  denext ota channel beta releases/2026-09-27\n                              Point channel beta at an export (ota-channels.json, --file)\n  denext ota promote --channel beta --to production --percent 20\n                              Roll beta's release out to 20% of production's devices\n  denext ota promote --channel beta --to production\n                              Make it production's release (100%; ends the rollout)\n  denext ota promote --to production --halt\n                              Stop production's rollout; its stable release stays\n\n  Run it after anything that changes the export (e.g. swapping brand icons in), and before\n  `cap sync`, so the bundled UI and the served UI carry the right version. `spa.ota: true`\n  makes `denext export` write it for you. `*.gz` files are never listed. `--required` and\n  `--notes` feed the app's own update prompt (prepareUiUpdate in denext/mobile); they are\n  not part of the version, but the signature covers them. An app whose binary embeds the\n  public key (`denext mobile add-ota --public-key ota.key.pub`) refuses an unsigned or\n  wrongly signed manifest; one without a key refuses plain http beyond loopback. Signing\n  protects integrity only: over plain http the headers (bearer tokens) are visible on the\n  network. `keygen --force` rotates the key, which breaks OTA for every installed binary\n  that embeds the old public key.",
+      "description": "  denext ota manifest out     Write out/_denext/ota.json (paths, SHA-256s, sizes, version)\n  denext ota manifest out --required --notes \"Fixes sign-in\"\n                              Also mark the UI required and attach release notes\n  denext ota manifest out --sign ota.key\n                              Also sign it (or set DENEXT_OTA_SIGNING_KEY to the PEM);\n                              signing stamps --sequence (default: the Unix time) so apps\n                              refuse an older release, and an expiry (default 30 days;\n                              --expires-in <days> / --expires-at <rfc3339>) after which\n                              apps refuse it (code expired; re-sign before then), and\n                              --min-native <build> refuses app binaries older than that\n                              build number\n  denext ota manifest out --native-fingerprint auto --dir .\n                              Also stamp the native fingerprint of the Capacitor project at\n                              --dir; a binary embedding another one (`denext mobile\n                              fingerprint --write`) refuses it (code native_mismatch)\n  denext ota manifest out --platform ios\n                              Name the target the export was built for (`denext export\n                              --platform ios` stamps it already); a shell of another target\n                              refuses it (code platform_mismatch)\n  denext ota keygen ota.key   Write a P-256 signing key (0600) and ota.key.pub\n  denext ota publish --cloud [out] [--channel production] [--app <slug>]\n                              Publish a signed OTA manifest to Denext Cloud\n  denext ota channel beta releases/2026-09-27\n                              Point channel beta at an export (ota-channels.json, --file)\n  denext ota promote --channel beta --to production --percent 20\n                              Roll beta's release out to 20% of production's devices\n  denext ota promote --channel beta --to production\n                              Make it production's release (100%; ends the rollout)\n  denext ota promote --to production --halt\n                              Stop production's rollout; its stable release stays\n\n  Run it after anything that changes the export (e.g. swapping brand icons in), and before\n  `cap sync`, so the bundled UI and the served UI carry the right version. `spa.ota: true`\n  makes `denext export` write it for you. `*.gz` files are never listed. `--required` and\n  `--notes` feed the app's own update prompt (prepareUiUpdate in denext/mobile); they are\n  not part of the version, but the signature covers them. An app whose binary embeds the\n  public key (`denext mobile add-ota --public-key ota.key.pub`) refuses an unsigned or\n  wrongly signed manifest; one without a key refuses plain http beyond loopback. Signing\n  protects integrity only: over plain http the headers (bearer tokens) are visible on the\n  network. `keygen --force` rotates the key, which breaks OTA for every installed binary\n  that embeds the old public key.",
       "flags": [
         {
           "name": "required",
@@ -2234,6 +2398,23 @@
           "description": "keygen: replace existing key files (breaks OTA for binaries that embed the old public key); channel / promote: skip the signature and sequence checks"
         },
         {
+          "name": "cloud",
+          "type": "boolean",
+          "description": "publish: upload the signed OTA manifest to Denext Cloud"
+        },
+        {
+          "name": "app",
+          "type": "string",
+          "valueName": "<slug>",
+          "description": "publish --cloud: Denext Cloud app slug (default: project directory name)"
+        },
+        {
+          "name": "version",
+          "type": "string",
+          "valueName": "<ver>",
+          "description": "publish --cloud: override the release version read from _denext/ota.json"
+        },
+        {
           "name": "channel",
           "type": "string",
           "valueName": "<name>",
@@ -2274,13 +2455,13 @@
           "name": "action",
           "required": true,
           "variadic": false,
-          "description": "manifest | keygen | channel | promote"
+          "description": "manifest | keygen | channel | promote | publish"
         },
         {
           "name": "path",
           "required": false,
           "variadic": false,
-          "description": "manifest: the static export directory (e.g. out); keygen: the private key file; channel: <name> <dir>"
+          "description": "manifest / publish: the static export directory (e.g. out); keygen: the private key file; channel: <name> <dir>"
         }
       ]
     },
@@ -3017,6 +3198,14 @@
           "description": "URL(s) or route path(s) to audit (default: / against --base-url)"
         }
       ]
+    },
+    {
+      "name": "whoami",
+      "summary": "Show the signed-in Denext Cloud account, workspace, plan and quotas",
+      "usage": "denext whoami",
+      "description": "Usage: denext whoami [--json]\n\nCalls /v1/whoami and prints account and tier quotas.",
+      "flags": [],
+      "positionals": []
     }
   ],
   "projectCommands": {

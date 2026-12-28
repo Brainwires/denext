@@ -199,4 +199,5 @@ import "../ui/kit.ts";
 import "../updates/mod.ts";
 import "../virtual-masonry.ts";
 import "./command.ts";
+import "./commands/cloud-ops.ts";
 import "./self-exec.ts";

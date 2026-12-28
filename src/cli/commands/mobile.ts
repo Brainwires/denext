@@ -95,6 +95,7 @@ import {
   runInheritedCommand,
 } from "./mobile-build.ts";
 import { commandMeta } from "../command-meta.ts";
+import { runCloudOtaPublish } from "./cloud-ops.ts";
 
 /** Print `message` to stderr and exit 1. */
 function fail(message: string): never {
@@ -408,10 +409,18 @@ export const otaCommand: CommandSpec = {
     if (action === "keygen") return await otaKeygen(ctx);
     if (action === "channel") return await otaChannel(ctx);
     if (action === "promote") return await otaPromote(ctx);
+    if (action === "publish") {
+      try {
+        await runCloudOtaPublish(ctx);
+      } catch (err) {
+        fail(`denext ota publish: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      return;
+    }
     fail(
       `denext ota: unknown action "${
         action ?? ""
-      }" (expected: manifest, keygen, channel, promote).`,
+      }" (expected: manifest, keygen, channel, promote, publish).`,
     );
   },
 };

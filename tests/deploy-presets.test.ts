@@ -664,7 +664,14 @@ Deno.test("deploy runner: a dry run writes and runs nothing", async () => {
 Deno.test("deploy runner: adapter resolution and a missing deploy step", async () => {
   const { paths, manifest } = await fixtureManifest();
   try {
-    assertEquals(PRESET_NAMES, ["docker", "fly", "deno-deploy", "generic-host", "static"]);
+    assertEquals(PRESET_NAMES, [
+      "denext-cloud",
+      "docker",
+      "fly",
+      "deno-deploy",
+      "generic-host",
+      "static",
+    ]);
     for (const name of PRESET_NAMES) assertEquals(resolveDeployAdapter(paths, name)?.name, name);
     assertThrows(() => resolveDeployAdapter(paths, "vercel"), Error, "unknown deploy preset");
     assertEquals(resolveDeployAdapter(paths), null, "nothing configured");

@@ -24,6 +24,12 @@ export interface DeployFlowOptions {
   readonly preset?: string;
   /** The public domain (`--domain`), for `--preset generic-host`. */
   readonly domain?: string;
+  /** Deploy as a preview (`--preview`), for Denext Cloud. */
+  readonly preview?: boolean;
+  /** Branch label (`--branch`), for Denext Cloud. */
+  readonly branch?: string;
+  /** App slug override (`--app`), for Denext Cloud. */
+  readonly app?: string;
   /** Write and run nothing (`--dry-run`). */
   readonly dryRun?: boolean;
   /** Replace hand-edited project files too (`--force`). */
@@ -85,7 +91,12 @@ async function loadDeploy(dir: string, options: DeployFlowOptions): Promise<Load
     adapter: resolveDeployAdapter(
       paths,
       options.preset,
-      options.domain === undefined ? {} : { domain: options.domain },
+      {
+        ...(options.domain !== undefined ? { domain: options.domain } : {}),
+        ...(options.preview ? { preview: true } : {}),
+        ...(options.branch !== undefined ? { branch: options.branch } : {}),
+        ...(options.app !== undefined ? { app: options.app } : {}),
+      },
     ),
   };
 }

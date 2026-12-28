@@ -141,19 +141,34 @@ export const devCommand: CommandSpec = {
   },
 };
 
+async function handleCloudBuild(ctx: CommandContext): Promise<void> {
+  try {
+    const mod = await import(new URL("./cloud-ops.ts", import.meta.url).href) as {
+      runCloudBuild: (c: CommandContext, d: string) => Promise<void>;
+    };
+    await mod.runCloudBuild(ctx, projectDir(ctx));
+  } catch (err) {
+    console.error(`denext build --cloud: ${err instanceof Error ? err.message : String(err)}`);
+    Deno.exit(1);
+  }
+}
+
 export const buildCommand: CommandSpec = {
   ...commandMeta("build"),
   // `.denext/` is both the build dir and the artifact dir: one exclusive lock.
   locks: (ctx) => ({ projectDir: projectDir(ctx), buildDir: "exclusive" }),
   run: async (ctx) => {
     applyRawFlag(ctx);
+    if (ctx.flags.cloud === true) return await handleCloudBuild(ctx);
     const compile = ctx.flags.compile === true;
     if (
       !compile &&
       (ctx.flags.target !== undefined || ctx.flags.output !== undefined ||
         ctx.flags.sign !== undefined)
     ) {
-      fail("denext build: --target, --output and --sign go with --compile.");
+      fail(
+        "denext build: --target, --output and --sign go with --compile (or --target with --cloud).",
+      );
     }
     markBuildPhase();
     const { dir } = await appProject(ctx);

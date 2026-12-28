@@ -313,6 +313,8 @@ export const otaMeta: CommandMeta = {
     "                              --platform ios` stamps it already); a shell of another target\n" +
     "                              refuses it (code platform_mismatch)\n" +
     "  denext ota keygen ota.key   Write a P-256 signing key (0600) and ota.key.pub\n" +
+    "  denext ota publish --cloud [out] [--channel production] [--app <slug>]\n" +
+    "                              Publish a signed OTA manifest to Denext Cloud\n" +
     OTA_CHANNEL_USAGE +
     "\n" +
     "  Run it after anything that changes the export (e.g. swapping brand icons in), and before\n" +
@@ -326,11 +328,11 @@ export const otaMeta: CommandMeta = {
     "  network. `keygen --force` rotates the key, which breaks OTA for every installed binary\n" +
     "  that embeds the old public key.",
   positionals: [
-    { name: "action", help: "manifest | keygen | channel | promote", required: true },
+    { name: "action", help: "manifest | keygen | channel | promote | publish", required: true },
     {
       name: "path",
       help:
-        "manifest: the static export directory (e.g. out); keygen: the private key file; channel: <name> <dir>",
+        "manifest / publish: the static export directory (e.g. out); keygen: the private key file; channel: <name> <dir>",
     },
   ],
   flags: [
@@ -411,6 +413,23 @@ export const otaMeta: CommandMeta = {
       type: "boolean",
       help:
         "keygen: replace existing key files (breaks OTA for binaries that embed the old public key); channel / promote: skip the signature and sequence checks",
+    },
+    {
+      name: "cloud",
+      type: "boolean",
+      help: "publish: upload the signed OTA manifest to Denext Cloud",
+    },
+    {
+      name: "app",
+      type: "string",
+      valueName: "<slug>",
+      help: "publish --cloud: Denext Cloud app slug (default: project directory name)",
+    },
+    {
+      name: "version",
+      type: "string",
+      valueName: "<ver>",
+      help: "publish --cloud: override the release version read from _denext/ota.json",
     },
     ...OTA_CHANNEL_FLAGS,
   ],

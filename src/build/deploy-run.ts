@@ -8,7 +8,9 @@
 
 import { DELIMITER, dirname, isAbsolute, join } from "@std/path";
 import type { DeployAdapter, DeployContext, DeployWriteOptions } from "../deploy/adapter.ts";
+import { isLoggedInToCloud } from "../deploy/cloud-client.ts";
 import type { DeployManifest } from "../deploy/manifest.ts";
+import { denextCloud } from "../deploy/presets/denext-cloud.ts";
 import { PRESET_NAMES, presetAdapter, type PresetOverrides } from "../deploy/presets.ts";
 import { getPluginDeployAdapters } from "../plugin/mod.ts";
 import type { ProjectPaths } from "./paths.ts";
@@ -16,13 +18,28 @@ import type { ProjectPaths } from "./paths.ts";
 /** Where every adapter's output goes, under the build directory. */
 const DEPLOY_DIR = "deploy";
 
+function hasCloudOverrides(overrides: PresetOverrides): boolean {
+  return Boolean(
+    overrides.preview || overrides.branch !== undefined || overrides.app !== undefined,
+  );
+}
+
+function cloudAdapterFromOverrides(overrides: PresetOverrides): DeployAdapter {
+  return denextCloud({
+    ...(overrides.app !== undefined ? { app: overrides.app } : {}),
+    ...(overrides.preview !== undefined ? { preview: overrides.preview } : {}),
+    ...(overrides.branch !== undefined ? { branch: overrides.branch } : {}),
+  });
+}
+
 /**
  * The adapter to run: a named preset (`--preset`, with its default options), else the config's
- * `deploy.adapter`, else the first one a plugin contributed; `null` when none is configured.
+ * `deploy.adapter`, else the first one a plugin contributed, else `denextCloud()` when logged in
+ * to Denext Cloud; `null` when none is configured.
  *
  * @param paths The resolved project.
  * @param preset A preset name from `--preset`.
- * @param overrides What the CLI's flags set on the preset (`--domain`).
+ * @param overrides What the CLI's flags set on the preset (`--domain`, `--preview`, `--branch`, `--app`).
  * @returns The adapter, or `null`.
  * @throws When `preset` names no preset.
  */
@@ -46,7 +63,13 @@ export function resolveDeployAdapter(
     }
     return adapter;
   }
-  return paths.config?.deploy?.adapter ?? getPluginDeployAdapters()[0] ?? null;
+  const configured = paths.config?.deploy?.adapter ?? getPluginDeployAdapters()[0] ?? null;
+  if (configured) {
+    return configured.name === "denext-cloud" && hasCloudOverrides(overrides)
+      ? cloudAdapterFromOverrides(overrides)
+      : configured;
+  }
+  return isLoggedInToCloud() ? cloudAdapterFromOverrides(overrides) : null;
 }
 
 /** Refuse a write path that could leave its root. */

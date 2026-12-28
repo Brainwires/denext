@@ -66,10 +66,23 @@ export const buildMeta: CommandMeta = {
       help: "Also compile the app's server into one executable (deno compile on the toolchain)",
     },
     {
+      name: "cloud",
+      type: "boolean",
+      help:
+        "Run a remote platform build on Denext Cloud (--target ios|android|macos|windows|linux)",
+    },
+    {
+      name: "app",
+      type: "string",
+      valueName: "<slug>",
+      help: "With --cloud: Denext Cloud app slug (default: project directory name)",
+    },
+    {
       name: "target",
       type: "string",
-      valueName: "<triple>",
-      help: `With --compile: the target (${COMPILE_TARGETS.join(", ")}; default: this machine)`,
+      valueName: "<target>",
+      help: `With --compile: the triple (${COMPILE_TARGETS.join(", ")}; default: this machine). ` +
+        "With --cloud: ios, android, macos, windows or linux",
     },
     {
       name: "output",
