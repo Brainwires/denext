@@ -43,12 +43,18 @@ export interface UiPackage {
 
 let cached: Promise<UiPackage> | undefined;
 
+/** Resolve `@denext/ui`'s import specifier from a local checkout URL or the exact JSR sibling. */
+export function resolveUiPackageSpecifier(
+  local: string | null | undefined = checkoutFile("../../packages/ui/mod.ts", import.meta.url),
+  version: string = VERSION,
+): string {
+  return local ?? ["jsr:@denext/ui@", version].join("");
+}
+
 /** Load `@denext/ui` once (local checkout / embedded binary first, else exact JSR sibling). */
 export function loadUiPackage(): Promise<UiPackage> {
   if (!cached) {
-    const local = checkoutFile("../../packages/ui/mod.ts", import.meta.url);
-    const pkg = ["jsr:@denext/ui@", VERSION].join("");
-    cached = import(local ?? pkg) as Promise<UiPackage>;
+    cached = import(resolveUiPackageSpecifier()) as Promise<UiPackage>;
   }
   return cached;
 }
