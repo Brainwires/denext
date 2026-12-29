@@ -1845,7 +1845,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `useWindowSize(): WindowSize` — Track the viewport size, re-rendering on resize.
 - `type ValueResult<R> = [Exclude<R, Response | Err<unknown, unknown>>] extends [never] ? unknown : Exclude<R, Response | Err<unknown, unknown>>` — A defineApi handler's returned VALUE type: a returned Response carries no body type, and a returned err(...) is an error envelope, not a body.
 - `class Variable<T>` — A value scoped to an async control flow. Set it for the duration of a callback with run, read the innermost enclosing value with get.
-- `VERSION: "5.3.1"` — The denext framework version.
+- `VERSION: "5.4.0"` — The denext framework version.
 - `interface ViewabilityConfig` — React Native's ViewabilityConfig.
 - `interface ViewabilityConfigCallbackPair<T>` — A viewabilityConfigCallbackPairs entry.
 - `interface ViewableItemsChanged<T>` — What onViewableItemsChanged receives.
@@ -2906,8 +2906,8 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `type RequestOf<E> = (E extends { params: infer P } ? { params: P } : unknown) & (E extends { body: infer B } ? { body: B } : unknown) & (E extends { query: infer Q } ? TypedQuery<Q> : FreeQuery) & { headers?: HeadersInit; signal?: AbortSignal; timeoutMs?: number; dedupe?: boolean; batch?: boolean; cache?: RequestCache; next?: { revalidate?: number | false; tags?: string[] } }` — The options object for one endpoint: params/body/query are typed when the route declares them.
 - `type RequiredKeys<T> = { [K in keyof T]-?: Record<never, never> extends Pick<T, K> ? never : K }[keyof T]` — The keys of T that are required (used to decide whether the opts arg is optional).
 - `type ResponseOf<E> = E extends { response: infer R } ? R : unknown` — The awaited response type for one endpoint.
-- `interface Root` — A mounted (or hydrated) render root that can be re-rendered or torn down.
-- `interface RootOptions` — Options accepted by createRoot/hydrateRoot for React parity. identifierPrefix is wired into the root's useId scope; the three error callbacks observe error handling without changing denext's default behavior (a boundary still catches, an uncaught error still surfaces, a hydration mismatch still keeps the client render).
+- `type Root = RuntimeRoot` — A mounted (or hydrated) render root that can be re-rendered or torn down.
+- `type RootOptions = RuntimeRootOptions` — Options accepted by createRoot/hydrateRoot for React parity.
 - `interface Router` — Imperative navigation API returned by useRouter (Next.js AppRouterInstance).
 - `interface RouterNavigateOptions` — Options for Router.push / Router.replace (Next.js NavigateOptions).
 - `type SearchOutput<S> = S extends StandardSchemaV1<infer O> ? O : never` — What a Standard Schema produces from the query string — its validated output type.
@@ -3120,22 +3120,22 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `type AppImageToolRunner = (cmd: string, args: string[], env: Record<string, string>) => Promise<void>` — Runs a tool; throws on a non-zero exit.
 - `authenticator: DesktopAuthenticator` — The platform authenticator, for desktop.ts (extensions get the same one as host.authenticator): the OS verifying the user and P-256 keys the OS holds, to be a real authenticator behind the app's WebAuthn provider. Window ids are denext's ("main", "panel", an id windows.open returned). On a runtime without Deno.desktop.authenticator capabilities() reports everything false with a reason, verifyUser() resolves { result: "unavailable", reason } and the key calls reject with an unsupported DesktopCapError. No desktop add capability and no baked permission.
 - `autofillCapabilities(desktop?: unknown): DesktopAutofillCapabilities` — Where the autofill hook works here: whether its script runs in an isolated world and which frames' forms it reports. All false on a runtime without the hook, on a backend without it (WebView2, CEF) and outside a desktop app; it never throws.
-- `buildDesktopAppImage(o: BuildDesktopAppImageOptions): Promise<string>` — Build an AppImage from a finished Linux bundle (its .desktop entry already rewritten by buildDesktopBundle): the AppDir holds the bundle, the entry at the root and as usr/share/applications/<id>.desktop, the icon as <id>.png / .svg and .DirIcon, the AppStream metainfo usr/share/metainfo/<id>.metainfo.xml (with the host libraries, appImageRequires) and an AppRun that execs the launcher with LAUFEY_APP_ID; appimagetool --runtime-file wraps it around the pinned runtime (ensureAppImageRuntime), with ARCH set for the target.
+- `buildDesktopAppImage(options: import("./desktop-appimage.ts").BuildDesktopAppImageOptions): Promise<string>` — Wrap a Linux desktop bundle directory in a single-file AppImage.
 - `interface BuildDesktopAppImageOptions extends BuildLinuxPackageOptions` — What buildDesktopAppImage builds.
-- `buildDesktopBundle(entryUrl: string, os: "linux" | "windows", o: DesktopBundleOptions): Promise<string>` — Build a Linux / Windows bundle directory with deno desktop on denext's pinned runtime: the least-privilege flags from desktop.capabilities (with --no-prompt: a packaged GUI has no TTY to answer a prompt), desktop.denoFlags, the export and the extension modules embedded, the first existing icon, then the webview backend's laufey-launch.json beside the executable, the app's own native libraries for the target (desktop.bundle.libraries, bundleDesktopLibraries), on Linux the bundle's own .desktop entry rewritten from the config and its Node-API addons checked for a libnode link, and on Windows the tree manifest in the executable (stampDesktopTreeManifest, for the app's identifier and version; desktopSignWindows writes it again with the signed DLLs' hashes before it signs the executable). The microphone or camera on a runtime that does not enforce the launch file's grant is refused before the build.
-- `buildDesktopDeb(o: BuildLinuxPackageOptions): Promise<string>` — Build a .deb for a finished Linux bundle, with no packaging tool (ar + ustar + gzip written here), so it cross-builds from any OS. Installs into /usr/lib/<package> with a /usr/bin/<package> link, the .desktop entry (deep-link schemes as x-scheme-handler/*) and the icon; the postinst / postrm refresh the desktop and icon databases (debMaintainerScript).
-- `buildDesktopMsi(o: BuildMsiOptions): Promise<string>` — Author and build the .msi for a finished Windows bundle with WiX 5 (wix build); the .wxs is kept beside the .msi for inspection. Windows-only (WiX builds on Windows).
-- `buildDesktopRpm(o: BuildLinuxPackageOptions): Promise<string>` — Build an .rpm for a finished Linux bundle with rpmbuild (Fedora/RHEL, apt install rpm on Debian/Ubuntu, brew install rpm on macOS). Same installed layout as the .deb.
-- `buildDesktopTarball(o: BuildDesktopTarballOptions): Promise<string>` — The .tar.gz of a finished Linux bundle, written here (ustar + gzip) rather than by the host's tar, so a bundle packaged on Windows keeps its executables' mode bits (see bundleFileMode) and the archive is the same from every host.
+- `buildDesktopBundle(entryUrl: string, os: "linux" | "windows", o: import("./desktop-package-script.ts").DesktopBundleOptions): Promise<string>` — Build a Linux or Windows desktop bundle directory with deno desktop on denext's pinned runtime.
+- `buildDesktopDeb(options: import("./desktop-installers.ts").BuildLinuxPackageOptions): Promise<string>` — Build a .deb package from a Linux bundle directory.
+- `buildDesktopMsi(options: import("./desktop-installers.ts").BuildMsiOptions): Promise<string>` — Build a .msi installer from a Windows bundle directory.
+- `buildDesktopRpm(options: import("./desktop-installers.ts").BuildLinuxPackageOptions): Promise<string>` — Build an .rpm package from a Linux bundle directory.
+- `buildDesktopTarball(options: import("./desktop-installers.ts").BuildDesktopTarballOptions): Promise<string>` — Archive a bundle directory into a .tar.gz.
 - `interface BuildDesktopTarballOptions` — What buildDesktopTarball archives.
 - `interface BuildLinuxPackageOptions` — What buildDesktopDeb / buildDesktopRpm build.
 - `interface BuildMsiOptions` — What buildDesktopMsi builds.
 - `buildWorkerPermissions(permissions?: SidecarPermissions, options: { readonly port?: number }): DenoWorkerPermissions` — Translate a sidecar's declared permissions into fail-closed Worker.deno.permissions options.
 - `interface BundledDesktopLibraries` — What bundleDesktopLibraries copied, and what it skipped.
-- `bundleDesktopLibraries(entryUrl: string, os: DesktopOs, bundle: string, target?: string, log?: (line: string) => void): Promise<BundledDesktopLibraries>` — Copy the app's native libraries (desktop.bundle.libraries) built for target into bundle: Contents/Frameworks in a macOS .app, lib/ in a Linux bundle directory, beside the .exe on Windows. A library whose file is missing fails the run, naming the path it looked for, unless its entry is optional (then it is skipped with a note); a file the bundle already has (one of the runtime's own) is never overwritten. On macOS call it before code-signing: the script's signing pass signs each library with the app's identity, inside out, before the bundle. Prints desktopLibrariesFfiNote when it copied any.
+- `bundleDesktopLibraries(entryUrl: string, os: import("./desktop-capabilities.ts").DesktopOs, bundle: string, target?: string): Promise<import("./desktop-bundle-libraries.ts").BundledDesktopLibraries>` — Copy the project's desktop.bundle.libraries for os / target into the packaged bundle.
 - `bundleDesktopVcRuntime(dir: string, arch: DesktopWindowsArch, deps?: DesktopVcRuntimeDeps): Promise<boolean>` — Ship the VC++ 2015-2022 runtime DLLs arch's deno desktop binaries import (DESKTOP_VC_RUNTIME_DLLS) next to the bundle's .exe, so the packaged app runs with NO redistributable installed on the target (otherwise it dies at launch with a silent 0xC0000135 DLL-not-found). Microsoft permits this app-local deployment. They come from System32 (the installed redist) when packaging on Windows for the host's architecture, and each one must be a PE image of arch — a Windows on Arm System32 holds x64 VC++ DLLs beside the Arm64 ones. All or nothing: when any is missing or another machine's (or packaging off Windows, or for the other architecture), none is copied and a warning names the redistributable the target needs.
 - `bundledLibraryPath(name: string): string | null` — The absolute path of the bundled native library name (a desktop.bundle.libraries entry) for the running app: inside the packaged bundle (Contents/Frameworks on macOS, lib/ beside the executable on Linux, beside the .exe on Windows), or, in a denext desktop run / dev build, the project's own file for the host OS and architecture. null when this build has no such library for the host target, or outside a desktop app built from the generated entry (which imports .deno-desktop/config.json). Reads no file: loading the library with Deno.dlopen needs --allow-ffi (desktop.extraPermissions: { ffi: ["*"] }).
-- `cefHelperEntitlements(path: string): Readonly<Record<string, boolean>> | undefined` — Chromium's default entitlements for the CEF helper app path lies in (… Helper (Renderer).app and its executable), or undefined for any other code.
+- `cefHelperEntitlements(path: string): Readonly<Record<string, boolean>> | undefined` — Chromium's entitlements for a CEF helper executable inside a macOS .app, or undefined when path is not a Renderer / GPU / Plugin helper.
 - `type ClearBrowsingDataKind = "cookies" | "cache" | "storage" | "serviceWorkers" | "history" | "passwords"` — A kind of browsing data clearBrowsingData clears: "cookies"; "cache" (the HTTP cache and the engine's other caches of fetched resources); "storage" (localStorage, sessionStorage, IndexedDB, Web SQL, the file system / OPFS); "serviceWorkers" (registrations and Cache Storage); "history" (the history the engine keeps, never a live view's back / forward list); "passwords" (saved passwords and autofill, where the engine stores them).
 - `interface ClearBrowsingDataOptions` — What clearBrowsingData clears.
 - `interface ClearBrowsingDataResult` — What clearBrowsingData resolves.
@@ -3168,11 +3168,11 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface DesktopAppMenuItemContext` — What the backend's handlers (runDesktop({ onAppMenuItem }), an extension's host.onAppMenuItem) get with a click on a custom menu's item or a window's own Window-menu item.
 - `type DesktopAppMenuItemHandler = (id: string, ctx: DesktopAppMenuItemContext) => void | Promise<void>` — A handler of custom-menu clicks: the item's id and the click's context.
 - `interface DesktopAppMenusApi` — The custom menus, the Dock menu and the menu read-back as the backend drives them (runDesktop's result, an extension's host). Each call throws a DesktopCapError (validation, not_found for a window not open, unsupported where the runtime sets no application menu).
-- `desktopAppName(entryUrl?: string): Promise<string>` — The app's name for artifact paths: DENEXT_APP_NAME, else desktop.app.name in the project's denext.config.ts, else deno.json desktop.app.name, else "app".
+- `desktopAppName(entryUrl?: string): Promise<string>` — Resolve the desktop app's display name for packaging artifact paths.
 - `interface DesktopAppSettings` — The app-level settings of desktop.app that runDesktop applies at launch.
 - `interface DesktopAppSyncReport` — What syncDesktopAppConfig did.
 - `desktopAppUrl(trust: DesktopTrust, addr: unknown): (path: string) => string` — The URL a window loads for an app path (/settings): under the app origin in the memory world (the pinned runtime), else at the loopback address the server listens on.
-- `desktopAppVersion(root: string): Promise<string | undefined>` — The project's app version: deno.json version, else package.json version (undefined: neither). The installers, the executable's version resource and denext desktop publish-update all go by it.
+- `desktopAppVersion(root: string): Promise<string | undefined>` — Read the app version from deno.json (or package.json).
 - `interface DesktopAuthenticator` — The platform authenticator (./authenticator.ts): capabilities(), verifyUser() and keys. On a runtime without Deno.desktop.authenticator, capabilities() reports everything false with a reason, verifyUser() resolves { result: "unavailable", reason } and the key calls reject with an unsupported DesktopCapError.
 - `interface DesktopAuthenticatorCapabilities` — What DesktopAuthenticator.capabilities resolves with.
 - `interface DesktopAuthenticatorKey` — A key of DesktopAuthenticator.keys (binary members unpadded base64url).
@@ -3191,7 +3191,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface DesktopAutofillFrame` — The frame an autofill event comes from, as the engine reports it (never the page's say).
 - `type DesktopAutofillHandler = (event: DesktopAutofillEvent) => DesktopAutofillAnswer | undefined | void | PromiseLike<DesktopAutofillAnswer | undefined | void>` — The autofill handler: it returns, or resolves with, an answer, or undefined for none. A throw, a rejection or a value of another shape is no answer (and is not logged: it may carry values).
 - `interface DesktopAutofillRefusedEvent` — An answer the runtime refused as one the event can't take (values in an offer, a fill to anything but a user's click): the runtime's "autofillrefused" event detail, unchanged.
-- `desktopBackendArgs(entryUrl: string, os: DesktopOs): Promise<string[]>` — The --backend <engine> args for deno desktop on os: the project's desktop.backend for that OS (denext.config.ts, one engine or per OS, else deno.json's, else "webview"). Always passed, so the engine built is the one the runtime was fetched for, whatever deno.json says.
+- `desktopBackendArgs(entryUrl: string, os: import("./desktop-capabilities.ts").DesktopOs): Promise<string[]>` — Resolve --backend <engine> args for deno desktop on os.
 - `interface DesktopBridge` — The runtime bridge: a request handler for its two paths, and an event emitter.
 - `interface DesktopBrowserHooks` — The backend's browser-role hooks: setAutofillHandler / onAutofillRefused (the pages' password manager) and setFedcmHandler / onFedcmRefused / onFedcmCancel (the web views' FedCM account chooser), on runDesktop's result and on an extension's host.
 - `interface DesktopBuildFlagOptions` — Options for desktopBuildFlags.
@@ -3203,11 +3203,11 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface DesktopCapabilityMethod<I, O>` — One capability method: an optional input schema (validated before the handler), an optional output schema (strips the result before it reaches the page, in production too), the Deno permissions it needs, an optional per-method timeout, and the handler that runs in the Deno process.
 - `interface DesktopCapCtx` — The context a capability handler runs with: a scoped DesktopCapCtx.emit for its declared events, the OS app-support directory (which survives relaunch, unlike browser storage — see the desktop storage note), the running OS, the app window (Deno's BrowserWindow when the runtime exposes it), and an AbortSignal that fires when the handler's timeout elapses.
 - `class DesktopCapError extends Error` — Throw this from a capability handler to answer the page with a specific error code and a SAFE message. The bridge puts code, the message and any data into the { ok: false, error } envelope at status (default 400). Never encode an absolute path, environment value or stack into the message — it crosses to the page. The code "unavailable" is RESERVED (it means the capability/method is not enabled, which makes the page fall back to its web path); use another code for a real failure.
-- `desktopCheckCefSignature(exe: string, deps?: WindowsTrustDeps): Promise<boolean>` — After signing a CEF app on Windows: warn when the signed <App>.exe will not start here (cefSignatureProblem). Off Windows, or when the probe fails, nothing is said.
+- `desktopCheckCefSignature(exe: string, deps?: import("./desktop-windows-trust.ts").WindowsTrustDeps): Promise<boolean>` — Verify that a signed Windows CEF executable's Authenticode signature is trusted by Windows.
 - `interface DesktopClosedWindow` — A keyed window the user closed (WindowRegistry.recentlyClosed).
 - `interface DesktopConfirmOptions` — The options of DesktopExtensionHost.confirm: the OS's own message box with your button labels.
 - `interface DesktopContentRulesApi` — The content rules calls on desktop.ts's window refs (win.compileContentRules(…), also an extension's host.openWindow(…) ref): the page's functions of the same names, with the same checks, except that desktop.ts may apply lists to any web view of the app (the page only to its own), and DesktopContentRulesApi.contentBlockedCount / DesktopContentRulesApi.contentRuleActions answer synchronously. Lists are the app's, not the window's: any window's ref reaches the same ones.
-- `desktopDenoFlagArgs(entryUrl: string): Promise<string[]>` — The project's desktop.denoFlags, checked, for a scaffolded packaging script: reads denext.config.ts next to entryUrl's folder (a script in scripts/ → ../), like desktopPackageFlags. A project without a config gets []; a refused flag throws.
+- `desktopDenoFlagArgs(entryUrl: string): Promise<string[]>` — Read and validate desktop.denoFlags beside entryUrl for a packaging script.
 - `desktopDevProxyDecision(devUrl: string | undefined, lan: boolean, execPath: string, devBuild?: boolean): DesktopDevProxyDecision` — Decide whether runDesktop enters live-reload PROXY mode, enforcing the loopback rule at RUNTIME rather than trusting the env (invariant: a release build never proxies to a remote origin). Pure + testable. Proxy mode requires ALL of: - a devUrl (the DESKTOP_DEV_URL_ENV value); - execPath being the deno CLI (isDenoCliExecPath), or devBuild (the mark only a denext desktop dev build compiles in) — a packaged app IGNORES the env, so an inherited/hostile env cannot turn a shipped window into a proxy; - a parseable URL whose host is loopback — OR non-loopback WITH lan (the DESKTOP_DEV_LAN_ENV opt-in that only desktop dev --lan sets). allowNonLoopback is true only in that LAN case, and injectToken there requires the dev server's per-run session token on the URL (desktop dev --lan puts it there), so the window's page gets its bridge only from a dev server that gates its other peers. A blocked case returns { proxy: false, refused } so the caller can log why and serve static.
 - `type DesktopDevProxyDecision = { readonly proxy: false; readonly refused?: string } | { readonly proxy: true; readonly target: string; readonly allowNonLoopback: boolean; readonly injectToken: boolean }` — The live-reload proxy decision from the env + the running binary — see desktopDevProxyDecision.
 - `type DesktopDockMenuItem = { readonly id: string; readonly label: string; readonly enabled?: boolean; readonly checked?: boolean } | { readonly type: "separator" } | { readonly label: string; readonly submenu: readonly DesktopDockMenuItem[] }` — One entry of the backend's Dock menu (macOS; setDockMenu on runDesktop's result and an extension's host, runDesktop({ dockMenu })): an item (id, label, optionally enabled and checked), a separator, or a submenu (label, submenu). Ids are unique across every level and across the pages' quick actions merged into the same menu.
@@ -3234,11 +3234,11 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `type DesktopFedcmRequest = DesktopFedcmRequestBase & { readonly kind: "choose"; readonly accounts: readonly DesktopFedcmAccount[] } | DesktopFedcmRequestBase & { readonly kind: "signin-needed"; readonly loginUrl: string; readonly canRetry: boolean }` — A page's FedCM request, as the handler receives it: the runtime's, with the denext ids added.
 - `interface DesktopFedcmRequestBase` — What every FedCM request carries: the runtime's members plus the denext ids.
 - `type DesktopFedcmRequestKind = "choose" | "signin-needed"` — A FedCM request's kind: "choose" (show the identity provider's accounts; answer the one the user picked, { accountId }, or { cancel: true }) or "signin-needed" (the provider has no account for this request; the app may open loginUrl in a popup or tab of the same partition and answer { retry: true } while canRetry is true, or { cancel: true }).
-- `desktopHasTool(cmd: string): Promise<boolean>` — Whether a command is on PATH: the probe the package scripts (and desktopRequireTool) use before shelling out to an installer tool, so a missing one can be skipped or reported with its install hint instead of failing mid-build. No shell is involved: on Windows where.exe is run with the name as one argument; elsewhere each PATH directory is checked for an executable file of that name. A name that is not a plain command (a path separator, whitespace, a shell or wildcard character) is never found.
-- `desktopIconArgs(entryUrl: string, os: DesktopOs, candidates?: readonly string[]): Promise<string[]>` — The --icon <file> args for deno desktop on os: desktop.app.icons.<macos|linux|windows> in denext.config.ts, else the same key in deno.json, else the first of candidates that exists, else one derived from the app's own icon (deriveDesktopIcon: the web manifest, the apple-touch-icon, … into .deno-desktop/; none: no icon, and deno desktop uses its default). Paths are relative to the project.
-- `desktopIncludeArgs(entryUrl: string, os?: DesktopOs, appEntry?: string, options: { readonly signNativeCode?: boolean; readonly target?: string }): Promise<string[]>` — The extra args a scaffolded packaging script must add so the packaged binary embeds every module the app loads at runtime, and loads each one from the binary, never from the build machine's disk:
+- `desktopHasTool(cmd: string): Promise<boolean>` — Check whether an external packaging command is available on PATH.
+- `desktopIconArgs(entryUrl: string, os: import("./desktop-capabilities.ts").DesktopOs, candidates?: readonly string[]): Promise<string[]>` — Resolve --icon <file> args for deno desktop on os.
+- `desktopIncludeArgs(entryUrl: string, os?: DesktopOs, appEntry?: string, options: { readonly signNativeCode?: boolean; readonly target?: string; readonly outDir?: string | null }): Promise<string[]>` — The extra args a scaffolded packaging script must add so the packaged binary embeds every module the app loads at runtime, and loads each one from the binary, never from the build machine's disk:
 - `type DesktopInstallerFormat = (typeof DESKTOP_INSTALLER_FORMATS)[keyof typeof DESKTOP_INSTALLER_FORMATS][number]` — One installer format (desktop.installers.<os> entries, --format values).
-- `desktopInstallerPlan(entryUrl: string, os: DesktopOs, requested?: readonly string[], add?: readonly string[]): Promise<DesktopInstallerPlan>` — planDesktopInstallers for the project whose scripts/ holds entryUrl (its denext.config.ts supplies desktop.installers).
+- `desktopInstallerPlan(entryUrl: string, os: import("./desktop-capabilities.ts").DesktopOs, requested?: readonly string[], add?: readonly string[]): Promise<import("./desktop-package-pure.ts").DesktopInstallerPlan>` — Resolve the installer plan for a packaging script.
 - `interface DesktopInstallerPlan` — What a package script builds.
 - `interface DesktopLinuxDesktopEntryConfig` — DesktopLinuxConfig.desktopEntry: freedesktop Desktop Entry keys. Values are escaped per the Desktop Entry specification (\\, \n, \; in a list); a value with a control character is refused.
 - `desktopMacosArtifact(path: string, kind: DesktopMacosArtifactKind, signature: DesktopMacosSignature): DesktopMacosArtifact` — A record for an artifact nothing has notarized yet.
@@ -3248,7 +3248,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `desktopMacosDistributionNote(artifacts: readonly DesktopMacosArtifact[]): string` — The closing line of scripts/package-macos.ts: what each kind of artifact is, then whether the set is ready to distribute.
 - `type DesktopMacosHiddenMode = "invisible" | "orderOut"` — How a window is hidden on macOS's system WebView (desktop.window.macosHiddenMode, a window's macosHiddenMode): "invisible" (the runtime's default) keeps a hidden window ordered in but invisible, so a backgroundThrottling: false page keeps its timers' rate; "orderOut" really removes it, and macOS then throttles its page. Other platforms ignore it.
 - `type DesktopMacosSignature = "developer-id" | "ad-hoc" | "unsigned"` — How an artifact is signed: a Developer ID identity, ad-hoc (an .app only), or not at all.
-- `desktopMacosSigning(entryUrl: string, options?: DesktopMacosSigningOptions): Promise<DesktopMacosSigning>` — Resolve desktop.macos for a packaging run: check the provisioning profile against the app and write the entitlements to sign with: desktop.macos.entitlements over the microphone / camera capabilities' (com.apple.security.device.audio-input / .camera). With neither a profile nor any of those, the DENEXT_ENTITLEMENTS plist (if any) is passed through unchanged. The device entitlements need a runtime that enforces the launch file's grant: with either capability on and any other runtime, packaging is refused here, before the build.
+- `desktopMacosSigning(entryUrl: string, options?: import("./desktop-macos-signing.ts").DesktopMacosSigningOptions): Promise<import("./desktop-macos-signing.ts").DesktopMacosSigning>` — Resolve and validate macOS signing entitlements and provisioning profile for a project.
 - `interface DesktopMacosSigning` — What desktop.macos resolves to for one packaging run.
 - `interface DesktopMacosSigningOptions` — Options for desktopMacosSigning.
 - `type DesktopMainThreadFn = Deno.UnsafeFnPointer<any> | Deno.UnsafeCallback<any> | Deno.PointerObject` — A C function void* fn(void* context) that DesktopCapCtx.runOnMainThread calls on the UI thread: a Deno.UnsafeFnPointer, a Deno.UnsafeCallback, or a function pointer.
@@ -3260,11 +3260,11 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface DesktopMenuSpec` — A custom top-level menu (desktop.menu.menus).
 - `interface DesktopMenuUpdate` — What setMenu(menuId, update) sets: the entries, and optionally a new label and place.
 - `interface DesktopMsiProbe` — Seams for desktopMsiProblem.
-- `desktopMsiProblem(version: string | undefined, probe?: DesktopMsiProbe): Promise<string | undefined>` — Why the .msi cannot be built here, or undefined when it can: WiX runs on Windows only, the app version must fit an MSI ProductVersion, and wix must be WiX 5 (not just present).
+- `desktopMsiProblem(version: string | undefined, probe?: import("./desktop-package-script.ts").DesktopMsiProbe): Promise<string | undefined>` — Check why a Windows .msi cannot be built in the current environment, or undefined if it can.
 - `type DesktopNavigationKind = "link" | "script" | "redirect" | "window-open" | "other"` — How a top-level navigation started. "window-open" is reserved: popups (window.open, target="_blank") keep their own rule and the runtime does not report them.
 - `interface DesktopNewWindowContext` — What runDesktop({ newWindow }) receives: the windows open now.
 - `type DesktopNewWindowHandler = (ctx: DesktopNewWindowContext) => DesktopOpenWindowOptions | undefined` — How desktop.ts supplies the window New Window opens (runDesktop({ newWindow })): the open options (url and key at least; a key already open is a validation error), or undefined to open nothing. Without it New Window opens desktop.menu.window.newWindow with the suggested key.
-- `desktopNotarizeMacos(artifacts: readonly DesktopMacosArtifact[], credentials: NotaryCredentials | undefined, deps?: DesktopMacosDistributeDeps): Promise<DesktopMacosArtifact[]>` — Notarize and staple each Developer-ID-signed artifact with credentials (a keychain profile or an App Store Connect API key), one submission per artifact, all submitted at once. Without credentials, or for an ad-hoc / unsigned artifact, the record comes back unchanged.
+- `desktopNotarizeMacos(artifacts: readonly import("./desktop-package-pure.ts").DesktopMacosArtifact[], credentials: import("./code-signing.ts").NotaryCredentials | undefined, deps?: import("./desktop-macos-distribute.ts").DesktopMacosDistributeDeps): Promise<import("./desktop-package-pure.ts").DesktopMacosArtifact[]>` — Notarize, staple and validate Developer-ID-signed macOS artifacts.
 - `desktopNotaryCredentials(): NotaryCredentials | undefined` — The notary credentials in the environment: DENEXT_NOTARY_PROFILE (a keychain profile), else an App Store Connect API key (DENEXT_NOTARY_KEY + DENEXT_NOTARY_KEY_ID, with DENEXT_NOTARY_ISSUER for a team key) — what denext build --compile --sign reads too.
 - `interface DesktopNotificationClick` — A click on one of the app's notifications, as the backend's hooks receive it.
 - `type DesktopNotificationClickListener = (click: DesktopNotificationClick) => void | Promise<void>` — A backend hook on notification clicks: a throw or a rejection is logged.
@@ -3275,29 +3275,29 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface DesktopOpenUrlEvent` — One queued web link (http / https, a web browser's), as the page and the backend get it.
 - `type DesktopOpenUrlHandler = (event: DesktopOpenUrlEvent) => void | Promise<void>` — A backend hook on web links (runDesktop({ onOpenUrl }), host.onOpenUrl).
 - `interface DesktopOpenWindowOptions` — The options of a window desktop.ts or a page opens (openWindow in denext/desktop/window).
-- `desktopOptionalInstaller<T>(format: string, explicit: boolean, build: () => Promise<T>): Promise<T | null>` — Build an installer whose failure must not sink the run when it is only a default: an asked-for one (explicit) rethrows, a default one warns and resolves null (the caller falls back).
+- `desktopOptionalInstaller<T>(format: string, explicit: boolean, build: () => Promise<T>): Promise<T | null>` — Build an installer format, skipping with a warning on failure when it was only a default.
 - `type DesktopOs = "darwin" | "windows" | "linux"` — The operating systems a Deno Desktop app ships for (Deno.build.os spelling).
 - `desktopPackageArches(arch: string): Array<"x86_64" | "arm64">` — The bundle arches a Linux / Windows run builds: both for both, the machine's own for host.
 - `interface DesktopPackageArgs` — A package script's parsed command line.
 - `interface DesktopPackageArgSpec` — What parseDesktopPackageArgs accepts.
 - `desktopPackageFlags(entryUrl: string, os: DesktopOs, netSplit?: boolean): Promise<string[]>` — The deno desktop --allow-* flags for a scaffolded packaging script: read the project's config (next to entryUrl — a packaging script lives in scripts/, so the config is ../denext.config.ts, or its .mts / .js / .mjs twin) and derive the least-privilege flags for os via desktopBuildFlags. A project without a config (or one that exports none) gets the baseline. The config is imported dynamically at run time from a caller-supplied URL, so it is never part of this module's own dependency graph (nor a build-time import of user code). The network grant is split by direction: every runtime denext builds on has the split.
-- `desktopPackageMeta(entryUrl: string, fallbackName: string, os?: DesktopOs): Promise<DesktopPackageMeta>` — packageMetaFrom for the project whose scripts/ holds entryUrl.
+- `desktopPackageMeta(entryUrl: string, appName: string, os?: import("./desktop-capabilities.ts").DesktopOs): Promise<import("./desktop-installers.ts").DesktopPackageMeta>` — Resolve installer metadata (name, version, publisher, identifier, …) for a project.
 - `interface DesktopPackageMeta` — What every installer says about the app.
 - `interface DesktopPageGlobals` — What the injected globalThis.__denext carries besides the desktop marker and the token (see injectDesktopGlobal).
-- `desktopPeFiles(dir: string): Promise<string[]>` — Every PE file under a Windows bundle directory, recursively, sorted (symlinks are not followed). The runtime refuses an update of a signed app unless EVERY PE file in it carries the running app's signature — the .exe, <App>.dll, WebView2Loader.dll, the app-local VC++ runtime, CEF's DLLs and helpers and any .node addon — so all of them are signed, third-party files included.
+- `desktopPeFiles(dir: string): Promise<string[]>` — List every PE image file under a Windows bundle directory.
 - `desktopPeMachine(head: Uint8Array): string | null` — The machine a PE image is built for, read from its header (MZ, e_lfanew → PE\0\0, then the file header's Machine): "x86_64", "arm64", "x86", or 0x<hex> for another one. An Arm64X DLL reports "arm64".
 - `interface DesktopPermissions` — The Deno permissions a capability method needs, as --allow-* scopes. The union of every enabled capability's descriptor is what the package scripts bake into the desktop binary instead of -A (least-privilege packaging), and what denext doctor reports. An ffi or run entry means full-trust native code: least-privilege is moot for that surface once it is on.
 - `interface DesktopPickedPathOptions` — Options for DesktopCapCtx.pickedPath.
 - `interface DesktopPointerInfo` — The pointer, as pointer answers the page.
 - `interface DesktopPostedNotification` — A posted backend notification.
 - `type DesktopProxyFn = (request: Request, url: URL) => Response | Promise<Response>` — Forward a request the desktop window received to the denext dev server. Injected into createDesktopHandler so tests exercise the dev path with a spy and never spawn a real dev server; runDesktop wires it to proxyToBackend.
-- `desktopRequireTool(tool: string, format: string, explicit: boolean): Promise<boolean>` — desktopToolGate for a tool that must be on PATH (the reason carries the install hint).
-- `desktopRun(cmd: string[], env?: Record<string, string>, options?: DesktopRunOptions): Promise<void>` — Run a command with inherited stdio; throws on a non-zero exit. The error names the command line with every DesktopRunOptions.secrets value redacted. A deno command runs on this script's own Deno (Deno.execPath()), not the first deno on PATH.
+- `desktopRequireTool(tool: string, format: string, explicit: boolean): Promise<boolean>` — Gate an installer format on whether its external tool is available on PATH.
+- `desktopRun(cmd: string[], env?: Record<string, string>, options?: import("./desktop-package-script.ts").DesktopRunOptions): Promise<void>` — Run a packaging subprocess with inherited stdio, throwing on non-zero exit.
 - `interface DesktopRunOptions` — Options for desktopRun.
 - `interface DesktopRuntime extends DesktopAppMenusApi, DesktopBrowserHooks` — What runDesktop hands back once the server is up: the app window, the desktop world the gates enforce, and a hook that pushes an event down the page's bridge stream (what onDesktopEvent(cap, event, …) in denext/desktop/client receives) — the seam OS events (deep links, open-file, …) are emitted through.
 - `interface DesktopRuntimeConfig` — What resolveDesktopCapabilities reads: the project config, or the JSON slice of it the desktop sync writes to .deno-desktop/config.json ({ desktop, spa: { proxy } }), which the generated desktop.ts imports so denext.config.ts (and every plugin it imports) stays out of the packaged app. Typed loosely so a JSON module's inferred type is accepted as it is.
-- `desktopRuntimeDenoFlags(_runtimeEnv?: Readonly<Record<string, string>>, _denoFlags?: readonly string[]): string[]` — The deno desktop flags the pinned runtime used to need from the build (--unstable-no-legacy-abort, on older runtimes). Every runtime denext 5.0 builds on has that behavior by default, so there are none.
-- `desktopRuntimeEnv(entryUrl: string, target?: string): Promise<Record<string, string>>` — The env a scaffolded scripts/package-*.ts adds to its deno desktop command so it builds on denext's pinned Deno Desktop runtime: DENORT_DESKTOP_BIN + LAUFEY_DEV_DIR for target (default: the host), downloaded and verified on first use. The project is the script's parent directory.
+- `desktopRuntimeDenoFlags(_runtimeEnv?: Readonly<Record<string, string>>, _denoFlags?: readonly string[]): string[]` — Extra Deno flags for a build on denext's pinned Deno Desktop runtime (empty on 3.0.0-rc.5+; kept as a compatibility export for older scaffolded package scripts).
+- `desktopRuntimeEnv(entryUrl: string, target?: string): Promise<Record<string, string>>` — Resolve denext's pinned Deno Desktop runtime env (DENORT_DESKTOP_BIN + LAUFEY_DEV_DIR) for a packaging script.
 - `interface DesktopSecondInstanceEvent` — A later launch of the app while it runs, forwarded by the single-instance lock (desktop.app.singleInstance; Deno.desktop's "secondinstance").
 - `type DesktopSecondInstanceHandler = (event: DesktopSecondInstanceEvent) => DesktopOpenWindowOptions | undefined` — What a second launch of the app opens (runDesktop({ onSecondInstance })): called for every one, window showing or not, it answers the open options, or undefined for nothing more. Without it a second launch with no window showing opens what the Dock's reopen would.
 - `interface DesktopSecureStore` — An extension's own secrets in the OS credential store: the store the pages reach as secureStore (the runtime's Keychain store on macOS, the Secret Service on Linux, the PasswordVault on Windows), under a namespace of the extension's own: <app identifier>/ext/<name>, <name> being the capability's name. A page can never read or write it, nor can another extension; the extension cannot reach the pages' items either. Keys and values are the page API's: a key must not start with - or hold a control character (a validation DesktopCapError), a value is any string.
@@ -3306,8 +3306,8 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `type DesktopSetAutofillHandler = (handler: DesktopAutofillHandler | null) => boolean` — Install (or with null, remove) the app's autofill handler. One per app: a later call replaces the earlier, whoever made it (the events the old one has not answered are answered none). Returns whether the window backend runs the hook; false on a runtime without it (or a backend without it, such as WebView2 or CEF), where nothing throws and the handler is never called. Throws a TypeError for a handler that is neither a function nor null.
 - `type DesktopSetFedcmHandler = (handler: DesktopFedcmHandler | null) => boolean` — Install (or with null, remove) the app's FedCM handler. One per app: a later call replaces the earlier, whoever made it (the requests the old one has not answered are cancelled). Without a handler a page's request rejects NotAllowedError before anything is fetched. Returns whether the window backend runs the hook; false on a runtime without it (or a backend without it, such as WebView2 or CEF), where nothing throws and the handler is never called. Throws a TypeError for a handler that is neither a function nor null.
 - `type DesktopSetWebAuthnProvider = (handler: DesktopWebAuthnProviderHandler | null, options?: DesktopWebAuthnProviderOptions) => boolean` — Install (or with null, remove) the app's WebAuthn provider. One per app: a later call replaces the earlier, whoever made it. Returns whether the window backend calls the provider; false on a runtime without the hook (or a backend without it, such as CEF), where the pages keep the engine's own WebAuthn. Throws a TypeError for a handler that is neither a function nor null.
-- `desktopSignMacosDmg(dmg: string, identity: string | undefined, deps?: DesktopMacosDistributeDeps): Promise<DesktopMacosArtifact>` — Code-sign a .dmg with the Developer ID identity the .app was signed with: a secure timestamp, no Hardened Runtime (that applies to executables), then a strict verify. Without an identity (or the ad-hoc one) the image stays unsigned: an ad-hoc signature on a disk image means nothing to Gatekeeper.
-- `desktopSignWindows(files: readonly string[], deps?: DesktopSignWindowsDeps): Promise<boolean>` — Authenticode-sign files with the certificate in DENEXT_WINDOWS_CERT (password DENEXT_WINDOWS_CERT_PASSWORD), else the certificate store's DENEXT_WINDOWS_CERT_THUMBPRINT, timestamped by DENEXT_SIGN_TIMESTAMP_URL, batched a few dozen files per signtool sign call. Without a certificate nothing is signed and a warning says so. With one but without signtool (off Windows, or no Windows SDK) it throws instead of letting the run ship an unsigned app: the script's --no-sign builds unsigned on purpose. The password, which signtool takes only as /p, never reaches its command line: a password-protected .pfx is imported into the user's certificate store for the run and signed with by thumbprint (withSigntoolCertificate).
+- `desktopSignMacosDmg(dmg: string, identity: string | undefined, deps?: import("./desktop-macos-distribute.ts").DesktopMacosDistributeDeps): Promise<import("./desktop-package-pure.ts").DesktopMacosArtifact>` — Code-sign a macOS .dmg image with a Developer ID identity.
+- `desktopSignWindows(files: readonly string[], deps?: import("./desktop-package-script.ts").DesktopSignWindowsDeps): Promise<boolean>` — Authenticode-sign Windows PE files or an .msi installer.
 - `interface DesktopSignWindowsDeps` — What desktopSignWindows runs commands and reads settings through (tests stub them).
 - `desktopSlug(name: string): string` — A filesystem-safe base name (spaces/punctuation → hyphens) for artifact paths.
 - `class DesktopStrictPermissionsError extends Error` — desktop.permissions: "strict" could not be honoured or scoped (the message names the reason and the fix). The generated package scripts print it as one line, not a stack trace.
@@ -3362,7 +3362,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface DesktopWindowSettings` — The resolved initial-window settings runDesktop applies (every key optional).
 - `interface DesktopWindowSize` — A window size in CSS pixels.
 - `desktopWindowsTargetNote(backend: string, noVcRuntime: readonly string[]): string` — The closing note of a Windows package run: what the target machine needs for backend. A webview build renders through the Microsoft Edge WebView2 runtime the target must have; a CEF build ships Chromium in the bundle and needs none. Either needs the VC++ 2015-2022 redistributable for each arch in noVcRuntime (the runtime could not be bundled app-local).
-- `desktopWithAppVersion<T>(entryUrl: string, build: () => Promise<T>): Promise<T>` — Run build (a deno desktop packaging run) with deno.json carrying the app version: when deno.json has no version, package.json's is written into it for the run and taken out after (see stampDenoJsonVersion), so the bundle deno desktop compiles carries the version the installers and denext desktop publish-update go by (deno.json's, else package.json's).
+- `desktopWithAppVersion<T>(entryUrl: string, build: () => Promise<T>): Promise<T>` — Run a packaging build with package.json's version temporarily stamped into deno.json when deno.json has none.
 - `interface DetachedSidecarEntry` — One entry of listDetachedSidecars.
 - `embedDesktopTreeManifest(pe: Uint8Array, manifest: DesktopTreeManifest): Uint8Array` — pe with manifest as its RT_RCDATA DENEXT_TREE resource (replacing one it has), every other resource kept. Any Authenticode signature is dropped: sign after this.
 - `fedcmCapabilities(desktop?: unknown): DesktopFedcmCapabilities` — Where FedCM works here: whether the page's shim reaches the runtime through an isolated script world. All false on a runtime without the hook, on a backend without it (WebView2, CEF) and outside a desktop app; it never throws.
@@ -3385,7 +3385,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface LocalIpcServer extends AsyncDisposable` — A listening local IPC channel.
 - `macosCodesignArgs(path: string, options?: MacosCodesignOptions): string[]` — The codesign argv that signs path: --force, a secure timestamp with a real identity (--timestamp=none ad-hoc), the Hardened Runtime, the entitlements, then -s <identity>.
 - `interface MacosCodesignOptions` — Options for macosCodesignArgs.
-- `macosSigningEntitlements(defaults: Readonly<Record<string, boolean>>, options?: MacosSigningEntitlementsOptions): Promise<string>` — Write the entitlements to sign one piece of code with under the Hardened Runtime: the explicit plist (or, without one, what current is signed with now), plus each of defaults it does not set. A key the base sets, to false too, is kept as set: allow-jit = false in DENEXT_ENTITLEMENTS turns the JIT default off.
+- `macosSigningEntitlements(defaults: Readonly<Record<string, boolean>>, options?: import("./desktop-macos-signing.ts").MacosSigningEntitlementsOptions): Promise<string>` — Write a temporary entitlements plist merging defaults over explicit or current entitlements.
 - `interface MacosSigningEntitlementsOptions` — Options for macosSigningEntitlements.
 - `interface MenuSnapshotItem` — One item of a menu read back from the OS (getApplicationMenu, getDockMenu; for self-tests): what the native menu holds now, the items the OS or the runtime added included.
 - `type NotaryCredentials = { readonly kind: "keychain-profile"; readonly profile: string } | { readonly kind: "api-key"; readonly key: string; readonly keyId: string; readonly issuer?: string }` — How xcrun notarytool authenticates: a keychain profile, or an App Store Connect API key.
@@ -3408,7 +3408,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `planDesktopInstallers(os: DesktopOs, config: unknown, requested?: readonly string[], add?: readonly string[]): DesktopInstallerPlan` — Which installers to build for os: requested (--format) when it names any, else desktop.installers.<os> from the config, else DEFAULT_DESKTOP_INSTALLERS. add (a script's legacy --dmg / --appimage) is appended to whichever list applies.
 - `type PowerShellRunner = (script: string, env: Record<string, string>) => Promise<{ readonly code: number; readonly stdout: string } | null>` — Runs a PowerShell script with extra environment; null when PowerShell did not run.
 - `interface PreparedDesktopPackage` — What prepareDesktopPackage resolved.
-- `prepareDesktopPackage(entryUrl: string, os: DesktopOs, args: Pick<DesktopPackageArgs, "formats" | "add" | "export">): Promise<PreparedDesktopPackage>` — A package run's setup: the app name, the installer plan (--format, else desktop.installers.<os>, else the defaults), dist/, unless --no-export the static export (deno task export), then the .deno-desktop/app.json + compile.include + deno.json desktop.app sync and the package metadata (read after that sync wrote the deep links into deno.json; a made-up version or identifier is warned about). A Linux run with the microphone or camera on the webview backend is warned, once, that WebKitGTK has no WebRTC (linuxWebRtcProblem).
+- `prepareDesktopPackage(entryUrl: string, os: import("./desktop-capabilities.ts").DesktopOs, args: Pick<import("./desktop-package-pure.ts").DesktopPackageArgs, "formats" | "add" | "export">): Promise<import("./desktop-package-script.ts").PreparedDesktopPackage>` — Run a packaging script's shared setup (installer plan, static export, app config sync, metadata).
 - `type ProxyModule = typeof ./dev-proxy.ts` — The lazily-imported reverse-proxy module (./dev-proxy.ts) createDesktopHandler forwards to when a backend proxy is configured; exported so the handler's signature is public.
 - `readDesktopTreeManifest(pe: Uint8Array): DesktopTreeManifest | null` — The DENEXT_TREE manifest an executable carries, or null when it has none.
 - `readWorkerSidecarBootstrap(options: { readonly timeoutMs?: number; readonly target?: WorkerMessageTarget }): Promise<WorkerSidecarBootstrap>` — Wait for the initial { type: "denext:sidecar-bootstrap", bootstrap } message delivered by the desktop host to an in-process worker sidecar. Call at module top level before awaiting other async work so the queued bootstrap message is captured immediately.
@@ -3418,7 +3418,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `resolveOutDir(options: RunDesktopOptions): string` — The static-export dir to serve: outDir (relative to importMetaUrl when given), else out/.
 - `runDesktop(options?: RunDesktopOptions): Promise<DesktopRuntime>` — Serve a denext SPA export in a deno desktop window. Adopts the initial Deno.BrowserWindow and quits the process on window close; under a plain deno run (no desktop runtime) it just starts the server. Resolves once the server is started, with the window and an event hook (DesktopRuntime).
 - `interface RunDesktopOptions` — Options for runDesktop (and createDesktopHandler): where to serve the static export from, an optional loopback reverse proxy and request escape hatch, the signed self-updater, the enabled capability bridge, the app-support directory, and whether the loopback OAuth endpoint is enabled. The generated desktop.ts entry spreads resolveDesktopCapabilities into it.
-- `runDesktopPackageMain(main: () => Promise<void>): Promise<void>` — Run a package script's main, printing a desktop.permissions: "strict" refusal (DesktopStrictPermissionsError) as its one-line message and exiting 1. Any other error keeps its stack.
+- `runDesktopPackageMain(main: () => Promise<void>): Promise<void>` — Run a package script's main, formatting strict-permission refusals cleanly.
 - `runtimeHasAuthenticator(desktop?: unknown): boolean` — Whether the running runtime has the platform authenticator (Deno.desktop.authenticator). Feature-detected; whether the OS can verify or hold keys is capabilities()'s answer.
 - `runtimeHasAutofill(desktop?: unknown): boolean` — Whether the running runtime has the autofill hook (Deno.desktop.setAutofillHandler is a function). Feature-detected; the stock runtime, a denext runtime without the hook and the Deno CLI answer false. A runtime with the hook may still run on a window backend that never calls it (WebView2, CEF): setAutofillHandler returns false there, and autofillCapabilities is all false.
 - `runtimeHasFedcm(desktop?: unknown): boolean` — Whether the running runtime has the FedCM hook (Deno.desktop.setFedcmHandler is a function). Feature-detected; the stock runtime, a denext runtime without the hook and the Deno CLI answer false. A runtime with the hook may still run on a window backend without it (WebView2, CEF): setFedcmHandler returns false there, and fedcmCapabilities is all false.
@@ -3462,7 +3462,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface SigntoolCertificateDeps` — The seams of withSigntoolCertificate (tests pass fakes).
 - `interface SpaProxyConfig` — Reverse-proxy configuration for SPA serving — the SPA analogue of a Vite dev server's server.proxy. The client talks to its own origin and denext relays matched requests (HTTP + WebSocket) to a separate backend.
 - `stampDesktopTreeManifest(dir: string, exe: string, identity: DesktopTreeIdentity): Promise<DesktopTreeManifest>` — Write the tree manifest of a finished Windows bundle into its executable. Run it once nothing else will be written into the bundle (after the VC++ runtime and laufey-launch.json) and once every other PE image is signed as it ships (the manifest lists their bytes), and before the executable is signed: its Authenticode signature then covers every file of the app. desktopSignWindows runs it again between signing the DLLs and the executable, so a bundle stamped before signing (as buildDesktopBundle does) ends up right whatever the order.
-- `stampDesktopWindowsBundle(entryUrl: string, dir: string): Promise<void>` — Write the tree manifest of a finished Windows bundle into its .exe (stampDesktopTreeManifest, for the app's identifier and version): the package script's last write to the bundle before it signs it, after the VC++ runtime's DLLs are copied in, so an unsigned bundle (--no-sign, no DENEXT_WINDOWS_CERT) carries a manifest that lists every file it ships and denext desktop publish-update takes it. desktopSignWindows writes it again with the signed DLLs' bytes before it signs the .exe. Without desktop.app.identifier no manifest is written (the full-app updater needs one).
+- `stampDesktopWindowsBundle(entryUrl: string, dir: string): Promise<void>` — Stamp the Windows bundle tree manifest into the bundle's .exe.
 - `interface StandardIssue` — One Standard Schema issue: a message and an optional path to the offending field.
 - `type StandardResult<Output> = { readonly value: Output; readonly issues?: undefined } | { readonly issues: ReadonlyArray<StandardIssue> }` — A Standard Schema validation result: a parsed value, or a list of issues.
 - `interface StandardSchemaV1<Output>` — The Standard Schema v1 surface (https://standardschema.dev) — validator-agnostic.
@@ -3471,7 +3471,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `type StoreCommandRunner = (cmd: readonly string[], stdin: string) => Promise<StoreCommandResult>` — Runs cmd with stdin as its standard input (tests pass a fake).
 - `type StoreCommandRunnerSync = (cmd: readonly string[]) => void` — Runs cmd to its exit, synchronously (a signal handler's cleanup; tests pass a fake).
 - `stripDesktopCredentials(request: Request): Request` — The request to forward to the dev server with the desktop credential removed: the per-launch x-denext-desktop-token header is dropped so it never reaches the dev server (invariant: the token gates the LOCAL endpoints only). A WebSocket upgrade is returned untouched — it cannot be reconstructed (Deno.upgradeWebSocket needs the original connection), a browser cannot set a custom header on a WS handshake, and proxyToBackend's WS bridge forwards only host/origin/cookie upstream, never the token. denext injects no desktop-specific cookie (the token lives in globalThis.__denext and this header only), so there is none to strip.
-- `syncDesktopAppConfig(entryUrl: string): Promise<DesktopAppSyncReport>` — syncDesktopAppConfigAt for the project that owns entryUrl (a script in its scripts/ folder): what the scaffolded scripts/package-*.ts call before deno desktop. With desktop.update.ui set it first requires the export to carry a sequenced OTA manifest (desktopUiUpdateFloorProblem), so no app ships its UI updater without a downgrade floor.
+- `syncDesktopAppConfig(entryUrl: string): Promise<import("./desktop-app-config.ts").DesktopAppSyncReport>` — Sync .deno-desktop/app.json, .deno-desktop/config.json, compile.include and deno.json's desktop.app from denext.config.ts.
 - `system: SystemStatsApi` — The machine's aggregate CPU, GPU and memory load, for the desktop app's own process (denext/desktop). Needs desktop.capabilities.systemStats (denext desktop add system-stats) and a Deno Desktop runtime with Deno.desktop.systemStats (unsupported without it).
 - `interface SystemStats` — One aggregate sample of the machine's load. Every percentage is 0–100; a figure the OS does not report here is null (an optional field is left out).
 - `interface SystemStatsApi` — What system is: the aggregate machine load.
@@ -3482,7 +3482,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `type TrayIconVariant<I> = I | { readonly icon: I; readonly iconDark?: I | null }` — One OS's tray icon: the icon, or the icon with its dark-mode variant.
 - `interface TrayModifiers` — The modifier keys held during a tray event.
 - `interface TrayMouseDetail` — What a tray mouse event carries (the runtime's TrayMouseEvent, where it has one).
-- `V8_ENTITLEMENTS: Readonly<Record<string, boolean>>` — The entitlements the main executable is signed with by default: it hosts V8 (Deno). Deno signs its own release binary with these (cli/entitlements.plist in denoland/deno, applied by tools/release/promote_to_release.ts); its other two keys there, allow-dyld-environment-variables and disable-executable-page-protection, are left out: V8 needs neither, and both widen what can be injected into a signed app.
+- `V8_ENTITLEMENTS: Readonly<Record<string, boolean>>` — The entitlements V8 (inside the main executable) needs under the macOS Hardened Runtime.
 - `interface VibrancyOptions` — The options of the runtime's setVibrancy(material, options).
 - `type WebViewAutoplayPolicy = "allow" | "user-gesture" | "no-audio"` — Media autoplay policy for an embedded web view (CreateWebViewOptions.autoplayPolicy):
 - `interface WebViewBounds` — A web view's rectangle: CSS pixels, relative to the top-left of the window's page viewport.
@@ -3540,13 +3540,13 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface WorkerSidecarReadyMessage` — Worker → host readiness signal message.
 - `interface WorkerSidecarStopMessage` — Host → worker graceful shutdown message.
 - `interface WorkerSidecarStoppedMessage` — Worker → host shutdown acknowledgement message.
-- `writeLaufeyLaunchConfig(entryUrl: string, os: DesktopOs, bundle: string, options?: LaufeyLaunchWriteOptions): Promise<string | null>` — Write the packaged app's laufey-launch.json (packagedLaunchConfig) from the project's denext.config.ts (resolved beside entryUrl's directory, like desktopPackageFlags). On macOS it also lists desktop.macos.userActivityTypes as the bundle's NSUserActivityTypes, and marks an "accessory" app LSUIElement (no Dock tile at launch; withActivationPolicy), and with desktop.app.dock: "while-window-open" builds the Dock helper into Contents/Helpers (addMacosDockHelper). On macOS call it BEFORE code-signing: these files live inside the sealed bundle. A passkeys capability with no RP ID is warned about: every ceremony is then refused. The microphone or camera on a runtime that does not enforce the grant is refused (assertMediaCaptureRuntime) before anything is written.
+- `writeLaufeyLaunchConfig(entryUrl: string, os: import("./desktop-capabilities.ts").DesktopOs, bundle: string, options?: import("./desktop-app-config.ts").LaufeyLaunchWriteOptions): Promise<string | null>` — Write laufey-launch.json (and macOS Info.plist / Dock helper settings) into a packaged bundle.
 
 ### `denext/desktop/updater`
 
 - `applyBlockDelta(oldBytes: Uint8Array, deltaBytes: Uint8Array, opts?: ApplyBlockDeltaOptions): Promise<Uint8Array>` — Apply a DNXD v1 binary delta patch to oldBytes, reconstructing the target bytes.
 - `interface ApplyBlockDeltaOptions` — Options for applyBlockDelta.
-- `applyDesktopUpdate(version: string, config: DesktopUpdaterConfig): Promise<void>` — Promote the staged version to the active overlay and flip the "current" pointer atomically. Re-verifies the staged manifest (version + signature, the downgrade floor and the expiry) and re-hashes every staged file BEFORE the swap. The previous version dir is kept for rollback, the accepted sequence is recorded, every other staging folder is deleted, and the new version starts PENDING — desktopBooted must confirm it or the next resolveDesktopUiDir rolls it back.
+- `applyDesktopUpdate(version: string, config: DesktopUpdaterConfig): Promise<void>` — Promote a staged desktop UI overlay update to pending active status.
 - `interface AppUpdateCheck` — The result of checkForAppUpdate.
 - `class AppUpdateError extends Error` — A refusal from the full-app updater, with a machine-readable AppUpdateErrorCode.
 - `type AppUpdateErrorCode = "unsupported" | "not_configured" | "invalid_manifest" | "signature" | "wrong_app" | "downgrade" | "rejected" | "no_platform" | "expired" | "replayed" | "insecure_url" | "size_exceeded" | "integrity" | "unsafe_archive" | "bundle_mismatch" | "version_mismatch" | "os_signature" | "install_not_writable" | "unsupported_layout" | "not_staged" | "busy" | "sidecars_running" | "io"` — Why a full-app update step refused (the runtime's codes, plus unsupported).
@@ -4734,6 +4734,9 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 ### `denext/deploy`
 
 - `defineDeployAdapter(adapter: DeployAdapter): DeployAdapter` — Declare a deploy adapter (an identity function that type-checks the object).
+- `denextCloud(options?: DenextCloudPresetOptions): DeployAdapter` — The first-party Denext Cloud preset (cloud.denext.dev, *.denext.app).
+- `interface DenextCloudManifest` — Shape of .denext/deploy/denext-cloud/cloud-manifest.json.
+- `interface DenextCloudPresetOptions` — Options for denextCloud.
 - `denoDeploy(options?: DenoDeployPresetOptions): DeployAdapter` — The Deno Deploy preset: an entrypoint that maps the schedules onto Deno.cron and the cache onto Deno KV, plus the app settings.
 - `interface DenoDeployPresetOptions` — Options for denoDeploy.
 - `DEPLOY_MANIFEST_FILE: "deploy-manifest.json"` — The manifest's file name, under the build directory (.denext/deploy-manifest.json).
@@ -4990,7 +4993,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 
 ### `denext/ui-kit`
 
-- `type BadgeTone = "ok" | "todo" | "warn" | "fail" | "info"` — How a Badge reads. The CSS colours each one; a badge with no tone stays grey.
+- `type BadgeTone = "ok" | "todo" | "warn" | "fail" | "info"` — How a badge pill reads. The CSS colours each one; a badge with no tone stays grey.
 - `Control(attrs: ControlAttrs): VNode` — One control. Every widget in render.ts bottoms out here, so escaping, the disabled flag and the element vocabulary are decided exactly once.
 - `interface ControlAttrs` — One <input>, <select> or <textarea>.
 - `decode(spec: WidgetSpec, entries: readonly FormEntry[], prefix?: string): unknown` — Parse a posted body back into the config value its widget stands for.
@@ -5040,13 +5043,13 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `refreshAsync(_options: AppleAuthenticationRefreshOptions): Promise<AppleAuthenticationCredential>` — Refresh a credential: not provided (the plugin signs in only).
 - `signInAsync(options?: AppleAuthenticationSignInOptions): Promise<AppleAuthenticationCredential>` — Show the Sign in with Apple sheet.
 - `signOutAsync(_options: AppleAuthenticationSignOutOptions): Promise<AppleAuthenticationCredential>` — Sign out: not provided (Apple has no sign-out; forget the session on your side).
-- `interface Subscription` — What Expo's add…Listener functions return.
+- `interface Subscription` — What add…Listener functions return.
 
 ### `denext/expo/application`
 
 - `applicationId: string | null` — The bundle id (iOS) or application id (Android), or null.
 - `interface ApplicationInfo` — The four constants, as applicationInfoAsync reports them.
-- `applicationInfoAsync(): Promise<ApplicationInfo>` — The constants once the shell's @capacitor/app has answered (denext only; Expo's are ready synchronously). Resolves at once on the web.
+- `applicationInfoAsync(): Promise<ApplicationInfo>` — The constants once the shell's @capacitor/app has answered (resolves immediately on the web).
 - `applicationName: string | null` — The app's human-readable name (CFBundleDisplayName / the Android label), or null.
 - `enum ApplicationReleaseType` — How an iOS build was distributed.
 - `getAndroidId(): string` — The Android id (Settings.Secure.ANDROID_ID, per app-signing key, user and device), from @capacitor/device's getId(). Android only.
@@ -5098,7 +5101,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `requestRecordingPermissionsAsync(): Promise<PermissionResponse>` — Ask for the microphone (a getUserMedia call, stopped at once).
 - `setAudioModeAsync(mode: Partial<AudioMode>): Promise<void>` — Set the audio mode. shouldPlayInBackground and interruptionMode set the shell's audio session through denext/mobile's setAudioSession (denext mobile add background-audio; the iOS .playback category keeps audio playing in the background and with the phone locked); the other fields are accepted. On the web, a browser decides itself, so nothing changes. Lock-screen controls on iOS need a doNotMix mode, as in expo-audio.
 - `setIsAudioActiveAsync(_active: boolean): Promise<void>` — Activate or deactivate the audio session: there is none on the web.
-- `interface Subscription` — What Expo's add…Listener functions return.
+- `interface Subscription` — What add…Listener functions return.
 - `useAudioPlayer(source?: AudioSource, options?: AudioPlayerOptions): AudioPlayer` — A player for the component's lifetime (released on unmount; a new source replaces the current one).
 - `useAudioPlayerStatus(player: AudioPlayer): AudioStatus` — The player's status, updated as it plays.
 - `useAudioRecorder(options: RecordingOptions, statusListener?: (status: RecordingStatus) => void): AudioRecorder` — A recorder for the component's lifetime.
@@ -5188,7 +5191,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `isLowPowerModeEnabledAsync(): Promise<boolean>` — Whether Low Power Mode is on: not observable here.
 - `interface PowerModeEvent` — What a Low Power Mode listener receives.
 - `interface PowerState` — The battery's level, state and Low Power Mode together.
-- `interface Subscription` — What Expo's add…Listener functions return.
+- `interface Subscription` — What add…Listener functions return.
 - `useBatteryLevel(): number` — Hook form: the level, -1 until it is read.
 - `useBatteryState(): BatteryState` — Hook form: the charging state, UNKNOWN until it is read.
 - `useLowPowerMode(): boolean` — Hook form: whether Low Power Mode is on (always false here).
@@ -5222,12 +5225,12 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `setBrightnessAsync(brightnessValue: number): Promise<void>` — Set the brightness while the app runs.
 - `setSystemBrightnessAsync(brightnessValue: number): Promise<void>` — Set the system brightness: off Android the screen's, as Expo (setBrightnessAsync); on Android the system setting (switching its mode to manual first, as Expo), which needs WRITE_SETTINGS (requestPermissionsAsync).
 - `setSystemBrightnessModeAsync(brightnessMode: BrightnessMode): Promise<void>` — Set the system brightness mode: off Android, or for UNKNOWN, it does nothing, as in Expo; on Android it writes the system setting, which needs WRITE_SETTINGS (requestPermissionsAsync).
-- `interface Subscription` — What Expo's add…Listener functions return.
+- `interface Subscription` — What add…Listener functions return.
 - `usePermissions: (options?: PermissionHookOptions<object>) => [PermissionResponse | null, () => Promise<PermissionResponse>, () => Promise<PermissionResponse>]` — Hook form of the permission: [response, request, get].
 
 ### `denext/expo/build-properties`
 
-- `default<T>(config: T, _props?: PluginConfigType): T` — The config plugin: returns config unchanged.
+- `default`
 - `interface PluginConfigType` — The plugin's options (accepted, not applied).
 - `withBuildProperties<T>(config: T, _props?: PluginConfigType): T` — The config plugin: returns config unchanged.
 
@@ -5427,7 +5430,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `scanFromURLAsync(url: string, barcodeTypes?: BarcodeType[]): Promise<BarcodeScanningResult[]>` — Decode the barcodes in the image at url with the browser's BarcodeDetector.
 - `interface ScanningOptions` — Options for CameraView.launchScanner.
 - `type ScanningResult = Omit<BarcodeScanningResult, "bounds" | "cornerPoints">` — What CameraView.onModernBarcodeScanned listeners get.
-- `interface Subscription` — What Expo's add…Listener functions return.
+- `interface Subscription` — What add…Listener functions return.
 - `useCameraPermissions: (options?: PermissionHookOptions<object>) => [PermissionResponse | null, () => Promise<PermissionResponse>, () => Promise<PermissionResponse>]` — Hook form of the camera permission: [response, request, get].
 - `useMicrophonePermissions: (options?: PermissionHookOptions<object>) => [PermissionResponse | null, () => Promise<PermissionResponse>, () => Promise<PermissionResponse>]` — Hook form of the microphone permission: [response, request, get].
 - `type VideoCodec = "avc1" | "hvc1" | "jpeg" | "apcn" | "ap4h"` — A video codec, by Expo's name.
@@ -5453,7 +5456,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `Checkbox(props: CheckboxProps): VNode` — A checkbox.
 - `interface CheckboxEvent` — What onChange receives in nativeEvent.
 - `interface CheckboxProps` — Checkbox props (plus any view prop).
-- `default(props: CheckboxProps): VNode` — A checkbox.
+- `default`
 
 ### `denext/expo/clipboard`
 
@@ -5472,7 +5475,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface SetStringOptions` — Options for setStringAsync.
 - `setUrlAsync(url: string): Promise<void>` — Put a URL on the clipboard (as text).
 - `enum StringFormat` — A string format for getStringAsync / setStringAsync.
-- `interface Subscription` — What Expo's add…Listener functions return.
+- `interface Subscription` — What add…Listener functions return.
 
 ### `denext/expo/constants`
 
@@ -5572,7 +5575,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `requestPermissionsAsync(): Promise<ContactsPermissionResponse>` — Ask for the contacts permission (read and write).
 - `type SocialProfile = { service?: string; localizedProfile?: string; url?: string; username?: string; userId?: string; label: string; id?: string }` — A legacy social profile (not read here).
 - `enum SortTypes` — Legacy sort orders (ContactQuery.sort).
-- `interface Subscription` — What Expo's add…Listener functions return.
+- `interface Subscription` — What add…Listener functions return.
 - `updateContactAsync(contact: { id: string } & Partial<ExistingContact>): Promise<string>` — Change a contact: the given fields replace the stored ones, the rest are kept.
 - `type UrlAddress = { label: string; url?: string; id?: string }` — A legacy URL.
 
@@ -5722,7 +5725,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `requireOptionalNativeModule<T>(moduleName: string): T | null` — The native module moduleName when this runtime has it (see requireNativeModule), else null.
 - `class SharedObject<Events> extends EventEmitter<Events>` — An object shared with native code: a JS object here, released explicitly.
 - `class SharedRef<Type, Events> extends SharedObject<Events>` — A reference to a native resource (an image, a file): a JS object here.
-- `interface Subscription` — What Expo's add…Listener functions return.
+- `interface Subscription` — What add…Listener functions return.
 - `class UnavailabilityError extends CodedError` — Expo's UnavailabilityError: a CodedError (ERR_UNAVAILABLE) for a method or property the running platform does not have. The platform is always web here (the Capacitor shell runs the web build).
 - `useEvent<T>(emitter: Listenable, eventName: string, initialValue?: T | null): T | null` — The latest payload of eventName on emitter.
 - `useEventListener(emitter: Listenable, eventName: string, listener: (...args: never[]) => void): void` — Call listener for each eventName on emitter while mounted.
@@ -5957,7 +5960,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `enum KeepAwakeEventState` — A keep-awake state change.
 - `type KeepAwakeListener = (event: KeepAwakeEvent) => void` — A keep-awake listener.
 - `interface KeepAwakeOptions` — Options for useKeepAwake.
-- `interface Subscription` — What Expo's add…Listener functions return.
+- `interface Subscription` — What add…Listener functions return.
 - `useKeepAwake(tag?: string, _options?: KeepAwakeOptions): void` — Keep the screen on while the component is mounted.
 
 ### `denext/expo/linear-gradient`
@@ -5989,7 +5992,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `resolveScheme(options: { scheme?: string; isSilent?: boolean }): string` — The scheme to build links with: options.scheme, else the Expo config's first scheme.
 - `sendIntent(action: string, extras?: SendIntentExtras[]): Promise<void>` — Send an Android intent, as Expo does through React Native's Linking.sendIntent: inside the Android shell, denext's DenextSettings plugin (denext mobile add permissions) starts an activity for action with extras. Elsewhere it rejects with an UnavailabilityError (ERR_UNAVAILABLE), as Expo does off Android.
 - `interface SendIntentExtras` — An Android intent extra (sendIntent, Android only).
-- `interface Subscription` — What Expo's add…Listener functions return.
+- `interface Subscription` — What add…Listener functions return.
 - `unwrapDevLaunchURL(url: string): string` — The URL the app should handle for a launch URL that may carry Expo's development launcher commands: the target named by __expo_url (or, on the legacy expo-development-client host, url), else url without its reserved __expo_* parameters. A URL that does not parse, or carries no command, comes back unchanged; a legacy launch URL without a target is "". The same pure function as Expo's.
 - `type URLListener = (event: EventType) => void` — A URL listener.
 - `useLinkingURL(): string | null` — Hook form of getLinkingURL.
@@ -6150,7 +6153,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `requestPermissionsAsync(_writeOnly?: boolean, _granularPermissions?: GranularPermission[]): Promise<PermissionResponse>` — Ask for the photo library permission.
 - `saveToLibraryAsync(localUri: string): Promise<void>` — Save localUri to the library (a browser downloads it).
 - `setAssetFavoriteAsync(_asset: AssetRef, _isFavorite: boolean): Promise<boolean>` — Favourite an asset: not provided.
-- `interface Subscription` — What Expo's add…Listener functions return.
+- `interface Subscription` — What add…Listener functions return.
 - `usePermissions: (options?: PermissionHookOptions<{ writeOnly?: boolean; granularPermissions?: GranularPermission[] }>) => [PermissionResponse | null, () => Promise<PermissionResponse>, () => Promise<PermissionResponse>]` — Hook form of the permission: [response, request, get].
 
 ### `denext/expo/media-library/legacy`
@@ -6195,7 +6198,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `SortBy: { default: string; mediaType: string; width: string; height: string; creationTime: string; modificationTime: string; duration: string }` — The sort keys.
 - `type SortByKey = "default" | "mediaType" | "width" | "height" | "creationTime" | "modificationTime" | "duration"` — A sort key (only the newest-first order is provided).
 - `type SortByValue = [SortByKey, boolean] | SortByKey` — A sort key, optionally with its direction.
-- `interface Subscription` — What Expo's add…Listener functions return.
+- `interface Subscription` — What add…Listener functions return.
 - `usePermissions: (options?: PermissionHookOptions<{ writeOnly?: boolean; granularPermissions?: GranularPermission[] }>) => [PermissionResponse | null, () => Promise<PermissionResponse>, () => Promise<PermissionResponse>]` — Hook form of the permission: [response, request, get].
 
 ### `denext/expo/mesh-gradient`
@@ -6215,7 +6218,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `type NavigationBarVisibilityEvent = { visibility: NavigationBarVisibility; rawVisibility: number }` — What a visibility listener receives.
 - `setStyle(style: NavigationBarStyle): void` — Set the buttons' color now (Android shell only).
 - `setVisibilityAsync(next: NavigationBarVisibility): Promise<void>` — Hide or show the bar (Android shell only).
-- `interface Subscription` — What Expo's add…Listener functions return.
+- `interface Subscription` — What add…Listener functions return.
 - `useVisibility(): NavigationBarVisibility | null` — The bar's visibility, updated on each change (null until read).
 
 ### `denext/expo/network`
@@ -6227,7 +6230,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface NetworkState` — The device's network state.
 - `type NetworkStateEvent = NetworkState` — What a network listener receives.
 - `enum NetworkStateType` — The kind of connection.
-- `interface Subscription` — What Expo's add…Listener functions return.
+- `interface Subscription` — What add…Listener functions return.
 - `useNetworkState(): NetworkState` — Hook form: the current state, updated on every change. Before the first report it reads { type: UNKNOWN }.
 
 ### `denext/expo/notifications`
@@ -6301,7 +6304,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `setNotificationCategoryAsync(identifier: string, actions: NotificationAction[], options?: NotificationCategoryOptions): Promise<NotificationCategory>` — Register (or replace) a category of action buttons. On iOS it also applies to remote pushes whose aps.category names it.
 - `setNotificationChannelAsync(channelId: string, channel: NotificationChannelInput): Promise<NotificationChannel | null>` — Create or update an Android notification channel (natively on Android; null elsewhere).
 - `setNotificationHandler(next: NotificationHandler | null): void` — Set the handler foreground notifications go through. The shell's presentation is set by the Capacitor plugin's presentationOptions, so the behaviour it returns is not applied; the handler is still called, with handleSuccess / handleError.
-- `interface Subscription` — What Expo's add…Listener functions return.
+- `interface Subscription` — What add…Listener functions return.
 - `type TimeIntervalTriggerInput = { type: SchedulableTriggerInputTypes.TIME_INTERVAL; channelId?: string; repeats?: boolean; seconds: number }` — seconds from now; with repeats, every seconds (at least 60).
 - `unregisterForNotificationsAsync(): Promise<void>` — Unregister from remote notifications (natively; nothing to do on the web).
 - `useLastNotificationResponse(): MaybeNotificationResponse` — Hook form: the latest response (undefined until known, null when there is none).
@@ -6351,7 +6354,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `preventScreenCaptureAsync(key?: string): Promise<void>` — Block screen capture until allowScreenCaptureAsync releases key (and every other key that asked).
 - `removeScreenshotListener(sub: Subscription): void` — Remove a screenshot listener.
 - `requestPermissionsAsync(): Promise<PermissionResponse>` — Ask for the screenshot-detection permission: granted.
-- `interface Subscription` — What Expo's add…Listener functions return.
+- `interface Subscription` — What add…Listener functions return.
 - `usePermissions: (options?: PermissionHookOptions<object>) => [PermissionResponse | null, () => Promise<PermissionResponse>, () => Promise<PermissionResponse>]` — Hook form of the permission: [response, request, get].
 - `usePreventScreenCapture(key?: string): void` — Block screen capture while the component is mounted.
 - `useScreenshotListener(listener: () => void): void` — Listen for screenshots while mounted: never fires here.
@@ -6373,7 +6376,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `removeOrientationChangeListeners(): void` — Remove every orientation listener.
 - `type ScreenOrientationInfo = { orientation: Orientation; verticalSizeClass?: SizeClassIOS; horizontalSizeClass?: SizeClassIOS }` — The orientation and (iOS) size classes.
 - `enum SizeClassIOS` — iOS size classes (always UNKNOWN here).
-- `interface Subscription` — What Expo's add…Listener functions return.
+- `interface Subscription` — What add…Listener functions return.
 - `supportsOrientationLockAsync(orientationLock: OrientationLock): Promise<boolean>` — Whether orientationLock can be applied here.
 - `unlockAsync(): Promise<void>` — Release the lock.
 - `enum WebOrientation` — The web's orientation names.
@@ -6423,7 +6426,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface PermissionResponse` — A permission answer, as every Expo permission API returns it.
 - `enum PermissionStatus` — A permission's state, as expo-modules-core reports it.
 - `interface SensorSource<M>` — A source of readings: whether it exists, and how to start it. start returns the stop. Expo's sensor classes take their native module first; here it is this.
-- `interface Subscription` — What Expo's add…Listener functions return.
+- `interface Subscription` — What add…Listener functions return.
 - `interface Vector3Measurement` — A three-axis reading (and its time in seconds).
 
 ### `denext/expo/sharing`
@@ -6540,35 +6543,35 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 ### `denext/expo/ui/community/datetime-picker`
 
 - `interface ButtonType` — A dialog button's label and colour (Android).
-- `DateTimePicker(props: DateTimePickerProps): VNode` — A date / time picker: an inline input, or (in the Android shell) a dialog opened on mount.
+- `DateTimePicker`
 - `interface DateTimePickerChangeEvent` — The event onValueChange receives.
 - `interface DateTimePickerEvent` — The event onChange receives.
 - `type DateTimePickerMode = "date" | "time" | "datetime" | "countdown"` — The picker's mode.
 - `interface DateTimePickerProps` — DateTimePicker props (the iOS and Android props together, plus any view prop).
-- `default`
+- `default(props: DateTimePickerProps): VNode` — A date / time picker: an inline input, or (in the Android shell) a dialog opened on mount.
 - `type EvtTypes = "set" | "neutralButtonPressed" | "dismissed"` — What happened: a date was picked, the dialog was dismissed, or the neutral button pressed.
 
 ### `denext/expo/ui/community/masked-view`
 
-- `default`
-- `MaskedView(props: MaskedViewProps): VNode` — Show children through maskElement's alpha channel.
+- `default(props: MaskedViewProps): VNode` — Show children through maskElement's alpha channel.
+- `MaskedView`
 - `interface MaskedViewProps` — MaskedView props (plus any view prop).
 
 ### `denext/expo/ui/community/menu`
 
-- `default`
+- `default(props: MenuComponentProps): VNode` — A trigger that opens a menu of actions.
 - `interface MenuAction` — One menu action.
 - `interface MenuAttributes` — An action's flags.
 - `interface MenuComponentProps` — MenuView props (plus any view prop).
 - `interface MenuComponentRef` — The ref handle of a MenuView.
 - `type MenuState = "on" | "off"` — A menu action's selection state.
-- `MenuView(props: MenuComponentProps): VNode` — A trigger that opens a menu of actions.
+- `MenuView`
 - `interface NativeActionEvent` — What onPressAction receives.
 
 ### `denext/expo/ui/community/pager-view`
 
-- `default`
-- `PagerView(props: PagerViewProps): VNode` — react-native-pager-view's PagerView: one child per page, paged with CSS scroll snapping.
+- `default(props: PagerViewProps): VNode` — react-native-pager-view's PagerView: one child per page, paged with CSS scroll snapping.
+- `PagerView`
 - `interface PagerViewEvent<T>` — A pager event: the package's { nativeEvent } wrapper.
 - `type PagerViewOnPageScrollEvent = PagerViewEvent<PagerViewOnPageScrollEventData>` — onPageScroll's event.
 - `interface PagerViewOnPageScrollEventData` — onPageScroll's event data.
@@ -7037,7 +7040,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `isPictureInPictureSupported(): boolean` — Whether Picture in Picture is supported: not through this shim.
 - `interface PlayerBuilderOptions` — Android player-builder options (seek increments), applied before the native player is built. Accepted and ignored here: the browser's controls set their own increments.
 - `setVideoCacheSizeAsync(_sizeBytes: number): Promise<void>` — Set the video cache size (the browser owns it): nothing to do.
-- `interface Subscription` — What Expo's add…Listener functions return.
+- `interface Subscription` — What add…Listener functions return.
 - `useVideoPlayer(source: VideoSource, setup?: (player: VideoPlayer) => void, _playerBuilderOptions?: PlayerBuilderOptions): VideoPlayer` — A player for the component's lifetime.
 - `class VideoPlayer` — A video player: an HTMLVideoElement, or the native video view it is shown in.
 - `interface VideoPlayerEvents` — The events a player emits.
@@ -7089,7 +7092,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `class LiveActivityFactory<T>` — Starts and lists the Live Activities of one name.
 - `interface PushTokenEvent` — A Live Activity push token event.
 - `interface PushToStartTokenEvent` — A push-to-start token event (iOS 17.2+).
-- `interface Subscription` — What Expo's add…Listener functions return.
+- `interface Subscription` — What add…Listener functions return.
 - `interface UserInteractionEvent` — A widget interaction event (never emitted here).
 - `class Widget<PropsType, _ConfigurationType>` — A home-screen widget: its updates store the JSON snapshot the native widget renders.
 - `type WidgetConfigurationEnum = { name: string; value: string; subtitle?: string }` — One runtime option of a configurable widget's enum parameter.

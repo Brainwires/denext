@@ -7805,7 +7805,7 @@
           "name": "VERSION",
           "slug": "VERSION",
           "kind": "variable",
-          "signature": "VERSION: \"5.3.1\"",
+          "signature": "VERSION: \"5.4.0\"",
           "doc": "The denext framework version.",
           "docFull": "The denext framework version.",
           "params": [],
@@ -14602,7 +14602,7 @@
               "kind": "property",
               "name": "denoFlags",
               "signature": "denoFlags?: string[]",
-              "doc": "Extra `deno desktop` flags, passed before the entry by `denext desktop run` / `dev` and the\npackage scripts: for a project that needs them to build at all. npm resolution needs none:\na project with a package.json or node_modules (a pnpm workspace member included) is built\nwith `--node-modules-dir=none --exclude-unused-npm` already.\nOne flag per entry, `--flag` or `--flag=value`, from an allow-list: `--node-modules-dir`,\n`--node-modules-linker`, `--exclude-unused-npm`, `--no-check`, `--check`, `--no-lock`,\n`--lock`, `--frozen-lockfile`, `--cached-only`, `--no-remote`, `--no-npm`, `--no-code-cache`,\n`--conditions` and `--unstable-*`. Permission flags are refused: they come from\n{@link capabilities} and {@link extraPermissions}."
+              "doc": "Extra `deno desktop` flags, passed before the entry by `denext desktop run` / `dev` and the\npackage scripts: for a project that needs them to build at all. npm resolution needs none:\nevery desktop build passes `--node-modules-dir=none --exclude-unused-npm` (and `--exclude`\nfor tests, fixtures, source maps and secrets inside included folders) already.\nOne flag per entry, `--flag` or `--flag=value`, from an allow-list: `--node-modules-dir`,\n`--node-modules-linker`, `--exclude-unused-npm`, `--no-check`, `--check`, `--no-lock`,\n`--lock`, `--frozen-lockfile`, `--cached-only`, `--no-remote`, `--no-npm`, `--no-code-cache`,\n`--conditions` and `--unstable-*`. Permission flags are refused: they come from\n{@link capabilities} and {@link extraPermissions}."
             },
             {
               "kind": "property",
@@ -40948,66 +40948,26 @@
         {
           "name": "Root",
           "slug": "Root",
-          "kind": "interface",
-          "signature": "interface Root",
+          "kind": "typeAlias",
+          "signature": "type Root = RuntimeRoot",
           "doc": "A mounted (or hydrated) render root that can be re-rendered or torn down.",
           "docFull": "A mounted (or hydrated) render root that can be re-rendered or torn down.",
           "params": [],
           "returns": "",
           "examples": [],
-          "denextOnly": true,
-          "members": [
-            {
-              "kind": "method",
-              "name": "render",
-              "signature": "render(vnode: VNode): void",
-              "doc": "Render (or re-render) `vnode` into this root's container."
-            },
-            {
-              "kind": "method",
-              "name": "unmount",
-              "signature": "unmount(): void",
-              "doc": "Unmount the tree and remove its DOM nodes from the container."
-            }
-          ]
+          "denextOnly": true
         },
         {
           "name": "RootOptions",
           "slug": "RootOptions",
-          "kind": "interface",
-          "signature": "interface RootOptions",
-          "doc": "Options accepted by createRoot/hydrateRoot for React parity. identifierPrefix is wired into the root's useId scope; the three error callbacks observe error handling without changing denext's default behavior (a boundary still catches, an uncaught error still surfaces, a hydration mismatch still keeps the client render).",
-          "docFull": "Options accepted by {@link createRoot}/{@link hydrateRoot} for React parity.\n`identifierPrefix` is wired into the root's `useId` scope; the three error callbacks\nobserve error handling without changing denext's default behavior (a boundary still\ncatches, an uncaught error still surfaces, a hydration mismatch still keeps the\nclient render).",
+          "kind": "typeAlias",
+          "signature": "type RootOptions = RuntimeRootOptions",
+          "doc": "Options accepted by createRoot/hydrateRoot for React parity.",
+          "docFull": "Options accepted by {@link createRoot}/{@link hydrateRoot} for React parity.",
           "params": [],
           "returns": "",
           "examples": [],
-          "denextOnly": true,
-          "members": [
-            {
-              "kind": "property",
-              "name": "onCaughtError",
-              "signature": "onCaughtError?: (error: unknown, errorInfo: { componentStack?: string }) => void",
-              "doc": "Invoked when an error boundary catches an error (render, effect, or event)."
-            },
-            {
-              "kind": "property",
-              "name": "onUncaughtError",
-              "signature": "onUncaughtError?: (error: unknown, errorInfo: { componentStack?: string }) => void",
-              "doc": "Invoked when an error reaches the root uncaught (it still surfaces afterward)."
-            },
-            {
-              "kind": "property",
-              "name": "onRecoverableError",
-              "signature": "onRecoverableError?: (error: unknown, errorInfo: { componentStack?: string }) => void",
-              "doc": "Invoked when denext recovers from an error — currently a hydration mismatch,\nwhere the client render is kept. Replaces the dev-only mismatch console warning."
-            },
-            {
-              "kind": "property",
-              "name": "identifierPrefix",
-              "signature": "identifierPrefix?: string",
-              "doc": "Prefix seeded into this root's `useId` scope so ids don't collide across multiple\nroots on one page. On hydration it must match the server render's `identifierPrefix`."
-            }
-          ]
+          "denextOnly": true
         },
         {
           "name": "Router",
@@ -46012,16 +45972,16 @@
           "name": "buildDesktopAppImage",
           "slug": "buildDesktopAppImage",
           "kind": "function",
-          "signature": "buildDesktopAppImage(o: BuildDesktopAppImageOptions): Promise<string>",
-          "doc": "Build an AppImage from a finished Linux bundle (its .desktop entry already rewritten by buildDesktopBundle): the AppDir holds the bundle, the entry at the root and as usr/share/applications/<id>.desktop, the icon as <id>.png / .svg and .DirIcon, the AppStream metainfo usr/share/metainfo/<id>.metainfo.xml (with the host libraries, appImageRequires) and an AppRun that execs the launcher with LAUFEY_APP_ID; appimagetool --runtime-file wraps it around the pinned runtime (ensureAppImageRuntime), with ARCH set for the target.",
-          "docFull": "Build an AppImage from a finished Linux bundle (its `.desktop` entry already rewritten by\n`buildDesktopBundle`): the AppDir holds the bundle, the entry at the root and as\n`usr/share/applications/<id>.desktop`, the icon as `<id>.png` / `.svg` and `.DirIcon`, the\nAppStream metainfo `usr/share/metainfo/<id>.metainfo.xml` (with the host libraries,\n{@linkcode appImageRequires}) and an `AppRun` that execs the launcher with `LAUFEY_APP_ID`;\n`appimagetool --runtime-file` wraps it around the pinned runtime ({@linkcode ensureAppImageRuntime}),\nwith `ARCH` set for the target.",
+          "signature": "buildDesktopAppImage(options: import(\"./desktop-appimage.ts\").BuildDesktopAppImageOptions): Promise<string>",
+          "doc": "Wrap a Linux desktop bundle directory in a single-file AppImage.",
+          "docFull": "Wrap a Linux desktop bundle directory in a single-file AppImage.",
           "params": [
             {
-              "name": "o",
-              "doc": "The bundle, metadata and output."
+              "name": "options",
+              "doc": "AppImage build options."
             }
           ],
-          "returns": "The AppImage's path.",
+          "returns": "The written AppImage path.",
           "examples": [],
           "denextOnly": true
         },
@@ -46073,13 +46033,13 @@
           "name": "buildDesktopBundle",
           "slug": "buildDesktopBundle",
           "kind": "function",
-          "signature": "buildDesktopBundle(entryUrl: string, os: \"linux\" | \"windows\", o: DesktopBundleOptions): Promise<string>",
-          "doc": "Build a Linux / Windows bundle directory with deno desktop on denext's pinned runtime: the least-privilege flags from desktop.capabilities (with --no-prompt: a packaged GUI has no TTY to answer a prompt), desktop.denoFlags, the export and the extension modules embedded, the first existing icon, then the webview backend's laufey-launch.json beside the executable, the app's own native libraries for the target (desktop.bundle.libraries, bundleDesktopLibraries), on Linux the bundle's own .desktop entry rewritten from the config and its Node-API addons checked for a libnode link, and on Windows the tree manifest in the executable (stampDesktopTreeManifest, for the app's identifier and version; desktopSignWindows writes it again with the signed DLLs' hashes before it signs the executable). The microphone or camera on a runtime that does not enforce the launch file's grant is refused before the build.",
-          "docFull": "Build a Linux / Windows bundle directory with `deno desktop` on denext's pinned runtime: the\nleast-privilege flags from `desktop.capabilities` (with `--no-prompt`: a packaged GUI has no TTY to\nanswer a prompt), `desktop.denoFlags`, the export and the extension modules embedded, the first\nexisting icon, then\nthe webview backend's `laufey-launch.json` beside the executable, the app's own native libraries\nfor the target (`desktop.bundle.libraries`, {@linkcode bundleDesktopLibraries}), on Linux the bundle's own\n`.desktop` entry rewritten from the config and its Node-API addons checked for a `libnode`\nlink, and on Windows the tree\nmanifest in the executable ({@linkcode stampDesktopTreeManifest}, for the app's identifier and\nversion; {@linkcode desktopSignWindows} writes it again with the signed DLLs' hashes before it\nsigns the executable). The microphone or camera on a runtime that does not enforce the launch\nfile's grant is refused before the build.",
+          "signature": "buildDesktopBundle(entryUrl: string, os: \"linux\" | \"windows\", o: import(\"./desktop-package-script.ts\").DesktopBundleOptions): Promise<string>",
+          "doc": "Build a Linux or Windows desktop bundle directory with deno desktop on denext's pinned runtime.",
+          "docFull": "Build a Linux or Windows desktop bundle directory with `deno desktop` on denext's pinned runtime.",
           "params": [
             {
               "name": "entryUrl",
-              "doc": "import.meta.url of the script."
+              "doc": "The packaging script's import.meta.url."
             },
             {
               "name": "os",
@@ -46087,10 +46047,10 @@
             },
             {
               "name": "o",
-              "doc": "The target, output and icon candidates."
+              "doc": "Bundle build options."
             }
           ],
-          "returns": "The bundle directory.",
+          "returns": "The output bundle directory.",
           "examples": [],
           "denextOnly": true
         },
@@ -46098,16 +46058,16 @@
           "name": "buildDesktopDeb",
           "slug": "buildDesktopDeb",
           "kind": "function",
-          "signature": "buildDesktopDeb(o: BuildLinuxPackageOptions): Promise<string>",
-          "doc": "Build a .deb for a finished Linux bundle, with no packaging tool (ar + ustar + gzip written here), so it cross-builds from any OS. Installs into /usr/lib/<package> with a /usr/bin/<package> link, the .desktop entry (deep-link schemes as x-scheme-handler/*) and the icon; the postinst / postrm refresh the desktop and icon databases (debMaintainerScript).",
-          "docFull": "Build a `.deb` for a finished Linux bundle, with no packaging tool (ar + ustar + gzip written\nhere), so it cross-builds from any OS. Installs into `/usr/lib/<package>` with a\n`/usr/bin/<package>` link, the `.desktop` entry (deep-link schemes as `x-scheme-handler/*`) and\nthe icon; the `postinst` / `postrm` refresh the desktop and icon databases\n({@linkcode debMaintainerScript}).",
+          "signature": "buildDesktopDeb(options: import(\"./desktop-installers.ts\").BuildLinuxPackageOptions): Promise<string>",
+          "doc": "Build a .deb package from a Linux bundle directory.",
+          "docFull": "Build a `.deb` package from a Linux bundle directory.",
           "params": [
             {
-              "name": "o",
-              "doc": "What to build."
+              "name": "options",
+              "doc": "Linux package options."
             }
           ],
-          "returns": "The .deb path.",
+          "returns": "The written .deb path.",
           "examples": [],
           "denextOnly": true
         },
@@ -46115,16 +46075,16 @@
           "name": "buildDesktopMsi",
           "slug": "buildDesktopMsi",
           "kind": "function",
-          "signature": "buildDesktopMsi(o: BuildMsiOptions): Promise<string>",
-          "doc": "Author and build the .msi for a finished Windows bundle with WiX 5 (wix build); the .wxs is kept beside the .msi for inspection. Windows-only (WiX builds on Windows).",
-          "docFull": "Author and build the `.msi` for a finished Windows bundle with WiX 5 (`wix build`); the `.wxs`\nis kept beside the `.msi` for inspection. Windows-only (WiX builds on Windows).",
+          "signature": "buildDesktopMsi(options: import(\"./desktop-installers.ts\").BuildMsiOptions): Promise<string>",
+          "doc": "Build a .msi installer from a Windows bundle directory.",
+          "docFull": "Build a `.msi` installer from a Windows bundle directory.",
           "params": [
             {
-              "name": "o",
-              "doc": "What to build."
+              "name": "options",
+              "doc": "MSI build options."
             }
           ],
-          "returns": "The .msi path.",
+          "returns": "The written .msi path.",
           "examples": [],
           "denextOnly": true
         },
@@ -46132,16 +46092,16 @@
           "name": "buildDesktopRpm",
           "slug": "buildDesktopRpm",
           "kind": "function",
-          "signature": "buildDesktopRpm(o: BuildLinuxPackageOptions): Promise<string>",
-          "doc": "Build an .rpm for a finished Linux bundle with rpmbuild (Fedora/RHEL, apt install rpm on Debian/Ubuntu, brew install rpm on macOS). Same installed layout as the .deb.",
-          "docFull": "Build an `.rpm` for a finished Linux bundle with `rpmbuild` (Fedora/RHEL, `apt install rpm` on\nDebian/Ubuntu, `brew install rpm` on macOS). Same installed layout as the `.deb`.",
+          "signature": "buildDesktopRpm(options: import(\"./desktop-installers.ts\").BuildLinuxPackageOptions): Promise<string>",
+          "doc": "Build an .rpm package from a Linux bundle directory.",
+          "docFull": "Build an `.rpm` package from a Linux bundle directory.",
           "params": [
             {
-              "name": "o",
-              "doc": "What to build."
+              "name": "options",
+              "doc": "Linux package options."
             }
           ],
-          "returns": "The .rpm path.",
+          "returns": "The written .rpm path.",
           "examples": [],
           "denextOnly": true
         },
@@ -46149,16 +46109,16 @@
           "name": "buildDesktopTarball",
           "slug": "buildDesktopTarball",
           "kind": "function",
-          "signature": "buildDesktopTarball(o: BuildDesktopTarballOptions): Promise<string>",
-          "doc": "The .tar.gz of a finished Linux bundle, written here (ustar + gzip) rather than by the host's tar, so a bundle packaged on Windows keeps its executables' mode bits (see bundleFileMode) and the archive is the same from every host.",
-          "docFull": "The `.tar.gz` of a finished Linux bundle, written here (ustar + gzip) rather than by the host's\n`tar`, so a bundle packaged on Windows keeps its executables' mode bits (see\n{@linkcode bundleFileMode}) and the archive is the same from every host.",
+          "signature": "buildDesktopTarball(options: import(\"./desktop-installers.ts\").BuildDesktopTarballOptions): Promise<string>",
+          "doc": "Archive a bundle directory into a .tar.gz.",
+          "docFull": "Archive a bundle directory into a `.tar.gz`.",
           "params": [
             {
-              "name": "o",
-              "doc": "The bundle directory and the archive path."
+              "name": "options",
+              "doc": "Tarball options."
             }
           ],
-          "returns": "The archive path.",
+          "returns": "The written .tar.gz path.",
           "examples": [],
           "denextOnly": true
         },
@@ -46324,13 +46284,13 @@
           "name": "bundleDesktopLibraries",
           "slug": "bundleDesktopLibraries",
           "kind": "function",
-          "signature": "bundleDesktopLibraries(entryUrl: string, os: DesktopOs, bundle: string, target?: string, log?: (line: string) => void): Promise<BundledDesktopLibraries>",
-          "doc": "Copy the app's native libraries (desktop.bundle.libraries) built for target into bundle: Contents/Frameworks in a macOS .app, lib/ in a Linux bundle directory, beside the .exe on Windows. A library whose file is missing fails the run, naming the path it looked for, unless its entry is optional (then it is skipped with a note); a file the bundle already has (one of the runtime's own) is never overwritten. On macOS call it before code-signing: the script's signing pass signs each library with the app's identity, inside out, before the bundle. Prints desktopLibrariesFfiNote when it copied any.",
-          "docFull": "Copy the app's native libraries (`desktop.bundle.libraries`) built for `target` into `bundle`:\n`Contents/Frameworks` in a macOS `.app`, `lib/` in a Linux bundle directory, beside the `.exe` on\nWindows. A library whose file is missing fails the run, naming the path it looked for, unless\nits entry is `optional` (then it is skipped with a note); a file the bundle already has (one of\nthe runtime's own) is never overwritten. On macOS call it before code-signing: the script's\nsigning pass signs each library with the app's identity, inside out, before the bundle. Prints\n{@linkcode desktopLibrariesFfiNote} when it copied any.",
+          "signature": "bundleDesktopLibraries(entryUrl: string, os: import(\"./desktop-capabilities.ts\").DesktopOs, bundle: string, target?: string): Promise<import(\"./desktop-bundle-libraries.ts\").BundledDesktopLibraries>",
+          "doc": "Copy the project's desktop.bundle.libraries for os / target into the packaged bundle.",
+          "docFull": "Copy the project's `desktop.bundle.libraries` for `os` / `target` into the packaged bundle.",
           "params": [
             {
               "name": "entryUrl",
-              "doc": "import.meta.url of a script in the project's scripts/ folder."
+              "doc": "The packaging script's import.meta.url."
             },
             {
               "name": "os",
@@ -46338,18 +46298,14 @@
             },
             {
               "name": "bundle",
-              "doc": "The .app (macOS) or bundle directory (Linux / Windows) deno desktop wrote."
+              "doc": "The bundle path."
             },
             {
               "name": "target",
-              "doc": "The Rust target triple being built (aarch64-apple-darwin), or \"host\"."
-            },
-            {
-              "name": "log",
-              "doc": "Where the notes go (default console.log)."
+              "doc": "The target triple or \"host\"."
             }
           ],
-          "returns": "What was copied and skipped.",
+          "returns": "The copied libraries report.",
           "examples": [],
           "denextOnly": true
         },
@@ -46402,15 +46358,15 @@
           "slug": "cefHelperEntitlements",
           "kind": "function",
           "signature": "cefHelperEntitlements(path: string): Readonly<Record<string, boolean>> | undefined",
-          "doc": "Chromium's default entitlements for the CEF helper app path lies in (… Helper (Renderer).app and its executable), or undefined for any other code.",
-          "docFull": "Chromium's default entitlements for the CEF helper app `path` lies in (`… Helper (Renderer).app`\nand its executable), or `undefined` for any other code.",
+          "doc": "Chromium's entitlements for a CEF helper executable inside a macOS .app, or undefined when path is not a Renderer / GPU / Plugin helper.",
+          "docFull": "Chromium's entitlements for a CEF helper executable inside a macOS `.app`, or `undefined` when\n`path` is not a Renderer / GPU / Plugin helper.",
           "params": [
             {
               "name": "path",
-              "doc": "A Mach-O or bundle path inside a CEF app."
+              "doc": "Path inside the .app bundle."
             }
           ],
-          "returns": "The helper's default entitlements, if it is a Renderer, GPU or Plugin helper.",
+          "returns": "The entitlements, or undefined.",
           "examples": [],
           "denextOnly": true
         },
@@ -47172,15 +47128,15 @@
           "slug": "desktopAppName",
           "kind": "function",
           "signature": "desktopAppName(entryUrl?: string): Promise<string>",
-          "doc": "The app's name for artifact paths: DENEXT_APP_NAME, else desktop.app.name in the project's denext.config.ts, else deno.json desktop.app.name, else \"app\".",
-          "docFull": "The app's name for artifact paths: `DENEXT_APP_NAME`, else `desktop.app.name` in the project's\n`denext.config.ts`, else deno.json `desktop.app.name`, else `\"app\"`.",
+          "doc": "Resolve the desktop app's display name for packaging artifact paths.",
+          "docFull": "Resolve the desktop app's display name for packaging artifact paths.",
           "params": [
             {
               "name": "entryUrl",
-              "doc": "import.meta.url of a script in the project's scripts/ folder (default: the working directory is the project)."
+              "doc": "Optional packaging script URL."
             }
           ],
-          "returns": "The name.",
+          "returns": "The app name.",
           "examples": [],
           "denextOnly": true
         },
@@ -47304,15 +47260,15 @@
           "slug": "desktopAppVersion",
           "kind": "function",
           "signature": "desktopAppVersion(root: string): Promise<string | undefined>",
-          "doc": "The project's app version: deno.json version, else package.json version (undefined: neither). The installers, the executable's version resource and denext desktop publish-update all go by it.",
-          "docFull": "The project's app version: deno.json `version`, else package.json `version` (`undefined`:\nneither). The installers, the executable's version resource and `denext desktop publish-update`\nall go by it.",
+          "doc": "Read the app version from deno.json (or package.json).",
+          "docFull": "Read the app version from deno.json (or package.json).",
           "params": [
             {
               "name": "root",
-              "doc": "The project directory."
+              "doc": "The project root directory."
             }
           ],
-          "returns": "The version, or undefined when neither file has one.",
+          "returns": "The version string, or undefined.",
           "examples": [],
           "denextOnly": true
         },
@@ -47900,13 +47856,13 @@
           "name": "desktopBackendArgs",
           "slug": "desktopBackendArgs",
           "kind": "function",
-          "signature": "desktopBackendArgs(entryUrl: string, os: DesktopOs): Promise<string[]>",
-          "doc": "The --backend <engine> args for deno desktop on os: the project's desktop.backend for that OS (denext.config.ts, one engine or per OS, else deno.json's, else \"webview\"). Always passed, so the engine built is the one the runtime was fetched for, whatever deno.json says.",
-          "docFull": "The `--backend <engine>` args for `deno desktop` on `os`: the project's `desktop.backend` for\nthat OS (`denext.config.ts`, one engine or per OS, else deno.json's, else `\"webview\"`). Always\npassed, so the engine built is the one the runtime was fetched for, whatever deno.json says.",
+          "signature": "desktopBackendArgs(entryUrl: string, os: import(\"./desktop-capabilities.ts\").DesktopOs): Promise<string[]>",
+          "doc": "Resolve --backend <engine> args for deno desktop on os.",
+          "docFull": "Resolve `--backend <engine>` args for `deno desktop` on `os`.",
           "params": [
             {
               "name": "entryUrl",
-              "doc": "import.meta.url of a script in the project's scripts/ folder."
+              "doc": "The packaging script's import.meta.url."
             },
             {
               "name": "os",
@@ -48500,20 +48456,20 @@
           "name": "desktopCheckCefSignature",
           "slug": "desktopCheckCefSignature",
           "kind": "function",
-          "signature": "desktopCheckCefSignature(exe: string, deps?: WindowsTrustDeps): Promise<boolean>",
-          "doc": "After signing a CEF app on Windows: warn when the signed <App>.exe will not start here (cefSignatureProblem). Off Windows, or when the probe fails, nothing is said.",
-          "docFull": "After signing a CEF app on Windows: warn when the signed `<App>.exe` will not start here\n({@linkcode cefSignatureProblem}). Off Windows, or when the probe fails, nothing is said.",
+          "signature": "desktopCheckCefSignature(exe: string, deps?: import(\"./desktop-windows-trust.ts\").WindowsTrustDeps): Promise<boolean>",
+          "doc": "Verify that a signed Windows CEF executable's Authenticode signature is trusted by Windows.",
+          "docFull": "Verify that a signed Windows CEF executable's Authenticode signature is trusted by Windows.",
           "params": [
             {
               "name": "exe",
-              "doc": "The bundle's executable."
+              "doc": "Path to the .exe."
             },
             {
               "name": "deps",
-              "doc": "Seams."
+              "doc": "Optional PowerShell/trust seams."
             }
           ],
-          "returns": "Whether the executable's signature is fine (true when it could not be checked).",
+          "returns": "",
           "examples": [],
           "denextOnly": true
         },
@@ -48727,15 +48683,15 @@
           "slug": "desktopDenoFlagArgs",
           "kind": "function",
           "signature": "desktopDenoFlagArgs(entryUrl: string): Promise<string[]>",
-          "doc": "The project's desktop.denoFlags, checked, for a scaffolded packaging script: reads denext.config.ts next to entryUrl's folder (a script in scripts/ → ../), like desktopPackageFlags. A project without a config gets []; a refused flag throws.",
-          "docFull": "The project's `desktop.denoFlags`, checked, for a scaffolded packaging script: reads\n`denext.config.ts` next to `entryUrl`'s folder (a script in `scripts/` → `../`), like\n`desktopPackageFlags`. A project without a config gets `[]`; a refused flag throws.",
+          "doc": "Read and validate desktop.denoFlags beside entryUrl for a packaging script.",
+          "docFull": "Read and validate `desktop.denoFlags` beside `entryUrl` for a packaging script.",
           "params": [
             {
               "name": "entryUrl",
               "doc": "The packaging script's import.meta.url."
             }
           ],
-          "returns": "The flags, ready to splice into the deno desktop argv before the entry.",
+          "returns": "The validated flags.",
           "examples": [],
           "denextOnly": true
         },
@@ -49566,31 +49522,29 @@
           "slug": "desktopHasTool",
           "kind": "function",
           "signature": "desktopHasTool(cmd: string): Promise<boolean>",
-          "doc": "Whether a command is on PATH: the probe the package scripts (and desktopRequireTool) use before shelling out to an installer tool, so a missing one can be skipped or reported with its install hint instead of failing mid-build. No shell is involved: on Windows where.exe is run with the name as one argument; elsewhere each PATH directory is checked for an executable file of that name. A name that is not a plain command (a path separator, whitespace, a shell or wildcard character) is never found.",
-          "docFull": "Whether a command is on PATH: the probe the package scripts (and {@linkcode desktopRequireTool})\nuse before shelling out to an installer tool, so a missing one can be skipped or reported with\nits install hint instead of failing mid-build. No shell is involved: on Windows `where.exe` is\nrun with the name as one argument; elsewhere each `PATH` directory is checked for an executable\nfile of that name. A name that is not a plain command (a path separator, whitespace, a shell or\nwildcard character) is never found.",
+          "doc": "Check whether an external packaging command is available on PATH.",
+          "docFull": "Check whether an external packaging command is available on `PATH`.",
           "params": [
             {
               "name": "cmd",
-              "doc": "The command."
+              "doc": "The command name."
             }
           ],
           "returns": "Whether it resolves.",
-          "examples": [
-            "Skip an optional step when its tool is missing\n```ts\nimport { desktopHasTool } from \"denext/desktop\";\n\nif (await desktopHasTool(\"appstreamcli\")) {\n  // validate the AppStream metadata\n}\n```"
-          ],
+          "examples": [],
           "denextOnly": true
         },
         {
           "name": "desktopIconArgs",
           "slug": "desktopIconArgs",
           "kind": "function",
-          "signature": "desktopIconArgs(entryUrl: string, os: DesktopOs, candidates?: readonly string[]): Promise<string[]>",
-          "doc": "The --icon <file> args for deno desktop on os: desktop.app.icons.<macos|linux|windows> in denext.config.ts, else the same key in deno.json, else the first of candidates that exists, else one derived from the app's own icon (deriveDesktopIcon: the web manifest, the apple-touch-icon, … into .deno-desktop/; none: no icon, and deno desktop uses its default). Paths are relative to the project.",
-          "docFull": "The `--icon <file>` args for `deno desktop` on `os`: `desktop.app.icons.<macos|linux|windows>` in\n`denext.config.ts`, else the same key in deno.json, else the first of `candidates` that exists,\nelse one derived from the app's own icon (`deriveDesktopIcon`: the web manifest, the\napple-touch-icon, … into `.deno-desktop/`; none: no icon, and `deno desktop` uses its default).\nPaths are relative to the project.",
+          "signature": "desktopIconArgs(entryUrl: string, os: import(\"./desktop-capabilities.ts\").DesktopOs, candidates?: readonly string[]): Promise<string[]>",
+          "doc": "Resolve --icon <file> args for deno desktop on os.",
+          "docFull": "Resolve `--icon <file>` args for `deno desktop` on `os`.",
           "params": [
             {
               "name": "entryUrl",
-              "doc": "import.meta.url of a script in the project's scripts/ folder."
+              "doc": "The packaging script's import.meta.url."
             },
             {
               "name": "os",
@@ -49598,7 +49552,7 @@
             },
             {
               "name": "candidates",
-              "doc": "The files tried when nothing is configured (default: icons/app.icns / icons/app.png / icons/app.ico for the OS, then desktop-icon.png / .ico)."
+              "doc": "Optional fallback candidate paths."
             }
           ],
           "returns": "[\"--icon\", path] or [].",
@@ -49609,9 +49563,9 @@
           "name": "desktopIncludeArgs",
           "slug": "desktopIncludeArgs",
           "kind": "function",
-          "signature": "desktopIncludeArgs(entryUrl: string, os?: DesktopOs, appEntry?: string, options: { readonly signNativeCode?: boolean; readonly target?: string }): Promise<string[]>",
+          "signature": "desktopIncludeArgs(entryUrl: string, os?: DesktopOs, appEntry?: string, options: { readonly signNativeCode?: boolean; readonly target?: string; readonly outDir?: string | null }): Promise<string[]>",
           "doc": "The extra args a scaffolded packaging script must add so the packaged binary embeds every module the app loads at runtime, and loads each one from the binary, never from the build machine's disk:",
-          "docFull": "The extra args a scaffolded packaging script must add so the packaged binary embeds every module\nthe app loads at runtime, and loads each one from the binary, never from the build machine's\ndisk:\n\n- `--include <path>` per `desktop.capabilities.extensions` module — otherwise the app launches\n  but the runtime fails to load the extension (\"Module not found\"), since `--include out` only\n  bundles the export;\n- `--import-map <.deno-desktop/import-map.json>` when deno.json's import map has an absolute\n  local target (`\"denext/desktop\": \"file:///…\"`): a compiled binary resolves such a target to the\n  build machine's path, so a relocatable copy of the map is written and used instead.\n\nReads the project's `denext.config.ts` and deno.json next to `entryUrl` (a `scripts/` script →\n`../`), like {@linkcode desktopPackageFlags}; a project with neither gets `[]`.",
+          "docFull": "The extra args a scaffolded packaging script must add so the packaged binary embeds every module\nthe app loads at runtime, and loads each one from the binary, never from the build machine's\ndisk:\n\n- `--include <path>` per `desktop.capabilities.extensions` module — otherwise the app launches\n  but the runtime fails to load the extension (\"Module not found\"), since `--include out` only\n  bundles the export;\n- `--exclude <path>` for non-runtime files (secrets, tests, fixtures, source maps, VCS/build\n  caches) inside `out/`, `compile.include` and extension directories;\n- `--import-map <.deno-desktop/import-map.json>` when deno.json's import map has an absolute\n  local target (`\"denext/desktop\": \"file:///…\"`): a compiled binary resolves such a target to the\n  build machine's path, so a relocatable copy of the map is written and used instead.\n\nReads the project's `denext.config.ts` and deno.json next to `entryUrl` (a `scripts/` script →\n`../`), like {@linkcode desktopPackageFlags}; a project with neither gets `[]`.",
           "params": [
             {
               "name": "entryUrl",
@@ -49627,10 +49581,10 @@
             },
             {
               "name": "options",
-              "doc": "signNativeCode: false leaves a bundled sidecar's copied native addons as installed (denext desktop run / dev); by default they are signed for the target OS with the package script's credentials before they are archived (see desktop-sidecar-sign.ts). target: the Rust target triple being built (aarch64-apple-darwin), or \"host\": a bundled sidecar then keeps only that architecture's prebuilt addons and per-platform packages (and uses run.archDirs); without it every architecture's are kept."
+              "doc": "signNativeCode: false leaves a bundled sidecar's copied native addons as installed (denext desktop run / dev); by default they are signed for the target OS with the package script's credentials before they are archived (see desktop-sidecar-sign.ts). target: the Rust target triple being built (aarch64-apple-darwin), or \"host\": a bundled sidecar then keeps only that architecture's prebuilt addons and per-platform packages (and uses run.archDirs); without it every architecture's are kept. outDir: the static export directory to scan for exclusions (default \"out\"; null when no export is embedded, as in denext desktop dev)."
             }
           ],
-          "returns": "[\"--include\", path, …, \"--import-map\", file], ready to splice into the deno desktop argv.",
+          "returns": "[\"--include\", path, …, \"--exclude\", path, …, \"--import-map\", file], ready to splice into the deno desktop argv.",
           "examples": [],
           "denextOnly": true
         },
@@ -49650,13 +49604,13 @@
           "name": "desktopInstallerPlan",
           "slug": "desktopInstallerPlan-fn",
           "kind": "function",
-          "signature": "desktopInstallerPlan(entryUrl: string, os: DesktopOs, requested?: readonly string[], add?: readonly string[]): Promise<DesktopInstallerPlan>",
-          "doc": "planDesktopInstallers for the project whose scripts/ holds entryUrl (its denext.config.ts supplies desktop.installers).",
-          "docFull": "{@linkcode planDesktopInstallers} for the project whose `scripts/` holds `entryUrl` (its\n`denext.config.ts` supplies `desktop.installers`).",
+          "signature": "desktopInstallerPlan(entryUrl: string, os: import(\"./desktop-capabilities.ts\").DesktopOs, requested?: readonly string[], add?: readonly string[]): Promise<import(\"./desktop-package-pure.ts\").DesktopInstallerPlan>",
+          "doc": "Resolve the installer plan for a packaging script.",
+          "docFull": "Resolve the installer plan for a packaging script.",
           "params": [
             {
               "name": "entryUrl",
-              "doc": "import.meta.url of a script in the project's scripts/ folder."
+              "doc": "The packaging script's import.meta.url."
             },
             {
               "name": "os",
@@ -49668,10 +49622,10 @@
             },
             {
               "name": "add",
-              "doc": "Formats appended to the plan (a script's legacy --dmg / --appimage)."
+              "doc": "Legacy added formats."
             }
           ],
-          "returns": "The plan.",
+          "returns": "The installer plan.",
           "examples": [],
           "denextOnly": true
         },
@@ -49891,20 +49845,20 @@
           "name": "desktopMacosSigning",
           "slug": "desktopMacosSigning-fn",
           "kind": "function",
-          "signature": "desktopMacosSigning(entryUrl: string, options?: DesktopMacosSigningOptions): Promise<DesktopMacosSigning>",
-          "doc": "Resolve desktop.macos for a packaging run: check the provisioning profile against the app and write the entitlements to sign with: desktop.macos.entitlements over the microphone / camera capabilities' (com.apple.security.device.audio-input / .camera). With neither a profile nor any of those, the DENEXT_ENTITLEMENTS plist (if any) is passed through unchanged. The device entitlements need a runtime that enforces the launch file's grant: with either capability on and any other runtime, packaging is refused here, before the build.",
-          "docFull": "Resolve `desktop.macos` for a packaging run: check the provisioning profile against the app and\nwrite the entitlements to sign with: `desktop.macos.entitlements` over the microphone / camera\ncapabilities' (`com.apple.security.device.audio-input` / `.camera`). With neither a profile nor\nany of those, the `DENEXT_ENTITLEMENTS` plist (if any) is passed through unchanged. The device\nentitlements need a runtime that enforces the launch file's grant: with either capability on and\nany other runtime, packaging is refused here, before the build.\n\nWith the device keys and no other entitlements, the plist this writes replaces (in the scripts'\n`macosSigningEntitlements`) what `deno desktop`'s ad-hoc pass signed the main executable with,\ninstead of being merged over it. Nothing is lost: that pass signs it with laufey's\n`cef/macos/entitlements-browser.plist` (exactly {@linkcode V8_ENTITLEMENTS}) on CEF and with\nnone (ad-hoc) on the webview backend, and the scripts add `V8_ENTITLEMENTS` to the plist.",
+          "signature": "desktopMacosSigning(entryUrl: string, options?: import(\"./desktop-macos-signing.ts\").DesktopMacosSigningOptions): Promise<import(\"./desktop-macos-signing.ts\").DesktopMacosSigning>",
+          "doc": "Resolve and validate macOS signing entitlements and provisioning profile for a project.",
+          "docFull": "Resolve and validate macOS signing entitlements and provisioning profile for a project.",
           "params": [
             {
               "name": "entryUrl",
-              "doc": "import.meta.url of scripts/package-macos.ts (the project is its parent)."
+              "doc": "The packaging script's import.meta.url."
             },
             {
               "name": "options",
-              "doc": "The signing identity, DENEXT_ENTITLEMENTS, DENEXT_PROVISIONING_PROFILE."
+              "doc": "Signing overrides."
             }
           ],
-          "returns": "The entitlements plist and the profile for the signing step.",
+          "returns": "The resolved macOS signing settings.",
           "examples": [],
           "denextOnly": true
         },
@@ -50258,9 +50212,9 @@
           "name": "desktopMsiProblem",
           "slug": "desktopMsiProblem",
           "kind": "function",
-          "signature": "desktopMsiProblem(version: string | undefined, probe?: DesktopMsiProbe): Promise<string | undefined>",
-          "doc": "Why the .msi cannot be built here, or undefined when it can: WiX runs on Windows only, the app version must fit an MSI ProductVersion, and wix must be WiX 5 (not just present).",
-          "docFull": "Why the `.msi` cannot be built here, or `undefined` when it can: WiX runs on Windows only, the\napp version must fit an MSI ProductVersion, and `wix` must be WiX 5 (not just present).",
+          "signature": "desktopMsiProblem(version: string | undefined, probe?: import(\"./desktop-package-script.ts\").DesktopMsiProbe): Promise<string | undefined>",
+          "doc": "Check why a Windows .msi cannot be built in the current environment, or undefined if it can.",
+          "docFull": "Check why a Windows `.msi` cannot be built in the current environment, or `undefined` if it can.",
           "params": [
             {
               "name": "version",
@@ -50268,7 +50222,7 @@
             },
             {
               "name": "probe",
-              "doc": "Seams."
+              "doc": "Optional test seams."
             }
           ],
           "returns": "The reason, or undefined.",
@@ -50335,24 +50289,24 @@
           "name": "desktopNotarizeMacos",
           "slug": "desktopNotarizeMacos",
           "kind": "function",
-          "signature": "desktopNotarizeMacos(artifacts: readonly DesktopMacosArtifact[], credentials: NotaryCredentials | undefined, deps?: DesktopMacosDistributeDeps): Promise<DesktopMacosArtifact[]>",
-          "doc": "Notarize and staple each Developer-ID-signed artifact with credentials (a keychain profile or an App Store Connect API key), one submission per artifact, all submitted at once. Without credentials, or for an ad-hoc / unsigned artifact, the record comes back unchanged.",
-          "docFull": "Notarize and staple each Developer-ID-signed artifact with `credentials` (a keychain profile or\nan App Store Connect API key), one submission per artifact, all submitted at once. Without\ncredentials, or for an ad-hoc / unsigned artifact, the record comes back unchanged.\n\nCall it for the .app before building its installers, so the .dmg and .pkg hold the stapled .app.",
+          "signature": "desktopNotarizeMacos(artifacts: readonly import(\"./desktop-package-pure.ts\").DesktopMacosArtifact[], credentials: import(\"./code-signing.ts\").NotaryCredentials | undefined, deps?: import(\"./desktop-macos-distribute.ts\").DesktopMacosDistributeDeps): Promise<import(\"./desktop-package-pure.ts\").DesktopMacosArtifact[]>",
+          "doc": "Notarize, staple and validate Developer-ID-signed macOS artifacts.",
+          "docFull": "Notarize, staple and validate Developer-ID-signed macOS artifacts.",
           "params": [
             {
               "name": "artifacts",
-              "doc": "The artifacts."
+              "doc": "The artifacts to notarize."
             },
             {
               "name": "credentials",
-              "doc": "The notary credentials, or undefined for none."
+              "doc": "Notary credentials, or undefined."
             },
             {
               "name": "deps",
-              "doc": "The command runner."
+              "doc": "Optional command runner."
             }
           ],
-          "returns": "The records, in order, with what was done.",
+          "returns": "Updated artifact records.",
           "examples": [],
           "denextOnly": true
         },
@@ -50760,23 +50714,23 @@
           "slug": "desktopOptionalInstaller",
           "kind": "function",
           "signature": "desktopOptionalInstaller<T>(format: string, explicit: boolean, build: () => Promise<T>): Promise<T | null>",
-          "doc": "Build an installer whose failure must not sink the run when it is only a default: an asked-for one (explicit) rethrows, a default one warns and resolves null (the caller falls back).",
-          "docFull": "Build an installer whose failure must not sink the run when it is only a default: an asked-for\none (`explicit`) rethrows, a default one warns and resolves `null` (the caller falls back).",
+          "doc": "Build an installer format, skipping with a warning on failure when it was only a default.",
+          "docFull": "Build an installer format, skipping with a warning on failure when it was only a default.",
           "params": [
             {
               "name": "format",
-              "doc": "The installer, for the warning (.msi for x86_64)."
+              "doc": "Format label for warnings."
             },
             {
               "name": "explicit",
-              "doc": "Whether it was asked for."
+              "doc": "Whether the format was explicitly requested."
             },
             {
               "name": "build",
-              "doc": "Builds it."
+              "doc": "Builder callback."
             }
           ],
-          "returns": "What build resolved, or null.",
+          "returns": "The built artifact or null.",
           "examples": [],
           "denextOnly": true
         },
@@ -50908,24 +50862,24 @@
           "name": "desktopPackageMeta",
           "slug": "desktopPackageMeta-fn",
           "kind": "function",
-          "signature": "desktopPackageMeta(entryUrl: string, fallbackName: string, os?: DesktopOs): Promise<DesktopPackageMeta>",
-          "doc": "packageMetaFrom for the project whose scripts/ holds entryUrl.",
-          "docFull": "{@linkcode packageMetaFrom} for the project whose `scripts/` holds `entryUrl`.",
+          "signature": "desktopPackageMeta(entryUrl: string, appName: string, os?: import(\"./desktop-capabilities.ts\").DesktopOs): Promise<import(\"./desktop-installers.ts\").DesktopPackageMeta>",
+          "doc": "Resolve installer metadata (name, version, publisher, identifier, …) for a project.",
+          "docFull": "Resolve installer metadata (`name`, `version`, `publisher`, `identifier`, …) for a project.",
           "params": [
             {
               "name": "entryUrl",
-              "doc": "import.meta.url of a script in the project's scripts/ folder."
+              "doc": "The packaging script's import.meta.url."
             },
             {
-              "name": "fallbackName",
-              "doc": "The name to use when deno.json names no app."
+              "name": "appName",
+              "doc": "The app display name."
             },
             {
               "name": "os",
-              "doc": "The target OS, for a per-OS desktop.backend (default: the host's)."
+              "doc": "The target OS."
             }
           ],
-          "returns": "The metadata.",
+          "returns": "The resolved metadata.",
           "examples": [],
           "denextOnly": true
         },
@@ -51064,15 +51018,15 @@
           "slug": "desktopPeFiles",
           "kind": "function",
           "signature": "desktopPeFiles(dir: string): Promise<string[]>",
-          "doc": "Every PE file under a Windows bundle directory, recursively, sorted (symlinks are not followed). The runtime refuses an update of a signed app unless EVERY PE file in it carries the running app's signature — the .exe, <App>.dll, WebView2Loader.dll, the app-local VC++ runtime, CEF's DLLs and helpers and any .node addon — so all of them are signed, third-party files included.",
-          "docFull": "Every PE file under a Windows bundle directory, recursively, sorted (symlinks are not\nfollowed). The runtime refuses an update of a signed app unless EVERY PE file in it carries the\nrunning app's signature — the `.exe`, `<App>.dll`, `WebView2Loader.dll`, the app-local VC++\nruntime, CEF's DLLs and helpers and any `.node` addon — so all of them are signed, third-party\nfiles included.",
+          "doc": "List every PE image file under a Windows bundle directory.",
+          "docFull": "List every PE image file under a Windows bundle directory.",
           "params": [
             {
               "name": "dir",
               "doc": "The bundle directory."
             }
           ],
-          "returns": "The PE files' paths.",
+          "returns": "Sorted PE file paths.",
           "examples": [],
           "denextOnly": true
         },
@@ -51262,23 +51216,23 @@
           "slug": "desktopRequireTool",
           "kind": "function",
           "signature": "desktopRequireTool(tool: string, format: string, explicit: boolean): Promise<boolean>",
-          "doc": "desktopToolGate for a tool that must be on PATH (the reason carries the install hint).",
-          "docFull": "{@linkcode desktopToolGate} for a tool that must be on PATH (the reason carries the install hint).",
+          "doc": "Gate an installer format on whether its external tool is available on PATH.",
+          "docFull": "Gate an installer format on whether its external tool is available on `PATH`.",
           "params": [
             {
               "name": "tool",
-              "doc": "The command."
+              "doc": "The command name."
             },
             {
               "name": "format",
-              "doc": "The installer it builds."
+              "doc": "The installer format."
             },
             {
               "name": "explicit",
-              "doc": "Whether the format was asked for."
+              "doc": "Whether the format was explicitly requested."
             }
           ],
-          "returns": "true when the tool is there.",
+          "returns": "Whether the format can be built.",
           "examples": [],
           "denextOnly": true
         },
@@ -51286,21 +51240,21 @@
           "name": "desktopRun",
           "slug": "desktopRun",
           "kind": "function",
-          "signature": "desktopRun(cmd: string[], env?: Record<string, string>, options?: DesktopRunOptions): Promise<void>",
-          "doc": "Run a command with inherited stdio; throws on a non-zero exit. The error names the command line with every DesktopRunOptions.secrets value redacted. A deno command runs on this script's own Deno (Deno.execPath()), not the first deno on PATH.",
-          "docFull": "Run a command with inherited stdio; throws on a non-zero exit. The error names the command\nline with every {@linkcode DesktopRunOptions.secrets} value redacted. A `deno` command runs on\nthis script's own Deno (`Deno.execPath()`), not the first `deno` on PATH.",
+          "signature": "desktopRun(cmd: string[], env?: Record<string, string>, options?: import(\"./desktop-package-script.ts\").DesktopRunOptions): Promise<void>",
+          "doc": "Run a packaging subprocess with inherited stdio, throwing on non-zero exit.",
+          "docFull": "Run a packaging subprocess with inherited stdio, throwing on non-zero exit.",
           "params": [
             {
               "name": "cmd",
-              "doc": "The command and its arguments."
+              "doc": "Command and arguments."
             },
             {
               "name": "env",
-              "doc": "Extra environment variables."
+              "doc": "Optional environment overrides."
             },
             {
               "name": "options",
-              "doc": "Redaction."
+              "doc": "Redaction options."
             }
           ],
           "returns": "",
@@ -51514,19 +51468,10 @@
           "slug": "desktopRuntimeDenoFlags",
           "kind": "function",
           "signature": "desktopRuntimeDenoFlags(_runtimeEnv?: Readonly<Record<string, string>>, _denoFlags?: readonly string[]): string[]",
-          "doc": "The deno desktop flags the pinned runtime used to need from the build (--unstable-no-legacy-abort, on older runtimes). Every runtime denext 5.0 builds on has that behavior by default, so there are none.",
-          "docFull": "The `deno desktop` flags the pinned runtime used to need from the build\n(`--unstable-no-legacy-abort`, on older runtimes). Every runtime denext 5.0 builds on has\nthat behavior by default, so there are none.",
-          "params": [
-            {
-              "name": "_runtimeEnv",
-              "doc": "The deno desktop child's runtime env (unused)."
-            },
-            {
-              "name": "_denoFlags",
-              "doc": "The flags the command already passes (unused)."
-            }
-          ],
-          "returns": "No flags.",
+          "doc": "Extra Deno flags for a build on denext's pinned Deno Desktop runtime (empty on 3.0.0-rc.5+; kept as a compatibility export for older scaffolded package scripts).",
+          "docFull": "Extra Deno flags for a build on denext's pinned Deno Desktop runtime (empty on 3.0.0-rc.5+;\nkept as a compatibility export for older scaffolded package scripts).",
+          "params": [],
+          "returns": "",
           "examples": [],
           "denextOnly": true
         },
@@ -51535,8 +51480,8 @@
           "slug": "desktopRuntimeEnv",
           "kind": "function",
           "signature": "desktopRuntimeEnv(entryUrl: string, target?: string): Promise<Record<string, string>>",
-          "doc": "The env a scaffolded scripts/package-*.ts adds to its deno desktop command so it builds on denext's pinned Deno Desktop runtime: DENORT_DESKTOP_BIN + LAUFEY_DEV_DIR for target (default: the host), downloaded and verified on first use. The project is the script's parent directory.",
-          "docFull": "The env a scaffolded `scripts/package-*.ts` adds to its `deno desktop` command so it builds on\ndenext's pinned Deno Desktop runtime: `DENORT_DESKTOP_BIN` + `LAUFEY_DEV_DIR` for `target`\n(default: the host), downloaded and verified on first use. The project is the script's parent\ndirectory.",
+          "doc": "Resolve denext's pinned Deno Desktop runtime env (DENORT_DESKTOP_BIN + LAUFEY_DEV_DIR) for a packaging script.",
+          "docFull": "Resolve denext's pinned Deno Desktop runtime env (`DENORT_DESKTOP_BIN` + `LAUFEY_DEV_DIR`) for\na packaging script.",
           "params": [
             {
               "name": "entryUrl",
@@ -51544,10 +51489,10 @@
             },
             {
               "name": "target",
-              "doc": "The Rust target triple passed to deno desktop --target (default: the host's)."
+              "doc": "Optional target triple."
             }
           ],
-          "returns": "The env vars to set on the deno desktop child.",
+          "returns": "The env vars to pass to deno desktop.",
           "examples": [],
           "denextOnly": true
         },
@@ -51713,13 +51658,13 @@
           "name": "desktopSignMacosDmg",
           "slug": "desktopSignMacosDmg",
           "kind": "function",
-          "signature": "desktopSignMacosDmg(dmg: string, identity: string | undefined, deps?: DesktopMacosDistributeDeps): Promise<DesktopMacosArtifact>",
-          "doc": "Code-sign a .dmg with the Developer ID identity the .app was signed with: a secure timestamp, no Hardened Runtime (that applies to executables), then a strict verify. Without an identity (or the ad-hoc one) the image stays unsigned: an ad-hoc signature on a disk image means nothing to Gatekeeper.",
-          "docFull": "Code-sign a .dmg with the Developer ID identity the .app was signed with: a secure timestamp,\nno Hardened Runtime (that applies to executables), then a strict verify. Without an identity\n(or the ad-hoc one) the image stays unsigned: an ad-hoc signature on a disk image means nothing\nto Gatekeeper.",
+          "signature": "desktopSignMacosDmg(dmg: string, identity: string | undefined, deps?: import(\"./desktop-macos-distribute.ts\").DesktopMacosDistributeDeps): Promise<import(\"./desktop-package-pure.ts\").DesktopMacosArtifact>",
+          "doc": "Code-sign a macOS .dmg image with a Developer ID identity.",
+          "docFull": "Code-sign a macOS `.dmg` image with a Developer ID identity.",
           "params": [
             {
               "name": "dmg",
-              "doc": "The disk image."
+              "doc": "Path to the .dmg."
             },
             {
               "name": "identity",
@@ -51727,10 +51672,10 @@
             },
             {
               "name": "deps",
-              "doc": "The command runner."
+              "doc": "Optional command runner."
             }
           ],
-          "returns": "The image's record.",
+          "returns": "The image's artifact record.",
           "examples": [],
           "denextOnly": true
         },
@@ -51738,17 +51683,17 @@
           "name": "desktopSignWindows",
           "slug": "desktopSignWindows",
           "kind": "function",
-          "signature": "desktopSignWindows(files: readonly string[], deps?: DesktopSignWindowsDeps): Promise<boolean>",
-          "doc": "Authenticode-sign files with the certificate in DENEXT_WINDOWS_CERT (password DENEXT_WINDOWS_CERT_PASSWORD), else the certificate store's DENEXT_WINDOWS_CERT_THUMBPRINT, timestamped by DENEXT_SIGN_TIMESTAMP_URL, batched a few dozen files per signtool sign call. Without a certificate nothing is signed and a warning says so. With one but without signtool (off Windows, or no Windows SDK) it throws instead of letting the run ship an unsigned app: the script's --no-sign builds unsigned on purpose. The password, which signtool takes only as /p, never reaches its command line: a password-protected .pfx is imported into the user's certificate store for the run and signed with by thumbprint (withSigntoolCertificate).",
-          "docFull": "Authenticode-sign `files` with the certificate in `DENEXT_WINDOWS_CERT` (password\n`DENEXT_WINDOWS_CERT_PASSWORD`), else the certificate store's `DENEXT_WINDOWS_CERT_THUMBPRINT`,\ntimestamped by `DENEXT_SIGN_TIMESTAMP_URL`, batched a few dozen files per `signtool sign` call.\nWithout a certificate nothing is signed and a warning says so. With one but without `signtool`\n(off Windows, or no Windows SDK) it throws instead of letting the run ship an unsigned app: the\nscript's `--no-sign` builds unsigned on purpose. The password, which signtool takes only as\n`/p`, never reaches its command line: a password-protected `.pfx` is imported into the user's\ncertificate store for the run and signed with by thumbprint ({@linkcode withSigntoolCertificate}).\n\nAn executable among `files` that carries a tree manifest ({@linkcode stampDesktopTreeManifest})\nis signed last: every other file is signed first, the manifest is written again so it lists the\nother PE images as signed, and then the executable is signed, whatever order the caller listed\nthe files in. (The manifest lists every file of the bundle but the executable, DLLs included;\nsigning a DLL after the manifest was written would make the installed app refuse the update.)",
+          "signature": "desktopSignWindows(files: readonly string[], deps?: import(\"./desktop-package-script.ts\").DesktopSignWindowsDeps): Promise<boolean>",
+          "doc": "Authenticode-sign Windows PE files or an .msi installer.",
+          "docFull": "Authenticode-sign Windows PE files or an `.msi` installer.",
           "params": [
             {
               "name": "files",
-              "doc": "The files to sign (a bundle's PE files from desktopPeFiles, or an .msi)."
+              "doc": "Files to sign."
             },
             {
               "name": "deps",
-              "doc": "The command runner, tool probe, environment and warning sink."
+              "doc": "Optional test/env seams."
             }
           ],
           "returns": "Whether the files were signed.",
@@ -51770,7 +51715,7 @@
             {
               "kind": "property",
               "name": "run",
-              "signature": "readonly run?: typeof desktopRun",
+              "signature": "readonly run?: (cmd: string[], env?: Record<string, string>, options?: DesktopRunOptions) => Promise<void>",
               "doc": "Runs a command (default {@linkcode desktopRun})."
             },
             {
@@ -52659,7 +52604,7 @@
           "kind": "function",
           "signature": "desktopVersionProblem(format: \"msi\" | \"deb\" | \"rpm\", version: string | undefined): string | undefined",
           "doc": "Why version (deno.json version) cannot be the package version of format — MSI packs major.minor.build into 8/8/16 bits, Debian and RPM need a leading digit and a small character set — or undefined when it can (see msiProductVersion / linuxPackageVersion).",
-          "docFull": "Why `version` (deno.json `version`) cannot be the package version of `format` — MSI packs\n`major.minor.build` into 8/8/16 bits, Debian and RPM need a leading digit and a small character\nset — or `undefined` when it can (see `msiProductVersion` / `linuxPackageVersion`).",
+          "docFull": "Why `version` (deno.json `version`) cannot be the package version of `format` — MSI packs\n`major.minor.build` into 8/8/16 bits, Debian and RPM need a leading digit and a small character\nset — or `undefined` when it can (see {@linkcode msiProductVersion} /\n{@linkcode linuxPackageVersion}).",
           "params": [
             {
               "name": "format",
@@ -53768,16 +53713,16 @@
           "slug": "desktopWithAppVersion",
           "kind": "function",
           "signature": "desktopWithAppVersion<T>(entryUrl: string, build: () => Promise<T>): Promise<T>",
-          "doc": "Run build (a deno desktop packaging run) with deno.json carrying the app version: when deno.json has no version, package.json's is written into it for the run and taken out after (see stampDenoJsonVersion), so the bundle deno desktop compiles carries the version the installers and denext desktop publish-update go by (deno.json's, else package.json's).",
-          "docFull": "Run `build` (a `deno desktop` packaging run) with deno.json carrying the app version: when\ndeno.json has no `version`, package.json's is written into it for the run and taken out after\n(see `stampDenoJsonVersion`), so the bundle `deno desktop` compiles carries the version the\ninstallers and `denext desktop publish-update` go by (deno.json's, else package.json's).",
+          "doc": "Run a packaging build with package.json's version temporarily stamped into deno.json when deno.json has none.",
+          "docFull": "Run a packaging build with package.json's `version` temporarily stamped into deno.json when\ndeno.json has none.",
           "params": [
             {
               "name": "entryUrl",
-              "doc": "import.meta.url of a script in the project's scripts/ folder."
+              "doc": "The packaging script's import.meta.url."
             },
             {
               "name": "build",
-              "doc": "The packaging run."
+              "doc": "Build callback."
             }
           ],
           "returns": "What build returned.",
@@ -54403,20 +54348,20 @@
           "name": "macosSigningEntitlements",
           "slug": "macosSigningEntitlements",
           "kind": "function",
-          "signature": "macosSigningEntitlements(defaults: Readonly<Record<string, boolean>>, options?: MacosSigningEntitlementsOptions): Promise<string>",
-          "doc": "Write the entitlements to sign one piece of code with under the Hardened Runtime: the explicit plist (or, without one, what current is signed with now), plus each of defaults it does not set. A key the base sets, to false too, is kept as set: allow-jit = false in DENEXT_ENTITLEMENTS turns the JIT default off.",
-          "docFull": "Write the entitlements to sign one piece of code with under the Hardened Runtime: the explicit\nplist (or, without one, what `current` is signed with now), plus each of `defaults` it does not\nset. A key the base sets, to `false` too, is kept as set: `allow-jit = false` in\n`DENEXT_ENTITLEMENTS` turns the JIT default off.",
+          "signature": "macosSigningEntitlements(defaults: Readonly<Record<string, boolean>>, options?: import(\"./desktop-macos-signing.ts\").MacosSigningEntitlementsOptions): Promise<string>",
+          "doc": "Write a temporary entitlements plist merging defaults over explicit or current entitlements.",
+          "docFull": "Write a temporary entitlements plist merging `defaults` over explicit or current entitlements.",
           "params": [
             {
               "name": "defaults",
-              "doc": "The keys to add (e.g. V8_ENTITLEMENTS)."
+              "doc": "Default entitlement keys."
             },
             {
               "name": "options",
-              "doc": "The explicit plist and the code to read the current entitlements from."
+              "doc": "Explicit / current entitlement sources."
             }
           ],
-          "returns": "The path of a temporary plist (the caller removes it after signing).",
+          "returns": "Path to the temporary plist file.",
           "examples": [],
           "denextOnly": true
         },
@@ -55200,13 +55145,13 @@
           "name": "prepareDesktopPackage",
           "slug": "prepareDesktopPackage",
           "kind": "function",
-          "signature": "prepareDesktopPackage(entryUrl: string, os: DesktopOs, args: Pick<DesktopPackageArgs, \"formats\" | \"add\" | \"export\">): Promise<PreparedDesktopPackage>",
-          "doc": "A package run's setup: the app name, the installer plan (--format, else desktop.installers.<os>, else the defaults), dist/, unless --no-export the static export (deno task export), then the .deno-desktop/app.json + compile.include + deno.json desktop.app sync and the package metadata (read after that sync wrote the deep links into deno.json; a made-up version or identifier is warned about). A Linux run with the microphone or camera on the webview backend is warned, once, that WebKitGTK has no WebRTC (linuxWebRtcProblem).",
-          "docFull": "A package run's setup: the app name, the installer plan (`--format`, else\n`desktop.installers.<os>`, else the defaults), `dist/`, unless `--no-export` the static export\n(`deno task export`), then the `.deno-desktop/app.json` + `compile.include` + deno.json\n`desktop.app` sync and the package metadata (read after that sync wrote the deep links into\ndeno.json; a made-up version or identifier is warned about). A Linux run with the microphone or\ncamera on the webview backend is warned, once, that WebKitGTK has no WebRTC\n({@linkcode linuxWebRtcProblem}).\n\nThe sync runs AFTER the export, right before `deno desktop` reads deno.json: under\n`denext desktop package` the CLI's CSS re-exec keeps a backup of the project's deno.json while the\nscript runs, and the export's own CLI restores that backup when it starts, which undid a sync\ndone before it (the bundle then took deno.json's identifier, not `denext.config.ts`'s).",
+          "signature": "prepareDesktopPackage(entryUrl: string, os: import(\"./desktop-capabilities.ts\").DesktopOs, args: Pick<import(\"./desktop-package-pure.ts\").DesktopPackageArgs, \"formats\" | \"add\" | \"export\">): Promise<import(\"./desktop-package-script.ts\").PreparedDesktopPackage>",
+          "doc": "Run a packaging script's shared setup (installer plan, static export, app config sync, metadata).",
+          "docFull": "Run a packaging script's shared setup (installer plan, static export, app config sync, metadata).",
           "params": [
             {
               "name": "entryUrl",
-              "doc": "import.meta.url of the script."
+              "doc": "The packaging script's import.meta.url."
             },
             {
               "name": "os",
@@ -55214,10 +55159,10 @@
             },
             {
               "name": "args",
-              "doc": "The parsed arguments."
+              "doc": "Parsed CLI arguments."
             }
           ],
-          "returns": "The name, plan and metadata.",
+          "returns": "Prepared packaging state.",
           "examples": [],
           "denextOnly": true
         },
@@ -55701,12 +55646,12 @@
           "slug": "runDesktopPackageMain",
           "kind": "function",
           "signature": "runDesktopPackageMain(main: () => Promise<void>): Promise<void>",
-          "doc": "Run a package script's main, printing a desktop.permissions: \"strict\" refusal (DesktopStrictPermissionsError) as its one-line message and exiting 1. Any other error keeps its stack.",
-          "docFull": "Run a package script's `main`, printing a `desktop.permissions: \"strict\"` refusal\n({@linkcode DesktopStrictPermissionsError}) as its one-line message and exiting 1. Any other error\nkeeps its stack.",
+          "doc": "Run a package script's main, formatting strict-permission refusals cleanly.",
+          "docFull": "Run a package script's `main`, formatting strict-permission refusals cleanly.",
           "params": [
             {
               "name": "main",
-              "doc": "The script's entry point."
+              "doc": "The script's entry function."
             }
           ],
           "returns": "",
@@ -57020,16 +56965,16 @@
           "slug": "stampDesktopWindowsBundle",
           "kind": "function",
           "signature": "stampDesktopWindowsBundle(entryUrl: string, dir: string): Promise<void>",
-          "doc": "Write the tree manifest of a finished Windows bundle into its .exe (stampDesktopTreeManifest, for the app's identifier and version): the package script's last write to the bundle before it signs it, after the VC++ runtime's DLLs are copied in, so an unsigned bundle (--no-sign, no DENEXT_WINDOWS_CERT) carries a manifest that lists every file it ships and denext desktop publish-update takes it. desktopSignWindows writes it again with the signed DLLs' bytes before it signs the .exe. Without desktop.app.identifier no manifest is written (the full-app updater needs one).",
-          "docFull": "Write the tree manifest of a finished Windows bundle into its `.exe`\n({@linkcode stampDesktopTreeManifest}, for the app's identifier and version): the package\nscript's last write to the bundle before it signs it, after the VC++ runtime's DLLs are copied\nin, so an unsigned bundle (`--no-sign`, no `DENEXT_WINDOWS_CERT`) carries a manifest that lists\nevery file it ships and `denext desktop publish-update` takes it. {@linkcode desktopSignWindows}\nwrites it again with the signed DLLs' bytes before it signs the `.exe`. Without\n`desktop.app.identifier` no manifest is written (the full-app updater needs one).",
+          "doc": "Stamp the Windows bundle tree manifest into the bundle's .exe.",
+          "docFull": "Stamp the Windows bundle tree manifest into the bundle's `.exe`.",
           "params": [
             {
               "name": "entryUrl",
-              "doc": "import.meta.url of the script."
+              "doc": "The packaging script's import.meta.url."
             },
             {
               "name": "dir",
-              "doc": "The bundle directory (buildDesktopBundle with treeManifest: false)."
+              "doc": "The Windows bundle directory."
             }
           ],
           "returns": "",
@@ -57180,16 +57125,16 @@
           "name": "syncDesktopAppConfig",
           "slug": "syncDesktopAppConfig",
           "kind": "function",
-          "signature": "syncDesktopAppConfig(entryUrl: string): Promise<DesktopAppSyncReport>",
-          "doc": "syncDesktopAppConfigAt for the project that owns entryUrl (a script in its scripts/ folder): what the scaffolded scripts/package-*.ts call before deno desktop. With desktop.update.ui set it first requires the export to carry a sequenced OTA manifest (desktopUiUpdateFloorProblem), so no app ships its UI updater without a downgrade floor.",
-          "docFull": "{@linkcode syncDesktopAppConfigAt} for the project that owns `entryUrl` (a script in its\n`scripts/` folder): what the scaffolded `scripts/package-*.ts` call before `deno desktop`. With\n`desktop.update.ui` set it first requires the export to carry a sequenced OTA manifest\n({@linkcode desktopUiUpdateFloorProblem}), so no app ships its UI updater without a downgrade\nfloor.",
+          "signature": "syncDesktopAppConfig(entryUrl: string): Promise<import(\"./desktop-app-config.ts\").DesktopAppSyncReport>",
+          "doc": "Sync .deno-desktop/app.json, .deno-desktop/config.json, compile.include and deno.json's desktop.app from denext.config.ts.",
+          "docFull": "Sync `.deno-desktop/app.json`, `.deno-desktop/config.json`, `compile.include` and deno.json's\n`desktop.app` from `denext.config.ts`.",
           "params": [
             {
               "name": "entryUrl",
-              "doc": "import.meta.url of a script in the project's scripts/ folder."
+              "doc": "The packaging script's import.meta.url."
             }
           ],
-          "returns": "What changed.",
+          "returns": "The sync report.",
           "examples": [],
           "denextOnly": true
         },
@@ -57484,8 +57429,8 @@
           "slug": "V8_ENTITLEMENTS",
           "kind": "variable",
           "signature": "V8_ENTITLEMENTS: Readonly<Record<string, boolean>>",
-          "doc": "The entitlements the main executable is signed with by default: it hosts V8 (Deno). Deno signs its own release binary with these (cli/entitlements.plist in denoland/deno, applied by tools/release/promote_to_release.ts); its other two keys there, allow-dyld-environment-variables and disable-executable-page-protection, are left out: V8 needs neither, and both widen what can be injected into a signed app.",
-          "docFull": "The entitlements the main executable is signed with by default: it hosts V8 (Deno). Deno signs\nits own release binary with these (`cli/entitlements.plist` in denoland/deno, applied by\n`tools/release/promote_to_release.ts`); its other two keys there,\n`allow-dyld-environment-variables` and `disable-executable-page-protection`, are left out: V8\nneeds neither, and both widen what can be injected into a signed app.",
+          "doc": "The entitlements V8 (inside the main executable) needs under the macOS Hardened Runtime.",
+          "docFull": "The entitlements V8 (inside the main executable) needs under the macOS Hardened Runtime.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -59823,13 +59768,13 @@
           "name": "writeLaufeyLaunchConfig",
           "slug": "writeLaufeyLaunchConfig",
           "kind": "function",
-          "signature": "writeLaufeyLaunchConfig(entryUrl: string, os: DesktopOs, bundle: string, options?: LaufeyLaunchWriteOptions): Promise<string | null>",
-          "doc": "Write the packaged app's laufey-launch.json (packagedLaunchConfig) from the project's denext.config.ts (resolved beside entryUrl's directory, like desktopPackageFlags). On macOS it also lists desktop.macos.userActivityTypes as the bundle's NSUserActivityTypes, and marks an \"accessory\" app LSUIElement (no Dock tile at launch; withActivationPolicy), and with desktop.app.dock: \"while-window-open\" builds the Dock helper into Contents/Helpers (addMacosDockHelper). On macOS call it BEFORE code-signing: these files live inside the sealed bundle. A passkeys capability with no RP ID is warned about: every ceremony is then refused. The microphone or camera on a runtime that does not enforce the grant is refused (assertMediaCaptureRuntime) before anything is written.",
-          "docFull": "Write the packaged app's `laufey-launch.json` ({@linkcode packagedLaunchConfig}) from the\nproject's `denext.config.ts` (resolved beside `entryUrl`'s directory, like\n`desktopPackageFlags`). On macOS it also lists `desktop.macos.userActivityTypes` as the bundle's\n`NSUserActivityTypes`, and marks an `\"accessory\"` app `LSUIElement` (no Dock tile at launch;\n{@linkcode withActivationPolicy}), and with `desktop.app.dock: \"while-window-open\"` builds the Dock\nhelper into `Contents/Helpers` ({@linkcode addMacosDockHelper}). On macOS call it BEFORE\ncode-signing: these files live inside the sealed bundle. A passkeys capability with no RP ID is warned about: every ceremony is then refused. The\nmicrophone or camera on a runtime that does not enforce the grant is refused\n({@linkcode assertMediaCaptureRuntime}) before anything is written.",
+          "signature": "writeLaufeyLaunchConfig(entryUrl: string, os: import(\"./desktop-capabilities.ts\").DesktopOs, bundle: string, options?: import(\"./desktop-app-config.ts\").LaufeyLaunchWriteOptions): Promise<string | null>",
+          "doc": "Write laufey-launch.json (and macOS Info.plist / Dock helper settings) into a packaged bundle.",
+          "docFull": "Write `laufey-launch.json` (and macOS Info.plist / Dock helper settings) into a packaged bundle.",
           "params": [
             {
               "name": "entryUrl",
-              "doc": "import.meta.url of a script in the project's scripts/ folder."
+              "doc": "The packaging script's import.meta.url."
             },
             {
               "name": "os",
@@ -59837,14 +59782,14 @@
             },
             {
               "name": "bundle",
-              "doc": "The .app (macOS) or bundle directory (Windows / Linux) deno desktop wrote."
+              "doc": "The bundle path."
             },
             {
               "name": "options",
-              "doc": "Whether the runtime is strict (default: from the pin and the env)."
+              "doc": "Optional write overrides."
             }
           ],
-          "returns": "The path written (always written: it carries inspectable).",
+          "returns": "Whether the bundle was modified.",
           "examples": [],
           "denextOnly": true
         }
@@ -59921,8 +59866,8 @@
           "slug": "applyDesktopUpdate",
           "kind": "function",
           "signature": "applyDesktopUpdate(version: string, config: DesktopUpdaterConfig): Promise<void>",
-          "doc": "Promote the staged version to the active overlay and flip the \"current\" pointer atomically. Re-verifies the staged manifest (version + signature, the downgrade floor and the expiry) and re-hashes every staged file BEFORE the swap. The previous version dir is kept for rollback, the accepted sequence is recorded, every other staging folder is deleted, and the new version starts PENDING — desktopBooted must confirm it or the next resolveDesktopUiDir rolls it back.",
-          "docFull": "Promote the staged `version` to the active overlay and flip the \"current\" pointer atomically.\nRe-verifies the staged manifest (version + signature, the downgrade floor and the expiry) and\nre-hashes every staged file BEFORE the swap. The previous version dir is kept for rollback, the\naccepted `sequence` is recorded, every other staging folder is deleted, and the new version\nstarts PENDING — {@linkcode desktopBooted} must confirm it or the next\n{@linkcode resolveDesktopUiDir} rolls it back.",
+          "doc": "Promote a staged desktop UI overlay update to pending active status.",
+          "docFull": "Promote a staged desktop UI overlay update to pending active status.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -90731,6 +90676,141 @@
           "denextOnly": true
         },
         {
+          "name": "denextCloud",
+          "slug": "denextCloud",
+          "kind": "function",
+          "signature": "denextCloud(options?: DenextCloudPresetOptions): DeployAdapter",
+          "doc": "The first-party Denext Cloud preset (cloud.denext.dev, *.denext.app).",
+          "docFull": "The first-party Denext Cloud preset (`cloud.denext.dev`, `*.denext.app`).",
+          "params": [
+            {
+              "name": "options",
+              "doc": "The Denext Cloud options."
+            }
+          ],
+          "returns": "The adapter.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "DenextCloudManifest",
+          "slug": "DenextCloudManifest",
+          "kind": "interface",
+          "signature": "interface DenextCloudManifest",
+          "doc": "Shape of .denext/deploy/denext-cloud/cloud-manifest.json.",
+          "docFull": "Shape of `.denext/deploy/denext-cloud/cloud-manifest.json`.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "schema",
+              "signature": "readonly schema: 1",
+              "doc": "Manifest schema version."
+            },
+            {
+              "kind": "property",
+              "name": "slug",
+              "signature": "readonly slug: string",
+              "doc": "The Denext Cloud app slug (`<slug>.denext.app`)."
+            },
+            {
+              "kind": "property",
+              "name": "runtimeVersion",
+              "signature": "readonly runtimeVersion: string",
+              "doc": "Pinned Denext runtime version used by the deployment."
+            },
+            {
+              "kind": "property",
+              "name": "region",
+              "signature": "readonly region?: string",
+              "doc": "Target region when explicitly specified."
+            },
+            {
+              "kind": "property",
+              "name": "kind",
+              "signature": "readonly kind: \"production\" | \"preview\"",
+              "doc": "Deployment target kind (`\"production\"` or `\"preview\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "branch",
+              "signature": "readonly branch: string | null",
+              "doc": "Branch name associated with the deployment, or `null`."
+            },
+            {
+              "kind": "property",
+              "name": "startCommand",
+              "signature": "readonly startCommand: readonly string[]",
+              "doc": "Command used to boot the production server."
+            },
+            {
+              "kind": "property",
+              "name": "healthPath",
+              "signature": "readonly healthPath: string",
+              "doc": "HTTP health-check endpoint path."
+            },
+            {
+              "kind": "property",
+              "name": "manifest",
+              "signature": "readonly manifest: { readonly denext: string; readonly mode: string; readonly routes: number; readonly assets: number; readonly jobs: number; readonly schedules: number; readonly services: number; readonly requiredSecrets: readonly string[] }",
+              "doc": "Summary of the underlying deploy manifest."
+            }
+          ]
+        },
+        {
+          "name": "DenextCloudPresetOptions",
+          "slug": "DenextCloudPresetOptions",
+          "kind": "interface",
+          "signature": "interface DenextCloudPresetOptions",
+          "doc": "Options for denextCloud.",
+          "docFull": "Options for {@linkcode denextCloud}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "app",
+              "signature": "readonly app?: string",
+              "doc": "The Denext Cloud app slug (becomes `<slug>.denext.app`; default: project directory name)."
+            },
+            {
+              "kind": "property",
+              "name": "region",
+              "signature": "readonly region?: string",
+              "doc": "Target region (`\"us-east\"` or `\"eu-central\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "preview",
+              "signature": "readonly preview?: boolean",
+              "doc": "Deploy as a branch preview (`<slug>-<branch>.denext.app`) instead of production."
+            },
+            {
+              "kind": "property",
+              "name": "branch",
+              "signature": "readonly branch?: string",
+              "doc": "Branch name recorded on the deployment (used for preview hostnames)."
+            },
+            {
+              "kind": "property",
+              "name": "apiUrl",
+              "signature": "readonly apiUrl?: string",
+              "doc": "Override the Denext Cloud API origin (default: `https://cloud.denext.dev`)."
+            },
+            {
+              "kind": "property",
+              "name": "fetchFn",
+              "signature": "readonly fetchFn?: typeof fetch",
+              "doc": "Custom `fetch` implementation (for tests)."
+            }
+          ]
+        },
+        {
           "name": "denoDeploy",
           "slug": "denoDeploy",
           "kind": "function",
@@ -98262,8 +98342,8 @@
           "slug": "BadgeTone",
           "kind": "typeAlias",
           "signature": "type BadgeTone = \"ok\" | \"todo\" | \"warn\" | \"fail\" | \"info\"",
-          "doc": "How a Badge reads. The CSS colours each one; a badge with no tone stays grey.",
-          "docFull": "How a {@linkcode Badge} reads. The CSS colours each one; a badge with no tone stays grey.",
+          "doc": "How a badge pill reads. The CSS colours each one; a badge with no tone stays grey.",
+          "docFull": "How a badge pill reads. The CSS colours each one; a badge with no tone stays grey.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -99402,8 +99482,8 @@
           "slug": "Subscription",
           "kind": "interface",
           "signature": "interface Subscription",
-          "doc": "What Expo's add…Listener functions return.",
-          "docFull": "What Expo's `add…Listener` functions return.",
+          "doc": "What add…Listener functions return.",
+          "docFull": "What `add…Listener` functions return.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -99477,8 +99557,8 @@
           "slug": "applicationInfoAsync",
           "kind": "function",
           "signature": "applicationInfoAsync(): Promise<ApplicationInfo>",
-          "doc": "The constants once the shell's @capacitor/app has answered (denext only; Expo's are ready synchronously). Resolves at once on the web.",
-          "docFull": "The constants once the shell's `@capacitor/app` has answered (denext only; Expo's are\nready synchronously). Resolves at once on the web.",
+          "doc": "The constants once the shell's @capacitor/app has answered (resolves immediately on the web).",
+          "docFull": "The constants once the shell's `@capacitor/app` has answered (resolves immediately on the web).",
           "params": [],
           "returns": "The name, id, version and build.",
           "examples": [],
@@ -101033,8 +101113,8 @@
           "slug": "Subscription",
           "kind": "interface",
           "signature": "interface Subscription",
-          "doc": "What Expo's add…Listener functions return.",
-          "docFull": "What Expo's `add…Listener` functions return.",
+          "doc": "What add…Listener functions return.",
+          "docFull": "What `add…Listener` functions return.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -103116,8 +103196,8 @@
           "slug": "Subscription",
           "kind": "interface",
           "signature": "interface Subscription",
-          "doc": "What Expo's add…Listener functions return.",
-          "docFull": "What Expo's `add…Listener` functions return.",
+          "doc": "What add…Listener functions return.",
+          "docFull": "What `add…Listener` functions return.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -103610,8 +103690,8 @@
           "slug": "Subscription",
           "kind": "interface",
           "signature": "interface Subscription",
-          "doc": "What Expo's add…Listener functions return.",
-          "docFull": "What Expo's `add…Listener` functions return.",
+          "doc": "What add…Listener functions return.",
+          "docFull": "What `add…Listener` functions return.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -103645,21 +103725,12 @@
         {
           "name": "default",
           "slug": "default",
-          "kind": "function",
-          "signature": "default<T>(config: T, _props?: PluginConfigType): T",
-          "doc": "The config plugin: returns config unchanged.",
-          "docFull": "The config plugin: returns `config` unchanged.",
-          "params": [
-            {
-              "name": "config",
-              "doc": "The Expo config."
-            },
-            {
-              "name": "_props",
-              "doc": "The build properties (not applied)."
-            }
-          ],
-          "returns": "config.",
+          "kind": "reference",
+          "signature": "default",
+          "doc": "",
+          "docFull": "",
+          "params": [],
+          "returns": "",
           "examples": [],
           "denextOnly": false
         },
@@ -109108,8 +109179,8 @@
           "slug": "Subscription",
           "kind": "interface",
           "signature": "interface Subscription",
-          "doc": "What Expo's add…Listener functions return.",
-          "docFull": "What Expo's `add…Listener` functions return.",
+          "doc": "What add…Listener functions return.",
+          "docFull": "What `add…Listener` functions return.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -109453,17 +109524,12 @@
         {
           "name": "default",
           "slug": "default",
-          "kind": "function",
-          "signature": "default(props: CheckboxProps): VNode",
-          "doc": "A checkbox.",
-          "docFull": "A checkbox.",
-          "params": [
-            {
-              "name": "props",
-              "doc": "The value, colour, handlers and view props."
-            }
-          ],
-          "returns": "The checkbox.",
+          "kind": "reference",
+          "signature": "default",
+          "doc": "",
+          "docFull": "",
+          "params": [],
+          "returns": "",
           "examples": [],
           "denextOnly": false
         }
@@ -109716,8 +109782,8 @@
           "slug": "Subscription",
           "kind": "interface",
           "signature": "interface Subscription",
-          "doc": "What Expo's add…Listener functions return.",
-          "docFull": "What Expo's `add…Listener` functions return.",
+          "doc": "What add…Listener functions return.",
+          "docFull": "What `add…Listener` functions return.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -111622,8 +111688,8 @@
           "slug": "Subscription",
           "kind": "interface",
           "signature": "interface Subscription",
-          "doc": "What Expo's add…Listener functions return.",
-          "docFull": "What Expo's `add…Listener` functions return.",
+          "doc": "What add…Listener functions return.",
+          "docFull": "What `add…Listener` functions return.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -113752,8 +113818,8 @@
           "slug": "Subscription",
           "kind": "interface",
           "signature": "interface Subscription",
-          "doc": "What Expo's add…Listener functions return.",
-          "docFull": "What Expo's `add…Listener` functions return.",
+          "doc": "What add…Listener functions return.",
+          "docFull": "What `add…Listener` functions return.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -118720,8 +118786,8 @@
           "slug": "Subscription",
           "kind": "interface",
           "signature": "interface Subscription",
-          "doc": "What Expo's add…Listener functions return.",
-          "docFull": "What Expo's `add…Listener` functions return.",
+          "doc": "What add…Listener functions return.",
+          "docFull": "What `add…Listener` functions return.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -119235,8 +119301,8 @@
           "slug": "Subscription",
           "kind": "interface",
           "signature": "interface Subscription",
-          "doc": "What Expo's add…Listener functions return.",
-          "docFull": "What Expo's `add…Listener` functions return.",
+          "doc": "What add…Listener functions return.",
+          "docFull": "What `add…Listener` functions return.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -121791,8 +121857,8 @@
           "slug": "Subscription",
           "kind": "interface",
           "signature": "interface Subscription",
-          "doc": "What Expo's add…Listener functions return.",
-          "docFull": "What Expo's `add…Listener` functions return.",
+          "doc": "What add…Listener functions return.",
+          "docFull": "What `add…Listener` functions return.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -122387,8 +122453,8 @@
           "slug": "Subscription",
           "kind": "interface",
           "signature": "interface Subscription",
-          "doc": "What Expo's add…Listener functions return.",
-          "docFull": "What Expo's `add…Listener` functions return.",
+          "doc": "What add…Listener functions return.",
+          "docFull": "What `add…Listener` functions return.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -122688,8 +122754,8 @@
           "slug": "Subscription",
           "kind": "interface",
           "signature": "interface Subscription",
-          "doc": "What Expo's add…Listener functions return.",
-          "docFull": "What Expo's `add…Listener` functions return.",
+          "doc": "What add…Listener functions return.",
+          "docFull": "What `add…Listener` functions return.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -122834,8 +122900,8 @@
           "slug": "Subscription",
           "kind": "interface",
           "signature": "interface Subscription",
-          "doc": "What Expo's add…Listener functions return.",
-          "docFull": "What Expo's `add…Listener` functions return.",
+          "doc": "What add…Listener functions return.",
+          "docFull": "What `add…Listener` functions return.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -124217,8 +124283,8 @@
           "slug": "Subscription",
           "kind": "interface",
           "signature": "interface Subscription",
-          "doc": "What Expo's add…Listener functions return.",
-          "docFull": "What Expo's `add…Listener` functions return.",
+          "doc": "What add…Listener functions return.",
+          "docFull": "What `add…Listener` functions return.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -125009,8 +125075,8 @@
           "slug": "Subscription",
           "kind": "interface",
           "signature": "interface Subscription",
-          "doc": "What Expo's add…Listener functions return.",
-          "docFull": "What Expo's `add…Listener` functions return.",
+          "doc": "What add…Listener functions return.",
+          "docFull": "What `add…Listener` functions return.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -125280,8 +125346,8 @@
           "slug": "Subscription",
           "kind": "interface",
           "signature": "interface Subscription",
-          "doc": "What Expo's add…Listener functions return.",
-          "docFull": "What Expo's `add…Listener` functions return.",
+          "doc": "What add…Listener functions return.",
+          "docFull": "What `add…Listener` functions return.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -126154,8 +126220,8 @@
           "slug": "Subscription",
           "kind": "interface",
           "signature": "interface Subscription",
-          "doc": "What Expo's add…Listener functions return.",
-          "docFull": "What Expo's `add…Listener` functions return.",
+          "doc": "What add…Listener functions return.",
+          "docFull": "What `add…Listener` functions return.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -128196,17 +128262,12 @@
         {
           "name": "DateTimePicker",
           "slug": "DateTimePicker",
-          "kind": "function",
-          "signature": "DateTimePicker(props: DateTimePickerProps): VNode",
-          "doc": "A date / time picker: an inline input, or (in the Android shell) a dialog opened on mount.",
-          "docFull": "A date / time picker: an inline input, or (in the Android shell) a dialog opened on mount.",
-          "params": [
-            {
-              "name": "props",
-              "doc": "The value, mode, limits and callbacks."
-            }
-          ],
-          "returns": "The input, or nothing while the dialog shows.",
+          "kind": "reference",
+          "signature": "DateTimePicker",
+          "doc": "",
+          "docFull": "",
+          "params": [],
+          "returns": "",
           "examples": [],
           "denextOnly": false
         },
@@ -128417,12 +128478,17 @@
         {
           "name": "default",
           "slug": "default",
-          "kind": "reference",
-          "signature": "default",
-          "doc": "",
-          "docFull": "",
-          "params": [],
-          "returns": "",
+          "kind": "function",
+          "signature": "default(props: DateTimePickerProps): VNode",
+          "doc": "A date / time picker: an inline input, or (in the Android shell) a dialog opened on mount.",
+          "docFull": "A date / time picker: an inline input, or (in the Android shell) a dialog opened on mount.",
+          "params": [
+            {
+              "name": "props",
+              "doc": "The value, mode, limits and callbacks."
+            }
+          ],
+          "returns": "The input, or nothing while the dialog shows.",
           "examples": [],
           "denextOnly": false
         },
@@ -128446,20 +128512,8 @@
         {
           "name": "default",
           "slug": "default",
-          "kind": "reference",
-          "signature": "default",
-          "doc": "",
-          "docFull": "",
-          "params": [],
-          "returns": "",
-          "examples": [],
-          "denextOnly": false
-        },
-        {
-          "name": "MaskedView",
-          "slug": "MaskedView",
           "kind": "function",
-          "signature": "MaskedView(props: MaskedViewProps): VNode",
+          "signature": "default(props: MaskedViewProps): VNode",
           "doc": "Show children through maskElement's alpha channel.",
           "docFull": "Show `children` through `maskElement`'s alpha channel.",
           "params": [
@@ -128469,6 +128523,18 @@
             }
           ],
           "returns": "The view.",
+          "examples": [],
+          "denextOnly": false
+        },
+        {
+          "name": "MaskedView",
+          "slug": "MaskedView",
+          "kind": "reference",
+          "signature": "MaskedView",
+          "doc": "",
+          "docFull": "",
+          "params": [],
+          "returns": "",
           "examples": [],
           "denextOnly": false
         },
@@ -128524,12 +128590,17 @@
         {
           "name": "default",
           "slug": "default",
-          "kind": "reference",
-          "signature": "default",
-          "doc": "",
-          "docFull": "",
-          "params": [],
-          "returns": "",
+          "kind": "function",
+          "signature": "default(props: MenuComponentProps): VNode",
+          "doc": "A trigger that opens a menu of actions.",
+          "docFull": "A trigger that opens a menu of actions.",
+          "params": [
+            {
+              "name": "props",
+              "doc": "The actions, the callbacks and the trigger."
+            }
+          ],
+          "returns": "The trigger view.",
           "examples": [],
           "denextOnly": false
         },
@@ -128772,17 +128843,12 @@
         {
           "name": "MenuView",
           "slug": "MenuView",
-          "kind": "function",
-          "signature": "MenuView(props: MenuComponentProps): VNode",
-          "doc": "A trigger that opens a menu of actions.",
-          "docFull": "A trigger that opens a menu of actions.",
-          "params": [
-            {
-              "name": "props",
-              "doc": "The actions, the callbacks and the trigger."
-            }
-          ],
-          "returns": "The trigger view.",
+          "kind": "reference",
+          "signature": "MenuView",
+          "doc": "",
+          "docFull": "",
+          "params": [],
+          "returns": "",
           "examples": [],
           "denextOnly": false
         },
@@ -128814,20 +128880,8 @@
         {
           "name": "default",
           "slug": "default",
-          "kind": "reference",
-          "signature": "default",
-          "doc": "",
-          "docFull": "",
-          "params": [],
-          "returns": "",
-          "examples": [],
-          "denextOnly": false
-        },
-        {
-          "name": "PagerView",
-          "slug": "PagerView",
           "kind": "function",
-          "signature": "PagerView(props: PagerViewProps): VNode",
+          "signature": "default(props: PagerViewProps): VNode",
           "doc": "react-native-pager-view's PagerView: one child per page, paged with CSS scroll snapping.",
           "docFull": "`react-native-pager-view`'s `PagerView`: one child per page, paged with CSS scroll snapping.",
           "params": [
@@ -128837,6 +128891,18 @@
             }
           ],
           "returns": "The pager.",
+          "examples": [],
+          "denextOnly": false
+        },
+        {
+          "name": "PagerView",
+          "slug": "PagerView",
+          "kind": "reference",
+          "signature": "PagerView",
+          "doc": "",
+          "docFull": "",
+          "params": [],
+          "returns": "",
           "examples": [],
           "denextOnly": false
         },
@@ -134972,8 +135038,8 @@
           "slug": "Subscription",
           "kind": "interface",
           "signature": "interface Subscription",
-          "doc": "What Expo's add…Listener functions return.",
-          "docFull": "What Expo's `add…Listener` functions return.",
+          "doc": "What add…Listener functions return.",
+          "docFull": "What `add…Listener` functions return.",
           "params": [],
           "returns": "",
           "examples": [],
@@ -136219,8 +136285,8 @@
           "slug": "Subscription",
           "kind": "interface",
           "signature": "interface Subscription",
-          "doc": "What Expo's add…Listener functions return.",
-          "docFull": "What Expo's `add…Listener` functions return.",
+          "doc": "What add…Listener functions return.",
+          "docFull": "What `add…Listener` functions return.",
           "params": [],
           "returns": "",
           "examples": [],

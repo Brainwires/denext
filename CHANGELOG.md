@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [5.4.0] - 2026-12-29
+
 ### Added
 
 - **7-Package Workspace Split (`@denext/runtime`, `@denext/virtual`, `@denext/mobile`, `@denext/react-native`, `@denext/expo`, `@denext/desktop`, `@denext/ui`)**: Extracted six standalone zero-core-dep workspace libraries (published at `0.1.0`) plus lockstep `@denext/ui` (`5.4.0`), breaking circular mobile/desktop dependencies and letting CI skip unchanged library suites.
@@ -24199,7 +24201,8 @@ reconciler, the router, the middleware runner, **and** the linter together.
   `notFound()`, middleware, client navigation, and the lint plugin — 75 passing.
   Ships a tiny in-memory DOM shim so reconciler tests need no third-party DOM.
 
-[Unreleased]: https://github.com/Brainwires/denext/compare/v5.3.1...development
+[Unreleased]: https://github.com/Brainwires/denext/compare/v5.4.0...development
+[5.4.0]: https://jsr.io/@denext/denext@5.4.0
 [5.3.1]: https://jsr.io/@denext/denext@5.3.1
 [5.3.0]: https://jsr.io/@denext/denext@5.3.0
 [5.2.1]: https://jsr.io/@denext/denext@5.2.1
