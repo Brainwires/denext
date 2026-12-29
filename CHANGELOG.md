@@ -8,6 +8,16 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- **7-Package Workspace Split (`@denext/runtime`, `@denext/virtual`, `@denext/mobile`, `@denext/react-native`, `@denext/expo`, `@denext/desktop`, `@denext/ui`)**: Extracted six standalone zero-core-dep workspace libraries (published at `0.1.0`) plus lockstep `@denext/ui` (`5.4.0`), breaking circular mobile/desktop dependencies and letting CI skip unchanged library suites.
+- **Denext Cloud CLI, Preset & Packer (`denext cloud`)**: Added Denext Cloud deployment preset, app packer, and Phase 1+4 CLI commands (`deploy`, `logs`, `env`, `domains`, `db`, `ota`, `projects`, `status`) with full public-surface and fixture test coverage.
+- **Bundled `3.0.0-denext.59` Runtime**: Pinned and SLSA-verified `denext-runtime-v3.0.0-denext.59` across all 6 targets (macOS/Linux/Windows × arm64/x64) with ThinLTO release builds, macOS compact unwind tables (`force-unwind-tables=yes`) for crash-report stack traces, and modularized Rust workspace crates.
+
+### Changed
+
+- **Desktop Packaged App VFS Size Reduction (-76%)**: Pruned unused build-time modules, npm dependencies, and test/fixture files from packaged desktop apps (`src/build/desktop-vfs.ts`), slashing packaged desktop VFS payload size by ~76%.
+
 ## [5.3.1] - 2026-12-28
 
 ### Fixed
