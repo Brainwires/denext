@@ -16,6 +16,7 @@ import { fromFileUrl, join } from "@std/path";
 import * as esbuild from "../../src/build/esbuild/mod.ts";
 import { launchManagedBrowser } from "../../src/profile/browser.ts";
 import { domListsPlugin } from "../../src/build/dom-lists.ts";
+import { workspaceImportsSync } from "../../src/build/workspace-imports.ts";
 
 const FW = fromFileUrl(new URL("../../", import.meta.url));
 
@@ -527,6 +528,7 @@ Deno.test({
   name:
     "browser: RTL, sticky push, animations, print, selection, window cache, keyboard inset, scrollToIndex, MVCP, progressive",
 }, async (t) => {
+  const wsImports = workspaceImportsSync(join(FW, "deno.json")).imports;
   const result = await esbuild.build({
     stdin: { contents: ENTRY, loader: "js", resolveDir: FW },
     bundle: true,
@@ -537,6 +539,14 @@ Deno.test({
     // `lists: "denext"`: the build's alias plugin, with its runtime module served from source
     // (an app's build loads the prebuilt `lists-legend-list.js` instead).
     plugins: [domListsPlugin("browser"), {
+      name: "denext-workspace",
+      setup(build) {
+        build.onResolve({ filter: /^@denext\// }, (args) => {
+          const target = wsImports[args.path];
+          return target?.startsWith("file://") ? { path: fromFileUrl(target) } : null;
+        });
+      },
+    }, {
       name: "legend-list-runtime-from-source",
       setup(build) {
         build.onResolve(
