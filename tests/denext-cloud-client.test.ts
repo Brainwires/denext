@@ -736,6 +736,8 @@ Deno.test("denext-cloud packer: POSIX ustar headers, checksums, gzip roundtrip a
     await Deno.writeTextFile(join(dir, "denext.config.ts"), "export default {};\n");
     await Deno.writeTextFile(join(dir, "package.json"), '{"name":"demo"}\n');
     await Deno.writeTextFile(join(dir, ".denext", "deploy-manifest.json"), '{"version":1}\n');
+    await Deno.writeTextFile(join(dir, ".denext", ".denext-lock"), "");
+    await Deno.writeTextFile(join(dir, ".denext", ".denext-lock-out"), "");
     await Deno.writeTextFile(join(dir, ".denext", "client", "app.js"), "console.log(1);\n");
     await Deno.writeTextFile(join(dir, ".denext", "deploy", "fly", "fly.toml"), "secret\n");
     await Deno.writeTextFile(join(dir, longSubdir, "hello.txt"), "long-path-ok");
@@ -756,6 +758,10 @@ Deno.test("denext-cloud packer: POSIX ustar headers, checksums, gzip roundtrip a
     assert(
       !packed.files.some((f) => f.startsWith(".denext/deploy/")),
       "must exclude .denext/deploy",
+    );
+    assert(
+      !packed.files.some((f) => f.startsWith(".denext/.denext-lock")),
+      "must exclude .denext/.denext-lock* advisory lock files",
     );
 
     const extracted = parseAndVerifyUstar(await gunzip(packed.bytes));

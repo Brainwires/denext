@@ -31,7 +31,12 @@ import { makeDom } from "./helpers/dom.ts";
 // deno-lint-ignore no-explicit-any
 type Any = any;
 
-const settle = () => new Promise<void>((r) => setTimeout(r, 0));
+const settle = async () => {
+  // Flush passive effects reliably even on loaded CI runners where a single 0ms timer can
+  // fire ahead of the scheduler's macrotask/MessageChannel passive flush.
+  await new Promise<void>((r) => setTimeout(r, 20));
+  await new Promise<void>((r) => setTimeout(r, 0));
+};
 
 function deferred<T>(): {
   promise: Promise<T>;

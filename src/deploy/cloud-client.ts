@@ -467,6 +467,13 @@ const SOURCE_SKIP_DIRS = new Set([
   "coverage",
 ]);
 
+function shouldSkipPackPath(relPath: string, skipRelPrefixes: readonly string[]): boolean {
+  if (relPath === ".denext/.denext-lock" || relPath.startsWith(".denext/.denext-lock-")) {
+    return true;
+  }
+  return skipRelPrefixes.some((p) => relPath === p || relPath.startsWith(`${p}/`));
+}
+
 async function walkFiles(
   rootDir: string,
   currentDir: string,
@@ -477,7 +484,7 @@ async function walkFiles(
   for await (const dirEntry of Deno.readDir(currentDir)) {
     const fullPath = join(currentDir, dirEntry.name);
     const relPath = relative(rootDir, fullPath).replaceAll("\\", "/");
-    if (skipRelPrefixes.some((p) => relPath === p || relPath.startsWith(`${p}/`))) continue;
+    if (shouldSkipPackPath(relPath, skipRelPrefixes)) continue;
     if (dirEntry.isDirectory) {
       if (skipDirNames.has(dirEntry.name)) continue;
       await walkFiles(rootDir, fullPath, skipRelPrefixes, skipDirNames, out);
