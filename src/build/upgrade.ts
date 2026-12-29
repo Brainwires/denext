@@ -31,7 +31,7 @@
 // hardened client in `src/ui/jsr.ts`; tests inject the lookups.
 
 import { pluginCatalog } from "../plugin/catalog.ts";
-import { fetchJsrConfig, fetchJsrVersions, type JsrRequestOptions } from "../ui/jsr.ts";
+import { fetchJsrConfig, fetchJsrVersions, type JsrRequestOptions } from "./jsr-client.ts";
 import { type DepAgeRule, heldUntil, type HeldVersion, holdHead, holdMessage } from "./dep-age.ts";
 
 /**

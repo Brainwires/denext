@@ -1,0 +1,51 @@
+{
+  "name": "@denext/virtual",
+  "version": "0.1.0",
+  "license": "MIT",
+  "exports": {
+    ".": "./mod.ts",
+    "./virtual-list": "./virtual-list.ts",
+    "./use-virtual-list": "./use-virtual-list.ts",
+    "./reorder": "./reorder.ts",
+    "./virtual-masonry": "./virtual-masonry.ts",
+    "./masonry": "./masonry.ts",
+    "./snap": "./snap.ts",
+    "./types": "./types.ts"
+  },
+  "denext": {
+    "catalog": {
+      "kind": "library"
+    }
+  },
+  "publish": {
+    "include": [
+      "mod.ts",
+      "animate.ts",
+      "controller.ts",
+      "core.ts",
+      "dev-restore.ts",
+      "edges.ts",
+      "masonry.ts",
+      "range.ts",
+      "recycle.ts",
+      "reorder.ts",
+      "restore.ts",
+      "scale.ts",
+      "scroll-events.ts",
+      "shared.ts",
+      "size-tree.ts",
+      "snap.ts",
+      "text-estimate.ts",
+      "types.ts",
+      "use-controller.ts",
+      "use-virtual-list.ts",
+      "viewability.ts",
+      "virtual-list.ts",
+      "virtual-masonry.ts",
+      "README.md",
+      "CHANGELOG.md",
+      "LICENSE",
+      "deno.json"
+    ]
+  }
+}

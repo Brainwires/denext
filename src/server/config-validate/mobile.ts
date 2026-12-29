@@ -3,7 +3,7 @@
 
 import type { DenextConfig } from "../config.ts";
 import { editDistance } from "../../utils/edit-distance.ts";
-import { COMMUNITY_ALIASES } from "../../react-native-compat/manifest.ts";
+import { COMMUNITY_ALIASES } from "@denext/react-native/compat/manifest";
 import type { Fail } from "./shared.ts";
 
 /** `momentumSafeScroll` is an on/off switch; absent keeps the iOS scroll shim on. */

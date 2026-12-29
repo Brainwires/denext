@@ -19,7 +19,7 @@ import BootSplash, {
   resetBootSplashForTesting,
   type UseHideAnimation,
   useHideAnimation,
-} from "../src/react-native-compat/bootsplash.ts";
+} from "../packages/react-native/compat/bootsplash.ts";
 
 // 2. share
 import RNShare, {
@@ -31,10 +31,10 @@ import RNShare, {
   shareSingle,
   Sheet as ShareSheetPanel,
   Social,
-} from "../src/react-native-compat/share.ts";
+} from "../packages/react-native/compat/share.ts";
 
 // 3. fast-image
-import FastImage from "../src/react-native-compat/fast-image.ts";
+import FastImage from "../packages/react-native/compat/fast-image.ts";
 
 // 4. haptic-feedback
 import HapticFeedback, {
@@ -52,17 +52,17 @@ import HapticFeedback, {
   trigger as triggerHaptic,
   triggerPattern,
   useHaptics,
-} from "../src/react-native-compat/haptic-feedback.ts";
+} from "../packages/react-native/compat/haptic-feedback.ts";
 
 // 5. pager-view
 import PagerView, {
   type PagerViewHandle,
   usePagerView,
   type UsePagerViewResult,
-} from "../src/react-native-compat/pager-view.ts";
+} from "@denext/react-native/compat/pager-view";
 
 // 6. video
-import Video, { ResizeMode, type VideoRef } from "../src/react-native-compat/video.ts";
+import Video, { ResizeMode, type VideoRef } from "../packages/react-native/compat/video.ts";
 
 // 7. keyboard-controller
 import {
@@ -102,8 +102,8 @@ import {
   useResizeMode,
   useWindowDimensions,
   WindowDimensionsEvents,
-} from "../src/react-native-compat/keyboard-controller.ts";
-import { KeyboardAwareScrollView } from "../src/react-native-compat/keyboard-controller.ts";
+} from "../packages/react-native/compat/keyboard-controller.ts";
+import { KeyboardAwareScrollView } from "../packages/react-native/compat/keyboard-controller.ts";
 
 // 8. device-info
 import DeviceInfo, {
@@ -151,7 +151,7 @@ import DeviceInfo, {
   useIsWiredHeadphonesConnected,
   useManufacturer,
   usePowerState,
-} from "../src/react-native-compat/device-info.ts";
+} from "../packages/react-native/compat/device-info.ts";
 import { reloadApplicationInfoForTesting } from "../src/expo/application.ts";
 
 // 9. google-signin
@@ -162,8 +162,8 @@ import {
   isSuccessResponse,
   resetGoogleSigninForTesting,
   statusCodes,
-} from "../src/react-native-compat/google-signin.ts";
-import { resetSocialLoginForTesting } from "../src/mobile/social-login.ts";
+} from "../packages/react-native/compat/google-signin.ts";
+import { resetSocialLoginForTesting } from "@denext/mobile/social-login";
 
 // 10. mmkv
 import {
@@ -178,7 +178,7 @@ import {
   useMMKVNumber,
   useMMKVObject,
   useMMKVString,
-} from "../src/react-native-compat/mmkv.ts";
+} from "../packages/react-native/compat/mmkv.ts";
 
 // 11. purchases
 import Purchases, {
@@ -189,8 +189,8 @@ import Purchases, {
   resetPurchasesCompatForTesting,
   UninitializedPurchasesError,
   UnsupportedPlatformError,
-} from "../src/react-native-compat/purchases.ts";
-import { resetPurchasesForTesting } from "../src/mobile/purchases.ts";
+} from "../packages/react-native/compat/purchases.ts";
+import { resetPurchasesForTesting } from "@denext/mobile/purchases";
 
 // 12. netinfo
 import NetInfo, {
@@ -198,10 +198,10 @@ import NetInfo, {
   NetInfoStateType,
   useNetInfo,
   useNetInfoInstance,
-} from "../src/react-native-compat/netinfo.ts";
+} from "../packages/react-native/compat/netinfo.ts";
 
 // 13. blur
-import { BlurView, VibrancyView } from "../src/react-native-compat/blur.ts";
+import { BlurView, VibrancyView } from "../packages/react-native/compat/blur.ts";
 
 // 14. notifee
 import notifee, {
@@ -213,11 +213,11 @@ import notifee, {
   resetNotifeeForTesting,
   TimeUnit,
   TriggerType,
-} from "../src/react-native-compat/notifee.ts";
-import { resetLocalNotificationsForTesting } from "../src/mobile/local-notifications.ts";
+} from "../packages/react-native/compat/notifee.ts";
+import { resetLocalNotificationsForTesting } from "@denext/mobile/local-notifications";
 
 // 15. webview
-import { WebView, type WebViewHandle } from "../src/react-native-compat/webview.ts";
+import { WebView, type WebViewHandle } from "../packages/react-native/compat/webview.ts";
 
 // 16. maps
 import MapView, {
@@ -237,8 +237,8 @@ import MapView, {
   PROVIDER_GOOGLE,
   UrlTile,
   WMSTile,
-} from "../src/react-native-compat/maps.ts";
-import { pageTracker, type TrackerEnv } from "../src/mobile/native-view-tracker.ts";
+} from "../packages/react-native/compat/maps.ts";
+import { pageTracker, type TrackerEnv } from "../packages/mobile/native-view-tracker.ts";
 
 // 17. async-storage
 import AsyncStorage, {
@@ -246,8 +246,8 @@ import AsyncStorage, {
   AsyncStorageErrorType,
   createAsyncStorage,
   resetAsyncStorageForTesting,
-} from "../src/react-native-compat/async-storage.ts";
-import { resetKeyValueStoreForTesting } from "../src/mobile/kv-store.ts";
+} from "../packages/react-native/compat/async-storage.ts";
+import { resetKeyValueStoreForTesting } from "@denext/mobile/kv-store";
 
 import { type FakeElement, makeDom } from "./helpers/dom.ts";
 import { fakeIndexedDB, fakeIndexedDBIdle } from "./helpers/fake-indexeddb.ts";

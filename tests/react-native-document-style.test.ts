@@ -9,12 +9,12 @@ import { h } from "../src/jsx/jsx-runtime.ts";
 import type { VNode } from "../src/jsx/types.ts";
 import { render } from "../src/testing/mod.ts";
 import { withTextInputDefaults } from "../src/react-native/mod.ts";
-import { TEXT_INPUT_CLASS } from "../src/react-native/text-input.ts";
+import { TEXT_INPUT_CLASS } from "../packages/react-native/text-input.ts";
 import {
   ensureHiddenScrollbarRule,
   HIDE_SCROLLBAR_CLASS,
-} from "../src/react-native/lists/style.ts";
-import { addDocumentRules } from "../src/react-native/document-style.ts";
+} from "../packages/react-native/lists/style.ts";
+import { addDocumentRules } from "../packages/react-native/document-style.ts";
 import { makeDom } from "./helpers/dom.ts";
 import { withGlobals } from "./helpers/mobile-fakes.ts";
 

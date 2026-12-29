@@ -14,7 +14,7 @@ import {
   DESKTOP_RUNTIME_CONFIG_FILE,
   syncDesktopAppConfigAt,
 } from "../src/build/desktop-app-config.ts";
-import { resolveDesktopCapabilities } from "../src/desktop/caps/mod.ts";
+import { resolveDesktopCapabilities } from "@denext/desktop/caps/mod";
 import { scaffoldFiles } from "../src/build/scaffold.ts";
 import type { DenextConfig } from "../src/server/config.ts";
 import { boundedDeno } from "../scripts/deno-doc.ts";

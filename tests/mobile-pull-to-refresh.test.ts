@@ -7,7 +7,7 @@ import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { flushSync } from "../src/client/reconciler.ts";
 import { h } from "../src/jsx/jsx-runtime.ts";
 import { PullToRefresh } from "../src/mobile/mod.ts";
-import { attachPullGesture, type PullState } from "../src/mobile/pull-to-refresh.ts";
+import { attachPullGesture, type PullState } from "../packages/mobile/pull-to-refresh.ts";
 import { createRefreshControl } from "../src/react-native/mod.ts";
 import { type Any, fakePlugin, inShell, mount, settle, Target } from "./helpers/mobile-fakes.ts";
 

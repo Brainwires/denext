@@ -24,27 +24,31 @@ import {
   type StyleState,
   tagAnimation,
   trackMutable,
-} from "../src/react-native/animation/offload.ts";
-import { PagerView } from "../src/react-native-compat/pager-view.ts";
-import { Drawer, useDrawerProgress } from "../src/react-native-compat/drawer.ts";
-import { createMMKV, mmkvReady, resetMMKVForTesting } from "../src/react-native-compat/mmkv.ts";
-import { openKeyValueStore, resetKeyValueStoreForTesting } from "../src/mobile/kv-store.ts";
+} from "../packages/react-native/animation/offload.ts";
+import { PagerView } from "@denext/react-native/compat/pager-view";
+import { Drawer, useDrawerProgress } from "../packages/react-native/compat/drawer.ts";
+import {
+  createMMKV,
+  mmkvReady,
+  resetMMKVForTesting,
+} from "../packages/react-native/compat/mmkv.ts";
+import { openKeyValueStore, resetKeyValueStoreForTesting } from "@denext/mobile/kv-store";
 import {
   KeyboardEvents,
   resetKeyboardControllerForTesting,
   useKeyboardHandler,
-} from "../src/react-native-compat/keyboard-controller.ts";
-import { Keyboard, resetKeyboardForTesting } from "../src/react-native/keyboard.ts";
+} from "../packages/react-native/compat/keyboard-controller.ts";
+import { Keyboard, resetKeyboardForTesting } from "../packages/react-native/keyboard.ts";
 import {
   type PressabilityEventHandlers,
   usePressability,
-} from "../src/react-native/pressability.ts";
+} from "../packages/react-native/pressability.ts";
 import {
   type BenchmarkResult,
   useFlatListBenchmark,
-} from "../src/react-native/flash-list-benchmark.ts";
-import { configureNext } from "../src/react-native/animation/layout-animation.ts";
-import { Networking } from "../src/react-native/networking.ts";
+} from "../packages/react-native/flash-list-benchmark.ts";
+import { configureNext } from "../packages/react-native/animation/layout-animation.ts";
+import { Networking } from "../packages/react-native/networking.ts";
 import { type FakeElement, makeDom } from "./helpers/dom.ts";
 import { fakeIndexedDB, fakeIndexedDBIdle } from "./helpers/fake-indexeddb.ts";
 import {

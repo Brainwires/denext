@@ -4,7 +4,7 @@
 import {
   permissionEntryError,
   type PermissionEntryOptions,
-} from "../../desktop/permission-entries.ts";
+} from "@denext/desktop/permission-entries";
 
 /** Throws a field-scoped `invalid <name>: \`<field>\` <msg>` error. */
 export type Fail = (field: string, msg: string) => never;

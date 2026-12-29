@@ -28,7 +28,7 @@ import {
   COMMUNITY_ALIASES,
   type CommunityAlias,
   type CommunityAliasFactory,
-} from "../react-native-compat/manifest.ts";
+} from "@denext/react-native/compat/manifest";
 
 /** The prebuilt runtime specifier prefix of the stand-ins. */
 const RUNTIME_PREFIX = "denext/react-native-compat/";
@@ -130,13 +130,13 @@ function runtimeModules(): string[] {
  * The prebuilt-runtime entry points of the stand-ins: `rn-compat-<name>` → the module's
  * source URL.
  *
- * @param url Turns a framework-relative path (`src/react-native-compat/webview.ts`) into a URL.
+ * @param url Turns a framework-relative path (`packages/react-native/compat/webview.ts`) into a URL.
  * @returns The entries, merged into the runtime's entry points.
  */
 export function communityRuntimeEntries(url: (rel: string) => string): Record<string, string> {
   const entries: Record<string, string> = {};
   for (const name of runtimeModules()) {
-    entries[`rn-compat-${name}`] = url(`src/react-native-compat/${name}.ts`);
+    entries[`rn-compat-${name}`] = url(`packages/react-native/compat/${name}.ts`);
   }
   return entries;
 }
@@ -152,23 +152,30 @@ export function communityRuntimeFiles(): Record<string, string> {
   return files;
 }
 
+/** Importer paths inside `@denext/react-native/compat` (workspace, legacy `src/react-native-compat/`, or published JSR URL). */
+const COMMUNITY_IMPORTER =
+  /\/(?:packages\/react-native\/compat|src\/react-native-compat)\/|\/@denext\/react-native\/[^/]+\/compat\//;
+
+/** Resolved pathnames pointing to `@denext/react-native`'s community react-native-web bridge. */
+const COMMUNITY_RN_BRIDGE =
+  /(?:\/(?:packages\/react-native\/compat|src\/react-native-compat)|\/@denext\/react-native\/[^/]+\/compat)\/internal\/react-native\.ts$/;
+
 /**
  * Whether an import of `path` from `importer` is the stand-ins' react-native-web bridge
- * (`src/react-native-compat/internal/react-native.ts`), which the prebuild leaves external
- * as the `denext/expo/*` shims' bridge is.
+ * (`packages/react-native/compat/internal/react-native.ts` or JSR
+ * `/@denext/react-native/<ver>/compat/internal/react-native.ts`), which the prebuild leaves
+ * external as the `denext/expo/*` shims' bridge is.
  *
  * @param path The import path as written.
  * @param importer The importing module (a path or URL).
  */
 export function isCommunityBridgeImport(path: string, importer: string): boolean {
-  if (!path.endsWith("react-native.ts") || !importer.includes("/src/react-native-compat/")) {
+  if (!path.endsWith("react-native.ts") || !COMMUNITY_IMPORTER.test(importer)) {
     return false;
   }
   try {
     const base = /^[a-z][a-z0-9+.-]*:\/\//i.test(importer) ? importer : toFileUrl(importer).href;
-    return new URL(path, base).pathname.endsWith(
-      "/src/react-native-compat/internal/react-native.ts",
-    );
+    return COMMUNITY_RN_BRIDGE.test(new URL(path, base).pathname);
   } catch {
     return false;
   }

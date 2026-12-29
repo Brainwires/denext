@@ -94,6 +94,7 @@ Deno.test("packed native templates: a checkout outside its workspace reads its o
           "@std/encoding/": `${imports["@std/encoding"].replace(/^jsr:/, "jsr:/")}/`,
           "@denext/docs-corpus": "jsr:@denext/docs-corpus@0.0.0-unpublished.0",
           "@denext/docs-corpus/": "jsr:/@denext/docs-corpus@0.0.0-unpublished.0/",
+          "@denext/runtime/packed-text": new URL("packages/runtime/packed-text.ts", root).href,
         },
       }),
     );
@@ -139,6 +140,7 @@ Deno.test("packed native templates: a vendored @denext/denext reads the docs-cor
           "@std/encoding/": `${imports["@std/encoding"].replace(/^jsr:/, "jsr:/")}/`,
           "@denext/docs-corpus/native-templates":
             new URL("packages/docs-corpus/native-templates.ts", root).href,
+          "@denext/runtime/packed-text": new URL("packages/runtime/packed-text.ts", root).href,
         },
       }),
     );

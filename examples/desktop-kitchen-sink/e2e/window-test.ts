@@ -79,7 +79,7 @@ import {
   verifyAppUpdateEnvelope,
   writeAppUpdateArchive,
 } from "../../../src/build/app-update.ts";
-import { desktopAppDirs } from "../../../src/desktop/app-dirs.ts";
+import { desktopAppDirs } from "../../../packages/desktop/app-dirs.ts";
 import { projectDesktopBackend } from "../../../src/build/desktop-runtime.ts";
 import {
   desktopPeFiles,

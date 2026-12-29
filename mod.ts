@@ -403,11 +403,11 @@ export type { UseClipboardResult } from "./src/utils/use-clipboard.ts";
 // Virtualized lists (denext-specific): `VirtualList` + the headless `useVirtualList`, over one
 // engine (O(log n) offsets, anchoring, momentum-safe corrections, scroll scaling). Client-safe,
 // SSR-safe, side-effect free: an app that does not import them bundles none of it.
-export { VirtualList } from "./src/client/virtual/virtual-list.ts";
-export { useVirtualList } from "./src/client/virtual/use-virtual-list.ts";
+export { VirtualList } from "@denext/virtual/virtual-list";
+export { useVirtualList } from "@denext/virtual/use-virtual-list";
 // Drag-to-reorder for VirtualList rows (pointer + keyboard, edge auto-scroll); its own module.
-export { useVirtualReorder } from "./src/client/virtual/reorder.ts";
-export type { VirtualReorder, VirtualReorderOptions } from "./src/client/virtual/reorder.ts";
+export { useVirtualReorder } from "@denext/virtual/reorder";
+export type { VirtualReorder, VirtualReorderOptions } from "@denext/virtual/reorder";
 export type {
   ItemLayoutAnimationOptions,
   RefreshControlSlotProps,
@@ -433,16 +433,16 @@ export type {
   VirtualListScrollEvent,
   VirtualListScrollMetrics,
   VirtualListSlot,
-} from "./src/client/virtual/types.ts";
-export type { ScrollSnapAlign, ScrollSnapOptions } from "./src/client/virtual/snap.ts";
+} from "@denext/virtual/types";
+export type { ScrollSnapAlign, ScrollSnapOptions } from "@denext/virtual/snap";
 // Swipe-to-reveal row actions (leading/trailing, full swipe), VirtualList-safe; its own module.
-export { SwipeableRow } from "./src/client/swipe-row/swipeable-row.ts";
+export { SwipeableRow } from "@denext/mobile/swipe-row";
 export type {
   SwipeableRowHandle,
   SwipeableRowProps,
   SwipeableRowSide,
   SwipeAction,
-} from "./src/client/swipe-row/swipeable-row.ts";
+} from "@denext/mobile/swipe-row";
 
 // `spa.shell` handoff (denext-specific): the app's side of the prerendered static shell — swap
 // it in (`shellReady`) and take what the user typed into it before the app started.
@@ -500,4 +500,4 @@ export type {
 export { isPublicEnvKey, PUBLIC_ENV_PREFIXES, publicEnv } from "./src/runtime/public-env.ts";
 
 /** The denext framework version. */
-export const VERSION = "5.3.1";
+export const VERSION = "5.4.0";

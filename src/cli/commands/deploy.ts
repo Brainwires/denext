@@ -29,6 +29,9 @@ export const deployCommand: CommandSpec = {
     const options = {
       preset: ctx.flags.preset as string | undefined,
       domain: ctx.flags.domain as string | undefined,
+      preview: ctx.flags.preview === true,
+      branch: ctx.flags.branch as string | undefined,
+      app: ctx.flags.app as string | undefined,
       dryRun: ctx.flags["dry-run"] === true,
       force: ctx.flags.force === true,
     };

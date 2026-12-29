@@ -18,7 +18,7 @@ import {
   type SidecarDefinition,
   sidecarDefinitionError,
   sidecarListError,
-} from "../src/desktop/sidecar.ts";
+} from "@denext/desktop/sidecar";
 import {
   cleanDetachedLeftovers,
   connectDetachedControl,
@@ -41,25 +41,25 @@ import {
   verifyDetachedMac,
   withDetachedLock,
   writeDetachedRecord,
-} from "../src/desktop/sidecar-detached.ts";
+} from "@denext/desktop/sidecar-detached";
 import {
   detachedChildInitError,
   type DetachedChildProcess,
   rotateDetachedLog,
   runDetachedSidecarChild,
-} from "../src/desktop/sidecar-detached-child.ts";
-import { detachedInit, detachedSidecarLauncher } from "../src/desktop/sidecar-launch.ts";
-import { localIpcPath, registerLocalIpcAppId } from "../src/desktop/local-ipc.ts";
+} from "../packages/desktop/sidecar-detached-child.ts";
+import { detachedInit, detachedSidecarLauncher } from "../packages/desktop/sidecar-launch.ts";
+import { localIpcPath, registerLocalIpcAppId } from "@denext/desktop/local-ipc";
 import {
   createSidecarSupervisor,
   type SidecarClock,
   type SidecarInstance,
   type SidecarLaunchContext,
   type SidecarTimer,
-} from "../src/desktop/sidecar-supervisor.ts";
-import { sidecarChildLaunch } from "../src/desktop/sidecar-child.ts";
+} from "@denext/desktop/sidecar-supervisor";
+import { sidecarChildLaunch } from "@denext/desktop/sidecar-child";
 import { desktopBuildFlags } from "../src/build/desktop-capabilities.ts";
-import { createSidecarHost } from "../src/desktop/sidecar-host.ts";
+import { createSidecarHost } from "@denext/desktop/sidecar-host";
 import { addDesktopSidecar } from "../src/build/desktop-sidecar-add.ts";
 
 /**

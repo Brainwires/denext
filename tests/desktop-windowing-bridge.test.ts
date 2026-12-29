@@ -7,9 +7,9 @@
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { join } from "@std/path";
-import { createDesktopBridge } from "../src/desktop/bridge.ts";
-import { DesktopEventLog } from "../src/desktop/bridge-events.ts";
-import type { DesktopCapability } from "../src/desktop/extension.ts";
+import { createDesktopBridge } from "@denext/desktop/bridge";
+import { DesktopEventLog } from "@denext/desktop/bridge-events";
+import type { DesktopCapability } from "@denext/desktop/extension";
 import {
   currentWindowId,
   getWindows,
@@ -23,7 +23,7 @@ import {
   setVisibleOnAllWorkspaces,
   setWindowOpacity,
   windowHandle,
-} from "../src/desktop/window.ts";
+} from "@denext/desktop/window";
 import {
   appCapabilities,
   getTray,
@@ -32,9 +32,9 @@ import {
   setDockVisible,
   showTrayPanel,
   toggleTrayPanel,
-} from "../src/desktop/app.ts";
-import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
-import { speak, stopSpeaking } from "../src/mobile/speech.ts";
+} from "@denext/desktop/app";
+import { resetDesktopBridgeForTesting } from "@denext/desktop/bridge-client";
+import { speak, stopSpeaking } from "../packages/mobile/speech.ts";
 import { createDesktopHandler, desktopAppUrl, injectDesktopGlobal } from "../src/build/desktop.ts";
 import {
   createFakeDesktopRuntime,

@@ -30,7 +30,7 @@ import {
   writeLaufeyLaunchConfig,
 } from "../src/build/desktop-app-config.ts";
 import { strictLaunchRuntime } from "../src/build/desktop-launch-policy.ts";
-import { makeOtaManifest } from "../src/mobile/ota-manifest.ts";
+import { makeOtaManifest } from "@denext/mobile/ota-manifest";
 import { desktopOriginCheck } from "../src/cli/commands/doctor.ts";
 import { validateDenextConfig } from "../src/server/config-validate.ts";
 import type { DenextConfig } from "../src/server/config.ts";

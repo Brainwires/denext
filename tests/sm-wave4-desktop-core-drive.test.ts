@@ -9,8 +9,8 @@
 
 import { assert, assertEquals, assertRejects } from "@std/assert";
 import { join } from "@std/path";
-import { createWindowLifecycle } from "../src/desktop/window-lifecycle.ts";
-import type { DesktopAppApi } from "../src/desktop/launch-events.ts";
+import { createWindowLifecycle } from "../packages/desktop/window-lifecycle.ts";
+import type { DesktopAppApi } from "@denext/desktop/launch-events";
 import {
   BINARY_FRAME_VERSION,
   type BinaryFrame,
@@ -18,15 +18,15 @@ import {
   Channel,
   ChannelError,
   createChannelPair,
-} from "../src/desktop/binary-channel.ts";
+} from "@denext/desktop/binary-channel";
 import {
   EVENTS_PATH,
   resetDesktopBridgeForTesting,
   setDesktopStreamTimingForTesting,
   subscribeDesktopEvent,
-} from "../src/desktop/bridge-client.ts";
-import { createDesktopBridge } from "../src/desktop/bridge.ts";
-import type { DesktopCapability } from "../src/desktop/extension.ts";
+} from "@denext/desktop/bridge-client";
+import { createDesktopBridge } from "@denext/desktop/bridge";
+import type { DesktopCapability } from "@denext/desktop/extension";
 import {
   applyDesktopUpdate,
   desktopBooted,
@@ -34,7 +34,7 @@ import {
   desktopUpdateStatus,
   prepareDesktopUpdate,
   resolveDesktopUiDir,
-} from "../src/desktop/updater.ts";
+} from "@denext/desktop/updater";
 import { createOtaHandler } from "../src/server/ota-handler.ts";
 import { writeOtaManifest } from "../src/build/ota-manifest.ts";
 import { generateOtaKeyPair, importOtaSigningKey } from "../src/build/ota-signing.ts";
@@ -43,13 +43,13 @@ import {
   type SidecarClock,
   type SidecarInstance,
   type SidecarTimer,
-} from "../src/desktop/sidecar-supervisor.ts";
-import type { SidecarDefinition, SidecarExit } from "../src/desktop/sidecar.ts";
+} from "@denext/desktop/sidecar-supervisor";
+import type { SidecarDefinition, SidecarExit } from "@denext/desktop/sidecar";
 import {
   type DetachedChildProcess,
   runDetachedSidecarChild,
-} from "../src/desktop/sidecar-detached-child.ts";
-import { connectDetachedControl, newDetachedKey } from "../src/desktop/sidecar-detached.ts";
+} from "../packages/desktop/sidecar-detached-child.ts";
+import { connectDetachedControl, newDetachedKey } from "@denext/desktop/sidecar-detached";
 import { WebSocketCdpTransport } from "@denext/drive/protocol";
 import { waitFor } from "./helpers/wait-for.ts";
 

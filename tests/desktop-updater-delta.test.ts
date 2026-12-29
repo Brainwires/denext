@@ -19,7 +19,7 @@ import {
   verifyArchiveSignature,
   verifyDeltaPatchSignature,
   verifyDeltaPayloadBytes,
-} from "../src/desktop/updater-delta.ts";
+} from "@denext/desktop/updater-delta";
 import {
   applyDesktopUpdate,
   checkForDesktopUpdate,
@@ -29,8 +29,8 @@ import {
   type FullAppReleaseManifest,
   openDesktopUi,
   prepareDesktopUpdate,
-} from "../src/desktop/updater.ts";
-import { otaManifestVersion, sha256Hex } from "../src/mobile/ota-manifest.ts";
+} from "@denext/desktop/updater";
+import { otaManifestVersion, sha256Hex } from "@denext/mobile/ota-manifest";
 import { writeOtaManifest } from "../src/build/ota-manifest.ts";
 import {
   generateOtaKeyPair,

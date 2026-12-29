@@ -15,14 +15,24 @@
 // Opt-in + NETWORK (the @std/http/file-server import is fetched once). Skipped if it can't start.
 
 import { assert, assertStringIncludes } from "@std/assert";
-import { fromFileUrl, join } from "@std/path";
-import { killTree, skipOrFailInCi } from "./harness.ts";
+import { fromFileUrl, join, relative } from "@std/path";
+import { workspaceImportsSync } from "../../src/build/workspace-imports.ts";
 import { readSpaExportEntry } from "../helpers/spa-export.ts";
 
 const REPO = fromFileUrl(new URL("../../", import.meta.url));
 const DENO = Deno.execPath();
-const READY_TIMEOUT_MS = 30_000;
 const BUILD_TIMEOUT_MS = 240_000;
+
+/** Workspace `@denext/*` exports as repo-relative `./…` paths (simulating JSR's resolved graph). */
+function workspaceRelativeImports(): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(workspaceImportsSync(join(REPO, "deno.json")).imports)) {
+    if (k.startsWith("@denext/") && v.startsWith("file://")) {
+      out[k] = "./" + relative(REPO, fromFileUrl(v)).replaceAll("\\", "/");
+    }
+  }
+  return out;
+}
 
 /** A pnpm-shaped monorepo: `apps/web` (the migrated SPA) + `packages/lib` (a workspace dep). */
 async function writeMonorepo(root: string, origin: string): Promise<string> {
@@ -56,13 +66,19 @@ async function writeMonorepo(root: string, origin: string): Promise<string> {
     JSON.stringify({ name: "web", private: true, dependencies: { "@acme/lib": "workspace:*" } }),
   );
   // What `denext migrate` writes for a pnpm SPA (the `denext`/`react` aliases point at the
-  // http-served framework here instead of jsr:@denext/denext@^2).
+  // http-served framework here instead of jsr:@denext/denext@^2). When serving the raw git
+  // workspace over HTTP (unlike JSR, which rewrites bare workspace specifiers at publish time),
+  // map the repo's `@denext/*` workspace members to their HTTP URLs too.
+  const workspaceRemote = Object.fromEntries(
+    Object.entries(workspaceRelativeImports()).map(([k, rel]) => [k, `${origin}/${rel.slice(2)}`]),
+  );
   await Deno.writeTextFile(
     join(app, "deno.json"),
     JSON.stringify({
       nodeModulesDir: "manual",
       compilerOptions: { jsx: "react-jsx", jsxImportSource: "react" },
       imports: {
+        ...workspaceRemote,
         "denext": `${origin}/mod.ts`,
         "denext/": `${origin}/`,
         "denext/server": `${origin}/src/server/mod.ts`,
@@ -116,21 +132,44 @@ async function exportViaRemoteCli(
   return { success, out };
 }
 
+/**
+ * Serve the local repo over HTTP as a JSR-shaped remote root, augmenting `/deno.json`'s `imports`
+ * with workspace `@denext/*` exports so `frameworkImports()` resolves raw workspace imports.
+ */
+function serveRemoteRepo(): Deno.HttpServer<Deno.NetAddr> {
+  const wsRel = workspaceRelativeImports();
+  return Deno.serve({ hostname: "127.0.0.1", port: 0, onListen: () => {} }, async (req) => {
+    const pathname = decodeURIComponent(new URL(req.url).pathname);
+    if (pathname === "/deno.json") {
+      const cfg = JSON.parse(await Deno.readTextFile(join(REPO, "deno.json")));
+      cfg.imports = { ...wsRel, ...(cfg.imports ?? {}) };
+      return new Response(JSON.stringify(cfg), {
+        headers: { "content-type": "application/json; charset=utf-8" },
+      });
+    }
+    const target = join(REPO, pathname.replace(/^\/+/, ""));
+    if (!target.startsWith(REPO)) return new Response("forbidden", { status: 403 });
+    try {
+      const body = await Deno.readFile(target);
+      const ct = target.endsWith(".ts") || target.endsWith(".tsx")
+        ? "application/typescript; charset=utf-8"
+        : target.endsWith(".json")
+        ? "application/json; charset=utf-8"
+        : "application/octet-stream";
+      return new Response(body, { headers: { "content-type": ct } });
+    } catch {
+      return new Response("not found", { status: 404 });
+    }
+  });
+}
+
 Deno.test({
   name: "e2e: a migrated pnpm compat SPA exports through a REMOTE (JSR-shaped) denext",
 }, async () => {
-  const server = new Deno.Command(DENO, {
-    args: ["run", "--allow-read", "--allow-net", "jsr:@std/http/file-server", "--port", "0", REPO],
-    stdout: "piped",
-    stderr: "null",
-  }).spawn();
+  const server = serveRemoteRepo();
+  const origin = `http://127.0.0.1:${server.addr.port}`;
   const root = await Deno.realPath(await Deno.makeTempDir({ prefix: "denext_remote_spa_" }));
   try {
-    const origin = await readServerOrigin(server.stdout);
-    if (!origin) {
-      skipOrFailInCi("e2e: file-server did not start (offline?) — skipping.");
-      return;
-    }
     const app = await writeMonorepo(root, origin);
     const { success, out } = await exportViaRemoteCli(app, origin);
     assert(success, `remote compat SPA export failed:\n${out}`);
@@ -139,38 +178,7 @@ Deno.test({
     const bundle = await readSpaExportEntry(join(app, "out"));
     assertStringIncludes(bundle, "util-ok", "the workspace package's self-reference bundled");
   } finally {
-    await killTree(server.pid);
-    try {
-      await server.status;
-    } catch { /* already reaped */ }
-    await server.stdout.cancel().catch(() => {}); // the rest of its output, never read
+    await server.shutdown();
     await Deno.remove(root, { recursive: true }).catch(() => {});
   }
 });
-
-/** The first `Listening on:`/`Local:` URL the file-server prints, or "" on timeout. */
-async function readServerOrigin(stream: ReadableStream<Uint8Array>): Promise<string> {
-  const reader = stream.getReader();
-  const decoder = new TextDecoder();
-  let buf = "";
-  const deadline = Date.now() + READY_TIMEOUT_MS;
-  while (Date.now() < deadline) {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const { value, done } = await Promise.race([
-      reader.read(),
-      new Promise<{ value: undefined; done: true }>((r) =>
-        timer = setTimeout(() => r({ value: undefined, done: true }), READY_TIMEOUT_MS)
-      ),
-    ]);
-    clearTimeout(timer);
-    if (done) break;
-    buf += decoder.decode(value);
-    const m = buf.match(/http:\/\/[^\s]+/);
-    if (m) {
-      reader.releaseLock();
-      return m[0].replace("0.0.0.0", "127.0.0.1").replace(/\/$/, "");
-    }
-  }
-  reader.releaseLock();
-  return "";
-}

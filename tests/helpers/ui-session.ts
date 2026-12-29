@@ -5,8 +5,8 @@
 // does what a browser does instead — follows the printed URL once, keeps the cookie, and derives
 // the CSRF token from the cookie's secret the way the server does.
 
-import { deriveCsrf, UI_COOKIE } from "../../src/ui/security.ts";
-import type { UiServer } from "../../src/ui/server.ts";
+import { deriveCsrf, UI_COOKIE } from "../../packages/ui/security.ts";
+import type { UiServer } from "../../packages/ui/server.ts";
 
 /** What one handshake left a test holding. */
 export interface UiCredentials {

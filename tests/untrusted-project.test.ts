@@ -12,7 +12,7 @@ import { denoCacheDir } from "../src/build/deno-cache-dir.ts";
 import { routeMap } from "../src/mcp/inspect.ts";
 import { projectLaunchPolicy } from "../src/cli/commands/desktop-doctor.ts";
 import { ensureCodeIndex } from "../src/mcp/rag/codebase.ts";
-import { uiChildInvocation } from "../src/ui/proc.ts";
+import { uiChildInvocation } from "../src/cli/proc.ts";
 import { UiBridge } from "../src/mcp/ui.ts";
 import { handOffToDiscover, unknownVerbAction } from "../src/cli/unknown-verb.ts";
 import { maybeReexecPinned } from "../src/cli/self-exec.ts";

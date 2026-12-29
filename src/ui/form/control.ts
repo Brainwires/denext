@@ -14,10 +14,14 @@
 
 import { Fragment, h } from "../../jsx/jsx-runtime.ts";
 import type { VNode, VNodeChildren } from "../../jsx/types.ts";
-import type { BadgeTone } from "../components.ts";
 import { inlineMarkdown } from "../markdown.ts";
 import { OP_FIELD } from "./value.ts";
 import type { WidgetOption } from "./widget.ts";
+
+/**
+ * How a badge pill reads. The CSS colours each one; a badge with no tone stays grey.
+ */
+export type BadgeTone = "ok" | "todo" | "warn" | "fail" | "info";
 
 /** One `<input>`, `<select>` or `<textarea>`. */
 export interface ControlAttrs {

@@ -1,7 +1,7 @@
-// Dialogs. denext/mobile does not export a dialog API: `showDialog` (src/mobile/dialog.ts) is
+// Dialogs. denext/mobile does not export a dialog API: `showDialog` (packages/mobile/dialog.ts) is
 // internal and public only as React Native mode's Alert.alert / Alert.prompt. This example
 // imports it by relative path, to test the capability.
-import { showDialog } from "../../../../src/mobile/dialog.ts";
+import { showDialog } from "../../../../packages/mobile/dialog.ts";
 import { Button, Output, useRun } from "../ui.tsx";
 import { Screen } from "./shell.tsx";
 

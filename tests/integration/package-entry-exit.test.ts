@@ -50,11 +50,17 @@ Deno.test("importing the package entry (mod.ts) exits cleanly", async () => {
   // A trivial script whose only job is to import the entry and return. If the
   // event loop is kept alive by a leaked handle, this never exits and the timeout
   // fires (killed → non-zero / timedOut).
+  const repoConfig = fromFileUrl(new URL("../../deno.json", import.meta.url));
   const script = `import ${JSON.stringify(new URL("../../mod.ts", import.meta.url).href)};`;
   const tmp = await Deno.makeTempFile({ prefix: "denext_exit_", suffix: ".ts" });
   try {
     await Deno.writeTextFile(tmp, script);
-    const { code, timedOut, stderr } = await runWithTimeout(["run", "-A", tmp]);
+    const { code, timedOut, stderr } = await runWithTimeout([
+      "run",
+      "-A",
+      `--config=${repoConfig}`,
+      tmp,
+    ]);
     assert(!timedOut, "importing mod.ts hung (event loop kept alive by a leaked handle)");
     assertEquals(code, 0, `importing mod.ts exited non-zero:\n${stderr}`);
   } finally {
@@ -65,9 +71,10 @@ Deno.test("importing the package entry (mod.ts) exits cleanly", async () => {
 Deno.test("`denext init --yes` exits cleanly", async () => {
   const dir = await Deno.makeTempDir({ prefix: "denext_init_exit_" });
   try {
+    const repoConfig = fromFileUrl(new URL("../../deno.json", import.meta.url));
     const cli = fromFileUrl(new URL("../../cli.ts", import.meta.url));
     const { code, timedOut, stderr } = await runWithTimeout(
-      ["run", "-A", cli, "init", "--yes"],
+      ["run", "-A", `--config=${repoConfig}`, cli, "init", "--yes"],
       { cwd: dir, env: { DENEXT_MIN_DEP_AGE: "0" } },
     );
     assert(!timedOut, "`denext init` hung after finishing its work (leaked handle)");

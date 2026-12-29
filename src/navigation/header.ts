@@ -8,7 +8,7 @@
 
 import { h } from "../jsx/jsx-runtime.ts";
 import type { VNode, VNodeChildren } from "../jsx/types.ts";
-import type { NavigationPlatform, ScreenOptions } from "./types.ts";
+import type { NavigationPlatform, ScreenOptions } from "@denext/mobile/gestures/types";
 
 /** Props of {@linkcode StackHeader}. */
 export interface StackHeaderProps {

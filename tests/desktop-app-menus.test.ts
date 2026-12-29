@@ -7,22 +7,22 @@
 // fake runtime windows and a fake `Deno.desktop`.
 
 import { assert, assertEquals, assertStringIncludes, assertThrows } from "@std/assert";
-import type { DesktopCapCtx, DesktopExtensionHost } from "../src/desktop/extension.ts";
-import { DesktopCapError } from "../src/desktop/extension.ts";
-import type { DesktopAppApi, DesktopMenuItem } from "../src/desktop/launch-events.ts";
-import type { RegistryWindow } from "../src/desktop/window-registry.ts";
-import { setUpDesktopWindows } from "../src/desktop/app-windows.ts";
+import type { DesktopCapCtx, DesktopExtensionHost } from "@denext/desktop/extension";
+import { DesktopCapError } from "@denext/desktop/extension";
+import type { DesktopAppApi, DesktopMenuItem } from "@denext/desktop/launch-events";
+import type { RegistryWindow } from "@denext/desktop/window-registry";
+import { setUpDesktopWindows } from "@denext/desktop/app-windows";
 import { FIRST_APP_MENU_EVENT_RUNTIME } from "../src/build/deno-version.ts";
 import {
   desktopMenuProblem,
   type DesktopMenuSettings,
   type DesktopMenuSpec,
   resolveDesktopMenuSettings,
-} from "../src/desktop/menu-config.ts";
-import type { DesktopAppMenuItemContext } from "../src/desktop/app-menus.ts";
-import { createDesktopBridge } from "../src/desktop/bridge.ts";
+} from "@denext/desktop/menu-config";
+import type { DesktopAppMenuItemContext } from "@denext/desktop/app-menus";
+import { createDesktopBridge } from "@denext/desktop/bridge";
 import { validateDenextConfig } from "../src/server/config-validate.ts";
-import { managedBar, mergeWindowSubmenu } from "../src/desktop/menu-bar.ts";
+import { managedBar, mergeWindowSubmenu } from "../packages/desktop/menu-bar.ts";
 import type { DenextConfig } from "../src/server/config.ts";
 
 /** A runtime window that records its application menus. */

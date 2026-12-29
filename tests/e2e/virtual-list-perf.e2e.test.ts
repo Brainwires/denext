@@ -14,6 +14,7 @@ import { assert } from "@std/assert";
 import { fromFileUrl, join } from "@std/path";
 import * as esbuild from "../../src/build/esbuild/mod.ts";
 import { launchManagedBrowser } from "../../src/profile/browser.ts";
+import { workspaceImportsSync } from "../../src/build/workspace-imports.ts";
 
 const FW = fromFileUrl(new URL("../../", import.meta.url));
 
@@ -21,7 +22,7 @@ const FW = fromFileUrl(new URL("../../", import.meta.url));
 const ENTRY = `
 import { h } from ${JSON.stringify(join(FW, "src/jsx/jsx-runtime.ts"))};
 import { createRoot } from ${JSON.stringify(join(FW, "src/client/reconciler.ts"))};
-import { VirtualList } from ${JSON.stringify(join(FW, "src/client/virtual/virtual-list.ts"))};
+import { VirtualList } from ${JSON.stringify(join(FW, "packages/virtual/virtual-list.ts"))};
 
 const N = 1_000_000;
 const lines = (i) => 1 + (Math.imul(i, 2654435761) >>> 0) % 5;
@@ -117,6 +118,7 @@ const SCROLL_SCRIPT = `(async () => {
 Deno.test({
   name: "perf: 1M variable rows scroll without long tasks and with bounded DOM (headless Chromium)",
 }, async () => {
+  const wsImports = workspaceImportsSync(join(FW, "deno.json")).imports;
   const result = await esbuild.build({
     stdin: { contents: ENTRY, loader: "js", resolveDir: FW },
     bundle: true,
@@ -124,6 +126,15 @@ Deno.test({
     format: "esm",
     minify: true,
     logLevel: "silent",
+    plugins: [{
+      name: "denext-workspace",
+      setup(build) {
+        build.onResolve({ filter: /^@denext\// }, (args) => {
+          const target = wsImports[args.path];
+          return target?.startsWith("file://") ? { path: fromFileUrl(target) } : null;
+        });
+      },
+    }],
   });
   await esbuild.stop();
   const page = HTML(

@@ -4,22 +4,22 @@
 // validation of `desktop.update.ui`, and the least-privilege flags it bakes.
 
 import { assert, assertEquals, assertRejects, assertThrows } from "@std/assert";
-import type { DesktopCapability, DesktopCapCtx } from "../src/desktop/extension.ts";
+import type { DesktopCapability, DesktopCapCtx } from "@denext/desktop/extension";
 import {
   type AppUpdaterApi,
   INSTALL_DELAY_MS,
   type UiUpdaterApi,
   updatesCapability,
-} from "../src/desktop/caps/updates.ts";
-import { resolveDesktopCapabilities } from "../src/desktop/caps/mod.ts";
-import { DesktopUpdateError } from "../src/desktop/updater.ts";
-import { AppUpdateError } from "../src/desktop/app-updater.ts";
+} from "../packages/desktop/caps/updates.ts";
+import { resolveDesktopCapabilities } from "@denext/desktop/caps/mod";
+import { DesktopUpdateError } from "@denext/desktop/updater";
+import { AppUpdateError } from "../packages/desktop/app-updater.ts";
 import {
   DESKTOP_BASELINE_FLAGS,
   DESKTOP_CAPABILITIES,
   desktopBuildFlags,
 } from "../src/build/desktop-capabilities.ts";
-import { DESKTOP_ADD_CAPABILITY_KEYS } from "../src/desktop/config-types.ts";
+import { DESKTOP_ADD_CAPABILITY_KEYS } from "@denext/desktop/config-types";
 import { validateDenextConfig } from "../src/server/config-validate.ts";
 import type { DenextConfig } from "../src/server/config.ts";
 

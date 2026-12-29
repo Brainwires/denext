@@ -9,14 +9,14 @@
 import { assert, assertEquals, assertRejects, assertStringIncludes } from "@std/assert";
 import { join } from "@std/path";
 import type { SseClients } from "../src/build/sse.ts";
-import { devPanel } from "../src/ui/features/dev.ts";
-import { clearDevLog, devLogText, recordDevLine } from "../src/ui/dev-log.ts";
-import { createUiSession, handshake } from "../src/ui/security.ts";
-import { commandsPanel, listCommands, setCommandRunner } from "../src/ui/features/commands.ts";
-import { sseProcess } from "../src/ui/events.ts";
-import { runDeno } from "../src/ui/proc.ts";
-import { UI_JS } from "../src/ui/client.ts";
-import type { UiContext } from "../src/ui/html.ts";
+import { devPanel } from "../packages/ui/features/dev.ts";
+import { clearDevLog, devLogText, recordDevLine } from "../packages/ui/dev-log.ts";
+import { createUiSession, handshake } from "../packages/ui/security.ts";
+import { commandsPanel, listCommands, setCommandRunner } from "../packages/ui/features/commands.ts";
+import { sseProcess } from "../packages/ui/events.ts";
+import { runDeno } from "../src/cli/proc.ts";
+import { UI_JS } from "../packages/ui/client.ts";
+import type { UiContext } from "../packages/ui/html.ts";
 import { waitFor } from "./helpers/wait-for.ts";
 
 function recorder(): { events: SseClients; seen: Record<string, unknown>[] } {

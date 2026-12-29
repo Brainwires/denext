@@ -12,13 +12,13 @@ import { attachSheetDrag, Sheet } from "../src/navigation/sheet.ts";
 import { type HistoryScreen, HistoryStack } from "../src/navigation/history-stack.ts";
 import { browserHistory, type HistorySource } from "../src/navigation/history-source.ts";
 import { suspendViewTransitions } from "../src/navigation/vt-hold.ts";
-import { announceRoute } from "../src/navigation/announcer.ts";
+import { announceRoute } from "@denext/mobile/gestures/announcer";
 import { TabsLayout } from "../src/navigation/tabs.ts";
 import { setSoftNavBlocker } from "../src/client/navigation.ts";
 import { matchPage } from "../src/router/match.ts";
 import { parsePattern } from "../src/router/segments.ts";
 import type { PageRoute, RouteManifest } from "../src/router/manifest.ts";
-import { resetBackForTesting } from "../src/mobile/back-handler.ts";
+import { resetBackForTesting } from "@denext/mobile/back-handler";
 
 // deno-lint-ignore no-explicit-any
 type Any = any;

@@ -16,12 +16,8 @@ import type { CommandContext, CommandSpec } from "../command.ts";
 import { projectDir } from "../shared.ts";
 import { installShutdown } from "../shutdown.ts";
 import { parseEnv } from "../../server/env.ts";
-import { startUiServer } from "../../ui/server.ts";
-import { DASH_MIN_PASSWORD } from "../../ui/dashboard.ts";
-import { relayToken } from "../../ui/logs/source.ts";
-import { DEFAULT_RELAY_PORT, startLogsRelay } from "../../ui/logs/relay.ts";
-import { socketGet } from "../../ui/logs/engine.ts";
-import { secretKey } from "../../ui/app-admin.ts";
+import { loadUiPackage } from "../ui-package.ts";
+import { DASH_MIN_PASSWORD, DEFAULT_RELAY_PORT } from "../ui-wire.ts";
 import { commandMeta } from "../command-meta.ts";
 
 /** The port the dashboard listens on unless `--port` says otherwise. */
@@ -101,6 +97,7 @@ export const dashboardCommand: CommandSpec = {
         : [];
       const logsUrl = env(LOGS_URL_ENV);
       const appUrl = env(APP_URL_ENV);
+      const { relayToken, secretKey, startUiServer } = await loadUiPackage();
       const server = await startUiServer({
         dir,
         port: portFlag(ctx, DEFAULT_DASHBOARD_PORT),
@@ -135,6 +132,7 @@ export const dashboardLogsCommand: CommandSpec = {
       const socket = typeof ctx.flags.socket === "string" && ctx.flags.socket
         ? ctx.flags.socket
         : "/var/run/docker.sock";
+      const { relayToken, socketGet, startLogsRelay } = await loadUiPackage();
       const relay = startLogsRelay({
         hostname: hostFlag(ctx),
         port: portFlag(ctx, DEFAULT_RELAY_PORT),

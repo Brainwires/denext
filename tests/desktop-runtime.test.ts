@@ -11,7 +11,7 @@ import {
   stripDesktopCredentials,
 } from "../src/build/desktop.ts";
 import { isLoopbackHost } from "../src/utils/loopback.ts";
-import { resetDesktopAuthSessionForTesting } from "../src/desktop/auth-session-runtime.ts";
+import { resetDesktopAuthSessionForTesting } from "@denext/desktop/auth-session-runtime";
 import { symlinkDir } from "./helpers/temp.ts";
 
 Deno.test("isLoopbackHost: strict — a `127.`-prefix / `.localhost`-suffix DNS name is NOT loopback", () => {

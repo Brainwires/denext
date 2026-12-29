@@ -13,11 +13,11 @@ import { renderToString } from "../src/jsx/render-to-string.ts";
 import { type FakeElement, makeDom } from "./helpers/dom.ts";
 import { fakePlugin, inShell, withGlobals } from "./helpers/mobile-fakes.ts";
 import { platformThemeCss, themeAttributes } from "../src/navigation/theme.ts";
-import { splitRules } from "../src/navigation/animation.ts";
+import { splitRules } from "@denext/mobile/gestures/animation";
 import { StackView } from "../src/navigation/stack-view.ts";
 import { TabsView } from "../src/navigation/tabs.ts";
 import { StackHeader } from "../src/navigation/header.ts";
-import type { StackViewEntry } from "../src/navigation/types.ts";
+import type { StackViewEntry } from "@denext/mobile/gestures/types";
 
 // deno-lint-ignore no-explicit-any
 type Any = any;

@@ -6,15 +6,15 @@
 
 import { assert, assertEquals, assertRejects } from "@std/assert";
 import { join } from "@std/path";
-import { fsCapability, type FsCapabilityConfig } from "../src/desktop/caps/fs.ts";
-import { openPartial, partialAt, writeSidecar } from "../src/desktop/caps/download-partial.ts";
+import { fsCapability, type FsCapabilityConfig } from "../packages/desktop/caps/fs.ts";
+import { openPartial, partialAt, writeSidecar } from "../packages/desktop/caps/download-partial.ts";
 import {
   SETTLED_RETENTION_MS,
   TRANSFER_RECORDS_DIR,
-} from "../src/desktop/caps/transfer-records.ts";
-import { type DesktopCapCtx, DesktopCapError } from "../src/desktop/extension.ts";
-import { PickedPaths } from "../src/desktop/picked-paths.ts";
-import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
+} from "../packages/desktop/caps/transfer-records.ts";
+import { type DesktopCapCtx, DesktopCapError } from "@denext/desktop/extension";
+import { PickedPaths } from "@denext/desktop/picked-paths";
+import { resetDesktopBridgeForTesting } from "@denext/desktop/bridge-client";
 import {
   cancelFileTransfer,
   type FileTransferEvent,
@@ -23,7 +23,7 @@ import {
   onFileTransfer,
   resumeFileTransfer,
 } from "../src/mobile/mod.ts";
-import { resetFileTransfersForTesting } from "../src/mobile/file-transfer.ts";
+import { resetFileTransfersForTesting } from "../packages/mobile/file-transfer.ts";
 import {
   createFakeDesktopRuntime,
   type FakeMethod,

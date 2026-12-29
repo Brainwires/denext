@@ -72,6 +72,8 @@ export interface SchemaContext {
    * type that reaches a large object graph cannot balloon the committed JSON.
    */
   maxDepth?: number;
+  /** Bare workspace specifiers whose declarations were explicitly docced into `table` (not foreign). */
+  allowedSpecifiers?: ReadonlySet<string>;
 }
 
 /** Flatten a v2 `deno doc --json` document (`{ nodes: { url: { symbols } } }`) to a table. */
@@ -196,9 +198,14 @@ const GENERIC_SCHEMAS: Record<string, (args: DocType[], ctx: SchemaContext) => S
  * generator does not own and must not claim, even when a re-export put a same-named
  * symbol into the table.
  */
-function isForeign(resolution: { kind: string; specifier?: string } | undefined): boolean {
+function isForeign(
+  resolution: { kind: string; specifier?: string } | undefined,
+  allowedSpecifiers?: ReadonlySet<string>,
+): boolean {
   if (resolution?.kind !== "import") return false;
-  return !/^\.{1,2}\//.test(resolution.specifier ?? "");
+  const spec = resolution.specifier ?? "";
+  if (allowedSpecifiers?.has(spec)) return false;
+  return !/^\.{1,2}\//.test(spec);
 }
 
 /** A reference to a LOCAL interface/alias expands; foreign/builtin refs stay open. */
@@ -210,7 +217,7 @@ function typeRefSchema(t: DocType, ctx: SchemaContext): Schema {
   };
   const generic = GENERIC_SCHEMAS[typeName];
   if (generic) return generic(typeParams ?? [], ctx);
-  if (isForeign(resolution)) return {};
+  if (isForeign(resolution, ctx.allowedSpecifiers)) return {};
   // Local refs expand; a relatively imported ref expands too when its declaration was
   // docced into the table (a sibling source module); builtins stay open.
   if (resolution?.kind === "local" || ctx.table.has(typeName)) return namedSchema(typeName, ctx);

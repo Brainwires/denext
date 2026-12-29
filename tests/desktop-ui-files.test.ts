@@ -8,8 +8,8 @@
 import { assert, assertEquals } from "@std/assert";
 import { join } from "@std/path";
 import { desktopUiFiles } from "../src/build/desktop-ui-files.ts";
-import { DESKTOP_PRELOAD_FILE } from "../src/desktop/preload.ts";
-import type { DesktopUiOverlay, DesktopUiRead } from "../src/desktop/updater.ts";
+import { DESKTOP_PRELOAD_FILE } from "@denext/desktop/preload";
+import type { DesktopUiOverlay, DesktopUiRead } from "@denext/desktop/updater";
 
 const enc = (s: string) => new TextEncoder().encode(s);
 

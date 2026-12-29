@@ -3,7 +3,9 @@
 // react-native-device-info. Each runs in a faked Capacitor shell and on the web.
 
 import { assert, assertEquals } from "@std/assert";
-import BootSplash, { resetBootSplashForTesting } from "../src/react-native-compat/bootsplash.ts";
+import BootSplash, {
+  resetBootSplashForTesting,
+} from "../packages/react-native/compat/bootsplash.ts";
 import notifee, {
   AndroidImportance,
   AuthorizationStatus,
@@ -13,14 +15,14 @@ import notifee, {
   resetNotifeeForTesting,
   TimeUnit,
   TriggerType,
-} from "../src/react-native-compat/notifee.ts";
-import NetInfo, { NetInfoStateType } from "../src/react-native-compat/netinfo.ts";
+} from "../packages/react-native/compat/notifee.ts";
+import NetInfo, { NetInfoStateType } from "../packages/react-native/compat/netinfo.ts";
 import DeviceInfo, {
   isLowBatteryLevel,
   resetDeviceInfoForTesting,
-} from "../src/react-native-compat/device-info.ts";
+} from "../packages/react-native/compat/device-info.ts";
 import { reloadApplicationInfoForTesting } from "../src/expo/application.ts";
-import { resetLocalNotificationsForTesting } from "../src/mobile/local-notifications.ts";
+import { resetLocalNotificationsForTesting } from "@denext/mobile/local-notifications";
 import { type Any, fakePlugin, inShell, settle, withGlobals } from "./helpers/mobile-fakes.ts";
 
 const IPHONE_UA =

@@ -8,7 +8,7 @@ import {
   browserLaunchArgs,
   handleDesktopAuthSession,
   resetDesktopAuthSessionForTesting,
-} from "../src/desktop/auth-session-runtime.ts";
+} from "@denext/desktop/auth-session-runtime";
 import { injectDesktopGlobal } from "../src/build/desktop.ts";
 import { until } from "./helpers/desktop-fake-runtime.ts";
 

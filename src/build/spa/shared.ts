@@ -6,7 +6,8 @@ import type { DenextConfig, SpaConfig } from "../../server/config.ts";
 import { normalizeSpaAssetsDir } from "../../server/config-validate.ts";
 import { computeCsp, sha256Base64 } from "../../server/csp.ts";
 import type { ProjectPaths } from "../paths.ts";
-import { resolveExportPath } from "../export-paths.ts";
+import { wantsShell } from "../export-paths.ts";
+export { wantsShell };
 import { SHELL_CAPTURE_SCRIPT, type SpaShellParts } from "./shell-capture.ts";
 
 /** The client-asset URL prefix (matches the App Router prod server). */
@@ -570,14 +571,4 @@ export async function assertEntryExists(entryPath: string): Promise<void> {
   } catch {
     throw new Error(`denext: SPA entry not found at ${entryPath} (check \`spa.entry\`).`);
   }
-}
-
-/** True for a request that should receive the SPA shell (a navigation), not a 404. */
-export function wantsShell(request: Request, pathname: string): boolean {
-  if (request.method !== "GET" && request.method !== "HEAD") return false;
-  const accept = request.headers.get("accept") ?? "";
-  if (accept.includes("text/html")) return true;
-  // Extensionless paths are navigations (client-router routes); a path with a file
-  // extension that wasn't served as an asset above is a genuine 404.
-  return resolveExportPath(pathname).navigation;
 }

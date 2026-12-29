@@ -25,7 +25,7 @@ import {
   withImageStatics,
   withStyleSheetStatics,
 } from "../src/react-native/mod.ts";
-import { resetStyleAttributePreprocessorsForTesting } from "../src/react-native/style-attributes.ts";
+import { resetStyleAttributePreprocessorsForTesting } from "../packages/react-native/style-attributes.ts";
 import {
   withStyleAttributePreprocessing,
   wrapDefaultExport,
@@ -34,7 +34,7 @@ import { diffSurfaces } from "../scripts/parity/diff.ts";
 import { NATIVE_WAIVERS } from "../scripts/parity/native/waivers.ts";
 import type { Any } from "./helpers/mobile-fakes.ts";
 import * as SplashScreen from "../src/expo/splash-screen.ts";
-import { resetSplashAutoHide } from "../src/mobile/splash.ts";
+import { resetSplashAutoHide } from "@denext/mobile/splash";
 
 // ---- AppRegistry -----------------------------------------------------------------------------
 

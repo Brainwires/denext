@@ -17,9 +17,9 @@
  */
 
 import { useLayoutEffect } from "../runtime/hooks.ts";
-import { nativePlatform } from "../mobile/bridge.ts";
-import { ensureStyles } from "./animation.ts";
-import type { NavigationPlatform } from "./types.ts";
+import { nativePlatform } from "@denext/mobile/bridge";
+import { ensureStyles } from "@denext/mobile/gestures/animation";
+import type { NavigationPlatform } from "@denext/mobile/gestures/types";
 
 /**
  * Which look the navigators take:

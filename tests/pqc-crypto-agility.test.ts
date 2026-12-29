@@ -56,7 +56,7 @@ import {
   toBase64,
   verifyOtaManifest,
 } from "../src/build/ota-signing.ts";
-import { type OtaManifest, otaManifestVersion } from "../src/mobile/ota-manifest.ts";
+import { type OtaManifest, otaManifestVersion } from "@denext/mobile/ota-manifest";
 import {
   type AppUpdatePayload,
   signAppUpdatePayload,
@@ -73,7 +73,7 @@ import { verifyWithSpki } from "../packages/auth/src/x509-chain.ts";
 import { base64UrlEncode } from "../packages/auth/src/oauth.ts";
 import { serveTlsOptions } from "../src/server/tls-certificates.ts";
 import { FIRST_RESOLVE_CERTIFICATE_RUNTIME } from "../src/build/deno-version.ts";
-import { checkForDesktopUpdate, DesktopUpdateError } from "../src/desktop/updater.ts";
+import { checkForDesktopUpdate, DesktopUpdateError } from "@denext/desktop/updater";
 import { verifyAuthentication, verifyRegistration } from "../packages/auth/src/webauthn.ts";
 import {
   KEYCHAIN_SERVICE,

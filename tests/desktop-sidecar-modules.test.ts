@@ -11,10 +11,10 @@ import {
   prepareSidecarModules,
   SIDECAR_MODULES_INFO,
   SIDECAR_MODULES_PACK,
-} from "../src/desktop/sidecar-modules.ts";
+} from "@denext/desktop/sidecar-modules";
 import { bundleDesktopSidecar } from "../src/build/desktop-sidecar-bundle.ts";
-import { createSidecarHost } from "../src/desktop/sidecar-host.ts";
-import type { SidecarDefinition } from "../src/desktop/sidecar.ts";
+import { createSidecarHost } from "@denext/desktop/sidecar-host";
+import type { SidecarDefinition } from "@denext/desktop/sidecar";
 
 /** Write `files` (path → text) under `root`. */
 async function writeTree(root: string, files: Record<string, string>): Promise<void> {

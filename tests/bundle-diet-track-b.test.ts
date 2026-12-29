@@ -117,6 +117,7 @@ Deno.test("Track B prod bundle: minimal app drops concurrent, context-propagatio
   for (
     const absent of [
       "src/client/fiber/concurrent-runtime.ts",
+      "packages/runtime/context-propagation.ts",
       "src/client/fiber/context-propagation.ts",
       "src/runtime/form-status.ts",
       "src/client/fiber/offscreen-runtime.ts",
@@ -147,7 +148,7 @@ Deno.test("Track B prod bundle: using startTransition and createContext pulls in
     "concurrent-runtime.ts ships when startTransition is used",
   );
   assert(
-    hasModule(entryModules, "src/client/fiber/context-propagation.ts"),
+    hasModule(entryModules, "packages/runtime/context-propagation.ts"),
     "context-propagation.ts ships when createContext is used",
   );
 });

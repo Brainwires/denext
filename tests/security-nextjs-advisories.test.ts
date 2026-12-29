@@ -46,7 +46,7 @@ import { serverAction } from "../src/runtime/action-stub.ts";
 import { handleAction } from "../src/server/action-handler.ts";
 import { readCappedBody, STALLED, TOO_LARGE } from "../src/server/body.ts";
 import { devOriginAllowed } from "../src/build/dev-server.ts";
-import { uiOriginAllowed } from "../src/ui/security.ts";
+import { uiOriginAllowed } from "../packages/ui/security.ts";
 import { createPagesHandler } from "../packages/pages-router/src/handler.ts";
 import { runApiRoute } from "../packages/pages-router/src/api.ts";
 import type { PagesScan } from "../packages/pages-router/src/scan.ts";

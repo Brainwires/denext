@@ -38,6 +38,11 @@ export const dbMeta: CommandMeta = {
     "  test [files]  Run pgTAP tests (supabase/tests/**/*.sql; needs the pgtap extension)",
     "  types       TypeScript types for the database (--schema, --file <path>; `denext gen types`)",
     "",
+    "Denext Cloud managed database:",
+    "  backup      Create a database snapshot (--label <name>, --app <slug>)",
+    "  snapshots   List database snapshots for an app (--app <slug>)",
+    "  restore     Restore from a snapshot or point-in-time timestamp (--snapshot <id> | --timestamp <iso>, --app <slug>)",
+    "",
     "The database is the project's own, or --db-url <url> / --linked (see `denext db link`).",
   ].join("\n"),
   positionals: [
@@ -74,6 +79,30 @@ export const dbMeta: CommandMeta = {
       type: "string",
       valueName: "<none|warning|error>",
       help: "lint: exit 1 at this level (default error)",
+    },
+    {
+      name: "label",
+      type: "string",
+      valueName: "<name>",
+      help: "backup: optional label for the Denext Cloud DB snapshot",
+    },
+    {
+      name: "snapshot",
+      type: "string",
+      valueName: "<id>",
+      help: "restore: Denext Cloud DB snapshot ID to restore from",
+    },
+    {
+      name: "timestamp",
+      type: "string",
+      valueName: "<iso>",
+      help: "restore: ISO-8601 point-in-time timestamp to restore to (Team plan)",
+    },
+    {
+      name: "app",
+      type: "string",
+      valueName: "<slug>",
+      help: "backup / snapshots / restore: Denext Cloud app slug (default: project directory name)",
     },
   ],
 };

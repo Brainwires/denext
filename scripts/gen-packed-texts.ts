@@ -1,11 +1,11 @@
 // Generate the `*.packed.ts` modules that ship hand-written texts and data tables Brotli-compressed
 // (src/build/packed-text.ts), against JSR's 20 MiB cap on the @denext/denext package:
 //
-//   src/ui/assets.packed.ts                        UI_CSS, UI_JS (src/ui/styles.ts, client.ts)
+//   packages/ui/assets.packed.ts                   UI_CSS, UI_JS (packages/ui/styles.ts, client.ts)
 //   src/build/dev-server/dev-scripts.packed.ts     the dev console capture and reload scripts
 //   src/build/fallow-texts.packed.ts               the `denext fallow init` texts (src/build/fallow-texts.ts)
-//   src/expo/manifest-data.packed.ts               EXPO_SHIMS (src/expo/manifest-data.ts)
-//   src/react-native-compat/manifest-data.packed.ts COMMUNITY_ALIASES (…/manifest-data.ts)
+//   packages/expo/manifest-data.packed.ts               EXPO_SHIMS (packages/expo/manifest-data.ts)
+//   packages/react-native/compat/manifest-data.packed.ts COMMUNITY_ALIASES (…/manifest-data.ts)
 //
 //   deno task gen:packed-texts
 //
@@ -61,12 +61,12 @@ function reexport(path: string, name: string, doc: string, type = "string"): Pac
 /** Every module this script writes. */
 export const PACKED_MODULES: readonly PackedModule[] = [
   {
-    out: "src/ui/assets.packed.ts",
-    sources: ["src/ui/styles.ts", "src/ui/client.ts"],
+    out: "packages/ui/assets.packed.ts",
+    sources: ["packages/ui/styles.ts", "packages/ui/client.ts"],
     about: "the `denext ui` stylesheet and client module",
     values: [
-      reexport("src/ui/styles.ts", "UI_CSS", "The stylesheet served at `/_ui/ui.css`."),
-      reexport("src/ui/client.ts", "UI_JS", "The client module served at `/_ui/ui.js`."),
+      reexport("packages/ui/styles.ts", "UI_CSS", "The stylesheet served at `/_ui/ui.css`."),
+      reexport("packages/ui/client.ts", "UI_JS", "The client module served at `/_ui/ui.js`."),
     ],
   },
   {
@@ -130,13 +130,13 @@ export const PACKED_MODULES: readonly PackedModule[] = [
     ],
   },
   {
-    out: "src/expo/manifest-data.packed.ts",
-    sources: ["src/expo/manifest-data.ts"],
+    out: "packages/expo/manifest-data.packed.ts",
+    sources: ["packages/expo/manifest-data.ts"],
     about: "the `expo-*` shim manifest",
     typeImports: ['import type { ExpoShim } from "./manifest.ts";'],
     values: [
       reexport(
-        "src/expo/manifest-data.ts",
+        "packages/expo/manifest-data.ts",
         "EXPO_SHIMS",
         "Every `expo-*` package React Native mode aliases, by package name. A key with a " +
           "subpath (`expo-file-system/legacy`) is a shim for that subpath of the package; its " +
@@ -148,13 +148,13 @@ export const PACKED_MODULES: readonly PackedModule[] = [
     ],
   },
   {
-    out: "src/react-native-compat/manifest-data.packed.ts",
-    sources: ["src/react-native-compat/manifest-data.ts"],
+    out: "packages/react-native/compat/manifest-data.packed.ts",
+    sources: ["packages/react-native/compat/manifest-data.ts"],
     about: "the community React Native package manifest",
     typeImports: ['import type { CommunityAlias } from "./manifest.ts";'],
     values: [
       reexport(
-        "src/react-native-compat/manifest-data.ts",
+        "packages/react-native/compat/manifest-data.ts",
         "COMMUNITY_ALIASES",
         "Every community package React Native mode aliases, by package name.",
         "Readonly<Record<string, CommunityAlias>>",
@@ -213,7 +213,11 @@ export async function render(mod: PackedModule): Promise<string> {
   for (const v of mod.values) values[v.name] = storable(v.name, await v.value());
   const packedText = relative(dirname(join(ROOT, mod.out)), join(ROOT, "src/build/packed-text.ts"))
     .replaceAll("\\", "/");
-  const spec = packedText.startsWith(".") ? packedText : `./${packedText}`;
+  const spec = mod.out.startsWith("packages/")
+    ? "@denext/runtime/packed-text"
+    : packedText.startsWith(".")
+    ? packedText
+    : `./${packedText}`;
   const packed = JSON.stringify(packText(JSON.stringify(values)));
   const source = isDataModule(values)
     ? lazySource(mod, values, spec, packed)

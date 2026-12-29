@@ -13,8 +13,8 @@
 
 import { assert, assertEquals } from "@std/assert";
 import { join } from "@std/path";
-import { echoCapability } from "../../src/desktop/caps/echo.ts";
-import type { DesktopCapability } from "../../src/desktop/extension.ts";
+import { echoCapability } from "../../packages/desktop/caps/echo.ts";
+import type { DesktopCapability } from "@denext/desktop/extension";
 import { injectedGlobal, startBridgeServer, until } from "../helpers/desktop-bridge-server.ts";
 import { launchBrowser } from "./harness.ts";
 
@@ -31,7 +31,7 @@ async function bundleClient(): Promise<string> {
       `import { desktopExtension, isDesktopBridgeError, onDesktopEvent } from "${
         src("src/desktop/client.ts")
       }";\n` +
-        `import { readClipboard } from "${src("src/mobile/clipboard.ts")}";\n` +
+        `import { readClipboard } from "${src("packages/mobile/clipboard.ts")}";\n` +
         "(globalThis as Record<string, unknown>).__bridge = " +
         "{ desktopExtension, isDesktopBridgeError, onDesktopEvent, readClipboard };\n",
     );

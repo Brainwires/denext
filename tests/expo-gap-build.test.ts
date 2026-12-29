@@ -10,7 +10,7 @@ import { dirname, fromFileUrl, join } from "@std/path";
 import * as esbuild from "../src/build/esbuild/mod.ts";
 import { reactNativeBundleOptions } from "../src/build/react-native.ts";
 import { expoShimName } from "../src/build/expo-shims.ts";
-import { EXPO_SHIMS } from "../src/expo/manifest.ts";
+import { EXPO_SHIMS } from "@denext/expo/manifest";
 
 /** The packages the gap work added, with names each must export. */
 const NEW_SHIMS: Record<string, string[]> = {
@@ -39,7 +39,7 @@ const NEW_SHIMS: Record<string, string[]> = {
   "expo-cellular": ["getCellularGenerationAsync", "CellularGeneration"],
 };
 
-const EXPO_DIR = new URL("../src/expo/", import.meta.url);
+const EXPO_DIR = new URL("../packages/expo/", import.meta.url);
 
 /** `denext/expo/<name>` → the shim's source file, as the prebuilt runtime would serve it. */
 function shimSources(): Map<string, string> {
@@ -87,6 +87,10 @@ Deno.test("React Native mode: the gap shims resolve, build, and load without thr
           const path = sources.get(args.path);
           return path ? { path } : { errors: [{ text: `no shim for ${args.path}` }] };
         });
+        build.onResolve(
+          { filter: /^@denext\/(?:runtime|mobile|virtual|react-native|expo)(?:\/|$)/ },
+          (args) => ({ path: fromFileUrl(import.meta.resolve(args.path)) }),
+        );
       },
     };
     const result = await esbuild.build({

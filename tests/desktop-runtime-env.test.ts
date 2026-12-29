@@ -15,18 +15,18 @@ const ROOT = fromFileUrl(new URL("../", import.meta.url));
  * (scanned below). A new one fails the test: give it literal-name callers, then count it here.
  */
 const DYNAMIC_READS: Readonly<Record<string, number>> = {
+  "packages/desktop/app-dirs.ts": 1,
+  "packages/desktop/sidecar-child.ts": 3,
+  "packages/mobile/ota-signing.ts": 1,
+  "packages/runtime/env-safe.ts": 1,
   "src/build/code-signing.ts": 1,
   "src/build/deno-cache-dir.ts": 2,
   "src/build/desktop-launch-policy.ts": 1,
   "src/build/desktop-package-script.ts": 1,
   "src/build/desktop-runtime.ts": 1,
   "src/build/dev-server/dev-token.ts": 1,
-  "src/build/ota-signing.ts": 1,
   "src/build/signed-envelope.ts": 1,
   "src/build/verified-download.ts": 1,
-  "src/desktop/app-dirs.ts": 1,
-  "src/desktop/sidecar-child.ts": 3,
-  "src/runtime/env-safe.ts": 1,
   "src/utils/system-programs.ts": 1,
 };
 
@@ -37,10 +37,10 @@ const DYNAMIC_READS: Readonly<Record<string, number>> = {
  * empty.
  */
 const WHOLE_ENV_READS: Readonly<Record<string, number>> = {
-  "src/desktop/sidecar-child.ts": 1,
-  "src/desktop/sidecar-launch.ts": 3,
-  "src/desktop/sidecar-login-env.ts": 1,
-  "src/runtime/env-safe.ts": 1,
+  "packages/desktop/sidecar-child.ts": 1,
+  "packages/desktop/sidecar-launch.ts": 3,
+  "packages/desktop/sidecar-login-env.ts": 1,
+  "packages/runtime/env-safe.ts": 1,
 };
 
 /**
@@ -50,18 +50,18 @@ const WHOLE_ENV_READS: Readonly<Record<string, number>> = {
  * environment for a child rather than read one.
  */
 const FORWARDED: ReadonlySet<string> = new Set([
+  "packages/desktop/caps/shell.ts shellPathEnv",
+  "packages/desktop/sidecar-launch.ts sidecarEnv",
+  "packages/desktop/sidecar-login-env.ts probeEnv",
+  "packages/desktop/sidecar-worker.ts buildSidecarEnv",
+  "packages/desktop/updater.ts env",
   "src/build/deno-toolchain.ts env",
   "src/build/desktop-package-script.ts desktopExportEnv",
   "src/build/desktop-package-script.ts desktopRuntimeEnv",
   "src/build/desktop-runtime.ts localRuntimeEnv",
+  "src/build/desktop.ts desktopRuntimeEnv",
   "src/build/verified-download.ts env",
-  "src/desktop/caps/shell.ts shellPathEnv",
-  "src/desktop/sidecar-launch.ts sidecarEnv",
-  "src/desktop/sidecar-login-env.ts probeEnv",
-  "src/desktop/sidecar-worker.ts buildSidecarEnv",
-  "src/desktop/updater.ts env",
   "src/runtime/public-env.ts envGet",
-  "src/server/config-validate.ts validateCacheAndEnv",
   "src/server/config.ts envGet",
   "src/utils/system-programs.ts env",
 ]);
@@ -78,15 +78,40 @@ function stripComments(text: string): string {
     .replace(/(^|[^:\\"'`])\/\/.*$/gm, "$1");
 }
 
-/** The roots of the desktop runtime's graph: `src/build/desktop.ts` and every `src/desktop/` module. */
+/** The roots of the desktop runtime's graph: `src/build/desktop.ts` and every `packages/desktop/` module. */
 async function graphRoots(): Promise<string[]> {
   const roots = [join(ROOT, "src/build/desktop.ts")];
-  for (const dir of ["src/desktop", "src/desktop/caps"]) {
+  for (const dir of ["packages/desktop", "packages/desktop/caps"]) {
     for await (const e of Deno.readDir(join(ROOT, dir))) {
       if (e.isFile && e.name.endsWith(".ts")) roots.push(join(ROOT, dir, e.name));
     }
   }
   return roots;
+}
+
+/** Workspace `@denext/<pkg>` specifiers → their absolute source paths (from each package's deno.json). */
+async function workspaceExports(): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  const rootCfg = JSON.parse(await Deno.readTextFile(join(ROOT, "deno.json"))) as {
+    workspace?: string[];
+  };
+  for (const dir of rootCfg.workspace ?? []) {
+    const pkgDir = resolve(ROOT, dir);
+    const cfg = JSON.parse(await Deno.readTextFile(join(pkgDir, "deno.json"))) as {
+      name?: string;
+      exports?: string | Record<string, string>;
+    };
+    if (!cfg.name || !cfg.exports) continue;
+    const entries = typeof cfg.exports === "string"
+      ? [[".", cfg.exports] as const]
+      : Object.entries(cfg.exports);
+    for (const [sub, target] of entries) {
+      const clean = sub.startsWith("./") ? sub.slice(2) : sub;
+      const spec = sub === "." ? cfg.name : `${cfg.name}/${clean}`;
+      map.set(spec, resolve(pkgDir, target));
+    }
+  }
+  return map;
 }
 
 /** A module's code without comments, or `undefined` (a generated module not in the checkout). */
@@ -98,17 +123,27 @@ async function moduleCode(file: string): Promise<string | undefined> {
   }
 }
 
-const IMPORTS = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["'](\.{1,2}\/[^"']+)["']/g;
+const IMPORTS =
+  /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["'](\.{1,2}\/[^"']+|@denext\/[^"']+)["']/g;
 
-/** The modules `code` (at `file`) imports by relative path. */
-function relativeImports(file: string, code: string): string[] {
-  return [...code.matchAll(IMPORTS)]
-    .map((m) => resolve(dirname(file), m[1]))
-    .filter((target) => /\.(?:m?[jt]sx?)$/.test(target));
+/** The local modules `code` (at `file`) imports by relative path or workspace `@denext/*` alias. */
+function localImports(
+  file: string,
+  code: string,
+  aliases: ReadonlyMap<string, string>,
+): string[] {
+  const out: string[] = [];
+  for (const m of code.matchAll(IMPORTS)) {
+    const spec = m[1];
+    const target = spec.startsWith("@denext/") ? aliases.get(spec) : resolve(dirname(file), spec);
+    if (target && /\.(?:m?[jt]sx?)$/.test(target)) out.push(target);
+  }
+  return out;
 }
 
-/** The desktop runtime's own modules: the roots and everything they import by relative path. */
+/** The desktop runtime's own modules: the roots and everything they import locally. */
 async function desktopGraph(): Promise<Map<string, string>> {
+  const aliases = await workspaceExports();
   const out = new Map<string, string>();
   const queue = await graphRoots();
   while (queue.length > 0) {
@@ -117,7 +152,7 @@ async function desktopGraph(): Promise<Map<string, string>> {
     const code = await moduleCode(file);
     if (code === undefined) continue;
     out.set(file, code);
-    queue.push(...relativeImports(file, code));
+    queue.push(...localImports(file, code, aliases));
   }
   return out;
 }

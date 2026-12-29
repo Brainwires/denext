@@ -9,7 +9,7 @@ import * as AuthSession from "../src/expo/auth-session.ts";
 import * as Google from "../src/expo/auth-session-google.ts";
 import * as Facebook from "../src/expo/auth-session-facebook.ts";
 import { reloadApplicationInfoForTesting } from "../src/expo/application.ts";
-import { providerClientId } from "../src/expo/internal/auth-providers.ts";
+import { providerClientId } from "../packages/expo/internal/auth-providers.ts";
 import { type Any, fakePlugin, inShell, mount, withGlobals } from "./helpers/mobile-fakes.ts";
 import { waitFor } from "./helpers/wait-for.ts";
 

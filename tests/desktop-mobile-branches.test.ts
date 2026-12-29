@@ -40,16 +40,16 @@ import {
   writeClipboard,
   writeFile,
 } from "../src/mobile/mod.ts";
-import { holdAwake } from "../src/mobile/keep-awake.ts";
+import { holdAwake } from "@denext/mobile/keep-awake";
 import {
   resetSecureStoreSessionWarningForTesting,
   secureStoreIsSecret,
-} from "../src/mobile/secure-store.ts";
-import { resetLocalNotificationsForTesting } from "../src/mobile/local-notifications.ts";
-import { resetFileTransfersForTesting } from "../src/mobile/file-transfer.ts";
-import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
-import { resetStorageFallbackWarningsForTesting } from "../src/desktop/native.ts";
-import { isDesktopBridgeError } from "../src/desktop/client.ts";
+} from "@denext/mobile/secure-store";
+import { resetLocalNotificationsForTesting } from "@denext/mobile/local-notifications";
+import { resetFileTransfersForTesting } from "../packages/mobile/file-transfer.ts";
+import { resetDesktopBridgeForTesting } from "@denext/desktop/bridge-client";
+import { resetStorageFallbackWarningsForTesting } from "../packages/desktop/native.ts";
+import { isDesktopBridgeError } from "@denext/desktop/client";
 import {
   createFakeDesktopRuntime,
   type FakeMethod,

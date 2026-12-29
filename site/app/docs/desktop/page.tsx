@@ -315,15 +315,16 @@ export default {
         <code>denext desktop dev</code>{" "}
         and the package scripts pass them before the entry (the macOS script itself; the Linux and
         Windows builds read them through{" "}
-        <code>denext/desktop</code>). npm resolution needs none of them: a project with a{" "}
-        <code>package.json</code> or <code>node_modules</code>, a pnpm workspace member (deno.json
+        <code>denext/desktop</code>). npm resolution needs none of them: every desktop build
+        (including pnpm workspace members with deno.json <code>nodeModulesDir: "manual"</code>{" "}
+        and pure-Deno projects with build-time npm deps in <code>deno.lock</code>) passes{" "}
+        <code>--node-modules-dir=none --exclude-unused-npm</code> already — along with{" "}
+        <code>--exclude</code> for tests, fixtures, source maps and secrets inside <code>out/</code>
         {" "}
-        <code>nodeModulesDir: "manual"</code>) included, is built with{" "}
-        <code>--node-modules-dir=none --exclude-unused-npm</code> already, so{" "}
-        <code>deno desktop</code>{" "}
-        resolves npm packages from Deno&apos;s cache and never touches the workspace&apos;s{" "}
-        <code>node_modules</code> or root{" "}
-        <code>package.json</code>. A flag the build does need goes here:
+        and <code>compile.include</code> — so <code>deno desktop</code>{" "}
+        resolves only reachable runtime npm packages from Deno&apos;s cache and never embeds unused
+        {" "}
+        <code>node_modules</code> or build-time dependencies. A flag the build does need goes here:
       </p>
       <Code lang="ts">
         {`// denext.config.ts

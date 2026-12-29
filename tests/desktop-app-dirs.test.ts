@@ -5,7 +5,7 @@
 
 import { assertEquals, assertNotEquals } from "@std/assert";
 import { dirname, join } from "@std/path";
-import { desktopAppDirs, env, osDataDir } from "../src/desktop/app-dirs.ts";
+import { desktopAppDirs, env, osDataDir } from "@denext/desktop/app-dirs";
 
 const APP = "com.example.app";
 const ENV_KEYS = [

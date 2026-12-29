@@ -22,19 +22,15 @@ import {
   ptyCapability,
   type PtyCapabilityOptions,
   ptyEnvNameRefused,
-} from "../src/desktop/caps/pty.ts";
+} from "../packages/desktop/caps/pty.ts";
 import {
   type DesktopCapability,
   type DesktopCapCtx,
   DesktopCapError,
   type DesktopExtensionHost,
-} from "../src/desktop/extension.ts";
-import type { OwnedResourcesClosedWindow } from "../src/desktop/owned-resources.ts";
-import {
-  PTY_DEFAULT_SHELLS,
-  ptyConfigProblem,
-  resolvePtyConfig,
-} from "../src/desktop/pty-config.ts";
+} from "@denext/desktop/extension";
+import type { OwnedResourcesClosedWindow } from "@denext/desktop/owned-resources";
+import { PTY_DEFAULT_SHELLS, ptyConfigProblem, resolvePtyConfig } from "@denext/desktop/pty-config";
 import {
   DESKTOP_CAPABILITIES,
   desktopBuildFlags,

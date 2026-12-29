@@ -29,8 +29,8 @@ import { REACT_NATIVE_WEB_PACKAGE, REACT_NATIVE_WEB_PIN } from "./spec.ts";
  */
 const RUNTIME_SOURCES: Readonly<Record<string, string>> = {
   "denext/react-native": "src/react-native/mod.ts",
-  "denext/react-native/flash-list": "src/react-native/flash-list.ts",
-  "denext/react-native/legend-list": "src/react-native/legend-list.ts",
+  "denext/react-native/flash-list": "packages/react-native/flash-list.ts",
+  "denext/react-native/legend-list": "packages/react-native/legend-list.ts",
 };
 
 /** `react`, `react-dom` and `denext/*`: external, pointed at the framework's own source. */

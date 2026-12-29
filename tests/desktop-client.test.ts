@@ -7,8 +7,8 @@ import {
   desktopOs,
   isDesktopBridgeError,
   onDesktopEvent,
-} from "../src/desktop/client.ts";
-import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
+} from "@denext/desktop/client";
+import { resetDesktopBridgeForTesting } from "@denext/desktop/bridge-client";
 import { createFakeDesktopRuntime, until } from "./helpers/desktop-fake-runtime.ts";
 
 /** A stand-in Standard Schema carrying only static types. */

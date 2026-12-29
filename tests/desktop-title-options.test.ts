@@ -13,12 +13,12 @@ import {
   assertStringIncludes,
   assertThrows,
 } from "@std/assert";
-import { createWindowController } from "../src/desktop/caps/window.ts";
-import { type DesktopCapCtx, DesktopCapError } from "../src/desktop/extension.ts";
-import type { DesktopAppApi, DesktopMenuItem } from "../src/desktop/launch-events.ts";
-import type { RegistryWindow } from "../src/desktop/window-registry.ts";
-import { openWindowSettings } from "../src/desktop/window-registry.ts";
-import { setUpDesktopWindows } from "../src/desktop/app-windows.ts";
+import { createWindowController } from "../packages/desktop/caps/window.ts";
+import { type DesktopCapCtx, DesktopCapError } from "@denext/desktop/extension";
+import type { DesktopAppApi, DesktopMenuItem } from "@denext/desktop/launch-events";
+import type { RegistryWindow } from "@denext/desktop/window-registry";
+import { openWindowSettings } from "@denext/desktop/window-registry";
+import { setUpDesktopWindows } from "@denext/desktop/app-windows";
 import {
   applyDesktopWindowSettings,
   applyTitleOptions,
@@ -28,7 +28,7 @@ import {
   titleOptionsProblem,
   titleOptionValuesProblem,
   TOOLBAR_STYLES,
-} from "../src/desktop/window-config.ts";
+} from "@denext/desktop/window-config";
 import { validateDenextConfig } from "../src/server/config-validate.ts";
 import type { DenextConfig } from "../src/server/config.ts";
 

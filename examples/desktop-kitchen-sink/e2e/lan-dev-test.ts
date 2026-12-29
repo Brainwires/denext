@@ -17,7 +17,7 @@
 // Linux. Env: KITCHEN_SINK_TIMEOUT_MS (default 240000), KITCHEN_SINK_LAN_PORT (default 3217).
 
 import { join } from "@std/path";
-import { desktopAppDirs } from "../../../src/desktop/app-dirs.ts";
+import { desktopAppDirs } from "../../../packages/desktop/app-dirs.ts";
 import { APP_ID, ROOT } from "./window-test.ts";
 
 const SCRATCH = join(ROOT, "e2e", ".run");

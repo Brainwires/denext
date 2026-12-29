@@ -16,9 +16,10 @@
  * Then `denext build` runs its `prepare` after every build, `denext deploy prepare` runs it on
  * its own (`--preset <name>` picks a preset without the config), and `denext deploy` pushes with
  * the target's CLI when there is one — credentials only from the environment, and nothing is
- * pushed without that explicit command. Presets: {@linkcode docker}, {@linkcode fly},
- * {@linkcode denoDeploy}, {@linkcode genericHost} and {@linkcode staticHost}; your own adapter is
- * a {@linkcode DeployAdapter} (a plugin can contribute one with `addDeployAdapter`).
+ * pushed without that explicit command. Presets: {@linkcode denextCloud}, {@linkcode docker},
+ * {@linkcode fly}, {@linkcode denoDeploy}, {@linkcode genericHost} and {@linkcode staticHost};
+ * your own adapter is a {@linkcode DeployAdapter} (a plugin can contribute one with
+ * `addDeployAdapter`).
  *
  * @module
  */
@@ -50,6 +51,8 @@ export type {
   DeployService,
   DeployTlsCertificate,
 } from "./manifest.ts";
+export { denextCloud } from "./presets/denext-cloud.ts";
+export type { DenextCloudManifest, DenextCloudPresetOptions } from "./presets/denext-cloud.ts";
 export { docker } from "./presets/docker.ts";
 export type { DockerPresetOptions } from "./presets/docker.ts";
 export { fly } from "./presets/fly.ts";

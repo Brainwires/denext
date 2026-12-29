@@ -17,8 +17,8 @@ import {
   selectPage,
   selectRow,
   updateRow,
-} from "../src/ui/database/sql.ts";
-import { type DbColumn, type DbTableInfo, maskSecrets } from "../src/ui/database/protocol.ts";
+} from "../src/cli/db-admin/sql.ts";
+import { type DbColumn, type DbTableInfo, maskSecrets } from "../src/cli/db-admin/protocol.ts";
 import { actorClaims, displayTarget } from "../src/cli/db-admin/connection.ts";
 import { userClaims } from "../packages/backend/src/rls.ts";
 

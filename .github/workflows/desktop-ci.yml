@@ -60,6 +60,7 @@ on:
       # The desktop code, and the src/build modules the desktop tests and src/build/desktop*.ts
       # import directly (the render / server / runtime layers below them are ci.yml's, every push).
       - "src/desktop/**"
+      - "packages/desktop/**"
       - "src/build/desktop*.ts"
       - "src/build/desktop-runtime-pin.json"
       - "src/build/appimage-runtime-pin.json"
@@ -128,7 +129,9 @@ on:
       - "src/cli/commands/doctor.ts"
       - "src/client/live-client.ts"
       - "src/mobile/**"
-      - "src/react-native/desktop*.ts"
+      - "packages/mobile/**"
+      - "packages/react-native/desktop*.ts"
+      - "packages/react-native/mod.ts"
       # The CLI, build and testing modules the desktop tests import directly (the tests drive the
       # desktop verbs through the CLI's registry and render with denext/testing).
       # tests/workflow-path-filters.test.ts fails when a direct import of the tests, the scripts or
@@ -158,6 +161,7 @@ on:
       - "scripts/ci/desktop-linux-launch-smoke.sh" # installers-linux: the .rpm / .deb app launches
       - "scripts/ci/linux-needed-check.ts" # installers-linux: the packages' NEEDED check
       - "scripts/coverage-to-istanbul.ts"
+      - "packages/desktop/tests/*.test.ts"
       - "tests/desktop-*.test.ts"
       - "tests/integration/scaffold.test.ts"
       - "tests/safe-extract*.test.ts"

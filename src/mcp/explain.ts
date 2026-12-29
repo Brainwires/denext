@@ -19,7 +19,7 @@ import {
   lookupReconcilerError,
   type ReconcilerErrorMatch,
 } from "../client/fiber/error-texts.ts";
-import { realPathOfNearestSync, within } from "../ui/security.ts";
+import { realPathOfNearestSync, within } from "../utils/path-containment.ts";
 
 /**
  * The filesystem context, confined to the project: a diagnostic that names a file outside

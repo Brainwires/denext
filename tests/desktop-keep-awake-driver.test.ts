@@ -6,7 +6,7 @@
 
 import { assert, assertEquals } from "@std/assert";
 import { join } from "@std/path";
-import { keepAwakeCapability, keepAwakeCommand } from "../src/desktop/caps/keep-awake.ts";
+import { keepAwakeCapability, keepAwakeCommand } from "../packages/desktop/caps/keep-awake.ts";
 import { waitFor } from "./helpers/wait-for.ts";
 
 /** Run `fn` with PATH set to `path` only, restoring it after. */

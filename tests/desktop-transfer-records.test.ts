@@ -10,7 +10,7 @@ import {
   TRANSFER_RECORDS_DIR,
   type TransferRecord,
   TransferRecords,
-} from "../src/desktop/caps/transfer-records.ts";
+} from "../packages/desktop/caps/transfer-records.ts";
 import { removeTempDir } from "./helpers/temp.ts";
 
 const NOW = 1_800_000_000_000;

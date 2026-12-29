@@ -55,7 +55,7 @@ import {
 } from "./desktop-windows-trust.ts";
 import { runToExitText } from "./exited-output.ts";
 import { type DoctorPty, ptyDoctorCheck, ptyFactLine } from "./desktop-pty-doctor.ts";
-import type { PtyOs } from "../desktop/pty-config.ts";
+import type { PtyOs } from "@denext/desktop/pty-config";
 import { LINUX_WEBRTC_FIX } from "./desktop-media-capture.ts";
 import {
   NATIVE_ADDON_LIBNODE_FIX,

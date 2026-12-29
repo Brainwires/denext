@@ -12,7 +12,7 @@ import { reactNativeBundleOptions } from "../src/build/react-native.ts";
 import type { DenextConfig } from "../src/server/config.ts";
 import { validateDenextConfig } from "../src/server/config-validate.ts";
 import { desktopEntrySource } from "../src/build/react-native-desktop.ts";
-import { DESKTOP_ALIASES } from "../src/react-native/desktop-manifest.ts";
+import { DESKTOP_ALIASES } from "@denext/react-native/desktop-manifest";
 import {
   AppTheme,
   ColorWithSystemEffectMacOS,
@@ -28,7 +28,7 @@ import {
   supportKeyboard,
 } from "../src/react-native/mod.ts";
 import { type Any, mount, withGlobals } from "./helpers/mobile-fakes.ts";
-import { runtimePlatform } from "../src/mobile/bridge.ts";
+import { runtimePlatform } from "@denext/mobile/bridge";
 
 /** Write `files` (relative path → contents) under `root`. */
 async function writeTree(root: string, files: Record<string, string>): Promise<void> {
@@ -551,7 +551,7 @@ Deno.test("desktop View: draggedTypes — files dragged onto the view (web: the 
 
 Deno.test("desktop View in a Deno Desktop window: native drops, drag region and vibrancy", async () => {
   const { createFakeDesktopRuntime, until } = await import("./helpers/desktop-fake-runtime.ts");
-  const { resetDesktopBridgeForTesting } = await import("../src/desktop/bridge-client.ts");
+  const { resetDesktopBridgeForTesting } = await import("@denext/desktop/bridge-client");
   let queue: unknown[] = [];
   const rt = createFakeDesktopRuntime({
     window: {

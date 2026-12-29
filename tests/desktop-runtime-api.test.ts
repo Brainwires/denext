@@ -42,7 +42,7 @@ Deno.test({
           "  detachedRegistryDir,",
           "  newDetachedKey,",
           "  writeDetachedRecord,",
-          '} from "@repo/src/desktop/sidecar-detached.ts";',
+          '} from "@repo/packages/desktop/sidecar-detached.ts";',
         ].join("\n"),
         env: {
           DENEXT_DESKTOP_DEV_URL: undefined,

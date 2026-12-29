@@ -3,8 +3,9 @@
 // denext's pinned runtime, finding the executable, and reporting.
 
 import { copy } from "@std/fs";
-import { join, resolve, toFileUrl } from "@std/path";
+import { fromFileUrl, join, relative, resolve, toFileUrl } from "@std/path";
 import { desktopLaunchExecutable } from "../../src/build/desktop-launch.ts";
+import { workspaceImportsSync } from "../../src/build/workspace-imports.ts";
 
 /** This checkout. */
 export const ROOT = resolve(import.meta.dirname!, "..", "..");
@@ -31,25 +32,51 @@ export async function run(cmd: string[], cwd: string): Promise<void> {
   if (code !== 0) throw new Error(`${cmd.join(" ")} exited with ${code}`);
 }
 
-/** Copy this checkout's `mod.ts` and `src/` to `dest` (a denext the scratch app maps). */
+/** Workspace packages imported by `mod.ts` / `src/` when relocated into a scratch checkout. */
+const PACKAGES_TO_COPY = [
+  "runtime",
+  "virtual",
+  "mobile",
+  "react-native",
+  "expo",
+  "desktop",
+] as const;
+
+/** Copy this checkout's `mod.ts`, `src/`, and core workspace packages to `dest`. */
 export async function copyDenext(dest: string): Promise<void> {
   await Deno.mkdir(dest, { recursive: true });
   await copy(join(ROOT, "mod.ts"), join(dest, "mod.ts"));
   await copy(join(ROOT, "src"), join(dest, "src"));
+  for (const pkg of PACKAGES_TO_COPY) {
+    await copy(join(ROOT, "packages", pkg), join(dest, "packages", pkg));
+  }
+}
+
+/** Rewrite one local `file://` or `./` import target into `denext`. */
+function rewriteImportTarget(value: string, denext: string): string {
+  if (value.startsWith("file://")) {
+    return toFileUrl(join(denext, relative(ROOT, fromFileUrl(value)))).href;
+  }
+  return value.startsWith("./") ? toFileUrl(join(denext, value)).href : value;
 }
 
 /**
  * This checkout's import map with its local targets pointing into `denext` (absolute `file:`
- * URLs), and `denext/desktop` mapped there too; plus the compiler options.
+ * URLs), including workspace `@denext/*` subpaths and `denext/desktop`; plus the compiler options.
  */
 export async function denextDenoJson(denext: string): Promise<{
   compilerOptions: unknown;
   imports: Record<string, string>;
 }> {
-  const root = JSON.parse(await Deno.readTextFile(join(ROOT, "deno.json")));
+  const rootConfig = join(ROOT, "deno.json");
+  const root = JSON.parse(await Deno.readTextFile(rootConfig));
+  const raw = {
+    ...workspaceImportsSync(rootConfig).imports,
+    ...(root.imports as Record<string, string>),
+  };
   const imports: Record<string, string> = {};
-  for (const [key, value] of Object.entries(root.imports as Record<string, string>)) {
-    imports[key] = value.startsWith("./") ? toFileUrl(join(denext, value)).href : value;
+  for (const [key, value] of Object.entries(raw)) {
+    imports[key] = rewriteImportTarget(value, denext);
   }
   imports["denext/desktop"] = toFileUrl(join(denext, "src", "build", "desktop.ts")).href;
   return { compilerOptions: root.compilerOptions, imports };
@@ -61,13 +88,35 @@ export async function denextDenoJson(denext: string): Promise<{
  */
 export async function packageApp(app: string, appName: string): Promise<string> {
   const cli = join(ROOT, "cli.ts");
+  const config = join(ROOT, "deno.json");
   await run(
-    [Deno.execPath(), "run", "-A", cli, "desktop", "package", "--regenerate-scripts", "."],
+    [
+      Deno.execPath(),
+      "run",
+      "-A",
+      `--config=${config}`,
+      cli,
+      "desktop",
+      "package",
+      "--regenerate-scripts",
+      ".",
+    ],
     app,
   );
   // Through the verb, as an app packages: it picks the script's npm mode for the project.
   await run(
-    [Deno.execPath(), "run", "-A", cli, "desktop", "package", ".", "--", "--no-export"],
+    [
+      Deno.execPath(),
+      "run",
+      "-A",
+      `--config=${config}`,
+      cli,
+      "desktop",
+      "package",
+      ".",
+      "--",
+      "--no-export",
+    ],
     app,
   );
   // Linux: the bundle directory `dist/<name>-<label>` holds a launcher of the same name.

@@ -6,30 +6,30 @@
 
 import { assert, assertEquals, assertRejects, assertThrows } from "@std/assert";
 import { join, toFileUrl } from "@std/path";
-import type { DesktopCapability, DesktopCapCtx } from "../src/desktop/extension.ts";
+import type { DesktopCapability, DesktopCapCtx } from "@denext/desktop/extension";
 import type {
   DesktopAppApi,
   DesktopContinuedUserActivity,
   DesktopNotificationsApi,
   DesktopScheduledNotification,
-} from "../src/desktop/launch-events.ts";
-import { notificationsCapability } from "../src/desktop/caps/notifications.ts";
-import { createAppController } from "../src/desktop/caps/app.ts";
-import { nativeMenu } from "../src/desktop/caps/menu.ts";
-import { userActivityOf } from "../src/desktop/caps/user-activity.ts";
-import { createWindowController } from "../src/desktop/caps/window.ts";
-import { PickedPaths } from "../src/desktop/picked-paths.ts";
+} from "@denext/desktop/launch-events";
+import { notificationsCapability } from "../packages/desktop/caps/notifications.ts";
+import { createAppController } from "../packages/desktop/caps/app.ts";
+import { nativeMenu } from "../packages/desktop/caps/menu.ts";
+import { userActivityOf } from "../packages/desktop/caps/user-activity.ts";
+import { createWindowController } from "../packages/desktop/caps/window.ts";
+import { PickedPaths } from "@denext/desktop/picked-paths";
 import {
   appCapabilities,
   clearUserActivity,
   onUserActivityContinued,
   setAppMenu,
   setUserActivity,
-} from "../src/desktop/app.ts";
-import { shareFromWindow } from "../src/desktop/window.ts";
-import { desktopShare, showNativeContextMenu } from "../src/desktop/native.ts";
-import { share } from "../src/mobile/share.ts";
-import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
+} from "@denext/desktop/app";
+import { shareFromWindow } from "@denext/desktop/window";
+import { desktopShare, showNativeContextMenu } from "../packages/desktop/native.ts";
+import { share } from "@denext/mobile/share";
+import { resetDesktopBridgeForTesting } from "@denext/desktop/bridge-client";
 import {
   desktopUserActivityTypes,
   desktopWindowsProxy,

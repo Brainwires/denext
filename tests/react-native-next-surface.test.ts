@@ -23,8 +23,8 @@ import {
   withLogBoxStatics,
   withViewManagerCommands,
 } from "../src/react-native/mod.ts";
-import type { PressabilityEventHandlers } from "../src/react-native/pressability.ts";
-import type { SectionListRef } from "../src/react-native/lists/types.ts";
+import type { PressabilityEventHandlers } from "../packages/react-native/pressability.ts";
+import type { SectionListRef } from "../packages/react-native/lists/types.ts";
 import { all } from "./helpers/virtual-list.ts";
 import { type Any, until, withGlobals } from "./helpers/mobile-fakes.ts";
 

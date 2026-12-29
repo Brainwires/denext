@@ -59,6 +59,7 @@ const WORKFLOWS: FilteredWorkflow[] = [
     file: ".github/workflows/desktop-ci.yml",
     entries: [
       // `deno task test:desktop` / `coverage:desktop` (deno.json)
+      "packages/desktop/tests/*.test.ts",
       "tests/desktop-*.test.ts",
       "tests/safe-extract*.test.ts",
       "tests/cli-desktop-*.test.ts",
@@ -79,6 +80,7 @@ const WORKFLOWS: FilteredWorkflow[] = [
     ],
     owned: [
       "src/desktop/**",
+      "packages/desktop/**",
       "src/build/desktop*.ts",
       "src/cli/commands/desktop*.ts",
       "src/react-native/desktop*.ts",
@@ -99,7 +101,13 @@ const WORKFLOWS: FilteredWorkflow[] = [
       "src/cli/commands/serve.ts",
       "src/cli/commands/patch.ts",
     ],
-    owned: ["src/desktop/**", "src/build/**", "src/cli/commands/desktop*.ts", "src/mobile/**"],
+    owned: [
+      "src/desktop/**",
+      "packages/desktop/**",
+      "src/build/**",
+      "src/cli/commands/desktop*.ts",
+      "src/mobile/**",
+    ],
     delegated: CORE_LAYERS,
   },
   {
@@ -109,9 +117,10 @@ const WORKFLOWS: FilteredWorkflow[] = [
     owned: [
       "scripts/parity/**",
       "src/react-native/**",
+      "packages/react-native/**",
       "src/lists/**",
-      "src/react-native-compat/**",
       "src/expo/**",
+      "packages/expo/**",
       "src/build/react-native*.ts",
       "src/build/expo*.ts",
     ],
@@ -224,7 +233,10 @@ async function walkGroup(
   while (queue.length > 0) {
     const specifier = queue.pop()!;
     const path = localPath(specifier);
-    if (path === null || followed.has(path) || delegated.some((d) => path.startsWith(d))) continue;
+    if (
+      path === null || followed.has(path) ||
+      (!follow(path) && delegated.some((d) => path.startsWith(d)))
+    ) continue;
     reached.add(path);
     if (!follow(path)) continue;
     followed.add(path);
@@ -262,8 +274,8 @@ for (const workflow of WORKFLOWS) {
 
 Deno.test("workflow path filters: a module missing from a filter is reported by its path", async () => {
   const parity = WORKFLOWS.find((w) => w.file.endsWith("parity-native.yml"))!;
-  const patterns = (await pushPaths(parity.file))!.filter((p) => p !== "src/runtime/hooks.ts");
-  assertEquals(await uncovered(parity, patterns), ["src/runtime/hooks.ts"]);
+  const patterns = (await pushPaths(parity.file))!.filter((p) => p !== "src/server/config.ts");
+  assertEquals(await uncovered(parity, patterns), ["src/server/config.ts"]);
 });
 
 Deno.test("workflow path filters: GitHub's paths semantics (globs, globstar, negation)", () => {

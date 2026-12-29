@@ -13,7 +13,7 @@ import { join } from "@std/path";
 import { denoExecutable } from "../build/bundle.ts";
 import { DEV_TOKEN_ENV, newDevToken, withDevTokenParam } from "../build/dev-server/dev-token.ts";
 import { isLoopbackHost } from "../utils/loopback.ts";
-import { cliInvocation } from "../ui/proc.ts";
+import { cliInvocation } from "./proc.ts";
 import { SHUTDOWN_SIGNALS } from "./shutdown.ts";
 
 /**

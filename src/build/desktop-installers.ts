@@ -27,7 +27,7 @@ import {
   sidecarRunWriteWarnings,
 } from "./desktop-capabilities.ts";
 import { loadConfigBeside } from "./desktop-config-beside.ts";
-import { resolveDesktopBackend } from "../desktop/engine-backend.ts";
+import { resolveDesktopBackend } from "@denext/desktop/engine-backend";
 import {
   appStreamDate,
   desktopEntryList,
@@ -38,109 +38,22 @@ import {
 } from "./desktop-linux-entry.ts";
 import type { DesktopLinuxDesktopEntryConfig } from "../server/config.ts";
 
-/** Every installer format, by the OS it is built for. */
-export const DESKTOP_INSTALLER_FORMATS = {
-  darwin: ["dmg", "pkg"],
-  linux: ["tar.gz", "deb", "rpm", "appimage"],
-  windows: ["msi", "zip"],
-} as const satisfies Record<DesktopOs, readonly string[]>;
-
-/** One installer format (`desktop.installers.<os>` entries, `--format` values). */
-export type DesktopInstallerFormat =
-  (typeof DESKTOP_INSTALLER_FORMATS)[keyof typeof DESKTOP_INSTALLER_FORMATS][number];
-
-/** The formats built when neither `--format` nor `desktop.installers.<os>` names any. */
-export const DEFAULT_DESKTOP_INSTALLERS: Readonly<
-  Record<DesktopOs, readonly DesktopInstallerFormat[]>
-> = {
-  darwin: ["dmg"],
-  linux: ["tar.gz", "deb"],
-  windows: ["msi"],
+import {
+  DEFAULT_DESKTOP_INSTALLERS,
+  type DesktopInstallerPlan,
+  linuxPackageVersion,
+  msiProductVersion,
+  planDesktopInstallers,
+  splitFormatList,
+} from "./desktop-package-pure.ts";
+export {
+  DEFAULT_DESKTOP_INSTALLERS,
+  type DesktopInstallerPlan,
+  linuxPackageVersion,
+  msiProductVersion,
+  planDesktopInstallers,
+  splitFormatList,
 };
-
-/** The `desktop.installers` key for each OS. */
-const CONFIG_KEYS: Readonly<Record<DesktopOs, "macos" | "linux" | "windows">> = {
-  darwin: "macos",
-  linux: "linux",
-  windows: "windows",
-};
-
-/** What a package script builds. */
-export interface DesktopInstallerPlan {
-  /** The formats, deduplicated, in the order asked for. */
-  readonly formats: DesktopInstallerFormat[];
-  /**
-   * Whether the formats were asked for (`--format` or `desktop.installers.<os>`) rather than the
-   * defaults: an asked-for format whose tool is missing fails the run instead of being skipped.
-   */
-  readonly explicit: boolean;
-}
-
-/** Split `--format a,b --format c` values into one lowercase list. */
-export function splitFormatList(values: readonly string[]): string[] {
-  return values.flatMap((v) => v.split(",")).map((v) => v.trim().toLowerCase()).filter(Boolean);
-}
-
-/** Validate `formats` for `os`; throws naming the bad value and the valid ones. */
-function checkFormats(os: DesktopOs, formats: readonly string[], source: string): void {
-  const valid: readonly string[] = DESKTOP_INSTALLER_FORMATS[os];
-  for (const f of formats) {
-    if (!valid.includes(f)) {
-      throw new Error(
-        `${source}: "${f}" is not a ${CONFIG_KEYS[os]} installer format (expected ${
-          valid.join(", ")
-        })`,
-      );
-    }
-  }
-}
-
-/** `desktop.installers.<os>` from a loaded config, when it is set. */
-function configuredFormats(config: unknown, os: DesktopOs): unknown {
-  const installers = (config as { desktop?: { installers?: Record<string, unknown> } } | undefined)
-    ?.desktop?.installers;
-  return installers?.[CONFIG_KEYS[os]];
-}
-
-/**
- * Which installers to build for `os`: `requested` (`--format`) when it names any, else
- * `desktop.installers.<os>` from the config, else {@linkcode DEFAULT_DESKTOP_INSTALLERS}. `add`
- * (a script's legacy `--dmg` / `--appimage`) is appended to whichever list applies.
- *
- * @param os The target OS.
- * @param config The project's loaded `denext.config.ts` default export (or `undefined`).
- * @param requested `--format` values (comma lists allowed).
- * @param add Formats appended to the plan.
- * @returns The plan.
- */
-export function planDesktopInstallers(
-  os: DesktopOs,
-  config: unknown,
-  requested: readonly string[] = [],
-  add: readonly string[] = [],
-): DesktopInstallerPlan {
-  const cli = splitFormatList(requested);
-  const fromConfig = configuredFormats(config, os);
-  let base: string[];
-  let explicit = true;
-  if (cli.length > 0) {
-    checkFormats(os, cli, "--format");
-    base = cli;
-  } else if (fromConfig !== undefined) {
-    if (!Array.isArray(fromConfig) || !fromConfig.every((f) => typeof f === "string")) {
-      throw new Error(`desktop.installers.${CONFIG_KEYS[os]} must be an array of format names`);
-    }
-    checkFormats(os, fromConfig, `desktop.installers.${CONFIG_KEYS[os]}`);
-    base = fromConfig;
-  } else {
-    base = [...DEFAULT_DESKTOP_INSTALLERS[os]];
-    explicit = false;
-  }
-  const extra = splitFormatList(add);
-  checkFormats(os, extra, "package script flag");
-  const formats = [...new Set([...base, ...extra])] as DesktopInstallerFormat[];
-  return { formats, explicit };
-}
 
 export { loadConfigBeside };
 
@@ -480,45 +393,6 @@ function hostDesktopOs(): DesktopOs {
  * @param version deno.json `version`.
  * @returns The ProductVersion.
  */
-export function msiProductVersion(version: string | undefined): string {
-  if (!version) return "1.0.0";
-  const m = /^(\d+)(?:\.(\d+))?(?:\.(\d+))?/.exec(version);
-  if (!m) {
-    throw new Error(`version "${version}" has no numeric major.minor.build for an MSI`);
-  }
-  const fields = [m[1], m[2] ?? "0", m[3] ?? "0"].map(Number);
-  const limits = [255, 255, 65535];
-  fields.forEach((n, i) => {
-    if (n > limits[i]) {
-      throw new Error(
-        `version "${version}" cannot be an MSI ProductVersion: field ${i + 1} exceeds ${
-          limits[i]
-        } (MSI packs major.minor.build into 8/8/16 bits)`,
-      );
-    }
-  });
-  return fields.join(".");
-}
-
-/**
- * The `.deb` / `.rpm` version for a deno.json version: it must start with a digit and use only
- * alphanumerics and `. + ~ -`; a semver prerelease `-` becomes `~` (which both formats order
- * BEFORE the release, the semver meaning). `"1.0.0"` when none is set.
- *
- * @param version deno.json `version`.
- * @returns The package version.
- */
-export function linuxPackageVersion(version: string | undefined): string {
-  if (!version) return "1.0.0";
-  if (!/^\d[A-Za-z0-9.+~-]*$/.test(version)) {
-    throw new Error(
-      `version "${version}" cannot be a Debian/RPM package version (start with a digit; use only ` +
-        "alphanumerics and . + ~ -)",
-    );
-  }
-  return version.replaceAll("-", "~");
-}
-
 /**
  * A Debian package name for an app name: lowercase `[a-z0-9+.-]`, starting alphanumeric (other
  * characters become `-`), `"app"` when fewer than two characters remain.

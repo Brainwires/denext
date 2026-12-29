@@ -19,10 +19,13 @@ import {
 
 /** One service's verdict. */
 export interface ServiceHealth {
+  /** The compose service name. */
   name: string;
+  /** Container state reported by `docker compose ps`. */
   state: string;
   /** The compose health status, `"completed"` for a one-shot that exited 0, or `"none"`. */
   health: string;
+  /** Whether the service is healthy or cleanly completed. */
   ok: boolean;
 }
 
@@ -187,7 +190,7 @@ const LEVEL_WORDS: Record<string, typeof LEVELS[number]> = {
  * @param line The line (with or without compose's `service |` prefix).
  * @returns The level.
  */
-export function lineLevel(line: string): typeof LEVELS[number] {
+export function lineLevel(line: string): "debug" | "info" | "warn" | "error" {
   const message = line.replace(/^[^|]*\|\s?/, "");
   const keyed = /"?(?:level|severity|lvl)"?\s*[:=]\s*"?([A-Za-z]+\d?)/i.exec(message);
   const word = keyed?.[1] ??

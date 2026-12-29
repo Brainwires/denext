@@ -20,7 +20,7 @@ const LOAD_TIMEOUT_MS = 30_000;
 async function load() {
   vi.resetModules();
   const mobile = await import("../src/mobile/mod.ts");
-  const { isDesktopBridgeError } = await import("../src/desktop/client.ts");
+  const { isDesktopBridgeError } = await import("@denext/desktop/client");
   return { ...mobile, isDesktopBridgeError };
 }
 

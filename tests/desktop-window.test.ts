@@ -10,16 +10,16 @@ import {
   createWindowController,
   UNRESPONSIVE_MS,
   type WindowControllerOptions,
-} from "../src/desktop/caps/window.ts";
+} from "../packages/desktop/caps/window.ts";
 import {
   applyDesktopWindowSettings,
   resolveDesktopWindowSettings,
-} from "../src/desktop/window-config.ts";
-import { type DesktopCapCtx, DesktopCapError } from "../src/desktop/extension.ts";
-import { PickedPaths } from "../src/desktop/picked-paths.ts";
+} from "@denext/desktop/window-config";
+import { type DesktopCapCtx, DesktopCapError } from "@denext/desktop/extension";
+import { PickedPaths } from "@denext/desktop/picked-paths";
 import { installWindowCloseHandler } from "../src/build/desktop.ts";
-import { resolveDesktopCapabilities } from "../src/desktop/caps/mod.ts";
-import type { DesktopAppApi } from "../src/desktop/launch-events.ts";
+import { resolveDesktopCapabilities } from "@denext/desktop/caps/mod";
+import type { DesktopAppApi } from "@denext/desktop/launch-events";
 import { until } from "./helpers/desktop-fake-runtime.ts";
 
 /** How long a test waits for an async effect (polled; generous for a loaded machine). */

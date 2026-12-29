@@ -18,20 +18,20 @@ import { createRoot, flushSync, setDocument } from "../src/client/reconciler.ts"
 import { h } from "../src/jsx/jsx-runtime.ts";
 import { AudioPlayer, AudioRecorder } from "../src/expo/audio.ts";
 import * as Video from "../src/expo/video.ts";
-import * as FS from "../src/expo/internal/fs.ts";
+import * as FS from "../packages/expo/internal/fs.ts";
 import * as SQLite from "../src/expo/sqlite.ts";
 import * as Speech from "../src/expo/speech.ts";
 import * as Notifications from "../src/expo/notifications.ts";
-import { createEmitter } from "../src/expo/internal/common.ts";
+import { createEmitter } from "../packages/expo/internal/common.ts";
 import * as Widgets from "../src/expo/widgets.ts";
 import { CameraView, type CameraViewHandle } from "../src/expo/camera.ts";
 import { Image } from "../src/expo/image.ts";
 import * as AuthSession from "../src/expo/auth-session.ts";
 import * as Google from "../src/expo/auth-session-google.ts";
 import * as WebBrowser from "../src/expo/web-browser.ts";
-import { resetSqliteForTesting } from "../src/mobile/sqlite.ts";
-import { pageTracker, type TrackerEnv } from "../src/mobile/native-view-tracker.ts";
-import { PARK_MS } from "../src/mobile/native-view-park.ts";
+import { resetSqliteForTesting } from "@denext/mobile/sqlite";
+import { pageTracker, type TrackerEnv } from "../packages/mobile/native-view-tracker.ts";
+import { PARK_MS } from "../packages/mobile/native-view-park.ts";
 import {
   type Any,
   fakePlugin,

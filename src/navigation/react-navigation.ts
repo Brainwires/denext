@@ -17,7 +17,7 @@
 import { h } from "../jsx/jsx-runtime.ts";
 import type { VNode, VNodeChildren } from "../jsx/types.ts";
 import { useEffect, useRef } from "../runtime/hooks.ts";
-import { detectPlatform } from "./animation.ts";
+import { detectPlatform } from "@denext/mobile/gestures/animation";
 import { headerItems } from "./header-items.ts";
 import { StackView } from "./stack-view.ts";
 import { type TabDefinition, TabsView } from "./tabs.ts";
@@ -27,7 +27,7 @@ import type {
   SheetDetent,
   StackPresentation,
   StackViewEntry,
-} from "./types.ts";
+} from "@denext/mobile/gestures/types";
 
 /** A React Navigation route, as the navigators read it. */
 export interface ReactNavigationRoute {

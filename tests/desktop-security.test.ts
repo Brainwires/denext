@@ -14,8 +14,8 @@
 
 import { assert, assertEquals, assertRejects } from "@std/assert";
 import { join } from "@std/path";
-import { type ClerkLike, startClerkBrowserSignIn } from "../src/desktop/clerk.ts";
-import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
+import { type ClerkLike, startClerkBrowserSignIn } from "@denext/desktop/clerk";
+import { resetDesktopBridgeForTesting } from "@denext/desktop/bridge-client";
 import {
   APP_UPDATE_MANIFEST_FILE,
   publishAppUpdate,

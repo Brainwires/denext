@@ -110,8 +110,9 @@ Deno.test("`denext commands` and completions load project discovery, not denext/
   for (const verb of ["commands", "completions"]) {
     const graph = await staticGraph("cli.ts", `src/cli/commands/${verb}.ts`);
     assertEquals(loaded(graph, HEAVY), [], `the ${verb} path statically reaches a heavy module`);
-    // `commands`: 171 at the time of writing (the project resolver and the plugin host).
-    assert(graph.size <= 220, `the ${verb} path's static graph is ${graph.size} modules (cap 220)`);
+    // `commands`: 171 originally, 226 after extracting `@denext/runtime` (thin 1-line re-export
+    // facades in `src/` forwarding to `packages/runtime/*`).
+    assert(graph.size <= 235, `the ${verb} path's static graph is ${graph.size} modules (cap 235)`);
   }
 });
 

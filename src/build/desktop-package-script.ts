@@ -3,7 +3,24 @@
 // metadata). Kept here — reached through `denext/desktop` — so the three scripts stay short and a
 // fix reaches every project that regenerates them.
 
-import { desktopPlatform, PLATFORM_ENV } from "./platform-extensions.ts";
+import {
+  desktopExportEnv,
+  desktopPackageArches,
+  type DesktopPackageArgs,
+  desktopSlug,
+  desktopToolGate,
+  desktopVersionProblem,
+  parseDesktopPackageArgs,
+} from "./desktop-package-pure.ts";
+export {
+  desktopExportEnv,
+  desktopPackageArches,
+  type DesktopPackageArgs,
+  desktopSlug,
+  desktopToolGate,
+  desktopVersionProblem,
+  parseDesktopPackageArgs,
+};
 import {
   desktopIncludeArgs,
   desktopNpmArgs,
@@ -21,9 +38,7 @@ import {
   type DesktopPackageMeta,
   desktopPackageMeta,
   desktopPackageMetaWarnings,
-  linuxPackageVersion,
   loadConfigBeside,
-  msiProductVersion,
   readDenoJson,
   stampDenoJsonVersion,
 } from "./desktop-installers.ts";
@@ -44,101 +59,6 @@ import {
   linuxWebRtcProblem,
 } from "./desktop-media-capture.ts";
 import { desktopRuntimeLabel, mediaCaptureRuntime } from "./desktop-launch-policy.ts";
-
-/** A package script's parsed command line. */
-export interface DesktopPackageArgs {
-  /** `--arch` (`host` unless given). */
-  readonly arch: string;
-  /** `false` with `--no-export` (reuse the existing `out/`). */
-  readonly export: boolean;
-  /** `false` with `--no-sign` (Windows: skip Authenticode even with a certificate). */
-  readonly sign: boolean;
-  /** `--format` values (comma lists allowed). */
-  readonly formats: string[];
-  /** Installers a legacy flag adds (`--dmg`, `--appimage`). */
-  readonly add: string[];
-}
-
-/** What {@linkcode parseDesktopPackageArgs} accepts. */
-export interface DesktopPackageArgSpec {
-  /** The valid `--arch` values. */
-  readonly arches: readonly string[];
-  /** Legacy flags that add an installer format (`{ "--dmg": "dmg" }`). */
-  readonly legacy?: Readonly<Record<string, string>>;
-}
-
-/** Apply one value-taking option (`--arch x`, `--arch=x`); returns how many args it used, or 0. */
-function valueOption(
-  argv: readonly string[],
-  i: number,
-  name: string,
-  set: (v: string) => void,
-): number {
-  if (argv[i] === name) {
-    set(argv[i + 1] ?? "");
-    return 2;
-  }
-  if (argv[i].startsWith(`${name}=`)) {
-    set(argv[i].slice(name.length + 1));
-    return 1;
-  }
-  return 0;
-}
-
-/**
- * Parse a package script's arguments: `--arch <mode>`, `--no-export`, `--no-sign`,
- * `--format <list>` (repeatable), the script's legacy installer flags, and `-h` / `--help`.
- * An unknown argument or an `--arch` outside `spec.arches` throws.
- *
- * @param argv The script's `Deno.args`.
- * @param spec The valid arches and legacy flags.
- * @returns The parsed arguments.
- */
-export function parseDesktopPackageArgs(
-  argv: readonly string[],
-  spec: DesktopPackageArgSpec,
-): DesktopPackageArgs {
-  const o = {
-    arch: "host",
-    export: true,
-    sign: true,
-    formats: [] as string[],
-    add: [] as string[],
-  };
-  for (let i = 0; i < argv.length;) {
-    const a = argv[i];
-    const used = valueOption(argv, i, "--arch", (v) => o.arch = v) ||
-      valueOption(argv, i, "--format", (v) => o.formats.push(v));
-    if (used) {
-      i += used;
-      continue;
-    }
-    if (a === "--no-export") o.export = false;
-    else if (a === "--no-sign") o.sign = false;
-    else if (spec.legacy?.[a]) o.add.push(spec.legacy[a]);
-    else if (a === "-h" || a === "--help") {
-      console.log("See the header comment of this script for its usage.");
-      Deno.exit(0);
-    } else throw new Error(`unknown argument: ${a}`);
-    i++;
-  }
-  if (!spec.arches.includes(o.arch)) {
-    throw new Error(`--arch must be one of ${spec.arches.join(", ")}`);
-  }
-  return o;
-}
-
-/**
- * The bundle arches a Linux / Windows run builds: both for `both`, the machine's own for `host`.
- *
- * @param arch The `--arch` value.
- * @returns The arches.
- */
-export function desktopPackageArches(arch: string): Array<"x86_64" | "arm64"> {
-  if (arch === "both") return ["x86_64", "arm64"];
-  if (arch === "host") return [Deno.build.arch === "aarch64" ? "arm64" : "x86_64"];
-  return [arch as "x86_64" | "arm64"];
-}
 
 /**
  * Whether a command is on PATH: the probe the package scripts (and {@linkcode desktopRequireTool})
@@ -173,26 +93,6 @@ export async function desktopHasTool(cmd: string): Promise<boolean> {
       if (st.isFile && st.mode !== null && (st.mode & 0o111) !== 0) return true;
     } catch { /* not in this directory */ }
   }
-  return false;
-}
-
-/**
- * Whether `why` (a reason the tool for `format` cannot run, or `undefined` when it can) still
- * lets the format build: a default format is skipped with a warning, an asked-for one fails.
- *
- * @param why Why the tool is unavailable, or `undefined`.
- * @param format The installer it builds.
- * @param explicit Whether the format was asked for.
- * @returns `true` when the format can be built.
- */
-export function desktopToolGate(
-  why: string | undefined,
-  format: string,
-  explicit: boolean,
-): boolean {
-  if (!why) return true;
-  if (explicit) throw new Error(`cannot build the ${format}: ${why}`);
-  console.warn(`  ${why} — skipping the ${format}.`);
   return false;
 }
 
@@ -234,29 +134,6 @@ export async function desktopRequireTool(
     ? undefined
     : `${tool} not found on PATH${hint ? ` (${hint})` : ""}`;
   return desktopToolGate(why, format, explicit);
-}
-
-/**
- * Why `version` (deno.json `version`) cannot be the package version of `format` — MSI packs
- * `major.minor.build` into 8/8/16 bits, Debian and RPM need a leading digit and a small character
- * set — or `undefined` when it can (see `msiProductVersion` / `linuxPackageVersion`).
- *
- * @param format The installer.
- * @param version The app version.
- * @returns The reason, or `undefined`.
- */
-export function desktopVersionProblem(
-  format: "msi" | "deb" | "rpm",
-  version: string | undefined,
-): string | undefined {
-  try {
-    if (format === "msi") msiProductVersion(version);
-    else linuxPackageVersion(version);
-    return undefined;
-  } catch (err) {
-    return `${err instanceof Error ? err.message : String(err)}; set a deno.json "version" ` +
-      `the ${format === "msi" ? "MSI" : "package"} can express`;
-  }
 }
 
 /** The WiX major version the `.msi` builder is pinned to (WiX 6+ carries the OSMF EULA). */
@@ -375,17 +252,6 @@ export async function prepareDesktopPackage(
     : null;
   if (webrtc) console.warn(`  ⚠ ${webrtc}. For ${LINUX_WEBRTC_FIX}.`);
   return { name: desktopSlug(appName), plan, meta };
-}
-
-/**
- * The environment of a package run's `deno task export`: the TARGET OS's platform (`windows`
- * when cross-packaging from a Mac), so the export resolves its `.windows` / `.desktop` files,
- * not the host's.
- *
- * @param os The target OS.
- */
-export function desktopExportEnv(os: DesktopOs): Record<string, string> {
-  return { [PLATFORM_ENV]: desktopPlatform(os) };
 }
 
 /** Options for {@linkcode desktopRun}. */
@@ -537,8 +403,12 @@ export async function desktopIconArgs(
     if (await isFileAt(root, icon)) return ["--icon", icon];
   }
   // Nothing set: derive one from the app's own icon (web manifest, apple-touch-icon, …) rather
-  // than ship `deno desktop`'s generic one. Loaded only here: it decodes images.
-  const { deriveDesktopIcon } = await import("./desktop-icon.ts");
+  // than ship `deno desktop`'s generic one. Loaded via a computed specifier so `deno desktop`
+  // never embeds `@denext/photon` into packaged apps.
+  const iconMod = "./desktop-icon.ts";
+  const { deriveDesktopIcon } = await import(new URL(iconMod, import.meta.url).href) as {
+    deriveDesktopIcon(root: string, os: DesktopOs): Promise<string | undefined>;
+  };
   const derived = await deriveDesktopIcon(root, os);
   return derived ? ["--icon", derived] : [];
 }
@@ -557,16 +427,6 @@ export async function desktopBackendArgs(entryUrl: string, os: DesktopOs): Promi
   const config = await loadConfigBeside(entryUrl);
   const root = new URL(entryUrl).protocol === "file:" ? projectRootOf(entryUrl) : ".";
   return ["--backend", await projectDesktopBackend(root, { target: os, config })];
-}
-
-/**
- * A filesystem-safe base name (spaces/punctuation → hyphens) for artifact paths.
- *
- * @param name The app name.
- * @returns The slug (`"app"` when nothing usable remains).
- */
-export function desktopSlug(name: string): string {
-  return name.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "app";
 }
 
 /** What {@linkcode buildDesktopBundle} builds. */
@@ -832,34 +692,6 @@ export async function desktopWindowsBootstrapBundle(
   return await isFileAt(bundleDir, `${basename(bundleDir)}.runtime.dll`);
 }
 
-/**
- * The closing note of a Windows package run: what the target machine needs for `backend`. A
- * webview build renders through the Microsoft Edge WebView2 runtime the target must have; a CEF
- * build ships Chromium in the bundle and needs none. Either needs the VC++ 2015-2022
- * redistributable for each arch in `noVcRuntime` (the runtime could not be bundled app-local).
- *
- * @param backend The `deno desktop` backend (`meta.backend`: `"webview"` or `"cef"`).
- * @param noVcRuntime The arches whose bundle has no app-local VC++ runtime.
- * @returns The note, in parentheses.
- */
-export function desktopWindowsTargetNote(
-  backend: string,
-  noVcRuntime: readonly string[],
-): string {
-  const vc = noVcRuntime.length === 0
-    ? "the VC++ runtime is bundled app-local, so no VC++ redistributable is required"
-    : `${noVcRuntime.join(", ")}, the VC++ 2015-2022 redistributable: the VC++ runtime was not ` +
-      "bundled; see above";
-  if (backend === "cef") {
-    return noVcRuntime.length === 0
-      ? `(the app ships Chromium (CEF), so the target needs no WebView2 runtime; ${vc})`
-      : `(the app ships Chromium (CEF), so the target needs no WebView2 runtime; it needs, for ${vc})`;
-  }
-  return noVcRuntime.length === 0
-    ? `(the target needs the Microsoft Edge WebView2 runtime; ${vc})`
-    : `(the target needs the Microsoft Edge WebView2 runtime and, for ${vc})`;
-}
-
 /** How many files one `signtool sign` call takes (keeps the command line short on Windows). */
 const SIGN_BATCH = 32;
 
@@ -927,7 +759,11 @@ export async function desktopPeFiles(dir: string): Promise<string[]> {
 /** What {@linkcode desktopSignWindows} runs commands and reads settings through (tests stub them). */
 export interface DesktopSignWindowsDeps {
   /** Runs a command (default {@linkcode desktopRun}). */
-  readonly run?: typeof desktopRun;
+  readonly run?: (
+    cmd: string[],
+    env?: Record<string, string>,
+    options?: DesktopRunOptions,
+  ) => Promise<void>;
   /** Whether a tool resolves (default {@linkcode desktopHasTool}). */
   readonly has?: (cmd: string) => Promise<boolean>;
   /** Reads an environment variable (default `Deno.env.get`). */

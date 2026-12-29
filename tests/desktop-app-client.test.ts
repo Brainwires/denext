@@ -21,13 +21,13 @@ import {
   shortcutCapabilities,
   unregisterAllShortcuts,
   unregisterShortcut,
-} from "../src/desktop/app.ts";
+} from "@denext/desktop/app";
 import {
   onQuickAction,
   resetQuickActionsForTesting,
   setQuickActions,
-} from "../src/mobile/quick-actions.ts";
-import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
+} from "@denext/mobile/quick-actions";
+import { resetDesktopBridgeForTesting } from "@denext/desktop/bridge-client";
 import {
   createFakeDesktopRuntime,
   type FakeMethod,

@@ -33,7 +33,7 @@ import { readConfigModel } from "../src/build/config-edit.ts";
 import { CommandRegistry } from "../src/cli/command.ts";
 import { desktopAdd } from "../src/cli/commands/desktop-add.ts";
 import { desktopMeta } from "../src/cli/commands/meta/desktop.ts";
-import { DESKTOP_ADD_CAPABILITY_KEYS } from "../src/desktop/config-types.ts";
+import { DESKTOP_ADD_CAPABILITY_KEYS } from "@denext/desktop/config-types";
 import type { DenextConfig } from "../src/server/config.ts";
 import { validateDenextConfig } from "../src/server/config-validate.ts";
 import { makeTempDirUntilExit } from "./helpers/temp.ts";

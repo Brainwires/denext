@@ -167,7 +167,7 @@
       "upstreamFirst": null,
       "evidence": [
         {
-          "test": "tests/mobile-ota.test.ts",
+          "test": "packages/mobile/tests/mobile-ota.test.ts",
           "name": "checkForUiUpdate: a different version → apply with baseUrl, headers, manifest"
         },
         {

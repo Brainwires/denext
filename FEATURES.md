@@ -1695,7 +1695,7 @@ default").
   no work in the render lanes is skipped entirely. Every function component gets
   memo-style bailout, not just `memo()`-wrapped ones. —
   `src/client/fiber/begin-work.ts:84-131`;
-  `src/runtime/memo.ts:23, 53, 74`; `src/client/fiber/fiber.ts:202-208, 374`.
+  `packages/runtime/memo.ts:24, 54, 75`; `src/client/fiber/fiber.ts:202-208, 374`.
 - **Time-sliced, interruptible transitions** **[default for transition APIs]** —
   `useTransition`/`useDeferredValue`/`startTransition` render on a concurrent
   path with a 5 ms frame budget, yield via `MessageChannel`, and are preempted
@@ -1797,7 +1797,7 @@ Genuine value-adds React/Next lack, or do less cleanly — not parity.
 - **`useErrorBoundary`** — imperative `captureError`/`reset` on the nearest
   boundary (async errors, timers). React makes you install
   `react-error-boundary`; denext ships it in-core, SSR-inert. —
-  `src/runtime/hooks.ts:320, 326, 381`.
+  `packages/runtime/hooks.ts:323, 331, 401`.
 - **`isServer` / `serverOnly` / `clientOnly`** — replaces the `server-only` +
   `client-only` npm packages Next docs tell you to install; first-class in-core
   with a runtime `isServer()`, and `serverOnly()`/`clientOnly()` **throw when
@@ -1814,7 +1814,7 @@ Genuine value-adds React/Next lack, or do less cleanly — not parity.
   replacement. — `src/runtime/public-env.ts:16, 34, 103`.
 - **`useMemoCache`** — the React-Compiler cache primitive exposed as a _public_
   hook (React's is an unstable internal), with `compiler-runtime` as a public
-  entrypoint. — `src/runtime/hooks/use-memo-cache.ts:22`, `src/runtime/hooks.ts:111`;
+  entrypoint. — `src/runtime/hooks/use-memo-cache.ts:22`, `packages/runtime/hooks.ts:116`;
   `src/runtime/compiler-runtime.ts:14, 35`.
 - **`useEffectEvent` shipped stable** — still experimental in React proper. —
   `mod.ts` hook block, `src/runtime/hooks.ts`.

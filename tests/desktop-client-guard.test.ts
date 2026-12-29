@@ -8,23 +8,25 @@ import { stripComments } from "../src/utils/strip-comments.ts";
 
 const ROOT = fromFileUrl(new URL("../", import.meta.url));
 const CLIENT_FILES = [
-  "src/desktop/client.ts",
-  "src/desktop/bridge-client.ts",
-  "src/desktop/native.ts",
-  "src/desktop/window.ts",
-  "src/desktop/app.ts",
-  "src/desktop/app-actions.ts",
-  "src/desktop/pull.ts",
-  "src/mobile/desktop-branch.ts",
-  "src/mobile/local-notifications.ts",
-  "src/mobile/notification-trigger.ts",
-  "src/mobile/quick-actions.ts",
-  "src/mobile/context-menu.ts",
-  "src/mobile/permissions.ts",
-  "src/mobile/push.ts",
-  "src/mobile/clipboard.ts",
-  "src/mobile/shell.ts",
-  "src/mobile/file-dialogs.ts",
+  "packages/desktop/client.ts",
+  "packages/desktop/bridge-client.ts",
+  "packages/desktop/native.ts",
+  "packages/desktop/register-bridge.ts",
+  "packages/desktop/window.ts",
+  "packages/desktop/app.ts",
+  "packages/desktop/app-actions.ts",
+  "packages/desktop/pull.ts",
+  "packages/runtime/ws-origin.ts",
+  "packages/mobile/desktop-branch.ts",
+  "packages/mobile/local-notifications.ts",
+  "packages/mobile/notification-trigger.ts",
+  "packages/mobile/quick-actions.ts",
+  "packages/mobile/context-menu.ts",
+  "packages/mobile/permissions.ts",
+  "packages/mobile/push.ts",
+  "packages/mobile/clipboard.ts",
+  "packages/mobile/shell.ts",
+  "packages/mobile/file-dialogs.ts",
   "src/updates/mod.ts",
   "src/updates/desktop.ts",
   "src/updates/mobile.ts",
@@ -39,15 +41,20 @@ Deno.test("desktop client modules use no Deno APIs", async () => {
 });
 
 Deno.test("denext/mobile imports the desktop modules only lazily", async () => {
-  for await (const entry of Deno.readDir(ROOT + "src/mobile")) {
-    if (!entry.name.endsWith(".ts")) continue;
-    const code = stripComments(await Deno.readTextFile(`${ROOT}src/mobile/${entry.name}`));
-    // `import type` / `export type` are erased at compile time, so they load nothing.
-    const staticImports = [
-      ...code.matchAll(/^\s*(?:import|export)\b(?!\s+type\b)[^;]*?from\s+"([^"]+)"/gm),
-    ].map((m) => m[1]);
-    for (const spec of staticImports) {
-      assert(!spec.includes("../desktop/"), `${entry.name} statically imports ${spec}`);
+  for (const dir of ["src/mobile", "packages/mobile"]) {
+    for await (const entry of Deno.readDir(ROOT + dir)) {
+      if (!entry.isFile || !entry.name.endsWith(".ts")) continue;
+      const code = stripComments(await Deno.readTextFile(`${ROOT}${dir}/${entry.name}`));
+      // `import type` / `export type` are erased at compile time, so they load nothing.
+      const staticImports = [
+        ...code.matchAll(/^\s*(?:import|export)\b(?!\s+type\b)[^;]*?from\s+"([^"]+)"/gm),
+      ].map((m) => m[1]);
+      for (const spec of staticImports) {
+        assert(!spec.includes("../desktop/"), `${dir}/${entry.name} statically imports ${spec}`);
+      }
+      if (dir === "packages/mobile") {
+        assert(!code.includes("../desktop/"), `packages/mobile/${entry.name} imports ../desktop/`);
+      }
     }
   }
 });

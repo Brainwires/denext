@@ -21,6 +21,7 @@ import {
 } from "../db/migrations.ts";
 import { dispatchDb } from "./migration.ts";
 import { commandMeta } from "../command-meta.ts";
+import { runCloudDbBackup, runCloudDbRestore, runCloudDbSnapshots } from "./cloud-ops.ts";
 
 /** The actions `@denext/backend` implements (run through its hooks). */
 const BACKEND_DB_ACTIONS = ["diff", "dump", "pull", "lint", "inspect", "test", "types"];
@@ -34,6 +35,9 @@ export const DB_ACTIONS: Record<string, (run: MigrationRun) => Promise<void>> = 
   reset: (run) => resetAction(run),
   seed: seedAction,
   link: linkAction,
+  backup: (run) => runCloudDbBackup(run.ctx, run.projectDir, { io: run.io, env: run.env }),
+  snapshots: (run) => runCloudDbSnapshots(run.ctx, run.projectDir, { io: run.io, env: run.env }),
+  restore: (run) => runCloudDbRestore(run.ctx, run.projectDir, { io: run.io, env: run.env }),
   ...Object.fromEntries(
     BACKEND_DB_ACTIONS.map((name) => [name, (run: MigrationRun) => backendAction(run, name)]),
   ),

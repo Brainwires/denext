@@ -8,7 +8,7 @@ import type {
   OwnedResourcesClosedWindow,
   OwnedResourcesHost,
   OwnedResourcesWindow,
-} from "../src/desktop/owned-resources.ts";
+} from "@denext/desktop/owned-resources";
 import {
   type Counter,
   type CounterClock,
@@ -19,7 +19,7 @@ import {
   type Tick,
   windowLabel,
 } from "../examples/multiwindow/lib/counters.ts";
-import { createOwnedResources } from "../src/desktop/owned-resources.ts";
+import { createOwnedResources } from "@denext/desktop/owned-resources";
 
 /** The service over the real store (what desktop/counters.ts builds). */
 const service = (clock: CounterClock) =>

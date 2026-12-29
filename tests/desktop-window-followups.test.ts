@@ -7,29 +7,29 @@
 
 import { assert, assertEquals, assertStringIncludes, assertThrows } from "@std/assert";
 import { join } from "@std/path";
-import type { DesktopCapCtx } from "../src/desktop/extension.ts";
-import type { DesktopAppApi, DesktopMenuItem } from "../src/desktop/launch-events.ts";
-import type { RegistryWindow } from "../src/desktop/window-registry.ts";
-import { openWindowSettings } from "../src/desktop/window-registry.ts";
+import type { DesktopCapCtx } from "@denext/desktop/extension";
+import type { DesktopAppApi, DesktopMenuItem } from "@denext/desktop/launch-events";
+import type { RegistryWindow } from "@denext/desktop/window-registry";
+import { openWindowSettings } from "@denext/desktop/window-registry";
 import {
   type DesktopDockReopenHandler,
   type DesktopSecondInstanceEvent,
   type DesktopSecondInstanceHandler,
   noDesktopWindows,
   setUpDesktopWindows,
-} from "../src/desktop/app-windows.ts";
-import { desktopMenuProblem, resolveDesktopMenuSettings } from "../src/desktop/menu-config.ts";
+} from "@denext/desktop/app-windows";
+import { desktopMenuProblem, resolveDesktopMenuSettings } from "@denext/desktop/menu-config";
 import {
   applyDesktopWindowSettings,
   resolveDesktopWindowSettings,
   windowButtonPositionProblem,
-} from "../src/desktop/window-config.ts";
-import { openWindowStore } from "../src/desktop/window-store.ts";
+} from "@denext/desktop/window-config";
+import { openWindowStore } from "@denext/desktop/window-store";
 import { injectDesktopGlobal } from "../src/build/desktop.ts";
 import { validateDenextConfig } from "../src/server/config-validate.ts";
 import type { DenextConfig } from "../src/server/config.ts";
-import type { DesktopWindowSettings } from "../src/desktop/window-config.ts";
-import type { DesktopWindowMenuSettings } from "../src/desktop/menu-config.ts";
+import type { DesktopWindowSettings } from "@denext/desktop/window-config";
+import type { DesktopWindowMenuSettings } from "@denext/desktop/menu-config";
 
 /** A runtime window that records what it was created with and what was called on it. */
 class FakeWin extends EventTarget implements RegistryWindow {

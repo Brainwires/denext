@@ -2,7 +2,7 @@
 // window: its sidecar host starts (or reattaches to) the detached sidecar, prints the status as a
 // `STATUS {...}` line, then does what argv[0] says (`exit`: quit, leaving the sidecar running;
 // `stop`: stop it first) and exits.
-import { createSidecarHost } from "../../../src/desktop/sidecar-host.ts";
+import { createSidecarHost } from "@denext/desktop/sidecar-host";
 
 const [action, dataDir, marker, appVersion, extra] = Deno.args;
 const options = JSON.parse(extra ?? "{}");

@@ -62,12 +62,12 @@ import {
 import { closePages, launchManagedBrowser, listeningPidCommand } from "../src/profile/browser.ts";
 import { captureInteraction, profileApp, profilePage } from "../src/profile/core.ts";
 import { useDirectory, useFile, useOPFSRoot } from "../src/utils/use-opfs.ts";
-import FastImage from "../src/react-native-compat/fast-image.ts";
+import FastImage from "../packages/react-native/compat/fast-image.ts";
 import {
   type PressabilityConfig,
   type PressabilityEventHandlers,
   usePressability,
-} from "../src/react-native/pressability.ts";
+} from "../packages/react-native/pressability.ts";
 import {
   preconnect,
   prefetchDNS,
@@ -2407,8 +2407,11 @@ Deno.test("fast-image: DOM fallback + RN.Image branch via import-map child (cove
       await Deno.readTextFile(new URL("../deno.json", import.meta.url)),
     ) as { compilerOptions?: Record<string, unknown> };
     const rnBridgeUrl =
-      new URL("../src/react-native-compat/internal/react-native.ts", import.meta.url).href;
-    const fastImageUrl = new URL("../src/react-native-compat/fast-image.ts", import.meta.url).href;
+      new URL("../packages/react-native/compat/internal/react-native.ts", import.meta.url).href;
+    const fastImageUrl =
+      new URL("../packages/react-native/compat/fast-image.ts", import.meta.url).href;
+    const jsxRuntimeUrl = new URL("../packages/runtime/jsx/jsx-runtime.ts", import.meta.url).href;
+    const jsxTypesUrl = new URL("../packages/runtime/jsx/types.ts", import.meta.url).href;
 
     const mockRnPath = join(tmpDir, "mock-rn.ts");
     await Deno.writeTextFile(
@@ -2421,7 +2424,11 @@ Deno.test("fast-image: DOM fallback + RN.Image branch via import-map child (cove
       cfgPath,
       JSON.stringify({
         compilerOptions: repoConfig.compilerOptions,
-        imports: { [rnBridgeUrl]: toFileUrl(mockRnPath).href },
+        imports: {
+          [rnBridgeUrl]: toFileUrl(mockRnPath).href,
+          "@denext/runtime/jsx-runtime": jsxRuntimeUrl,
+          "@denext/runtime/jsx-types": jsxTypesUrl,
+        },
       }),
     );
 

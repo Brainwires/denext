@@ -187,7 +187,7 @@ export type ComposeOp =
  */
 export type ComposeEditResult =
   | { ok: true; source: string; diff: string; notes: string[] }
-  | Refusal;
+  | Extract<EditResult, { ok: false }>;
 
 // --- internal types ---------------------------------------------------------
 

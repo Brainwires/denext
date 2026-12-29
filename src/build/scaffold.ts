@@ -37,11 +37,12 @@ import {
   lustreTemplateFiles,
 } from "./scaffold-lustre.ts";
 
-/** Options controlling what {@linkcode scaffoldProject} generates. */
 /** Named starter templates `denext create --template <name>` can choose. */
 export const SCAFFOLD_TEMPLATES = ["default", "minimal", "lustre"] as const;
+/** One starter template name. */
 export type ScaffoldTemplate = (typeof SCAFFOLD_TEMPLATES)[number];
 
+/** Options controlling what {@linkcode scaffoldProject} generates. */
 export interface ScaffoldOptions {
   /** Absolute target directory (created if missing; must be empty). */
   dir: string;
@@ -441,6 +442,7 @@ export function withDenextUnstable(existing: unknown, extra: readonly string[] =
   return [...new Set([...current, ...extra])].filter((f) => !RETIRED_UNSTABLE.includes(f));
 }
 
+/** Render the scaffolded `deno.json` text for `opts`. */
 export function denoJson(opts: ScaffoldOptions): string {
   const member = opts.monorepoScope !== undefined;
   const config: Record<string, unknown> = {

@@ -11,16 +11,16 @@ import { waitFor as sharedWaitFor } from "./helpers/wait-for.ts";
 import {
   DESKTOP_NOTIFICATION_SHIM_JS,
   installDesktopNotificationShim,
-} from "../src/desktop/notification-shim.ts";
-import { notificationsCapability } from "../src/desktop/caps/notifications.ts";
-import { createDesktopBridge } from "../src/desktop/bridge.ts";
+} from "@denext/desktop/notification-shim";
+import { notificationsCapability } from "../packages/desktop/caps/notifications.ts";
+import { createDesktopBridge } from "@denext/desktop/bridge";
 import { createDesktopHandler, injectDesktopGlobal } from "../src/build/desktop.ts";
 import type {
   DesktopAppApi,
   DesktopNotificationsApi,
   DesktopScheduledNotification,
-} from "../src/desktop/launch-events.ts";
-import type { DesktopServeInfo, DesktopTrust } from "../src/desktop/transport.ts";
+} from "@denext/desktop/launch-events";
+import type { DesktopServeInfo, DesktopTrust } from "@denext/desktop/transport";
 
 const TOKEN = "shim-token-0123456789";
 const BASE = "http://127.0.0.1:8000";

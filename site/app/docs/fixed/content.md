@@ -562,7 +562,7 @@ More: [/docs/react-native](/docs/react-native).
 
 **Evidence.**
 
-- [`tests/mobile-ota.test.ts`](https://github.com/Brainwires/denext/blob/main/tests/mobile-ota.test.ts): "checkForUiUpdate: a different version → apply with baseUrl, headers, manifest"
+- [`packages/mobile/tests/mobile-ota.test.ts`](https://github.com/Brainwires/denext/blob/main/packages/mobile/tests/mobile-ota.test.ts): "checkForUiUpdate: a different version → apply with baseUrl, headers, manifest"
 - [`tests/ota-manifest.test.ts`](https://github.com/Brainwires/denext/blob/main/tests/ota-manifest.test.ts): "ota manifest: any changed file changes the version"
 - [`tests/ota-channels.test.ts`](https://github.com/Brainwires/denext/blob/main/tests/ota-channels.test.ts): "onNativeUpdateRequired: fired for native_too_old / native_mismatch only; a throw is swallowed"
 

@@ -14,7 +14,7 @@ import {
   supportsPty,
   supportsPtyOn,
 } from "./deno-version.ts";
-import { ptyConfigProblem, type PtyOs, resolvePtyConfig } from "../desktop/pty-config.ts";
+import { ptyConfigProblem, type PtyOs, resolvePtyConfig } from "@denext/desktop/pty-config";
 
 /** One finding (the doctor's `DesktopDoctorFinding` shape). */
 export interface PtyDoctorFinding {

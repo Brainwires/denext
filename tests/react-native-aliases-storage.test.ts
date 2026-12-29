@@ -9,7 +9,7 @@ import AsyncStorage, {
   createAsyncStorage,
   resetAsyncStorageForTesting,
   useAsyncStorage,
-} from "../src/react-native-compat/async-storage.ts";
+} from "../packages/react-native/compat/async-storage.ts";
 import {
   createMMKV,
   deleteMMKV,
@@ -20,10 +20,10 @@ import {
   useMMKVKeys,
   useMMKVObject,
   useMMKVString,
-} from "../src/react-native-compat/mmkv.ts";
+} from "../packages/react-native/compat/mmkv.ts";
 import { act, render } from "../src/testing/mod.ts";
 import { h } from "../src/jsx/jsx-runtime.ts";
-import { openKeyValueStore, resetKeyValueStoreForTesting } from "../src/mobile/kv-store.ts";
+import { openKeyValueStore, resetKeyValueStoreForTesting } from "@denext/mobile/kv-store";
 import { withGlobals } from "./helpers/mobile-fakes.ts";
 import { fakeIndexedDB, fakeIndexedDBIdle } from "./helpers/fake-indexeddb.ts";
 

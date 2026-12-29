@@ -22,7 +22,7 @@
 // before hashing, so writing them never changes the fingerprint.
 
 import { basename, dirname, join } from "@std/path";
-import { sha256Hex } from "../mobile/ota-manifest.ts";
+import { sha256Hex } from "@denext/mobile/ota-manifest";
 import { capacitorConfigFile, withoutServerBlock } from "./mobile-dev.ts";
 import {
   manifestMetaDataValue,

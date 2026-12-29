@@ -20,9 +20,9 @@ import {
   usePushReceived,
   usePushTapped,
 } from "../src/mobile/mod.ts";
-import { resetDeepLinksForTesting } from "../src/mobile/deep-link.ts";
-import { resetPushForTesting } from "../src/mobile/push.ts";
-import { acceptsLink, internalPath, linkPath } from "../src/mobile/link-routing.ts";
+import { resetDeepLinksForTesting } from "@denext/mobile/deep-link";
+import { resetPushForTesting } from "@denext/mobile/push";
+import { acceptsLink, internalPath, linkPath } from "../packages/mobile/link-routing.ts";
 
 // deno-lint-ignore no-explicit-any
 type Any = any;

@@ -49,6 +49,7 @@ export const SERIAL_TESTS: readonly string[] = [
   "tests/coverage-tighten-cli-mobile.test.ts",
   "tests/coverage-tighten-client-misc.test.ts",
   "tests/coverage-tighten-core.test.ts",
+  "tests/denext-cloud-client.test.ts",
   "tests/deno-exec.test.ts",
   "tests/dep-age.test.ts",
   "tests/desktop-app-dirs.test.ts",
@@ -139,15 +140,15 @@ export const SERIAL_TESTS: readonly string[] = [
   "tests/toolchain-audit.test.ts",
   "tests/toolchain-download-timeouts.test.ts",
   // Sets and restores DENEXT_SECRET_KEY (the admin endpoint's key).
-  "tests/ui-app-admin.test.ts",
+  "packages/ui/tests/ui-app-admin.test.ts",
   // Points DENO_BIN at a stand-in `deno` (the database child runner).
-  "tests/ui-database-kit.test.ts",
-  "tests/ui-desktop-feature.test.ts",
+  "packages/ui/tests/ui-database-kit.test.ts",
+  "packages/ui/tests/ui-desktop-feature.test.ts",
   // Points DENO_BIN at a stand-in `deno` (the dev server the panel starts).
-  "tests/ui-dev-start.test.ts",
+  "packages/ui/tests/ui-dev-start.test.ts",
   // Point PATH at a stand-in `docker` / opener / `security`.
-  "tests/ui-logs-sources.test.ts",
-  "tests/ui-open.test.ts",
+  "packages/ui/tests/ui-logs-sources.test.ts",
+  "packages/ui/tests/ui-open.test.ts",
   "tests/ui-signing.test.ts",
 ];
 
@@ -208,9 +209,6 @@ export const SERIAL_SOURCE_EXEMPT: Readonly<Record<string, string>> = {
     "the `denext` entrypoint's run half: it sets DENO_BIN / PATH / DENEXT_TOOLCHAIN_ACTIVE only " +
     "inside a compiled binary (the toolchain handed to its children), and DENEXT_CONFIG_FILE " +
     "for `export --config`; tests reach it only through CLI child processes",
-  "src/desktop/sidecar-child.ts":
-    "readSidecarChildLaunch removes DENEXT_SIDECAR_CHILD / _ARGC only when they are set, which " +
-    "only a sidecar's child process (and the serial test of it) does",
 };
 
 /**
@@ -239,7 +237,7 @@ export const WINDOWS_SERIAL_TESTS: readonly string[] = [
   "tests/tanstack-start-plugin.test.ts",
   "tests/test-app-plugins.test.ts",
   "tests/test-client-remote-addr.test.ts",
-  "tests/ui-config-cron.test.ts",
+  "packages/ui/tests/ui-config-cron.test.ts",
 ];
 
 /**

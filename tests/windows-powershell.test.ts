@@ -6,11 +6,11 @@
 import { assert, assertEquals, assertMatch, assertStringIncludes } from "@std/assert";
 import { fromFileUrl, join } from "@std/path";
 import { OWN_MODULE_PATH, withOwnModules } from "../src/build/windows-powershell.ts";
-import { SHELL_PATH_ENV, shellPathCommand } from "../src/desktop/caps/shell.ts";
-import { secureStoreCommand } from "../src/desktop/caps/secure-store.ts";
-import { DIALOG_NAME_ENV, dialogsCapability } from "../src/desktop/caps/dialogs.ts";
-import { PickedPaths } from "../src/desktop/picked-paths.ts";
-import type { DesktopCapCtx } from "../src/desktop/extension.ts";
+import { SHELL_PATH_ENV, shellPathCommand } from "../packages/desktop/caps/shell.ts";
+import { secureStoreCommand } from "@denext/desktop/caps/secure-store";
+import { DIALOG_NAME_ENV, dialogsCapability } from "../packages/desktop/caps/dialogs.ts";
+import { PickedPaths } from "@denext/desktop/picked-paths";
+import type { DesktopCapCtx } from "@denext/desktop/extension";
 import { listeningPidCommand } from "../src/profile/browser.ts";
 
 const WINDOWS = Deno.build.os === "windows";

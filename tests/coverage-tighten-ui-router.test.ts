@@ -42,16 +42,13 @@ import {
   stackFrames,
   swipeFrame,
   viewTransitionCss,
-} from "../src/navigation/animation.ts";
+} from "@denext/mobile/gestures/animation";
 import { navigationContexts } from "../src/navigation/context.ts";
 
 // 5-9: src/client/*
 import { revealStreamedHoles } from "../src/client/reveal-holes.ts";
 import { runFormAction } from "../src/client/form-action.ts";
-import {
-  VirtualMasonry,
-  type VirtualMasonryHandle,
-} from "../src/client/virtual/virtual-masonry.ts";
+import { VirtualMasonry, type VirtualMasonryHandle } from "../packages/virtual/virtual-masonry.ts";
 import { installDevtools, mountPanel } from "../src/client/devtools-panel.ts";
 import { installInspector } from "../src/client/devtools-inspect.ts";
 import { fiberForNode } from "../src/client/dom-fiber-map.ts";
@@ -70,7 +67,7 @@ import { ErrorBoundary, notFound, redirect } from "../src/runtime/error-boundary
 import { navigate as clientNavigate } from "../src/client/navigation.ts";
 
 // 10-12: src/mobile/*
-import { pickFolder, saveFile } from "../src/mobile/file-dialogs.ts";
+import { pickFolder, saveFile } from "../packages/mobile/file-dialogs.ts";
 import {
   measureSlot,
   type NativeViewsPlugin,
@@ -80,7 +77,7 @@ import {
   registeredTypes,
   type TrackedSlot,
   type TrackerEnv,
-} from "../src/mobile/native-view-tracker.ts";
+} from "../packages/mobile/native-view-tracker.ts";
 import {
   applyFontScale,
   fontScaleNow,
@@ -94,21 +91,21 @@ import {
   useFontScale,
   useReducedMotion,
   useScreenReader,
-} from "../src/mobile/accessibility.ts";
+} from "@denext/mobile/accessibility";
 
 // 13-17: src/react-native/*
 import {
   ensureHiddenScrollbarRule,
   HIDE_SCROLLBAR_CLASS,
   resolveStyle,
-} from "../src/react-native/lists/style.ts";
+} from "../packages/react-native/lists/style.ts";
 import {
   afterFrames,
   layoutOf,
   packedCoreProps,
   stickyTracker,
-} from "../src/react-native/lists/kit.ts";
-import { packItems } from "../src/react-native/lists/grid.ts";
+} from "../packages/react-native/lists/kit.ts";
+import { packItems } from "../packages/react-native/lists/grid.ts";
 import {
   createFlashList,
   type FlashListRef,
@@ -117,10 +114,10 @@ import {
   useFlashRecyclingState,
   useLayoutState,
   useMappingHelper,
-} from "../src/react-native/flash-list.ts";
-import type { ListPrimitives } from "../src/react-native/lists/types.ts";
-import { Linking } from "../src/react-native/linking.ts";
-import { Clipboard, Share, Vibration } from "../src/react-native/device-apis.ts";
+} from "@denext/react-native/flash-list";
+import type { ListPrimitives } from "../packages/react-native/lists/types.ts";
+import { Linking } from "@denext/react-native/linking";
+import { Clipboard, Share, Vibration } from "../packages/react-native/device-apis.ts";
 
 // 18-21: packages/tanstack-start/*
 import { coversServerFns, scanServerFns } from "../packages/tanstack-start/src/server-fns.ts";

@@ -12,15 +12,15 @@ import { h } from "../src/jsx/jsx-runtime.ts";
 import { renderToString } from "../src/jsx/render-to-string.ts";
 import { type FakeDocument, type FakeElement, makeDom } from "./helpers/dom.ts";
 import { fakePlugin, inShell, mount, settle, withGlobals } from "./helpers/mobile-fakes.ts";
-import { nativeMenuItems, showContextMenu } from "../src/mobile/context-menu.ts";
-import { attachContextMenu, useContextMenu } from "../src/mobile/context-menu-target.ts";
+import { nativeMenuItems, showContextMenu } from "@denext/mobile/context-menu";
+import { attachContextMenu, useContextMenu } from "../packages/mobile/context-menu-target.ts";
 import {
   hexColor,
   materialNameFor,
   preloadSystemIcons,
   registerSystemIcons,
   SystemIcon,
-} from "../src/mobile/system-icon.ts";
+} from "@denext/mobile/system-icon";
 
 // deno-lint-ignore no-explicit-any
 type Any = any;

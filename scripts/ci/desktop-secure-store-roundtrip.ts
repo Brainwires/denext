@@ -12,7 +12,7 @@
  * @module
  */
 
-import { secureStoreCapability } from "../../src/desktop/caps/secure-store.ts";
+import { secureStoreCapability } from "@denext/desktop/caps/secure-store";
 
 const cap = secureStoreCapability({ service: `dev.denext.ci.${crypto.randomUUID()}` });
 const ctx = {
@@ -23,6 +23,11 @@ const ctx = {
   runOnMainThread: () => Promise.reject(new Error("no UI thread in this check")),
   pickedPath: (): string => {
     throw new Error("no picked files in this check");
+  },
+  secureStore: {
+    get: () => Promise.reject(new Error("no extension secureStore in this check")),
+    set: () => Promise.reject(new Error("no extension secureStore in this check")),
+    delete: () => Promise.reject(new Error("no extension secureStore in this check")),
   },
 };
 

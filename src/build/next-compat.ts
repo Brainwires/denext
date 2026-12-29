@@ -47,6 +47,8 @@ import {
   expoRuntimeFiles,
   isExpoBridgeImport,
 } from "./expo-shims.ts";
+import { EXPO_PACKAGE_URL } from "@denext/expo/package-root";
+import { REACT_NATIVE_PACKAGE_URL } from "@denext/react-native/package-root";
 import {
   communityRuntimeEntries,
   communityRuntimeFiles,
@@ -281,7 +283,7 @@ export function runtimeEntryPoints(
     ...platformRuntimeEntries(u),
     ...compatRuntimeEntries(u),
     ...(options.nextAuth === false ? {} : nextAuthRuntimeEntries(base)),
-    ...reactNativeRuntimeEntries(u),
+    ...reactNativeRuntimeEntries(base, u),
   };
 }
 
@@ -443,17 +445,29 @@ function preactRuntimeEntries(u: EntryUrl): Record<string, string> {
 }
 
 /** React Native mode's shims: `denext/expo/*`, the shell overlay, the lists and stand-ins. */
-function reactNativeRuntimeEntries(u: EntryUrl): Record<string, string> {
+function reactNativeRuntimeEntries(base: string, u: EntryUrl): Record<string, string> {
+  // When running from JSR (`/@denext/denext/<v>/`), `packages/react-native/*` and
+  // `packages/expo/*` live in their sibling JSR packages, not under `@denext/denext`.
+  const isJsrCore = /\/@denext\/denext\/[^/]+\/$/.test(base);
+  const rn: EntryUrl = isJsrCore
+    ? (rel) => new URL(rel.replace(/^packages\/react-native\//, ""), REACT_NATIVE_PACKAGE_URL).href
+    : u;
+  const expo: EntryUrl = isJsrCore
+    ? (rel) => new URL(rel.replace(/^packages\/expo\//, ""), EXPO_PACKAGE_URL).href
+    : u;
   return {
     // The `denext/expo/*` shims (`expo-<name>`): React Native mode aliases `expo-*` to them,
     // and their hooks must share the one denext instance, as `denext/mobile`'s do.
-    ...expoRuntimeEntries(u),
+    ...expoRuntimeEntries(expo),
+    // Keep `expo-expo` routed through the core facade so `registerRootComponent` always has
+    // `createRoot` registered on `@denext/runtime/root-seam` even without `RN.AppRegistry`.
+    "expo-expo": u("src/expo/expo.ts"),
     // React Native mode's shell overlay (`denext/react-native`): the react-native-web modules
     // it replaces re-export from it (see react-native.ts), and its hooks share this instance.
     "react-native": u("src/react-native/mod.ts"),
     // React Native mode's FlashList / LegendList shims (see react-native-lists.ts).
-    "react-native-flash-list": u("src/react-native/flash-list.ts"),
-    "react-native-legend-list": u("src/react-native/legend-list.ts"),
+    "react-native-flash-list": rn("packages/react-native/flash-list.ts"),
+    "react-native-legend-list": rn("packages/react-native/legend-list.ts"),
     // `@legendapp/list/react` (the DOM build) on VirtualList, with `lists: "denext"` (see
     // dom-lists.ts).
     "lists-legend-list": u("src/lists/legend-list.ts"),
@@ -466,7 +480,7 @@ function reactNativeRuntimeEntries(u: EntryUrl): Record<string, string> {
     "action-stub": u("src/action-stub.ts"),
     "action-call": u("src/action-call.ts"),
     // React Native mode's community-package stand-ins (see react-native-aliases.ts).
-    ...communityRuntimeEntries(u),
+    ...communityRuntimeEntries(rn),
   };
 }
 
@@ -1085,6 +1099,8 @@ export const DENEXT_SERVER_SUBPATHS: ReadonlySet<string> = new Set([
   "denext/testing",
   // The `denext ui` form components, rendered to HTML on the server (plugin pages, project verbs).
   "denext/ui-kit",
+  // The `@denext/ui` package's server/CLI host seam (never imported by browser code).
+  "denext/ui-host",
   "denext/cli",
   "denext/cli/command",
   "denext/plugin-kit",

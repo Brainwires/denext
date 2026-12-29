@@ -11,9 +11,9 @@ import {
   packageExcluded,
   type SidecarDefinition,
   sidecarDefinitionError,
-} from "../src/desktop/sidecar.ts";
-import { workerSidecarLauncher } from "../src/desktop/sidecar-launch.ts";
-import { prepareSidecarModules } from "../src/desktop/sidecar-modules.ts";
+} from "@denext/desktop/sidecar";
+import { workerSidecarLauncher } from "../packages/desktop/sidecar-launch.ts";
+import { prepareSidecarModules } from "@denext/desktop/sidecar-modules";
 
 /** Write `files` (path → text) under `root`. */
 async function writeTree(root: string, files: Record<string, string>): Promise<void> {

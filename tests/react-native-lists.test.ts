@@ -19,7 +19,7 @@ import type {
   ListPrimitives,
   SectionListRef,
   ViewableItemsInfo,
-} from "../src/react-native/lists/types.ts";
+} from "../packages/react-native/lists/types.ts";
 import {
   all,
   measureAll,
@@ -37,7 +37,7 @@ import {
   useFlashRecyclingState,
   useLayoutState,
   useMappingHelper,
-} from "../src/react-native/flash-list.ts";
+} from "@denext/react-native/flash-list";
 import {
   createLegendList,
   type LegendListRef,
@@ -50,7 +50,7 @@ import {
   useSyncLayout,
   useViewability,
   useViewabilityAmount,
-} from "../src/react-native/legend-list.ts";
+} from "@denext/react-native/legend-list";
 
 /** A react-native-web `View` stand-in: a div with the flattened style array. */
 function View(props: { style?: unknown; children?: VNodeChild }): VNode {

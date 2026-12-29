@@ -10,20 +10,20 @@
 // `clearBrowsingData` capability flags; and the page side end to end over the fake bridge.
 
 import { assert, assertEquals, assertRejects } from "@std/assert";
-import { createWindowController } from "../src/desktop/caps/window.ts";
-import { type DesktopCapCtx, DesktopCapError } from "../src/desktop/extension.ts";
-import type { DesktopAppApi } from "../src/desktop/launch-events.ts";
-import { setUpDesktopWindows } from "../src/desktop/app-windows.ts";
+import { createWindowController } from "../packages/desktop/caps/window.ts";
+import { type DesktopCapCtx, DesktopCapError } from "@denext/desktop/extension";
+import type { DesktopAppApi } from "@denext/desktop/launch-events";
+import { setUpDesktopWindows } from "@denext/desktop/app-windows";
 import {
   clearBrowsingData,
   createWebView,
   webViewCapabilities,
   type WebViewEventMap,
   type WebViewHandle,
-} from "../src/desktop/window.ts";
-import { resetWebViewsForTesting } from "../src/desktop/webview.ts";
-import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
-import { isDesktopBridgeError } from "../src/desktop/client.ts";
+} from "@denext/desktop/window";
+import { resetWebViewsForTesting } from "@denext/desktop/webview";
+import { resetDesktopBridgeForTesting } from "@denext/desktop/bridge-client";
+import { isDesktopBridgeError } from "@denext/desktop/client";
 import {
   createFakeDesktopRuntime,
   type FakeMethod,

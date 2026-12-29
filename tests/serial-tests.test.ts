@@ -491,7 +491,7 @@ Deno.test("serial tests: a file that builds in process under watchTests() runs s
   assertEquals(serialTestsFor("darwin"), SERIAL_TESTS);
   assertEquals(serialTestsFor("linux"), SERIAL_TESTS);
   assertEquals(serialTestsFor("windows"), [...SERIAL_TESTS, ...WINDOWS_SERIAL_TESTS]);
-  const passes = testPasses(["tests/"], serialTestsFor("windows"));
+  const passes = testPasses(["tests/", "packages/"], serialTestsFor("windows"));
   for (const path of WINDOWS_SERIAL_TESTS) {
     assert(passes.serial!.includes(path), path);
     assert(passes.parallel!.some((a) => a.startsWith("--ignore=") && a.includes(path)), path);

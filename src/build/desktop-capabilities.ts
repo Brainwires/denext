@@ -20,10 +20,8 @@ import {
   relative as posixRelative,
 } from "@std/path/posix";
 import { assertInsideProject } from "./project-confine.ts";
-import { CONFIG_FILES } from "./paths.ts";
-import { readConfigModel, setConfigValue } from "./config-edit.ts";
-import { createUnifiedDiff } from "./patch-diff.ts";
-import { desktopImportMapArgsFor } from "./desktop-import-map.ts";
+import { CONFIG_FILES } from "./config-files.ts";
+import { desktopExcludeArgsFor } from "./desktop-exclude.ts";
 import {
   desktopBakedCapabilitiesRuntime,
   desktopDataTokenRuntime,
@@ -38,22 +36,22 @@ import {
   secureStoreLegacy,
   type SecureStorePermissionContext,
   secureStorePermissionSet,
-} from "../desktop/secure-store-config.ts";
+} from "@denext/desktop/secure-store-config";
 import { netSplitFlags } from "./net-permissions.ts";
-import type { SidecarDefinition } from "../desktop/sidecar.ts";
-import { LOGIN_SHELL_PATHS } from "../desktop/sidecar-login-env.ts";
+import type { SidecarDefinition } from "@denext/desktop/sidecar";
+import { LOGIN_SHELL_PATHS } from "@denext/desktop/sidecar-login-env";
 import {
   DESKTOP_IPC_NET_ENTRY,
   isDesktopIpcTokenEntry,
   isDesktopUnixTokenEntry,
   permissionListError,
-} from "../desktop/permission-entries.ts";
-import { PTY_DEFAULT_SHELLS, resolvePtyConfig } from "../desktop/pty-config.ts";
+} from "@denext/desktop/permission-entries";
+import { PTY_DEFAULT_SHELLS, resolvePtyConfig } from "@denext/desktop/pty-config";
 import {
   WINDOWS_EXPLORER,
   WINDOWS_POWERSHELL,
   WINDOWS_RUNDLL32,
-} from "../desktop/windows-programs.ts";
+} from "@denext/desktop/windows-programs";
 import { loadConfigBeside } from "./desktop-config-beside.ts";
 import { dockHelperGrants } from "./desktop-dock-helper.ts";
 import { DESKTOP_STRICT_RUNTIME_ENV } from "./desktop-runtime-env.ts";
@@ -61,7 +59,7 @@ import {
   desktopPermissionsMode,
   desktopPermissionsProblem,
   strictPermissionsSidecarError,
-} from "../desktop/permissions-mode.ts";
+} from "@denext/desktop/permissions-mode";
 
 /** The operating systems a Deno Desktop app ships for (`Deno.build.os` spelling). */
 export type DesktopOs = "darwin" | "windows" | "linux";
@@ -2072,6 +2070,26 @@ function configExtensionPaths(config: unknown): string[] {
   return Array.isArray(exts) ? exts.filter((p): p is string => typeof p === "string") : [];
 }
 
+/** Computed specifiers so `deno desktop` never embeds SWC (`config-edit.ts` / `desktop-import-map.ts`) or `patch-diff.ts`. */
+const CONFIG_EDIT_MODULE = "./config-edit.ts";
+const PATCH_DIFF_MODULE = "./patch-diff.ts";
+const IMPORT_MAP_MODULE = "./desktop-import-map.ts";
+
+/** Dynamically load `./config-edit.ts` (pulls SWC) only during `denext desktop add`. */
+function loadConfigEdit(): Promise<typeof import("./config-edit.ts")> {
+  return import(new URL(CONFIG_EDIT_MODULE, import.meta.url).href);
+}
+
+/** Dynamically load `./patch-diff.ts` only during `denext desktop add`. */
+function loadPatchDiff(): Promise<typeof import("./patch-diff.ts")> {
+  return import(new URL(PATCH_DIFF_MODULE, import.meta.url).href);
+}
+
+/** Dynamically load `./desktop-import-map.ts` only during desktop packaging. */
+function loadImportMap(): Promise<typeof import("./desktop-import-map.ts")> {
+  return import(new URL(IMPORT_MAP_MODULE, import.meta.url).href);
+}
+
 /**
  * The extra args a scaffolded packaging script must add so the packaged binary embeds every module
  * the app loads at runtime, and loads each one from the binary, never from the build machine's
@@ -2080,6 +2098,8 @@ function configExtensionPaths(config: unknown): string[] {
  * - `--include <path>` per `desktop.capabilities.extensions` module — otherwise the app launches
  *   but the runtime fails to load the extension ("Module not found"), since `--include out` only
  *   bundles the export;
+ * - `--exclude <path>` for non-runtime files (secrets, tests, fixtures, source maps, VCS/build
+ *   caches) inside `out/`, `compile.include` and extension directories;
  * - `--import-map <.deno-desktop/import-map.json>` when deno.json's import map has an absolute
  *   local target (`"denext/desktop": "file:///…"`): a compiled binary resolves such a target to the
  *   build machine's path, so a relocatable copy of the map is written and used instead.
@@ -2098,32 +2118,49 @@ function configExtensionPaths(config: unknown): string[] {
  *   `target`: the Rust target triple being built (`aarch64-apple-darwin`), or `"host"`: a bundled
  *   sidecar then keeps only that architecture's prebuilt addons and per-platform packages (and
  *   uses `run.archDirs`); without it every architecture's are kept.
- * @returns `["--include", path, …, "--import-map", file]`, ready to splice into the `deno desktop`
- * argv.
+ *   `outDir`: the static export directory to scan for exclusions (default `"out"`; `null` when no
+ *   export is embedded, as in `denext desktop dev`).
+ * @returns `["--include", path, …, "--exclude", path, …, "--import-map", file]`, ready to splice
+ *   into the `deno desktop` argv.
  */
 export async function desktopIncludeArgs(
   entryUrl: string,
   os?: DesktopOs,
   appEntry?: string,
-  options: { readonly signNativeCode?: boolean; readonly target?: string } = {},
+  options: {
+    readonly signNativeCode?: boolean;
+    readonly target?: string;
+    readonly outDir?: string | null;
+  } = {},
 ): Promise<string[]> {
   // No config → no extensions to embed; a config that fails to load fails.
   const config = await loadConfigBeside(entryUrl);
   // A relative extension resolves against the entry (`loadExtension`); any other spec as written.
-  const includes = configExtensionPaths(config).flatMap((p) => [
-    "--include",
-    p.startsWith("./") || p.startsWith("../") ? appEntryInclude(p, appEntry ?? "desktop.ts") : p,
-  ]);
+  const extensionPaths = configExtensionPaths(config).map((p) =>
+    p.startsWith("./") || p.startsWith("../") ? appEntryInclude(p, appEntry ?? "desktop.ts") : p
+  );
+  const includes = extensionPaths.flatMap((p) => ["--include", p]);
   const projectUrl = new URL("../", entryUrl);
   const local = projectUrl.protocol === "file:";
-  const importMap = local ? await desktopImportMapArgsFor(fromFileUrl(projectUrl)) : [];
-  const sidecars = local
-    ? await desktopSidecarIncludeArgs(fromFileUrl(projectUrl), config, os, appEntry, {
+  const projectDir = local ? fromFileUrl(projectUrl) : undefined;
+  const importMap = projectDir
+    ? await (await loadImportMap()).desktopImportMapArgsFor(projectDir)
+    : [];
+  const sidecars = projectDir
+    ? await desktopSidecarIncludeArgs(projectDir, config, os, appEntry, {
       ...(options.signNativeCode === undefined ? {} : { signNativeCode: options.signNativeCode }),
       ...(options.target === undefined ? {} : { arch: desktopTargetArch(options.target) }),
     })
     : [];
-  return [...includes, ...sidecars, ...importMap];
+  // Exclude secrets, tests, fixtures, source maps and VCS/build caches inside `out/`,
+  // `compile.include` and extension folders so packaged desktop apps never embed them.
+  const excludes = projectDir
+    ? await desktopExcludeArgsFor(projectDir, {
+      outDir: options.outDir,
+      extraIncludes: extensionPaths,
+    })
+    : [];
+  return [...includes, ...sidecars, ...excludes, ...importMap];
 }
 
 /**
@@ -2203,23 +2240,32 @@ export async function desktopSidecarIncludeArgs(
 }
 
 /**
- * `deno desktop` args for a project with a `node_modules` directory (a next-compat app, whose npm
- * packages live there): resolve npm packages from Deno's cache and embed only those the desktop
- * entry's module graph reaches. Without them `deno desktop` — a compile — embeds the WHOLE
- * `node_modules` (hundreds of MB for `next` and its peers) that the window, serving a static
- * export, never loads. A project with a `package.json` but no `node_modules` yet (a fresh clone
- * before `deno install`) gets them too: the `package.json` puts Deno in manual `node_modules`
- * mode, where the type check fails on `npm:@types/node` ("Could not find a matching package … in
- * the node_modules directory"); from the cache it resolves. A project with neither gets `[]`.
+ * `deno desktop` npm-resolution and pruning args: resolve npm packages from Deno's global cache
+ * (`--node-modules-dir=none`) and embed ONLY the npm packages the desktop entry's module graph
+ * reaches (`--exclude-unused-npm`). Without both flags, `deno desktop` (a compile) embeds either
+ * the project's / workspace's entire `node_modules/` directory OR the entire `deno.lock` npm
+ * resolution snapshot (build-time packages like Tailwind, Playwright, esbuild, TypeScript, etc.)
+ * that the packaged desktop window, serving a static export, never loads.
  *
- * @param projectDir The project directory.
- * @returns `["--node-modules-dir=none", "--exclude-unused-npm"]`, or `[]`.
+ * Respects any explicit `--node-modules-dir` or `--exclude-unused-npm` already passed via
+ * `denoFlags` (`desktop.denoFlags`) so a user opt-out is never silently overridden or duplicated.
+ *
+ * @param _projectDir The project directory.
+ * @param denoFlags Already-configured `desktop.denoFlags` (optional).
+ * @returns `["--node-modules-dir=none", "--exclude-unused-npm"]` (minus any already in `denoFlags`).
  */
-export async function desktopNpmArgsFor(projectDir: string): Promise<string[]> {
-  const has = (name: string, dir: boolean) =>
-    Deno.stat(join(projectDir, name)).then((s) => dir ? s.isDirectory : s.isFile, () => false);
-  const npm = await has("node_modules", true) || await has("package.json", false);
-  return npm ? ["--node-modules-dir=none", "--exclude-unused-npm"] : [];
+export function desktopNpmArgsFor(
+  _projectDir: string,
+  denoFlags: readonly string[] = [],
+): Promise<string[]> {
+  const hasNodeModulesDir = denoFlags.some((f) =>
+    f === "--node-modules-dir" || f.startsWith("--node-modules-dir=")
+  );
+  const hasExcludeUnused = denoFlags.includes("--exclude-unused-npm");
+  const args: string[] = [];
+  if (!hasNodeModulesDir) args.push("--node-modules-dir=none");
+  if (!hasExcludeUnused) args.push("--exclude-unused-npm");
+  return Promise.resolve(args);
 }
 
 /**
@@ -2229,8 +2275,11 @@ export async function desktopNpmArgsFor(projectDir: string): Promise<string[]> {
  * @param entryUrl The packaging script's `import.meta.url`.
  * @returns The args to splice into the `deno desktop` argv.
  */
-export function desktopNpmArgs(entryUrl: string): Promise<string[]> {
-  return desktopNpmArgsFor(fromFileUrl(new URL("../", entryUrl)));
+export async function desktopNpmArgs(entryUrl: string): Promise<string[]> {
+  const config = await loadConfigBeside(entryUrl).catch(() => undefined);
+  const raw = (config as { desktop?: { denoFlags?: unknown } } | undefined)?.desktop?.denoFlags;
+  const denoFlags = Array.isArray(raw) ? raw.filter((f): f is string => typeof f === "string") : [];
+  return await desktopNpmArgsFor(fromFileUrl(new URL("../", entryUrl)), denoFlags);
 }
 
 /**
@@ -2307,6 +2356,7 @@ async function findConfig(dir: string): Promise<string | undefined> {
 
 /** The `desktop` object in a config source, when it is a data literal (else `{}`). */
 async function presentDesktop(source: string): Promise<Record<string, unknown>> {
+  const { readConfigModel } = await loadConfigEdit();
   const model = await readConfigModel(source);
   const desktop = model.keys.desktop;
   const value = desktop?.kind === "editable" ? desktop.value : undefined;
@@ -2357,6 +2407,7 @@ async function setOrThrow(
   value: unknown,
   configPath: string,
 ): Promise<string> {
+  const { setConfigValue } = await loadConfigEdit();
   const edit = await setConfigValue(source, [...path], value);
   if (edit.ok) return edit.source;
   const [, , key, ...rest] = path;
@@ -2483,6 +2534,7 @@ async function spliceCapabilities(
 
 /** Write {@linkcode NEW_SECURE_STORE} as `desktop.secureStore`, or throw with the by-hand snippet. */
 async function setSecureStoreDefaults(source: string, configPath: string): Promise<string> {
+  const { setConfigValue } = await loadConfigEdit();
   const edit = await setConfigValue(source, ["desktop", "secureStore"], NEW_SECURE_STORE);
   if (edit.ok) return edit.source;
   throw new Error(
@@ -2540,7 +2592,12 @@ export async function addDesktopCapabilities(
   const changed = source !== before || !existing;
   const label = basename(configPath);
   const diff = changed
-    ? createUnifiedDiff(existing ? before : "", source, `a/${label}`, `b/${label}`)
+    ? (await loadPatchDiff()).createUnifiedDiff(
+      existing ? before : "",
+      source,
+      `a/${label}`,
+      `b/${label}`,
+    )
     : "";
   if (changed && !opts.dryRun) {
     // A config linked out of the project (a cloned repository's) is never written through.

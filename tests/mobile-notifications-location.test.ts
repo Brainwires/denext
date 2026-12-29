@@ -22,7 +22,7 @@ import {
 import {
   nextTriggerDate,
   resetLocalNotificationsForTesting,
-} from "../src/mobile/local-notifications.ts";
+} from "@denext/mobile/local-notifications";
 import {
   type Any,
   fakePlugin,

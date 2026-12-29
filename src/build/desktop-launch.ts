@@ -566,6 +566,9 @@ export async function desktopLaunchBuildPlan(
         "--allow-read and --allow-env instead; `denext desktop package` refuses this configuration.",
     );
   }
+  const outDir = input.dev
+    ? undefined
+    : await desktopEntryOutDir(input.projectDir, input.appEntry ?? input.entry);
   const args = desktopLaunchBuildArgs({
     permissionFlags: desktopBuildFlags(input.config, input.os, {
       // Dev only: a strict mode that cannot be honoured warned above and bakes the default.
@@ -583,6 +586,7 @@ export async function desktopLaunchBuildPlan(
       // Run unsigned, as the app itself is here: a bundled sidecar's addons are left as installed.
       ...await desktopIncludeArgs(scriptUrl, input.os, input.appEntry ?? input.entry, {
         signNativeCode: false,
+        outDir: input.dev ? null : outDir,
       }),
       ...await desktopNpmArgs(scriptUrl),
       // The host's engine, as the runtime was fetched for (a per-OS `desktop.backend`).
@@ -592,9 +596,7 @@ export async function desktopLaunchBuildPlan(
     iconArgs: await desktopIconArgs(scriptUrl, input.os),
     includeOut: !input.dev,
     // The export the app serves: `out` for a root entry, beside a nested one.
-    ...(input.dev
-      ? {}
-      : { outDir: await desktopEntryOutDir(input.projectDir, input.appEntry ?? input.entry) }),
+    ...(outDir === undefined ? {} : { outDir }),
     netHosts: input.netHosts,
     ...(input.configArgs ? { configArgs: input.configArgs } : {}),
     output,

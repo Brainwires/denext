@@ -30,7 +30,7 @@ import {
 } from "../src/navigation/history-source.ts";
 import { useStackNavigation } from "../src/navigation/stack-layout.ts";
 import { attachEdgeSwipe, StackView } from "../src/navigation/stack-view.ts";
-import { lockAxis, releaseSwipe } from "../src/navigation/gesture.ts";
+import { lockAxis, releaseSwipe } from "@denext/mobile/gestures/gesture";
 
 // deno-lint-ignore no-explicit-any
 type Any = any;

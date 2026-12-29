@@ -4,16 +4,16 @@
 // without alwaysOnTop), and cascading close with `onClosed` delivery before app exit.
 
 import { assertEquals, assertRejects, assertThrows } from "@std/assert";
-import { createWindowController } from "../src/desktop/caps/window.ts";
-import { type DesktopCapCtx, DesktopCapError } from "../src/desktop/extension.ts";
-import type { DesktopAppApi } from "../src/desktop/launch-events.ts";
+import { createWindowController } from "../packages/desktop/caps/window.ts";
+import { type DesktopCapCtx, DesktopCapError } from "@denext/desktop/extension";
+import type { DesktopAppApi } from "@denext/desktop/launch-events";
 import {
   createWindowRegistry,
   openWindowSettings,
   type RegistryWindow,
-} from "../src/desktop/window-registry.ts";
-import { openWindow } from "../src/desktop/window.ts";
-import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
+} from "@denext/desktop/window-registry";
+import { openWindow } from "@denext/desktop/window";
+import { resetDesktopBridgeForTesting } from "@denext/desktop/bridge-client";
 import { createFakeDesktopRuntime } from "./helpers/desktop-fake-runtime.ts";
 
 class FakeWindow extends EventTarget implements RegistryWindow {

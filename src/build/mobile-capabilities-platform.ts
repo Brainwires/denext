@@ -25,7 +25,7 @@ import {
   withCapacitorConfigValue,
 } from "./capacitor-config.ts";
 import { BACKGROUND_RUNNER_EVENT, BACKGROUND_RUNNER_FILE } from "./background-runner.ts";
-import { BACKGROUND_RUNNER_LABEL } from "../mobile/background.ts";
+import { BACKGROUND_RUNNER_LABEL } from "@denext/mobile/background";
 import { ACCESSIBILITY_INSTALL } from "./mobile-accessibility-install.ts";
 import { CONTEXT_MENU_INSTALL, SYSTEM_ICONS_INSTALL } from "./mobile-context-menu-install.ts";
 import { ENCRYPTED_STORAGE_INSTALL, STORAGE_INSTALL } from "./mobile-storage-install.ts";

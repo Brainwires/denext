@@ -7,27 +7,27 @@
 
 import { assert, assertEquals, assertThrows } from "@std/assert";
 import { join } from "@std/path";
-import type { DesktopCapability, DesktopCapCtx } from "../src/desktop/extension.ts";
-import type { DesktopMenuItem } from "../src/desktop/launch-events.ts";
+import type { DesktopCapability, DesktopCapCtx } from "@denext/desktop/extension";
+import type { DesktopMenuItem } from "@denext/desktop/launch-events";
 import {
   type ActivationPolicy,
   createAppController,
   type DockLike,
   type TrayLike,
-} from "../src/desktop/caps/app.ts";
+} from "../packages/desktop/caps/app.ts";
 import {
   isPrimaryClick,
   parseTrayMouseDetail,
   TRAY_EVENT_TYPES,
   trayCapabilitiesOf,
   trayMouseDetail,
-} from "../src/desktop/tray-events.ts";
-import { startBackendTray } from "../src/desktop/backend-tray.ts";
-import { noDesktopWindows, setUpDesktopWindows } from "../src/desktop/app-windows.ts";
-import { createWindowController } from "../src/desktop/caps/window.ts";
-import type { WindowCapabilities } from "../src/desktop/window.ts";
-import { createWindowRegistry, type RegistryWindow } from "../src/desktop/window-registry.ts";
-import { resolveDesktopAppSettings } from "../src/desktop/window-config.ts";
+} from "@denext/desktop/tray-events";
+import { startBackendTray } from "@denext/desktop/backend-tray";
+import { noDesktopWindows, setUpDesktopWindows } from "@denext/desktop/app-windows";
+import { createWindowController } from "../packages/desktop/caps/window.ts";
+import type { WindowCapabilities } from "@denext/desktop/window";
+import { createWindowRegistry, type RegistryWindow } from "@denext/desktop/window-registry";
+import { resolveDesktopAppSettings } from "@denext/desktop/window-config";
 import {
   desktopActivationPolicy,
   laufeyLaunchEnv,
@@ -44,15 +44,15 @@ import {
   getActivationPolicy,
   getTray,
   setActivationPolicy,
-} from "../src/desktop/app.ts";
-import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
+} from "@denext/desktop/app";
+import { resetDesktopBridgeForTesting } from "@denext/desktop/bridge-client";
 import {
   createFakeDesktopRuntime,
   type FakeMethod,
   until,
 } from "./helpers/desktop-fake-runtime.ts";
 import { fakePlugin, inShell, withGlobals } from "./helpers/mobile-fakes.ts";
-import { speak, stopSpeaking } from "../src/mobile/speech.ts";
+import { speak, stopSpeaking } from "../packages/mobile/speech.ts";
 
 /** A handler context for window `windowId`. */
 const ctxFor = (windowId = "main"): DesktopCapCtx => ({

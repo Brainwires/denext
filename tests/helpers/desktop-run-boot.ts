@@ -9,7 +9,7 @@ import {
   runDesktop,
   type RunDesktopOptions,
 } from "../../src/build/desktop.ts";
-import type { DesktopServeInfo } from "../../src/desktop/transport.ts";
+import type { DesktopServeInfo } from "@denext/desktop/transport";
 import { withDenoProps } from "./deno-stub.ts";
 
 /** The per-launch token header. */

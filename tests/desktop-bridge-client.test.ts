@@ -14,7 +14,7 @@ import {
   setDesktopStreamTimingForTesting,
   subscribeDesktopEvent,
   TOKEN_HEADER,
-} from "../src/desktop/bridge-client.ts";
+} from "@denext/desktop/bridge-client";
 import {
   createFakeDesktopRuntime,
   FAKE_ORIGIN,
@@ -340,4 +340,10 @@ Deno.test("events: the stream reconnects at once on `online`, and on becoming vi
     if (prevDocument === undefined) delete g.document;
     else g.document = prevDocument;
   }
+});
+
+Deno.test("register-bridge: loadDesktopClient lazily loads src/desktop/client.ts", async () => {
+  const { loadDesktopClient } = await import("@denext/mobile/desktop-branch");
+  const mod = await loadDesktopClient();
+  assertEquals(typeof mod.desktopExtension, "function");
 });

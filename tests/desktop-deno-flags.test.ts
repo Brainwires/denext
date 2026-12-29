@@ -5,7 +5,7 @@
 
 import { assert, assertEquals, assertStringIncludes, assertThrows } from "@std/assert";
 import { join, toFileUrl } from "@std/path";
-import { desktopDenoFlagError, desktopDenoFlags } from "../src/desktop/deno-flags.ts";
+import { desktopDenoFlagError, desktopDenoFlags } from "@denext/desktop/deno-flags";
 import { desktopDenoFlagArgs } from "../src/build/desktop-deno-flags.ts";
 import { desktopNpmArgsFor } from "../src/build/desktop-capabilities.ts";
 import { desktopBundleCommand } from "../src/build/desktop-package-script.ts";

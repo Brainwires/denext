@@ -23,18 +23,26 @@ const ASSET_NAMESPACE = "denext-sqlite-wasm-asset";
 /** The prefix the generated module imports each engine file under. */
 const ASSET_PREFIX = "denext-sqlite-wasm-asset:";
 
+/** Importer paths inside `@denext/mobile` (workspace, legacy `src/mobile/`, or published JSR URL). */
+const MOBILE_IMPORTER = /\/(?:src|packages)\/mobile\/|\/@denext\/mobile\/[^/]+\//;
+
+/** Resolved pathnames pointing to `@denext/mobile`'s `sqlite-wasm.ts` bridge module. */
+const MOBILE_SQLITE_WASM =
+  /(?:\/(?:src|packages)\/mobile|\/@denext\/mobile\/[^/]+)\/sqlite-wasm\.ts$/;
+
 /**
  * Whether an import of `path` from `importer` is the capability's engine bridge
- * (`src/mobile/sqlite-wasm.ts`), which the prebuild leaves external.
+ * (`packages/mobile/sqlite-wasm.ts` or JSR `/@denext/mobile/<ver>/sqlite-wasm.ts`), which the
+ * prebuild leaves external.
  *
  * @param path The import path as written.
  * @param importer The importing module (a path or URL).
  */
 export function isSqliteWasmBridgeImport(path: string, importer: string): boolean {
-  if (!path.endsWith("sqlite-wasm.ts") || !importer.includes("/src/mobile/")) return false;
+  if (!path.endsWith("sqlite-wasm.ts") || !MOBILE_IMPORTER.test(importer)) return false;
   try {
     const base = /^[a-z][a-z0-9+.-]*:\/\//i.test(importer) ? importer : toFileUrl(importer).href;
-    return new URL(path, base).pathname.endsWith("/src/mobile/sqlite-wasm.ts");
+    return MOBILE_SQLITE_WASM.test(new URL(path, base).pathname);
   } catch {
     return false;
   }

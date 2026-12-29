@@ -5,9 +5,9 @@
 
 import { assert, assertEquals } from "@std/assert";
 import { nativeSession, type NativeSessionStorage } from "../src/runtime/native-session.ts";
-import { secureStore } from "../src/mobile/secure-store.ts";
-import type { OtaCheckOptions } from "../src/mobile/ota.ts";
-import { promptStoreUpdate } from "../src/mobile/app-update.ts";
+import { secureStore } from "@denext/mobile/secure-store";
+import type { OtaCheckOptions } from "@denext/mobile/ota";
+import { promptStoreUpdate } from "../packages/mobile/app-update.ts";
 
 Deno.test("secureStore is a NativeSessionStorage as is", () => {
   const storage: NativeSessionStorage = secureStore;

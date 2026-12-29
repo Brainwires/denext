@@ -15,7 +15,7 @@ import {
   verifyLeanProject,
 } from "../packages/lean/verify.ts";
 import { cloneForwardHeaders } from "../src/server/response-headers.ts";
-import { uiOriginAllowed } from "../src/ui/security.ts";
+import { uiOriginAllowed } from "../packages/ui/security.ts";
 import { safeEntryPath, symlinkStaysInside } from "../src/build/safe-extract.ts";
 import { sameOriginUpgrade, verifyOrigin } from "../src/server/origin-check.ts";
 import { compareSpecificity, type Segment, type SegmentKind } from "../src/router/segments.ts";
@@ -27,7 +27,7 @@ import {
   generateEd25519KeyPair,
   signDeltaPatch,
   verifyDeltaPatchSignature,
-} from "../src/desktop/updater-delta.ts";
+} from "@denext/desktop/updater-delta";
 import {
   BINARY_FRAME_TYPES,
   type BinaryFrameMeta,
@@ -36,7 +36,7 @@ import {
   createInProcessBinaryTransportPair,
   decodeBinaryFrame,
   encodeBinaryFrame,
-} from "../src/desktop/binary-channel.ts";
+} from "@denext/desktop/binary-channel";
 
 const FETCH_DECODES_DEFLATE = typeof Deno !== "undefined" &&
   /-denext\.(?:[2-9]\d|1[7-9]|[1-9]\d{2,})\b/.test(Deno.version?.deno ?? "");

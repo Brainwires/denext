@@ -56,6 +56,8 @@ const CONFIG_TYPE_SOURCES = [
   fromFileUrl(new URL("../src/cli/command.ts", import.meta.url)),
   // `deploy` (`DeployConfig` / `DeployAdapter`).
   fromFileUrl(new URL("../src/deploy/adapter.ts", import.meta.url)),
+  // `desktop` capability, backend, window-level & proxy config interfaces (`@denext/desktop`).
+  fromFileUrl(new URL("../packages/desktop/config-types.ts", import.meta.url)),
 ];
 /** Output: the import-free runtime key list. */
 export const KEYS_OUT = `${ROOT}src/server/config-keys.generated.ts`;
@@ -92,9 +94,14 @@ function closeMediaCaptureOptions(properties: Record<string, Schema>): void {
   }
 }
 
+/** Bare workspace specifiers whose types are docced in `CONFIG_TYPE_SOURCES` and owned by the schema. */
+const ALLOWED_CONFIG_SPECIFIERS: ReadonlySet<string> = new Set([
+  "@denext/desktop/config-types",
+]);
+
 /** The JSON Schema document for `DenextConfig` (unformatted JSON text). */
 export function renderSchema(table: SymbolTable): string {
-  const ctx: SchemaContext = { table, stack: [] };
+  const ctx: SchemaContext = { table, stack: [], allowedSpecifiers: ALLOWED_CONFIG_SPECIFIERS };
   const root = interfaceSchema("DenextConfig", ctx);
   const properties = root.properties as Record<string, Schema>;
   // Closed exactly where the runtime validator warns on unknown keys (config-validate.ts).
@@ -174,7 +181,10 @@ export async function generate(): Promise<
   const table = symbolTable(configDoc);
   for (const extraDoc of extraDocs) {
     for (const [name, decl] of symbolTable(extraDoc)) {
-      if (!table.has(name)) table.set(name, decl);
+      const existing = table.get(name);
+      if (!existing || existing.kind === "import" || existing.kind === "reference") {
+        table.set(name, decl);
+      }
     }
   }
   const keys = renderKeysModule(

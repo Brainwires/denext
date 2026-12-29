@@ -17,7 +17,7 @@
 // needs more). Anything else that writes a command file into `<dir>/queue/` drives it too.
 
 import { join, resolve } from "@std/path";
-import { desktopAppDirs } from "../../../src/desktop/app-dirs.ts";
+import { desktopAppDirs } from "../../../packages/desktop/app-dirs.ts";
 import {
   DRIVE_COMMANDS,
   DRIVE_FILE,

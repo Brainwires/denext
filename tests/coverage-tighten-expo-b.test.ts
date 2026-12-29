@@ -39,8 +39,8 @@ import * as Sharing from "../src/expo/sharing.ts";
 import * as Speech from "../src/expo/speech.ts";
 import * as VideoThumbnails from "../src/expo/video-thumbnails.ts";
 import * as WebBrowser from "../src/expo/web-browser.ts";
-import { AUTH_SESSION_WINDOW } from "../src/mobile/auth-session.ts";
-import { CodedError } from "../src/expo/internal/common.ts";
+import { AUTH_SESSION_WINDOW } from "@denext/mobile/auth-session";
+import { CodedError } from "../packages/expo/internal/common.ts";
 import {
   type Any,
   fakePlugin,

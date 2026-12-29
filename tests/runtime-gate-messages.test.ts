@@ -26,7 +26,7 @@ const ALLOWLIST: { path: string; line: string; why: string }[] = [
   // A maintainer's pin-consistency check (scripts/desktop-pin-runtime.ts runs it when the pin
   // moves): it tells whoever moves the runtime pin which constant to fix, by name and value.
   {
-    path: "src/build/deno-version.ts",
+    path: "packages/runtime/deno-version.ts",
     line: "`(${FIRST_MEDIA_CAPTURE_RUNTIME}) but records laufey API ${",
     why: "maintainer-only pin check naming the constant to move",
   },

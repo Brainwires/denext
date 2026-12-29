@@ -15,7 +15,7 @@ import {
   SELECTION_CLASS,
   TEXT_INPUT_CLASS,
   textInputProps,
-} from "../src/react-native/text-input.ts";
+} from "../packages/react-native/text-input.ts";
 import { makeDom } from "./helpers/dom.ts";
 import { withGlobals } from "./helpers/mobile-fakes.ts";
 

@@ -4,7 +4,7 @@
 // under the keyboard inside its ScrollView.
 
 import { assertEquals } from "@std/assert";
-import { joinFocusedFieldReveal, revealFocusedField } from "../src/mobile/keyboard-reveal.ts";
+import { joinFocusedFieldReveal, revealFocusedField } from "../packages/mobile/keyboard-reveal.ts";
 
 // deno-lint-ignore no-explicit-any
 type Any = any;

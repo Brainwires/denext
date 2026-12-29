@@ -19,7 +19,7 @@ import { renderDockerfile } from "../src/build/docker-template.ts";
 import { childPermissionFlags, directionalNetFlags } from "../src/cli/run-verb.ts";
 import { validateDenextConfig } from "../src/server/config-validate.ts";
 import type { DenextConfig } from "../src/server/config.ts";
-import { sidecarListError } from "../src/desktop/sidecar.ts";
+import { sidecarListError } from "@denext/desktop/sidecar";
 
 Deno.test("netSplitFlags / splitNetFlag: the bare --allow-net becomes the pair, nothing else", () => {
   assertEquals(netSplitFlags(undefined, undefined), ["--allow-net-connect", "--allow-net-listen"]);

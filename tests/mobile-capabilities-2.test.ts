@@ -21,8 +21,8 @@ import {
   useQuickAction,
   writeFile,
 } from "../src/mobile/mod.ts";
-import { resetQuickActionsForTesting } from "../src/mobile/quick-actions.ts";
-import { base64ToBytes, bytesToBase64 } from "../src/mobile/base64.ts";
+import { resetQuickActionsForTesting } from "@denext/mobile/quick-actions";
+import { base64ToBytes, bytesToBase64 } from "@denext/runtime/base64";
 
 // deno-lint-ignore no-explicit-any
 type Any = any;

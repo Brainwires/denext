@@ -83,8 +83,8 @@ export interface ExpoShim {
  */
 export type ExpoShims = Readonly<Record<string, ExpoShim>>;
 
-/** `src/expo/manifest.ts`, repo-root-relative. Read-only — a peer owns this file. */
-export const EXPO_MANIFEST_REL = "src/expo/manifest.ts";
+/** `packages/expo/manifest.ts`, repo-root-relative. */
+export const EXPO_MANIFEST_REL = "packages/expo/manifest.ts";
 
 /**
  * Load `EXPO_SHIMS` from `src/expo/manifest.ts`, or `null` when the manifest does not
@@ -103,9 +103,9 @@ export async function loadExpoShims(root: string): Promise<ExpoShims | null> {
   return mod.EXPO_SHIMS ?? null;
 }
 
-/** The `src/expo/<name>.ts` file backing a shim, from its `module` (`"./haptics.ts"`). */
+/** The `packages/expo/<name>.ts` file backing a shim, from its `module` (`"./haptics.ts"`). */
 export function expoDenextFile(shim: ExpoShim): string {
-  return `src/expo/${shim.module.replace(/^\.\//, "")}`;
+  return `packages/expo/${shim.module.replace(/^\.\//, "")}`;
 }
 
 /**

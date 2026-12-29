@@ -29,7 +29,11 @@ import type { VNode, VNodeChildren } from "../jsx/types.ts";
 import { useContext, useEffect, useLayoutEffect, useRef } from "../runtime/hooks.ts";
 import { LayoutSegmentContext } from "../runtime/layout-segments.ts";
 import { getNavigatingHref, navigate, subscribeNavigating } from "../client/navigation.ts";
-import { detectPlatform, ensureViewTransitionRules, VT_NAME } from "./animation.ts";
+import {
+  detectPlatform,
+  ensureViewTransitionRules,
+  VT_NAME,
+} from "@denext/mobile/gestures/animation";
 import { navigationContexts, type StackNavigatorApi, type TabScope } from "./context.ts";
 import {
   ancestorHrefs,
@@ -53,7 +57,11 @@ import { StackView, type StackViewAnimate, type StackViewHandle } from "./stack-
 import { plainLinkHref, stackNavigator, useStackInTab, useStackOwner } from "./stack-owner.ts";
 import { viewTransitionsOn } from "./vt-hold.ts";
 import type { NavigationThemeProps } from "./theme.ts";
-import type { NavigationPlatform, ScreenOptions, StackViewEntry } from "./types.ts";
+import type {
+  NavigationPlatform,
+  ScreenOptions,
+  StackViewEntry,
+} from "@denext/mobile/gestures/types";
 
 /**
  * Props of {@linkcode StackLayout}. `theme` (default `"auto"`: the platform theme inside the

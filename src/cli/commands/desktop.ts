@@ -72,7 +72,7 @@ import {
 import { denoExecutable } from "../../build/bundle.ts";
 import { denoPathEnv } from "../deno-path.ts";
 import { desktopWindowExitHint } from "../../build/desktop-vc-runtime.ts";
-import { desktopDenoFlags } from "../../desktop/deno-flags.ts";
+import { desktopDenoFlags } from "@denext/desktop/deno-flags";
 import {
   desktopAppName,
   desktopWindowsBootstrapBundle,
@@ -86,7 +86,7 @@ import {
   parseInspectRendererAddr,
 } from "../../build/desktop-inspect-renderer.ts";
 import { commandMeta } from "../command-meta.ts";
-import { desktopHeadlessLaunchEnv, withHeadlessLaunchEnv } from "../../desktop/headless.ts";
+import { desktopHeadlessLaunchEnv, withHeadlessLaunchEnv } from "@denext/desktop/headless";
 
 /** The project dir for a `desktop <action> [dir]` invocation (positional[1]). */
 function desktopDir(ctx: CommandContext): string {

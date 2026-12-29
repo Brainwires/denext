@@ -11,7 +11,7 @@ import {
   DB_STATEMENT_TIMEOUT_MS,
   type DbMigration,
   type DbReplies,
-} from "../../ui/database/protocol.ts";
+} from "./protocol.ts";
 import { guardedClient } from "./connection.ts";
 import { assertWritable } from "./tables.ts";
 

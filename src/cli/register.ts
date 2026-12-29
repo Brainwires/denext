@@ -38,6 +38,8 @@ import { dbCommand } from "./commands/db.ts";
 import { migrationCommand } from "./commands/migration.ts";
 import { stackCommand } from "./commands/stack.ts";
 import { deployCommand } from "./commands/deploy.ts";
+import { loginCommand, logoutCommand, whoamiCommand } from "./commands/cloud-auth.ts";
+import { domainsCommand, envCommand, logsCommand } from "./commands/cloud-ops.ts";
 import { genCommand } from "./commands/gen.ts";
 import { makeCompletionsCommand } from "./commands/completions.ts";
 import { makeCommandsCommand } from "./commands/commands.ts";
@@ -50,8 +52,14 @@ export function buildRegistry(): CommandRegistry {
   reg.register(buildCommand);
   reg.register(exportCommand);
   reg.register(startCommand);
-  // Deploy adapters: `denext deploy [prepare]` (Deno's `deno deploy` is `denext deno deploy`).
+  // Deploy adapters & Denext Cloud (`cloud.denext.dev`).
   reg.register(deployCommand);
+  reg.register(loginCommand);
+  reg.register(logoutCommand);
+  reg.register(whoamiCommand);
+  reg.register(envCommand);
+  reg.register(logsCommand);
+  reg.register(domainsCommand);
   reg.register(jobCommand);
   reg.register(routesCommand);
   // Toolchain (deno passthrough). `task` is Deno's `deno task`.

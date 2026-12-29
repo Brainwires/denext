@@ -90,45 +90,7 @@ export interface ViewTransitionInstance {
   new: ViewTransitionPseudoElement;
 }
 
-/**
- * What `<Fragment ref={r}>` puts in `r.current` (React 19.3's `FragmentInstance`): DOM-like
- * methods applied to the Fragment's host children — the nearest elements and text nodes below
- * it, not descending into an element — kept current as children mount and unmount.
- */
-export interface FragmentInstance {
-  /** Remove focus from the active element when it is (or is inside) one of the children. */
-  blur(): void;
-  /** Focus the first focusable element in the fragment (depth first). */
-  focus(focusOptions?: FocusOptions): void;
-  /** Focus the last focusable element in the fragment (depth first). */
-  focusLast(focusOptions?: FocusOptions): void;
-  /** Observe every element child, including ones added later, until `unobserveUsing`. */
-  observeUsing(observer: IntersectionObserver | ResizeObserver): void;
-  /** Stop observing the children with an observer `observeUsing` attached. */
-  unobserveUsing(observer: IntersectionObserver | ResizeObserver): void;
-  /** The client rects of every child, in order (a text child's through a `Range`). */
-  getClientRects(): DOMRect[];
-  /** The parent host's root node; the instance itself once its parent is gone. */
-  getRootNode(getRootNodeOptions?: GetRootNodeOptions): Document | ShadowRoot | FragmentInstance;
-  /** Add a listener to every child, including ones added later (`once` / `signal` are per fragment). */
-  addEventListener(
-    type: string,
-    listener: EventListenerOrEventListenerObject,
-    optionsOrUseCapture?: boolean | AddEventListenerOptions,
-  ): void;
-  /** Remove a listener `addEventListener` added (matched by type, listener and capture). */
-  removeEventListener(
-    type: string,
-    listener: EventListenerOrEventListenerObject,
-    optionsOrUseCapture?: boolean | EventListenerOptions,
-  ): void;
-  /** Dispatch `event` from the fragment's position: its own listeners, then up from the parent. */
-  dispatchEvent(event: Event): boolean;
-  /** `Node.compareDocumentPosition`, with the fragment's children standing for the fragment. */
-  compareDocumentPosition(otherNode: Node): number;
-  /** Scroll the children (or, with none, the nearest sibling or parent) into view. */
-  scrollIntoView(alignToTop?: boolean): void;
-}
+export type { FragmentInstance } from "@denext/runtime/jsx-types";
 
 /** A `<ViewTransition>`'s honored config, JSON-encoded into {@link DNX_VT_ATTR} on its host child. */
 export interface ViewTransitionMarker {
@@ -351,6 +313,23 @@ function expand(el: VNode, props: Record<PropertyKey, unknown>, scope: VTScope):
   };
 }
 
+/** Whether `type` is a direct host element or non-expandable component leaf. */
+function isDirectMarkTarget(type: unknown): boolean {
+  return typeof type === "string" || (isComponentType(type) && !expandable(type));
+}
+
+/** Mark the children and fallback of a transparent container (Fragment / Suspense / portal). */
+function markTransparentContainer(
+  el: VNode,
+  props: Record<PropertyKey, unknown>,
+  scope: VTScope,
+): VNode {
+  const next = { ...props };
+  if ("children" in props) next.children = markHosts(props.children as VNodeChildren, scope);
+  if (props.fallback != null) next.fallback = markHosts(props.fallback as VNodeChildren, scope);
+  return withProps(el, next);
+}
+
 /**
  * Mark the nearest host nodes of `children` with the boundary's config (React's
  * `applyViewTransitionToHostInstances`): a host element takes the attribute and is not entered;
@@ -364,17 +343,13 @@ function markHosts(children: VNodeChildren, scope: VTScope): VNodeChildren {
   const el = children as VNode;
   const { type } = el;
   const props = (el.props ?? {}) as Record<PropertyKey, unknown>;
-  if (typeof type === "string" || (isComponentType(type) && !expandable(type))) {
+  if (isDirectMarkTarget(type)) {
     scope.tail = null;
     return markHost(el, props, scope);
   }
   if (type === ViewTransition) return el;
   if (expandable(type)) return expand(el, props, scope);
-  // Fragment / Suspense / Activity / provider / portal: their content is this boundary's.
-  const next = { ...props };
-  if ("children" in props) next.children = markHosts(props.children as VNodeChildren, scope);
-  if (props.fallback != null) next.fallback = markHosts(props.fallback as VNodeChildren, scope);
-  return withProps(el, next);
+  return markTransparentContainer(el, props, scope);
 }
 
 /**
@@ -551,14 +526,14 @@ export function cache<A extends unknown[], R>(fn: (...args: A) => R): (...args: 
     return r;
   };
 
-  /** The child node for one argument, created on first sight. */
-  const childFor = (node: Node, arg: unknown, persistent: boolean): Node => {
-    if (typeof arg === "object" && arg !== null || typeof arg === "function") {
-      node.objects ??= new WeakMap<object, Node>();
-      let next = node.objects.get(arg as object);
-      if (!next) node.objects.set(arg as object, next = newNode());
-      return next;
-    }
+  const objectChild = (node: Node, arg: object): Node => {
+    node.objects ??= new WeakMap<object, Node>();
+    let next = node.objects.get(arg);
+    if (!next) node.objects.set(arg, next = newNode());
+    return next;
+  };
+
+  const primitiveChild = (node: Node, arg: unknown, persistent: boolean): Node => {
     const primitives = node.primitives ??= new Map<unknown, Node>();
     let next = primitives.get(arg);
     if (!next) {
@@ -573,6 +548,12 @@ export function cache<A extends unknown[], R>(fn: (...args: A) => R): (...args: 
     }
     return next;
   };
+
+  /** The child node for one argument, created on first sight. */
+  const childFor = (node: Node, arg: unknown, persistent: boolean): Node =>
+    (typeof arg === "object" && arg !== null) || typeof arg === "function"
+      ? objectChild(node, arg as object)
+      : primitiveChild(node, arg, persistent);
 
   return (...args: A): R => {
     const root = rootFor();

@@ -37,7 +37,7 @@ import {
   desktopPermissionsMode,
   desktopPermissionsProblem,
   strictPermissionsSidecarError,
-} from "../src/desktop/permissions-mode.ts";
+} from "@denext/desktop/permissions-mode";
 import { validateDenextConfig } from "../src/server/config-validate.ts";
 import type { DenextConfig } from "../src/server/config.ts";
 

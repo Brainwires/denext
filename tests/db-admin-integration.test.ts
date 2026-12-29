@@ -30,12 +30,12 @@ import type {
   DbReply,
   DbRequest,
   DbSuccess,
-} from "../src/ui/database/protocol.ts";
+} from "../src/cli/db-admin/protocol.ts";
 import { postgresEnvironment as environment } from "./helpers/postgres-env.ts";
 import { verifyPassword } from "../src/server/password.ts";
 import { isBanned } from "../packages/auth/src/ban.ts";
-import { startUiServer } from "../src/ui/server.ts";
-import { UI_CSRF_HEADER } from "../src/ui/security.ts";
+import { startUiServer } from "../packages/ui/server.ts";
+import { UI_CSRF_HEADER } from "../packages/ui/security.ts";
 import { uiHandshake } from "./helpers/ui-session.ts";
 
 const URL_ = Deno.env.get("DENEXT_TEST_POSTGRES_URL") || undefined;

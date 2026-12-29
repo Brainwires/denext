@@ -193,6 +193,7 @@ Deno.test("cli db command: moduleDir, DB_ACTIONS wrappers, and run dispatch", as
     assertEquals(dbCommand.moduleDir!(ctxOf({ global: { cwd: dir } })), resolve(dir));
 
     assertEquals(Object.keys(DB_ACTIONS).sort(), [
+      "backup",
       "diff",
       "dump",
       "inspect",
@@ -202,8 +203,10 @@ Deno.test("cli db command: moduleDir, DB_ACTIONS wrappers, and run dispatch", as
       "pull",
       "push",
       "reset",
+      "restore",
       "rollback",
       "seed",
+      "snapshots",
       "status",
       "test",
       "types",

@@ -14,7 +14,7 @@ import * as SwiftUIModifiers from "../src/expo/ui-swift-ui-modifiers.ts";
 import * as Compose from "../src/expo/ui-jetpack-compose.ts";
 import * as ComposeModifiers from "../src/expo/ui-jetpack-compose-modifiers.ts";
 import * as Notifications from "../src/expo/notifications.ts";
-import { resetNativeViewWarningsForTesting } from "../src/expo/internal/native-view.ts";
+import { resetNativeViewWarningsForTesting } from "../packages/expo/internal/native-view.ts";
 import { type Any, fakePlugin, inShell, mount, withGlobals } from "./helpers/mobile-fakes.ts";
 
 /** Let promise callbacks and timers run, then commit what they scheduled. */

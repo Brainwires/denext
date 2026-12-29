@@ -11,7 +11,10 @@
 // tests/integration/cli-binary-smoke.test.ts runs the verbs that read these from a real binary.
 
 /** Modules the CLI imports through computed specifiers (embedded as modules). */
-export const CLI_LAZY_MODULES: readonly string[] = ["src/cli/lazy-modules.generated.ts"];
+export const CLI_LAZY_MODULES: readonly string[] = [
+  "src/cli/lazy-modules.generated.ts",
+  "packages/ui/mod.ts",
+];
 
 /**
  * Framework files the CLI reads as data at run time, in its own process, from a compiled binary:

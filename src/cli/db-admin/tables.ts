@@ -12,7 +12,7 @@ import {
   type DbReplies,
   type DbStatement,
   type DbTableInfo,
-} from "../../ui/database/protocol.ts";
+} from "./protocol.ts";
 import {
   cursorAfter,
   DbSqlError,
@@ -21,7 +21,7 @@ import {
   selectPage,
   selectRow,
   updateRow,
-} from "../../ui/database/sql.ts";
+} from "./sql.ts";
 import { authTables, listPolicies, listTables, tableInfo } from "./catalog.ts";
 import { inTransaction } from "./connection.ts";
 

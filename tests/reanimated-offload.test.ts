@@ -26,7 +26,7 @@ import {
   tagAnimation,
   trackMutable,
   valueAt,
-} from "../src/react-native/animation/offload.ts";
+} from "../packages/react-native/animation/offload.ts";
 
 const RA = "/app/node_modules/react-native-reanimated/lib/module/";
 

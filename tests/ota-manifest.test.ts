@@ -17,7 +17,7 @@ import {
   otaManifestVersion,
   otaSignaturePayload,
   sha256Hex,
-} from "../src/mobile/ota-manifest.ts";
+} from "@denext/mobile/ota-manifest";
 import {
   collectOtaManifest,
   defaultOtaExpiry,
@@ -258,6 +258,9 @@ Deno.test("denext ota: --required and --notes are declared flags", () => {
       ["app-id", "string"],
       ["dir", "string"],
       ["force", "boolean"],
+      ["cloud", "boolean"],
+      ["app", "string"],
+      ["version", "string"],
       ["channel", "string"],
       ["release", "string"],
       ["to", "string"],

@@ -6,6 +6,8 @@
 
 import "./commands/analyze.ts";
 import "./commands/audit.ts";
+import "./commands/cloud-auth.ts";
+import "./commands/cloud-ops.ts";
 import "./commands/commands.ts";
 import "./commands/completions.ts";
 import "./commands/crash-report.ts";

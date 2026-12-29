@@ -15,9 +15,9 @@
 
 import { resolve } from "@std/path";
 import { denoExecutable } from "../build/deno-executable.ts";
-import { uiChildInvocation } from "../ui/proc.ts";
-import { deriveCsrf, UI_COOKIE, UI_CSRF_HEADER } from "../ui/security.ts";
-import { panelOf, UI_PANELS, type UiPanel } from "../ui/panels.ts";
+import { uiChildInvocation } from "../cli/proc.ts";
+import { deriveCsrf, UI_COOKIE, UI_CSRF_HEADER } from "../cli/ui-wire.ts";
+import { panelOf, UI_PANELS, type UiPanel } from "../cli/ui-panels.ts";
 import type { Tool } from "./tools.ts";
 
 /** How `denext mcp` launches the UI (`--ui-read-only`, `--ui-offline`). */

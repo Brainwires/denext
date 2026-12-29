@@ -45,6 +45,8 @@ export class FormValueError extends Error {
   readonly field: string;
 
   /**
+   * Build the form validation error.
+   *
    * @param field The field name.
    * @param message What is wrong with the posted value.
    */

@@ -11,7 +11,7 @@ import { h } from "../src/jsx/jsx-runtime.ts";
 import { FakeElement, makeDom } from "./helpers/dom.ts";
 import { StackView } from "../src/navigation/stack-view.ts";
 import { focusScreen, mayMoveFocus } from "../src/navigation/focus.ts";
-import type { StackViewEntry } from "../src/navigation/types.ts";
+import type { StackViewEntry } from "@denext/mobile/gestures/types";
 
 // deno-lint-ignore no-explicit-any
 type Any = any;

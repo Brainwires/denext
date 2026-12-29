@@ -5,7 +5,7 @@
 // reads it back with `...commandMeta("<verb>")` (src/cli/command-meta.ts).
 
 import type { CommandMeta } from "../../lazy-command.ts";
-import { DEFAULT_UI_PORT } from "../../../ui/server.ts";
+import { DEFAULT_UI_PORT } from "../../ui-wire.ts";
 
 /** `denext ui`. */
 export const uiMeta: CommandMeta = {

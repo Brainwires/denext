@@ -12,16 +12,16 @@ import {
   type OtaManifest,
   otaPlatformMismatch,
   sha256Hex,
-} from "../src/mobile/ota-manifest.ts";
+} from "@denext/mobile/ota-manifest";
 import { writeOtaManifest, writePlatformStamp } from "../src/build/ota-manifest.ts";
 import { generateOtaKeyPair, importOtaSigningKey } from "../src/build/ota-signing.ts";
 import { createOtaHandler } from "../src/server/ota-handler.ts";
-import { checkForUiUpdate, resetOtaStampForTesting } from "../src/mobile/ota.ts";
+import { checkForUiUpdate, resetOtaStampForTesting } from "@denext/mobile/ota";
 import {
   checkForDesktopUpdate,
   DesktopUpdateError,
   prepareDesktopUpdate,
-} from "../src/desktop/updater.ts";
+} from "@denext/desktop/updater";
 import { walk } from "@std/fs";
 import { buildRegistry } from "../src/cli/register.ts";
 

@@ -13,7 +13,7 @@ import {
   listBackgroundTaskFiles,
 } from "../src/build/background-runner.ts";
 import { writeMobileExportExtras } from "../src/build/mobile-export-extras.ts";
-import { defineBackgroundTask } from "../src/mobile/background.ts";
+import { defineBackgroundTask } from "@denext/mobile/background";
 
 // deno-lint-ignore no-explicit-any
 type Any = any;

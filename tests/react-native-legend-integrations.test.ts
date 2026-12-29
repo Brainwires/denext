@@ -8,15 +8,15 @@ import { act, render } from "../src/testing/mod.ts";
 import { h } from "../src/jsx/jsx-runtime.ts";
 import type { VNode, VNodeChild } from "../src/jsx/types.ts";
 import { useMemo, useRef } from "../src/runtime/hooks.ts";
-import type { ListPrimitives } from "../src/react-native/lists/types.ts";
+import type { ListPrimitives } from "../packages/react-native/lists/types.ts";
 import {
   createLegendList,
   internal,
   legendKeyboardExports,
   type LegendListRef,
   legendReanimatedExports,
-} from "../src/react-native/legend-list.ts";
-import type { SharedValueLike } from "../src/react-native/lists/legend-integrations.ts";
+} from "@denext/react-native/legend-list";
+import type { SharedValueLike } from "../packages/react-native/lists/legend-integrations.ts";
 import { all } from "./helpers/virtual-list.ts";
 import { fakeViewport, frameQueue, withGlobals } from "./helpers/mobile-fakes.ts";
 

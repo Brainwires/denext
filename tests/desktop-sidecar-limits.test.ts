@@ -20,7 +20,7 @@ import {
   type SidecarResourceLimits,
   type SidecarResourceUsage,
   type SidecarStatus,
-} from "../src/desktop/sidecar.ts";
+} from "@denext/desktop/sidecar";
 import {
   type CpuDeltaSample,
   denoFlagsWithMemoryLimit,
@@ -36,7 +36,7 @@ import {
   SIDECAR_LIMIT_DEFAULTS,
   sidecarLimitsError,
   v8HeapFlagForMemoryLimit,
-} from "../src/desktop/sidecar-limits.ts";
+} from "../packages/desktop/sidecar-limits.ts";
 import {
   createSidecarSupervisor,
   type SidecarClock,
@@ -44,14 +44,14 @@ import {
   type SidecarLaunchContext,
   type SidecarLauncher,
   type SidecarTimer,
-} from "../src/desktop/sidecar-supervisor.ts";
-import { createSidecarHost } from "../src/desktop/sidecar-host.ts";
+} from "@denext/desktop/sidecar-supervisor";
+import { createSidecarHost } from "@denext/desktop/sidecar-host";
 import {
   childBaseWithMemoryLimit,
   execSidecarLauncher,
   workerSidecarLauncher,
-} from "../src/desktop/sidecar-launch.ts";
-import type { SidecarChildBase } from "../src/desktop/sidecar-child.ts";
+} from "../packages/desktop/sidecar-launch.ts";
+import type { SidecarChildBase } from "@denext/desktop/sidecar-child";
 
 // ── Test helpers ─────────────────────────────────────────────────────────────────────────────
 

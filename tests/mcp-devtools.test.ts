@@ -32,7 +32,7 @@ import {
 } from "../src/client/devtools-inspect-sink.ts";
 import type { DenextDevtoolsApi, InspectNode } from "../src/client/devtools-inspect.ts";
 import { componentTreeText, hookStateText, missText, whyRenderText } from "../src/mcp/devtools.ts";
-import { fetchDevInspect } from "../src/mcp/dev-client.ts";
+import { fetchDevInspect } from "../src/build/dev-client.ts";
 import { runTool, TOOL_GROUPS, TOOLS } from "../src/mcp/tools.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -113,7 +113,7 @@ Deno.test("dev-inspect: the endpoint's path is spelled the same on both sides", 
   // posts to, below, and the MCP client's here.
   assertEquals(DEV_INSPECT_PATH, "/_denext/dev-inspect");
   assertStringIncludes(
-    Deno.readTextFileSync(new URL("../src/mcp/dev-client.ts", import.meta.url)),
+    Deno.readTextFileSync(new URL("../src/build/dev-client.ts", import.meta.url)),
     `const DEV_INSPECT_PATH = "${DEV_INSPECT_PATH}"`,
   );
 });

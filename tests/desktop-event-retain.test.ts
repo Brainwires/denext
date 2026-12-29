@@ -9,13 +9,13 @@
 // tests/desktop-app-caps.test.ts.
 
 import { assert, assertEquals } from "@std/assert";
-import { DesktopEventLog } from "../src/desktop/bridge-events.ts";
-import { createDesktopBridge, type DesktopBridge } from "../src/desktop/bridge.ts";
-import type { DesktopCapability, DesktopExtensionHost } from "../src/desktop/extension.ts";
-import { createAppController } from "../src/desktop/caps/app.ts";
-import { createLaunchRouter } from "../src/desktop/launch-events.ts";
-import { pullQueue } from "../src/desktop/pull.ts";
-import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
+import { DesktopEventLog } from "@denext/desktop/bridge-events";
+import { createDesktopBridge, type DesktopBridge } from "@denext/desktop/bridge";
+import type { DesktopCapability, DesktopExtensionHost } from "@denext/desktop/extension";
+import { createAppController } from "../packages/desktop/caps/app.ts";
+import { createLaunchRouter } from "@denext/desktop/launch-events";
+import { pullQueue } from "../packages/desktop/pull.ts";
+import { resetDesktopBridgeForTesting } from "@denext/desktop/bridge-client";
 import { createFakeDesktopRuntime, until } from "./helpers/desktop-fake-runtime.ts";
 
 const ORIGIN = "http://127.0.0.1:8000";

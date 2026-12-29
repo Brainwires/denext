@@ -10,8 +10,8 @@
 
 import { assert, assertEquals, assertRejects } from "@std/assert";
 import { DatabaseSync } from "node:sqlite";
-import { openSqlite, resetSqliteForTesting, SqliteEncryptionError } from "../src/mobile/sqlite.ts";
-import { resetSqliteWorkerForTesting } from "../src/mobile/sqlite-web.ts";
+import { openSqlite, resetSqliteForTesting, SqliteEncryptionError } from "@denext/mobile/sqlite";
+import { resetSqliteWorkerForTesting } from "@denext/mobile/sqlite-web";
 import * as SQLite from "../src/expo/sqlite.ts";
 
 // deno-lint-ignore no-explicit-any

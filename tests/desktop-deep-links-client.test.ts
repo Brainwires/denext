@@ -11,11 +11,11 @@ import { onDeepLink, onOpenFile, openAuthSession, useOpenFile } from "../src/mob
 import { createRoot, flushSync, setDocument } from "../src/client/reconciler.ts";
 import { h } from "../src/jsx/jsx-runtime.ts";
 import { makeDom } from "./helpers/dom.ts";
-import { resetDeepLinksForTesting } from "../src/mobile/deep-link.ts";
-import { resetOpenFilesForTesting } from "../src/mobile/open-file.ts";
-import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
-import { claimDeepLinkScheme, deepLinkSchemeOwner } from "../src/desktop/client.ts";
-import { usesSchemeCallback } from "../src/desktop/auth-session.ts";
+import { resetDeepLinksForTesting } from "@denext/mobile/deep-link";
+import { resetOpenFilesForTesting } from "../packages/mobile/open-file.ts";
+import { resetDesktopBridgeForTesting } from "@denext/desktop/bridge-client";
+import { claimDeepLinkScheme, deepLinkSchemeOwner } from "@denext/desktop/client";
+import { usesSchemeCallback } from "../packages/desktop/auth-session.ts";
 import {
   createFakeDesktopRuntime,
   type FakeMethod,
@@ -158,7 +158,7 @@ Deno.test("desktop onOpenFile: unsubscribing at once never takes the queue", asy
   await inDesktop({ openFiles: { take: () => (takes++, []) } }, async (rt) => {
     const stop = onOpenFile(() => {});
     stop(); // before the runtime client module has loaded: nothing attaches
-    await import("../src/desktop/native.ts"); // the module the subscription was waiting for
+    await import("../packages/desktop/native.ts"); // the module the subscription was waiting for
     await rt.settled();
     rt.emit("openFiles", "available", null);
     await rt.settled();

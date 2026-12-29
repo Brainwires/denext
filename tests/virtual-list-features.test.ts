@@ -9,19 +9,19 @@ import { act, render } from "../src/testing/mod.ts";
 import { h } from "../src/jsx/jsx-runtime.ts";
 import type { VNode } from "../src/jsx/types.ts";
 import { renderToString } from "../src/jsx/render-to-string.ts";
-import { useVirtualList } from "../src/client/virtual/use-virtual-list.ts";
-import { useVirtualReorder, type VirtualReorder } from "../src/client/virtual/reorder.ts";
+import { useVirtualList } from "../packages/virtual/use-virtual-list.ts";
+import { useVirtualReorder, type VirtualReorder } from "../packages/virtual/reorder.ts";
 import { useRef } from "../src/runtime/hooks.ts";
-import { VirtualMasonry } from "../src/client/virtual/virtual-masonry.ts";
-import type { VirtualMasonryHandle } from "../src/client/virtual/virtual-masonry.ts";
-import { RefreshControl } from "../src/mobile/refresh-control.ts";
+import { VirtualMasonry } from "../packages/virtual/virtual-masonry.ts";
+import type { VirtualMasonryHandle } from "../packages/virtual/virtual-masonry.ts";
+import { RefreshControl } from "@denext/mobile/refresh-control";
 import type {
   UseVirtualListResult,
   ViewableItemsChanged,
   VirtualListHandle,
   VirtualListProps,
   VirtualListScrollEvent,
-} from "../src/client/virtual/types.ts";
+} from "../packages/virtual/types.ts";
 import { DomEl, fireEventOn } from "../src/testing/dom.ts";
 import { flushSync } from "../src/client/reconciler.ts";
 import { type Any, mount, settle } from "./helpers/mobile-fakes.ts";
@@ -873,7 +873,7 @@ Deno.test("progressive: an unmount while a batch waits for its frame or task lea
   type Handle = ReturnType<typeof realSet>;
   const armed = new Set<Handle>();
   const setTimeout = (fn: () => void, ms?: number): Handle => {
-    const fromList = new Error().stack?.includes("/client/virtual/") === true;
+    const fromList = new Error().stack?.includes("/packages/virtual/") === true;
     const id: Handle = realSet(() => {
       armed.delete(id);
       fn();

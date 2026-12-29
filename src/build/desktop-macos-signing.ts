@@ -448,41 +448,7 @@ export async function desktopMacosSigning(
  * `allow-dyld-environment-variables` and `disable-executable-page-protection`, are left out: V8
  * needs neither, and both widen what can be injected into a signed app.
  */
-export const V8_ENTITLEMENTS: Readonly<Record<string, boolean>> = Object.freeze({
-  "com.apple.security.cs.allow-jit": true,
-  "com.apple.security.cs.allow-unsigned-executable-memory": true,
-  "com.apple.security.cs.disable-library-validation": true,
-});
-
-/**
- * Chromium's per-helper entitlements, keyed by the helper app's suffix: the Renderer and GPU
- * helpers get `allow-jit` (`chrome/app/helper-renderer-entitlements.plist`,
- * `helper-gpu-entitlements.plist`); the Plugin helper gets `allow-unsigned-executable-memory` +
- * `disable-library-validation` (`chrome/app/helper-plugin-entitlements.plist`, as of Chromium
- * 120). The plain and Alerts helpers get none.
- */
-const CEF_HELPER_ENTITLEMENTS: Readonly<Record<string, Readonly<Record<string, boolean>>>> = {
-  Renderer: { "com.apple.security.cs.allow-jit": true },
-  GPU: { "com.apple.security.cs.allow-jit": true },
-  Plugin: {
-    "com.apple.security.cs.allow-unsigned-executable-memory": true,
-    "com.apple.security.cs.disable-library-validation": true,
-  },
-};
-
-/**
- * Chromium's default entitlements for the CEF helper app `path` lies in (`… Helper (Renderer).app`
- * and its executable), or `undefined` for any other code.
- *
- * @param path A Mach-O or bundle path inside a CEF app.
- * @returns The helper's default entitlements, if it is a Renderer, GPU or Plugin helper.
- */
-export function cefHelperEntitlements(
-  path: string,
-): Readonly<Record<string, boolean>> | undefined {
-  const m = path.match(/ Helper \((Renderer|GPU|Plugin)\)\.app(?:\/|$)/);
-  return m ? CEF_HELPER_ENTITLEMENTS[m[1]] : undefined;
-}
+export { cefHelperEntitlements, V8_ENTITLEMENTS } from "./desktop-package-pure.ts";
 
 /** Options for {@linkcode macosSigningEntitlements}. */
 export interface MacosSigningEntitlementsOptions {

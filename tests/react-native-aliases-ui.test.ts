@@ -13,15 +13,15 @@ import {
   WebView,
   webViewDocument,
   type WebViewHandle,
-} from "../src/react-native-compat/webview.ts";
-import { PagerView, type PagerViewHandle } from "../src/react-native-compat/pager-view.ts";
+} from "../packages/react-native/compat/webview.ts";
+import { PagerView, type PagerViewHandle } from "@denext/react-native/compat/pager-view";
 import {
   Drawer,
   type DrawerNavigationCore,
   drawerNavigatorExports,
   getDrawerStatusFromState,
   useDrawerProgress,
-} from "../src/react-native-compat/drawer.ts";
+} from "../packages/react-native/compat/drawer.ts";
 
 // deno-lint-ignore no-explicit-any
 type Any = any;

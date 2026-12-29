@@ -72,8 +72,13 @@ const PLATFORM_SUFFIXES: readonly string[] = [
 /** The source extensions a platform file may have, in probe order. */
 const PLATFORM_SOURCE_EXTS: readonly string[] = [".tsx", ".ts", ".jsx", ".js", ".mjs"];
 
-/** The environment variable a parent sets to choose the export's target (`--platform` wins). */
-export const PLATFORM_ENV = "DENEXT_PLATFORM";
+import {
+  desktopPlatform,
+  DEV_PLATFORM_HEADER,
+  DEV_PLATFORM_PARAM,
+  PLATFORM_ENV,
+} from "./platform-dev-constants.ts";
+export { desktopPlatform, PLATFORM_ENV };
 
 /** How one target resolves platform files. */
 export interface PlatformResolution {
@@ -104,12 +109,6 @@ export function parsePlatform(value: string | undefined, source = "--platform"):
   throw new Error(
     `${source} must be one of ${PLATFORMS.join(", ")} (got ${JSON.stringify(value)})`,
   );
-}
-
-/** The target a Deno Desktop OS packages for (`Deno.build.os` spelling). */
-export function desktopPlatform(os: string): Platform {
-  if (os === "darwin" || os === "macos") return "macos";
-  return os === "windows" ? "windows" : "linux";
 }
 
 /** The suffix family between the OS and `.web`: phones are `.mobile`, the rest `.desktop`. */
@@ -840,15 +839,6 @@ export async function platformFilesReport(
           `add one (or a \`.d.ts\` for extensionless imports)`),
   };
 }
-
-/**
- * The query parameter a shell adds to the dev server URL to name its target
- * (`?__denext_platform=ios`); the dev server pins it in a cookie of the same name.
- */
-export const DEV_PLATFORM_PARAM = "__denext_platform";
-
-/** The request header the desktop dev window's proxy sends on every request (its OS). */
-export const DEV_PLATFORM_HEADER = "x-denext-platform";
 
 /**
  * The target a `denext dev` request resolves platform files for: the desktop proxy's

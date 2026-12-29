@@ -16,7 +16,7 @@ import {
   type DevEvent,
   DevEventLog,
 } from "../src/build/dev-events.ts";
-import { fetchDevState, readDevInfo } from "../src/mcp/dev-client.ts";
+import { fetchDevState, readDevInfo } from "../src/build/dev-client.ts";
 import { llmsFull, llmsIndex } from "../scripts/gen-llms-txt.ts";
 import { join } from "@std/path";
 import { symlinkDir } from "./helpers/symlink.ts";

@@ -16,9 +16,9 @@ import RNPermissions, {
   request,
   requestMultiple,
   RESULTS,
-} from "../src/react-native-compat/permissions.ts";
-import Share, { open, shareSingle, Social } from "../src/react-native-compat/share.ts";
-import * as Keychain from "../src/react-native-compat/keychain.ts";
+} from "../packages/react-native/compat/permissions.ts";
+import Share, { open, shareSingle, Social } from "../packages/react-native/compat/share.ts";
+import * as Keychain from "../packages/react-native/compat/keychain.ts";
 import HapticFeedback, {
   HapticFeedbackTypes,
   impact,
@@ -27,7 +27,7 @@ import HapticFeedback, {
   setEnabled,
   trigger,
   triggerPattern,
-} from "../src/react-native-compat/haptic-feedback.ts";
+} from "../packages/react-native/compat/haptic-feedback.ts";
 import {
   GoogleSignin,
   GoogleSigninButton,
@@ -37,17 +37,19 @@ import {
   isSuccessResponse,
   resetGoogleSigninForTesting,
   statusCodes,
-} from "../src/react-native-compat/google-signin.ts";
+} from "../packages/react-native/compat/google-signin.ts";
 import Purchases, {
   LOG_LEVEL,
   PURCHASES_ERROR_CODE,
   resetPurchasesCompatForTesting,
   UninitializedPurchasesError,
   UnsupportedPlatformError,
-} from "../src/react-native-compat/purchases.ts";
-import ReactNativeBiometrics, { BiometryTypes } from "../src/react-native-compat/biometrics.ts";
-import { resetSocialLoginForTesting } from "../src/mobile/social-login.ts";
-import { resetPurchasesForTesting } from "../src/mobile/purchases.ts";
+} from "../packages/react-native/compat/purchases.ts";
+import ReactNativeBiometrics, {
+  BiometryTypes,
+} from "../packages/react-native/compat/biometrics.ts";
+import { resetSocialLoginForTesting } from "@denext/mobile/social-login";
+import { resetPurchasesForTesting } from "@denext/mobile/purchases";
 import { type Any, fakePlugin, inShell } from "./helpers/mobile-fakes.ts";
 
 const PERMISSION_METHODS = ["checkPermissions", "requestPermissions"];

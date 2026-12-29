@@ -39,16 +39,16 @@ import {
   normalizeDesktopNavigationOrigin,
   originWithoutIdentifierMessage,
   parseDesktopAppOrigin,
-} from "../desktop/app-origin.ts";
+} from "@denext/desktop/app-origin";
 import type { DesktopOs } from "./desktop-capabilities.ts";
 import { parsePlist, type PlistNode, renderPlist } from "./plist-value.ts";
 import { addMacosDockHelper } from "./desktop-dock-helper.ts";
 import { parseOtaPublicKey } from "./ota-signing.ts";
-import { isOtaManifest, OTA_MANIFEST_PATH } from "../mobile/ota-manifest.ts";
+import { isOtaManifest, OTA_MANIFEST_PATH } from "@denext/mobile/ota-manifest";
 import { loadConfigBeside } from "./desktop-config-beside.ts";
 import { desktopBundledLibraryTable } from "./desktop-bundle-libraries.ts";
-import type { BundledLibraryTable } from "../desktop/bundled-libraries.ts";
-import { desktopInitialWindow, resolveDesktopWindowSettings } from "../desktop/window-config.ts";
+import type { BundledLibraryTable } from "@denext/desktop/bundled-libraries";
+import { desktopInitialWindow, resolveDesktopWindowSettings } from "@denext/desktop/window-config";
 import {
   activationPolicyRuntime,
   desktopBakedCapabilitiesRuntime,
@@ -71,12 +71,12 @@ import {
   withMediaUsageDescriptions,
 } from "./desktop-media-capture.ts";
 
-/** Where the runtime looks for the embedded origin + identifier, relative to the project root. */
-export const DESKTOP_APP_CONFIG_FILE = ".deno-desktop/app.json";
-/** The config slice the generated `desktop.ts` imports, relative to the project root. */
-export const DESKTOP_RUNTIME_CONFIG_FILE = ".deno-desktop/config.json";
-/** The webview backend's launch-settings file name. */
-export const LAUFEY_LAUNCH_FILE = "laufey-launch.json";
+import {
+  DESKTOP_APP_CONFIG_FILE,
+  DESKTOP_RUNTIME_CONFIG_FILE,
+  LAUFEY_LAUNCH_FILE,
+} from "./desktop-package-pure.ts";
+export { DESKTOP_APP_CONFIG_FILE, DESKTOP_RUNTIME_CONFIG_FILE };
 
 /** The app's configured origin and identifier (both validated, the origin normalized). */
 export interface DesktopAppIdentity {

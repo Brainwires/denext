@@ -29,17 +29,17 @@ import { sqliteMetaStore } from "../packages/backend/src/storage-meta-sqlite.ts"
 import type { ResolvedBucket, StorageRuntime } from "../packages/backend/src/runtime.ts";
 import { SERVICE_CALLER } from "../packages/backend/src/storage-ops.ts";
 import type { StorageDriver } from "../packages/backend/src/types.ts";
-import { composeSubmit } from "../src/ui/features/docker-compose.ts";
-import type { UiContext } from "../src/ui/html.ts";
-import { NativeViewSlot } from "../src/mobile/native-view.ts";
+import { composeSubmit } from "../packages/ui/features/docker-compose.ts";
+import type { UiContext } from "../packages/ui/html.ts";
+import { NativeViewSlot } from "@denext/mobile/native-view";
 import { StackView } from "../src/navigation/stack-view.ts";
 import { createTabScope, tabPressHandler } from "../src/navigation/tabs.ts";
 import { type HistoryScreen, HistoryStack } from "../src/navigation/history-stack.ts";
 import type { HistorySource } from "../src/navigation/history-source.ts";
 import { Image } from "../src/expo/image.ts";
-import { SwipeableRow } from "../src/client/swipe-row/swipeable-row.ts";
+import { SwipeableRow } from "@denext/mobile/swipe-row";
 import { createDeployContext } from "../src/build/deploy-run.ts";
-import { drawerNavigatorExports } from "../src/react-native-compat/drawer.ts";
+import { drawerNavigatorExports } from "../packages/react-native/compat/drawer.ts";
 import { type FakeElement, makeDom } from "./helpers/dom.ts";
 import { fakePlugin, inShell, settle, withGlobals } from "./helpers/mobile-fakes.ts";
 

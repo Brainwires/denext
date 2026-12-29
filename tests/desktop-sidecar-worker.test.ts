@@ -8,8 +8,8 @@
 import { assert, assertEquals, assertMatch, assertRejects, assertThrows } from "@std/assert";
 import { join, toFileUrl } from "@std/path";
 import { waitFor } from "./helpers/wait-for.ts";
-import { type SidecarDefinition, sidecarDefinitionError } from "../src/desktop/sidecar.ts";
-import { createSidecarHost } from "../src/desktop/sidecar-host.ts";
+import { type SidecarDefinition, sidecarDefinitionError } from "@denext/desktop/sidecar";
+import { createSidecarHost } from "@denext/desktop/sidecar-host";
 import {
   buildWorkerPermissions,
   inProcessWorkerSidecarLauncher,
@@ -25,7 +25,7 @@ import {
   SIDECAR_STOPPED_MESSAGE_TYPE,
   type WorkerMessageTarget,
   type WorkerSidecarBootstrap,
-} from "../src/desktop/sidecar-worker.ts";
+} from "@denext/desktop/sidecar-worker";
 
 /** Absolute file URL to `src/desktop/sidecar-worker.ts` so temp worker scripts can import it. */
 const SIDECAR_WORKER_MODULE_URL = new URL("../src/desktop/sidecar-worker.ts", import.meta.url).href;

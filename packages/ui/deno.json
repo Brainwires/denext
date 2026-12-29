@@ -1,0 +1,51 @@
+{
+  "name": "@denext/ui",
+  "version": "5.4.0",
+  "license": "MIT",
+  "exports": {
+    ".": "./mod.ts"
+  },
+  "imports": {
+    "@denext/denext": "jsr:@denext/denext@5.4.0",
+    "@denext/runtime": "jsr:@denext/runtime@^0.1.0",
+    "@std/encoding": "jsr:@std/encoding@^1.0.0",
+    "@std/fs": "jsr:@std/fs@^1.0.0",
+    "@std/jsonc": "jsr:@std/jsonc@^1.0.0",
+    "@std/path": "jsr:@std/path@^1.0.0"
+  },
+  "denext": {
+    "catalog": {
+      "kind": "library"
+    }
+  },
+  "publish": {
+    "include": [
+      "mod.ts",
+      "app-admin.ts",
+      "assets.packed.ts",
+      "body.ts",
+      "components.ts",
+      "dashboard.ts",
+      "dev-log.ts",
+      "dev-stop.ts",
+      "env-scan.ts",
+      "events.ts",
+      "filter.ts",
+      "html.ts",
+      "layout.ts",
+      "offline.ts",
+      "open.ts",
+      "routes.ts",
+      "security.ts",
+      "server.ts",
+      "tasks.ts",
+      "database/",
+      "features/",
+      "logs/",
+      "README.md",
+      "CHANGELOG.md",
+      "LICENSE",
+      "deno.json"
+    ]
+  }
+}

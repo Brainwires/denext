@@ -22,7 +22,7 @@ import {
   svgComponentSource,
 } from "../src/build/react-native-aliases.ts";
 import { runtimeEntryPoints } from "../src/build/next-compat.ts";
-import { COMMUNITY_ALIASES } from "../src/react-native-compat/manifest.ts";
+import { COMMUNITY_ALIASES } from "@denext/react-native/compat/manifest";
 import type { DenextConfig } from "../src/server/config.ts";
 import { validateDenextConfig } from "../src/server/config-validate.ts";
 
@@ -219,14 +219,14 @@ Deno.test("reactNative aliases: the stand-ins are prebuilt runtime entries; thei
   const runtime = COMMUNITY_ALIASES["react-native-webview"];
   assertEquals(runtime.kind, "runtime");
   const entries = communityRuntimeEntries((rel) => `file:///fw/${rel}`);
-  assertEquals(entries["rn-compat-webview"], "file:///fw/src/react-native-compat/webview.ts");
+  assertEquals(entries["rn-compat-webview"], "file:///fw/packages/react-native/compat/webview.ts");
   assertEquals(
     communityRuntimeFiles()["denext/react-native-compat/webview"],
     "rn-compat-webview.js",
   );
   assertEquals(
     runtimeEntryPoints("file:///fw/")["rn-compat-webview"],
-    "file:///fw/src/react-native-compat/webview.ts",
+    "file:///fw/packages/react-native/compat/webview.ts",
   );
   const kinds = Object.values(COMMUNITY_ALIASES).filter((a) => a.kind === "runtime").length;
   assert(Object.keys(entries).length <= kinds && Object.keys(entries).length > 0);
@@ -234,17 +234,31 @@ Deno.test("reactNative aliases: the stand-ins are prebuilt runtime entries; thei
   assert(
     isCommunityBridgeImport(
       "./internal/react-native.ts",
-      "/fw/src/react-native-compat/webview.ts",
+      "/fw/packages/react-native/compat/webview.ts",
+    ),
+  );
+  assert(
+    isCommunityBridgeImport(
+      "./react-native.ts",
+      "/fw/packages/react-native/compat/internal/view-helpers.ts",
     ),
   );
   assert(
     isCommunityBridgeImport(
       "../internal/react-native.ts",
-      "https://jsr.io/@denext/denext/2.11.0/src/react-native-compat/internal/x.ts",
+      "https://jsr.io/@denext/react-native/0.1.0/compat/internal/x.ts",
+    ),
+  );
+  assert(
+    isCommunityBridgeImport(
+      "./internal/react-native.ts",
+      "/fw/src/react-native-compat/webview.ts",
     ),
   );
   assert(!isCommunityBridgeImport("./internal/react-native.ts", "/fw/src/expo/blur.ts"));
-  assert(!isCommunityBridgeImport("./react-native.ts", "/fw/src/react-native-compat/menu.ts"));
+  assert(
+    !isCommunityBridgeImport("./react-native.ts", "/fw/packages/react-native/compat/menu.ts"),
+  );
 });
 
 Deno.test("reactNative.aliases: a map of known package names to booleans, validated", () => {

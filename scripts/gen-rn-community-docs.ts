@@ -5,7 +5,7 @@
 //   deno run -A scripts/gen-rn-community-docs.ts          # rewrite the table in place
 //   deno run -A scripts/gen-rn-community-docs.ts --check  # exit 1 when it is stale
 
-import { COMMUNITY_ALIASES } from "../src/react-native-compat/manifest.ts";
+import { COMMUNITY_ALIASES } from "@denext/react-native/compat/manifest";
 import {
   markdownTable,
   refreshGeneratedTable,

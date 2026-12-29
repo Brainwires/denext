@@ -8,13 +8,13 @@ import { assertEquals, assertThrows } from "@std/assert";
 import { desktopBuildFlags } from "../src/build/desktop-capabilities.ts";
 import { validateDenextConfig } from "../src/server/config-validate.ts";
 import type { DenextConfig } from "../src/server/config.ts";
-import { sidecarListError } from "../src/desktop/sidecar.ts";
+import { sidecarListError } from "@denext/desktop/sidecar";
 import {
   isDesktopUnixTokenEntry,
   netHostError,
   permissionEntryError,
   permissionListError,
-} from "../src/desktop/permission-entries.ts";
+} from "@denext/desktop/permission-entries";
 import { supportsDesktopUnixToken } from "../src/build/deno-version.ts";
 
 const validate = (config: unknown) => validateDenextConfig(config as DenextConfig);

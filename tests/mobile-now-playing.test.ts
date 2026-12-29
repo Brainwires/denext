@@ -12,7 +12,7 @@ import {
   setAudioSession,
   setNowPlaying,
   useMediaControl,
-} from "../src/mobile/now-playing.ts";
+} from "@denext/mobile/now-playing";
 import {
   type Any,
   fakePlugin,

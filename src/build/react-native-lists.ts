@@ -11,7 +11,7 @@ import {
   LIST_PACKAGES,
   type ListPackage,
   RN_LIST_COMPONENTS,
-} from "../react-native/lists/manifest.ts";
+} from "@denext/react-native/lists/manifest";
 
 /** The prebuilt runtime specifier of the overlay (`src/react-native/mod.ts`). */
 const OVERLAY = "denext/react-native";

@@ -14,8 +14,8 @@ import {
   type DbRequest,
   type DbUserAction,
   maskSecrets,
-} from "../../ui/database/protocol.ts";
-import { DbSqlError } from "../../ui/database/sql.ts";
+} from "./protocol.ts";
+import { DbSqlError } from "./sql.ts";
 import { type AdminConnection, ConnectionError } from "./connection.ts";
 import { migrate, migrationStatus } from "./migrations.ts";
 import {

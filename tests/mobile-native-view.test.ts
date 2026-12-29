@@ -6,8 +6,8 @@
 import { assert, assertEquals, assertRejects } from "@std/assert";
 import { h } from "../src/jsx/jsx-runtime.ts";
 import { NativeViewSlot, useNativeViewSlot } from "../src/mobile/mod.ts";
-import { nativeViewComponent } from "../src/mobile/native-view.ts";
-import { PARK_MS } from "../src/mobile/native-view-park.ts";
+import { nativeViewComponent } from "@denext/mobile/native-view";
+import { PARK_MS } from "../packages/mobile/native-view-park.ts";
 import { hasPendingPassiveEffects } from "../src/client/fiber/commit.ts";
 import {
   clippingAncestors,
@@ -18,7 +18,7 @@ import {
   samplePoints,
   toScreen,
   visiblePart,
-} from "../src/mobile/native-view-geometry.ts";
+} from "@denext/mobile/native-view-geometry";
 import {
   measureSlot,
   nativeViewsPlugin,
@@ -26,7 +26,7 @@ import {
   pageTracker,
   type TrackedSlot,
   type TrackerEnv,
-} from "../src/mobile/native-view-tracker.ts";
+} from "../packages/mobile/native-view-tracker.ts";
 import {
   type Any,
   fakePlugin,
@@ -651,7 +651,7 @@ Deno.test("NativeViewSlot: a remount of the same slot takes the parked view over
 
 Deno.test("registeredTypes: a new page resets the plugin once, before asking for the types", async () => {
   const views = fakePlugin(["types", "reset"], { types: { types: ["video"] } });
-  const { registeredTypes } = await import("../src/mobile/native-view-tracker.ts");
+  const { registeredTypes } = await import("../packages/mobile/native-view-tracker.ts");
   assertEquals(await registeredTypes(views.plugin as Any), ["video"]);
   assertEquals(await registeredTypes(views.plugin as Any), ["video"]);
   assertEquals(views.calls.map(([m]) => m), ["reset", "types"]);

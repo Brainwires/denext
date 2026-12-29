@@ -7,26 +7,26 @@
 // catalog / resolver wiring.
 
 import { assert, assertEquals, assertRejects, assertThrows } from "@std/assert";
-import { systemStatsCapability } from "../src/desktop/caps/system-stats.ts";
-import { createSystemStats, systemStatsError } from "../src/desktop/system-stats.ts";
+import { systemStatsCapability } from "../packages/desktop/caps/system-stats.ts";
+import { createSystemStats, systemStatsError } from "@denext/desktop/system-stats";
 import type {
   DenoSystemStatsApi,
   DenoSystemStatsSampler,
   SystemStats,
-} from "../src/desktop/system-stats-shape.ts";
+} from "../packages/desktop/system-stats-shape.ts";
 import {
   type DesktopCapability,
   type DesktopCapCtx,
   DesktopCapError,
-} from "../src/desktop/extension.ts";
-import type { DesktopAppApi } from "../src/desktop/launch-events.ts";
-import { isDesktopBridgeError, system as pageSystem } from "../src/desktop/client.ts";
+} from "@denext/desktop/extension";
+import type { DesktopAppApi } from "@denext/desktop/launch-events";
+import { isDesktopBridgeError, system as pageSystem } from "@denext/desktop/client";
 import { system as extensionSystem } from "../src/build/desktop.ts";
-import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
+import { resetDesktopBridgeForTesting } from "@denext/desktop/bridge-client";
 import { createFakeDesktopRuntime, until } from "./helpers/desktop-fake-runtime.ts";
 import { DESKTOP_CAPABILITIES, desktopBuildFlags } from "../src/build/desktop-capabilities.ts";
-import { DESKTOP_ADD_CAPABILITY_KEYS } from "../src/desktop/config-types.ts";
-import { resolveDesktopCapabilities } from "../src/desktop/caps/mod.ts";
+import { DESKTOP_ADD_CAPABILITY_KEYS } from "@denext/desktop/config-types";
+import { resolveDesktopCapabilities } from "@denext/desktop/caps/mod";
 
 /** One fake runtime sampler and what was done to it. */
 interface FakeSampler extends DenoSystemStatsSampler {

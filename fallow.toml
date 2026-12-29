@@ -204,7 +204,7 @@ entry = [
   # (`denext/react-native-compat/<name>`, src/build/react-native-aliases.ts) that an app reaches by
   # importing the npm package they stand in for, so each export is that package's public API
   # (the `src/expo/*` shims are entry points through deno.json's exports).
-  "src/react-native-compat/*.ts",
+  "packages/react-native/compat/*.ts",
   # `lists: "denext"`'s DOM list modules (src/build/dom-lists.ts): prebuilt runtime entries
   # (`denext/lists/<name>`) an app reaches by importing the package they stand in for
   # (`@legendapp/list/react`), so each export is that package's public API.
@@ -317,6 +317,10 @@ entry = [
   "packages/lean/oracle.ts",
   "packages/lean/runtime.ts",
   "packages/lean/command.ts",
+  # `@denext/ui`: loaded on demand via `src/cli/ui-package.ts` (computed import) and
+  # `packages/ui/styles.ts` packed by `scripts/gen-packed-texts.ts`.
+  "packages/ui/mod.ts",
+  "packages/ui/styles.ts",
   "bench/realtime-source.ts",
 ]
 
@@ -454,7 +458,16 @@ ignorePatterns = [
 # The scroll bench's web list impls are loaded with `lazy(() => import("./<impl>.tsx"))`
 # (examples/scroll-bench/web/src/impls/index.ts), one chunk per list library; their default
 # exports are reached through that dynamic import.
-dynamicallyLoaded = ["src/build/dev-proxy.ts", "examples/scroll-bench/web/src/impls/*.tsx"]
+#
+# `packages/desktop/native.ts` is loaded dynamically through `packages/desktop/register-bridge.ts` and
+# invoked via the `DesktopNative` structural interface in `packages/mobile/desktop-branch.ts`, which
+# the static graph cannot attribute back to each named export.
+dynamicallyLoaded = [
+  "src/build/desktop-packaging.ts",
+  "src/build/dev-proxy.ts",
+  "packages/desktop/native.ts",
+  "examples/scroll-bench/web/src/impls/*.tsx",
+]
 
 # DOM interface members implemented by the fake-DOM test doubles (tests/helpers/dom.ts,
 # src/testing/dom.ts). The framework invokes them through `Element`/`Node`/`Document`-typed
@@ -586,6 +599,12 @@ exports = ["detectCapabilities"]
 [[ignoreExports]]
 file = "examples/rtc-viewer/lib/pipeline/shaders.ts"
 exports = ["VIDEO_VERTEX_GLSL", "VIDEO_FRAGMENT_GLSL"]
+
+# `deriveDesktopIcon` is loaded through a computed `import()` in desktop-package-script.ts so
+# `deno desktop`'s static graph never embeds photon's 1.57 MB wasm into packaged desktop apps.
+[[ignoreExports]]
+file = "src/build/desktop-icon.ts"
+exports = ["deriveDesktopIcon"]
 
 [[ignoreExports]]
 file = "examples/rtc-viewer/lib/pipeline/stats.ts"

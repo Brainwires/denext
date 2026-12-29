@@ -15,10 +15,10 @@ import {
 } from "@std/assert";
 import { encodeBase64 } from "@std/encoding/base64";
 import { join } from "@std/path";
-import { createDesktopBridge } from "../src/desktop/bridge.ts";
-import { setUpDesktopWindows } from "../src/desktop/app-windows.ts";
-import { createWindowRegistry, type RegistryWindow } from "../src/desktop/window-registry.ts";
-import { createWindowController } from "../src/desktop/caps/window.ts";
+import { createDesktopBridge } from "@denext/desktop/bridge";
+import { setUpDesktopWindows } from "@denext/desktop/app-windows";
+import { createWindowRegistry, type RegistryWindow } from "@denext/desktop/window-registry";
+import { createWindowController } from "../packages/desktop/caps/window.ts";
 import { createDesktopHandler, injectDesktopGlobal } from "../src/build/desktop.ts";
 import {
   BINARY_FRAME_VERSION,
@@ -29,23 +29,26 @@ import {
   createMessagePortBinaryTransport,
   decodeBinaryFrame,
   encodeBinaryFrame,
-} from "../src/desktop/binary-channel.ts";
-import { createDesktopBinaryRegistry } from "../src/desktop/bridge-events.ts";
-import { denoFlagsWithMemoryLimit, mergeDenoV8FlagsEnv } from "../src/desktop/sidecar-limits.ts";
+} from "@denext/desktop/binary-channel";
+import { createDesktopBinaryRegistry } from "@denext/desktop/bridge-events";
+import {
+  denoFlagsWithMemoryLimit,
+  mergeDenoV8FlagsEnv,
+} from "../packages/desktop/sidecar-limits.ts";
 import {
   createSidecarSupervisor,
   type SidecarClock,
   type SidecarInstance,
   type SidecarLauncher,
   type SidecarTimer,
-} from "../src/desktop/sidecar-supervisor.ts";
-import type { SidecarDefinition, SidecarExit } from "../src/desktop/sidecar.ts";
+} from "@denext/desktop/sidecar-supervisor";
+import type { SidecarDefinition, SidecarExit } from "@denext/desktop/sidecar";
 import { runTool, setToolRoot } from "../src/mcp/tools.ts";
 import {
   DesktopUpdateError,
   downloadAppArchiveWithDelta,
   type FullAppReleaseManifest,
-} from "../src/desktop/updater.ts";
+} from "@denext/desktop/updater";
 import {
   createBlockDelta,
   generateEd25519KeyPair,
@@ -53,8 +56,8 @@ import {
   signDeltaPatch,
   signDeltaPayloadBytes,
   verifyDeltaPatchSignature,
-} from "../src/desktop/updater-delta.ts";
-import { sha256Hex } from "../src/mobile/ota-manifest.ts";
+} from "@denext/desktop/updater-delta";
+import { sha256Hex } from "@denext/mobile/ota-manifest";
 import { driveScreenshot } from "@denext/drive/actions";
 import { resolveDriveTarget } from "@denext/drive/targets";
 import type { CdpTransport } from "@denext/drive/protocol";

@@ -59,6 +59,13 @@ on:
       - "swc-v*" # @denext/swc
       - "docs-corpus-v*" # @denext/docs-corpus
       - "drive-v*" # @denext/drive
+      - "runtime-v*" # @denext/runtime
+      - "virtual-v*" # @denext/virtual
+      - "mobile-v*" # @denext/mobile
+      - "react-native-v*" # @denext/react-native
+      - "expo-v*" # @denext/expo
+      - "desktop-v*" # @denext/desktop
+      - "ui-v*" # @denext/ui
       - "lean-v*" # @denext/lean
       - "supabase-v*" # @denext/supabase
 
@@ -128,6 +135,13 @@ jobs:
             swc-v*)          cfg=packages/swc/deno.json ;;
             docs-corpus-v*)  cfg=packages/docs-corpus/deno.json ;;
             drive-v*)        cfg=packages/drive/deno.json ;;
+            runtime-v*)      cfg=packages/runtime/deno.json ;;
+            virtual-v*)      cfg=packages/virtual/deno.json ;;
+            mobile-v*)       cfg=packages/mobile/deno.json ;;
+            react-native-v*) cfg=packages/react-native/deno.json ;;
+            expo-v*)         cfg=packages/expo/deno.json ;;
+            desktop-v*)      cfg=packages/desktop/deno.json ;;
+            ui-v*)           cfg=packages/ui/deno.json ;;
             lean-v*)         cfg=packages/lean/deno.json ;;
             supabase-v*)     cfg=packages/supabase/deno.json ;;
             v*)              cfg=deno.json ;;
@@ -195,7 +209,7 @@ jobs:
   # "latest" and find no archive for its platform.
   binaries:
     needs: publish
-    if: startsWith(github.ref_name, 'v')
+    if: startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-v')
     # Scopes signing secrets (APPLE_DEVELOPER_ID_CERT, WINDOWS_CODESIGN_PFX, …) to v* tags only.
     environment: release
     strategy:
@@ -383,7 +397,7 @@ jobs:
   smoke_runners:
     name: pick smoke runners
     needs: binaries
-    if: startsWith(github.ref_name, 'v')
+    if: startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-v')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -400,7 +414,7 @@ jobs:
 
   smoke:
     needs: [binaries, smoke_runners]
-    if: ${{ !cancelled() && startsWith(github.ref_name, 'v') && needs.binaries.result == 'success' }}
+    if: ${{ !cancelled() && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-v') && needs.binaries.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -465,7 +479,7 @@ jobs:
   runners:
     name: pick runners
     needs: [binaries, smoke]
-    if: startsWith(github.ref_name, 'v')
+    if: startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-v')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -486,7 +500,7 @@ jobs:
 
   release:
     needs: [runners, binaries, smoke]
-    if: ${{ !cancelled() && startsWith(github.ref_name, 'v') && needs.binaries.result == 'success' && needs.smoke.result == 'success' }}
+    if: ${{ !cancelled() && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-v') && needs.binaries.result == 'success' && needs.smoke.result == 'success' }}
     # The runners job's pick (`linux-x64`): our Linux pool while it has a free slot, else ubuntu-latest.
     runs-on: ${{ fromJSON(needs.runners.outputs.plan || '{}').release || 'ubuntu-latest' }}
     permissions:
@@ -602,7 +616,7 @@ jobs:
   # macos-check: a failure means the shipped Arm64 archive needs a follow-up release.
   windows-arm-check:
     needs: [runners, release]
-    if: ${{ !cancelled() && startsWith(github.ref_name, 'v') && needs.release.result == 'success' }}
+    if: ${{ !cancelled() && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-v') && needs.release.result == 'success' }}
     # The runners job's pick (`windows-arm64`, not pinned: GitHub's windows-11-arm runs the released
     # binary as well): our Windows arm64 runner while it has a free slot, else windows-11-arm.
     runs-on: ${{ fromJSON(needs.runners.outputs.plan || '{}').windows_arm_check || 'windows-11-arm' }}
@@ -641,7 +655,7 @@ jobs:
   # here means the shipped Mac archives need a follow-up release.
   macos-check:
     needs: [runners, release]
-    if: ${{ !cancelled() && startsWith(github.ref_name, 'v') && needs.release.result == 'success' }}
+    if: ${{ !cancelled() && startsWith(github.ref_name, 'v') && !contains(github.ref_name, '-v') && needs.release.result == 'success' }}
     # The runners job's pick (`macos-arm64`): our arm64 runner while it has a free slot, else macos-latest.
     runs-on: ${{ fromJSON(needs.runners.outputs.plan || '{}').macos_check || 'macos-latest' }}
     permissions:

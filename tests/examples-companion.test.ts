@@ -9,7 +9,7 @@ import { join } from "@std/path";
 import { h } from "../src/jsx/jsx-runtime.ts";
 import { render, waitFor } from "../src/testing/render.ts";
 import { renderToString } from "../src/jsx/render-to-string.ts";
-import { osDataDir } from "../src/desktop/app-dirs.ts";
+import { osDataDir } from "@denext/desktop/app-dirs";
 import {
   INITIAL_MODEL,
   isVisible,
@@ -74,7 +74,7 @@ import {
   send,
   UsageError,
 } from "../examples/companion/scripts/loopy-say.ts";
-import { DesktopCapError } from "../src/desktop/extension.ts";
+import { DesktopCapError } from "@denext/desktop/extension";
 import {
   CLIENT_SECRETS_URL,
   LOOPY_INSTRUCTIONS,

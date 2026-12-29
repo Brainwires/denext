@@ -14,9 +14,9 @@ import { dirname, fromFileUrl, join } from "@std/path";
 import { bundleFailureMessage, denoExecutable, minDepAgeArgs } from "./bundle.ts";
 import type { ProjectPaths } from "./paths.ts";
 import type { Platform } from "./platform-extensions.ts";
-import { DESKTOP_PRELOAD_FILE } from "../desktop/preload.ts";
+import { DESKTOP_PRELOAD_FILE } from "@denext/desktop/preload";
 
-export { DESKTOP_PRELOAD_ENV } from "../desktop/preload.ts";
+export { DESKTOP_PRELOAD_ENV } from "@denext/desktop/preload";
 
 /** Inputs of {@linkcode bundleDesktopPreload}. */
 export interface DesktopPreloadBundle {

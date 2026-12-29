@@ -43,8 +43,8 @@ import {
   expoRouterNavigatorsPlugin,
   expoRouterNavigatorsSource,
 } from "../src/build/expo-router-navigators.ts";
-import { resetBackForTesting } from "../src/mobile/back-handler.ts";
-import type { StackViewEntry } from "../src/navigation/types.ts";
+import { resetBackForTesting } from "@denext/mobile/back-handler";
+import type { StackViewEntry } from "@denext/mobile/gestures/types";
 
 // deno-lint-ignore no-explicit-any
 type Any = any;

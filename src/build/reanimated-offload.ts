@@ -25,6 +25,7 @@
 // `denext-layout-animation`: FLIP over the next DOM commit on the compositor.
 
 import { fromFileUrl } from "@std/path";
+import { REACT_NATIVE_PACKAGE_URL } from "@denext/react-native/package-root";
 
 /** The runtime module the patched Reanimated files import. */
 const OFFLOAD_RUNTIME = "denext-reanimated-offload";
@@ -246,10 +247,10 @@ export function patchForOffload(path: string, code: string): string | null {
 /** The runtime modules' sources, by specifier (read once per process). */
 const runtimeSources = new Map<string, Promise<string>>();
 
-/** Where each runtime module's source lives, next to this file's framework root. */
+/** Where each runtime module's source lives inside `@denext/react-native`. */
 const RUNTIME_FILES: Readonly<Record<string, string>> = {
-  [OFFLOAD_RUNTIME]: "../react-native/animation/offload.ts",
-  [LAYOUT_ANIMATION_RUNTIME]: "../react-native/animation/layout-animation.ts",
+  [OFFLOAD_RUNTIME]: "animation/offload.ts",
+  [LAYOUT_ANIMATION_RUNTIME]: "animation/layout-animation.ts",
 };
 
 /**
@@ -259,7 +260,7 @@ const RUNTIME_FILES: Readonly<Record<string, string>> = {
 export function runtimeSource(specifier: string): Promise<string> {
   let source = runtimeSources.get(specifier);
   if (!source) {
-    const url = new URL(RUNTIME_FILES[specifier], import.meta.url);
+    const url = new URL(RUNTIME_FILES[specifier], REACT_NATIVE_PACKAGE_URL);
     source = url.protocol === "file:"
       ? Deno.readTextFile(fromFileUrl(url))
       : fetch(url).then((r) => {

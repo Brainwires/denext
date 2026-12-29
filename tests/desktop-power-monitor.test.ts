@@ -37,8 +37,8 @@ import {
   type PowerMonitorEmit,
   type PowerThermalState,
   setPowerMonitorBackend,
-} from "../src/desktop/power-monitor.ts";
-import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
+} from "@denext/desktop/power-monitor";
+import { resetDesktopBridgeForTesting } from "@denext/desktop/bridge-client";
 import { createFakeDesktopRuntime, until } from "./helpers/desktop-fake-runtime.ts";
 import { withDenoProps } from "./helpers/deno-stub.ts";
 

@@ -53,3 +53,13 @@ export function resolveExportPath(pathname: string): ExportPathResolution {
     : EXPORT_PAGE_SUFFIXES.map((suffix) => trimmed + suffix);
   return { pages, navigation: true };
 }
+
+/** True for a request that should receive the SPA shell (a navigation), not a 404. */
+export function wantsShell(request: Request, pathname: string): boolean {
+  if (request.method !== "GET" && request.method !== "HEAD") return false;
+  const accept = request.headers.get("accept") ?? "";
+  if (accept.includes("text/html")) return true;
+  // Extensionless paths are navigations (client-router routes); a path with a file
+  // extension that wasn't served as an asset above is a genuine 404.
+  return resolveExportPath(pathname).navigation;
+}

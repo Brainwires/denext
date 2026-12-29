@@ -3,7 +3,7 @@
 // package.json fixture (tests/fixtures/expo-pins).
 
 import { assert, assertEquals } from "@std/assert";
-import { EXPO_SHIMS } from "../src/expo/manifest.ts";
+import { EXPO_SHIMS } from "@denext/expo/manifest";
 import {
   EXPO_FILTER,
   expoRuntimeEntries,
@@ -15,7 +15,7 @@ import {
 import { runtimeEntryPoints } from "../src/build/next-compat.ts";
 import { isSqliteWasmBridgeImport } from "../src/build/sqlite-wasm.ts";
 
-const EXPO_DIR = new URL("../src/expo/", import.meta.url);
+const EXPO_DIR = new URL("../packages/expo/", import.meta.url);
 
 /** The shim name of a manifest module path. */
 const nameOf = (module: string) => module.replace(/^\.\//, "").replace(/\.ts$/, "");
@@ -48,15 +48,15 @@ Deno.test("expo manifest: every entry's module exists, exports something, and om
   }
 });
 
-Deno.test("expo manifest: every src/expo module has an entry, an export and a runtime entry", async () => {
+Deno.test("expo manifest: every packages/expo module has an entry, an export and a runtime entry", async () => {
   const modules = new Set(Object.values(EXPO_SHIMS).map((s) => s.module));
   const exports = JSON.parse(await Deno.readTextFile(new URL("../deno.json", import.meta.url)))
     .exports as Record<string, string>;
   for await (const entry of Deno.readDir(EXPO_DIR)) {
     if (!entry.isFile || !entry.name.endsWith(".ts")) continue;
-    // The manifest itself: its public module, the hand-written data and the packed copy.
-    if (/^manifest(?:-data(?:\.packed)?)?\.ts$/.test(entry.name)) continue;
-    assert(modules.has(`./${entry.name}`), `src/expo/${entry.name} has no manifest entry`);
+    // The manifest itself (public, hand-written data, packed copy) and the package root URL helper.
+    if (/^(?:manifest(?:-data(?:\.packed)?)?|package-root)\.ts$/.test(entry.name)) continue;
+    assert(modules.has(`./${entry.name}`), `packages/expo/${entry.name} has no manifest entry`);
   }
   const runtime = runtimeEntryPoints("file:///fw/");
   const files = expoRuntimeFiles();
@@ -65,9 +65,12 @@ Deno.test("expo manifest: every src/expo module has an entry, an export and a ru
     const name = expoShimName(pkg)!;
     const flat = name.replaceAll("/", "-");
     assertEquals(exports[`./expo/${name}`], `./src/expo/${file}.ts`, `deno.json export for ${pkg}`);
+    const expectedRuntime = flat === "expo"
+      ? "file:///fw/src/expo/expo.ts"
+      : `file:///fw/packages/expo/${file}.ts`;
     assertEquals(
       runtime[`expo-${flat}`],
-      `file:///fw/src/expo/${file}.ts`,
+      expectedRuntime,
       `runtime entry for ${pkg}`,
     );
     assertEquals(files[`denext/expo/${name}`], `expo-${flat}.js`);
@@ -157,11 +160,17 @@ Deno.test("expo-calendar/legacy, expo-contacts/legacy: the main shims' legacy fu
 Deno.test("expo bridge: only the shims' import of internal/react-native.ts is externalized", () => {
   const cases: Array<[string, string, boolean]> = [
     ["./internal/react-native.ts", "file:///fw/src/expo/image.ts", true],
+    ["./internal/react-native.ts", "file:///fw/packages/expo/image.ts", true],
     ["./react-native.ts", "file:///fw/src/expo/internal/common.ts", true],
+    ["./react-native.ts", "file:///fw/packages/expo/internal/common.ts", true],
     ["./internal/react-native.ts", "https://jsr.io/@denext/denext/2.10.0/src/expo/blur.ts", true],
+    ["./internal/react-native.ts", "https://jsr.io/@denext/expo/0.1.0/blur.ts", true],
+    ["./react-native.ts", "https://jsr.io/@denext/expo/0.1.0/internal/common.ts", true],
     ["./internal/react-native.ts", "/fw/src/expo/video.ts", true],
+    ["./internal/react-native.ts", "/fw/packages/expo/video.ts", true],
     ["./react-native.ts", "file:///fw/src/build/x.ts", false],
     ["./other.ts", "file:///fw/src/expo/image.ts", false],
+    ["./other.ts", "file:///fw/packages/expo/image.ts", false],
   ];
   for (const [path, importer, expected] of cases) {
     assertEquals(isExpoBridgeImport(path, importer), expected, `${path} from ${importer}`);
@@ -171,11 +180,15 @@ Deno.test("expo bridge: only the shims' import of internal/react-native.ts is ex
 Deno.test("sqlite bridge: only denext/mobile's import of sqlite-wasm.ts is externalized", () => {
   const cases: Array<[string, string, boolean]> = [
     ["./sqlite-wasm.ts", "file:///fw/src/mobile/sqlite.ts", true],
+    ["./sqlite-wasm.ts", "file:///fw/packages/mobile/sqlite.ts", true],
+    ["./sqlite-wasm.ts", "https://jsr.io/@denext/mobile/0.1.0/sqlite.ts", true],
     ["./sqlite-wasm.ts", "https://jsr.io/@denext/denext/2.10.0/src/mobile/sqlite.ts", true],
     ["./sqlite-wasm.ts", "/fw/src/mobile/sqlite.ts", true],
+    ["./sqlite-wasm.ts", "/fw/packages/mobile/sqlite.ts", true],
     ["./sqlite-wasm.ts", "file:///fw/src/expo/sqlite.ts", false],
     ["../mobile/sqlite-wasm.ts", "file:///app/src/mobile/x.ts", true],
     ["./other.ts", "file:///fw/src/mobile/sqlite.ts", false],
+    ["./other.ts", "file:///fw/packages/mobile/sqlite.ts", false],
   ];
   for (const [path, importer, expected] of cases) {
     assertEquals(isSqliteWasmBridgeImport(path, importer), expected, `${path} from ${importer}`);

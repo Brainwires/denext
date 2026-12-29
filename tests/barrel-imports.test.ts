@@ -47,6 +47,25 @@ Deno.test("rewriteBarrelImports: expands named imports, aliases, keeps types/VER
   assertStringIncludes(out, `"file:///proj/app/lazy.tsx"`);
 });
 
+Deno.test("rewriteBarrelImports: resolves workspace package re-exports (VirtualList, SwipeableRow) to real module URLs", async () => {
+  const { root } = await frameworkBarrelMaps();
+  const barrels = new Map([["denext", root]]);
+  const src = [
+    `import { VirtualList, SwipeableRow } from "denext";`,
+    `export default [VirtualList, SwipeableRow];`,
+  ].join("\n");
+  const out = await rewriteBarrelImports(src, "file:///proj/src/lists.tsx", barrels);
+  assert(out !== null, "expected rewrite");
+  assertStringIncludes(
+    out,
+    `import { VirtualList } from "${ROOT}packages/virtual/virtual-list.ts";`,
+  );
+  assertStringIncludes(
+    out,
+    `import { SwipeableRow } from "${ROOT}packages/mobile/swipe-row/swipeable-row.ts";`,
+  );
+});
+
 Deno.test("rewriteBarrelImports: returns null for namespace-only or non-barrel modules", async () => {
   const { root } = await frameworkBarrelMaps();
   const barrels = new Map([["denext", root]]);

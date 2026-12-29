@@ -19,7 +19,7 @@ import {
   withPlistDefault,
   withPlistString,
 } from "./mobile-native-config.ts";
-import { isLocalNetworkHost } from "../mobile/local-network.ts";
+import { isLocalNetworkHost } from "@denext/mobile/local-network";
 import { OTA_ANDROID_FILES, OTA_IOS_FILES } from "./ota-native-templates.ts";
 import { OTA_PRIVACY, writePrivacyManifests } from "./mobile-privacy.ts";
 import {

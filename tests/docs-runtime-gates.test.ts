@@ -53,8 +53,8 @@ async function publicTexts(): Promise<Map<string, string>> {
       "src/build/jail-scripts.ts",
       "ROADMAP.md",
       "site/app/docs/runtime-reference/content.md",
-      "src/desktop/extension.ts",
-      "src/desktop/will-navigate.ts",
+      "packages/desktop/extension.ts",
+      "packages/desktop/will-navigate.ts",
     ]
   ) out.set(path, await read(path));
   return out;

@@ -8,13 +8,13 @@
 import { assertEquals, assertStringIncludes, assertThrows } from "@std/assert";
 import { supportsDesktopIpcToken } from "../src/build/deno-version.ts";
 import { desktopBuildFlags } from "../src/build/desktop-capabilities.ts";
-import { localIpcPermissionError } from "../src/desktop/local-ipc.ts";
+import { localIpcPermissionError } from "@denext/desktop/local-ipc";
 import {
   DESKTOP_IPC_NET_ENTRY,
   isDesktopIpcTokenEntry,
   isDesktopUnixTokenEntry,
   netHostError,
-} from "../src/desktop/permission-entries.ts";
+} from "@denext/desktop/permission-entries";
 import type { DenextConfig } from "../src/server/config.ts";
 import { validateDenextConfig } from "../src/server/config-validate.ts";
 

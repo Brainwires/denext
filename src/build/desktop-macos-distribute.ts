@@ -8,32 +8,8 @@
 // that per artifact kind, never more.
 
 import { desktopRun } from "./desktop-package-script.ts";
-import {
-  macosCodesignArgs,
-  type NotaryCredentials,
-  notaryCredentials,
-  notarytoolSubmitArgs,
-} from "./code-signing.ts";
-
-/** What a packaged macOS artifact is. */
-export type DesktopMacosArtifactKind = "app" | "dmg" | "pkg";
-
-/** How an artifact is signed: a Developer ID identity, ad-hoc (an .app only), or not at all. */
-export type DesktopMacosSignature = "developer-id" | "ad-hoc" | "unsigned";
-
-/** A packaged artifact and what was done to it. */
-export interface DesktopMacosArtifact {
-  /** The artifact's path. */
-  readonly path: string;
-  /** An `.app`, a `.dmg` or a `.pkg`. */
-  readonly kind: DesktopMacosArtifactKind;
-  /** How it is signed. */
-  readonly signature: DesktopMacosSignature;
-  /** Accepted by the notary service. */
-  readonly notarized: boolean;
-  /** Its ticket stapled (and validated). */
-  readonly stapled: boolean;
-}
+import { macosCodesignArgs, type NotaryCredentials, notarytoolSubmitArgs } from "./code-signing.ts";
+import { type DesktopMacosArtifact, desktopMacosArtifact } from "./desktop-package-pure.ts";
 
 /** What the distribution steps run commands through (tests stub it). */
 export interface DesktopMacosDistributeDeps {
@@ -41,36 +17,9 @@ export interface DesktopMacosDistributeDeps {
   readonly run?: (cmd: string[]) => Promise<void>;
 }
 
-/**
- * The notary credentials in the environment: `DENEXT_NOTARY_PROFILE` (a keychain profile), else
- * an App Store Connect API key (`DENEXT_NOTARY_KEY` + `DENEXT_NOTARY_KEY_ID`, with
- * `DENEXT_NOTARY_ISSUER` for a team key) — what `denext build --compile --sign` reads too.
- *
- * @returns The credentials, or `undefined` when none are set.
- */
-export function desktopNotaryCredentials(): NotaryCredentials | undefined {
-  return notaryCredentials();
-}
-
 /** Whether `identity` is no identity, or the ad-hoc one (`"-"`). */
 function adHoc(identity: string | undefined): boolean {
   return identity === undefined || identity === "" || identity === "-";
-}
-
-/**
- * A record for an artifact nothing has notarized yet.
- *
- * @param path The artifact.
- * @param kind `app`, `dmg` or `pkg`.
- * @param signature How it is signed.
- * @returns The record.
- */
-export function desktopMacosArtifact(
-  path: string,
-  kind: DesktopMacosArtifactKind,
-  signature: DesktopMacosSignature,
-): DesktopMacosArtifact {
-  return { path, kind, signature, notarized: false, stapled: false };
 }
 
 /**
@@ -172,38 +121,4 @@ export async function desktopNotarizeMacos(
       credentials && a.signature === "developer-id" ? notarizeOne(a, credentials, run) : a
     ),
   );
-}
-
-/** One artifact's state, as the closing line names it. */
-function describe(a: DesktopMacosArtifact): string {
-  if (a.signature === "ad-hoc") return "ad-hoc signed";
-  if (a.signature === "unsigned") return "unsigned";
-  if (!a.notarized) return "signed, NOT notarized";
-  return a.stapled ? "signed + notarized + stapled" : "signed + notarized, NOT stapled";
-}
-
-/**
- * The closing line of `scripts/package-macos.ts`: what each kind of artifact is, then whether
- * the set is ready to distribute.
- *
- * @param artifacts What the run produced.
- * @returns The line (indented, in parentheses).
- */
-export function desktopMacosDistributionNote(artifacts: readonly DesktopMacosArtifact[]): string {
-  const parts: string[] = [];
-  for (const kind of ["app", "dmg", "pkg"] as const) {
-    const states = [...new Set(artifacts.filter((a) => a.kind === kind).map(describe))];
-    for (const state of states) parts.push(`.${kind} ${state}`);
-  }
-  const ready = artifacts.length > 0 &&
-    artifacts.every((a) => a.signature === "developer-id" && a.notarized && a.stapled);
-  let advice = "";
-  if (ready) advice = " — ready to distribute";
-  else if (artifacts.some((a) => a.kind === "app" && a.signature !== "developer-id")) {
-    advice = " — not distributable; see the macOS distribution doc";
-  } else if (artifacts.some((a) => a.signature === "developer-id" && !a.notarized)) {
-    advice =
-      " — set DENEXT_NOTARY_PROFILE (or DENEXT_NOTARY_KEY + DENEXT_NOTARY_KEY_ID) to notarize";
-  }
-  return `  (${parts.join("; ")}${advice})`;
 }

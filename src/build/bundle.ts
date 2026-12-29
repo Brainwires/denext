@@ -59,6 +59,7 @@ import {
   pinLinkedEntryModules,
 } from "./app-framework-root.ts";
 import { VERSION } from "../version.ts";
+import { workspaceImportsSync } from "./workspace-imports.ts";
 
 /**
  * Read a text file under the framework root: `Deno.readTextFile` for a local checkout,
@@ -134,10 +135,17 @@ export async function readFrameworkJson(
  */
 export async function frameworkImports(): Promise<Record<string, string>> {
   const cfg = await readFrameworkJson("deno.json");
-  return absolutizeAgainstUrl(
-    (cfg.imports ?? {}) as Record<string, string>,
-    frameworkFileUrl("deno.json"),
-  );
+  const baseUrl = frameworkFileUrl("deno.json");
+  const workspace = baseUrl.startsWith("file://")
+    ? workspaceImportsSync(fromFileUrl(baseUrl)).imports
+    : {};
+  return {
+    ...workspace,
+    ...absolutizeAgainstUrl(
+      (cfg.imports ?? {}) as Record<string, string>,
+      baseUrl,
+    ),
+  };
 }
 
 /**
@@ -1830,7 +1838,15 @@ export async function prepareConfig(
   // the app's own `denext` reaches another copy, fold that copy into this one so the bundle
   // carries one runtime (./app-framework-root.ts). The same root in the usual case: no entry.
   const appRoot = await appFrameworkRoot(configFsPath, base, appImports["denext"]);
+  // In a local checkout, map workspace `@denext/*` subpaths directly to the running framework's
+  // real root so a symlink/junction-mapped app resolves `@denext/runtime/*` to the same canonical
+  // URL from both the linked entry (`src/jsx/jsx-runtime.ts`) and internal framework modules.
+  const fwConfigUrl = frameworkFileUrl("deno.json");
+  const fwWorkspace = fwConfigUrl.startsWith("file://")
+    ? workspaceImportsSync(fromFileUrl(fwConfigUrl)).imports
+    : {};
   base.imports = {
+    ...fwWorkspace,
     // Always resolve `denext/live` against the framework: the generated Flight
     // entry imports `<Live>` from it, and it is kept off the main barrels (so
     // non-live apps bundle none of it). A config/import-map entry still overrides.

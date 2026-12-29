@@ -25,9 +25,10 @@ on:
     branches: [main, development]
     paths:
       - "src/react-native/**"
+      - "packages/react-native/**"
       - "src/lists/**"
-      - "src/react-native-compat/**"
       - "src/expo/**"
+      - "packages/expo/**"
       - "src/build/react-native*.ts"
       - "src/build/expo*.ts"
       # What the shims, React Native mode's build modules and the parity scripts import directly:
@@ -49,11 +50,14 @@ on:
       - "src/build/tailwind.ts"
       - "src/server/config.ts"
       - "src/build/next-auth-providers.ts" # the provider ids scripts/parity/spec.ts lists
-      - "src/client/virtual/**"
+      - "packages/virtual/**"
+      - "packages/runtime/**"
       - "src/mobile/**"
+      - "packages/mobile/**"
+      - "packages/desktop/register-bridge.ts"
+      - "packages/desktop/window.ts"
       - "src/desktop/window.ts"
       - "src/navigation/sheet.ts" # the iOS sheet modal's swipe-down drag
-      - "src/navigation/listen.ts"
       - "src/jsx/jsx-runtime.ts"
       - "src/jsx/types.ts"
       - "src/runtime/context.ts"

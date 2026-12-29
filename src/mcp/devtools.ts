@@ -18,9 +18,9 @@ import type {
   InspectSnapshotNode,
   SnapshotHook,
 } from "../client/devtools-inspect-sink.ts";
-import type { DevInspect, DevInspectMiss } from "./dev-client.ts";
+import type { DevInspect, DevInspectMiss } from "../build/dev-client.ts";
 import type { Tool } from "./tools.ts";
-import { fetchDevInspect } from "./dev-client.ts";
+import { fetchDevInspect } from "../build/dev-client.ts";
 
 /** Past this age the header tells the agent how to get a fresher tree. */
 const STALE_MS = 5000;

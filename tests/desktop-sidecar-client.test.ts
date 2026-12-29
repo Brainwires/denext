@@ -9,10 +9,10 @@ import {
   restartSidecar,
   sidecarInfo,
   sidecarStatus,
-} from "../src/desktop/client.ts";
-import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
+} from "@denext/desktop/client";
+import { resetDesktopBridgeForTesting } from "@denext/desktop/bridge-client";
 import { createFakeDesktopRuntime, until } from "./helpers/desktop-fake-runtime.ts";
-import type { SidecarStatus } from "../src/desktop/sidecar.ts";
+import type { SidecarStatus } from "@denext/desktop/sidecar";
 
 /** A status as the host reports it. */
 const status = (name: string, state: SidecarStatus["state"]): SidecarStatus => ({

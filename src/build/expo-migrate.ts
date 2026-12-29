@@ -15,8 +15,8 @@
 //     TurboModule / Fabric codegen, Expo native modules) that have no web build.
 
 import { dirname, join } from "@std/path";
-import { EXPO_SHIMS } from "../expo/manifest.ts";
-import { COMMUNITY_ALIASES } from "../react-native-compat/manifest.ts";
+import { EXPO_SHIMS } from "@denext/expo/manifest";
+import { COMMUNITY_ALIASES } from "@denext/react-native/compat/manifest";
 import { unwrap } from "./config-edit.ts";
 import { type ExpoAppConfig, PLUGIN_USAGE_STRINGS, readJsonFile } from "./expo-app-config.ts";
 import { hasAppearance, resolveAppearance } from "./expo-appearance.ts";

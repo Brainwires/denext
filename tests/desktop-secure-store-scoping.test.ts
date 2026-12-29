@@ -11,15 +11,15 @@ import {
   type SecureRunner,
   secureStoreHost,
   secureStoreNamespace,
-} from "../src/desktop/caps/secure-store.ts";
-import { createDesktopBridge } from "../src/desktop/bridge.ts";
+} from "@denext/desktop/caps/secure-store";
+import { createDesktopBridge } from "@denext/desktop/bridge";
 import {
   type DesktopCapability,
   DesktopCapError,
   type DesktopExtensionHost,
-} from "../src/desktop/extension.ts";
-import { resolveDesktopCapabilities } from "../src/desktop/caps/mod.ts";
-import { secureStoreLegacy } from "../src/desktop/secure-store-config.ts";
+} from "@denext/desktop/extension";
+import { resolveDesktopCapabilities } from "@denext/desktop/caps/mod";
+import { secureStoreLegacy } from "@denext/desktop/secure-store-config";
 import {
   DESKTOP_CAPABILITIES,
   desktopPermissionContext,
@@ -32,7 +32,7 @@ import {
   FIRST_WINDOWS_SECURE_STORE_RUNTIME,
   supportsWindowsSecureStore,
 } from "../src/build/deno-version.ts";
-import { secureStorePermissionSet } from "../src/desktop/secure-store-config.ts";
+import { secureStorePermissionSet } from "@denext/desktop/secure-store-config";
 import { windowsSecureStoreRuntime } from "../src/build/desktop-launch-policy.ts";
 
 const SVC = "com.example.app";

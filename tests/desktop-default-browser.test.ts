@@ -10,17 +10,17 @@ import { join } from "@std/path";
 import {
   defaultBrowserStatusFrom,
   setDefaultBrowserOutcomeFrom,
-} from "../src/desktop/default-browser-shape.ts";
+} from "../packages/desktop/default-browser-shape.ts";
 import {
   createDefaultBrowserCapability,
   defaultBrowserError,
   defaultBrowserStatus,
   isDefaultBrowser,
   setAsDefaultBrowser,
-} from "../src/desktop/default-browser.ts";
-import { type DesktopCapCtx, DesktopCapError } from "../src/desktop/extension.ts";
-import * as pageApp from "../src/desktop/app.ts";
-import { resetDesktopBridgeForTesting } from "../src/desktop/bridge-client.ts";
+} from "@denext/desktop/default-browser";
+import { type DesktopCapCtx, DesktopCapError } from "@denext/desktop/extension";
+import * as pageApp from "@denext/desktop/app";
+import { resetDesktopBridgeForTesting } from "@denext/desktop/bridge-client";
 import {
   createFakeDesktopRuntime,
   type FakeMethod,
@@ -41,7 +41,7 @@ import {
   WEB_BROWSER_MIME_TYPES,
 } from "../src/build/desktop-linux-entry.ts";
 import { desktopBuildFlags } from "../src/build/desktop-capabilities.ts";
-import { resolveDesktopAppSettings } from "../src/desktop/window-config.ts";
+import { resolveDesktopAppSettings } from "@denext/desktop/window-config";
 import { validateDenextConfig } from "../src/server/config-validate.ts";
 import type { DenextConfig } from "../src/server/config.ts";
 

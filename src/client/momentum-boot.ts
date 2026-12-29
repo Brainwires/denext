@@ -7,12 +7,12 @@
 // app module that can create a root while it evaluates (a SPA entry seeds it through a first
 // `import`, since its statically imported `main.tsx` evaluates before the entry's statements).
 
-import { isIosWebKit } from "../mobile/ios-webkit.ts";
+import { isIosWebKit } from "@denext/mobile/ios-webkit";
 
 /** The global a client entry sets to `false` when the app opted out. */
 export const MOMENTUM_SCROLL_OPT_OUT = "__DENEXT_MOMENTUM_SCROLL__";
 
-let mod: Promise<typeof import("../mobile/momentum-scroll.ts")> | undefined;
+let mod: Promise<typeof import("@denext/mobile/momentum-scroll")> | undefined;
 
 /**
  * Install the momentum-safe scroll shim when the page runs in iOS/iPadOS WebKit and the app did
@@ -23,7 +23,7 @@ let mod: Promise<typeof import("../mobile/momentum-scroll.ts")> | undefined;
 export function bootMomentumSafeScroll(): Promise<void> | undefined {
   const flag = (globalThis as Record<string, unknown>)[MOMENTUM_SCROLL_OPT_OUT];
   if (flag === false || !isIosWebKit()) return undefined;
-  mod ??= import("../mobile/momentum-scroll.ts").catch((err) => {
+  mod ??= import("@denext/mobile/momentum-scroll").catch((err) => {
     mod = undefined;
     throw err;
   });

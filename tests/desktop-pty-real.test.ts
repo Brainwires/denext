@@ -6,9 +6,9 @@
 // `Deno.openPty` (the stock runtime).
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
-import type { DesktopCapCtx, DesktopExtensionHost } from "../src/desktop/extension.ts";
-import { type OpenPty, ptyCapability } from "../src/desktop/caps/pty.ts";
-import { type PtyOs, resolvePtyConfig } from "../src/desktop/pty-config.ts";
+import type { DesktopCapCtx, DesktopExtensionHost } from "@denext/desktop/extension";
+import { type OpenPty, ptyCapability } from "../packages/desktop/caps/pty.ts";
+import { type PtyOs, resolvePtyConfig } from "@denext/desktop/pty-config";
 import { waitFor } from "./helpers/wait-for.ts";
 
 const openPty = (Deno as unknown as { openPty?: OpenPty }).openPty;

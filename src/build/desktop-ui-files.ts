@@ -18,8 +18,12 @@
 import { contentType } from "@std/media-types";
 import { extname, join } from "@std/path";
 import { parseRange, serveStatic } from "../server/static.ts";
-import { DESKTOP_PRELOAD_FILE, inlineSafeScript, readDesktopPreload } from "../desktop/preload.ts";
-import type { DesktopUi, DesktopUiOverlay } from "../desktop/updater.ts";
+import {
+  DESKTOP_PRELOAD_FILE,
+  inlineSafeScript,
+  readDesktopPreload,
+} from "@denext/desktop/preload";
+import type { DesktopUi, DesktopUiOverlay } from "@denext/desktop/updater";
 
 /** The UI files a desktop window is served from. */
 export interface DesktopUiFiles {
