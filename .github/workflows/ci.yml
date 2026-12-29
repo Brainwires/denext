@@ -740,9 +740,9 @@ jobs:
       DENEXT_TEST_S3_SECRET_KEY: dnxtest-secret
       DENEXT_TEST_REDIS_URL: redis://127.0.0.1:6379/0
       # denext's Deno toolchain (Deno.SQL): the Brainwires/deno fork's CLI release, verified.
-      DENEXT_DENO_RELEASE: denext-runtime-v3.0.0-denext.54
-      DENEXT_DENO_ZIP: deno-cli-3.0.0-denext.54-x86_64-unknown-linux-gnu.zip
-      DENEXT_DENO_SHA256: a55923d5cf05a0986c985a3ef86e2e854c2e301eb6b1dadb965674d632c4ba16
+      DENEXT_DENO_RELEASE: denext-runtime-v3.0.0-denext.59
+      DENEXT_DENO_ZIP: deno-cli-3.0.0-denext.59-x86_64-unknown-linux-gnu.zip
+      DENEXT_DENO_SHA256: 18ec697fd7a03be8d0502a32c73aa2107bd369ffef4c368f61d0c49de8db6819
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
