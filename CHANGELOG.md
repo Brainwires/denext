@@ -8,6 +8,10 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Fixed
+
+- **Embedded Child WebView HTML5 Element Fullscreen (`3.0.0-denext.68` / Laufey `v0.20.1`)**: Pinned and published `denext-runtime-v3.0.0-denext.68`, enabling `document.fullscreenEnabled` and `element.requestFullscreen()` in child webviews across macOS (`WKPreferences.elementFullscreenEnabled` + `fullscreenState` layout/hit-test guard), Windows (`WebView2` `ContainsFullScreenElementChanged`), Linux (`WebKitGTK` `enable-fullscreen` + `enter-fullscreen`/`leave-fullscreen`), and CEF (`CefDisplayHandler::OnFullscreenModeChange`), plus upgrading WebRTC to `rtci-host 0.12.0` / `rtci 1.7.2`.
+
 ## [5.4.0] - 2026-12-29
 
 ### Added
