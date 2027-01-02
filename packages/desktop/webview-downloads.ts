@@ -18,6 +18,7 @@
  */
 
 import type {
+  WebViewDownloadAcceptOptions,
   WebViewDownloadAction,
   WebViewDownloadDone,
   WebViewDownloadEvent,
@@ -48,7 +49,14 @@ const REASONS: ReadonlySet<string> = new Set(["network", "server", "file", "cras
 /** What a side supplies. */
 export interface WebViewMediaOps {
   /** Decide or control download `id` (`target`: `save`'s destination, as the side takes it). */
-  control(id: number, action: WebViewDownloadAction, target?: unknown): Promise<void>;
+  control(
+    id: number,
+    action: WebViewDownloadAction,
+    target?: unknown,
+    options?: WebViewDownloadAcceptOptions,
+  ): Promise<void>;
+  /** Detach download `id` so it survives closing its originating view. */
+  detach?(id: number): Promise<void>;
   /** Answer permission request `id`. */
   respond(id: number, allow: boolean): Promise<void>;
   /** Show a saved download in the file manager (`savedTo`: what `save` was given, if anything). */
@@ -76,8 +84,14 @@ export interface WebViewMedia {
   permissionRequest(detail: unknown): void;
   /** Replace the permission handler (`null`: refuse every request at once). */
   setPermissionRequestHandler(handler: WebViewPermissionHandler | null): void;
-  /** The view closed: running downloads end `cancelled`, pending requests and timers go. */
+  /** The view closed: non-detached running downloads end `cancelled`, pending requests and timers go. */
   closed(): void;
+  /** Detach download `id` so it survives view close. */
+  detach(id: number): Promise<void>;
+  /** Whether download `id` is currently tracked and detached. */
+  isDetached(id: number): boolean;
+  /** Whether any downloads (such as detached ones after close) are still active. */
+  hasActiveDownloads(): boolean;
 }
 
 /** One live download. */
@@ -86,6 +100,8 @@ interface LiveDownload {
   readonly updated: Set<(item: WebViewDownloadItem) => void>;
   readonly done: Set<(done: WebViewDownloadDone) => void>;
   savedTo?: unknown;
+  decided: boolean;
+  detached: boolean;
   over: boolean;
   /** Its item (made once: `will-download` and `updated` hand the same object). */
   item?: WebViewDownloadItem;
@@ -95,6 +111,7 @@ interface LiveDownload {
 
 /** The app decided `live` (saved it, or cancelled it): it no longer waits on the deadline. */
 function decided(live: LiveDownload): void {
+  live.decided = true;
   clearTimeout(live.decideTimer);
   live.decideTimer = undefined;
 }
@@ -155,8 +172,11 @@ interface MediaState {
 function itemOf(m: MediaState, live: LiveDownload): WebViewDownloadItem {
   if (live.item) return live.item;
   const d = live.data;
-  const control = (action: WebViewDownloadAction, target?: unknown) =>
-    m.ops.control(d.id, action, target);
+  const control = (
+    action: WebViewDownloadAction,
+    target?: unknown,
+    options?: WebViewDownloadAcceptOptions,
+  ) => m.ops.control(d.id, action, target, options);
   const item: WebViewDownloadItem = {
     id: d.id,
     url: d.url,
@@ -178,14 +198,30 @@ function itemOf(m: MediaState, live: LiveDownload): WebViewDownloadItem {
     get canResume() {
       return live.data.canResume === true;
     },
-    save: async (target) => {
-      await control("save", target);
+    get detached() {
+      return live.detached;
+    },
+    save: async (target, options) => {
+      const keepAlive = options?.keepAliveAfterViewClose === true;
+      await control("save", target, keepAlive ? { keepAliveAfterViewClose: true } : undefined);
       live.savedTo = target;
+      if (keepAlive) live.detached = true;
       decided(live);
     },
-    saveAs: async () => {
+    saveAs: async (options) => {
+      const keepAlive = options?.keepAliveAfterViewClose === true;
       decided(live);
-      await control("saveAs");
+      await control("saveAs", undefined, keepAlive ? { keepAliveAfterViewClose: true } : undefined);
+      if (keepAlive) live.detached = true;
+    },
+    detach: async () => {
+      if (live.over) {
+        throw m.ops.fail("validation", "the download is already finished");
+      }
+      if (!live.detached) {
+        if (m.ops.detach) await m.ops.detach(d.id);
+        live.detached = true;
+      }
     },
     cancel: async () => {
       decided(live);
@@ -240,7 +276,14 @@ function requested(m: MediaState, e: WebViewDownloadEvent): void {
     m.ops.control(e.id, "cancel").catch(() => {});
     return;
   }
-  const live: LiveDownload = { data: { ...e }, updated: new Set(), done: new Set(), over: false };
+  const live: LiveDownload = {
+    data: { ...e },
+    updated: new Set(),
+    done: new Set(),
+    decided: false,
+    detached: false,
+    over: false,
+  };
   m.downloads.set(e.id, live);
   // A listener that never saves or cancels it would leave it pending in the runtime until the view
   // closes: past the limit it is cancelled, as an unanswered permission request is refused.
@@ -346,9 +389,21 @@ export function createWebViewMedia(ops: WebViewMediaOps): WebViewMedia {
       for (const p of m.requests.values()) clearTimeout(p.timer);
       m.requests.clear();
       for (const live of [...m.downloads.values()]) {
+        // Detached downloads that have already been accepted survive view close.
+        if (live.detached && (live.decided || live.data.state !== "requested")) continue;
         if (!isFinal(live.data)) live.data.state = "cancelled";
         finish(m, live);
       }
     },
+    detach: async (id) => {
+      const live = m.downloads.get(id);
+      if (live?.over) {
+        throw m.ops.fail("validation", "the download is already finished");
+      }
+      if (m.ops.detach) await m.ops.detach(id);
+      if (live) live.detached = true;
+    },
+    isDetached: (id) => m.downloads.get(id)?.detached === true,
+    hasActiveDownloads: () => m.downloads.size > 0,
   };
 }

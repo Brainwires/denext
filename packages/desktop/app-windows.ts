@@ -13,6 +13,7 @@
  * @module
  */
 
+import { type AccessibilitySettings, parseAccessibilitySettings } from "./accessibility-shape.ts";
 import type { DesktopWillNavigateHandler } from "./will-navigate.ts";
 import {
   type ActivationPolicy,
@@ -24,7 +25,11 @@ import {
 } from "./caps/app.ts";
 import { createWindowController } from "./caps/window.ts";
 import { type DesktopCapability, DesktopCapError } from "./extension.ts";
-import type { DesktopAppApi } from "./launch-events.ts";
+import {
+  type DesktopAppApi,
+  subscribeNativeAccessibility,
+  subscribeNativeActivation,
+} from "./launch-events.ts";
 import type { DesktopEventAppendOptions } from "./bridge-events.ts";
 import { headlessDock, headlessWindow, headlessWindowConstructor } from "./headless.ts";
 import type { DesktopAppDirs } from "./app-dirs.ts";
@@ -121,6 +126,16 @@ export interface DesktopWindowRef extends DesktopContentRulesApi {
    * runtime has no `BrowserWindow.downloadURL`).
    */
   downloadURL(url: string): Promise<void>;
+  /**
+   * Show it on every Space / virtual desktop, and with `visibleOnFullScreen` allow floating /
+   * panel windows to join a full-screen Space on macOS (`fullScreenAuxiliary`). Throws a
+   * `DesktopCapError` (`unsupported`, status 501) if the host runtime lacks
+   * `BrowserWindow.setVisibleOnAllWorkspaces`.
+   */
+  setVisibleOnAllWorkspaces(
+    visible: boolean,
+    options?: { readonly visibleOnFullScreen?: boolean },
+  ): void;
   /** Whether it is showing (`true` where the runtime cannot say). */
   readonly visible: boolean;
   /** Where it is on screen, or `null` where the runtime cannot say (Wayland, an older runtime). */
@@ -239,6 +254,11 @@ export interface DesktopOpenWindowOptions {
   readonly skipTaskbar?: boolean;
   /** On every Space / virtual desktop (where the runtime can). */
   readonly visibleOnAllWorkspaces?: boolean;
+  /**
+   * Allow a floating / panel window to join a parent full-screen Space on macOS
+   * (`NSWindowCollectionBehaviorFullScreenAuxiliary`).
+   */
+  readonly visibleOnFullScreen?: boolean;
   /**
    * `false`: its page keeps its timers' rate while the window is not on screen (Electron's
    * `backgroundThrottling`; default `true`, throttled, never frozen). Creation time only; denext's
@@ -455,6 +475,16 @@ export interface DesktopAppHostControls {
   /** Call `fn` whenever the application becomes inactive. Returns the unsubscribe. */
   onDeactivate(fn: () => void): () => void;
   /**
+   * Read the OS's current accessibility settings. Rejects with `DesktopCapError`
+   * (`unsupported`, status 501) on a runtime without `Deno.desktop.getAccessibilitySettings`.
+   */
+  getAccessibilitySettings(): Promise<AccessibilitySettings>;
+  /**
+   * Call `fn` whenever OS accessibility settings change (native `Deno.desktop.onAccessibilityChange`).
+   * Returns the unsubscribe.
+   */
+  onAccessibilityChange(fn: (settings: AccessibilitySettings) => void): () => void;
+  /**
    * Set the macOS activation policy (on Windows and Linux the main window's taskbar entry); whether
    * it applied.
    */
@@ -555,8 +585,12 @@ interface SetupState {
   readonly activateHandlers: Set<() => void>;
   /** App-deactivation subscribers. */
   readonly deactivateHandlers: Set<() => void>;
+  /** OS accessibility settings change subscribers. */
+  readonly accessibilityHandlers: Set<(settings: AccessibilitySettings) => void>;
   /** Last known native app-active state (when `Deno.desktop` reports activate/deactivate). */
   nativeActive?: boolean;
+  /** Whether the runtime exposed native `onActivate`/`onDeactivate` hooks (supersedes window focus fallback). */
+  hasNativeActivation: boolean;
   /** The Dock helper's presence (`desktop.app.dock: "while-window-open"`, macOS), once started. */
   dockPresence?: DockPresence;
 }
@@ -667,6 +701,45 @@ function notifyActivation(st: SetupState, active: boolean): void {
         `an app ${active ? "onActivate" : "onDeactivate"} handler threw: ${
           err instanceof Error ? err.message : err
         }`,
+      );
+    }
+  }
+}
+
+/** Handle a native OS activation/deactivation transition with deduplication. */
+function onNativeActivation(st: SetupState, active: boolean): void {
+  if (st.nativeActive === active) return;
+  st.nativeActive = active;
+  notifyActivation(st, active);
+}
+
+/** Read OS accessibility settings via `Deno.desktop.getAccessibilitySettings`, or reject 501. */
+async function getAppAccessibilitySettings(st: SetupState): Promise<AccessibilitySettings> {
+  const api = st.options.api;
+  if (typeof api?.getAccessibilitySettings !== "function") {
+    throw new DesktopCapError(
+      "unsupported",
+      "system accessibility settings are not supported: this Deno Desktop runtime has no Deno.desktop.getAccessibilitySettings",
+      {
+        status: 501,
+        data: {
+          reason: "this Deno Desktop runtime has no Deno.desktop.getAccessibilitySettings",
+        },
+      },
+    );
+  }
+  return parseAccessibilitySettings(await api.getAccessibilitySettings());
+}
+
+/** Notify backend and page accessibility listeners when OS settings change. */
+function notifyAccessibility(st: SetupState, settings: AccessibilitySettings): void {
+  st.app?.emitAccessibilityChange(settings);
+  for (const fn of [...st.accessibilityHandlers]) {
+    try {
+      fn(settings);
+    } catch (err) {
+      st.warn(
+        `an app onAccessibilityChange handler threw: ${err instanceof Error ? err.message : err}`,
       );
     }
   }
@@ -790,6 +863,32 @@ function ref(st: SetupState, entry: RegisteredWindow): DesktopWindowRef {
         );
       }
       await w.downloadURL(parsed.href);
+    },
+    setVisibleOnAllWorkspaces: (visible, options = {}) => {
+      if (typeof visible !== "boolean") {
+        throw new DesktopCapError("validation", "visible must be a boolean");
+      }
+      if (
+        options.visibleOnFullScreen !== undefined &&
+        typeof options.visibleOnFullScreen !== "boolean"
+      ) {
+        throw new DesktopCapError("validation", "visibleOnFullScreen must be a boolean");
+      }
+      if (typeof w.setVisibleOnAllWorkspaces !== "function") {
+        throw new DesktopCapError(
+          "unsupported",
+          "the window cannot change workspace visibility: this Deno Desktop runtime has no BrowserWindow.setVisibleOnAllWorkspaces",
+          {
+            status: 501,
+            data: {
+              reason: "this Deno Desktop runtime has no BrowserWindow.setVisibleOnAllWorkspaces",
+            },
+          },
+        );
+      }
+      w.setVisibleOnAllWorkspaces(visible, {
+        visibleOnFullScreen: options.visibleOnFullScreen === true,
+      });
     },
     get visible() {
       try {
@@ -1048,8 +1147,9 @@ function createRegistry(st: SetupState): WindowRegistry {
     onQuitWorkChanged: () => applyKeepAlive(st),
     appUrl: (path) => st.appUrl(path),
     onActivationChange: (active) => {
-      // When the runtime drives native activate/deactivate events, avoid double-firing.
-      if (st.nativeActive === undefined) notifyActivation(st, active);
+      // When the runtime drives native activate/deactivate events, avoid double-firing or
+      // falsely deactivating when the last window closes while the OS app remains active.
+      if (!st.hasNativeActivation && st.nativeActive === undefined) notifyActivation(st, active);
     },
     emit: (cap, event, data, target, emitOptions) => {
       o.emit(cap, event, data, target, emitOptions);
@@ -1256,6 +1356,7 @@ function buildControllers(st: SetupState, win: RegistryWindow): DesktopCapabilit
     keyWindow: () => registry.keyWindow(),
     focusOrder: () => registry.focusOrder(),
     isActive: () => isAppActive(st),
+    externalNativeEvents: true,
     onMenuItem: (id, ctx) => appMenuItemChosen(st, id, ctx),
     onDockMenuItem: (id, ctx) => dockMenuItemChosen(st, id, ctx),
   });
@@ -1290,6 +1391,8 @@ export function setUpDesktopWindows(given: DesktopWindowsOptions): DesktopWindow
     secondInstanceHandlers: new Set(),
     activateHandlers: new Set(),
     deactivateHandlers: new Set(),
+    accessibilityHandlers: new Set(),
+    hasNativeActivation: false,
   };
   const win = typeof options.window === "object" && options.window !== null
     ? options.window as RegistryWindow
@@ -1343,19 +1446,7 @@ export function setUpDesktopWindows(given: DesktopWindowsOptions): DesktopWindow
       installDockHelper(st);
       st.dock?.addEventListener("reopen", (e) => onDockReopen(st, e));
       // `Deno.desktop` of the pinned runtime only (none outside it, or before launch events).
-      if (typeof options.api?.addEventListener === "function") {
-        options.api.addEventListener("secondinstance", (e) => onSecondInstance(st, e));
-        options.api.addEventListener("activate", () => {
-          const prev = isAppActive(st);
-          st.nativeActive = true;
-          if (!prev) notifyActivation(st, true);
-        });
-        options.api.addEventListener("deactivate", () => {
-          const prev = isAppActive(st);
-          st.nativeActive = false;
-          if (prev) notifyActivation(st, false);
-        });
-      }
+      installNativeApiEvents(st);
     },
     startTray: async (ctx) => {
       if (!st.app) return undefined;
@@ -1392,6 +1483,11 @@ export function setUpDesktopWindows(given: DesktopWindowsOptions): DesktopWindow
       st.deactivateHandlers.add(fn);
       return () => void st.deactivateHandlers.delete(fn);
     },
+    getAccessibilitySettings: () => getAppAccessibilitySettings(st),
+    onAccessibilityChange: (fn) => {
+      st.accessibilityHandlers.add(fn);
+      return () => void st.accessibilityHandlers.delete(fn);
+    },
     setActivationPolicy: (policy) => setPolicy(st, policy),
     getActivationPolicy: () => getPolicy(st),
     onDockReopen: (fn) => subscribeDockReopen(st.dock, fn),
@@ -1411,6 +1507,16 @@ export function setUpDesktopWindows(given: DesktopWindowsOptions): DesktopWindow
       return () => void st.secondInstanceHandlers.delete(fn);
     },
   };
+}
+
+/** Subscribe to `Deno.desktop` second-instance, activation, and accessibility events. */
+function installNativeApiEvents(st: SetupState): void {
+  const api = st.options.api;
+  api?.addEventListener?.("secondinstance", (e) => onSecondInstance(st, e));
+  st.hasNativeActivation = subscribeNativeActivation(api, (active) => {
+    onNativeActivation(st, active);
+  });
+  subscribeNativeAccessibility(api, (settings) => notifyAccessibility(st, settings));
 }
 
 /**
@@ -1507,6 +1613,18 @@ export function noDesktopWindows(): DesktopAppMenusApi & DesktopAppHostControls 
     isActive: () => false,
     onActivate: () => () => {},
     onDeactivate: () => () => {},
+    getAccessibilitySettings: () =>
+      Promise.reject(
+        new DesktopCapError(
+          "unsupported",
+          "system accessibility settings are not supported in a launch without windows",
+          {
+            status: 501,
+            data: { reason: "this launch has no desktop app accessibility API" },
+          },
+        ),
+      ),
+    onAccessibilityChange: () => () => {},
     setActivationPolicy: () => false,
     getActivationPolicy: () => null,
     onDockReopen: () => () => {},

@@ -727,10 +727,17 @@ unit-tested); the iOS halves were run on an iPhone — per-item status in
   `src/build/desktop-doctor.ts`.
 - **The window and the app's chrome** — `denext/desktop/window`: maximize,
   minimize, fullscreen and their events, size, position and limits, the
-  displays, title-bar styles, Mica / Acrylic / vibrancy backdrops, a cancelable
-  close, `quitApp`, file drag and drop in (read-only handles) and out
-  (`startFileDrag`); `denext/desktop/app`: the application menu with
-  accelerators and roles, tray icons, the Dock / taskbar badge and bounce.
+  displays, title-bar styles, Mica / Acrylic (`vibrancyState: "active"` for
+  inactive windows) / vibrancy backdrops, `showWindowInactive`, `downloadURL`,
+  `visibleOnFullScreen` (`fullScreenAuxiliary`), a cancelable close, `quitApp`,
+  file drag and drop in (read-only handles) and out (`startFileDrag`), and
+  detached webview downloads (`keepAliveAfterViewClose` / `item.detach()`);
+  `denext/desktop/app`: the application menu with accelerators and roles,
+  `setDockMenu` (macOS Dock menu + Windows taskbar Jump List Tasks via
+  `appCapabilities().dockMenu`), tray icons, the Dock / taskbar badge,
+  `setProgress`, `bounce`, `isActive` / `onActivate` / `onDeactivate`, and
+  `getAccessibilitySettings` / `onAccessibilityChange`
+  (`appCapabilities().accessibility`).
   The basics (size, position, title, show / hide) work on the stock runtime too.
   — `src/desktop/window.ts`, `src/desktop/caps/window.ts`, `src/desktop/app.ts`.
 - **Desktop sign-in** — `openAuthSession` runs in `ASWebAuthenticationSession`

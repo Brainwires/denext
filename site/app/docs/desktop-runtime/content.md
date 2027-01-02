@@ -495,7 +495,9 @@ so denext binds them as they are (runtime `3.0.0-denext.6`, laufey API 50):
   shell is waiting for, or the shell at its prompt) with its process group, name, arguments and
   working directory, and `Deno.Pty.ttyName` the terminal device. macOS and Linux read the
   terminal's foreground process group; Windows, which has none, finds the process in the tree
-  below the terminal's program.
+  below the terminal's program. On Windows ConPTY, `SIGHUP` closes the pseudo-console
+  (`ClosePseudoConsole`) with a grace period before forceful termination, and `SIGINT` sends
+  `Ctrl+C` (`0x03`).
 - **Why:** a terminal app shows what each tab runs. The runtime holds the terminal's master
   descriptor and never exposed it, so an app had to call `proc_pidinfo` over FFI on macOS, read
   `/proc` on Linux, and had nothing on Windows.
@@ -752,7 +754,7 @@ so denext binds them as they are (runtime `3.0.0-denext.6`, laufey API 50):
   elsewhere, with `progressReason` saying why.
 - **Why:** a long download, export or sync should show on the icon while the window is hidden or
   behind others, as Electron's `setProgressBar` does.
-- **Layer:** laufey, Deno runtime. denext has no wrapper for it.
+- **Layer:** laufey, Deno runtime, denext (`setProgress` in `denext/desktop/app`, `app.setProgress` in `desktop.ts`, and `appCapabilities().progress` / `progressShows` / `progressReason`).
 - **Upstream:** planned.
 
 ### Notifications

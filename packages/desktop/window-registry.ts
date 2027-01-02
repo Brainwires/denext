@@ -136,6 +136,8 @@ export interface RegistryWindow extends EventTarget {
   getInnerPosition?(): [number, number];
   /** Enable or disable mouse event passthrough on this window. */
   setIgnoreMouseEvents?(ignore: boolean, options?: { forward?: boolean }): void;
+  /** Show on every Space / virtual desktop, and optionally over full-screen Spaces on macOS. */
+  setVisibleOnAllWorkspaces?(visible: boolean, options?: { visibleOnFullScreen?: boolean }): void;
 }
 
 /** The runtime's window constructor, as the registry calls it. */
@@ -431,6 +433,7 @@ export interface OpenWindowSettings {
   readonly opacity?: number;
   readonly skipTaskbar?: boolean;
   readonly visibleOnAllWorkspaces?: boolean;
+  readonly visibleOnFullScreen?: boolean;
   readonly ignoreMouseEvents?: boolean;
   readonly backgroundThrottling?: boolean;
   /** How it is hidden on macOS (absent: the runtime's default, `"invisible"`). */
@@ -667,6 +670,7 @@ const OPEN_FLAGS = [
   "focusable",
   "skipTaskbar",
   "visibleOnAllWorkspaces",
+  "visibleOnFullScreen",
   "ignoreMouseEvents",
   "backgroundThrottling",
 ] as const;
@@ -1180,6 +1184,9 @@ function afterCreation(settings: OpenWindowSettings): DesktopWindowSettings {
     ...(settings.visibleOnAllWorkspaces !== undefined
       ? { visibleOnAllWorkspaces: settings.visibleOnAllWorkspaces }
       : {}),
+    ...(settings.visibleOnFullScreen !== undefined
+      ? { visibleOnFullScreen: settings.visibleOnFullScreen }
+      : {}),
   };
 }
 
@@ -1310,7 +1317,7 @@ function target(st: RegistryState, args: unknown): RegisteredWindow {
 function onWindow(
   st: RegistryState,
   args: unknown,
-  name: "show" | "showInactive" | "hide" | "focus" | "setBounds",
+  name: "show" | "showInactive" | "hide" | "focus" | "setBounds" | "setVisibleOnAllWorkspaces",
   ...rest: unknown[]
 ): null {
   const w = target(st, args).window;
@@ -1427,6 +1434,18 @@ function windowsMethods(st: RegistryState): DesktopCapability["methods"] {
     hide: { handler: (args) => onWindow(st, args, "hide") },
     focus: { handler: (args) => onWindow(st, args, "focus") },
     setBounds: { handler: (args) => onWindow(st, args, "setBounds", boundsArg(args)) },
+    setVisibleOnAllWorkspaces: {
+      handler: (args) => {
+        const a = argsOf(args);
+        if (typeof a.visible !== "boolean") throw invalid("visible must be a boolean");
+        if (a.visibleOnFullScreen !== undefined && typeof a.visibleOnFullScreen !== "boolean") {
+          throw invalid("visibleOnFullScreen must be a boolean");
+        }
+        return onWindow(st, args, "setVisibleOnAllWorkspaces", a.visible, {
+          visibleOnFullScreen: a.visibleOnFullScreen === true,
+        });
+      },
+    },
     getBounds: {
       handler: (args) => {
         const w = target(st, args).window;

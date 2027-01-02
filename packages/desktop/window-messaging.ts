@@ -94,6 +94,11 @@ export interface OverlayWindowOptions {
   readonly skipTaskbar?: boolean;
   /** Show on every Space / virtual desktop (defaults to `true`). */
   readonly visibleOnAllWorkspaces?: boolean;
+  /**
+   * Allow the floating / panel window to join a full-screen Space on macOS
+   * (`NSWindowCollectionBehaviorFullScreenAuxiliary`).
+   */
+  readonly visibleOnFullScreen?: boolean;
   /** Use a native desktop overlay surface (such as Wayland layer-shell) when available. */
   readonly overlay?: boolean;
   /** Whether mouse events pass through the window to windows underneath (defaults to `false`). */

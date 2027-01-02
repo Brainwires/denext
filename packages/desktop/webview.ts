@@ -756,6 +756,16 @@ export interface WebViewDownloadDestination {
   readonly path: string;
 }
 
+/** Options when accepting a download via {@linkcode WebViewDownloadItem.save} or {@linkcode WebViewDownloadItem.saveAs}. */
+export interface WebViewDownloadAcceptOptions {
+  /**
+   * Keep the download alive if its originating web view closes before completion. Detached
+   * downloads continue emitting `"updated"` and `"done"` events and accept `pause()`, `resume()`,
+   * and `cancel()` until they finish.
+   */
+  readonly keepAliveAfterViewClose?: boolean;
+}
+
 /** What a download item's `done` listeners get: how it ended. */
 export interface WebViewDownloadDone {
   /** `"completed"`, `"cancelled"` (also when its view closed) or `"interrupted"`. */
@@ -795,14 +805,29 @@ export interface WebViewDownloadItem {
   readonly paused: boolean;
   /** Whether `resume()` can restart it after an interruption. */
   readonly canResume: boolean;
+  /** Whether this download is detached from its originating web view's close lifecycle. */
+  readonly detached: boolean;
   /**
    * Answer the request by writing the download to `target`: from the page a
    * {@linkcode WebViewDownloadDestination}; in `desktop.ts` an absolute path (its folder must
    * exist, a file there is replaced; the app needs write permission for it).
+   * Pass `{ keepAliveAfterViewClose: true }` to keep the download running if its web view closes.
    */
-  save(target: WebViewDownloadDestination | string): Promise<void>;
-  /** Answer the request with the OS save panel (dismissing it cancels the download). */
-  saveAs(): Promise<void>;
+  save(
+    target: WebViewDownloadDestination | string,
+    options?: WebViewDownloadAcceptOptions,
+  ): Promise<void>;
+  /**
+   * Answer the request with the OS save panel (dismissing it cancels the download).
+   * Pass `{ keepAliveAfterViewClose: true }` to keep the download running if its web view closes.
+   */
+  saveAs(options?: WebViewDownloadAcceptOptions): Promise<void>;
+  /**
+   * Detach this download from its originating web view so closing the view does not cancel it.
+   * Detached downloads continue emitting `"updated"` / `"done"` events and accept `pause()`,
+   * `resume()`, and `cancel()` until completion.
+   */
+  detach(): Promise<void>;
   /** Cancel it, at any time before its last event. */
   cancel(): Promise<void>;
   /** Pause it (where `webViewCapabilities().downloadPause`). */
@@ -1157,6 +1182,11 @@ export interface WebViewHandle {
    * `webViewCapabilities().downloadURL` is `false`.
    */
   downloadURL(url: string): Promise<void>;
+  /**
+   * Detach download `id` from this view's close lifecycle so it continues running after the view
+   * closes.
+   */
+  detachDownload(id: number): Promise<void>;
   /** Replace its `forwardKeys` (an empty list forwards none). */
   setForwardKeys(keys: WebViewForwardKey[]): Promise<void>;
   /** Listen to one of its events; returns the unsubscribe. */
@@ -1270,12 +1300,21 @@ function fire(v: ViewState, event: string, detail: unknown): void {
     }));
 }
 
-/** The view closed: its downloads end, `closed` fires once, then every listener goes. */
+/** The view closed: non-detached downloads end, `closed` fires once, then view listeners go. */
 function markClosed(v: ViewState): void {
   if (v.closed) return;
   v.closed = true;
-  router?.views.delete(v.id);
   v.media?.closed();
+  if (v.media?.hasActiveDownloads()) {
+    // Detached downloads survive view close: keep routing only their download events until done.
+    router?.views.set(v.id, (e) => {
+      if (e.event !== "download") return;
+      v.media?.download(e.detail);
+      if (!v.media?.hasActiveDownloads()) router?.views.delete(v.id);
+    });
+  } else {
+    router?.views.delete(v.id);
+  }
   fire(v, "closed", v.openerId !== undefined ? { openerId: v.openerId } : {});
   v.listeners.clear();
 }
@@ -1330,12 +1369,22 @@ function handleOf(v: ViewState): WebViewHandle {
       await viewCall(v, "close");
       markClosed(v);
     },
-    control: async (download, action, target) => {
-      await viewCall(v, "controlDownload", {
+    control: async (download, action, target, options) => {
+      const args: Record<string, unknown> = {
         download,
         action,
         ...(target !== undefined ? { target } : {}),
-      });
+        ...(options?.keepAliveAfterViewClose === true ? { keepAliveAfterViewClose: true } : {}),
+      };
+      if (v.closed && v.media?.isDetached(download)) {
+        await desktopRpc(CAP, "webViewCall", { id: v.id, method: "controlDownload", args });
+        return;
+      }
+      await viewCall(v, "controlDownload", args);
+    },
+    detach: async (download) => {
+      if (v.closed && v.media?.isDetached(download)) return;
+      await viewCall(v, "detachDownload", { download });
     },
     respond: async (request, allow) => {
       await viewCall(v, "respondToPermissionRequest", { request, allow });

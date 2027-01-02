@@ -87,6 +87,11 @@ export interface DesktopWindowSettings {
   readonly skipTaskbar?: boolean;
   /** On every Space / virtual desktop (`desktop.window.visibleOnAllWorkspaces`). */
   readonly visibleOnAllWorkspaces?: boolean;
+  /**
+   * Show over full-screen Spaces (`fullScreenAuxiliary` on macOS,
+   * `desktop.window.visibleOnFullScreen`).
+   */
+  readonly visibleOnFullScreen?: boolean;
   /** A Wayland layer-shell overlay surface (`desktop.window.overlay`, creation-time). */
   readonly overlay?: boolean;
   /** The main window's key (`desktop.window.key`): its frame is saved and restored. */
@@ -396,6 +401,7 @@ const WINDOW_FLAGS = [
   "focusable",
   "skipTaskbar",
   "visibleOnAllWorkspaces",
+  "visibleOnFullScreen",
   "overlay",
 ] as const;
 
@@ -1267,10 +1273,21 @@ function applyOverlaySettings(
   if (settings.skipTaskbar !== undefined) {
     tryCall(win, "setSkipTaskbar", "window.skipTaskbar", warn, settings.skipTaskbar);
   }
-  if (settings.visibleOnAllWorkspaces !== undefined) {
-    const visible = settings.visibleOnAllWorkspaces;
-    tryCall(win, "setVisibleOnAllWorkspaces", "window.visibleOnAllWorkspaces", warn, visible, {
-      visibleOnFullScreen: visible,
-    });
+  if (
+    settings.visibleOnAllWorkspaces !== undefined ||
+    settings.visibleOnFullScreen !== undefined
+  ) {
+    const visible = settings.visibleOnAllWorkspaces ?? false;
+    const visibleOnFullScreen = settings.visibleOnFullScreen ?? visible;
+    tryCall(
+      win,
+      "setVisibleOnAllWorkspaces",
+      settings.visibleOnAllWorkspaces !== undefined
+        ? "window.visibleOnAllWorkspaces"
+        : "window.visibleOnFullScreen",
+      warn,
+      visible,
+      { visibleOnFullScreen },
+    );
   }
 }

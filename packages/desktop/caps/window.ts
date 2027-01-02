@@ -411,6 +411,17 @@ async function capabilitiesOf(
   return caps;
 }
 
+/** Feature-detect `visibleOnFullScreen` from `windowCapabilities`, `platformFeatures`, or method presence. */
+function visibleOnFullScreenCapability(
+  reported: Record<string, boolean> | undefined,
+  facts: { readonly windowVisibleOnFullScreen: boolean | "unknown" },
+  has: (name: keyof BrowserWindowLike) => boolean,
+): boolean {
+  if (typeof reported?.visibleOnFullScreen === "boolean") return reported.visibleOnFullScreen;
+  if (typeof facts.windowVisibleOnFullScreen === "boolean") return facts.windowVisibleOnFullScreen;
+  return has("setVisibleOnAllWorkspaces") && Deno.build.os === "darwin";
+}
+
 /** The runtime's `windowCapabilities()` over what the stock API shows, plus denext's own. */
 async function reportedCapabilities(
   win: BrowserWindowLike | undefined,
@@ -424,6 +435,7 @@ async function reportedCapabilities(
   }
   const has = (name: keyof BrowserWindowLike) => typeof win?.[name] === "function";
   const facts = await platformFacts(api);
+  const visibleOnFullScreen = visibleOnFullScreenCapability(reported, facts, has);
   return {
     ...overlayCapabilities(win, has, facts.cookieEncryption),
     state: has("maximize"),
@@ -466,6 +478,7 @@ async function reportedCapabilities(
     fileDialogFilesAndDirectories: false,
     fileDialogModal: false,
     ...(reported ?? {}),
+    visibleOnFullScreen,
     // denext's own: a guarded close needs the pinned runtime's cancelable `close` event.
     closeGuard: typeof api?.quit === "function",
     // Since 2.9.7-denext.5 (the first runtime with `Deno.desktop.shortcuts`) every backend sizes and

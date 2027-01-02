@@ -1435,6 +1435,7 @@ Deno.test("app: no window, dock or api — capabilities fall back and dock calls
     progress: false,
     progressShows: "unknown",
     progressReason: null,
+    accessibility: false,
     sandbox: "unknown",
     sandboxReason: null,
     fileChooser: "unknown",

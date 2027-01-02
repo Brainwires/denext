@@ -65,6 +65,7 @@ import {
 } from "@denext/desktop/launch-events";
 import { createSchemeAuthSessions } from "@denext/desktop/scheme-auth-session";
 import type { PickedPaths } from "@denext/desktop/picked-paths";
+import type { AccessibilitySettings } from "@denext/desktop/app";
 import type { DesktopAppDirs } from "@denext/desktop/app-dirs";
 import type { DesktopAppSettings, DesktopWindowSettings } from "@denext/desktop/window-config";
 import {
@@ -126,6 +127,7 @@ export type { DesktopOpenUrlEvent, DesktopOpenUrlHandler } from "@denext/desktop
 export type { DesktopWindowButtonPosition } from "../server/config.ts";
 /** The vibrancy states `desktop.vibrancy.state` / `VibrancyOptions.state` take. */
 export type { DesktopVibrancyState } from "../server/config.ts";
+export type { AccessibilitySettings };
 export type {
   DesktopDockReopenContext,
   DesktopDockReopenEvent,
@@ -195,6 +197,7 @@ export type {
   WebViewClosedEvent,
   WebViewCookie,
   WebViewCookieDescriptor,
+  WebViewDownloadAcceptOptions,
   WebViewDownloadAction,
   WebViewDownloadDestination,
   WebViewDownloadDone,
@@ -1674,6 +1677,15 @@ export interface DesktopRuntime extends DesktopAppMenusApi, DesktopBrowserHooks 
   /** Call `fn` whenever the application becomes inactive. Returns the unsubscribe. */
   onDeactivate(fn: () => void): () => void;
   /**
+   * Read the OS's current accessibility settings. Rejects with `DesktopCapError`
+   * (`unsupported`, status 501) on a runtime without `Deno.desktop.getAccessibilitySettings`.
+   */
+  getAccessibilitySettings(): Promise<AccessibilitySettings>;
+  /**
+   * Call `fn` whenever OS accessibility settings change. Returns the unsubscribe.
+   */
+  onAccessibilityChange(fn: (settings: AccessibilitySettings) => void): () => void;
+  /**
    * Set the macOS activation policy: `"regular"` (a Dock icon and a menu bar), `"accessory"`
    * (neither: a tray app) or `"prohibited"` (a runtime with `Deno.dock.setActivationPolicy`; on an
    * older runtime `"regular"` / `"accessory"` show / hide the Dock icon). Switching to regular also brings the
@@ -2976,6 +2988,8 @@ export async function runDesktop(options: RunDesktopOptions = {}): Promise<Deskt
     isActive: () => windows.isActive(),
     onActivate: (fn) => windows.onActivate(fn),
     onDeactivate: (fn) => windows.onDeactivate(fn),
+    getAccessibilitySettings: () => windows.getAccessibilitySettings(),
+    onAccessibilityChange: (fn) => windows.onAccessibilityChange(fn),
     setActivationPolicy: (policy) => windows.setActivationPolicy(policy),
     getActivationPolicy: () => windows.getActivationPolicy(),
     onDockReopen: (fn) => windows.onDockReopen(fn),

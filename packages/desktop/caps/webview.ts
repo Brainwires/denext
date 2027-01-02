@@ -79,6 +79,7 @@ import type {
   WebViewCookie,
   WebViewCookieDescriptor,
   WebViewDownloadAction,
+  WebViewDownloadEvent,
   WebViewEngine,
   WebViewEventMap,
   WebViewExtensionInfo,
@@ -100,6 +101,7 @@ import {
   type WebViewListeners,
   webViewStateOf,
 } from "../webview-handle.ts";
+import { downloadEventOf } from "../webview-downloads.ts";
 
 /** The events a runtime web view fires (each a `CustomEvent` whose `detail` is the payload). */
 const WEBVIEW_EVENTS: readonly (keyof WebViewEventMap)[] = [
@@ -197,6 +199,7 @@ interface RuntimeWebView extends EventTarget {
   setForwardKeys?(keys: string[]): boolean;
   // A runtime with app-decided downloads and permission requests.
   controlDownload?(id: number, action: WebViewDownloadAction, path?: string): void;
+  detachDownload?(id: number): void;
   downloadURL?(url: string): void | Promise<void>;
   respondToPermissionRequest?(id: number, allow: boolean): void;
   // laufey API 69: file:// loading, TLS/cert errors, process lifecycle, inspectability, PDF export.
@@ -293,7 +296,10 @@ interface RuntimeClearBrowsingDataOptions {
 /** The window and app API members the web views need (each feature-detected). */
 export interface WebViewHostOptions {
   /** The runtime's window (`createWebView` from the runtime that has web views). */
-  readonly window: { createWebView?(options: RuntimeWebViewOptions): unknown } | undefined;
+  readonly window: {
+    createWebView?(options: RuntimeWebViewOptions): unknown;
+    addEventListener?(type: string, listener: (event: Event) => void): void;
+  } | undefined;
   /**
    * `Deno.desktop` (`webViewCapabilities()` from the runtime that has web views,
    * `clearBrowsingData()` from one that clears their data, `contentRules` from one with content
@@ -318,6 +324,9 @@ export interface WebViewHostOptions {
       partition: string | null,
       cookie: WebViewCookieDescriptor,
     ): Promise<number>;
+    controlDownload?(id: number, action: WebViewDownloadAction, path?: string): void;
+    detachDownload?(id: number): void;
+    addEventListener?(type: string, listener: (event: Event) => void): void;
     contentRules?: RuntimeContentRules;
   } | undefined;
   /** `desktop.webViews` as resolved (default: 8 per window, any http(s) origin). */
@@ -353,6 +362,8 @@ interface Entry extends WebViewListeners {
   readonly unanswered: Set<number>;
   /** A page's view: its certificate errors still waiting for the page's answer. */
   readonly unansweredCertErrors: Set<number>;
+  /** Download ids detached from this view's close lifecycle (`keepAliveAfterViewClose` / `detach()`). */
+  readonly detachedDownloads: Set<number>;
   /** A popup (`allowPopups: "window"`): the view that opened it, and its window's runtime id. */
   readonly popup?: { readonly openerId: string; readonly windowId: number };
 }
@@ -381,6 +392,11 @@ export interface WebViewHost {
    * cancelled and their pending permission requests refused (the page that would answer is gone).
    */
   pageLoaded(): void;
+  /**
+   * Subscribe to progress / completion events of detached downloads (including after their
+   * originating web view has closed). Returns the unsubscribe.
+   */
+  onDetachedDownload(fn: (event: WebViewDownloadEvent) => void): () => void;
 }
 
 /** A `validation` error. */
@@ -851,6 +867,10 @@ function isAppOrigin(url: URL, appOrigins: readonly string[]): boolean {
 interface HostState {
   readonly options: WebViewHostOptions;
   readonly views: Map<string, Entry>;
+  /** Detached downloads keyed by download id, surviving after their originating view closes. */
+  readonly detachedDownloads: Map<number, Entry>;
+  /** Host-level subscribers for detached download events. */
+  readonly detachedDownloadListeners: Set<(event: WebViewDownloadEvent) => void>;
 }
 
 /** `url` may be loaded in a web view of this app (create and navigate), else `not_allowed_url`. */
@@ -1112,13 +1132,80 @@ function quietly(fn: () => void): void {
   } catch { /* settled meanwhile */ }
 }
 
+/** Whether a download event marks the end of its lifecycle. */
+function isFinalDownload(e: WebViewDownloadEvent): boolean {
+  return e.state === "completed" || e.state === "cancelled" ||
+    (e.state === "interrupted" && e.canResume !== true);
+}
+
+/** Notify host-level detached download listeners (errors logged, never fatal). */
+function notifyDetachedDownload(h: HostState, e: WebViewDownloadEvent): void {
+  for (const fn of [...h.detachedDownloadListeners]) {
+    try {
+      fn(e);
+    } catch (err) {
+      console.error("desktop: a detached download listener threw:", err);
+    }
+  }
+}
+
+/** Deliver a download event for a detached download whose originating view has already closed. */
+function deliverDetachedDownload(h: HostState, entry: Entry, detail: unknown): void {
+  const e = downloadEventOf(detail);
+  if (!e || h.detachedDownloads.get(e.id) !== entry) return;
+  if (entry.owner === "page") {
+    h.options.emit("webview", { id: entry.id, event: "download", detail });
+  }
+  entry.media?.download(detail);
+  notifyDetachedDownload(h, e);
+  if (isFinalDownload(e)) {
+    h.detachedDownloads.delete(e.id);
+    entry.detachedDownloads.delete(e.id);
+  }
+}
+
+/** Mark download `id` as detached from `entry`'s close lifecycle. */
+function detachDownload(h: HostState, entry: Entry, id: number): void {
+  if (entry.closed && !entry.detachedDownloads.has(id)) {
+    throw fail("closed", "the web view is closed");
+  }
+  entry.detachedDownloads.add(id);
+  h.detachedDownloads.set(id, entry);
+  if (typeof entry.view.detachDownload === "function") {
+    try {
+      entry.view.detachDownload(id);
+    } catch (err) {
+      throw fromRuntime(err, "detach the download");
+    }
+  } else if (typeof h.options.api?.detachDownload === "function") {
+    try {
+      h.options.api.detachDownload(id);
+    } catch (err) {
+      throw fromRuntime(err, "detach the download");
+    }
+  }
+}
+
+/** Forward a detached download event to host listeners and clean up once final. */
+function trackDetachedDownload(h: HostState, entry: Entry, detail: unknown): void {
+  const parsed = downloadEventOf(detail);
+  if (!parsed || h.detachedDownloads.get(parsed.id) !== entry) return;
+  notifyDetachedDownload(h, parsed);
+  if (isFinalDownload(parsed)) {
+    h.detachedDownloads.delete(parsed.id);
+    entry.detachedDownloads.delete(parsed.id);
+  }
+}
+
 /** Follow `entry`'s runtime events: to the page (its own views) and `desktop.ts`'s listeners. */
 function follow(h: HostState, entry: Entry): void {
   const deliver = (event: string, detail: unknown) => {
     if (entry.owner === "page") h.options.emit("webview", { id: entry.id, event, detail });
     fireListeners(entry, event, detail);
-    if (event === "download") entry.media?.download(detail);
-    else if (event === "permission-request") entry.media?.permissionRequest(detail);
+    if (event === "download") {
+      entry.media?.download(detail);
+      trackDetachedDownload(h, entry, detail);
+    } else if (event === "permission-request") entry.media?.permissionRequest(detail);
     if (
       entry.owner === "page" &&
       (event === "download" || event === "permission-request" || event === "certificate-error")
@@ -1128,7 +1215,12 @@ function follow(h: HostState, entry: Entry): void {
   };
   for (const event of WEBVIEW_EVENTS) {
     entry.view.addEventListener(event, (e) => {
-      if (entry.closed) return;
+      if (entry.closed) {
+        if (event === "download") {
+          deliverDetachedDownload(h, entry, detailOf((e as CustomEvent).detail));
+        }
+        return;
+      }
       if (event === "closed") return dropView(h, entry, true);
       const raw = (e as CustomEvent).detail;
       if (event === "new-window" && isPopupWindow(raw)) return popupOpened(h, entry, raw);
@@ -1289,6 +1381,7 @@ function register(
     undecided: new Set(),
     unanswered: new Set(),
     unansweredCertErrors: new Set(),
+    detachedDownloads: new Set(),
     ...(popup ? { popup } : {}),
   };
   h.views.set(entry.id, entry);
@@ -1780,8 +1873,15 @@ const VIEW_METHODS: Readonly<Record<string, ViewMethod>> = {
     const id = mediaId(a.download, "download");
     const action = downloadActionOf(a.action);
     if (action !== "save" && a.target !== undefined) throw invalid("target is for save only");
+    const keepAlive = downloadKeepAliveOf(action, a.keepAliveAfterViewClose);
     const path = action === "save" ? await pageDestination(h, a.target) : undefined;
-    controlDownload(entry, id, action, path);
+    controlDownload(h, entry, id, action, path);
+    if (keepAlive) detachDownload(h, entry, id);
+    return null;
+  },
+  detachDownload: (h, entry, a) => {
+    const id = mediaId(a.download, "download");
+    detachDownload(h, entry, id);
     return null;
   },
   downloadURL: async (h, entry, a) => {
@@ -1813,6 +1913,16 @@ function mediaId(value: unknown, name: string): number {
     throw invalid(`${name} must be a download or request id`);
   }
   return value as number;
+}
+
+/** Validate optional `keepAliveAfterViewClose` flag for `controlDownload`. */
+function downloadKeepAliveOf(action: WebViewDownloadAction, raw: unknown): boolean {
+  if (raw === undefined) return false;
+  if (typeof raw !== "boolean") throw invalid("keepAliveAfterViewClose must be a boolean");
+  if (raw && action !== "save" && action !== "saveAs") {
+    throw invalid("keepAliveAfterViewClose is for save and saveAs only");
+  }
+  return raw;
 }
 
 /** A download action, checked. */
@@ -1895,13 +2005,52 @@ async function appFolderDestination(
   return target;
 }
 
-/** `controlDownload` on the runtime view (an older one: `unsupported`); its answer settled. */
-function controlDownload(
+/** Invoke `controlDownload` on a detached download after its originating view has closed. */
+function controlDetachedDownload(
+  h: HostState,
   entry: Entry,
   id: number,
   action: WebViewDownloadAction,
   path: string | undefined,
 ): void {
+  if (!entry.detachedDownloads.has(id)) throw fail("closed", "the web view is closed");
+  const invoke = (
+    target: unknown,
+    fn: (id: number, action: WebViewDownloadAction, path?: string) => unknown,
+  ) => {
+    try {
+      if (path === undefined) fn.call(target, id, action);
+      else fn.call(target, id, action, path);
+    } catch (err) {
+      throw fromRuntime(err, "decide the download");
+    }
+  };
+  if (typeof h.options.api?.controlDownload === "function") {
+    invoke(h.options.api, h.options.api.controlDownload);
+    return;
+  }
+  invoke(
+    entry.view,
+    member(entry, "controlDownload", "decide a download") as (
+      id: number,
+      action: WebViewDownloadAction,
+      path?: string,
+    ) => unknown,
+  );
+}
+
+/** `controlDownload` on the runtime view (or host API for a detached download after close). */
+function controlDownload(
+  h: HostState,
+  entry: Entry,
+  id: number,
+  action: WebViewDownloadAction,
+  path: string | undefined,
+): void {
+  if (entry.closed) {
+    controlDetachedDownload(h, entry, id, action, path);
+    return;
+  }
   const fn = member(entry, "controlDownload", "decide a download");
   run(
     entry,
@@ -1952,12 +2101,21 @@ function backendHandle(h: HostState, entry: Entry): WebViewHandle {
     close: async () => {
       await callMethod(h, entry, "close", {});
     },
-    control: (id, action, target) => {
+    control: (id, action, target, options) => {
       try {
         if (action === "save" && (typeof target !== "string" || !isAbsolute(target))) {
           throw invalid("save takes an absolute path in desktop.ts");
         }
-        controlDownload(entry, id, action, action === "save" ? target as string : undefined);
+        controlDownload(h, entry, id, action, action === "save" ? target as string : undefined);
+        if (options?.keepAliveAfterViewClose === true) detachDownload(h, entry, id);
+        return Promise.resolve();
+      } catch (err) {
+        return Promise.reject(err);
+      }
+    },
+    detach: (id) => {
+      try {
+        detachDownload(h, entry, mediaId(id, "download"));
         return Promise.resolve();
       } catch (err) {
         return Promise.reject(err);
@@ -2325,6 +2483,28 @@ async function cookieDelete(h: HostState, raw: unknown): Promise<{ deleted: numb
   }
 }
 
+/** Resolve the page's view entry for `webViewCall`, including closed views with detached downloads. */
+function resolvePageCallEntry(
+  h: HostState,
+  id: unknown,
+  method: string,
+  callArgs: Record<string, unknown>,
+): Entry {
+  if (
+    method === "controlDownload" &&
+    typeof id === "string" &&
+    id !== "" &&
+    !h.views.has(id) &&
+    typeof callArgs.download === "number"
+  ) {
+    const detachedEntry = h.detachedDownloads.get(callArgs.download);
+    if (detachedEntry && detachedEntry.id === id && detachedEntry.owner === "page") {
+      return detachedEntry;
+    }
+  }
+  return pageView(h, id);
+}
+
 /**
  * Make the web view host of one window.
  *
@@ -2332,7 +2512,21 @@ async function cookieDelete(h: HostState, raw: unknown): Promise<{ deleted: numb
  * @returns The `window` capability's methods, `desktop.ts`'s create, and the close hook.
  */
 export function createWebViewHost(options: WebViewHostOptions): WebViewHost {
-  const h: HostState = { options, views: new Map() };
+  const h: HostState = {
+    options,
+    views: new Map(),
+    detachedDownloads: new Map(),
+    detachedDownloadListeners: new Set(),
+  };
+  const onHostDownload = (e: Event) => {
+    const detail = detailOf((e as CustomEvent).detail);
+    const parsed = downloadEventOf(detail);
+    if (!parsed) return;
+    const entry = h.detachedDownloads.get(parsed.id);
+    if (entry && entry.closed) deliverDetachedDownload(h, entry, detail);
+  };
+  options.window?.addEventListener?.("download", onHostDownload);
+  options.api?.addEventListener?.("download", onHostDownload);
   const rules = contentRulesOf(h);
   return {
     methods: {
@@ -2362,11 +2556,12 @@ export function createWebViewHost(options: WebViewHostOptions): WebViewHost {
         handler: (args) => {
           const a = argsOf(args);
           if (typeof a.method !== "string") throw invalid("method must be a string");
-          const entry = pageView(h, a.id);
           if (a.args !== undefined && a.args !== null && argsOf(a.args) !== a.args) {
             throw invalid("args must be an object");
           }
-          return callMethod(h, entry, a.method, argsOf(a.args));
+          const callArgs = argsOf(a.args);
+          const entry = resolvePageCallEntry(h, a.id, a.method, callArgs);
+          return callMethod(h, entry, a.method, callArgs);
         },
       },
     },
@@ -2384,5 +2579,9 @@ export function createWebViewHost(options: WebViewHostOptions): WebViewHost {
       }
     },
     pageLoaded: () => settleOrphans(h),
+    onDetachedDownload: (fn) => {
+      h.detachedDownloadListeners.add(fn);
+      return () => void h.detachedDownloadListeners.delete(fn);
+    },
   };
 }

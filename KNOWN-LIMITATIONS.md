@@ -666,7 +666,9 @@ Under denext's pinned runtime; what the stock runtime lacks is in
 - **Detached sidecars:** only a module sidecar can detach (`detached: true`); a program
   (`run.exec`) has no control channel denext can authenticate, so it cannot be found and stopped
   again safely. A detached sidecar ends at logout and shutdown, and earlier where the app was
-  started in a kill-on-close job object (some Windows launchers), under systemd-logind's
+  started in a kill-on-close job object whose policy forbids breakaway (`detached: true` on Windows
+  requests `CREATE_BREAKAWAY_FROM_JOB`, so it survives launcher job objects that permit
+  `JOB_OBJECT_LIMIT_BREAKAWAY_OK`), under systemd-logind's
   `KillUserProcesses=yes`, or in a sandbox that ends the app's whole process tree (Flatpak, Snap).
   Its registry record (control key, secrets) is readable by any process of the same user: the
   boundary of the user's other app data, not a defense against same-user malware; on Windows its
@@ -675,15 +677,16 @@ Under denext's pinned runtime; what the stock runtime lacks is in
   exit of its own (not through `stop()` or denext's idle / registry checks) reads as a crash.
 - **Local IPC (`listenLocalIpc`):** `Deno.listen` / `Deno.connect` have no named-pipe transport, so
   the helper runs on the runtime's `node:net`. A `unix:` network grant names one exact path and the
-  runtime expands no folder token in a network grant, so a packaged app cannot bake the per-user
-  socket or pipe path: it grants `netListen` / `netConnect: ["*"]` (and a write of
-  `$APPDATA/ipc`). On Windows the pipe has the default security descriptor (read access for
-  Everyone, so another local user can open it and read what the server writes), the name is
-  machine-wide (a process that creates it first makes the app's listen fail and receives its
-  clients): authenticate sensitive channels. A runtime that limits a pipe to its pending-instance
-  count (4, or `NODE_PENDING_PIPE_INSTANCES`) stops accepting for good once a connection arrives
-  with every instance in use; keep few connections open at once there (the runtime's pipes have no
-  instance limit once it carries that fix).
+  runtime expands `unix:$DENO_DESKTOP_IPC` (`desktop.capabilities.localIpc: true`) to the per-user
+  folder or pipe prefix; without it, a packaged app grants `netListen` / `netConnect: ["*"]` (and a
+  write of `$APPDATA/ipc`). On Windows denext's pinned runtime creates every pipe instance with an
+  **owner-only DACL** (CurrentUser + LocalSystem only, denying other local users),
+  `FILE_FLAG_FIRST_PIPE_INSTANCE`, `PIPE_REJECT_REMOTE_CLIENTS`, and the **pending-instance fix**
+  (unlimited concurrent instances rather than the legacy 4-instance `NODE_PENDING_PIPE_INSTANCES`
+  ceiling). Older/unpatched runtimes still have the default security descriptor and 4-instance
+  ceiling; and because the pipe namespace is machine-wide (another process that creates the name
+  first makes the app's listen fail and receives its clients unless `Deno.pipeServerIdentity`
+  rejects it), sensitive channels should still authenticate before sending data.
 - **The window's engine is the OS's** (WKWebView, WebView2, WebKitGTK), so features and bugs
   follow the OS; `--backend cef` ships Chromium everywhere (about 150 MB larger).
 - **Web MIDI in a packaged app's backend has no capability yet:** the package scripts bake no
@@ -764,7 +767,9 @@ Under denext's pinned runtime; what the stock runtime lacks is in
   `unsupported`, as it does on Windows under a runtime whose `Deno.openPty` throws `NotSupported`
   there (`error.data.reason` says why). On Windows (10 1809 and later) the terminal is a ConPTY, whose output carries its
   own VT sequences (cursor moves, repaints) even for a program that writes plain text, so render it
-  with a terminal emulator (xterm.js), not as a log. `ptyInfo` names the terminal's foreground process (name, arguments, folder, id, process group)
+  with a terminal emulator (xterm.js), not as a log; `SIGHUP` closes the pseudo-console
+  (`ClosePseudoConsole`) with a grace period before forceful termination, and `SIGINT` writes
+  `Ctrl+C` (`0x03`) to the console. `ptyInfo` names the terminal's foreground process (name, arguments, folder, id, process group)
   where the runtime's `Deno.Pty` has `foreground()`; under a runtime without it, only Linux gives
   the name and folder. Windows has no foreground process group: the process is found in the tree
   below the terminal's program (a shell's child started last, through nested shells), so a
@@ -870,9 +875,14 @@ Under denext's pinned runtime; what the stock runtime lacks is in
   launch token. With several windows open a reload releases that window's tray icons, close guard
   and drops; keep-awake holds and global shortcuts are released only by the main window's reload.
   A runtime without window bindings treats every page as the main window's.
-- **Window and menu features differ per OS and backend** (title-bar styles and the Dock menu are
-  macOS-only, Mica/Acrylic Windows 11, no CEF backdrops; Cmd+Q can't be held on an older runtime (on denext's, a quit is held only up to a deadline, macOS takes no input while a session end is pending, and macOS ignores an accessory app's refusal of a logout); a badge is a
-  window-title prefix on Windows, and on Linux too unless a dock reads launcher badges). Ask
+- **Window and menu features differ per OS and backend** (title-bar styles are macOS-only,
+  `setDockMenu` drives the Dock menu on macOS and Windows taskbar Jump List Tasks where
+  `appCapabilities().dockMenu` is `true`, Mica/Acrylic are Windows 11 with Acrylic supporting
+  `vibrancyState: "active"` for inactive windows, no CEF backdrops; Cmd+Q can't be held on an older runtime (on denext's, a quit is held only up to a deadline, macOS takes no input while a session end is pending, and macOS ignores an accessory app's refusal of a logout); a badge is a
+  taskbar overlay icon on Windows where `appCapabilities().badgeShows === "overlay"` and a
+  window-title prefix when no overlay is available, and on Linux a title prefix unless a dock reads
+  launcher badges; `getAccessibilitySettings()`, `showInactive()`, `downloadURL()`, and
+  `setProgress()` reject `unsupported` (501) on older runtimes that lack the native hooks). Ask
   `windowCapabilities()` and `appCapabilities()`.
 - **macOS can hand your deep-link scheme to another app;** denext requires PKCE S256 and an exact
   `redirect_uri` + `state` match, and refuses a scheme another app owns. On macOS 13+

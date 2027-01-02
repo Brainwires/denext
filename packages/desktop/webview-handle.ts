@@ -13,6 +13,7 @@ import type {
   ClearBrowsingDataResult,
   WebViewCaptureOptions,
   WebViewCdpSession,
+  WebViewDownloadAcceptOptions,
   WebViewDownloadAction,
   WebViewHandle,
   WebViewMediaState,
@@ -37,7 +38,14 @@ export interface WebViewOps {
   /** Close the view. */
   close(): Promise<void>;
   /** Decide or control download `id` (`controlDownload`; `target`: `save`'s destination). */
-  control(id: number, action: WebViewDownloadAction, target?: unknown): Promise<void>;
+  control(
+    id: number,
+    action: WebViewDownloadAction,
+    target?: unknown,
+    options?: WebViewDownloadAcceptOptions,
+  ): Promise<void>;
+  /** Detach download `id` so it survives closing its originating view. */
+  detach?(id: number): Promise<void>;
   /** Answer permission request `id` (`respondToPermissionRequest`). */
   respond(id: number, allow: boolean): Promise<void>;
   /** Show a saved download in the file manager. */
@@ -193,6 +201,7 @@ export function webViewHandle(
   };
   const media = createWebViewMedia({
     control: ops.control,
+    ...(ops.detach ? { detach: ops.detach } : {}),
     respond: ops.respond,
     reveal: ops.reveal,
     fail: ops.fail,
@@ -262,6 +271,7 @@ export function webViewHandle(
     setNowPlaying: (metadata) => act("setNowPlaying", { metadata }),
     print: () => act("print"),
     downloadURL: (url) => act("downloadURL", { url }),
+    detachDownload: (downloadId) => media.detach(downloadId),
     setForwardKeys: (keys) =>
       act("setForwardKeys", {
         keys: keys.map((k) => typeof k === "string" ? k : { ...k }),

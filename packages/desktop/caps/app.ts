@@ -58,8 +58,14 @@
 
 import { base64ToBytes } from "@denext/runtime/base64";
 import { supportsAppMenuEvent } from "@denext/runtime/deno-version";
+import { type AccessibilitySettings, parseAccessibilitySettings } from "../accessibility-shape.ts";
 import { type DesktopCapability, DesktopCapError } from "../extension.ts";
-import type { DesktopAppApi, DesktopMenuItem } from "../launch-events.ts";
+import {
+  type DesktopAppApi,
+  type DesktopMenuItem,
+  subscribeNativeAccessibility,
+  subscribeNativeActivation,
+} from "../launch-events.ts";
 import { APP_ITEM_PREFIX, type BackendMenu, windowSubmenuItems } from "../window-menu.ts";
 import {
   type AppMenuClick,
@@ -270,6 +276,11 @@ export interface AppControllerOptions {
   readonly focusOrder?: () => readonly string[];
   /** Whether the application currently has focus (at least one focused window, or native state). */
   readonly isActive?: () => boolean;
+  /**
+   * When `true`, the caller (`app-windows.ts`) owns native `Deno.desktop` activation and
+   * accessibility subscriptions and forwards them via `emitActivation` / `emitAccessibilityChange`.
+   */
+  readonly externalNativeEvents?: boolean;
 }
 
 /** What {@linkcode createAppController} returns. */
@@ -319,6 +330,8 @@ export interface AppController {
   backendTrayPending(pending: Promise<unknown>): void;
   /** Notify pages that the application became active or inactive (live pages only, never replayed). */
   emitActivation(active: boolean): void;
+  /** Notify pages that OS accessibility settings changed (live pages only, never replayed). */
+  emitAccessibilityChange(settings: AccessibilitySettings): void;
 }
 
 /** A `validation` error. */
@@ -544,9 +557,16 @@ function applyAppLevelMenu(s: AppState): void {
   } catch { /* an older runtime's: the key window's menu stays */ }
 }
 
-/** Whether the dock menu can be set here (macOS with `Deno.dock.setMenu`). */
+/**
+ * Whether the dock menu / Windows Jump List Tasks can be set here: `Deno.dock.setMenu` exists,
+ * and either `Deno.desktop.menuCapabilities().dockMenu` reports it (enabling Windows taskbar Jump
+ * List Tasks on runtimes that wire it) or we are on macOS.
+ */
 function dockMenuWorks(s: AppState): boolean {
-  return s.os === "darwin" && typeof s.dock?.setMenu === "function";
+  if (typeof s.dock?.setMenu !== "function") return false;
+  const reported = s.options.api?.menuCapabilities?.()?.dockMenu;
+  if (typeof reported === "boolean") return reported;
+  return s.os === "darwin";
 }
 
 /** The first id of `menu` that `other` uses too. */
@@ -915,6 +935,7 @@ async function appCapabilities(s: AppState) {
     progress: typeof dock?.setProgress === "function",
     progressShows: facts.progress,
     progressReason: facts.progressReason,
+    accessibility: hasAccessibilityApi(s.options.api),
     sandbox: facts.sandbox,
     sandboxReason: facts.sandboxReason,
     fileChooser: facts.fileChooser,
@@ -943,6 +964,11 @@ function menuSnapshotCapability(s: AppState, reported: unknown): boolean | "unkn
   const reads = typeof s.win?.getApplicationMenu === "function" ||
     typeof s.dock?.getMenu === "function";
   return reads ? "unknown" : false;
+}
+
+/** Whether the runtime exposes `Deno.desktop.getAccessibilitySettings`. */
+function hasAccessibilityApi(api: DesktopAppApi | undefined): boolean {
+  return typeof api?.getAccessibilitySettings === "function";
 }
 
 /** Whether the custom menus' calls work, and whether the runtime has an app-level menu. */
@@ -1069,6 +1095,18 @@ function menuAndDockMethods(s: AppState): DesktopCapability["methods"] {
           ? s.options.api.isActive() === true
           : undefined;
         return { active: native ?? (s.options.isActive?.() === true) };
+      },
+    },
+    getAccessibilitySettings: {
+      handler: async () => {
+        const api = s.options.api;
+        if (typeof api?.getAccessibilitySettings !== "function") {
+          throw unsupported(
+            "system accessibility settings",
+            "this Deno Desktop runtime has no Deno.desktop.getAccessibilitySettings",
+          );
+        }
+        return parseAccessibilitySettings(await api.getAccessibilitySettings());
       },
     },
     bounce: {
@@ -1315,6 +1353,20 @@ function installAppEvents(s: AppState): void {
     "platformfeatureschanged",
     () => s.options.emit("app", "capabilities", null),
   );
+  if (!s.options.externalNativeEvents) installNativeAppEvents(s);
+}
+
+/** Wire native `Deno.desktop` accessibility & activation hooks when `app-windows.ts` doesn't own them. */
+function installNativeAppEvents(s: AppState): void {
+  subscribeNativeAccessibility(s.options.api, (settings) => {
+    s.options.emit("app", "accessibility", settings, undefined, { retain: false });
+  });
+  let lastActive: boolean | undefined;
+  subscribeNativeActivation(s.options.api, (active) => {
+    if (lastActive === active) return;
+    lastActive = active;
+    s.options.emit("app", active ? "activate" : "deactivate", null, undefined, { retain: false });
+  });
 }
 
 /**
@@ -1359,7 +1411,7 @@ export function createAppController(options: AppControllerOptions): AppControlle
       ...trayMethods(s),
       ...s.activity.methods,
     },
-    events: ["action", "activity", "activate", "deactivate"],
+    events: ["action", "activity", "activate", "deactivate", "accessibility"],
     perWindow: true,
     onPageLoad: (windowId = "main") => {
       destroyTrays(s, windowId);
@@ -1396,6 +1448,9 @@ export function createAppController(options: AppControllerOptions): AppControlle
     },
     emitActivation: (active) => {
       s.options.emit("app", active ? "activate" : "deactivate", null, undefined, { retain: false });
+    },
+    emitAccessibilityChange: (settings) => {
+      s.options.emit("app", "accessibility", settings, undefined, { retain: false });
     },
   };
 }

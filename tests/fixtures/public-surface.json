@@ -1889,6 +1889,7 @@
     "subscribeBoundaries:function"
   ],
   "denext/desktop": [
+    "AccessibilitySettings:interface",
     "AppImageToolRunner:typeAlias",
     "BuildDesktopAppImageOptions:interface",
     "BuildDesktopTarballOptions:interface",
@@ -2169,6 +2170,7 @@
     "WebViewClosedEvent:interface",
     "WebViewCookie:interface",
     "WebViewCookieDescriptor:interface",
+    "WebViewDownloadAcceptOptions:interface",
     "WebViewDownloadAction:typeAlias",
     "WebViewDownloadDestination:interface",
     "WebViewDownloadDone:interface",
@@ -2681,6 +2683,7 @@
     "WebViewClosedEvent:interface",
     "WebViewCookie:interface",
     "WebViewCookieDescriptor:interface",
+    "WebViewDownloadAcceptOptions:interface",
     "WebViewDownloadAction:typeAlias",
     "WebViewDownloadDestination:interface",
     "WebViewDownloadDone:interface",
@@ -2823,6 +2826,7 @@
     "windowHandle:function"
   ],
   "denext/desktop/app": [
+    "AccessibilitySettings:interface",
     "ActivationPolicy:typeAlias",
     "AppCapabilities:interface",
     "AppMenuAction:interface",
@@ -2878,6 +2882,7 @@
     "createPowerMonitor:function",
     "createTray:function",
     "defaultBrowserStatus:function",
+    "getAccessibilitySettings:function",
     "getActivationPolicy:function",
     "getAppMenu:function",
     "getBatteryState:function",
@@ -2892,6 +2897,7 @@
     "isDefaultBrowser:function",
     "isDesktopBridgeError:function",
     "listShortcuts:function",
+    "onAccessibilityChange:function",
     "onActivate:function",
     "onAppCapabilitiesChanged:function",
     "onAppMenuItem:function",

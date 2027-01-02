@@ -52,6 +52,7 @@
 
 import "./register-bridge.ts";
 import { bytesToBase64 } from "@denext/runtime/base64";
+import { type AccessibilitySettings, parseAccessibilitySettings } from "./accessibility-shape.ts";
 import { desktopError, desktopRpc, subscribeDesktopEvent } from "./bridge-client.ts";
 import {
   type DefaultBrowserStatus,
@@ -199,6 +200,8 @@ export interface SetProgressOptions {
    */
   readonly mode?: ProgressMode;
 }
+
+export type { AccessibilitySettings };
 /** A session fact the runtime could not report (a runtime without that probe, or no answer). */
 export type PlatformUnknown = "unknown";
 
@@ -281,6 +284,11 @@ export interface AppCapabilities {
   readonly progressShows: ProgressShows | PlatformUnknown | null;
   /** Linux, when `progressShows` is `null`: why no launcher shows the bar. */
   readonly progressReason: string | null;
+  /**
+   * {@linkcode getAccessibilitySettings} / {@linkcode onAccessibilityChange} work
+   * (`Deno.desktop.getAccessibilitySettings` is present).
+   */
+  readonly accessibility: boolean;
   /**
    * CEF on Linux: the Chromium sandbox the window's web content runs in: `"namespace"`
    * (unprivileged user namespaces), `"setuid"` (the `chrome-sandbox` helper the `.deb` / `.rpm`
@@ -436,6 +444,7 @@ export async function appCapabilities(): Promise<AppCapabilities> {
       ["dock", "taskbar", "launcher-entry", null] as const,
     ),
     progressReason: text(raw, "progressReason"),
+    accessibility: flag("accessibility"),
     sandbox: oneOf(raw, "sandbox", ["namespace", "setuid", "chromium", "off", null] as const),
     sandboxReason: text(raw, "sandboxReason"),
     fileChooser: oneOf(raw, "fileChooser", ["portal", "gtk", null] as const),
@@ -643,6 +652,34 @@ export function onActivate(handler: () => void): () => void {
  */
 export function onDeactivate(handler: () => void): () => void {
   return subscribeDesktopEvent("app", "deactivate", () => handler());
+}
+
+/**
+ * Read the OS's current accessibility preferences (reduced motion, high contrast, inverted colors,
+ * reduced transparency, and screen reader state). Rejects `unsupported` (501) on a runtime without
+ * `Deno.desktop.getAccessibilitySettings` (check `appCapabilities().accessibility` first).
+ *
+ * @returns The current OS accessibility settings.
+ */
+export async function getAccessibilitySettings(): Promise<AccessibilitySettings> {
+  const raw = await desktopRpc<Record<string, unknown>>("app", "getAccessibilitySettings", {});
+  return parseAccessibilitySettings(raw);
+}
+
+/**
+ * Call `handler` whenever OS accessibility settings change (runtime with
+ * `Deno.desktop.onAccessibilityChange`). Never fires on runtimes without native accessibility
+ * notifications.
+ *
+ * @param handler Called with the updated accessibility settings.
+ * @returns A function that unsubscribes.
+ */
+export function onAccessibilityChange(
+  handler: (settings: AccessibilitySettings) => void,
+): () => void {
+  return subscribeDesktopEvent("app", "accessibility", (data) => {
+    handler(parseAccessibilitySettings(data));
+  });
 }
 
 /**

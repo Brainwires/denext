@@ -3137,8 +3137,10 @@ await killPty(id); // SIGHUP; or "SIGINT" | "SIGQUIT" | "SIGTERM" | "SIGKILL"`}
         another window that sends its id (to write, resize, kill, inspect or attach it) gets{" "}
         <code>not_found</code>, as for an id that does not exist. Ids are random. Closing the
         window, or reloading its page, kills its terminals (<code>SIGHUP</code>, then{" "}
-        <code>SIGKILL</code>{" "}
-        if the program ignores it), and the app&apos;s quit kills them all. With{" "}
+        <code>SIGKILL</code> if the program ignores it — on Windows ConPTY, <code>SIGHUP</code>{" "}
+        closes the pseudo-console via <code>ClosePseudoConsole</code>{" "}
+        with a grace period before terminating, while <code>SIGINT</code> delivers{" "}
+        <code>Ctrl+C</code>), and the app&apos;s quit kills them all. With{" "}
         <code>onWindowClose: "detach"</code> they keep running instead: <code>listPtys()</code>{" "}
         lists the window&apos;s own and the detached ones, and <code>attachPty(id)</code>{" "}
         takes one over and returns what it missed (<code>replayBytes</code>{" "}
@@ -3378,20 +3380,26 @@ onCloseRequested(({ reason }) => {
           (<a href="#desktop-title-options">native title options</a>),{" "}
           <code>setWindowBackdrop</code> (<code>"mica"</code>, <code>"acrylic"</code>,{" "}
           <code>"tabbed"</code> on Windows 11; <code>"vibrancy"</code>{" "}
-          on macOS; none on the CEF backend), each resolving whether it applied. Vibrancy also takes
+          on macOS; none on the CEF backend), each resolving whether it applied. Vibrancy (and
+          Windows 11 Acrylic where supported) also takes <code>state</code> (<code>"active"</code>
           {" "}
-          <code>state</code> (<code>"active"</code> keeps a window that is not key — an overlay, a
-          {" "}
-          <code>focusable: false</code> panel — frosted; <code>"inactive"</code> never blurs;{" "}
+          keeps a window that is not key — an overlay, a <code>focusable: false</code>{" "}
+          panel, or an inactive Acrylic window — frosted; <code>"inactive"</code> never blurs;{" "}
           <code>"followsWindow"</code>, the OS default, blurs while the window is key) and{" "}
           <code>cornerRadius</code>{" "}
           (CSS pixels, 0 to 10000, rounding the backdrop and the page). They are honoured where{" "}
           <code>windowCapabilities()</code> reports <code>vibrancyState</code> /{" "}
-          <code>vibrancyCornerRadius</code>; elsewhere the vibrancy is applied without them, and any
-          other backdrop ignores them. Each call replaces the window&apos;s whole vibrancy setup.
-          Also <code>setWindowTitle</code>, <code>setWindowResizable</code>,{" "}
-          <code>setAlwaysOnTop</code>, <code>showWindow</code> / <code>hideWindow</code> /{" "}
-          <code>focusWindow</code>. <code>makeWindowDraggable(element)</code>{" "}
+          <code>vibrancyCornerRadius</code>; elsewhere the backdrop is applied without them. Each
+          call replaces the window&apos;s whole backdrop setup. Also <code>setWindowTitle</code>,
+          {" "}
+          <code>setWindowResizable</code>, <code>setAlwaysOnTop</code>, <code>showWindow</code> /
+          {" "}
+          <code>showWindowInactive</code> (shows without activating or stealing focus;{" "}
+          <code>windowCapabilities().showInactive</code>) / <code>hideWindow</code> /{" "}
+          <code>focusWindow</code>, and <code>downloadURL(url)</code>{" "}
+          (starts a native download directly from the window;{" "}
+          <code>windowCapabilities().downloadURL</code>). <code>makeWindowDraggable(element)</code>
+          {" "}
           turns a toolbar into a drag region: CSS <code>app-region: drag</code>{" "}
           (native on CEF) and, on the system WebView backends, the window follows the pointer and a
           double click does what a double click on a title bar does for this user (maximize /
@@ -3593,12 +3601,15 @@ DENEXT_DESKTOP_HEADLESS=1 LAUFEY_HEADLESS=1 LAUFEY_ACTIVATION_POLICY=accessory \
         </code>, then <code>setAlwaysOnTop(true)</code> back at{" "}
         <code>"floating"</code>), macOS today. Click-through, hit regions, every-workspace
         visibility (with{" "}
-        <code>visibleOnFullScreen</code>, over other apps&apos; full-screen windows on macOS at a
+        <code>visibleOnFullScreen</code>, over other apps&apos; full-screen windows on macOS via
         {" "}
-        <code>"status"</code> level or above), the taskbar setter and levels above{" "}
-        <code>"floating"</code> need the runtime denext pins; an older runtime reports them{" "}
-        <code>false</code> and rejects <code>unsupported</code>, with no change to the app (a{" "}
-        <code>focusable: false</code>{" "}
+        <code>fullScreenAuxiliary</code> — pass <code>visibleOnFullScreen: true</code> to{" "}
+        <code>setVisibleOnAllWorkspaces</code>, <code>openWindow</code>, or{" "}
+        <code>desktop.window</code>, and check <code>windowCapabilities().visibleOnFullScreen</code>
+        ), the taskbar setter and levels above <code>"floating"</code>{" "}
+        need the runtime denext pins; an older runtime reports them <code>false</code> and rejects
+        {" "}
+        <code>unsupported</code>, with no change to the app (a <code>focusable: false</code>{" "}
         window already joins every Space on macOS and stays off the taskbar elsewhere).{" "}
         <code>openWindow({"{ overlay: true }"})</code>{" "}
         makes a desktop overlay surface on a Wayland compositor with wlr-layer-shell (wlroots
@@ -4626,11 +4637,18 @@ view.setPermissionRequestHandler(({ origin, permissions, frame }) =>
           event carries every runtime event of every download, for apps that want the stream.
         </li>
         <li>
-          <strong>Nothing waits forever.</strong> A download requested while nothing listens to{" "}
-          <code>will-download</code>{" "}
-          is cancelled at once. Closing the view cancels its downloads (their <code>done</code>{" "}
-          fires with <code>"cancelled"</code> before{" "}
-          <code>closed</code>). A reload or navigation of the window&apos;s page cancels its
+          <strong>Nothing waits forever — or detach to keep downloading.</strong>{" "}
+          A download requested while nothing listens to <code>will-download</code>{" "}
+          is cancelled at once. Closing the view normally cancels its downloads (their{" "}
+          <code>done</code> fires with <code>"cancelled"</code> before{" "}
+          <code>closed</code>). To let an accepted download outlive its originating web view, pass
+          {" "}
+          <code>{`{ keepAliveAfterViewClose: true }`}</code> to <code>item.save()</code> /{" "}
+          <code>item.saveAs()</code>, or call <code>item.detach()</code> /{" "}
+          <code>view.detachDownload(item.id)</code>: detached downloads keep emitting{" "}
+          <code>updated</code> and <code>done</code> events and continue accepting{" "}
+          <code>pause()</code>, <code>resume()</code>, and <code>cancel()</code>{" "}
+          after the view closes. A reload or navigation of the window&apos;s page cancels its
           views&apos; downloads still waiting for an answer and refuses their pending permission
           requests: the page that would have answered is gone.
         </li>
@@ -5547,8 +5565,10 @@ await bounce({ critical: true }); // until the app is focused`}
         <li id="desktop-dock-menu">
           The Dock menu is <code>denext/mobile</code>&apos;s <code>setQuickActions</code> /{" "}
           <code>onQuickAction</code>: the same calls that set an iOS or Android app&apos;s
-          home-screen quick actions set the Dock icon&apos;s menu on macOS (Windows and Linux have
-          none, and the call does nothing there). On the Dock an entry may also be a separator (
+          home-screen quick actions set the Dock icon&apos;s menu on macOS and taskbar Jump List
+          Tasks on Windows where <code>appCapabilities().dockMenu</code> is <code>true</code>{" "}
+          (Linux has none, and the call does nothing where unsupported). On the Dock an entry may
+          also be a separator (
           <code>{`{ type: "separator" }`}</code>), a submenu (<code>{`{ title, submenu }`}</code>)
           or a disabled or checked action (<code>enabled: false</code>,{" "}
           <code>checked: true</code>); on iOS and Android a separator is left out,{" "}
@@ -5615,6 +5635,32 @@ const open = (options: OpenOptions) => app.windows.open(options).onClosed(refres
           <code>appCapabilities().menuSnapshot</code> is <code>true</code>, <code>false</code>, or
           {" "}
           <code>"unknown"</code> on a runtime that has the calls but does not say.
+        </li>
+        <li>
+          <code>setProgress(value, {"{ mode? }"})</code> (also <code>app.setProgress</code> in{" "}
+          <code>desktop.ts</code>) draws a progress bar (<code>0</code>–<code>1</code>, or{" "}
+          <code>null</code> to clear; modes <code>"normal"</code>, <code>"indeterminate"</code>,
+          {" "}
+          <code>"error"</code>,{" "}
+          <code>"paused"</code>) on the macOS Dock tile, Windows taskbar button, or Linux Unity
+          launcher entry (<code>appCapabilities().progress</code> / <code>progressShows</code> /
+          {" "}
+          <code>progressReason</code>).
+        </li>
+        <li>
+          <code>isActive()</code>, <code>onActivate(fn)</code>, and <code>onDeactivate(fn)</code>
+          {" "}
+          (page and backend) track OS-level app activation even with zero windows open where the
+          runtime exposes native activation hooks, falling back to window focus tracking on older
+          runtimes.
+        </li>
+        <li>
+          <code>getAccessibilitySettings()</code> and <code>onAccessibilityChange(fn)</code>{" "}
+          (page and backend; check <code>appCapabilities().accessibility</code>) report OS-level
+          {" "}
+          <code>reduceMotion</code>, <code>highContrast</code>, <code>invertedColors</code>,{" "}
+          <code>reduceTransparency</code>, and <code>screenReader</code> preferences, rejecting{" "}
+          <code>unsupported</code> (501) on older runtimes without native accessibility hooks.
         </li>
         <li>
           <code>setDockVisible(false)</code>{" "}
@@ -6688,6 +6734,22 @@ const audio = path ? Deno.dlopen(path, { level: { parameters: [], result: "f32" 
         </li>
       </ul>
 
+      <h3 id="desktop-bundled-executables">Bundled native executables</h3>
+      <p>
+        An app that ships helper CLI binaries or native executables alongside the app lists them in
+        {" "}
+        <code>desktop.bundle.executables</code> (same target pattern / explicit target-map shape as
+        {" "}
+        <code>desktop.bundle.libraries</code>, using <code>{"{exe}"}</code> for <code>.exe</code>
+        {" "}
+        on Windows and empty on POSIX). Packaging copies them into the OS bundle (macOS{" "}
+        <code>Contents/MacOS/</code>, Linux <code>bin/</code>, beside the <code>.exe</code>{" "}
+        on Windows), preserves executable permissions, and signs them alongside the app;{" "}
+        <code>bundledExecutablePath(name)</code> from <code>denext/desktop</code>{" "}
+        resolves the path at runtime (or the project&apos;s own file in{" "}
+        <code>denext desktop run</code> / <code>dev</code>).
+      </p>
+
       <h2 id="desktop-sidecars">Sidecars: a backend next to the window</h2>
       <p>
         An Electron app often spawns its own server and talks to it from the window. A denext
@@ -7207,8 +7269,12 @@ sc.ready();`}
         </li>
         <li>
           The OS ends it at logout and shutdown. It is not a login item and is never restarted on
-          its own. Earlier than that: a kill-on-close job object the app was started in (some
-          Windows launchers), <code>KillUserProcesses=yes</code>{" "}
+          its own. On Windows, <code>detached: true</code> spawns with{" "}
+          <code>CREATE_BREAKAWAY_FROM_JOB</code>{" "}
+          so the child breaks out of a launcher&apos;s kill-on-close job object wherever that job
+          permits{" "}
+          <code>JOB_OBJECT_LIMIT_BREAKAWAY_OK</code>; it still ends early under a job object that
+          forbids breakaway, <code>KillUserProcesses=yes</code>{" "}
           in systemd-logind, or a sandbox that ends the app&apos;s whole process tree (Flatpak,
           Snap).
         </li>
@@ -7518,14 +7584,15 @@ for await (const chunk of conn.readable) console.log(chunk);`}
           users cannot connect; any process of the same user can.
         </li>
         <li>
-          Windows: the runtime creates every instance of the pipe with a security descriptor that
-          gives access to the creating user and LocalSystem only (no other account can open it or
-          add an instance), the first one with{" "}
-          <code>FILE_FLAG_FIRST_PIPE_INSTANCE</code>, so a server never joins a pipe another process
-          created (it fails with <code>AddrInUse</code>), and with{" "}
-          <code>PIPE_REJECT_REMOTE_CLIENTS</code>, so a client on another machine is refused. The
-          pipe namespace is still machine-wide: a process (of any user) that creates the name first
-          makes the app&apos;s <code>listenLocalIpc</code>{" "}
+          Windows: the runtime creates every instance of the pipe with an owner-only DACL (granting
+          access to the creating user and LocalSystem only — no other local account can open it or
+          add an instance), unlimited concurrent pending instances (fixing the legacy 4-instance
+          ceiling), the first instance with <code>FILE_FLAG_FIRST_PIPE_INSTANCE</code>{" "}
+          so a server never joins a pipe another process created (it fails with{" "}
+          <code>AddrInUse</code>), and <code>PIPE_REJECT_REMOTE_CLIENTS</code>{" "}
+          so a client on another machine is refused. The pipe namespace is still machine-wide: a
+          process (of any user) that creates the name first makes the app&apos;s{" "}
+          <code>listenLocalIpc</code>{" "}
           fail, and the app&apos;s clients then reach that process instead. Where the runtime
           reports who serves a pipe connection (<code>Deno.pipeServerIdentity</code>),{" "}
           <code>connectLocalIpc</code> refuses it with <code>PermissionDenied</code>{" "}

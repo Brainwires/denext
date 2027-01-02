@@ -36,6 +36,7 @@
  */
 
 import { basename } from "@std/path";
+import { type AccessibilitySettings, parseAccessibilitySettings } from "./accessibility-shape.ts";
 import { type DesktopCapability, DesktopCapError } from "./extension.ts";
 import { PickedPaths } from "./picked-paths.ts";
 import type { DenoSystemStatsApi } from "./system-stats-shape.ts";
@@ -139,6 +140,8 @@ export interface DesktopMenuCapabilities {
   readonly destructive?: boolean;
   /** The native menus read back (`getApplicationMenu`, `Deno.dock.getMenu`). */
   readonly snapshot?: boolean;
+  /** The Dock menu / Windows taskbar Jump List Tasks (`Deno.dock.setMenu`) is wired on this OS. */
+  readonly dockMenu?: boolean;
 }
 
 /** A click on one of the app's notifications that no live `Notification` owns. */
@@ -250,6 +253,14 @@ export interface DesktopAppApi {
   readonly launchFiles?: readonly string[];
   /** Whether the application is currently the active OS app, when the runtime exposes it. */
   isActive?(): boolean;
+  /** Subscribe to OS-level app activation events (runtime API 74+). Returns unsubscribe. */
+  onActivate?(listener: () => void): () => void;
+  /** Subscribe to OS-level app deactivation events (runtime API 74+). Returns unsubscribe. */
+  onDeactivate?(listener: () => void): () => void;
+  /** Read OS-level accessibility preferences (runtime API 74+). */
+  getAccessibilitySettings?(): AccessibilitySettings | Promise<AccessibilitySettings>;
+  /** Subscribe to OS-level accessibility preference changes (runtime API 74+). Returns unsubscribe. */
+  onAccessibilityChange?(listener: (settings: AccessibilitySettings) => void): () => void;
   /** Global shortcuts (runtime 2.9.7-denext.5 and later); its presence marks that runtime. */
   readonly shortcuts?: DesktopShortcutsApi;
   /** Start the app at login (runtime 2.9.7-denext.5 and later). */
@@ -751,4 +762,41 @@ export function createOpenUrlHooks(warn: (message: string) => void): OpenUrlHook
       }
     },
   };
+}
+
+/**
+ * Subscribe to `Deno.desktop` native OS activation events (API 74 `onActivate`/`onDeactivate`
+ * hooks when present, else `addEventListener("activate" | "deactivate")`). Returns `true` when
+ * dedicated API 74 subscription hooks were wired.
+ */
+export function subscribeNativeActivation(
+  api: DesktopAppApi | undefined,
+  onChange: (active: boolean) => void,
+): boolean {
+  if (!api) return false;
+  if (typeof api.onActivate === "function" || typeof api.onDeactivate === "function") {
+    api.onActivate?.(() => onChange(true));
+    api.onDeactivate?.(() => onChange(false));
+    return true;
+  }
+  api.addEventListener?.("activate", () => onChange(true));
+  api.addEventListener?.("deactivate", () => onChange(false));
+  return false;
+}
+
+/**
+ * Subscribe to `Deno.desktop` native OS accessibility setting changes (API 74
+ * `onAccessibilityChange` when present, else `addEventListener("accessibilitychange")`).
+ */
+export function subscribeNativeAccessibility(
+  api: DesktopAppApi | undefined,
+  onChange: (settings: AccessibilitySettings) => void,
+): void {
+  if (!api) return;
+  const emit = (raw: unknown) => onChange(parseAccessibilitySettings(raw));
+  if (typeof api.onAccessibilityChange === "function") {
+    api.onAccessibilityChange(emit);
+    return;
+  }
+  api.addEventListener?.("accessibilitychange", (e) => emit((e as CustomEvent).detail));
 }

@@ -2238,6 +2238,13 @@ export interface DesktopWindowConfig {
    */
   visibleOnAllWorkspaces?: boolean;
   /**
+   * Allow a floating or panel window to appear over full-screen Spaces on macOS
+   * (`NSWindowCollectionBehaviorFullScreenAuxiliary`). Applied via
+   * `BrowserWindow.setVisibleOnAllWorkspaces(visible, { visibleOnFullScreen })` where
+   * `windowCapabilities().visibleOnFullScreen` holds.
+   */
+  visibleOnFullScreen?: boolean;
+  /**
    * An app-chosen key for the main window (1 to 64 letters, digits, `.`, `_`, `:` or `-`, starting with a
    * letter or digit), as
    * `windows.open({ key })` gives another window one: its frame is saved to `windows.json` in the

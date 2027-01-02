@@ -124,6 +124,8 @@ export interface PlatformFacts {
   readonly cameraAccess: MediaAccess | null | Unknown;
   /** Windows: which switch refuses, when `cameraAccess` is `"denied"`. */
   readonly cameraAccessReason: string | null;
+  /** Whether the runtime's window supports `visibleOnFullScreen` (`fullScreenAuxiliary`). */
+  readonly windowVisibleOnFullScreen: boolean | Unknown;
 }
 
 /** The longest runtime reason passed on. */
@@ -167,6 +169,7 @@ const UNKNOWN_FACTS: PlatformFacts = Object.freeze({
   microphoneAccessReason: null,
   cameraAccess: "unknown",
   cameraAccessReason: null,
+  windowVisibleOnFullScreen: "unknown",
 });
 
 const BADGE_SHOWS = new Set(["dock", "overlay", "launcher-entry", "title"]);
@@ -241,7 +244,16 @@ export async function platformFacts(api: DesktopAppApi | undefined): Promise<Pla
     ...sandboxAndChooserFacts(raw),
     ...blurAndPasskeyFacts(raw),
     ...mediaAccessFacts(raw),
+    windowVisibleOnFullScreen: windowVisibleOnFullScreenFact(raw),
   };
+}
+
+/** Whether `platformFeatures().window.visibleOnFullScreen` is reported (`"unknown"` before it). */
+function windowVisibleOnFullScreenFact(raw: Record<string, unknown>): boolean | Unknown {
+  const win = raw.window;
+  if (typeof win !== "object" || win === null) return "unknown";
+  const flag = (win as Record<string, unknown>).visibleOnFullScreen;
+  return typeof flag === "boolean" ? flag : "unknown";
 }
 
 /**
@@ -314,6 +326,7 @@ function notificationAndBadgeFacts(
   | "microphoneAccessReason"
   | "cameraAccess"
   | "cameraAccessReason"
+  | "windowVisibleOnFullScreen"
 > {
   const badge: BadgeShows | Unknown = BADGE_SHOWS.has(raw.badge as string)
     ? raw.badge as BadgeShows

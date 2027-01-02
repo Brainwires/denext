@@ -108,6 +108,7 @@ export {
   type WebViewClosedEvent,
   type WebViewCookie,
   type WebViewCookieDescriptor,
+  type WebViewDownloadAcceptOptions,
   type WebViewDownloadAction,
   type WebViewDownloadDestination,
   type WebViewDownloadDone,
@@ -410,8 +411,9 @@ export interface WindowCapabilities {
   /** `focusable: false` windows never take the focus (every OS). */
   readonly nonActivating: boolean;
   /**
-   * `setVisibleOnAllWorkspaces` also shows the window over other apps' full-screen windows (macOS,
-   * at a `"status"` level or above, on a runtime that can).
+   * `setVisibleOnAllWorkspaces` (and `visibleOnFullScreen` on `openWindow`) can join full-screen
+   * Spaces (`fullScreenAuxiliary` on macOS, letting floating/panel windows appear over full-screen
+   * windows).
    */
   readonly visibleOnFullScreen: boolean;
   /**
@@ -1716,6 +1718,14 @@ export interface DesktopWindowHandle {
   navigate(url: string): Promise<void>;
   /** Move and / or resize it; missing fields keep their value. */
   setBounds(bounds: Partial<WindowBounds>): Promise<void>;
+  /**
+   * Show it on every Space / virtual desktop, and with `visibleOnFullScreen` allow floating /
+   * panel windows to join a full-screen Space on macOS (`fullScreenAuxiliary`).
+   */
+  setVisibleOnAllWorkspaces(
+    visible: boolean,
+    options?: { readonly visibleOnFullScreen?: boolean },
+  ): Promise<void>;
   /** Its frame, or `null` where the runtime cannot say. */
   getBounds(): Promise<WindowBounds | null>;
   /** Call `handler` once it closed. Returns the unsubscribe. */
@@ -1757,6 +1767,11 @@ export function windowHandle(id: string): DesktopWindowHandle {
     close: () => call("close"),
     navigate: (url) => call("navigate", { url }),
     setBounds: (bounds) => call("setBounds", { ...bounds }),
+    setVisibleOnAllWorkspaces: (visible, options = {}) =>
+      call("setVisibleOnAllWorkspaces", {
+        visible,
+        visibleOnFullScreen: options.visibleOnFullScreen === true,
+      }),
     getBounds: async () => {
       const b = await desktopRpc<WindowBounds | null>(WINDOWS, "getBounds", { id });
       return b && typeof b.x === "number" ? b : null;
