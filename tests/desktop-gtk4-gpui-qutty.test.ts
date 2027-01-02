@@ -156,7 +156,10 @@ Deno.test("ensureDesktopRuntime + resolveDesktopRuntimeEnv select & verify GTK 3
       log: () => {},
       hostOs: "linux",
     });
-    assertStringIncludes(env3.env.LAUFEY_DEV_DIR, `${LINUX_X64}-webview/laufey`);
+    assertStringIncludes(
+      env3.env.LAUFEY_DEV_DIR.replaceAll("\\", "/"),
+      `${LINUX_X64}-webview/laufey`,
+    );
     assertEquals(
       await Deno.readTextFile(join(env3.env.LAUFEY_DEV_DIR, "webview", "build", "laufey_webview")),
       "gtk3-binary",
@@ -175,7 +178,10 @@ Deno.test("ensureDesktopRuntime + resolveDesktopRuntimeEnv select & verify GTK 3
       log: () => {},
       hostOs: "linux",
     });
-    assertStringIncludes(env4.env.LAUFEY_DEV_DIR, `${LINUX_X64}-webview-gtk4/laufey`);
+    assertStringIncludes(
+      env4.env.LAUFEY_DEV_DIR.replaceAll("\\", "/"),
+      `${LINUX_X64}-webview-gtk4/laufey`,
+    );
     assertEquals(
       await Deno.readTextFile(join(env4.env.LAUFEY_DEV_DIR, "webview", "build", "laufey_webview")),
       "gtk4-binary",
