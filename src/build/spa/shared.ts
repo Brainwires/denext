@@ -9,6 +9,7 @@ import type { ProjectPaths } from "../paths.ts";
 import { wantsShell } from "../export-paths.ts";
 export { wantsShell };
 import { SHELL_CAPTURE_SCRIPT, type SpaShellParts } from "./shell-capture.ts";
+import { spaPwaHeadTags } from "./pwa.ts";
 
 /** The client-asset URL prefix (matches the App Router prod server). */
 export const CLIENT_PREFIX = "/_denext/client/";
@@ -498,7 +499,9 @@ export async function spaShellHtml(opts: SpaShellHtmlOptions): Promise<string> {
   if (spa.head) warnRawSpaHeadOnce();
   const rnSheet = opts.reactNativeStyleSheet ? REACT_NATIVE_STYLE_SHEET : "";
   const rnStyle = opts.reactNativeRootStyle ? reactNativeRootStyleTag(rootId) : "";
-  const head = rnSheet + rnStyle + (opts.headPrefix ?? "") + (spa.head ? `\n    ${spa.head}` : "");
+  const pwaTags = spaPwaHeadTags(spa, opts.basePath ?? "");
+  const head = rnSheet + rnStyle + pwaTags + (opts.headPrefix ?? "") +
+    (spa.head ? `\n    ${spa.head}` : "");
   const viewport = viewportMeta(spa.head, opts.reactNativeRootStyle === true);
   const devScript = opts.devScriptSrc
     ? `\n    <script src="${escapeHtml(opts.devScriptSrc)}"></script>`

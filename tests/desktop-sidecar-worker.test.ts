@@ -5,9 +5,18 @@
 // propagation, graceful stop + timeout fallback termination, and full `createSidecarHost`
 // integration — all with Deno's op/resource sanitizers enabled.
 
-import { assert, assertEquals, assertMatch, assertRejects, assertThrows } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertMatch,
+  assertRejects,
+  assertStringIncludes,
+  assertThrows,
+} from "@std/assert";
 import { join, toFileUrl } from "@std/path";
 import { waitFor } from "./helpers/wait-for.ts";
+import { validateDenextConfig } from "../src/server/config-validate.ts";
+import { addDesktopSidecar } from "../src/build/desktop-sidecar-add.ts";
 import { type SidecarDefinition, sidecarDefinitionError } from "@denext/desktop/sidecar";
 import { createSidecarHost } from "@denext/desktop/sidecar-host";
 import {
@@ -725,4 +734,76 @@ Deno.test("sidecar-worker: error paths, messageerror, postMessage/stop edge case
     { type: SIDECAR_STOPPED_MESSAGE_TYPE, code: 1 },
   ]);
   offCtrl();
+});
+
+Deno.test("validateDenextConfig & addDesktopSidecar: accept and scaffold run.mode 'worker', reject invalid combos", async () => {
+  validateDenextConfig({
+    desktop: {
+      sidecars: [{
+        name: "indexer",
+        run: { module: "./sidecar/indexer.ts", mode: "worker" },
+        ready: { signal: true },
+      }],
+    },
+  });
+
+  assertThrows(
+    () =>
+      validateDenextConfig({
+        desktop: {
+          sidecars: [{
+            name: "bad",
+            run: { module: "./sidecar/bad.ts", mode: "thread" as "worker" },
+          }],
+        },
+      }),
+    Error,
+    'run.mode must be "process" or "worker"',
+  );
+
+  const dir = await Deno.realPath(await Deno.makeTempDir({ prefix: "denext_add_worker_sidecar_" }));
+  try {
+    await Deno.writeTextFile(join(dir, "denext.config.ts"), "export default {};\n");
+    const report = await addDesktopSidecar({
+      dir,
+      name: "indexer",
+      entry: "./sidecar/indexer.ts",
+      mode: "worker",
+      ready: "/health",
+    });
+    assertEquals(report.sidecar.run, { module: "./sidecar/indexer.ts", mode: "worker" });
+    assertStringIncludes(
+      report.notes.join("\n"),
+      'import { onWorkerSidecarBootstrap } from "denext/desktop/sidecar-worker"',
+    );
+    const written = await Deno.readTextFile(join(dir, "denext.config.ts"));
+    assertStringIncludes(written, 'mode: "worker"');
+
+    // Invalid combinations rejected before mutating config.
+    await assertRejects(
+      () =>
+        addDesktopSidecar({
+          dir,
+          name: "bad-exec",
+          exec: "./bin/server",
+          mode: "worker",
+        }),
+      Error,
+      "run.mode is not an option of an exec sidecar",
+    );
+    await assertRejects(
+      () =>
+        addDesktopSidecar({
+          dir,
+          name: "bad-detached",
+          entry: "./sidecar/bg.ts",
+          mode: "worker",
+          detached: true,
+        }),
+      Error,
+      'detached cannot be used with run.mode: "worker"',
+    );
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
 });

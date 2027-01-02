@@ -40,6 +40,7 @@ import {
   validateProxy,
   validateSpaAssetsDir,
   validateSpaOta,
+  validateSpaPwa,
   validateSpaShell,
   validateSpaTanstackRouter,
   validateSpaViteManifest,
@@ -51,7 +52,7 @@ export {
   validateRemovedConfigKeys,
   warnUnknownConfigKeys,
 } from "./config-validate/keys.ts";
-export { normalizeSpaAssetsDir } from "./config-validate/spa.ts";
+export { normalizeSpaAssetsDir, normalizeSpaPwaPath } from "./config-validate/spa.ts";
 export { devOriginError } from "./config-validate/dev-origins.ts";
 
 // --- Value validation ------------------------------------------------------------
@@ -71,6 +72,7 @@ export function validateDenextConfig(config: DenextConfig, name = "denext.config
   validateSpaTanstackRouter(config.spa?.tanstackRouter, fail);
   validateSpaAssetsDir(config.spa?.assetsDir, fail);
   validateSpaShell(config.spa, fail);
+  validateSpaPwa(config.spa?.pwa, fail);
   validateMomentumSafeScroll(config.momentumSafeScroll, fail);
   validateLists(config.lists, fail);
   validatePlatformExtensions(config.platformExtensions, fail);

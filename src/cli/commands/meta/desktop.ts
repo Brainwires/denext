@@ -44,6 +44,13 @@ export const DESKTOP_ADD_FLAGS: readonly FlagSpec[] = [
     help: "add sidecar: run the --entry module as its own process that outlives the app",
   },
   {
+    name: "mode",
+    type: "string",
+    valueName: "<process|worker>",
+    help:
+      'add sidecar: module execution mode ("process" by default, or "worker" for an in-process Web Worker)',
+  },
+  {
     name: "rp-id",
     type: "string",
     valueName: "<domain>",

@@ -777,6 +777,12 @@
           "description": "add sidecar: run the --entry module as its own process that outlives the app"
         },
         {
+          "name": "mode",
+          "type": "string",
+          "valueName": "<process|worker>",
+          "description": "add sidecar: module execution mode (\"process\" by default, or \"worker\" for an in-process Web Worker)"
+        },
+        {
           "name": "rp-id",
           "type": "string",
           "valueName": "<domain>",
@@ -1845,6 +1851,11 @@
           "type": "string",
           "valueName": "<dir>",
           "description": "Expo apps: put the Capacitor shell's native projects in <dir>/ios and <dir>/android (ios.path / android.path), leaving ios/ and android/ to Expo's prebuild, dev client and EAS. Default: capacitor/ when the app has its own ios/ or android/, an eas.json or expo-dev-client; else Capacitor's ios/ and android/"
+        },
+        {
+          "name": "keep-native",
+          "type": "boolean",
+          "description": "Expo apps: preserve Expo's native ios/ and android/ projects untouched (Expo Prebuild / EAS Build / Submit / Update). Without --enable-capacitor or --capacitor-dir, skips capacitor.config.ts and mobile:* tasks; with them, places Capacitor under capacitor/ (or --capacitor-dir)"
         },
         {
           "name": "backend",

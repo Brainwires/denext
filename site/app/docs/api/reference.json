@@ -27664,6 +27664,12 @@
             },
             {
               "kind": "property",
+              "name": "pwa",
+              "signature": "pwa?: boolean | SpaPwaConfig",
+              "doc": "Opt-in Progressive Web App (PWA) export support for static web exports (`denext export`).\n\n- `false` / unset (default): no service worker or web manifest is generated.\n- `true`: emits a content-hashed precaching service worker (`/sw.js`) and a\n  `manifest.webmanifest` (linked from `index.html`), with offline navigation fallback to\n  `index.html`, stale cache cleanup on activate, and `{ type: \"SKIP_WAITING\" }` update\n  handling for {@link registerServiceWorker} / {@link useServiceWorker}.\n- a {@link SpaPwaConfig} object: customizes paths, manifest fields, precache filters,\n  navigation fallback, and runtime caching rules."
+            },
+            {
+              "kind": "property",
               "name": "desktop",
               "signature": "desktop?: SpaDesktopConfig",
               "doc": "`deno desktop` packaging settings (used when building the desktop app)."
@@ -27721,6 +27727,268 @@
               "doc": "Permit a non-loopback {@link target}. Default `false` (loopback-only)."
             }
           ]
+        },
+        {
+          "name": "SpaPwaConfig",
+          "slug": "SpaPwaConfig",
+          "kind": "interface",
+          "signature": "interface SpaPwaConfig",
+          "doc": "Progressive Web App export settings under SpaConfig.pwa.",
+          "docFull": "Progressive Web App export settings under {@link SpaConfig.pwa}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "swPath",
+              "signature": "swPath?: string",
+              "doc": "Service worker output path relative to the export root (default `\"/sw.js\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "manifest",
+              "signature": "manifest?: boolean | SpaPwaManifestConfig",
+              "doc": "Web App Manifest generation: `true` (default) writes `manifest.webmanifest` unless `public/`\nalready supplies one; `false` disables manifest generation and `<link rel=\"manifest\">`; an\nobject writes the manifest with those fields."
+            },
+            {
+              "kind": "property",
+              "name": "precache",
+              "signature": "precache?: boolean | string[] | SpaPwaPrecacheConfig",
+              "doc": "Which exported assets to precache: `true` (default) precaches all eligible static assets,\n`false` disables precaching, a `string[]` precaches those explicit `\"/\"`-rooted URLs, or a\n{@link SpaPwaPrecacheConfig} filters exported files."
+            },
+            {
+              "kind": "property",
+              "name": "navigateFallback",
+              "signature": "navigateFallback?: string | false",
+              "doc": "Fallback URL served from precache for offline document navigations (default `\"/index.html\"`,\nprefixed with `basePath` when configured). Set `false` to disable navigation fallback."
+            },
+            {
+              "kind": "property",
+              "name": "runtimeCaching",
+              "signature": "runtimeCaching?: SpaPwaRuntimeCachingRule[]",
+              "doc": "Optional runtime caching rules evaluated on `fetch` before precache/network fallback."
+            },
+            {
+              "kind": "property",
+              "name": "skipWaiting",
+              "signature": "skipWaiting?: boolean",
+              "doc": "Call `self.skipWaiting()` automatically during service worker `install` (default `false`,\nso updates wait until the app sends `{ type: \"SKIP_WAITING\" }` via `applyUpdate()`)."
+            },
+            {
+              "kind": "property",
+              "name": "clientsClaim",
+              "signature": "clientsClaim?: boolean",
+              "doc": "Call `self.clients.claim()` during service worker `activate` (default `true`)."
+            }
+          ]
+        },
+        {
+          "name": "SpaPwaManifestConfig",
+          "slug": "SpaPwaManifestConfig",
+          "kind": "interface",
+          "signature": "interface SpaPwaManifestConfig",
+          "doc": "Web App Manifest (manifest.webmanifest) settings under SpaPwaConfig.manifest.",
+          "docFull": "Web App Manifest (`manifest.webmanifest`) settings under {@link SpaPwaConfig.manifest}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "path",
+              "signature": "path?: string",
+              "doc": "Output path relative to the export root (default `\"/manifest.webmanifest\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "name",
+              "signature": "name?: string",
+              "doc": "Full application name (defaults to `spa.title`)."
+            },
+            {
+              "kind": "property",
+              "name": "short_name",
+              "signature": "short_name?: string",
+              "doc": "Short name shown on home screens (defaults to `name` / `spa.title`)."
+            },
+            {
+              "kind": "property",
+              "name": "description",
+              "signature": "description?: string",
+              "doc": "Human-readable application description."
+            },
+            {
+              "kind": "property",
+              "name": "start_url",
+              "signature": "start_url?: string",
+              "doc": "Launch URL (defaults to `\"/\"`, prefixed with `basePath` when configured)."
+            },
+            {
+              "kind": "property",
+              "name": "scope",
+              "signature": "scope?: string",
+              "doc": "Navigation scope URL (defaults to `\"/\"`, prefixed with `basePath` when configured)."
+            },
+            {
+              "kind": "property",
+              "name": "display",
+              "signature": "display?: \"standalone\" | \"fullscreen\" | \"minimal-ui\" | \"browser\"",
+              "doc": "Preferred display mode (default `\"standalone\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "background_color",
+              "signature": "background_color?: string",
+              "doc": "Splash-screen background color (CSS color string, e.g. `\"#ffffff\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "theme_color",
+              "signature": "theme_color?: string",
+              "doc": "Browser / OS theme color (CSS color string; also emitted as `<meta name=\"theme-color\">`)."
+            },
+            {
+              "kind": "property",
+              "name": "orientation",
+              "signature": "orientation?: string",
+              "doc": "Preferred screen orientation (e.g. `\"portrait\"`, `\"landscape\"`, `\"any\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "icons",
+              "signature": "icons?: SpaPwaManifestIcon[]",
+              "doc": "Application icons."
+            }
+          ]
+        },
+        {
+          "name": "SpaPwaManifestIcon",
+          "slug": "SpaPwaManifestIcon",
+          "kind": "interface",
+          "signature": "interface SpaPwaManifestIcon",
+          "doc": "One icon entry in a generated Web App Manifest (SpaPwaManifestConfig.icons).",
+          "docFull": "One icon entry in a generated Web App Manifest ({@link SpaPwaManifestConfig.icons}).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "src",
+              "signature": "src: string",
+              "doc": "Icon URL (e.g. `\"/icons/icon-192.png\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "sizes",
+              "signature": "sizes?: string",
+              "doc": "Space-separated icon sizes (e.g. `\"192x192\"` or `\"any\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "type",
+              "signature": "type?: string",
+              "doc": "MIME type of the icon (e.g. `\"image/png\"` or `\"image/svg+xml\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "purpose",
+              "signature": "purpose?: string",
+              "doc": "Icon purpose (`\"any\"`, `\"maskable\"`, `\"any maskable\"`, `\"monochrome\"`)."
+            }
+          ]
+        },
+        {
+          "name": "SpaPwaPrecacheConfig",
+          "slug": "SpaPwaPrecacheConfig",
+          "kind": "interface",
+          "signature": "interface SpaPwaPrecacheConfig",
+          "doc": "Precache filtering options under SpaPwaConfig.precache.",
+          "docFull": "Precache filtering options under {@link SpaPwaConfig.precache}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "include",
+              "signature": "include?: string[]",
+              "doc": "URL path patterns (glob-style with `*` / `**`, e.g. `\"/assets/**\"`, `\"/*.png\"`) to include.\nWhen omitted, every exported web asset (excluding `.gz`, `.map`, `.vite/`, `_denext/ota.json`,\n`_denext/platform.json`, and the service worker itself) is eligible."
+            },
+            {
+              "kind": "property",
+              "name": "exclude",
+              "signature": "exclude?: string[]",
+              "doc": "URL path patterns to exclude from precaching."
+            },
+            {
+              "kind": "property",
+              "name": "maxFileSizeBytes",
+              "signature": "maxFileSizeBytes?: number",
+              "doc": "Maximum individual file size in bytes eligible for precaching (default `5242880` — 5 MiB)."
+            }
+          ]
+        },
+        {
+          "name": "SpaPwaRuntimeCachingRule",
+          "slug": "SpaPwaRuntimeCachingRule",
+          "kind": "interface",
+          "signature": "interface SpaPwaRuntimeCachingRule",
+          "doc": "A runtime caching rule compiled into the generated PWA service worker.",
+          "docFull": "A runtime caching rule compiled into the generated PWA service worker.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "urlPattern",
+              "signature": "urlPattern: string",
+              "doc": "URL pathname or full-URL pattern to match (`\"/api/*\"`, `\"/images/*\"`, or a regular expression\nliteral string like `\"/^https:\\\\/\\\\/cdn\\\\.example\\\\.com\\\\//\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "handler",
+              "signature": "handler: SpaPwaRuntimeCachingStrategy",
+              "doc": "Fetch/cache strategy applied to matching GET requests."
+            },
+            {
+              "kind": "property",
+              "name": "cacheName",
+              "signature": "cacheName?: string",
+              "doc": "Cache name for this rule (default `\"denext-runtime\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "maxEntries",
+              "signature": "maxEntries?: number",
+              "doc": "Maximum number of cached entries retained in this rule's cache (oldest evicted first)."
+            },
+            {
+              "kind": "property",
+              "name": "maxAgeSeconds",
+              "signature": "maxAgeSeconds?: number",
+              "doc": "Maximum entry age in seconds before a cached response is treated as expired."
+            }
+          ]
+        },
+        {
+          "name": "SpaPwaRuntimeCachingStrategy",
+          "slug": "SpaPwaRuntimeCachingStrategy",
+          "kind": "typeAlias",
+          "signature": "type SpaPwaRuntimeCachingStrategy = \"CacheFirst\" | \"NetworkFirst\" | \"StaleWhileRevalidate\" | \"NetworkOnly\" | \"CacheOnly\"",
+          "doc": "Caching strategy used by a SpaPwaRuntimeCachingRule.",
+          "docFull": "Caching strategy used by a {@link SpaPwaRuntimeCachingRule}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true
         },
         {
           "name": "SpaShellConfig",
@@ -39011,6 +39279,26 @@
           "denextOnly": true
         },
         {
+          "name": "ApplyUpdateOptions",
+          "slug": "ApplyUpdateOptions",
+          "kind": "interface",
+          "signature": "interface ApplyUpdateOptions",
+          "doc": "Options for ServiceWorkerHandle.applyUpdate.",
+          "docFull": "Options for {@linkcode ServiceWorkerHandle.applyUpdate}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "reload",
+              "signature": "reload?: boolean",
+              "doc": "Reload the page once the updated service worker takes control (`controllerchange`).\nDefault `true`."
+            }
+          ]
+        },
+        {
           "name": "AsyncContext",
           "slug": "AsyncContext",
           "kind": "variable",
@@ -40898,6 +41186,85 @@
           "denextOnly": true
         },
         {
+          "name": "registerServiceWorker",
+          "slug": "registerServiceWorker",
+          "kind": "function",
+          "signature": "registerServiceWorker(options?: RegisterServiceWorkerOptions): Promise<ServiceWorkerHandle | null>",
+          "doc": "Register a PWA service worker and wire its update lifecycle.",
+          "docFull": "Register a PWA service worker and wire its update lifecycle.\n\nReturns `null` in environments without `navigator.serviceWorker` (SSR, tests without a mock,\ninsecure contexts) or if registration rejects (after invoking `onError`).",
+          "params": [
+            {
+              "name": "options",
+              "doc": "Registration path, scope, and lifecycle callbacks."
+            }
+          ],
+          "returns": "A ServiceWorkerHandle for checking/applying updates, or null.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "RegisterServiceWorkerOptions",
+          "slug": "RegisterServiceWorkerOptions",
+          "kind": "interface",
+          "signature": "interface RegisterServiceWorkerOptions",
+          "doc": "Options for registerServiceWorker.",
+          "docFull": "Options for {@linkcode registerServiceWorker}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "swPath",
+              "signature": "swPath?: string",
+              "doc": "Service worker URL path (default `\"/sw.js\"`, automatically prefixed with `basePath`)."
+            },
+            {
+              "kind": "property",
+              "name": "scope",
+              "signature": "scope?: string",
+              "doc": "Registration scope (optional, passed to `navigator.serviceWorker.register`)."
+            },
+            {
+              "kind": "property",
+              "name": "type",
+              "signature": "type?: \"classic\" | \"module\"",
+              "doc": "Registration script type (`\"classic\"` | `\"module\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "onRegistered",
+              "signature": "onRegistered?: (registration: ServiceWorkerRegistration) => void",
+              "doc": "Called once registration succeeds."
+            },
+            {
+              "kind": "property",
+              "name": "onOfflineReady",
+              "signature": "onOfflineReady?: (registration: ServiceWorkerRegistration) => void",
+              "doc": "Called on first install when the app is cached for offline use."
+            },
+            {
+              "kind": "property",
+              "name": "onUpdateAvailable",
+              "signature": "onUpdateAvailable?: (registration: ServiceWorkerRegistration) => void",
+              "doc": "Called whenever a new service worker is installed and waiting to activate."
+            },
+            {
+              "kind": "property",
+              "name": "onControllerChange",
+              "signature": "onControllerChange?: () => void",
+              "doc": "Called when the active service worker controller changes."
+            },
+            {
+              "kind": "property",
+              "name": "onError",
+              "signature": "onError?: (error: unknown) => void",
+              "doc": "Called if registration fails."
+            }
+          ]
+        },
+        {
           "name": "RequestArgs",
           "slug": "RequestArgs",
           "kind": "typeAlias",
@@ -41079,6 +41446,57 @@
           "extends": [
             {
               "type": "Error"
+            }
+          ]
+        },
+        {
+          "name": "ServiceWorkerHandle",
+          "slug": "ServiceWorkerHandle",
+          "kind": "interface",
+          "signature": "interface ServiceWorkerHandle",
+          "doc": "Controller returned by registerServiceWorker.",
+          "docFull": "Controller returned by {@linkcode registerServiceWorker}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "registration",
+              "signature": "readonly registration: ServiceWorkerRegistration",
+              "doc": "The underlying browser `ServiceWorkerRegistration`."
+            },
+            {
+              "kind": "method",
+              "name": "applyUpdate",
+              "signature": "applyUpdate(options?: ApplyUpdateOptions): Promise<boolean>",
+              "doc": "Activate a waiting service worker by sending `{ type: \"SKIP_WAITING\" }`.",
+              "params": [
+                {
+                  "name": "options",
+                  "doc": "Control whether to reload once the new worker claims control."
+                }
+              ],
+              "returns": "true if a waiting worker was signaled, false if no update was waiting."
+            },
+            {
+              "kind": "method",
+              "name": "checkForUpdate",
+              "signature": "checkForUpdate(): Promise<void>",
+              "doc": "Ask the browser to check the server for an updated service worker script."
+            },
+            {
+              "kind": "method",
+              "name": "unregister",
+              "signature": "unregister(): Promise<boolean>",
+              "doc": "Unregister this service worker."
+            },
+            {
+              "kind": "method",
+              "name": "dispose",
+              "signature": "dispose(): void",
+              "doc": "Detach event listeners attached by {@linkcode registerServiceWorker}."
             }
           ]
         },
@@ -42049,6 +42467,153 @@
           "returns": "",
           "examples": [],
           "denextOnly": false
+        },
+        {
+          "name": "useServiceWorker",
+          "slug": "useServiceWorker",
+          "kind": "function",
+          "signature": "useServiceWorker(options?: UseServiceWorkerOptions): UseServiceWorkerState",
+          "doc": "React / denext hook that registers the app's PWA service worker and exposes reactive update state (updateAvailable, offlineReady, applyUpdate).",
+          "docFull": "React / denext hook that registers the app's PWA service worker and exposes reactive update\nstate (`updateAvailable`, `offlineReady`, `applyUpdate`).",
+          "params": [
+            {
+              "name": "options",
+              "doc": "Service worker path, scope, enable toggle, and optional callbacks."
+            }
+          ],
+          "returns": "Reactive service worker status and control methods.",
+          "examples": [],
+          "denextOnly": true
+        },
+        {
+          "name": "UseServiceWorkerOptions",
+          "slug": "UseServiceWorkerOptions",
+          "kind": "interface",
+          "signature": "interface UseServiceWorkerOptions",
+          "doc": "Options for useServiceWorker.",
+          "docFull": "Options for {@linkcode useServiceWorker}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "swPath",
+              "signature": "swPath?: string",
+              "doc": "Service worker URL path (default `\"/sw.js\"`, automatically prefixed with `basePath`)."
+            },
+            {
+              "kind": "property",
+              "name": "scope",
+              "signature": "scope?: string",
+              "doc": "Registration scope."
+            },
+            {
+              "kind": "property",
+              "name": "type",
+              "signature": "type?: \"classic\" | \"module\"",
+              "doc": "Registration script type (`\"classic\"` | `\"module\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "enabled",
+              "signature": "enabled?: boolean",
+              "doc": "Set `false` to skip automatic registration (default `true`). Useful for disabling\nregistration in development or gating behind a feature flag."
+            },
+            {
+              "kind": "property",
+              "name": "onUpdateAvailable",
+              "signature": "onUpdateAvailable?: (registration: ServiceWorkerRegistration) => void",
+              "doc": "Called when an updated service worker is waiting."
+            },
+            {
+              "kind": "property",
+              "name": "onOfflineReady",
+              "signature": "onOfflineReady?: (registration: ServiceWorkerRegistration) => void",
+              "doc": "Called when first-time offline precaching finishes."
+            },
+            {
+              "kind": "property",
+              "name": "onError",
+              "signature": "onError?: (error: unknown) => void",
+              "doc": "Called if registration fails."
+            }
+          ]
+        },
+        {
+          "name": "UseServiceWorkerState",
+          "slug": "UseServiceWorkerState",
+          "kind": "interface",
+          "signature": "interface UseServiceWorkerState",
+          "doc": "Reactive state returned by useServiceWorker.",
+          "docFull": "Reactive state returned by {@linkcode useServiceWorker}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": true,
+          "members": [
+            {
+              "kind": "property",
+              "name": "supported",
+              "signature": "readonly supported: boolean",
+              "doc": "Whether the current environment supports `navigator.serviceWorker`."
+            },
+            {
+              "kind": "property",
+              "name": "registered",
+              "signature": "readonly registered: boolean",
+              "doc": "Whether the service worker is registered."
+            },
+            {
+              "kind": "property",
+              "name": "offlineReady",
+              "signature": "readonly offlineReady: boolean",
+              "doc": "`true` after first-time install caches the app for offline use."
+            },
+            {
+              "kind": "property",
+              "name": "updateAvailable",
+              "signature": "readonly updateAvailable: boolean",
+              "doc": "`true` when a new service worker is installed and waiting to activate."
+            },
+            {
+              "kind": "property",
+              "name": "updating",
+              "signature": "readonly updating: boolean",
+              "doc": "`true` while `applyUpdate()` is activating the waiting worker."
+            },
+            {
+              "kind": "property",
+              "name": "error",
+              "signature": "readonly error: unknown",
+              "doc": "The registration error, if any."
+            },
+            {
+              "kind": "property",
+              "name": "registration",
+              "signature": "readonly registration: ServiceWorkerRegistration | null",
+              "doc": "The active `ServiceWorkerRegistration`, once registered."
+            },
+            {
+              "kind": "property",
+              "name": "applyUpdate",
+              "signature": "readonly applyUpdate: (options?: ApplyUpdateOptions) => Promise<boolean>",
+              "doc": "Activate the waiting service worker (`{ type: \"SKIP_WAITING\" }`)."
+            },
+            {
+              "kind": "property",
+              "name": "checkForUpdate",
+              "signature": "readonly checkForUpdate: () => Promise<void>",
+              "doc": "Trigger `registration.update()` to check for a newer service worker."
+            },
+            {
+              "kind": "property",
+              "name": "unregister",
+              "signature": "readonly unregister: () => Promise<boolean>",
+              "doc": "Unregister the active service worker."
+            }
+          ]
         },
         {
           "name": "useSession",
@@ -109528,6 +110093,1069 @@
           "signature": "default",
           "doc": "",
           "docFull": "",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": false
+        }
+      ]
+    },
+    {
+      "module": "denext/expo/client",
+      "symbols": [
+        {
+          "name": "ApiClient",
+          "slug": "ApiClient",
+          "kind": "interface",
+          "signature": "interface ApiClient<S>",
+          "doc": "A typed callable over an app's ApiSchema.",
+          "docFull": "A typed callable over an app's {@link ApiSchema}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": false,
+          "members": [
+            {
+              "kind": "call",
+              "name": "",
+              "signature": "<P, M>(path: P, method: M, ...args: RequestArgs<NonNullable<S[P][M]>>): Promise<ResponseOf<NonNullable<S[P][M]>>>"
+            }
+          ]
+        },
+        {
+          "name": "ApiClientAuth",
+          "slug": "ApiClientAuth",
+          "kind": "interface",
+          "signature": "interface ApiClientAuth",
+          "doc": "A bearer-token source for createApiClient: the token to send, and how to get a new one after a 401.",
+          "docFull": "A bearer-token source for {@link createApiClient}: the token to send, and how to get a new\none after a `401`.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": false,
+          "members": [
+            {
+              "kind": "method",
+              "name": "getToken",
+              "signature": "getToken(): string | null | undefined | Promise<string | null | undefined>",
+              "doc": "The current access token, or `null`/`undefined` to send the call unauthenticated."
+            },
+            {
+              "kind": "method",
+              "name": "refresh",
+              "signature": "refresh?(): Promise<string | null | undefined>",
+              "doc": "Obtain a fresh token after a `401` (e.g. rotate the refresh token). Resolve `null` when the\nsession is gone (the call then fails with the original `401`). Never called concurrently:\nthe client shares one pending refresh between every call that hit a `401`."
+            }
+          ]
+        },
+        {
+          "name": "ApiClientError",
+          "slug": "ApiClientError",
+          "kind": "class",
+          "signature": "class ApiClientError<Code> extends Error",
+          "doc": "A failed typed API call: the HTTP status plus, when the server answered with denext's JSON error envelope ({ error: { code, status, message, data?, fieldErrors?, digest? } } — an ApiError, a validation failure, a control signal, or a redacted 500), the envelope's fields. code narrows to the endpoint's declared codes (ErrorsOf<E>); a non-envelope failure (a plain text 500, an HTML error page) has code: \"http_error\".",
+          "docFull": "A failed typed API call: the HTTP status plus, when the server answered with denext's JSON\nerror envelope (`{ error: { code, status, message, data?, fieldErrors?, digest? } }` — an\n`ApiError`, a validation failure, a control signal, or a redacted 500), the envelope's\nfields. `code` narrows to the endpoint's declared codes (`ErrorsOf<E>`); a non-envelope\nfailure (a plain text 500, an HTML error page) has `code: \"http_error\"`.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": false,
+          "members": [
+            {
+              "kind": "constructor",
+              "name": "constructor",
+              "signature": "constructor(method: HttpMethod, url: string, res: Response, envelope?: ApiErrorEnvelope)",
+              "doc": "Build the error for a non-2xx response.",
+              "params": [
+                {
+                  "name": "method",
+                  "doc": "The request method."
+                },
+                {
+                  "name": "url",
+                  "doc": "The request URL."
+                },
+                {
+                  "name": "res",
+                  "doc": "The failed response (status/headers; the body is passed separately)."
+                },
+                {
+                  "name": "envelope",
+                  "doc": "The parsed error envelope body, when the server sent one."
+                }
+              ]
+            },
+            {
+              "kind": "property",
+              "name": "status",
+              "signature": "readonly status: number",
+              "doc": "The HTTP status."
+            },
+            {
+              "kind": "property",
+              "name": "statusText",
+              "signature": "readonly statusText: string",
+              "doc": "The HTTP status text."
+            },
+            {
+              "kind": "property",
+              "name": "method",
+              "signature": "readonly method: HttpMethod",
+              "doc": "The request method."
+            },
+            {
+              "kind": "property",
+              "name": "url",
+              "signature": "readonly url: string",
+              "doc": "The request URL."
+            },
+            {
+              "kind": "property",
+              "name": "code",
+              "signature": "readonly code: Code | \"http_error\"",
+              "doc": "The envelope's machine-readable code, or `\"http_error\"` without an envelope."
+            },
+            {
+              "kind": "property",
+              "name": "data",
+              "signature": "readonly data?: unknown",
+              "doc": "Structured detail the server attached."
+            },
+            {
+              "kind": "property",
+              "name": "fieldErrors",
+              "signature": "readonly fieldErrors?: Readonly<Record<string, string>>",
+              "doc": "Per-field validation messages (a 400 `validation`)."
+            },
+            {
+              "kind": "property",
+              "name": "digest",
+              "signature": "readonly digest?: string",
+              "doc": "The redaction digest of an internal error (correlates with the server log)."
+            },
+            {
+              "kind": "property",
+              "name": "requestId",
+              "signature": "readonly requestId?: string",
+              "doc": "The server's `x-request-id`."
+            }
+          ],
+          "extends": [
+            {
+              "type": "Error"
+            }
+          ]
+        },
+        {
+          "name": "ApiClientOptions",
+          "slug": "ApiClientOptions",
+          "kind": "interface",
+          "signature": "interface ApiClientOptions",
+          "doc": "Options for createApiClient.",
+          "docFull": "Options for {@link createApiClient}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": false,
+          "members": [
+            {
+              "kind": "property",
+              "name": "base",
+              "signature": "base?: string",
+              "doc": "Origin/base prefix for every request (default: relative to the current origin)."
+            },
+            {
+              "kind": "property",
+              "name": "dedupe",
+              "signature": "dedupe?: boolean",
+              "doc": "Share one in-flight fetch between concurrent GET/HEAD calls with equal path, params,\nquery, body, and headers (default true). Mutations are never deduped. In the browser the\nin-flight table is per client instance; during SSR it is per request (never shared across\nrequests), and off outside a request."
+            },
+            {
+              "kind": "property",
+              "name": "batch",
+              "signature": "batch?: boolean | { maxItems?: number; mutations?: boolean; forwardHeaders?: readonly string[] }",
+              "doc": "Coalesce the calls made in one tick into a single `POST /_denext/api-batch` (default true;\n`{ maxItems }` caps a batch, default 20). Reads (GET/HEAD) run concurrently on the server;\nmutations (POST/PUT/PATCH/DELETE) each run alone, in the order they were called, with their\nroute's CSRF checks — `{ mutations: false }` sends them as their own requests.\n`{ forwardHeaders: [\"x-tenant\"] }` lets calls carrying those headers ride too, each item with\nits own value (the server must list the same names in `apiBatch.forwardHeaders`; credential,\nframing and proxy headers never ride). A read with any other custom header or a body, a\nmutation with a header other than `x-csrf-token` or a forwarded one, or a call with\n`batch: false` always goes alone; a single pending call skips the batch framing entirely."
+            },
+            {
+              "kind": "property",
+              "name": "fetch",
+              "signature": "fetch?: typeof fetch",
+              "doc": "The `fetch` to use (default: the global; a seam for tests and custom transports)."
+            },
+            {
+              "kind": "property",
+              "name": "auth",
+              "signature": "auth?: ApiClientAuth",
+              "doc": "Bearer authentication for a client pointed at a remote `base` (a Capacitor shell calling its\nserver): every call carries `Authorization: Bearer <getToken()>`, and a `401` is retried\nONCE after `refresh()` — concurrent 401s share a single refresh. Pass `nativeSession(…)`\n(native session mode) or your own provider. Batching is off for an authenticated client\n(the batch endpoint is same-origin only)."
+            }
+          ]
+        },
+        {
+          "name": "ApiEndpoint",
+          "slug": "ApiEndpoint",
+          "kind": "interface",
+          "signature": "interface ApiEndpoint",
+          "doc": "One endpoint's typed shape: its params, optional request/response bodies, query, error codes.",
+          "docFull": "One endpoint's typed shape: its params, optional request/response bodies, query, error codes.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": false,
+          "members": [
+            {
+              "kind": "property",
+              "name": "params",
+              "signature": "params?: Record<string, string | string[]>",
+              "doc": "Path params for the route's dynamic segments (absent for a fully-static route)."
+            },
+            {
+              "kind": "property",
+              "name": "body",
+              "signature": "body?: unknown",
+              "doc": "The JSON request body the handler parses (absent when it reads none)."
+            },
+            {
+              "kind": "property",
+              "name": "query",
+              "signature": "query?: unknown",
+              "doc": "The typed query record of a `defineApi` route (absent → free-form strings)."
+            },
+            {
+              "kind": "property",
+              "name": "response",
+              "signature": "response?: unknown",
+              "doc": "The JSON response body the handler returns (`unknown` when it isn't a `TypedResponse`)."
+            },
+            {
+              "kind": "property",
+              "name": "errors",
+              "signature": "errors?: string",
+              "doc": "The error codes a call may fail with (an endpoint's declared codes + the builtins)."
+            }
+          ]
+        },
+        {
+          "name": "ApiErrorEnvelope",
+          "slug": "ApiErrorEnvelope",
+          "kind": "interface",
+          "signature": "interface ApiErrorEnvelope",
+          "doc": "The shape of denext's JSON error envelope (the server's ApiErrorBody).",
+          "docFull": "The shape of denext's JSON error envelope (the server's `ApiErrorBody`).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": false,
+          "members": [
+            {
+              "kind": "property",
+              "name": "error",
+              "signature": "error: { code: string; status?: number; message?: string; data?: unknown; fieldErrors?: Record<string, string>; digest?: string }",
+              "doc": "The error."
+            }
+          ]
+        },
+        {
+          "name": "apiRequest",
+          "slug": "apiRequest",
+          "kind": "function",
+          "signature": "apiRequest(pattern: string, method: HttpMethod, opts?: ApiRequestOptions, base?: string, fetchImpl?: typeof fetch): Promise<unknown>",
+          "doc": "Perform one typed API request (the runtime the typed client dispatches to). Substitutes params, encodes a body through the wire codec (flagging it only when a tag was needed), and parses the JSON response (decoding it when the server flagged it; a 204/empty body → undefined). A non-2xx response throws an ApiClientError carrying the server's error envelope when there is one.",
+          "docFull": "Perform one typed API request (the runtime the typed client dispatches to). Substitutes\nparams, encodes a body through the wire codec (flagging it only when a tag was needed), and\nparses the JSON response (decoding it when the server flagged it; a 204/empty body →\nundefined). A non-2xx response throws an {@link ApiClientError} carrying the server's error\nenvelope when there is one.",
+          "params": [
+            {
+              "name": "pattern",
+              "doc": "The route pattern to call."
+            },
+            {
+              "name": "method",
+              "doc": "The HTTP method."
+            },
+            {
+              "name": "opts",
+              "doc": "Params, body, query, headers, and abort signal."
+            },
+            {
+              "name": "base",
+              "doc": "Optional origin/base prefix (default: relative to the current origin)."
+            },
+            {
+              "name": "fetchImpl",
+              "doc": "The fetch to use (default: the global)."
+            }
+          ],
+          "returns": "The parsed response body.",
+          "examples": [],
+          "denextOnly": false
+        },
+        {
+          "name": "ApiRequestOptions",
+          "slug": "ApiRequestOptions",
+          "kind": "interface",
+          "signature": "interface ApiRequestOptions",
+          "doc": "Options accepted by the untyped runtime call (the typed client narrows these).",
+          "docFull": "Options accepted by the untyped runtime call (the typed client narrows these).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": false,
+          "members": [
+            {
+              "kind": "property",
+              "name": "params",
+              "signature": "params?: Record<string, string | string[]>",
+              "doc": "Values for the route pattern's dynamic segments (a catch-all takes a `string[]`)."
+            },
+            {
+              "kind": "property",
+              "name": "body",
+              "signature": "body?: unknown",
+              "doc": "A JSON request body (serialized through the wire codec (Date/Map/Set/BigInt/undefined survive; the request carries `x-denext-wire: 1` only when a tag was needed). A function, a symbol, or nesting past 64 levels throws a `TypeError` before any request is made)."
+            },
+            {
+              "kind": "property",
+              "name": "query",
+              "signature": "query?: Record<string, unknown>",
+              "doc": "Query-string params appended to the URL (arrays repeat the key; other values stringify)."
+            },
+            {
+              "kind": "property",
+              "name": "headers",
+              "signature": "headers?: HeadersInit",
+              "doc": "Extra request headers (merged over the JSON content-type)."
+            },
+            {
+              "kind": "property",
+              "name": "signal",
+              "signature": "signal?: AbortSignal",
+              "doc": "Abort signal forwarded to `fetch` (composed with the default timeout)."
+            },
+            {
+              "kind": "property",
+              "name": "timeoutMs",
+              "signature": "timeoutMs?: number",
+              "doc": "Per-request timeout in ms (default 30000)."
+            },
+            {
+              "kind": "property",
+              "name": "dedupe",
+              "signature": "dedupe?: boolean",
+              "doc": "Opt this call out of in-flight dedupe."
+            },
+            {
+              "kind": "property",
+              "name": "batch",
+              "signature": "batch?: boolean",
+              "doc": "Opt this call out of batching."
+            },
+            {
+              "kind": "property",
+              "name": "cache",
+              "signature": "cache?: RequestCache",
+              "doc": "SSR only: Next-style fetch cache mode for the in-process call."
+            },
+            {
+              "kind": "property",
+              "name": "next",
+              "signature": "next?: { revalidate?: number | false; tags?: string[] }",
+              "doc": "SSR only: cache the in-process call for `revalidate` seconds and/or under `tags`."
+            }
+          ]
+        },
+        {
+          "name": "ApiSchema",
+          "slug": "ApiSchema",
+          "kind": "typeAlias",
+          "signature": "type ApiSchema = Record<string, Partial<Record<HttpMethod, ApiEndpoint>>>",
+          "doc": "A whole app's API surface: route pattern → (method → endpoint).",
+          "docFull": "A whole app's API surface: route pattern → (method → endpoint).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": false
+        },
+        {
+          "name": "buildPath",
+          "slug": "buildPath",
+          "kind": "function",
+          "signature": "buildPath(pattern: string, params?: Record<string, string | string[]>, query?: Record<string, unknown>): string",
+          "doc": "Substitute path params into a route pattern, appending any query params.",
+          "docFull": "Substitute path params into a route pattern, appending any query params.",
+          "params": [
+            {
+              "name": "pattern",
+              "doc": "A route pattern like /api/user/[id] or /files/[...path]."
+            },
+            {
+              "name": "params",
+              "doc": "Values for the pattern's dynamic segments."
+            },
+            {
+              "name": "query",
+              "doc": "Extra query-string params."
+            }
+          ],
+          "returns": "The concrete request path (relative; prefix with a base to make it absolute).",
+          "examples": [],
+          "denextOnly": false
+        },
+        {
+          "name": "createApiClient",
+          "slug": "createApiClient",
+          "kind": "function",
+          "signature": "createApiClient<S>(baseOrOptions?: string | ApiClientOptions): ApiClient<S>",
+          "doc": "Create a typed API client bound to an app's generated ApiSchema (the registered schema when .denext/api.ts is imported). Concurrent GET/HEAD calls with equal inputs share one fetch (see ApiClientOptions.dedupe).",
+          "docFull": "Create a typed API client bound to an app's generated {@link ApiSchema} (the registered\nschema when `.denext/api.ts` is imported). Concurrent GET/HEAD calls with equal inputs share\none fetch (see {@link ApiClientOptions.dedupe}).",
+          "params": [
+            {
+              "name": "baseOrOptions",
+              "doc": "A base prefix (default: relative), or ApiClientOptions."
+            }
+          ],
+          "returns": "A callable (path, method, opts?) => Promise<response>, checked against S.",
+          "examples": [],
+          "denextOnly": false
+        },
+        {
+          "name": "ErrorsOf",
+          "slug": "ErrorsOf",
+          "kind": "typeAlias",
+          "signature": "type ErrorsOf<E> = E extends { errors: infer C } ? C : string",
+          "doc": "The error codes a call to one endpoint may fail with.",
+          "docFull": "The error codes a call to one endpoint may fail with.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": false
+        },
+        {
+          "name": "expoSecureStoreAdapter",
+          "slug": "expoSecureStoreAdapter",
+          "kind": "function",
+          "signature": "expoSecureStoreAdapter(store: ExpoSecureStoreLike): NativeSessionStorage",
+          "doc": "Adapt expo-secure-store into a NativeSessionStorage for nativeSession.",
+          "docFull": "Adapt `expo-secure-store` into a {@linkcode NativeSessionStorage} for {@linkcode nativeSession}.",
+          "params": [
+            {
+              "name": "store",
+              "doc": "The expo-secure-store module namespace (or any compatible object)."
+            }
+          ],
+          "returns": "A NativeSessionStorage backed by store.",
+          "examples": [],
+          "denextOnly": false
+        },
+        {
+          "name": "ExpoSecureStoreLike",
+          "slug": "ExpoSecureStoreLike",
+          "kind": "interface",
+          "signature": "interface ExpoSecureStoreLike",
+          "doc": "Minimal structural subset of expo-secure-store accepted by expoSecureStoreAdapter. Matches both expo-secure-store on native iOS/Android and denext/expo/secure-store on web.",
+          "docFull": "Minimal structural subset of `expo-secure-store` accepted by {@linkcode expoSecureStoreAdapter}.\nMatches both `expo-secure-store` on native iOS/Android and `denext/expo/secure-store` on web.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": false,
+          "members": [
+            {
+              "kind": "method",
+              "name": "getItemAsync",
+              "signature": "getItemAsync(key: string): Promise<string | null>",
+              "doc": "Read a stored item (`SecureStore.getItemAsync`)."
+            },
+            {
+              "kind": "method",
+              "name": "setItemAsync",
+              "signature": "setItemAsync(key: string, value: string): Promise<void>",
+              "doc": "Write a stored item (`SecureStore.setItemAsync`)."
+            },
+            {
+              "kind": "method",
+              "name": "deleteItemAsync",
+              "signature": "deleteItemAsync(key: string): Promise<void>",
+              "doc": "Delete a stored item (`SecureStore.deleteItemAsync`)."
+            }
+          ]
+        },
+        {
+          "name": "FreeQuery",
+          "slug": "FreeQuery",
+          "kind": "interface",
+          "signature": "interface FreeQuery",
+          "doc": "Free-form query strings (an endpoint without a query schema).",
+          "docFull": "Free-form query strings (an endpoint without a `query` schema).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": false,
+          "members": [
+            {
+              "kind": "property",
+              "name": "query",
+              "signature": "query?: Record<string, string>",
+              "doc": "Extra query-string params appended to the URL."
+            }
+          ]
+        },
+        {
+          "name": "HttpMethod",
+          "slug": "HttpMethod",
+          "kind": "typeAlias",
+          "signature": "type HttpMethod = \"GET\" | \"POST\" | \"PUT\" | \"PATCH\" | \"DELETE\" | \"HEAD\" | \"OPTIONS\"",
+          "doc": "An HTTP method an API route module can handle.",
+          "docFull": "An HTTP method an API route module can handle.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": false
+        },
+        {
+          "name": "isApiClientError",
+          "slug": "isApiClientError",
+          "kind": "function",
+          "signature": "isApiClientError(value: unknown): value is ApiClientError",
+          "doc": "Is value an ApiClientError?",
+          "docFull": "Is `value` an {@link ApiClientError}?",
+          "params": [
+            {
+              "name": "value",
+              "doc": "The caught value."
+            }
+          ],
+          "returns": "True for a typed API client failure.",
+          "examples": [],
+          "denextOnly": false
+        },
+        {
+          "name": "NativeIdTokenSignIn",
+          "slug": "NativeIdTokenSignIn",
+          "kind": "interface",
+          "signature": "interface NativeIdTokenSignIn",
+          "doc": "What a native id_token sign-in sends.",
+          "docFull": "What a native id_token sign-in sends.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": false,
+          "members": [
+            {
+              "kind": "property",
+              "name": "idToken",
+              "signature": "idToken: string",
+              "doc": "The `id_token` the native sheet returned."
+            },
+            {
+              "kind": "property",
+              "name": "nonce",
+              "signature": "nonce?: string",
+              "doc": "The nonce from {@link NativeSession.nonce} that the sheet was given (raw, not hashed)."
+            },
+            {
+              "kind": "property",
+              "name": "authorizationCode",
+              "signature": "authorizationCode?: string",
+              "doc": "Apple: the `authorizationCode`, so the server can revoke Apple's tokens on deletion."
+            },
+            {
+              "kind": "property",
+              "name": "name",
+              "signature": "name?: string",
+              "doc": "Apple: the display name from the first-login payload (Apple sends it only once)."
+            }
+          ]
+        },
+        {
+          "name": "NativeMfaChallenge",
+          "slug": "NativeMfaChallenge",
+          "kind": "interface",
+          "signature": "interface NativeMfaChallenge",
+          "doc": "A native sign-in that still owes a second factor: finish it with NativeSession.completeMfa. Single-use — every call answers a fresh one on the error it throws — and short-lived (five minutes from the id_token sign-in).",
+          "docFull": "A native sign-in that still owes a second factor: finish it with\n{@link NativeSession.completeMfa}. Single-use — every call answers a fresh one on the error it\nthrows — and short-lived (five minutes from the id_token sign-in).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": false,
+          "members": [
+            {
+              "kind": "property",
+              "name": "token",
+              "signature": "token: string",
+              "doc": "The pending sign-in's token (`nmf_…`) — not a credential for anything else."
+            },
+            {
+              "kind": "property",
+              "name": "expiresIn",
+              "signature": "expiresIn?: number",
+              "doc": "Seconds it has left, when the server said."
+            },
+            {
+              "kind": "property",
+              "name": "factors",
+              "signature": "factors: Array<{ id: string; type: \"totp\" | \"phone\"; friendlyName?: string }>",
+              "doc": "The factors it can be finished with (a backup code always works too)."
+            },
+            {
+              "kind": "property",
+              "name": "attemptsLeft",
+              "signature": "attemptsLeft?: number",
+              "doc": "Wrong codes still allowed, after a wrong one."
+            },
+            {
+              "kind": "property",
+              "name": "enroll",
+              "signature": "enroll?: true",
+              "doc": "The user has no second factor yet and the server requires one (`mfa.required: \"always\"`):\nfinish the sign-in with {@link NativeSession.enrollMfa}, then\n{@link NativeSession.confirmMfaEnrollment}."
+            }
+          ]
+        },
+        {
+          "name": "NativeMfaEnrollment",
+          "slug": "NativeMfaEnrollment",
+          "kind": "interface",
+          "signature": "interface NativeMfaEnrollment",
+          "doc": "A first factor being enrolled to finish a pending sign-in (NativeSession.enrollMfa).",
+          "docFull": "A first factor being enrolled to finish a pending sign-in ({@link NativeSession.enrollMfa}).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": false,
+          "members": [
+            {
+              "kind": "property",
+              "name": "factorId",
+              "signature": "factorId: string",
+              "doc": "The new (unconfirmed) factor's id."
+            },
+            {
+              "kind": "property",
+              "name": "secret",
+              "signature": "secret: string",
+              "doc": "The base32 TOTP secret, for manual entry."
+            },
+            {
+              "kind": "property",
+              "name": "uri",
+              "signature": "uri: string",
+              "doc": "The `otpauth://` URI — render it as a QR code (`totpQrSvg`)."
+            },
+            {
+              "kind": "property",
+              "name": "mfa",
+              "signature": "mfa: NativeMfaChallenge",
+              "doc": "The pending sign-in to confirm with."
+            }
+          ]
+        },
+        {
+          "name": "nativeSession",
+          "slug": "nativeSession-fn",
+          "kind": "function",
+          "signature": "nativeSession(options: NativeSessionOptions): NativeSession",
+          "doc": "A native session against a remote denext server (denextAuth({ native })). Pass it as createApiClient({ base, auth: session }).",
+          "docFull": "A native session against a remote denext server (`denextAuth({ native })`). Pass it as\n`createApiClient({ base, auth: session })`.",
+          "params": [
+            {
+              "name": "options",
+              "doc": "The server, the registered redirect URI and the token storage."
+            }
+          ],
+          "returns": "The session.",
+          "examples": [],
+          "denextOnly": false
+        },
+        {
+          "name": "NativeSession",
+          "slug": "NativeSession-iface",
+          "kind": "interface",
+          "signature": "interface NativeSession",
+          "doc": "A native session: an auth provider for createApiClient, plus sign-in and sign-out.",
+          "docFull": "A native session: an `auth` provider for `createApiClient`, plus sign-in and sign-out.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": false,
+          "members": [
+            {
+              "kind": "method",
+              "name": "signIn",
+              "signature": "signIn(open: (url: string) => Promise<string>, options?: { provider?: string }): Promise<NativeSessionUser>",
+              "doc": "Sign in through the server's browser flow: build the PKCE `/native/authorize` URL, hand it\nto `open` (which resolves the callback URL — `openAuthSession`), check `state`, and redeem\nthe code.",
+              "params": [
+                {
+                  "name": "open",
+                  "doc": "Opens the URL in a system browser sheet and resolves the callback URL."
+                },
+                {
+                  "name": "options",
+                  "doc": "provider — go straight to that OAuth provider instead of the sign-in page."
+                }
+              ]
+            },
+            {
+              "kind": "method",
+              "name": "signInWithIdToken",
+              "signature": "signInWithIdToken(provider: \"apple\" | \"google\", input: NativeIdTokenSignIn): Promise<NativeSessionUser>",
+              "doc": "Sign in with a native Apple / Google sheet's `id_token`."
+            },
+            {
+              "kind": "method",
+              "name": "completeMfa",
+              "signature": "completeMfa(mfa: NativeMfaChallenge, code: string, options?: { factorId?: string; challengeId?: string }): Promise<NativeSessionUser>",
+              "doc": "Finish an id_token sign-in that threw `mfa_required`: a TOTP code, a backup code, or (with\n`challengeId` from {@link sendMfaSms}) an SMS code. A wrong code throws `invalid_code` with a\nfresh `error.mfa` to retry with; once the attempts run out, `invalid_grant`.",
+              "params": [
+                {
+                  "name": "mfa",
+                  "doc": "The pending sign-in (error.mfa)."
+                },
+                {
+                  "name": "code",
+                  "doc": "The code the user typed."
+                },
+                {
+                  "name": "options",
+                  "doc": "factorId + challengeId for an SMS code."
+                }
+              ]
+            },
+            {
+              "kind": "method",
+              "name": "sendMfaSms",
+              "signature": "sendMfaSms(mfa: NativeMfaChallenge, factorId: string): Promise<{ challengeId: string; expiresAt: number; mfa: NativeMfaChallenge }>",
+              "doc": "Text an SMS code to one of the pending user's phone factors.",
+              "params": [
+                {
+                  "name": "mfa",
+                  "doc": "The pending sign-in."
+                },
+                {
+                  "name": "factorId",
+                  "doc": "A phone factor from mfa.factors."
+                }
+              ],
+              "returns": "The challenge id for completeMfa, and the pending sign-in to use next."
+            },
+            {
+              "kind": "method",
+              "name": "enrollMfa",
+              "signature": "enrollMfa(mfa: NativeMfaChallenge): Promise<NativeMfaEnrollment>",
+              "doc": "Start the first second factor of a pending sign-in whose `mfa.enroll` is set: a TOTP secret\nand its URI to show, and the pending sign-in to confirm with.",
+              "params": [
+                {
+                  "name": "mfa",
+                  "doc": "The pending sign-in (error.mfa, with enroll)."
+                }
+              ],
+              "returns": "The enrollment."
+            },
+            {
+              "kind": "method",
+              "name": "confirmMfaEnrollment",
+              "signature": "confirmMfaEnrollment(mfa: NativeMfaChallenge, code: string): Promise<{ user: NativeSessionUser; backupCodes: string[] }>",
+              "doc": "Confirm the factor {@link enrollMfa} started with a code from it, and finish the sign-in. A\nwrong code throws `invalid_code` with a fresh `error.mfa`, as {@link completeMfa} does.",
+              "params": [
+                {
+                  "name": "mfa",
+                  "doc": "The pending sign-in from the enrollment."
+                },
+                {
+                  "name": "code",
+                  "doc": "The code the authenticator shows."
+                }
+              ],
+              "returns": "The signed-in user and the backup codes — shown to the user once, never again."
+            },
+            {
+              "kind": "method",
+              "name": "nonce",
+              "signature": "nonce(): Promise<string>",
+              "doc": "A single-use server nonce to give the native sign-in sheet."
+            },
+            {
+              "kind": "method",
+              "name": "getToken",
+              "signature": "getToken(): Promise<string | null>",
+              "doc": "The access token (refreshed first when missing or about to expire), or `null`."
+            },
+            {
+              "kind": "method",
+              "name": "refresh",
+              "signature": "refresh(): Promise<string | null>",
+              "doc": "Rotate the refresh token (single-flight); `null` when the session is gone."
+            },
+            {
+              "kind": "method",
+              "name": "signedIn",
+              "signature": "signedIn(): Promise<boolean>",
+              "doc": "Whether a refresh token is stored."
+            },
+            {
+              "kind": "method",
+              "name": "signOut",
+              "signature": "signOut(): Promise<void>",
+              "doc": "Revoke the session on the server and forget it locally."
+            },
+            {
+              "kind": "method",
+              "name": "deleteAccount",
+              "signature": "deleteAccount(): Promise<void>",
+              "doc": "Delete the account (`POST /account/delete`). Throws a {@link NativeSessionError} with\n`code: \"reauth_required\"` when the sign-in is not recent — sign in again, then retry."
+            }
+          ]
+        },
+        {
+          "name": "NativeSessionError",
+          "slug": "NativeSessionError",
+          "kind": "class",
+          "signature": "class NativeSessionError extends Error",
+          "doc": "A failed native-session call.",
+          "docFull": "A failed native-session call.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": false,
+          "members": [
+            {
+              "kind": "constructor",
+              "name": "constructor",
+              "signature": "constructor(status: number, code: string, mfa?: NativeMfaChallenge)",
+              "doc": "Build the error for a failed native-session call.",
+              "params": [
+                {
+                  "name": "status",
+                  "doc": "The HTTP status (0 for a network failure)."
+                },
+                {
+                  "name": "code",
+                  "doc": "The server's error code."
+                },
+                {
+                  "name": "mfa",
+                  "doc": "The pending second factor, when there is one to finish."
+                }
+              ]
+            },
+            {
+              "kind": "property",
+              "name": "status",
+              "signature": "readonly status: number",
+              "doc": "The HTTP status (0 for a network failure)."
+            },
+            {
+              "kind": "property",
+              "name": "code",
+              "signature": "readonly code: string",
+              "doc": "The server's error code (`invalid_grant`, `reauth_required`, `mfa_required`,\n`invalid_code`, …)."
+            },
+            {
+              "kind": "property",
+              "name": "mfa",
+              "signature": "readonly mfa?: NativeMfaChallenge",
+              "doc": "With `code: \"mfa_required\"` (an id_token sign-in for a user with a second factor) and after\na wrong code (`\"invalid_code\"`): the pending sign-in to pass to\n{@link NativeSession.completeMfa} — or, when its `enroll` is set (`mfa.required: \"always\"`,\na user with no factor yet), to {@link NativeSession.enrollMfa}."
+            }
+          ],
+          "extends": [
+            {
+              "type": "Error"
+            }
+          ]
+        },
+        {
+          "name": "NativeSessionOptions",
+          "slug": "NativeSessionOptions",
+          "kind": "interface",
+          "signature": "interface NativeSessionOptions",
+          "doc": "Options for nativeSession.",
+          "docFull": "Options for {@link nativeSession}.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": false,
+          "members": [
+            {
+              "kind": "property",
+              "name": "base",
+              "signature": "base: string",
+              "doc": "The server's origin, e.g. `\"https://api.example.com\"`."
+            },
+            {
+              "kind": "property",
+              "name": "basePath",
+              "signature": "basePath?: string",
+              "doc": "The server's `denextAuth` base path (default `\"/auth\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "redirectUri",
+              "signature": "redirectUri: string",
+              "doc": "The callback URI registered in the server's `native.redirectUris`."
+            },
+            {
+              "kind": "property",
+              "name": "storage",
+              "signature": "storage: NativeSessionStorage",
+              "doc": "Where the refresh token persists (`secureStore`)."
+            },
+            {
+              "kind": "property",
+              "name": "storageKey",
+              "signature": "storageKey?: string",
+              "doc": "The storage key (default `\"denext.native.refreshToken\"`)."
+            },
+            {
+              "kind": "property",
+              "name": "fetch",
+              "signature": "fetch?: typeof fetch",
+              "doc": "The `fetch` to use (default: the global)."
+            }
+          ]
+        },
+        {
+          "name": "NativeSessionStorage",
+          "slug": "NativeSessionStorage",
+          "kind": "interface",
+          "signature": "interface NativeSessionStorage",
+          "doc": "Where the refresh token is kept — secureStore from denext/mobile fits as is.",
+          "docFull": "Where the refresh token is kept — `secureStore` from `denext/mobile` fits as is.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": false,
+          "members": [
+            {
+              "kind": "method",
+              "name": "get",
+              "signature": "get(key: string): Promise<string | null>",
+              "doc": "The value under `key`, or `null`."
+            },
+            {
+              "kind": "method",
+              "name": "set",
+              "signature": "set(key: string, value: string): Promise<unknown>",
+              "doc": "Store `value` under `key`; what it resolves (`secureStore`'s `{ stored }`) is ignored."
+            },
+            {
+              "kind": "method",
+              "name": "delete",
+              "signature": "delete(key: string): Promise<void>",
+              "doc": "Remove `key`."
+            }
+          ]
+        },
+        {
+          "name": "NativeSessionUser",
+          "slug": "NativeSessionUser",
+          "kind": "interface",
+          "signature": "interface NativeSessionUser",
+          "doc": "The user a native sign-in answers with.",
+          "docFull": "The user a native sign-in answers with.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": false,
+          "members": [
+            {
+              "kind": "property",
+              "name": "id",
+              "signature": "id: string",
+              "doc": "The user id."
+            },
+            {
+              "kind": "property",
+              "name": "name",
+              "signature": "name?: string",
+              "doc": "Display name."
+            },
+            {
+              "kind": "property",
+              "name": "email",
+              "signature": "email?: string",
+              "doc": "Email, when the provider granted a verified one."
+            },
+            {
+              "kind": "property",
+              "name": "roles",
+              "signature": "roles?: string[]",
+              "doc": "Roles."
+            }
+          ]
+        },
+        {
+          "name": "RegisteredApi",
+          "slug": "RegisteredApi",
+          "kind": "interface",
+          "signature": "interface RegisteredApi",
+          "doc": "Augmentation target for the generated .denext/api.ts: declare module \"denext\" { interface RegisteredApi { schema: ApiSchema } } makes createApiClient() typed with no type argument.",
+          "docFull": "Augmentation target for the generated `.denext/api.ts`: `declare module \"denext\" { interface\nRegisteredApi { schema: ApiSchema } }` makes `createApiClient()` typed with no type argument.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": false
+        },
+        {
+          "name": "RegisteredSchema",
+          "slug": "RegisteredSchema",
+          "kind": "typeAlias",
+          "signature": "type RegisteredSchema = RegisteredApi extends { schema: infer S } ? S : ApiSchema",
+          "doc": "The registered app schema when .denext/api.ts is imported, else the open ApiSchema.",
+          "docFull": "The registered app schema when `.denext/api.ts` is imported, else the open `ApiSchema`.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": false
+        },
+        {
+          "name": "RequestArgs",
+          "slug": "RequestArgs",
+          "kind": "typeAlias",
+          "signature": "type RequestArgs<E> = RequiredKeys<RequestOf<E>> extends never ? [RequestOf<E>] : [RequestOf<E>]",
+          "doc": "The trailing call args: the opts object is required only when it has a required key.",
+          "docFull": "The trailing call args: the opts object is required only when it has a required key.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": false
+        },
+        {
+          "name": "RequestOf",
+          "slug": "RequestOf",
+          "kind": "typeAlias",
+          "signature": "type RequestOf<E> = (E extends { params: infer P } ? { params: P } : unknown) & (E extends { body: infer B } ? { body: B } : unknown) & (E extends { query: infer Q } ? TypedQuery<Q> : FreeQuery) & { headers?: HeadersInit; signal?: AbortSignal; timeoutMs?: number; dedupe?: boolean; batch?: boolean; cache?: RequestCache; next?: { revalidate?: number | false; tags?: string[] } }",
+          "doc": "The options object for one endpoint: params/body/query are typed when the route declares them.",
+          "docFull": "The options object for one endpoint: `params`/`body`/`query` are typed when the route declares them.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": false
+        },
+        {
+          "name": "RequiredKeys",
+          "slug": "RequiredKeys",
+          "kind": "typeAlias",
+          "signature": "type RequiredKeys<T> = { [K in keyof T]-?: Record<never, never> extends Pick<T, K> ? never : K }[keyof T]",
+          "doc": "The keys of T that are required (used to decide whether the opts arg is optional).",
+          "docFull": "The keys of `T` that are required (used to decide whether the opts arg is optional).",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": false
+        },
+        {
+          "name": "ResponseOf",
+          "slug": "ResponseOf",
+          "kind": "typeAlias",
+          "signature": "type ResponseOf<E> = E extends { response: infer R } ? R : unknown",
+          "doc": "The awaited response type for one endpoint.",
+          "docFull": "The awaited response type for one endpoint.",
+          "params": [],
+          "returns": "",
+          "examples": [],
+          "denextOnly": false
+        },
+        {
+          "name": "TypedQuery",
+          "slug": "TypedQuery",
+          "kind": "typeAlias",
+          "signature": "type TypedQuery<Q> = unknown extends Q ? FreeQuery : { query: Q }",
+          "doc": "A schema-typed query, required; an uninformative (any/unknown) schema stays free-form.",
+          "docFull": "A schema-typed query, required; an uninformative (`any`/`unknown`) schema stays free-form.",
           "params": [],
           "returns": "",
           "examples": [],

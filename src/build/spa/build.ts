@@ -53,6 +53,7 @@ import {
   runPluginPrepareSteps,
 } from "../../plugin/mod.ts";
 import { collectViteManifest, type ViteManifest, writeViteManifest } from "./vite-manifest.ts";
+import { writeSpaPwaFiles } from "./pwa.ts";
 import { PARTYTOWN_BUILD_DIR } from "../partytown.ts";
 import { contentHash8 } from "../../plugin/asset-name.ts";
 import { prepareSpaPartytown } from "./script-workers.ts";
@@ -310,6 +311,16 @@ export async function exportSpa(
     if (platform !== "web") await writePlatformStamp(staging, platform);
     // `--sourcemaps hidden`: the maps leave the web root before anything hashes it.
     await stashSourceMapsIfHidden(staging, paths.outDir);
+    // `spa.pwa`: emit manifest + content-hashed precache service worker for web exports.
+    if (platform === "web" && spa.pwa) {
+      const pwa = await writeSpaPwaFiles(staging, spa, spaBasePath(paths.config));
+      if (pwa) {
+        const manifestNote = pwa.manifestPath ? `, manifest ${pwa.manifestPath}` : "";
+        console.log(
+          `  PWA: ${pwa.swPath} (rev ${pwa.revision}, ${pwa.precacheEntries.length} precached${manifestNote})`,
+        );
+      }
+    }
     await writeExportManifests(staging, spa, viteManifest, { paths, platform });
   });
   await prepareDesktopExport(paths.projectDir, paths.config);

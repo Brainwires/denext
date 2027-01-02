@@ -70,6 +70,7 @@ export const NAV: {
       { slug: "lean", label: "Lean 4 verification" },
       { slug: "spa", label: "SPA mode" },
       { slug: "react-native", label: "React Native / Expo" },
+      { slug: "expo-coexistence", label: "Expo coexistence" },
       { slug: "native-code", label: "Your own native code" },
       { slug: "native-sdk-recipes", label: "Native SDK recipes" },
       { slug: "powersync", label: "Offline sync and PowerSync" },

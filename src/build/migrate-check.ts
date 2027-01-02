@@ -130,6 +130,7 @@ function migrateCommandLine(options: MigrateOptions): string {
   if (options.capacitorDir) {
     parts.push(`--capacitor-dir ${shellPathArg(options.capacitorDir, Deno.build.os)}`);
   }
+  if (options.keepNative) parts.push("--keep-native");
   if (options.denextLocalPath) {
     const path = options.denextLocalPath;
     parts.push(`--denext-local-path ${shellPathArg(path, Deno.build.os)}`);

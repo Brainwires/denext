@@ -188,3 +188,287 @@ export function validateProxy(proxy: Proxy | undefined, fail: Fail): void {
   validateProxyPrefixes(proxy.prefixes, fail);
   validateProxyTarget(proxy, fail);
 }
+
+const SPA_PWA_KEYS = [
+  "swPath",
+  "manifest",
+  "precache",
+  "navigateFallback",
+  "runtimeCaching",
+  "skipWaiting",
+  "clientsClaim",
+];
+
+const SPA_PWA_MANIFEST_KEYS = [
+  "path",
+  "name",
+  "short_name",
+  "description",
+  "start_url",
+  "scope",
+  "display",
+  "background_color",
+  "theme_color",
+  "orientation",
+  "icons",
+];
+
+const SPA_PWA_MANIFEST_DISPLAY = ["standalone", "fullscreen", "minimal-ui", "browser"];
+
+const SPA_PWA_MANIFEST_ICON_KEYS = ["src", "sizes", "type", "purpose"];
+
+const SPA_PWA_PRECACHE_KEYS = ["include", "exclude", "maxFileSizeBytes"];
+
+const SPA_PWA_RULE_KEYS = ["urlPattern", "handler", "cacheName", "maxEntries", "maxAgeSeconds"];
+
+const SPA_PWA_STRATEGIES = [
+  "CacheFirst",
+  "NetworkFirst",
+  "StaleWhileRevalidate",
+  "NetworkOnly",
+  "CacheOnly",
+];
+
+/**
+ * Normalize a relative file path inside the SPA export for `spa.pwa` (`swPath` / `manifest.path`):
+ * strips leading slashes, rejects empty paths, `..`/`.` segments, reserved roots (`_denext`,
+ * `.well-known`, `.vite`), and requires one of `allowedExts`.
+ *
+ * @param value The configured path (e.g. `"/sw.js"` or `"sw.js"`).
+ * @param allowedExts Allowed lowercase file extensions (e.g. `[".js"]`).
+ * @returns The normalized export-relative path (e.g. `"sw.js"`), or `null` if invalid.
+ */
+export function normalizeSpaPwaPath(
+  value: string,
+  allowedExts: readonly string[],
+): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.replace(/^\/+/, "");
+  if (trimmed === "" || trimmed.endsWith("/") || trimmed.includes("\\")) return null;
+  const segments = trimmed.split("/");
+  if (RESERVED_ASSETS_ROOTS.has(segments[0].toLowerCase())) return null;
+  if (!segments.every((s) => /^[\w.-]+$/.test(s) && s !== "." && s !== "..")) return null;
+  const lower = trimmed.toLowerCase();
+  if (!allowedExts.some((ext) => lower.endsWith(ext))) return null;
+  return trimmed;
+}
+
+/** Report any unknown option key on a plain object. */
+function checkKnownKeys(
+  obj: Record<string, unknown>,
+  known: readonly string[],
+  prefix: string,
+  fail: Fail,
+): void {
+  const unknown = Object.keys(obj).find((k) => !known.includes(k));
+  if (unknown !== undefined) {
+    fail(`${prefix}.${unknown}`, `is not a known option (${known.join(", ")})`);
+  }
+}
+
+/** Validate optional string fields on a plain object. */
+function checkOptionalStrings(
+  obj: Record<string, unknown>,
+  keys: readonly string[],
+  prefix: string,
+  fail: Fail,
+): void {
+  for (const k of keys) {
+    if (obj[k] !== undefined && typeof obj[k] !== "string") {
+      fail(`${prefix}.${k}`, "must be a string");
+    }
+  }
+}
+
+/** Validate `spa.pwa.manifest`. */
+function validateSpaPwaManifest(value: unknown, fail: Fail): void {
+  if (value === undefined || typeof value === "boolean") return;
+  if (!isPlainObject(value)) {
+    fail("spa.pwa.manifest", "must be a boolean or a Web App Manifest config object");
+    return;
+  }
+  checkKnownKeys(value, SPA_PWA_MANIFEST_KEYS, "spa.pwa.manifest", fail);
+  if (
+    value.path !== undefined &&
+    (typeof value.path !== "string" ||
+      normalizeSpaPwaPath(value.path, [".webmanifest", ".json"]) === null)
+  ) {
+    fail(
+      "spa.pwa.manifest.path",
+      'must be a relative .webmanifest or .json path not under _denext, .well-known or .vite (e.g. "/manifest.webmanifest")',
+    );
+  }
+  checkOptionalStrings(
+    value,
+    [
+      "name",
+      "short_name",
+      "description",
+      "start_url",
+      "scope",
+      "background_color",
+      "theme_color",
+      "orientation",
+    ],
+    "spa.pwa.manifest",
+    fail,
+  );
+  if (
+    value.display !== undefined &&
+    !SPA_PWA_MANIFEST_DISPLAY.includes(value.display as string)
+  ) {
+    fail("spa.pwa.manifest.display", `must be one of ${SPA_PWA_MANIFEST_DISPLAY.join(", ")}`);
+  }
+  validateSpaPwaManifestIcons(value.icons, fail);
+}
+
+/** Validate one icon entry in `spa.pwa.manifest.icons`. */
+function validateSpaPwaManifestIcon(icon: unknown, index: number, fail: Fail): void {
+  const field = `spa.pwa.manifest.icons[${index}]`;
+  if (!isPlainObject(icon)) {
+    fail(field, "must be an object with `src`");
+    return;
+  }
+  checkKnownKeys(icon, SPA_PWA_MANIFEST_ICON_KEYS, field, fail);
+  if (typeof icon.src !== "string" || icon.src.trim() === "") {
+    fail(`${field}.src`, "must be a non-empty string");
+  }
+  checkOptionalStrings(icon, ["sizes", "type", "purpose"], field, fail);
+}
+
+/** Validate `spa.pwa.manifest.icons`. */
+function validateSpaPwaManifestIcons(icons: unknown, fail: Fail): void {
+  if (icons === undefined) return;
+  if (!Array.isArray(icons)) {
+    fail("spa.pwa.manifest.icons", "must be an array of icon objects");
+    return;
+  }
+  icons.forEach((icon, i) => validateSpaPwaManifestIcon(icon, i, fail));
+}
+
+/** Validate the object form of `spa.pwa.precache`. */
+function validateSpaPwaPrecacheObject(value: Record<string, unknown>, fail: Fail): void {
+  checkKnownKeys(value, SPA_PWA_PRECACHE_KEYS, "spa.pwa.precache", fail);
+  for (const listKey of ["include", "exclude"]) {
+    const list = value[listKey];
+    if (
+      list !== undefined &&
+      !(Array.isArray(list) && list.every((p) => typeof p === "string" && p.length > 0))
+    ) {
+      fail(`spa.pwa.precache.${listKey}`, "must be an array of non-empty pattern strings");
+    }
+  }
+  const max = value.maxFileSizeBytes;
+  if (max !== undefined && !(typeof max === "number" && Number.isFinite(max) && max >= 1)) {
+    fail("spa.pwa.precache.maxFileSizeBytes", "must be a positive number of bytes");
+  }
+}
+
+/** Validate `spa.pwa.precache`. */
+function validateSpaPwaPrecache(value: unknown, fail: Fail): void {
+  if (value === undefined || typeof value === "boolean") return;
+  if (Array.isArray(value)) {
+    if (!value.every((u) => typeof u === "string" && u.startsWith("/"))) {
+      fail("spa.pwa.precache", 'array form must contain "/"-rooted URL paths');
+    }
+    return;
+  }
+  if (!isPlainObject(value)) {
+    fail("spa.pwa.precache", "must be a boolean, an array of URL paths, or a filter object");
+    return;
+  }
+  validateSpaPwaPrecacheObject(value, fail);
+}
+
+/** Validate numeric cache bounds (`maxEntries`, `maxAgeSeconds`) on a runtime caching rule. */
+function validateSpaPwaRuleBounds(
+  rule: Record<string, unknown>,
+  field: string,
+  fail: Fail,
+): void {
+  if (
+    rule.maxEntries !== undefined &&
+    !(typeof rule.maxEntries === "number" && Number.isInteger(rule.maxEntries) &&
+      rule.maxEntries >= 1)
+  ) {
+    fail(`${field}.maxEntries`, "must be a positive integer");
+  }
+  if (
+    rule.maxAgeSeconds !== undefined &&
+    !(typeof rule.maxAgeSeconds === "number" && Number.isFinite(rule.maxAgeSeconds) &&
+      rule.maxAgeSeconds >= 1)
+  ) {
+    fail(`${field}.maxAgeSeconds`, "must be a positive number of seconds");
+  }
+}
+
+/** Validate one runtime caching rule in `spa.pwa.runtimeCaching`. */
+function validateSpaPwaRule(rule: unknown, index: number, fail: Fail): void {
+  const field = `spa.pwa.runtimeCaching[${index}]`;
+  if (!isPlainObject(rule)) {
+    fail(field, "must be a rule object (`{ urlPattern, handler }`)");
+    return;
+  }
+  checkKnownKeys(rule, SPA_PWA_RULE_KEYS, field, fail);
+  if (typeof rule.urlPattern !== "string" || rule.urlPattern.trim() === "") {
+    fail(`${field}.urlPattern`, "must be a non-empty URL pattern string");
+  }
+  if (typeof rule.handler !== "string" || !SPA_PWA_STRATEGIES.includes(rule.handler)) {
+    fail(`${field}.handler`, `must be one of ${SPA_PWA_STRATEGIES.join(", ")}`);
+  }
+  if (
+    rule.cacheName !== undefined &&
+    (typeof rule.cacheName !== "string" || rule.cacheName.trim() === "")
+  ) {
+    fail(`${field}.cacheName`, "must be a non-empty string");
+  }
+  validateSpaPwaRuleBounds(rule, field, fail);
+}
+
+/** Validate `spa.pwa.runtimeCaching`. */
+function validateSpaPwaRuntimeCaching(value: unknown, fail: Fail): void {
+  if (value === undefined) return;
+  if (!Array.isArray(value)) {
+    fail("spa.pwa.runtimeCaching", "must be an array of runtime caching rules");
+    return;
+  }
+  value.forEach((rule, i) => validateSpaPwaRule(rule, i, fail));
+}
+
+/** `spa.pwa`: boolean or `{ swPath?, manifest?, precache?, navigateFallback?, runtimeCaching?, skipWaiting?, clientsClaim? }`. */
+export function validateSpaPwa(value: unknown, fail: Fail): void {
+  if (value === undefined || typeof value === "boolean") return;
+  if (!isPlainObject(value)) {
+    fail("spa.pwa", 'must be a boolean or an object (e.g. `{ swPath: "/sw.js" }`)');
+    return;
+  }
+  const unknown = Object.keys(value).find((key) => !SPA_PWA_KEYS.includes(key));
+  if (unknown !== undefined) {
+    fail(`spa.pwa.${unknown}`, `is not a known option (${SPA_PWA_KEYS.join(", ")})`);
+  }
+  if (
+    value.swPath !== undefined &&
+    (typeof value.swPath !== "string" || normalizeSpaPwaPath(value.swPath, [".js"]) === null)
+  ) {
+    fail(
+      "spa.pwa.swPath",
+      'must be a relative .js path not under _denext, .well-known or .vite (e.g. "/sw.js")',
+    );
+  }
+  if (
+    value.navigateFallback !== undefined &&
+    value.navigateFallback !== false &&
+    (typeof value.navigateFallback !== "string" || !value.navigateFallback.startsWith("/"))
+  ) {
+    fail("spa.pwa.navigateFallback", 'must be `false` or a "/"-rooted path (e.g. "/index.html")');
+  }
+  if (value.skipWaiting !== undefined && typeof value.skipWaiting !== "boolean") {
+    fail("spa.pwa.skipWaiting", "must be a boolean");
+  }
+  if (value.clientsClaim !== undefined && typeof value.clientsClaim !== "boolean") {
+    fail("spa.pwa.clientsClaim", "must be a boolean");
+  }
+  validateSpaPwaManifest(value.manifest, fail);
+  validateSpaPwaPrecache(value.precache, fail);
+  validateSpaPwaRuntimeCaching(value.runtimeCaching, fail);
+}

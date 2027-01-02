@@ -353,8 +353,141 @@ export interface SpaConfig {
    * routes unsplit. `denext migrate` carries it from a `vite.config` that sets it.
    */
   tanstackRouter?: SpaTanstackRouterConfig;
+  /**
+   * Opt-in Progressive Web App (PWA) export support for static web exports (`denext export`).
+   *
+   * - `false` / unset (default): no service worker or web manifest is generated.
+   * - `true`: emits a content-hashed precaching service worker (`/sw.js`) and a
+   *   `manifest.webmanifest` (linked from `index.html`), with offline navigation fallback to
+   *   `index.html`, stale cache cleanup on activate, and `{ type: "SKIP_WAITING" }` update
+   *   handling for {@link registerServiceWorker} / {@link useServiceWorker}.
+   * - a {@link SpaPwaConfig} object: customizes paths, manifest fields, precache filters,
+   *   navigation fallback, and runtime caching rules.
+   */
+  pwa?: boolean | SpaPwaConfig;
   /** `deno desktop` packaging settings (used when building the desktop app). */
   desktop?: SpaDesktopConfig;
+}
+
+/** Caching strategy used by a {@link SpaPwaRuntimeCachingRule}. */
+export type SpaPwaRuntimeCachingStrategy =
+  | "CacheFirst"
+  | "NetworkFirst"
+  | "StaleWhileRevalidate"
+  | "NetworkOnly"
+  | "CacheOnly";
+
+/** A runtime caching rule compiled into the generated PWA service worker. */
+export interface SpaPwaRuntimeCachingRule {
+  /**
+   * URL pathname or full-URL pattern to match (`"/api/*"`, `"/images/*"`, or a regular expression
+   * literal string like `"/^https:\\/\\/cdn\\.example\\.com\\//"`).
+   */
+  urlPattern: string;
+  /** Fetch/cache strategy applied to matching GET requests. */
+  handler: SpaPwaRuntimeCachingStrategy;
+  /** Cache name for this rule (default `"denext-runtime"`). */
+  cacheName?: string;
+  /**
+   * Maximum number of cached entries retained in this rule's cache (oldest evicted first).
+   *
+   * @minimum 1
+   */
+  maxEntries?: number;
+  /**
+   * Maximum entry age in seconds before a cached response is treated as expired.
+   *
+   * @minimum 1
+   */
+  maxAgeSeconds?: number;
+}
+
+/** One icon entry in a generated Web App Manifest ({@link SpaPwaManifestConfig.icons}). */
+export interface SpaPwaManifestIcon {
+  /** Icon URL (e.g. `"/icons/icon-192.png"`). */
+  src: string;
+  /** Space-separated icon sizes (e.g. `"192x192"` or `"any"`). */
+  sizes?: string;
+  /** MIME type of the icon (e.g. `"image/png"` or `"image/svg+xml"`). */
+  type?: string;
+  /** Icon purpose (`"any"`, `"maskable"`, `"any maskable"`, `"monochrome"`). */
+  purpose?: string;
+}
+
+/** Web App Manifest (`manifest.webmanifest`) settings under {@link SpaPwaConfig.manifest}. */
+export interface SpaPwaManifestConfig {
+  /** Output path relative to the export root (default `"/manifest.webmanifest"`). */
+  path?: string;
+  /** Full application name (defaults to `spa.title`). */
+  name?: string;
+  /** Short name shown on home screens (defaults to `name` / `spa.title`). */
+  short_name?: string;
+  /** Human-readable application description. */
+  description?: string;
+  /** Launch URL (defaults to `"/"`, prefixed with `basePath` when configured). */
+  start_url?: string;
+  /** Navigation scope URL (defaults to `"/"`, prefixed with `basePath` when configured). */
+  scope?: string;
+  /** Preferred display mode (default `"standalone"`). */
+  display?: "standalone" | "fullscreen" | "minimal-ui" | "browser";
+  /** Splash-screen background color (CSS color string, e.g. `"#ffffff"`). */
+  background_color?: string;
+  /** Browser / OS theme color (CSS color string; also emitted as `<meta name="theme-color">`). */
+  theme_color?: string;
+  /** Preferred screen orientation (e.g. `"portrait"`, `"landscape"`, `"any"`). */
+  orientation?: string;
+  /** Application icons. */
+  icons?: SpaPwaManifestIcon[];
+}
+
+/** Precache filtering options under {@link SpaPwaConfig.precache}. */
+export interface SpaPwaPrecacheConfig {
+  /**
+   * URL path patterns (glob-style with `*` / `**`, e.g. `"/assets/**"`, `"/*.png"`) to include.
+   * When omitted, every exported web asset (excluding `.gz`, `.map`, `.vite/`, `_denext/ota.json`,
+   * `_denext/platform.json`, and the service worker itself) is eligible.
+   */
+  include?: string[];
+  /** URL path patterns to exclude from precaching. */
+  exclude?: string[];
+  /**
+   * Maximum individual file size in bytes eligible for precaching (default `5242880` — 5 MiB).
+   *
+   * @minimum 1
+   */
+  maxFileSizeBytes?: number;
+}
+
+/** Progressive Web App export settings under {@link SpaConfig.pwa}. */
+export interface SpaPwaConfig {
+  /** Service worker output path relative to the export root (default `"/sw.js"`). */
+  swPath?: string;
+  /**
+   * Web App Manifest generation: `true` (default) writes `manifest.webmanifest` unless `public/`
+   * already supplies one; `false` disables manifest generation and `<link rel="manifest">`; an
+   * object writes the manifest with those fields.
+   */
+  manifest?: boolean | SpaPwaManifestConfig;
+  /**
+   * Which exported assets to precache: `true` (default) precaches all eligible static assets,
+   * `false` disables precaching, a `string[]` precaches those explicit `"/"`-rooted URLs, or a
+   * {@link SpaPwaPrecacheConfig} filters exported files.
+   */
+  precache?: boolean | string[] | SpaPwaPrecacheConfig;
+  /**
+   * Fallback URL served from precache for offline document navigations (default `"/index.html"`,
+   * prefixed with `basePath` when configured). Set `false` to disable navigation fallback.
+   */
+  navigateFallback?: string | false;
+  /** Optional runtime caching rules evaluated on `fetch` before precache/network fallback. */
+  runtimeCaching?: SpaPwaRuntimeCachingRule[];
+  /**
+   * Call `self.skipWaiting()` automatically during service worker `install` (default `false`,
+   * so updates wait until the app sends `{ type: "SKIP_WAITING" }` via `applyUpdate()`).
+   */
+  skipWaiting?: boolean;
+  /** Call `self.clients.claim()` during service worker `activate` (default `true`). */
+  clientsClaim?: boolean;
 }
 
 /**

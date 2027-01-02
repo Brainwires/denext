@@ -431,6 +431,12 @@ function reportCommunityDeps(
 
 /** An Expo app's next steps (with --enable-capacitor, the install and `cap add` are its steps). */
 function expoNextSteps(e: NonNullable<MigrateResult["expo"]>, capacitor: boolean): string[] {
+  if (e.capacitor.skipped) {
+    return [
+      ...(e.missingPackages.length ? [`install ${e.missingPackages.join(" ")}`] : []),
+      "keep building native iOS/Android with Expo Prebuild / EAS; run web with `denext task dev`",
+    ];
+  }
   return [
     ...(e.missingPackages.length ? [`install ${e.missingPackages.join(" ")}`] : []),
     ...(capacitor ? [] : [
@@ -460,18 +466,31 @@ function reportNativeLayout(e: NonNullable<MigrateResult["expo"]>): void {
   }
 }
 
+/** Print numbered Expo next steps. */
+function printExpoNextSteps(e: NonNullable<MigrateResult["expo"]>, capacitor: boolean): void {
+  const steps = expoNextSteps(e, capacitor);
+  console.log("    next steps:");
+  steps.forEach((step, i) => console.log(`      ${i + 1}. ${step}`));
+}
+
 /** The Capacitor shell and the next steps. */
 function reportExpoShell(e: NonNullable<MigrateResult["expo"]>, capacitor: boolean): void {
   const c = e.capacitor;
+  if (c.skipped) {
+    console.log(
+      "  ▸ Native coexistence (--keep-native): ios/ and android/ stay Expo's (Expo Prebuild / " +
+        "EAS); skipped capacitor.config.ts.",
+    );
+    printExpoNextSteps(e, capacitor);
+    return;
+  }
   console.log(
     `  ▸ Capacitor shell: ${c.configWritten ? "wrote" : "kept"} capacitor.config.ts — appId ` +
       `${c.appId}${c.placeholderId ? " (placeholder: set it)" : ""} · appName ` +
       JSON.stringify(c.appName),
   );
   reportNativeLayout(e);
-  const steps = expoNextSteps(e, capacitor);
-  console.log("    next steps:");
-  steps.forEach((step, i) => console.log(`      ${i + 1}. ${step}`));
+  printExpoNextSteps(e, capacitor);
   for (const c2 of e.mobile.capabilities) console.log(`         · ${c2.capability}: ${c2.because}`);
   const plist = Object.entries(e.mobile.manualPlist);
   if (plist.length) {
@@ -669,6 +688,7 @@ function migrateOptions(ctx: CommandContext): MigrateOptions {
     appId: ctx.flags["app-id"] as string | undefined,
     platforms: listFlag(ctx.flags.platform),
     capacitorDir: ctx.flags["capacitor-dir"] as string | undefined,
+    keepNative: ctx.flags["keep-native"] === true,
     prismaAdapter: prismaAdapterFlag(ctx.flags["prisma-adapter"]),
   };
 }

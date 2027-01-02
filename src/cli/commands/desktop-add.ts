@@ -6,6 +6,7 @@
 
 import { resolve } from "@std/path";
 import type { CommandContext } from "../command.ts";
+import type { SidecarRunMode } from "@denext/desktop/sidecar";
 import { addDesktopSidecar } from "../../build/desktop-sidecar-add.ts";
 import {
   addDesktopCapabilities,
@@ -27,6 +28,7 @@ async function desktopAddSidecar(ctx: CommandContext, dir: string): Promise<void
       dir,
       name: str("name") ?? "",
       ...(str("entry") !== undefined ? { entry: str("entry") } : {}),
+      ...(str("mode") !== undefined ? { mode: str("mode") as SidecarRunMode } : {}),
       ...(str("node-modules") !== undefined ? { nodeModules: str("node-modules") } : {}),
       ...(str("exec") !== undefined ? { exec: str("exec") } : {}),
       ...(str("ready") !== undefined ? { ready: str("ready") } : {}),

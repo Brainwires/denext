@@ -493,6 +493,15 @@ export interface MigrateOptions {
    */
   capacitorDir?: string;
   /**
+   * `--keep-native`: Expo coexistence mode — keep Expo's native `ios/` and `android/` projects
+   * untouched (Expo Prebuild / EAS Build / Submit / Update). Without `--enable-capacitor` or
+   * `--capacitor-dir`, skips writing `capacitor.config.ts`, `mobile:*` tasks, and Capacitor
+   * `.gitignore` entries; when combined with them, always places the Capacitor shell under
+   * `capacitor/` (or `--capacitor-dir`) so `ios/` and `android/` are never overwritten. Expo
+   * apps only.
+   */
+  keepNative?: boolean;
+  /**
    * `--prisma-adapter`: the driver adapter a Prisma app's SQLite or Postgres datasource is wired
    * to. `"deno-sql"` is `denext/prisma-adapter` (Prisma over `Deno.SQL`, no npm driver; needs
    * denext's Deno runtime 3.0.0-rc.1+), `"npm"` Prisma's own `@prisma/adapter-better-sqlite3`
@@ -696,7 +705,16 @@ export interface ExpoMigrateInfo {
   /** The app uses expo-router. */
   expoRouter: boolean;
   /** The Capacitor shell: its identity and whether `capacitor.config.ts` was written. */
-  capacitor: { appId: string; appName: string; placeholderId: boolean; configWritten: boolean };
+  capacitor: {
+    appId: string;
+    appName: string;
+    placeholderId: boolean;
+    configWritten: boolean;
+    /** `true` when `--keep-native` skipped Capacitor scaffolding altogether. */
+    skipped?: boolean;
+  };
+  /** `true` when `--keep-native` coexistence mode was requested. */
+  keepNative?: boolean;
   /** The `denext mobile add` plan and what it cannot carry over. */
   mobile: MobilePlan;
   /** The `expo-*` shim status and the native-only packages. */
@@ -1770,11 +1788,16 @@ function capacitorSkipReason(r: MigrateResult): string {
     "which it does not cover yet";
 }
 
-/** Refuse `--capacitor-dir` on a migration that is not an Expo app's (before it writes). */
+/** Refuse Expo-only flags (`--capacitor-dir`, `--keep-native`) on non-Expo migrations (before writing). */
 function refuseCapacitorDir(options: MigrateOptions): void {
   if (options.capacitorDir !== undefined) {
     throw new Error(
       "--capacitor-dir places an Expo app's Capacitor shell; this is not an Expo app",
+    );
+  }
+  if (options.keepNative) {
+    throw new Error(
+      "--keep-native preserves an Expo app's native ios/ and android/ projects; this is not an Expo app",
     );
   }
 }
@@ -3943,23 +3966,28 @@ async function migrateExpoProject(
   const facts = expoSpaFacts(entry.entry, title, config, appearance, desktopPackages, icon);
   const configWritten = await writeSpaConfig(dir, facts, written);
   const native = await expoNativeUsage(dir, deps);
-  const shell = await writeExpoShell(
-    dir,
-    {
-      deps,
-      pm,
-      R,
-      options,
-      pkg,
-      identity,
-      capacitorExtra: capacitorAppearanceConfig(appearance.ios, appearance.android),
-      nativeDirs: expoShellDirs(native, options),
-    },
-    written,
-  );
+  const skipCapacitor = options.keepNative === true && !options.capacitor &&
+    options.capacitorDir === undefined;
+  const shell = skipCapacitor
+    ? { expo: { ...identity, configWritten: false, skipped: true } }
+    : await writeExpoShell(
+      dir,
+      {
+        deps,
+        pm,
+        R,
+        options,
+        pkg,
+        identity,
+        capacitorExtra: capacitorAppearanceConfig(appearance.ios, appearance.android),
+        nativeDirs: expoShellDirs(native, options),
+      },
+      written,
+    );
   const denoJsonExists = await writeExpoDenoJson(dir, imports, R.cli, {
     nodeModulesDir,
     installed: pm !== null,
+    skipCapacitor,
     written,
   });
   const { tailwindInput, missingPackages } = await expoWebNeeds(dir, deps);
@@ -3979,6 +4007,7 @@ async function migrateExpoProject(
       entry,
       native,
       shellExpo: shell.expo,
+      keepNative: options.keepNative === true,
       tailwindInput,
       missingPackages,
       desktopPackages,
@@ -3987,12 +4016,14 @@ async function migrateExpoProject(
 }
 
 /**
- * Where an Expo app's Capacitor shell goes: `--capacitor-dir`, else `capacitor/` when the app
- * uses Expo's native tooling (so `ios/` / `android/` stay Expo's), else Capacitor's defaults
- * (`undefined`). A shell an earlier migration already added at `ios/` / `android/` stays put.
+ * Where an Expo app's Capacitor shell goes: `--capacitor-dir`, else `capacitor/` when
+ * `--keep-native` is set or the app uses Expo's native tooling (so `ios/` / `android/` stay
+ * Expo's), else Capacitor's defaults (`undefined`). A shell an earlier migration already added at
+ * `ios/` / `android/` stays put unless `--keep-native` or `--capacitor-dir` was explicitly passed.
  */
 function expoShellDirs(native: ExpoNativeUsage, options: MigrateOptions): NativeDirs | undefined {
   if (options.capacitorDir !== undefined) return capacitorDirsUnder(options.capacitorDir);
+  if (options.keepNative) return capacitorDirsUnder(EXPO_CAPACITOR_DIR);
   if (native.signals.length === 0 || native.capacitorAtDefaults) return undefined;
   return capacitorDirsUnder(EXPO_CAPACITOR_DIR);
 }
@@ -4037,11 +4068,16 @@ async function writeExpoDenoJson(
   dir: string,
   imports: Awaited<ReturnType<typeof spaImportMap>>,
   cli: string,
-  o: { nodeModulesDir: "manual" | "auto"; installed: boolean; written: string[] },
+  o: {
+    nodeModulesDir: "manual" | "auto";
+    installed: boolean;
+    skipCapacitor: boolean;
+    written: string[];
+  },
 ): Promise<boolean> {
   const tasks = {
     ...spaTasks(false, cli, false, o.nodeModulesDir, "least-privilege"),
-    ...capacitorTasks(cli, { run: MIGRATED_RUN, installed: o.installed }),
+    ...(o.skipCapacitor ? {} : capacitorTasks(cli, { run: MIGRATED_RUN, installed: o.installed })),
   };
   return await finishSpaProjectFiles(
     dir,
@@ -4049,7 +4085,7 @@ async function writeExpoDenoJson(
     null,
     false,
     o.written,
-    await capacitorIgnoresFor(dir),
+    o.skipCapacitor ? [] : await capacitorIgnoresFor(dir),
   );
 }
 
@@ -4140,6 +4176,7 @@ async function expoMigrationReport(
     entry: NonNullable<Awaited<ReturnType<typeof expoWebEntry>>>;
     native: ExpoNativeUsage;
     shellExpo: Awaited<ReturnType<typeof writeExpoShell>>["expo"];
+    keepNative: boolean;
     tailwindInput: string | undefined;
     missingPackages: string[];
     desktopPackages: string[];
@@ -4152,6 +4189,7 @@ async function expoMigrationReport(
       { path: entry.generated.path, kind: entry.generated.kind },
     expoRouter: entry.expoRouter,
     capacitor: parts.shellExpo,
+    ...(parts.keepNative ? { keepNative: true } : {}),
     mobile: expoMobilePlan(deps, config, await expoApiUsage(dir)),
     // Runtime dependencies only: the dev toolchain never reaches the bundle.
     deps: await expoDependencyReport(
@@ -4159,7 +4197,12 @@ async function expoMigrationReport(
       (pkg.dependencies ?? {}) as Record<string, string>,
     ),
     prebuildFolders: [...parts.native.folders],
-    nativeLayout: await expoNativeLayout(dir, parts.native),
+    nativeLayout: await expoNativeLayout(
+      dir,
+      parts.native,
+      parts.keepNative,
+      parts.shellExpo.skipped,
+    ),
     tailwindInput: parts.tailwindInput,
     missingPackages: parts.missingPackages,
     metro: await readMetroResolution(dir, deps),
@@ -4171,12 +4214,19 @@ async function expoMigrationReport(
 async function expoNativeLayout(
   dir: string,
   native: ExpoNativeUsage,
+  keepNative = false,
+  capacitorSkipped = false,
 ): Promise<ExpoMigrateInfo["nativeLayout"]> {
-  const capacitor = await capacitorNativeDirsFor(dir);
+  const signals = keepNative && !native.signals.includes("--keep-native")
+    ? [...native.signals, "--keep-native"]
+    : native.signals;
+  const capacitor = capacitorSkipped
+    ? capacitorDirsUnder(EXPO_CAPACITOR_DIR)
+    : await capacitorNativeDirsFor(dir);
   return {
     capacitor,
-    signals: native.signals,
-    shared: sharedNativeFolders(native.folders, capacitor),
+    signals,
+    shared: capacitorSkipped ? [] : sharedNativeFolders(native.folders, capacitor),
   };
 }
 

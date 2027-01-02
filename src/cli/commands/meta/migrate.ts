@@ -61,6 +61,14 @@ export const migrateMeta: CommandMeta = {
         "eas.json or expo-dev-client; else Capacitor's ios/ and android/",
     },
     {
+      name: "keep-native",
+      type: "boolean",
+      help: "Expo apps: preserve Expo's native ios/ and android/ projects untouched (Expo " +
+        "Prebuild / EAS Build / Submit / Update). Without --enable-capacitor or --capacitor-dir, " +
+        "skips capacitor.config.ts and mobile:* tasks; with them, places Capacitor under " +
+        "capacitor/ (or --capacitor-dir)",
+    },
+    {
       name: "backend",
       type: "string",
       valueName: "<url>",

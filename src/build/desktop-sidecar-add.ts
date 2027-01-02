@@ -10,7 +10,11 @@ import { assertInsideProject } from "./project-confine.ts";
 import { CONFIG_FILES } from "./paths.ts";
 import { readConfigModel, setConfigValue } from "./config-edit.ts";
 import { createUnifiedDiff } from "./patch-diff.ts";
-import { sidecarDefinitionError, sidecarListError } from "@denext/desktop/sidecar";
+import {
+  sidecarDefinitionError,
+  sidecarListError,
+  type SidecarRunMode,
+} from "@denext/desktop/sidecar";
 
 /** Options for {@linkcode addDesktopSidecar}. */
 export interface AddDesktopSidecarOptions {
@@ -20,6 +24,8 @@ export interface AddDesktopSidecarOptions {
   readonly name: string;
   /** A module to run in the app's runtime (relative to the project). */
   readonly entry?: string;
+  /** Execution mode for a module sidecar: `"process"` (default) or `"worker"` (in-process Worker). */
+  readonly mode?: SidecarRunMode;
   /** The module's `node_modules` (a Node backend, bundled at packaging). */
   readonly nodeModules?: string;
   /** A program to spawn instead of a module. */
@@ -68,8 +74,12 @@ async function nativePackages(nodeModules: string): Promise<string[]> {
 /** The `desktop.sidecars` entry the options describe. */
 function sidecarEntry(opts: AddDesktopSidecarOptions, natives: readonly string[]) {
   const run = opts.exec !== undefined
-    ? { exec: opts.exec }
-    : { module: opts.entry, ...(opts.nodeModules ? { nodeModules: opts.nodeModules } : {}) };
+    ? { exec: opts.exec, ...(opts.mode !== undefined ? { mode: opts.mode } : {}) }
+    : {
+      module: opts.entry,
+      ...(opts.mode !== undefined ? { mode: opts.mode } : {}),
+      ...(opts.nodeModules ? { nodeModules: opts.nodeModules } : {}),
+    };
   return {
     name: opts.name,
     run,
@@ -114,6 +124,8 @@ function sidecarNotes(opts: AddDesktopSidecarOptions, natives: readonly string[]
   const notes = [
     opts.exec !== undefined
       ? "the program gets PORT and one JSON line on stdin ({name, port, bootstrap, secrets}); exit when stdin closes"
+      : opts.mode === "worker"
+      ? 'the module runs in an in-process Web Worker: import { onWorkerSidecarBootstrap } from "denext/desktop/sidecar-worker" to receive bootstrap, call control.ready(), and clean up in control.onStop()'
       : opts.detached
       ? "the module runs as its own process that outlives the app (the next launch reattaches): read globalThis.denextSidecar (port, bootstrap, secrets, ready(), detached.onAttachedChange)"
       : "the module runs in a worker of the app: read globalThis.denextSidecar (port, bootstrap, secrets, ready())",

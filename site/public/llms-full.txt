@@ -2472,6 +2472,12 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface SpaConfig` — SPA-mode settings (mode: "spa"). denext bundles SpaConfig.entry as a single client-side-rendered app, wraps it in a generated HTML shell, and serves that shell for every navigation (history-API fallback) — no app/ directory, no SSR/Flight. The entry module mounts the app itself (a side-effect import, like a Vite main.tsx calling createRoot(...).render(...)), so denext stays out of the mount: bring your own router (TanStack, etc.) and data layer.
 - `interface SpaDesktopConfig` — deno desktop packaging settings under SpaConfig.desktop.
 - `interface SpaProxyConfig` — Reverse-proxy configuration for SPA serving — the SPA analogue of a Vite dev server's server.proxy. The client talks to its own origin and denext relays matched requests (HTTP + WebSocket) to a separate backend.
+- `interface SpaPwaConfig` — Progressive Web App export settings under SpaConfig.pwa.
+- `interface SpaPwaManifestConfig` — Web App Manifest (manifest.webmanifest) settings under SpaPwaConfig.manifest.
+- `interface SpaPwaManifestIcon` — One icon entry in a generated Web App Manifest (SpaPwaManifestConfig.icons).
+- `interface SpaPwaPrecacheConfig` — Precache filtering options under SpaPwaConfig.precache.
+- `interface SpaPwaRuntimeCachingRule` — A runtime caching rule compiled into the generated PWA service worker.
+- `type SpaPwaRuntimeCachingStrategy = "CacheFirst" | "NetworkFirst" | "StaleWhileRevalidate" | "NetworkOnly" | "CacheOnly"` — Caching strategy used by a SpaPwaRuntimeCachingRule.
 - `interface SpaShellConfig` — The prerendered static shell under SpaConfig.shell.
 - `interface SpaTanstackRouterConfig` — TanStack Router build settings under SpaConfig.tanstackRouter.
 - `specificity(pattern: Segment[]): number` — Specificity score for ordering routes: more specific (static) patterns should be tried before less specific (dynamic/catch-all) ones. Higher wins. Position-blind (a sum) — prefer compareSpecificity for ordering.
@@ -2811,6 +2817,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `apiRequest(pattern: string, method: HttpMethod, opts?: ApiRequestOptions, base?: string, fetchImpl?: typeof fetch): Promise<unknown>` — Perform one typed API request (the runtime the typed client dispatches to). Substitutes params, encodes a body through the wire codec (flagging it only when a tag was needed), and parses the JSON response (decoding it when the server flagged it; a 204/empty body → undefined). A non-2xx response throws an ApiClientError carrying the server's error envelope when there is one.
 - `interface ApiRequestOptions` — Options accepted by the untyped runtime call (the typed client narrows these).
 - `type ApiSchema = Record<string, Partial<Record<HttpMethod, ApiEndpoint>>>` — A whole app's API surface: route pattern → (method → endpoint).
+- `interface ApplyUpdateOptions` — Options for ServiceWorkerHandle.applyUpdate.
 - `AsyncContext: { Variable: typeof Variable; Snapshot: typeof Snapshot }` — The TC39-shaped namespace object: AsyncContext.Variable / AsyncContext.Snapshot.
 - `buildPath(pattern: string, params?: Record<string, string | string[]>, query?: Record<string, unknown>): string` — Substitute path params into a route pattern, appending any query params.
 - `capturedScope<T>(): T` — Read the captured lexical scope inside an extracted qrl handler segment. The build transform emits const [a, b] = capturedScope() at the top of a segment whose handler closed over component-local a/b; the values are the capture array passed to qrl (restored from the resume payload on the client). Must be called synchronously at handler entry.
@@ -2902,6 +2909,8 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `type RegisteredSchema = RegisteredApi extends { schema: infer S } ? S : ApiSchema` — The registered app schema when .denext/api.ts is imported, else the open ApiSchema.
 - `registerPasskey(options: PasskeyCallOptions & { name?: string }): Promise<RegisterPasskeyResult>` — Register a passkey for the signed-in user: {basePath}/passkey/register/options, the browser's create ceremony, then {basePath}/passkey/register. The server requires a recent sign-in ("reauth_required" otherwise).
 - `type RegisterPasskeyResult = { ok: true; passkey: { id: string; name?: string; createdAt: number; backedUp: boolean } } | { ok: false; error: PasskeyClientError }` — What registerPasskey resolves to.
+- `registerServiceWorker(options?: RegisterServiceWorkerOptions): Promise<ServiceWorkerHandle | null>` — Register a PWA service worker and wire its update lifecycle.
+- `interface RegisterServiceWorkerOptions` — Options for registerServiceWorker.
 - `type RequestArgs<E> = RequiredKeys<RequestOf<E>> extends never ? [RequestOf<E>] : [RequestOf<E>]` — The trailing call args: the opts object is required only when it has a required key.
 - `type RequestOf<E> = (E extends { params: infer P } ? { params: P } : unknown) & (E extends { body: infer B } ? { body: B } : unknown) & (E extends { query: infer Q } ? TypedQuery<Q> : FreeQuery) & { headers?: HeadersInit; signal?: AbortSignal; timeoutMs?: number; dedupe?: boolean; batch?: boolean; cache?: RequestCache; next?: { revalidate?: number | false; tags?: string[] } }` — The options object for one endpoint: params/body/query are typed when the route declares them.
 - `type RequiredKeys<T> = { [K in keyof T]-?: Record<never, never> extends Pick<T, K> ? never : K }[keyof T]` — The keys of T that are required (used to decide whether the opts arg is optional).
@@ -2912,6 +2921,7 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface RouterNavigateOptions` — Options for Router.push / Router.replace (Next.js NavigateOptions).
 - `type SearchOutput<S> = S extends StandardSchemaV1<infer O> ? O : never` — What a Standard Schema produces from the query string — its validated output type.
 - `class SearchParamsValidationError extends Error` — Thrown by useSearchParams(schema) when the URL query fails the schema. It is a normal error, so the nearest error.tsx boundary catches it (matching the server's defineApi validation).
+- `interface ServiceWorkerHandle` — Controller returned by registerServiceWorker.
 - `SessionProvider(props: SessionProviderProps): VNode` — Provide session state to the tree. Seed it with session from the server for no loading flash, or omit it to fetch {basePath}/session on mount.
 - `interface SessionProviderProps` — Props for SessionProvider.
 - `interface SessionUser` — The signed-in user exposed to the client (non-sensitive fields only).
@@ -2964,6 +2974,9 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `useSearchParams(): ReadonlyURLSearchParams` — Reactive current search params — a ReadonlyURLSearchParams, memoized per query string so useEffect(…, [searchParams]) re-runs only when the query changes.
 - `useSelectedLayoutSegment(parallelRoutesKey?: string): string | null` — The first route segment below the calling layout's level (reactive), or null.
 - `useSelectedLayoutSegments(_parallelRoutesKey?: string): string[]` — The active route path segments **below the calling layout's level** (reactive), matching Next.js. A layout at /a sees ["b","c"] for /a/b/c; the root layout sees all segments. The depth comes from the nearest LayoutSegmentContext provider (injected around each layout by the server renderer and the client route entry); outside any layout it is 0, so all segments are returned. Updates on soft navigation.
+- `useServiceWorker(options?: UseServiceWorkerOptions): UseServiceWorkerState` — React / denext hook that registers the app's PWA service worker and exposes reactive update state (updateAvailable, offlineReady, applyUpdate).
+- `interface UseServiceWorkerOptions` — Options for useServiceWorker.
+- `interface UseServiceWorkerState` — Reactive state returned by useServiceWorker.
 - `useSession(): ClientSession` — Read the current ClientSession. Must be under a SessionProvider.
 - `useShellHandoff(key: string): ShellHandoff | null` — consumeShellHandoff as a hook: the shell field's state on the component's first render (then the same value for the component's lifetime), or null.
 - `useState<S>(): [S | undefined, StateUpdater<S | undefined>]` — Declare local component state with no initial value (S | undefined).
@@ -5457,6 +5470,42 @@ Every public symbol, grouped by module. Full signatures + docs at https://denext
 - `interface CheckboxEvent` — What onChange receives in nativeEvent.
 - `interface CheckboxProps` — Checkbox props (plus any view prop).
 - `default`
+
+### `denext/expo/client`
+
+- `interface ApiClient<S>` — A typed callable over an app's ApiSchema.
+- `interface ApiClientAuth` — A bearer-token source for createApiClient: the token to send, and how to get a new one after a 401.
+- `class ApiClientError<Code> extends Error` — A failed typed API call: the HTTP status plus, when the server answered with denext's JSON error envelope ({ error: { code, status, message, data?, fieldErrors?, digest? } } — an ApiError, a validation failure, a control signal, or a redacted 500), the envelope's fields. code narrows to the endpoint's declared codes (ErrorsOf<E>); a non-envelope failure (a plain text 500, an HTML error page) has code: "http_error".
+- `interface ApiClientOptions` — Options for createApiClient.
+- `interface ApiEndpoint` — One endpoint's typed shape: its params, optional request/response bodies, query, error codes.
+- `interface ApiErrorEnvelope` — The shape of denext's JSON error envelope (the server's ApiErrorBody).
+- `apiRequest(pattern: string, method: HttpMethod, opts?: ApiRequestOptions, base?: string, fetchImpl?: typeof fetch): Promise<unknown>` — Perform one typed API request (the runtime the typed client dispatches to). Substitutes params, encodes a body through the wire codec (flagging it only when a tag was needed), and parses the JSON response (decoding it when the server flagged it; a 204/empty body → undefined). A non-2xx response throws an ApiClientError carrying the server's error envelope when there is one.
+- `interface ApiRequestOptions` — Options accepted by the untyped runtime call (the typed client narrows these).
+- `type ApiSchema = Record<string, Partial<Record<HttpMethod, ApiEndpoint>>>` — A whole app's API surface: route pattern → (method → endpoint).
+- `buildPath(pattern: string, params?: Record<string, string | string[]>, query?: Record<string, unknown>): string` — Substitute path params into a route pattern, appending any query params.
+- `createApiClient<S>(baseOrOptions?: string | ApiClientOptions): ApiClient<S>` — Create a typed API client bound to an app's generated ApiSchema (the registered schema when .denext/api.ts is imported). Concurrent GET/HEAD calls with equal inputs share one fetch (see ApiClientOptions.dedupe).
+- `type ErrorsOf<E> = E extends { errors: infer C } ? C : string` — The error codes a call to one endpoint may fail with.
+- `expoSecureStoreAdapter(store: ExpoSecureStoreLike): NativeSessionStorage` — Adapt expo-secure-store into a NativeSessionStorage for nativeSession.
+- `interface ExpoSecureStoreLike` — Minimal structural subset of expo-secure-store accepted by expoSecureStoreAdapter. Matches both expo-secure-store on native iOS/Android and denext/expo/secure-store on web.
+- `interface FreeQuery` — Free-form query strings (an endpoint without a query schema).
+- `type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS"` — An HTTP method an API route module can handle.
+- `isApiClientError(value: unknown): value is ApiClientError` — Is value an ApiClientError?
+- `interface NativeIdTokenSignIn` — What a native id_token sign-in sends.
+- `interface NativeMfaChallenge` — A native sign-in that still owes a second factor: finish it with NativeSession.completeMfa. Single-use — every call answers a fresh one on the error it throws — and short-lived (five minutes from the id_token sign-in).
+- `interface NativeMfaEnrollment` — A first factor being enrolled to finish a pending sign-in (NativeSession.enrollMfa).
+- `nativeSession(options: NativeSessionOptions): NativeSession` — A native session against a remote denext server (denextAuth({ native })). Pass it as createApiClient({ base, auth: session }).
+- `interface NativeSession` — A native session: an auth provider for createApiClient, plus sign-in and sign-out.
+- `class NativeSessionError extends Error` — A failed native-session call.
+- `interface NativeSessionOptions` — Options for nativeSession.
+- `interface NativeSessionStorage` — Where the refresh token is kept — secureStore from denext/mobile fits as is.
+- `interface NativeSessionUser` — The user a native sign-in answers with.
+- `interface RegisteredApi` — Augmentation target for the generated .denext/api.ts: declare module "denext" { interface RegisteredApi { schema: ApiSchema } } makes createApiClient() typed with no type argument.
+- `type RegisteredSchema = RegisteredApi extends { schema: infer S } ? S : ApiSchema` — The registered app schema when .denext/api.ts is imported, else the open ApiSchema.
+- `type RequestArgs<E> = RequiredKeys<RequestOf<E>> extends never ? [RequestOf<E>] : [RequestOf<E>]` — The trailing call args: the opts object is required only when it has a required key.
+- `type RequestOf<E> = (E extends { params: infer P } ? { params: P } : unknown) & (E extends { body: infer B } ? { body: B } : unknown) & (E extends { query: infer Q } ? TypedQuery<Q> : FreeQuery) & { headers?: HeadersInit; signal?: AbortSignal; timeoutMs?: number; dedupe?: boolean; batch?: boolean; cache?: RequestCache; next?: { revalidate?: number | false; tags?: string[] } }` — The options object for one endpoint: params/body/query are typed when the route declares them.
+- `type RequiredKeys<T> = { [K in keyof T]-?: Record<never, never> extends Pick<T, K> ? never : K }[keyof T]` — The keys of T that are required (used to decide whether the opts arg is optional).
+- `type ResponseOf<E> = E extends { response: infer R } ? R : unknown` — The awaited response type for one endpoint.
+- `type TypedQuery<Q> = unknown extends Q ? FreeQuery : { query: Q }` — A schema-typed query, required; an uninformative (any/unknown) schema stays free-form.
 
 ### `denext/expo/clipboard`
 
