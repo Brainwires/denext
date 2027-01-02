@@ -77,7 +77,7 @@
     "npm:drizzle-orm@0.45.3": "0.45.3_postgres@3.4.7",
     "npm:effect@*": "3.22.1",
     "npm:effect@^3.22.0": "3.22.1",
-    "npm:graphql-ws@6.3.0": "6.3.0_graphql@16.14.2_ws@8.23.1",
+    "npm:graphql-ws@6.3.0": "6.3.0_graphql@16.14.2_ws@8.23.4",
     "npm:graphql-yoga@^5.24.6": "5.24.6_graphql@16.14.2",
     "npm:graphql@^16.9.0": "16.14.2",
     "npm:jsqr@1.4.0": "1.4.0",
@@ -89,7 +89,7 @@
     "npm:typescript@5": "5.9.3",
     "npm:typescript@7.1.2": "7.1.2",
     "npm:typescript@~7.0.2": "7.0.2",
-    "npm:ws@8": "8.23.1"
+    "npm:ws@8": "8.23.4"
   },
   "jsr": {
     "@astral/astral@0.5.6": {
@@ -1391,7 +1391,7 @@
     "graceful-fs@4.2.11": {
       "integrity": "sha512-RbJ5/jmFcNNCcDV5o9eTnBLJ/HszWV0P73bc+Ff4nS/rJj+YaS6IGyiOL0VoBYX+l1Wrl3k63h/KrH+nhJ0XvQ=="
     },
-    "graphql-ws@6.3.0_graphql@16.14.2_ws@8.23.1": {
+    "graphql-ws@6.3.0_graphql@16.14.2_ws@8.23.4": {
       "integrity": "sha512-qBAXPtFjWHF3QypDyNcBp8Rycd+rmofxUSJsu3bGI9QMMq7pImKBSLSg9hZ2ojIMbJ54T/LPjKBIeOUoJbNBnQ==",
       "dependencies": [
         "graphql",
@@ -2432,8 +2432,8 @@
         "webidl-conversions"
       ]
     },
-    "ws@8.23.1": {
-      "integrity": "sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA=="
+    "ws@8.23.4": {
+      "integrity": "sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw=="
     },
     "yallist@3.1.1": {
       "integrity": "sha512-a4UGQaWPH59mOXUYnAG2ewncQS4i4F43Tv3JoAM+s2VDAmS9NsK8GpDMLrCHPksFT7h3K6TOoUNn2pb7RoXx4g=="

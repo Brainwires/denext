@@ -81,14 +81,14 @@
     "npm:@tanstack/router-plugin@1.168.42": "1.168.42",
     "npm:capacitor-plugin-app-tracking-transparency@3": "3.0.0_@capacitor+core@8.6.0",
     "npm:effect@^3.22.0": "3.22.6",
-    "npm:graphql-ws@6.3.0": "6.3.0_graphql@16.15.0_ws@8.23.2",
+    "npm:graphql-ws@6.3.0": "6.3.0_graphql@16.15.0_ws@8.23.4",
     "npm:graphql-yoga@^5.24.6": "5.24.6_graphql@16.15.0",
     "npm:graphql@^16.9.0": "16.15.0",
     "npm:jsqr@1.4.0": "1.4.0",
     "npm:playwright-core@1.63.0": "1.63.0",
     "npm:sass@^1.80.0": "1.109.0",
     "npm:tus-js-client@4.3.1": "4.3.1",
-    "npm:ws@8": "8.23.2"
+    "npm:ws@8": "8.23.4"
   },
   "jsr": {
     "@astral/astral@0.5.6": {
@@ -1541,7 +1541,7 @@
     "graceful-fs@4.2.12": {
       "integrity": "sha512-iuyGF2E4oafQfPsRrG2wtY2ILupMhvtdrhzrxB+0VcjsPpSPttpfYdjnGFGsTi5MaJFjI1jOKHPQ6UTbTj9TAw=="
     },
-    "graphql-ws@6.3.0_graphql@16.15.0_ws@8.23.2": {
+    "graphql-ws@6.3.0_graphql@16.15.0_ws@8.23.4": {
       "integrity": "sha512-qBAXPtFjWHF3QypDyNcBp8Rycd+rmofxUSJsu3bGI9QMMq7pImKBSLSg9hZ2ojIMbJ54T/LPjKBIeOUoJbNBnQ==",
       "dependencies": [
         "graphql",
@@ -2710,8 +2710,8 @@
         "strip-ansi"
       ]
     },
-    "ws@8.23.2": {
-      "integrity": "sha512-k8Zc7HsqpROHbKpQHKLrwhmxCjtQjinQaM0+9KTmMvwl+kKvLKS3DZWvJYcBVcc1bRX0lo9T0zgVwmmclQ9V7g=="
+    "ws@8.23.4": {
+      "integrity": "sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw=="
     },
     "xcode@4.0.0": {
       "integrity": "sha512-dDaoWzc9EP2fp9FS9PVZUkyvFxY4y1TOV9pcKaKLk++Ei/qb97XDFEVP7GnW7Osii/TzVABJ0jq2F+9/lq0TVA==",
