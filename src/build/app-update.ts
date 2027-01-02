@@ -23,6 +23,7 @@
 // runtime's safe extractor accepts. Extended attributes are not carried: an app whose code
 // signature lives in xattrs (a script as the bundle executable) cannot be shipped this way.
 
+import type { DesktopBackend } from "@denext/desktop/engine-backend";
 import { createHash } from "node:crypto";
 import { basename, dirname, join } from "@std/path";
 import { acquireFileLock } from "./file-lock.ts";
@@ -108,24 +109,40 @@ export function isAppUpdateVersion(v: string): boolean {
 }
 
 /**
- * Whether `key` is a platform key the runtime can ask for: `<target>-<webview|cef>`, with a
- * trailing `-appimage` for a Linux AppImage.
+ * Whether `key` is a platform key the runtime can ask for: `<target>-<webview|cef|raw|gpui>`, with
+ * a trailing `-appimage` for a Linux AppImage.
  */
 export function isAppUpdatePlatform(key: string): boolean {
-  const m = /^(.+)-(webview|cef)(-appimage)?$/.exec(key);
+  const m = /^(.+)-(webview|cef|raw|gpui)(-appimage)?$/.exec(key);
   return m !== null && TRIPLES.has(m[1]) && (m[3] === undefined || m[1].includes("linux"));
 }
 
-/** The webview backend an artifact ships: `cef` when the Chromium Embedded Framework is in it. */
-async function detectArtifactBackend(artifact: string): Promise<"webview" | "cef"> {
-  const probes = [
+/**
+ * The backend an artifact ships: `cef` when the Chromium Embedded Framework is in it, `gpui` when
+ * the GPUI host is in it, `raw` when the winit host is in it, else `webview`.
+ */
+async function detectArtifactBackend(artifact: string): Promise<DesktopBackend> {
+  const exists = (p: string) => Deno.lstat(p).then(() => true, () => false);
+  const cefProbes = [
     join(artifact, "Contents", "Frameworks", "Chromium Embedded Framework.framework"),
     join(artifact, "libcef.dll"),
     join(artifact, "libcef.so"),
   ];
-  for (const p of probes) {
-    if (await Deno.lstat(p).then(() => true, () => false)) return "cef";
-  }
+  for (const p of cefProbes) if (await exists(p)) return "cef";
+  const gpuiProbes = [
+    join(artifact, "Contents", "MacOS", "laufey_gpui"),
+    join(artifact, "Contents", "MacOS", "laufey_gpui.dylib"),
+    join(artifact, "laufey_gpui"),
+    join(artifact, "laufey_gpui.exe"),
+  ];
+  for (const p of gpuiProbes) if (await exists(p)) return "gpui";
+  const rawProbes = [
+    join(artifact, "Contents", "MacOS", "laufey_winit"),
+    join(artifact, "Contents", "MacOS", "laufey_winit.dylib"),
+    join(artifact, "laufey_winit"),
+    join(artifact, "laufey_winit.exe"),
+  ];
+  for (const p of rawProbes) if (await exists(p)) return "raw";
   return "webview";
 }
 
@@ -140,7 +157,7 @@ async function detectArtifactBackend(artifact: string): Promise<"webview" | "cef
 export async function appUpdatePlatformKey(
   artifact: string,
   target: string = Deno.build.target,
-  backend?: "webview" | "cef",
+  backend?: DesktopBackend,
 ): Promise<string> {
   const appimage = artifact.toLowerCase().endsWith(".appimage") ? "-appimage" : "";
   const key = `${target}-${backend ?? await detectArtifactBackend(artifact)}${appimage}`;

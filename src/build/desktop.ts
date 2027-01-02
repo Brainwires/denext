@@ -503,7 +503,10 @@ function loadDesktopPackaging(): Promise<typeof import("./desktop-packaging.ts")
 // `desktop.bundle.libraries`: the app's own native libraries, copied into each bundle by the package
 // scripts and found at run time (the packaged bundle's copy, or the project's file in `desktop run`
 // / `dev`).
-export type { BundledDesktopLibraries } from "./desktop-bundle-libraries.ts";
+export type {
+  BundledDesktopExecutables,
+  BundledDesktopLibraries,
+} from "./desktop-bundle-libraries.ts";
 /**
  * Copy the project's `desktop.bundle.libraries` for `os` / `target` into the packaged bundle.
  *
@@ -521,7 +524,30 @@ export async function bundleDesktopLibraries(
 ): Promise<import("./desktop-bundle-libraries.ts").BundledDesktopLibraries> {
   return await (await loadDesktopPackaging()).bundleDesktopLibraries(entryUrl, os, bundle, target);
 }
-export { bundledLibraryPath } from "@denext/desktop/bundled-libraries";
+/**
+ * Copy the app's extra executables (`desktop.bundle.executables`) built for `target` into `bundle`
+ * (`Contents/MacOS` on macOS, `bin/` on Linux with execute bits, beside the `.exe` on Windows).
+ *
+ * @param entryUrl The packaging script's `import.meta.url`.
+ * @param os The target OS.
+ * @param bundle The bundle path.
+ * @param target The target triple or `"host"`.
+ * @returns The copied executables report.
+ */
+export async function bundleDesktopExecutables(
+  entryUrl: string,
+  os: import("./desktop-capabilities.ts").DesktopOs,
+  bundle: string,
+  target?: string,
+): Promise<import("./desktop-bundle-libraries.ts").BundledDesktopExecutables> {
+  return await (await loadDesktopPackaging()).bundleDesktopExecutables(
+    entryUrl,
+    os,
+    bundle,
+    target,
+  );
+}
+export { bundledExecutablePath, bundledLibraryPath } from "@denext/desktop/bundled-libraries";
 
 // Local IPC between the app and its helper processes: a Unix-domain socket on macOS / Linux, a named
 // pipe on Windows (over the runtime's `node:net`), no loopback port.
@@ -1622,6 +1648,31 @@ export interface DesktopRuntime extends DesktopAppMenusApi, DesktopBrowserHooks 
    * window's taskbar entry, where the runtime can). Returns whether it applied.
    */
   setDockVisible(visible: boolean): boolean;
+  /**
+   * Set (or clear with `null`, `""` or `0`) the app's Dock / taskbar / launcher badge. Returns
+   * `false` when the runtime has no `Deno.dock.setBadge` (or in a sidecar's child).
+   */
+  setBadge(badge: string | number | null): boolean;
+  /**
+   * Request the user's attention: bounce the Dock icon (macOS), flash the taskbar button
+   * (Windows), or mark the window urgent (Linux). Returns `false` without `Deno.dock.bounce`.
+   */
+  bounce(options?: { readonly critical?: boolean }): boolean;
+  /**
+   * Show a progress bar (`0`–`1`, clamped) on the app icon (macOS Dock tile, Windows taskbar
+   * button, Linux Unity launcher entry), or clear it with `null`. Returns `false` when the
+   * runtime has no `Deno.dock.setProgress`.
+   */
+  setProgress(
+    value: number | null,
+    options?: { readonly mode?: "normal" | "indeterminate" | "error" | "paused" },
+  ): boolean;
+  /** Whether the application is currently active (focused). */
+  isActive(): boolean;
+  /** Call `fn` whenever the application becomes active. Returns the unsubscribe. */
+  onActivate(fn: () => void): () => void;
+  /** Call `fn` whenever the application becomes inactive. Returns the unsubscribe. */
+  onDeactivate(fn: () => void): () => void;
   /**
    * Set the macOS activation policy: `"regular"` (a Dock icon and a menu bar), `"accessory"`
    * (neither: a tray app) or `"prohibited"` (a runtime with `Deno.dock.setActivationPolicy`; on an
@@ -2919,6 +2970,12 @@ export async function runDesktop(options: RunDesktopOptions = {}): Promise<Deskt
     windows: windows.windows,
     ...(tray ? { tray } : {}),
     setDockVisible: (visible) => windows.setDockVisible(visible),
+    setBadge: (badge) => windows.setBadge(badge),
+    bounce: (opts) => windows.bounce(opts),
+    setProgress: (value, opts) => windows.setProgress(value, opts),
+    isActive: () => windows.isActive(),
+    onActivate: (fn) => windows.onActivate(fn),
+    onDeactivate: (fn) => windows.onDeactivate(fn),
     setActivationPolicy: (policy) => windows.setActivationPolicy(policy),
     getActivationPolicy: () => windows.getActivationPolicy(),
     onDockReopen: (fn) => windows.onDockReopen(fn),

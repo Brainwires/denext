@@ -2,7 +2,7 @@
 // computed specifier so `deno desktop` (a compile) never embeds build-time / packaging-only
 // modules (SWC, Photon, installers, code-signing, runtime downloaders) into packaged desktop apps.
 
-export { bundleDesktopLibraries } from "./desktop-bundle-libraries.ts";
+export { bundleDesktopExecutables, bundleDesktopLibraries } from "./desktop-bundle-libraries.ts";
 export { syncDesktopAppConfig, writeLaufeyLaunchConfig } from "./desktop-app-config.ts";
 export { desktopIncludeArgs, desktopNpmArgs, desktopPackageFlags } from "./desktop-capabilities.ts";
 export { desktopDenoFlagArgs } from "./desktop-deno-flags.ts";

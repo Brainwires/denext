@@ -40,18 +40,56 @@ export interface DesktopLibraryTargetInfo {
   readonly triple: string;
   /** `{ext}`: the OS's shared-library extension. */
   readonly ext: "dylib" | "so" | "dll";
+  /** `{exe}`: the OS's executable suffix (`".exe"` on Windows, `""` elsewhere). */
+  readonly exe: "" | ".exe";
 }
 
 /** Every target, with its placeholder values. */
 export const DESKTOP_LIBRARY_TARGETS: Readonly<
   Record<DesktopLibraryTarget, DesktopLibraryTargetInfo>
 > = {
-  "darwin-arm64": { os: "darwin", arch: "arm64", triple: "aarch64-apple-darwin", ext: "dylib" },
-  "darwin-x64": { os: "darwin", arch: "x64", triple: "x86_64-apple-darwin", ext: "dylib" },
-  "linux-arm64": { os: "linux", arch: "arm64", triple: "aarch64-unknown-linux-gnu", ext: "so" },
-  "linux-x64": { os: "linux", arch: "x64", triple: "x86_64-unknown-linux-gnu", ext: "so" },
-  "windows-arm64": { os: "windows", arch: "arm64", triple: "aarch64-pc-windows-msvc", ext: "dll" },
-  "windows-x64": { os: "windows", arch: "x64", triple: "x86_64-pc-windows-msvc", ext: "dll" },
+  "darwin-arm64": {
+    os: "darwin",
+    arch: "arm64",
+    triple: "aarch64-apple-darwin",
+    ext: "dylib",
+    exe: "",
+  },
+  "darwin-x64": {
+    os: "darwin",
+    arch: "x64",
+    triple: "x86_64-apple-darwin",
+    ext: "dylib",
+    exe: "",
+  },
+  "linux-arm64": {
+    os: "linux",
+    arch: "arm64",
+    triple: "aarch64-unknown-linux-gnu",
+    ext: "so",
+    exe: "",
+  },
+  "linux-x64": {
+    os: "linux",
+    arch: "x64",
+    triple: "x86_64-unknown-linux-gnu",
+    ext: "so",
+    exe: "",
+  },
+  "windows-arm64": {
+    os: "windows",
+    arch: "arm64",
+    triple: "aarch64-pc-windows-msvc",
+    ext: "dll",
+    exe: ".exe",
+  },
+  "windows-x64": {
+    os: "windows",
+    arch: "x64",
+    triple: "x86_64-pc-windows-msvc",
+    ext: "dll",
+    exe: ".exe",
+  },
 };
 
 /** The targets, in a stable order. */
@@ -117,15 +155,6 @@ function stripDotSlash(path: string): string {
   return path.startsWith("./") ? path.slice(2) : path;
 }
 
-/**
- * Why a project-relative path (pattern) is unsafe, else `null`: empty, absolute, `\`-separated, an
- * empty / `.` / `..` segment (after an optional leading `./`), or an unknown `{placeholder}`.
- */
-function pathProblem(path: unknown, allowPlaceholders: boolean): string | null {
-  if (typeof path !== "string" || path.trim() === "") return "must be a non-empty path";
-  return shapeProblem(path) ?? placeholderProblem(path, allowPlaceholders);
-}
-
 /** Why a path is absolute, `\`-separated or leaves the project, else `null`. */
 function shapeProblem(path: string): string | null {
   if (/^(?:\/|[A-Za-z]:|\\\\)/.test(path)) return `must be relative to the project (got "${path}")`;
@@ -136,17 +165,48 @@ function shapeProblem(path: string): string | null {
     : null;
 }
 
+/** Parameterized specification shared between `desktop.bundle.libraries` and `.executables`. */
+interface BundleEntrySpec {
+  readonly field: string;
+  readonly noun: string;
+  readonly nameExample: string;
+  readonly filesExample: string;
+  readonly placeholders: readonly string[];
+  readonly placeholderHint: string;
+  readonly placeholderPattern: RegExp;
+  readonly expand: (path: string, target: DesktopLibraryTarget) => string;
+  readonly defaultName: (pattern: string) => string | null;
+  readonly fileProblem: (
+    files: Partial<Record<DesktopLibraryTarget, string>>,
+    at: string,
+  ) => [string, string] | null;
+}
+
 /** Why a path's `{placeholders}` are unknown, unbalanced or not allowed here, else `null`. */
-function placeholderProblem(path: string, allowed: boolean): string | null {
+function placeholderProblemFor(
+  spec: BundleEntrySpec,
+  path: string,
+  allowed: boolean,
+): string | null {
   const used = [...path.matchAll(/\{([^}]*)\}/g)].map((m) => m[1]);
   if (used.length > 0 && !allowed) return `cannot use placeholders (got "${path}")`;
-  const unknown = used.find((name) => !(PLACEHOLDERS as readonly string[]).includes(name));
+  const unknown = used.find((name) => !spec.placeholders.includes(name));
   if (unknown !== undefined) {
-    return `has an unknown placeholder {${unknown}} (use {os}, {arch}, {target} or {ext})`;
+    return `has an unknown placeholder {${unknown}} (use ${spec.placeholderHint})`;
   }
-  return /[{}]/.test(path.replace(/\{(?:os|arch|target|ext)\}/g, ""))
+  return /[{}]/.test(path.replace(spec.placeholderPattern, ""))
     ? `has an unbalanced brace (got "${path}")`
     : null;
+}
+
+/** Why a project-relative path (pattern) is unsafe for `spec`, else `null`. */
+function entryPathProblem(
+  spec: BundleEntrySpec,
+  path: unknown,
+  allowPlaceholders: boolean,
+): string | null {
+  if (typeof path !== "string" || path.trim() === "") return "must be a non-empty path";
+  return shapeProblem(path) ?? placeholderProblemFor(spec, path, allowPlaceholders);
 }
 
 /**
@@ -194,33 +254,35 @@ function extensionProblem(
   return null;
 }
 
-/** One `{ path, name?, optional? }` (or string) entry checked and normalized. */
-function normalizePathEntry(
+/** One `{ path, name?, optional? }` (or string) entry checked and normalized against `spec`. */
+function normalizePathEntryFor(
+  spec: BundleEntrySpec,
   entry: Record<string, unknown>,
   at: string,
 ): NormalEntry | [string, string] {
   const extra = unknownKeys(entry, ["path", "name", "optional"], at);
   if (extra) return extra;
-  const problem = pathProblem(entry.path, true);
+  const problem = entryPathProblem(spec, entry.path, true);
   if (problem) return [`${at}.path`, problem];
   const path = stripDotSlash(entry.path as string);
   const files: Partial<Record<DesktopLibraryTarget, string>> = {};
-  for (const t of TARGET_KEYS) files[t] = expand(path, t);
-  const ext = extensionProblem(files, at);
+  for (const t of TARGET_KEYS) files[t] = spec.expand(path, t);
+  const ext = spec.fileProblem(files, at);
   if (ext) return ext;
-  const name = entry.name === undefined ? defaultName(path) : entry.name;
+  const name = entry.name === undefined ? spec.defaultName(path) : entry.name;
   if (name === null) {
     return [
       at,
       `needs a name: the file name of "${path}" varies by target or makes no name ` +
-      '(give the entry { path, name: "audio" })',
+      `(give the entry { path, name: "${spec.nameExample}" })`,
     ];
   }
   return { name: name as string, files, optional: entry.optional === true };
 }
 
-/** One `{ name, files, optional? }` entry checked and normalized. */
-function normalizeFilesEntry(
+/** One `{ name, files, optional? }` entry checked and normalized against `spec`. */
+function normalizeFilesEntryFor(
+  spec: BundleEntrySpec,
   entry: Record<string, unknown>,
   at: string,
 ): NormalEntry | [string, string] {
@@ -228,32 +290,36 @@ function normalizeFilesEntry(
   if (extra) return extra;
   if (entry.name === undefined) return [`${at}.name`, "is required with files"];
   if (!isRecord(entry.files) || Object.keys(entry.files).length === 0) {
-    return [`${at}.files`, 'must map targets to files ({ "darwin-arm64": "native/libx.dylib" })'];
+    return [`${at}.files`, `must map targets to files (${spec.filesExample})`];
   }
   const files: Partial<Record<DesktopLibraryTarget, string>> = {};
   for (const [key, value] of Object.entries(entry.files)) {
     if (!(TARGET_KEYS as string[]).includes(key)) {
       return [`${at}.files.${key}`, `is not a target (${TARGET_KEYS.join(", ")})`];
     }
-    const problem = pathProblem(value, false);
+    const problem = entryPathProblem(spec, value, false);
     if (problem) return [`${at}.files.${key}`, problem];
     files[key as DesktopLibraryTarget] = stripDotSlash(value as string);
   }
-  const ext = extensionProblem(files, at);
+  const ext = spec.fileProblem(files, at);
   if (ext) return ext;
   return { name: entry.name as string, files, optional: entry.optional === true };
 }
 
-/** One entry of the list, checked and normalized. */
-function normalizeEntry(entry: unknown, at: string): NormalEntry | [string, string] {
-  if (typeof entry === "string") return normalizePathEntry({ path: entry }, at);
+/** One entry of the list, checked and normalized against `spec`. */
+function normalizeEntryFor(
+  spec: BundleEntrySpec,
+  entry: unknown,
+  at: string,
+): NormalEntry | [string, string] {
+  if (typeof entry === "string") return normalizePathEntryFor(spec, { path: entry }, at);
   if (!isRecord(entry)) {
     return [at, "must be a path pattern, { path, name?, optional? } or { name, files, optional? }"];
   }
   const shared = sharedKeysProblem(entry, at);
   if (shared) return shared;
-  if (entry.files !== undefined) return normalizeFilesEntry(entry, at);
-  if (entry.path !== undefined) return normalizePathEntry(entry, at);
+  if (entry.files !== undefined) return normalizeFilesEntryFor(spec, entry, at);
+  if (entry.path !== undefined) return normalizePathEntryFor(spec, entry, at);
   return [at, "needs a path (a pattern) or files (a per-target map)"];
 }
 
@@ -277,26 +343,29 @@ function isProblem<T>(v: T | [string, string]): v is [string, string] {
   return Array.isArray(v) && typeof v[0] === "string";
 }
 
-/** The normalized entries, or the first problem. */
-function normalizeAll(value: unknown): NormalEntry[] | [string, string] {
+/** Normalized entries for `spec`, or the first problem. */
+function normalizeAllFor(spec: BundleEntrySpec, value: unknown): NormalEntry[] | [string, string] {
   if (value === undefined) return [];
-  if (!Array.isArray(value)) return [FIELD, "must be an array of library entries"];
+  if (!Array.isArray(value)) return [spec.field, `must be an array of ${spec.noun} entries`];
   const out: NormalEntry[] = [];
   for (const [i, entry] of value.entries()) {
-    const normal = normalizeEntry(entry, `${FIELD}[${i}]`);
+    const normal = normalizeEntryFor(spec, entry, `${spec.field}[${i}]`);
     if (isProblem(normal)) return normal;
     out.push(normal);
   }
   return out;
 }
 
-/** Why the entries' names or (per target) bundled file names collide, else `null`. */
-function collisionProblem(entries: readonly NormalEntry[]): [string, string] | null {
+/** Collision check across entries of `field` (names unique; bundled file names unique per target). */
+function collisionProblemIn(
+  entries: readonly NormalEntry[],
+  field: string,
+): [string, string] | null {
   const names = new Map<string, number>();
   for (const [i, e] of entries.entries()) {
     const seen = names.get(e.name);
     if (seen !== undefined) {
-      return [`${FIELD}[${i}]`, `repeats the name "${e.name}" of ${FIELD}[${seen}]`];
+      return [`${field}[${i}]`, `repeats the name "${e.name}" of ${field}[${seen}]`];
     }
     names.set(e.name, i);
   }
@@ -311,11 +380,143 @@ function collisionProblem(entries: readonly NormalEntry[]): [string, string] | n
       const other = files.get(key);
       if (other !== undefined) {
         return [
-          `${FIELD}[${i}]`,
-          `bundles the file "${file}" for ${t}, as ${FIELD}[${other}] does (file names must be unique)`,
+          `${field}[${i}]`,
+          `bundles the file "${file}" for ${t}, as ${field}[${other}] does (file names must be unique)`,
         ];
       }
       files.set(key, i);
+    }
+  }
+  return null;
+}
+
+/** The config path every executable problem names. */
+const EXE_FIELD = "desktop.bundle.executables";
+
+/** The placeholders an executable path pattern may use. */
+const EXE_PLACEHOLDERS = ["os", "arch", "target", "exe"] as const;
+
+/** Windows executable / launcher extensions. */
+const WINDOWS_EXE_FILE = /\.(?:exe|com|bat|cmd)$/i;
+
+/** One executable entry resolved for one target. */
+export type DesktopExecutableResolution = DesktopLibraryResolution;
+
+/**
+ * The table the desktop sync writes into `.deno-desktop/config.json` as `bundledExecutables`: for
+ * each target, each executable name's project-relative file (only files that exist), and for a
+ * `denext desktop run` / `dev` build the absolute project directory.
+ */
+export type BundledExecutableTable = BundledLibraryTable;
+
+/** Expand executable `{os}`/`{arch}`/`{target}`/`{exe}` placeholders for `target`. */
+function expandExe(path: string, target: DesktopLibraryTarget): string {
+  const t = DESKTOP_LIBRARY_TARGETS[target];
+  return path.replace(
+    /\{(os|arch|target|exe)\}/g,
+    (_, key: string) => key === "target" ? t.triple : t[key as "os" | "arch" | "exe"],
+  );
+}
+
+/** An executable pattern's default name: its file name without `{exe}` or `.exe`. */
+function defaultExeName(pattern: string): string | null {
+  let base = lastSegment(pattern);
+  if (base.endsWith("{exe}")) base = base.slice(0, -"{exe}".length);
+  else base = base.replace(/\.exe$/i, "");
+  return LIBRARY_NAME.test(base) ? base : null;
+}
+
+/** Why a target executable file name is invalid (control chars, or missing Windows suffix). */
+function exeFileProblem(
+  files: Partial<Record<DesktopLibraryTarget, string>>,
+  at: string,
+): [string, string] | null {
+  for (const t of TARGET_KEYS) {
+    const file = files[t] === undefined ? undefined : lastSegment(files[t]!);
+    if (file === undefined) continue;
+    // deno-lint-ignore no-control-regex
+    if (/[\x00-\x1f\x7f]/.test(file)) {
+      return [at, `executable file name must not contain control characters (got "${file}")`];
+    }
+    if (DESKTOP_LIBRARY_TARGETS[t].os === "windows" && !WINDOWS_EXE_FILE.test(file)) {
+      return [
+        at,
+        `must end in .exe, .com, .bat or .cmd for ${t} (got "${file}"; use {exe} in a path pattern)`,
+      ];
+    }
+  }
+  return null;
+}
+
+const LIB_SPEC: BundleEntrySpec = {
+  field: FIELD,
+  noun: "library",
+  nameExample: "audio",
+  filesExample: '{ "darwin-arm64": "native/libx.dylib" }',
+  placeholders: PLACEHOLDERS,
+  placeholderHint: "{os}, {arch}, {target} or {ext}",
+  placeholderPattern: /\{(?:os|arch|target|ext)\}/g,
+  expand,
+  defaultName,
+  fileProblem: extensionProblem,
+};
+
+const EXE_SPEC: BundleEntrySpec = {
+  field: EXE_FIELD,
+  noun: "executable",
+  nameExample: "helper",
+  filesExample: '{ "windows-x64": "bin/helper.exe" }',
+  placeholders: EXE_PLACEHOLDERS,
+  placeholderHint: "{os}, {arch}, {target} or {exe}",
+  placeholderPattern: /\{(?:os|arch|target|exe)\}/g,
+  expand: expandExe,
+  defaultName: defaultExeName,
+  fileProblem: exeFileProblem,
+};
+
+/** Validate and normalize entries for `spec`, checking collisions. */
+function bundleEntriesProblem(spec: BundleEntrySpec, value: unknown): [string, string] | null {
+  const entries = normalizeAllFor(spec, value);
+  return isProblem(entries) ? entries : collisionProblemIn(entries, spec.field);
+}
+
+/** Resolve validated entries for `spec` and `target`. */
+function entriesForTarget(
+  spec: BundleEntrySpec,
+  value: unknown,
+  target: DesktopLibraryTarget,
+): DesktopLibraryResolution[] {
+  const problem = bundleEntriesProblem(spec, value);
+  if (problem) throw new Error(`invalid ${problem[0]}: ${problem[1]}`);
+  const entries = normalizeAllFor(spec, value) as NormalEntry[];
+  return entries.flatMap((e) => {
+    const path = e.files[target];
+    return path === undefined
+      ? []
+      : [{ name: e.name, path, file: lastSegment(path), optional: e.optional }];
+  });
+}
+
+/** Check whether any Windows target bundles the same file name in both `libraries` and `executables`. */
+function windowsBundleCollision(
+  libEntries: readonly NormalEntry[],
+  exeEntries: readonly NormalEntry[],
+): [string, string] | null {
+  for (const t of TARGET_KEYS) {
+    if (DESKTOP_LIBRARY_TARGETS[t].os !== "windows") continue;
+    const libFiles = new Set(
+      libEntries.flatMap((e) => e.files[t] ? [lastSegment(e.files[t]!).toLowerCase()] : []),
+    );
+    for (const [i, e] of exeEntries.entries()) {
+      const p = e.files[t];
+      if (!p) continue;
+      const file = lastSegment(p);
+      if (libFiles.has(file.toLowerCase())) {
+        return [
+          `${EXE_FIELD}[${i}]`,
+          `bundles the file "${file}" for ${t}, colliding with desktop.bundle.libraries`,
+        ];
+      }
     }
   }
   return null;
@@ -332,8 +533,21 @@ function collisionProblem(entries: readonly NormalEntry[]): [string, string] | n
  * @returns The problem, or `null`.
  */
 export function desktopBundleLibrariesProblem(value: unknown): [string, string] | null {
-  const entries = normalizeAll(value);
-  return isProblem(entries) ? entries : collisionProblem(entries);
+  return bundleEntriesProblem(LIB_SPEC, value);
+}
+
+/**
+ * Why `value` is not a valid `desktop.bundle.executables`, as `[field, message]`, else `null`:
+ * each entry a path pattern (string or `{ path, name?, optional? }`) or `{ name, files, optional? }`,
+ * every path relative to the project with no `..`, only `{os}`/`{arch}`/`{target}`/`{exe}`
+ * placeholders (patterns only), Windows files ending in `.exe`/`.com`/`.bat`/`.cmd`, names and
+ * (per target) bundled file names unique.
+ *
+ * @param value The configured `desktop.bundle.executables`.
+ * @returns The problem, or `null`.
+ */
+export function desktopBundleExecutablesProblem(value: unknown): [string, string] | null {
+  return bundleEntriesProblem(EXE_SPEC, value);
 }
 
 /**
@@ -344,10 +558,47 @@ export function desktopBundleLibrariesProblem(value: unknown): [string, string] 
  */
 export function desktopBundleProblem(bundle: unknown): [string, string] | null {
   if (bundle === undefined) return null;
-  if (!isRecord(bundle)) return ["desktop.bundle", "must be an object ({ libraries: [...] })"];
-  const extra = Object.keys(bundle).find((k) => k !== "libraries");
+  if (!isRecord(bundle)) {
+    return ["desktop.bundle", "must be an object ({ libraries?, executables? })"];
+  }
+  const extra = Object.keys(bundle).find((k) => k !== "libraries" && k !== "executables");
   if (extra !== undefined) return [`desktop.bundle.${extra}`, "is not a key of desktop.bundle"];
-  return desktopBundleLibrariesProblem(bundle.libraries);
+  const libEntries = normalizeAllFor(LIB_SPEC, bundle.libraries);
+  if (isProblem(libEntries)) return libEntries;
+  const libCollision = collisionProblemIn(libEntries, FIELD);
+  if (libCollision) return libCollision;
+  const exeEntries = normalizeAllFor(EXE_SPEC, bundle.executables);
+  if (isProblem(exeEntries)) return exeEntries;
+  const exeCollision = collisionProblemIn(exeEntries, EXE_FIELD);
+  if (exeCollision) return exeCollision;
+  return windowsBundleCollision(libEntries, exeEntries);
+}
+
+/**
+ * The entries of a valid `desktop.bundle.executables` resolved for `target`.
+ *
+ * @param value The configured `desktop.bundle.executables`.
+ * @param target The target packaged for.
+ * @returns The executables for that target, in entry order.
+ * @throws {Error} When the value is invalid.
+ */
+export function desktopExecutablesForTarget(
+  value: unknown,
+  target: DesktopLibraryTarget,
+): DesktopExecutableResolution[] {
+  return entriesForTarget(EXE_SPEC, value, target);
+}
+
+/**
+ * Where a bundle keeps its extra executables, relative to the bundle: `Contents/MacOS` in a macOS
+ * `.app`, `bin` in a Linux bundle directory, and the bundle directory itself (beside `<app>.exe`)
+ * on Windows.
+ *
+ * @param os The target OS.
+ * @returns The folder, `/`-separated (`""` for the bundle directory).
+ */
+export function desktopExecutableDir(os: "darwin" | "linux" | "windows"): string {
+  return os === "darwin" ? "Contents/MacOS" : os === "linux" ? "bin" : "";
 }
 
 /**
@@ -364,15 +615,7 @@ export function desktopLibrariesForTarget(
   value: unknown,
   target: DesktopLibraryTarget,
 ): DesktopLibraryResolution[] {
-  const problem = desktopBundleLibrariesProblem(value);
-  if (problem) throw new Error(`invalid ${problem[0]}: ${problem[1]}`);
-  const entries = normalizeAll(value) as NormalEntry[];
-  return entries.flatMap((e) => {
-    const path = e.files[target];
-    return path === undefined
-      ? []
-      : [{ name: e.name, path, file: lastSegment(path), optional: e.optional }];
-  });
+  return entriesForTarget(LIB_SPEC, value, target);
 }
 
 /**
@@ -408,6 +651,9 @@ export function desktopLibraryDir(os: "darwin" | "linux" | "windows"): string {
 /** The `Symbol.for` key the registered table lives under (one table per process). */
 const REGISTRY_KEY = Symbol.for("denext.desktop.bundledLibraries");
 
+/** The `Symbol.for` key the registered executables table lives under. */
+const EXE_REGISTRY_KEY = Symbol.for("denext.desktop.bundledExecutables");
+
 /** Whether `v` is a {@linkcode BundledLibraryTable}. */
 function isTable(v: unknown): v is BundledLibraryTable {
   return isRecord(v) && isRecord(v.targets) &&
@@ -426,6 +672,17 @@ export function registerBundledLibraries(runtimeConfig: unknown): void {
   (globalThis as Record<symbol, unknown>)[REGISTRY_KEY] = isTable(table) ? table : undefined;
 }
 
+/**
+ * Register the executables table the running app's lookup reads:
+ * `runtimeConfig.bundledExecutables`. `resolveDesktopCapabilities` calls it.
+ *
+ * @param runtimeConfig The desktop entry's config (`.deno-desktop/config.json`).
+ */
+export function registerBundledExecutables(runtimeConfig: unknown): void {
+  const table = isRecord(runtimeConfig) ? runtimeConfig.bundledExecutables : undefined;
+  (globalThis as Record<symbol, unknown>)[EXE_REGISTRY_KEY] = isTable(table) ? table : undefined;
+}
+
 /** Where the lookup runs: the host and the running executable. */
 export interface BundledLibraryHost {
   /** `Deno.build.os`. */
@@ -436,25 +693,61 @@ export interface BundledLibraryHost {
   readonly execPath: string | undefined;
 }
 
-/** The library folder of the packaged app `execPath` runs from, or `null` outside one. */
-function packagedLibraryDir(os: string, execPath: string): string | null {
-  const sep = os === "windows" ? /[\\/]/ : /\//;
-  const parts = execPath.split(sep);
-  const join = (...p: string[]) => p.join(os === "windows" ? "\\" : "/");
-  if (os === "darwin") {
-    // <X>.app/Contents/MacOS/<exe>
-    const n = parts.length;
-    if (
-      n < 4 || parts[n - 2] !== "MacOS" || parts[n - 3] !== "Contents" ||
-      !parts[n - 4].endsWith(".app")
-    ) {
-      return null;
-    }
-    return join(...parts.slice(0, n - 2), "Frameworks");
-  }
+/** The `Contents/<subdir>` folder of a macOS `<X>.app/Contents/MacOS/<exe>` path, or `null`. */
+function darwinBundleDir(parts: readonly string[], subdir: "Frameworks" | "MacOS"): string | null {
+  const n = parts.length;
+  const inApp = n >= 4 && parts[n - 2] === "MacOS" && parts[n - 3] === "Contents" &&
+    parts[n - 4].endsWith(".app");
+  if (!inApp) return null;
+  const base = parts.slice(0, n - 2);
+  return [...base, subdir].join("/");
+}
+
+/** The folder inside the packaged app `execPath` runs from, or `null` outside one. */
+function packagedBundleDir(
+  os: string,
+  execPath: string,
+  darwinSubdir: "Frameworks" | "MacOS",
+  linuxSubdir: "lib" | "bin",
+): string | null {
+  const parts = execPath.split(os === "windows" ? /[\\/]/ : /\//);
+  if (os === "darwin") return darwinBundleDir(parts, darwinSubdir);
   const dir = parts.slice(0, -1);
   if (dir.length === 0) return null;
-  return os === "linux" ? join(...dir, "lib") : join(...dir);
+  const sep = os === "windows" ? "\\" : "/";
+  return os === "linux" ? [...dir, linuxSubdir].join(sep) : dir.join(sep);
+}
+
+/** Shared path resolver for bundled libraries and bundled executables. */
+function resolveBundledPathIn(
+  name: string,
+  table: BundledLibraryTable | undefined,
+  host: BundledLibraryHost,
+  darwinSubdir: "Frameworks" | "MacOS",
+  linuxSubdir: "lib" | "bin",
+): string | null {
+  if (!table) return null;
+  const target = desktopLibraryTarget(host.os, host.arch);
+  const rel = target ? table.targets[target]?.[name] : undefined;
+  if (typeof rel !== "string") return null;
+  const sep = host.os === "windows" ? "\\" : "/";
+  if (table.projectDir) {
+    return table.projectDir.replace(/[\\/]+$/, "") + sep + rel.split("/").join(sep);
+  }
+  if (host.execPath === undefined) return null;
+  const dir = packagedBundleDir(host.os, host.execPath, darwinSubdir, linuxSubdir);
+  return dir === null ? null : dir + sep + lastSegment(rel);
+}
+
+/** Current host descriptor (reading `Deno.execPath()` defensively). */
+function currentBundleHost(): BundledLibraryHost {
+  let execPath: string | undefined;
+  try {
+    execPath = Deno.execPath();
+  } catch {
+    execPath = undefined;
+  }
+  return { os: Deno.build.os, arch: Deno.build.arch, execPath };
 }
 
 /**
@@ -470,17 +763,7 @@ export function bundledLibraryPathIn(
   table: BundledLibraryTable | undefined,
   host: BundledLibraryHost,
 ): string | null {
-  if (!table) return null;
-  const target = desktopLibraryTarget(host.os, host.arch);
-  const rel = target ? table.targets[target]?.[name] : undefined;
-  if (typeof rel !== "string") return null;
-  const sep = host.os === "windows" ? "\\" : "/";
-  if (table.projectDir) {
-    return table.projectDir.replace(/[\\/]+$/, "") + sep + rel.split("/").join(sep);
-  }
-  if (host.execPath === undefined) return null;
-  const dir = packagedLibraryDir(host.os, host.execPath);
-  return dir === null ? null : dir + sep + lastSegment(rel);
+  return resolveBundledPathIn(name, table, host, "Frameworks", "lib");
 }
 
 /**
@@ -504,15 +787,44 @@ export function bundledLibraryPathIn(
  * @returns The absolute path, or `null`.
  */
 export function bundledLibraryPath(name: string): string | null {
-  let execPath: string | undefined;
-  try {
-    execPath = Deno.execPath();
-  } catch {
-    execPath = undefined;
-  }
   return bundledLibraryPathIn(
     name,
     (globalThis as Record<symbol, unknown>)[REGISTRY_KEY] as BundledLibraryTable | undefined,
-    { os: Deno.build.os, arch: Deno.build.arch, execPath },
+    currentBundleHost(),
+  );
+}
+
+/**
+ * {@linkcode bundledExecutablePath} against an explicit table and host (the testable core).
+ *
+ * @param name The executable's name.
+ * @param table The registered table, or `undefined`.
+ * @param host The host OS / arch and the running executable.
+ * @returns The absolute path, or `null`.
+ */
+export function bundledExecutablePathIn(
+  name: string,
+  table: BundledExecutableTable | undefined,
+  host: BundledLibraryHost,
+): string | null {
+  return resolveBundledPathIn(name, table, host, "MacOS", "bin");
+}
+
+/**
+ * The absolute path of the bundled executable `name` (a `desktop.bundle.executables` entry) for
+ * the running app: inside the packaged bundle (`Contents/MacOS` on macOS, `bin/` on Linux, beside
+ * the `.exe` on Windows), or, in a `denext desktop run` / `dev` build, the project's own file for
+ * the host OS and architecture. `null` when this build has no such executable for the host target.
+ *
+ * @param name The executable's name.
+ * @returns The absolute path, or `null`.
+ */
+export function bundledExecutablePath(name: string): string | null {
+  return bundledExecutablePathIn(
+    name,
+    (globalThis as Record<symbol, unknown>)[EXE_REGISTRY_KEY] as
+      | BundledExecutableTable
+      | undefined,
+    currentBundleHost(),
   );
 }

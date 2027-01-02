@@ -58,6 +58,7 @@ export function withHeadlessLaunchEnv(
 /** The window methods that would show, raise or activate a window: no-ops when headless. */
 const SURFACING_METHODS = [
   "show",
+  "showInactive",
   "focus",
   "maximize",
   "restore",
@@ -141,6 +142,7 @@ export function headlessWindowConstructor<T>(Ctor: T): T {
 /** The Dock as headless reads it. */
 interface DockLike {
   bounce?(critical?: boolean): void;
+  setProgress?(value: number | null, mode?: string): void;
   setActivationPolicy?(policy: string): boolean;
   setVisible?(visible: boolean): void;
 }
@@ -167,6 +169,7 @@ export function headlessDock<T>(dock: T): T {
     else setVisible?.(false);
   } catch { /* an older runtime: the guards still apply */ }
   if (typeof d.bounce === "function") override(d, "bounce", () => {});
+  if (typeof d.setProgress === "function") override(d, "setProgress", () => {});
   if (setPolicy) {
     override(d, "setActivationPolicy", (p: string) => p === "accessory" ? setPolicy(p) : false);
   }

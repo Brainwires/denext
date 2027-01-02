@@ -346,13 +346,13 @@ export interface DesktopPasskeysConfig {
  */
 export interface DesktopBackendConfig {
   /** The macOS app's engine (`"webview"`: WKWebView). */
-  macos?: "webview" | "cef";
+  macos?: "webview" | "cef" | "raw" | "gpui";
   /** The Windows app's engine (`"webview"`: WebView2). */
-  windows?: "webview" | "cef";
+  windows?: "webview" | "cef" | "raw" | "gpui";
   /** The Linux app's engine (`"webview"`: WebKitGTK, which has no WebRTC). */
-  linux?: "webview" | "cef";
+  linux?: "webview" | "cef" | "raw" | "gpui";
   /** The engine of every OS not named here. */
-  default?: "webview" | "cef";
+  default?: "webview" | "cef" | "raw" | "gpui";
 }
 
 /** How far above other windows an always-on-top window floats (Electron's level names). */

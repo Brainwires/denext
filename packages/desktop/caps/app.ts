@@ -112,9 +112,36 @@ export type TrayConstructor = (new () => TrayLike) & { capabilities?(): unknown 
 /** The macOS activation policies (`Deno.dock.setActivationPolicy`). */
 export type ActivationPolicy = "regular" | "accessory" | "prohibited";
 
+/** The progress bar modes (`Deno.dock.setProgress`). */
+export type ProgressMode = "normal" | "indeterminate" | "error" | "paused";
+
+/** Valid `setProgress` modes. */
+export const PROGRESS_MODES: ReadonlySet<string> = new Set<ProgressMode>([
+  "normal",
+  "indeterminate",
+  "error",
+  "paused",
+]);
+
+/** Validate and clamp `setProgress`'s `value` RPC argument. */
+function parseProgressValue(raw: unknown): number | null {
+  if (raw === null) return null;
+  if (typeof raw === "number" && Number.isFinite(raw)) return Math.min(1, Math.max(0, raw));
+  throw invalid("value must be a finite number (0 to 1) or null");
+}
+
+/** Validate `setProgress`'s optional `mode` RPC argument. */
+function parseProgressMode(raw: unknown): ProgressMode | undefined {
+  if (raw === undefined) return undefined;
+  if (typeof raw === "string" && PROGRESS_MODES.has(raw)) return raw as ProgressMode;
+  throw invalid('mode must be "normal", "indeterminate", "error" or "paused"');
+}
+
 /** `Deno.dock`, as far as this module uses it. */
 export interface DockLike extends EventTarget {
   setBadge(text: string | null): void;
+  /** Show a progress bar on the app icon (`0`..`1`, or `null` to clear). */
+  setProgress?(value: number | null, mode?: ProgressMode): void;
   bounce(critical?: boolean): void;
   setMenu?(menu: DesktopMenuItem[] | null): void;
   setVisible?(visible: boolean): void;
@@ -241,6 +268,8 @@ export interface AppControllerOptions {
    * the first that subscribed); default the key window alone.
    */
   readonly focusOrder?: () => readonly string[];
+  /** Whether the application currently has focus (at least one focused window, or native state). */
+  readonly isActive?: () => boolean;
 }
 
 /** What {@linkcode createAppController} returns. */
@@ -288,6 +317,8 @@ export interface AppController {
    * page that loads first still finds it.
    */
   backendTrayPending(pending: Promise<unknown>): void;
+  /** Notify pages that the application became active or inactive (live pages only, never replayed). */
+  emitActivation(active: boolean): void;
 }
 
 /** A `validation` error. */
@@ -881,6 +912,9 @@ async function appCapabilities(s: AppState) {
     badge: typeof dock?.setBadge === "function",
     badgeShows: facts.badge,
     badgeReason: facts.badgeReason,
+    progress: typeof dock?.setProgress === "function",
+    progressShows: facts.progress,
+    progressReason: facts.progressReason,
     sandbox: facts.sandbox,
     sandboxReason: facts.sandboxReason,
     fileChooser: facts.fileChooser,
@@ -1010,6 +1044,31 @@ function menuAndDockMethods(s: AppState): DesktopCapability["methods"] {
         // The runtime takes a string: `null` would show as the text "null"; "" clears the badge.
         dock.setBadge(shortText(argsOf(args).text, "text") ?? "");
         return null;
+      },
+    },
+    setProgress: {
+      handler: (args) => {
+        const dock = s.dock;
+        if (typeof dock?.setProgress !== "function") {
+          throw unsupported(
+            "a progress bar",
+            dock ? "this Deno Desktop runtime has no Deno.dock.setProgress" : NO_DOCK,
+          );
+        }
+        const a = argsOf(args);
+        const value = parseProgressValue(a.value);
+        const mode = parseProgressMode(a.mode);
+        if (mode === undefined) dock.setProgress(value);
+        else dock.setProgress(value, mode);
+        return null;
+      },
+    },
+    isActive: {
+      handler: () => {
+        const native = typeof s.options.api?.isActive === "function"
+          ? s.options.api.isActive() === true
+          : undefined;
+        return { active: native ?? (s.options.isActive?.() === true) };
       },
     },
     bounce: {
@@ -1300,7 +1359,7 @@ export function createAppController(options: AppControllerOptions): AppControlle
       ...trayMethods(s),
       ...s.activity.methods,
     },
-    events: ["action", "activity"],
+    events: ["action", "activity", "activate", "deactivate"],
     perWindow: true,
     onPageLoad: (windowId = "main") => {
       destroyTrays(s, windowId);
@@ -1334,6 +1393,9 @@ export function createAppController(options: AppControllerOptions): AppControlle
     getDockMenu: () => menuSnapshotOf(() => s.dock?.getMenu?.()),
     backendTrayPending: (pending) => {
       s.trayPending = pending.catch(() => {});
+    },
+    emitActivation: (active) => {
+      s.options.emit("app", active ? "activate" : "deactivate", null, undefined, { retain: false });
     },
   };
 }

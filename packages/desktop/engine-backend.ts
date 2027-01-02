@@ -14,7 +14,10 @@
 import type { DesktopBackendConfig } from "./config-types.ts";
 
 /** A window engine `deno desktop --backend` takes. */
-export type DesktopBackend = "webview" | "cef";
+export type DesktopBackend = "webview" | "cef" | "raw" | "gpui";
+
+/** Every window engine `deno desktop --backend` accepts, in display order. */
+export const DESKTOP_BACKENDS: readonly DesktopBackend[] = ["webview", "cef", "raw", "gpui"];
 
 /** A target OS, as `Deno.build.os` names it. */
 export type DesktopBackendOs = "darwin" | "windows" | "linux";
@@ -32,7 +35,11 @@ const KEY_OF: Readonly<Record<DesktopBackendOs, "macos" | "windows" | "linux">> 
   linux: "linux",
 };
 
-const isBackend = (v: unknown): v is DesktopBackend => v === "webview" || v === "cef";
+/** Whether `v` is a known `deno desktop --backend` engine. */
+export const isDesktopBackend = (v: unknown): v is DesktopBackend =>
+  v === "webview" || v === "cef" || v === "raw" || v === "gpui";
+
+const isBackend = isDesktopBackend;
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -57,7 +64,8 @@ export function desktopBackendProblem(value: unknown): DesktopBackendProblem | n
   if (!isPlainObject(value)) {
     return {
       field,
-      message: 'must be "webview", "cef" or a per-OS object { macos?, windows?, linux?, default? }',
+      message:
+        'must be "webview", "cef", "raw", "gpui" or a per-OS object { macos?, windows?, linux?, default? }',
     };
   }
   for (const [key, v] of Object.entries(value)) {
@@ -65,7 +73,7 @@ export function desktopBackendProblem(value: unknown): DesktopBackendProblem | n
       return { field, message: `has an unknown key "${key}" (the keys are ${OS_KEYS.join(", ")})` };
     }
     if (v !== undefined && !isBackend(v)) {
-      return { field: `${field}.${key}`, message: 'must be "webview" or "cef"' };
+      return { field: `${field}.${key}`, message: 'must be "webview", "cef", "raw" or "gpui"' };
     }
   }
   return null;

@@ -248,6 +248,8 @@ export interface DesktopAppApi {
   readonly launchUrls?: readonly string[];
   /** The files the app was launched with (taken on first read). */
   readonly launchFiles?: readonly string[];
+  /** Whether the application is currently the active OS app, when the runtime exposes it. */
+  isActive?(): boolean;
   /** Global shortcuts (runtime 2.9.7-denext.5 and later); its presence marks that runtime. */
   readonly shortcuts?: DesktopShortcutsApi;
   /** Start the app at login (runtime 2.9.7-denext.5 and later). */

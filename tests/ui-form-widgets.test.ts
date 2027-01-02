@@ -403,7 +403,7 @@ Deno.test("denext ui: desktop.backend is a choice of shape, each OS a closed set
   const spec = widgetFor(node, ["desktop", "backend"], false);
   assertEquals(spec.kind, "union");
   const labels = spec.branches!.map((b) => b.label);
-  assertEquals(labels, ["webview", "cef", "object"]);
+  assertEquals(labels, ["webview", "cef", "raw", "gpui", "object"]);
   const byOs = spec.branches!.find((b) => b.label === "object")!.spec;
   assertEquals(byOs.kind, "group");
   for (const child of byOs.children ?? []) {

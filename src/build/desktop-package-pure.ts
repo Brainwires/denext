@@ -480,6 +480,11 @@ export function desktopWindowsTargetNote(
       ? `(the app ships Chromium (CEF), so the target needs no WebView2 runtime; ${vc})`
       : `(the app ships Chromium (CEF), so the target needs no WebView2 runtime; it needs, for ${vc})`;
   }
+  if (backend === "gpui" || backend === "raw") {
+    return noVcRuntime.length === 0
+      ? `(the app uses the ${backend} backend, so the target needs no WebView2 runtime; ${vc})`
+      : `(the app uses the ${backend} backend, so the target needs no WebView2 runtime; it needs, for ${vc})`;
+  }
   return noVcRuntime.length === 0
     ? `(the target needs the Microsoft Edge WebView2 runtime; ${vc})`
     : `(the target needs the Microsoft Edge WebView2 runtime and, for ${vc})`;

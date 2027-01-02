@@ -122,6 +122,11 @@ export interface DesktopPackageMeta {
    */
   readonly backend: string;
   /**
+   * Linux GTK major version for the `"webview"` backend (`desktop.linux.gtk`: `3` default for
+   * GTK 3 / WebKitGTK 4.1, `4` for GTK 4 / WebKitGTK 6.0).
+   */
+  readonly linuxGtk?: 3 | 4;
+  /**
    * Whether `desktop.capabilities.secureStore` is on: the Linux packages then depend on libsecret,
    * which the runtime loads at run time (absent means off).
    */
@@ -263,10 +268,13 @@ export function packageMetaFrom(
   };
 }
 
-/** The `desktop.linux` keys the package metadata carries (`desktopEntry`, `appImage.requires`). */
-function linuxMetaFrom(linux: Obj): Pick<DesktopPackageMeta, "desktopEntry" | "appImageRequires"> {
+/** The `desktop.linux` keys the package metadata carries (`desktopEntry`, `appImage.requires`, `gtk`). */
+function linuxMetaFrom(
+  linux: Obj,
+): Pick<DesktopPackageMeta, "desktopEntry" | "appImageRequires" | "linuxGtk"> {
   const entry = linux.desktopEntry;
   const requires = field(linux, "appImage").requires;
+  const gtk = linux.gtk === 3 || linux.gtk === 4 ? linux.gtk : undefined;
   return {
     ...(typeof entry === "object" && entry !== null && !Array.isArray(entry)
       ? { desktopEntry: entry as DesktopLinuxDesktopEntryConfig }
@@ -274,6 +282,7 @@ function linuxMetaFrom(linux: Obj): Pick<DesktopPackageMeta, "desktopEntry" | "a
     ...(Array.isArray(requires)
       ? { appImageRequires: requires.filter((r): r is string => typeof r === "string") }
       : {}),
+    ...(gtk !== undefined ? { linuxGtk: gtk } : {}),
   };
 }
 
@@ -824,6 +833,23 @@ export const LINUX_RUNTIME_DEPS: Record<string, ReadonlyArray<readonly [string, 
     ["libwebkit2gtk-4.1.so.0", "libwebkit2gtk-4.1-0"],
     ["libgtk-3.so.0", "libgtk-3-0"],
   ],
+  "webview-gtk4": [
+    ["libwebkitgtk-6.0.so.4", "libwebkitgtk-6.0-4"],
+    ["libgtk-4.so.1", "libgtk-4-1"],
+  ],
+  raw: [
+    ["libxkbcommon.so.0", "libxkbcommon0"],
+    ["libX11.so.6", "libx11-6"],
+    ["libwayland-client.so.0", "libwayland-client0"],
+  ],
+  gpui: [
+    ["libvulkan.so.1", "libvulkan1"],
+    ["libxkbcommon.so.0", "libxkbcommon0"],
+    ["libxcb.so.1", "libxcb1"],
+    ["libwayland-client.so.0", "libwayland-client0"],
+    ["libfontconfig.so.1", "libfontconfig1"],
+    ["libfreetype.so.6", "libfreetype6"],
+  ],
   cef: [
     ["libgtk-3.so.0", "libgtk-3-0"],
     ["libnss3.so", "libnss3"],
@@ -854,8 +880,12 @@ export const LINUX_RUNTIME_DEPS: Record<string, ReadonlyArray<readonly [string, 
   ],
 };
 
-/** The runtime dependencies for a backend (`webview` for an unknown one). */
-function linuxDeps(backend: string): ReadonlyArray<readonly [string, string]> {
+/** The runtime dependencies for a backend (`webview` for an unknown one; GTK 4 selects `webview-gtk4`). */
+function linuxDeps(
+  backend: string,
+  linuxGtk?: 3 | 4,
+): ReadonlyArray<readonly [string, string]> {
+  if (backend === "webview" && linuxGtk === 4) return LINUX_RUNTIME_DEPS["webview-gtk4"];
   return LINUX_RUNTIME_DEPS[backend] ?? LINUX_RUNTIME_DEPS.webview;
 }
 
@@ -868,7 +898,7 @@ function linuxDeps(backend: string): ReadonlyArray<readonly [string, string]> {
  */
 export function linuxHostLibraries(meta: DesktopPackageMeta): string[] {
   return [
-    ...linuxDeps(meta.backend).map(([so]) => so),
+    ...linuxDeps(meta.backend, meta.linuxGtk).map(([so]) => so),
     ...(meta.secureStore === true ? ["libsecret-1.so.0"] : []),
   ];
 }
@@ -893,6 +923,16 @@ const LINUX_RECOMMENDS: ReadonlyArray<readonly [string, string]> = [
   ["libgtk-layer-shell0", "libgtk-layer-shell.so.0()(64bit)"],
   ["speech-dispatcher", "speech-dispatcher"],
 ];
+
+const LINUX_RECOMMENDS_GTK4: ReadonlyArray<readonly [string, string]> = [
+  ["libgtk4-layer-shell0", "libgtk4-layer-shell.so.0()(64bit)"],
+  ["speech-dispatcher", "speech-dispatcher"],
+];
+
+function linuxRecommends(meta: DesktopPackageMeta): ReadonlyArray<readonly [string, string]> {
+  if (meta.backend === "webview" && meta.linuxGtk === 4) return LINUX_RECOMMENDS_GTK4;
+  return LINUX_RECOMMENDS;
+}
 
 /** Strip control characters (a `.desktop` / control value is one line). */
 function oneLine(s: string): string {
@@ -1319,12 +1359,12 @@ export function debControl(
     `Depends: ${
       [
         ...new Set([
-          ...linuxDeps(meta.backend).map(([, p]) => p),
+          ...linuxDeps(meta.backend, meta.linuxGtk).map(([, p]) => p),
           ...linuxCapabilityDeps(meta).map(([d]) => d),
         ]),
       ].join(", ")
     }`,
-    `Recommends: ${LINUX_RECOMMENDS.map(([d]) => d).join(", ")}`,
+    `Recommends: ${linuxRecommends(meta).map(([d]) => d).join(", ")}`,
     "Section: utils",
     "Priority: optional",
     `Description: ${oneLine(meta.description)}`,
@@ -1539,9 +1579,9 @@ export function rpmSpec(
   owned: readonly (string | RpmFile)[],
 ): string {
   const requires = [
-    ...linuxDeps(meta.backend).map(([so]) => `Requires: ${so}()(64bit)`),
+    ...linuxDeps(meta.backend, meta.linuxGtk).map(([so]) => `Requires: ${so}()(64bit)`),
     ...linuxCapabilityDeps(meta).map(([, rpm]) => `Requires: ${rpm}`),
-    ...LINUX_RECOMMENDS.map(([, rpm]) => `Recommends: ${rpm}`),
+    ...linuxRecommends(meta).map(([, rpm]) => `Recommends: ${rpm}`),
   ];
   // rpmbuild expands `%macro` / `%(shell)` / `%{lua:…}` everywhere in the spec, so every value
   // that comes from the project carries its `%` as the literal `%%`.

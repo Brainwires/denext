@@ -102,7 +102,8 @@ const CLI_PREFIX = "deno-cli-";
 const DENORT_PREFIX = "deno-denort-";
 /** A slim denort archive's name prefix (the rest is `<version>-<target>.zip`). */
 const DENORT_SLIM_PREFIX = "deno-denort-slim-";
-const BACKENDS = ["webview", "cef"] as const;
+const BACKENDS = ["webview", "webview-gtk4", "cef", "raw", "gpui"] as const;
+type PinBackend = (typeof BACKENDS)[number];
 
 /** One archive in the pin. */
 interface PinArtifact {
@@ -123,7 +124,7 @@ export interface PinFile {
   denoSha: string;
   laufeySha: string;
   laufeyApiVersion: number | null;
-  targets: Record<string, { runtimeLib: string } & Partial<Record<"webview" | "cef", PinArtifact>>>;
+  targets: Record<string, { runtimeLib: string } & Partial<Record<PinBackend, PinArtifact>>>;
   /** The pin this one replaced (see {@linkcode rollbackFor}). */
   rollback?: Omit<PinFile, "schema" | "rollback">;
 }

@@ -91,6 +91,7 @@ if (Deno.env.get("DENEXT_DESKTOP_NPM") !== "none") {
 }
 
 const {
+  bundleDesktopExecutables,
   bundleDesktopLibraries,
   cefHelperEntitlements,
   desktopAppName: appName,
@@ -171,8 +172,8 @@ async function buildApp(out: string, target?: string): Promise<void> {
   if (await writeLaufeyLaunchConfig(import.meta.url, "darwin", out)) {
     resealNeeded = true;
   }
-  // desktop.bundle.libraries built for this arch, copied into Contents/Frameworks: sign() signs
-  // each with the app's identity before the bundle, so the bundle's seal covers them.
+  // desktop.bundle.libraries & desktop.bundle.executables built for this arch, copied into the
+  // bundle: sign() signs each with the app's identity before the bundle, so the seal covers them.
   const libraries = await bundleDesktopLibraries(
     import.meta.url,
     "darwin",
@@ -180,6 +181,13 @@ async function buildApp(out: string, target?: string): Promise<void> {
     target ?? "host",
   );
   if (libraries.copied.length > 0) resealNeeded = true;
+  const executables = await bundleDesktopExecutables(
+    import.meta.url,
+    "darwin",
+    out,
+    target ?? "host",
+  );
+  if (executables.copied.length > 0) resealNeeded = true;
 }
 
 /** Set when a bundle was modified after `deno desktop` signed it (see buildApp). */

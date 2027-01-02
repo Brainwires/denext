@@ -518,7 +518,7 @@ function validateUserActivityTypes(types: unknown, fail: Fail): void {
   }
 }
 
-/** `desktop.backend`: `"webview"`, `"cef"` or a per-OS `{ macos?, windows?, linux?, default? }`. */
+/** `desktop.backend`: `"webview"`, `"cef"`, `"raw"`, `"gpui"` or a per-OS `{ macos?, windows?, linux?, default? }`. */
 function validateDesktopBackend(backend: unknown, fail: Fail): void {
   const problem = desktopBackendProblem(backend);
   if (problem !== null) fail(problem.field, problem.message);
@@ -534,13 +534,16 @@ function validateDesktopWindows(windows: unknown, fail: Fail): void {
   }
 }
 
-/** `desktop.linux`: `{ requireSandbox?: boolean, desktopEntry?, appImage? }`. */
+/** `desktop.linux`: `{ gtk?: 3 | 4, requireSandbox?: boolean, desktopEntry?, appImage? }`. */
 function validateDesktopLinux(linux: unknown, fail: Fail): void {
   if (linux === undefined) return;
   if (!isPlainObject(linux)) {
-    fail("desktop.linux", "must be { requireSandbox?, desktopEntry?, appImage? }");
+    fail("desktop.linux", "must be { gtk?, requireSandbox?, desktopEntry?, appImage? }");
   }
   const l = linux as Record<string, unknown>;
+  if (l.gtk !== undefined && l.gtk !== 3 && l.gtk !== 4) {
+    fail("desktop.linux.gtk", "must be 3 or 4");
+  }
   if (l.requireSandbox !== undefined && typeof l.requireSandbox !== "boolean") {
     fail("desktop.linux.requireSandbox", "must be a boolean");
   }

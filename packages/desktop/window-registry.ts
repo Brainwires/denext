@@ -121,9 +121,11 @@ export interface RegistryWindow extends EventTarget {
   bind?(name: string, fn: () => unknown, options?: Record<string, unknown>): void;
   navigate?(url: string): void;
   show?(): void;
+  showInactive?(): void;
   hide?(): void;
   focus?(): void;
   close?(): void;
+  downloadURL?(url: string): void | Promise<void>;
   isVisible?(): boolean;
   setBounds?(bounds: Record<string, number>): void;
   getBounds?(): { x: number; y: number; width: number; height: number };
@@ -256,6 +258,8 @@ export interface WindowRegistryOptions {
   readonly maxSize?: DesktopWindowSize;
   /** A window's title changed (its page reported or set one): the menus' labels follow. */
   readonly onTitleChanged?: (id: string, title: string) => void;
+  /** App-level focus state changed (true when any window gained focus from none; false when none remain focused). */
+  readonly onActivationChange?: (active: boolean) => void;
 }
 
 /** What {@linkcode createWindowRegistry} returns. */
@@ -313,6 +317,8 @@ export interface WindowRegistry {
   keyWindow(): RegisteredWindow | undefined;
   /** The open windows' ids, the one that had the focus last first (those never focused left out). */
   focusOrder(): readonly string[];
+  /** Whether any registered window currently has focus. */
+  isActive(): boolean;
   /** Load another app path in window `id` (a keyed window's session follows); unknown id: nothing. */
   navigate(id: string, path: string): void;
   /**
@@ -753,6 +759,8 @@ interface RegistryState {
   anyBound: boolean;
   /** The ids of the windows that had the focus, most recent first (each once). */
   focusOrder: string[];
+  /** The ids of windows currently focused (non-empty means the app is active). */
+  readonly focusedWindows: Set<string>;
   /** Windows currently mid-close (prevents re-entry while closing attached children). */
   readonly closing: Set<string>;
   /** The stacking order, the pointer and drag sessions (made on first use). */
@@ -862,12 +870,17 @@ function register(
   controller.install();
   window.addEventListener("focus", () => {
     st.focusOrder = [id, ...st.focusOrder.filter((f) => f !== id)];
+    const wasActive = st.focusedWindows.size > 0;
+    st.focusedWindows.add(id);
+    if (!wasActive) st.options.onActivationChange?.(true);
     st.options.emit("windows", "focus", { id }, undefined, LIVE_ONLY);
   });
-  window.addEventListener(
-    "blur",
-    () => st.options.emit("windows", "blur", { id }, undefined, LIVE_ONLY),
-  );
+  window.addEventListener("blur", () => {
+    const wasActive = st.focusedWindows.size > 0;
+    st.focusedWindows.delete(id);
+    if (wasActive && st.focusedWindows.size === 0) st.options.onActivationChange?.(false);
+    st.options.emit("windows", "blur", { id }, undefined, LIVE_ONLY);
+  });
   // What happened to the windows is for the pages live now; a page that loads later asks
   // `getWindows()` for the current list.
   st.options.emit("windows", "opened", infoOf(entry), undefined, LIVE_ONLY);
@@ -923,6 +936,9 @@ function closed(st: RegistryState, id: string): void {
     st.windows.delete(id);
     st.tokens.delete(entry.token);
     st.focusOrder = st.focusOrder.filter((f) => f !== id);
+    const wasActive = st.focusedWindows.size > 0;
+    st.focusedWindows.delete(id);
+    if (wasActive && st.focusedWindows.size === 0) st.options.onActivationChange?.(false);
     st.stacking?.windowClosed(id);
     const quitting = isAppQuitting(st.options.api);
     const endsApp = appWindows(st) === 0 && !st.options.keepAlive();
@@ -1294,7 +1310,7 @@ function target(st: RegistryState, args: unknown): RegisteredWindow {
 function onWindow(
   st: RegistryState,
   args: unknown,
-  name: "show" | "hide" | "focus" | "setBounds",
+  name: "show" | "showInactive" | "hide" | "focus" | "setBounds",
   ...rest: unknown[]
 ): null {
   const w = target(st, args).window;
@@ -1407,6 +1423,7 @@ function windowsMethods(st: RegistryState): DesktopCapability["methods"] {
         stackingOf(st).dragCancel(args, ctx?.windowId ?? "main"),
     },
     show: { handler: (args) => onWindow(st, args, "show") },
+    showInactive: { handler: (args) => onWindow(st, args, "showInactive") },
     hide: { handler: (args) => onWindow(st, args, "hide") },
     focus: { handler: (args) => onWindow(st, args, "focus") },
     setBounds: { handler: (args) => onWindow(st, args, "setBounds", boundsArg(args)) },
@@ -1498,6 +1515,7 @@ export function createWindowRegistry(options: WindowRegistryOptions): WindowRegi
     nextId: 1,
     anyBound: false,
     focusOrder: [],
+    focusedWindows: new Set(),
     closing: new Set(),
   };
   let router: DesktopCapability | undefined;
@@ -1562,6 +1580,7 @@ export function createWindowRegistry(options: WindowRegistryOptions): WindowRegi
     byKey: (key) => byKey(st, key),
     keyWindow: () => keyWindow(st),
     focusOrder: () => st.focusOrder.filter((id) => st.windows.has(id)),
+    isActive: () => st.focusedWindows.size > 0,
     navigate: (id, path) => {
       const entry = st.windows.get(id);
       if (entry) navigateWindow(st, entry, path);

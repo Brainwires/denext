@@ -34,7 +34,7 @@ interface DesktopConfigSlice {
 import type { DesktopCapability, DesktopSecureStore } from "../extension.ts";
 import { type SidecarDefinition, sidecarListError } from "../sidecar.ts";
 import { type DesktopAppDirs, desktopAppDirs } from "../app-dirs.ts";
-import { registerBundledLibraries } from "../bundled-libraries.ts";
+import { registerBundledExecutables, registerBundledLibraries } from "../bundled-libraries.ts";
 import { registerLocalIpcAppId } from "../local-ipc.ts";
 import { echoCapability } from "./echo.ts";
 import { deviceCapability } from "./device.ts";
@@ -173,6 +173,11 @@ export interface DesktopRuntimeConfig {
    * project-relative file), which `bundledLibraryPath` from `denext/desktop` reads.
    */
   readonly bundledLibraries?: unknown;
+  /**
+   * The `desktop.bundle.executables` table the desktop sync writes (per target, each executable's
+   * project-relative file), which `bundledExecutablePath` from `denext/desktop` reads.
+   */
+  readonly bundledExecutables?: unknown;
 }
 
 /** The default URL schemes `shell.openExternal` allows when enabled with `shell: true`. */
@@ -257,6 +262,7 @@ export async function resolveDesktopCapabilities(
   // `bundledLibraryPath`'s table (`bundledLibraries`, written by the desktop sync), registered
   // before an extension module loads, so one can look a library up as it starts.
   registerBundledLibraries(runtimeConfig);
+  registerBundledExecutables(runtimeConfig);
   const config = runtimeConfig as DesktopConfigSlice | undefined;
   const desktop = config?.desktop;
   const caps: DesktopCapabilitiesConfig | undefined = desktop?.capabilities;

@@ -46,8 +46,14 @@ import { addMacosDockHelper } from "./desktop-dock-helper.ts";
 import { parseOtaPublicKey } from "./ota-signing.ts";
 import { isOtaManifest, OTA_MANIFEST_PATH } from "@denext/mobile/ota-manifest";
 import { loadConfigBeside } from "./desktop-config-beside.ts";
-import { desktopBundledLibraryTable } from "./desktop-bundle-libraries.ts";
-import type { BundledLibraryTable } from "@denext/desktop/bundled-libraries";
+import {
+  desktopBundledExecutableTable,
+  desktopBundledLibraryTable,
+} from "./desktop-bundle-libraries.ts";
+import type {
+  BundledExecutableTable,
+  BundledLibraryTable,
+} from "@denext/desktop/bundled-libraries";
 import { desktopInitialWindow, resolveDesktopWindowSettings } from "@denext/desktop/window-config";
 import {
   activationPolicyRuntime,
@@ -929,12 +935,14 @@ async function desktopUpdatePublicKey(config: unknown): Promise<string | undefin
 function desktopRuntimeConfig(
   config: unknown,
   libraries?: BundledLibraryTable,
+  executables?: BundledExecutableTable,
 ): Record<string, unknown> {
   const c = config as { desktop?: unknown; spa?: { proxy?: unknown } } | null | undefined;
   const out: Record<string, unknown> = {};
   if (c?.desktop !== undefined) out.desktop = c.desktop;
   if (c?.spa?.proxy !== undefined) out.spa = { proxy: c.spa.proxy };
   if (libraries !== undefined) out.bundledLibraries = libraries;
+  if (executables !== undefined) out.bundledExecutables = executables;
   return JSON.parse(JSON.stringify(out));
 }
 
@@ -943,13 +951,15 @@ function desktopRuntimeConfig(
  *
  * @param config The project config.
  * @param libraries The `bundledLibraries` table (`desktopBundledLibraryTable`), if any.
+ * @param executables The `bundledExecutables` table (`desktopBundledExecutableTable`), if any.
  * @returns The file's text.
  */
 export function desktopRuntimeConfigText(
   config: unknown,
   libraries?: BundledLibraryTable,
+  executables?: BundledExecutableTable,
 ): string {
-  return JSON.stringify(desktopRuntimeConfig(config, libraries), null, 2) + "\n";
+  return JSON.stringify(desktopRuntimeConfig(config, libraries, executables), null, 2) + "\n";
 }
 
 /**
@@ -992,7 +1002,8 @@ export async function syncDesktopRuntimeConfig(
     throw new Error(`refusing to write through a symlink at ${path}`);
   }
   const libraries = await desktopBundledLibraryTable(root, config, options.projectDir);
-  const content = desktopRuntimeConfigText(config, libraries);
+  const executables = await desktopBundledExecutableTable(root, config, options.projectDir);
+  const content = desktopRuntimeConfigText(config, libraries, executables);
   if ((await Deno.readTextFile(path).catch(() => undefined)) === content) return "unchanged";
   await Deno.mkdir(dir, { recursive: true });
   await Deno.writeTextFile(path, content);

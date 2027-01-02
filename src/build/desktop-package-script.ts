@@ -29,7 +29,7 @@ import {
   DesktopStrictPermissionsError,
 } from "./desktop-capabilities.ts";
 import { syncDesktopAppConfig, writeLaufeyLaunchConfig } from "./desktop-app-config.ts";
-import { bundleDesktopLibraries } from "./desktop-bundle-libraries.ts";
+import { bundleDesktopExecutables, bundleDesktopLibraries } from "./desktop-bundle-libraries.ts";
 import { desktopDenoFlagArgs } from "./desktop-deno-flags.ts";
 import { desktopRuntimeEnv, projectDesktopBackend } from "./desktop-runtime.ts";
 import {
@@ -548,9 +548,10 @@ export async function buildDesktopBundle(
     : undefined;
   if (meta) await desktopWindowsCefLayout(o.out, meta);
   await writeLaufeyLaunchConfig(entryUrl, os, o.out);
-  // desktop.bundle.libraries for this target (lib/ on Linux, beside the .exe on Windows), before
-  // the tree manifest and signing, which then cover them.
+  // desktop.bundle.libraries & desktop.bundle.executables for this target (lib/ and bin/ on Linux,
+  // beside the .exe on Windows), before the tree manifest and signing, which then cover them.
   await bundleDesktopLibraries(entryUrl, os, o.out, o.target);
+  await bundleDesktopExecutables(entryUrl, os, o.out, o.target);
   if (os === "linux") await finishLinuxBundle(entryUrl, o.out);
   // The last file written (after laufey-launch.json): see stampWindowsBundleTree. The current
   // package-windows.ts stamps after the VC++ runtime instead (stampDesktopWindowsBundle).

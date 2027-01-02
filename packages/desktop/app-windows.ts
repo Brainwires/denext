@@ -19,6 +19,8 @@ import {
   type AppController,
   createAppController,
   type DockLike,
+  PROGRESS_MODES,
+  type ProgressMode,
 } from "./caps/app.ts";
 import { createWindowController } from "./caps/window.ts";
 import { type DesktopCapability, DesktopCapError } from "./extension.ts";
@@ -97,6 +99,11 @@ export interface DesktopWindowRef extends DesktopContentRulesApi {
   readonly window: unknown;
   /** Show it. */
   show(): void;
+  /**
+   * Show it without activating the app or stealing focus. Throws a `DesktopCapError`
+   * (`unsupported`, status 501) if the host runtime has no `BrowserWindow.showInactive`.
+   */
+  showInactive(): void;
   /** Hide it. */
   hide(): void;
   /**
@@ -108,6 +115,12 @@ export interface DesktopWindowRef extends DesktopContentRulesApi {
   close(): void;
   /** Load another page of the app (`"/settings"`). */
   navigate(path: string): void;
+  /**
+   * Start a native download for `url` (`http:` or `https:`, never the app's own origin). Rejects
+   * with a `DesktopCapError` (`validation`, `not_allowed_url`, or `unsupported` 501 if the host
+   * runtime has no `BrowserWindow.downloadURL`).
+   */
+  downloadURL(url: string): Promise<void>;
   /** Whether it is showing (`true` where the runtime cannot say). */
   readonly visible: boolean;
   /** Where it is on screen, or `null` where the runtime cannot say (Wayland, an older runtime). */
@@ -423,8 +436,41 @@ export interface DesktopWindowsOptions {
   readonly runtimeVersion?: string;
 }
 
+/** Dock, badge, progress, activation, and reopen controls exposed on the desktop backend. */
+export interface DesktopAppHostControls {
+  /** The app's windows for `desktop.ts`. */
+  readonly windows: DesktopWindows;
+  /** Show or hide the macOS Dock icon; whether it applied. */
+  setDockVisible(visible: boolean): boolean;
+  /** Set (or clear with `null`/`""`/`0`) the Dock / taskbar / launcher badge; whether it applied. */
+  setBadge(badge: string | number | null): boolean;
+  /** Bounce the Dock icon / flash the taskbar / mark window urgent; whether it applied. */
+  bounce(options?: { readonly critical?: boolean }): boolean;
+  /** Show or clear (`null`) the app-icon progress bar (`0`–`1`); whether it applied. */
+  setProgress(value: number | null, options?: { readonly mode?: ProgressMode }): boolean;
+  /** Whether the application is currently active (focused). */
+  isActive(): boolean;
+  /** Call `fn` whenever the application becomes active. Returns the unsubscribe. */
+  onActivate(fn: () => void): () => void;
+  /** Call `fn` whenever the application becomes inactive. Returns the unsubscribe. */
+  onDeactivate(fn: () => void): () => void;
+  /**
+   * Set the macOS activation policy (on Windows and Linux the main window's taskbar entry); whether
+   * it applied.
+   */
+  setActivationPolicy(policy: ActivationPolicy): boolean;
+  /** The macOS activation policy, or `null` where there is none. */
+  getActivationPolicy(): ActivationPolicy | null;
+  /**
+   * Call `fn` on every click on the macOS Dock icon (the runtime's `Deno.dock` `"reopen"`), with
+   * whether a window was showing; the built-in reopen still runs. Returns the unsubscribe (a no-op
+   * where there is no Dock).
+   */
+  onDockReopen(fn: (event: DesktopDockReopenEvent) => void): () => void;
+}
+
 /** What {@linkcode setUpDesktopWindows} returns. */
-export interface DesktopWindowsSetup {
+export interface DesktopWindowsSetup extends DesktopAppHostControls {
   /** The `window`, `windows` and `app` capabilities (none outside the desktop runtime). */
   readonly capabilities: DesktopCapability[];
   /** The registry (`undefined` outside the desktop runtime). */
@@ -451,23 +497,6 @@ export interface DesktopWindowsSetup {
     readonly appUrl: (path: string) => string;
     readonly readFile: (path: string) => Promise<Uint8Array | null>;
   }): Promise<DesktopTrayHandle | undefined>;
-  /** The app's windows for `desktop.ts`. */
-  readonly windows: DesktopWindows;
-  /** Show or hide the macOS Dock icon; whether it applied. */
-  setDockVisible(visible: boolean): boolean;
-  /**
-   * Set the macOS activation policy (on Windows and Linux the main window's taskbar entry); whether
-   * it applied.
-   */
-  setActivationPolicy(policy: ActivationPolicy): boolean;
-  /** The macOS activation policy, or `null` where there is none. */
-  getActivationPolicy(): ActivationPolicy | null;
-  /**
-   * Call `fn` on every click on the macOS Dock icon (the runtime's `Deno.dock` `"reopen"`), with
-   * whether a window was showing; the built-in reopen still runs. Returns the unsubscribe (a no-op
-   * where there is no Dock).
-   */
-  onDockReopen(fn: (event: DesktopDockReopenEvent) => void): () => void;
   /** Set the URL resolver new windows load with (known once the server listens). */
   setAppUrl(appUrl: (path: string) => string): void;
   /** The window lifecycle (the extensions' hooks and quit guards; `undefined` outside the runtime). */
@@ -522,6 +551,12 @@ interface SetupState {
   readonly dockMenuHandlers: Set<DesktopDockMenuItemHandler>;
   /** The extensions' second-launch subscribers. */
   readonly secondInstanceHandlers: Set<DesktopSecondInstanceListener>;
+  /** App-activation subscribers. */
+  readonly activateHandlers: Set<() => void>;
+  /** App-deactivation subscribers. */
+  readonly deactivateHandlers: Set<() => void>;
+  /** Last known native app-active state (when `Deno.desktop` reports activate/deactivate). */
+  nativeActive?: boolean;
   /** The Dock helper's presence (`desktop.app.dock: "while-window-open"`, macOS), once started. */
   dockPresence?: DockPresence;
 }
@@ -566,6 +601,75 @@ function applyKeepAlive(st: SetupState): void {
     api.quitOnLastWindowClosed = !keepAliveOf(st) &&
       !(st.registry?.lifecycle.hasQuitWork() ?? false);
   } catch { /* a runtime with a read-only flag */ }
+}
+
+/** Set or clear the app badge via `Deno.dock.setBadge`; returns whether it applied. */
+function setAppBadge(st: SetupState, badge: string | number | null): boolean {
+  if (typeof st.dock?.setBadge !== "function") return false;
+  const text = badge === null || badge === 0 || badge === "" ? "" : String(badge);
+  if (text.length > 256) throw new TypeError("badge must be at most 256 characters");
+  st.dock.setBadge(text);
+  return true;
+}
+
+/** Bounce / request attention via `Deno.dock.bounce`; returns whether it applied. */
+function bounceApp(st: SetupState, options: { readonly critical?: boolean } = {}): boolean {
+  if (typeof st.dock?.bounce !== "function") return false;
+  st.dock.bounce(options.critical === true);
+  return true;
+}
+
+/** Validate and clamp a progress value for {@linkcode setAppProgress}. */
+function clampProgressValue(value: number | null): number | null {
+  if (value === null) return null;
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new TypeError("progress value must be a finite number or null");
+  }
+  return Math.min(1, Math.max(0, value));
+}
+
+/** Show or clear the app-icon progress bar via `Deno.dock.setProgress`; returns whether it applied. */
+function setAppProgress(
+  st: SetupState,
+  value: number | null,
+  options: { readonly mode?: ProgressMode } = {},
+): boolean {
+  const clamped = clampProgressValue(value);
+  if (options.mode !== undefined && !PROGRESS_MODES.has(options.mode)) {
+    throw new TypeError('progress mode must be "normal", "indeterminate", "error" or "paused"');
+  }
+  if (typeof st.dock?.setProgress !== "function") return false;
+  if (options.mode === undefined) st.dock.setProgress(clamped);
+  else st.dock.setProgress(clamped, options.mode);
+  return true;
+}
+
+/** Whether the application is currently active (native `Deno.desktop.isActive`, else window focus). */
+function isAppActive(st: SetupState): boolean {
+  if (typeof st.options.api?.isActive === "function") {
+    try {
+      return st.options.api.isActive() === true;
+    } catch { /* fall through */ }
+  }
+  if (st.nativeActive !== undefined) return st.nativeActive;
+  return st.registry?.isActive() ?? false;
+}
+
+/** Notify backend and page activation listeners when active state transitions. */
+function notifyActivation(st: SetupState, active: boolean): void {
+  st.app?.emitActivation(active);
+  const set = active ? st.activateHandlers : st.deactivateHandlers;
+  for (const fn of [...set]) {
+    try {
+      fn();
+    } catch (err) {
+      st.warn(
+        `an app ${active ? "onActivate" : "onDeactivate"} handler threw: ${
+          err instanceof Error ? err.message : err
+        }`,
+      );
+    }
+  }
 }
 
 /** Show / hide the Dock icon (macOS); on Windows and Linux, the main window's taskbar entry. */
@@ -634,6 +738,19 @@ function ref(st: SetupState, entry: RegisteredWindow): DesktopWindowRef {
     ...(entry.key !== undefined ? { key: entry.key } : {}),
     window: w,
     show: () => w.show?.(),
+    showInactive: () => {
+      if (typeof w.showInactive !== "function") {
+        throw new DesktopCapError(
+          "unsupported",
+          "the window cannot show without activating: this Deno Desktop runtime has no BrowserWindow.showInactive",
+          {
+            status: 501,
+            data: { reason: "this Deno Desktop runtime has no BrowserWindow.showInactive" },
+          },
+        );
+      }
+      w.showInactive();
+    },
     hide: () => w.hide?.(),
     focus: () => w.focus?.(),
     close: () => st.registry?.close(entry.id),
@@ -641,6 +758,38 @@ function ref(st: SetupState, entry: RegisteredWindow): DesktopWindowRef {
       const at = st.registry?.get(entry.id);
       if (!at) return;
       st.registry?.navigate(entry.id, path);
+    },
+    downloadURL: async (url) => {
+      if (typeof url !== "string" || url.trim() === "" || url.length > 32 * 1024) {
+        throw new DesktopCapError("validation", "url must be an http(s) URL");
+      }
+      let parsed: URL;
+      try {
+        parsed = new URL(url);
+      } catch {
+        throw new DesktopCapError("validation", "url must be an http(s) URL");
+      }
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        throw new DesktopCapError("validation", "url must use http: or https:");
+      }
+      if (appOrigins(st).includes(parsed.origin)) {
+        throw new DesktopCapError(
+          "not_allowed_url",
+          "downloadURL cannot target the app's own origin",
+          { status: 403 },
+        );
+      }
+      if (typeof w.downloadURL !== "function") {
+        throw new DesktopCapError(
+          "unsupported",
+          "the window cannot download a URL: this Deno Desktop runtime has no BrowserWindow.downloadURL",
+          {
+            status: 501,
+            data: { reason: "this Deno Desktop runtime has no BrowserWindow.downloadURL" },
+          },
+        );
+      }
+      await w.downloadURL(parsed.href);
     },
     get visible() {
       try {
@@ -898,6 +1047,10 @@ function createRegistry(st: SetupState): WindowRegistry {
     warn: st.warn,
     onQuitWorkChanged: () => applyKeepAlive(st),
     appUrl: (path) => st.appUrl(path),
+    onActivationChange: (active) => {
+      // When the runtime drives native activate/deactivate events, avoid double-firing.
+      if (st.nativeActive === undefined) notifyActivation(st, active);
+    },
     emit: (cap, event, data, target, emitOptions) => {
       o.emit(cap, event, data, target, emitOptions);
       // A window opened, closed or took the focus: the Dock helper follows at once (it also polls).
@@ -1102,6 +1255,7 @@ function buildControllers(st: SetupState, win: RegistryWindow): DesktopCapabilit
     hasWindow: (id) => registry.get(id) !== undefined,
     keyWindow: () => registry.keyWindow(),
     focusOrder: () => registry.focusOrder(),
+    isActive: () => isAppActive(st),
     onMenuItem: (id, ctx) => appMenuItemChosen(st, id, ctx),
     onDockMenuItem: (id, ctx) => dockMenuItemChosen(st, id, ctx),
   });
@@ -1134,6 +1288,8 @@ export function setUpDesktopWindows(given: DesktopWindowsOptions): DesktopWindow
     appMenuHandlers: new Set(),
     dockMenuHandlers: new Set(),
     secondInstanceHandlers: new Set(),
+    activateHandlers: new Set(),
+    deactivateHandlers: new Set(),
   };
   const win = typeof options.window === "object" && options.window !== null
     ? options.window as RegistryWindow
@@ -1189,6 +1345,16 @@ export function setUpDesktopWindows(given: DesktopWindowsOptions): DesktopWindow
       // `Deno.desktop` of the pinned runtime only (none outside it, or before launch events).
       if (typeof options.api?.addEventListener === "function") {
         options.api.addEventListener("secondinstance", (e) => onSecondInstance(st, e));
+        options.api.addEventListener("activate", () => {
+          const prev = isAppActive(st);
+          st.nativeActive = true;
+          if (!prev) notifyActivation(st, true);
+        });
+        options.api.addEventListener("deactivate", () => {
+          const prev = isAppActive(st);
+          st.nativeActive = false;
+          if (prev) notifyActivation(st, false);
+        });
       }
     },
     startTray: async (ctx) => {
@@ -1214,6 +1380,18 @@ export function setUpDesktopWindows(given: DesktopWindowsOptions): DesktopWindow
     },
     windows: windowsApi(st),
     setDockVisible: (visible) => setDock(st, visible),
+    setBadge: (badge) => setAppBadge(st, badge),
+    bounce: (opts) => bounceApp(st, opts),
+    setProgress: (value, opts) => setAppProgress(st, value, opts),
+    isActive: () => isAppActive(st),
+    onActivate: (fn) => {
+      st.activateHandlers.add(fn);
+      return () => void st.activateHandlers.delete(fn);
+    },
+    onDeactivate: (fn) => {
+      st.deactivateHandlers.add(fn);
+      return () => void st.deactivateHandlers.delete(fn);
+    },
     setActivationPolicy: (policy) => setPolicy(st, policy),
     getActivationPolicy: () => getPolicy(st),
     onDockReopen: (fn) => subscribeDockReopen(st.dock, fn),
@@ -1304,12 +1482,7 @@ function screensOf(api: DesktopAppApi | undefined): readonly PlacementScreen[] {
  *
  * @returns `windows`, `setDockVisible` and the activation policy for such a `DesktopRuntime`.
  */
-export function noDesktopWindows(): DesktopAppMenusApi & {
-  windows: DesktopWindows;
-  setDockVisible(visible: boolean): boolean;
-  setActivationPolicy(policy: ActivationPolicy): boolean;
-  getActivationPolicy(): ActivationPolicy | null;
-  onDockReopen(fn: (event: DesktopDockReopenEvent) => void): () => void;
+export function noDesktopWindows(): DesktopAppMenusApi & DesktopAppHostControls & {
   onSecondInstance(fn: DesktopSecondInstanceListener): () => void;
   onWillNavigate(fn: DesktopWillNavigateHandler): () => void;
 } {
@@ -1328,6 +1501,12 @@ export function noDesktopWindows(): DesktopAppMenusApi & {
       closed: () => [],
     },
     setDockVisible: () => false,
+    setBadge: () => false,
+    bounce: () => false,
+    setProgress: () => false,
+    isActive: () => false,
+    onActivate: () => () => {},
+    onDeactivate: () => () => {},
     setActivationPolicy: () => false,
     getActivationPolicy: () => null,
     onDockReopen: () => () => {},
