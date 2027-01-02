@@ -304,7 +304,7 @@ const KEY_FILE = join(ROOT, "dist", "kitchen-sink-update-key.json");
  * Where the update build (99.0.0) for `backend` is kept, beside the app build in dist/: one per
  * backend, so `--no-package` never offers a CEF app the WebView update (`no_platform`).
  */
-const updateDist = (backend: "webview" | "cef") => join(ROOT, "dist", `update-${backend}`);
+const updateDist = (backend: string) => join(ROOT, "dist", `update-${backend}`);
 
 /** The update key pair of the last build in dist/ (`--no-package`). */
 async function buildKey(): Promise<{ publicKey: string; privateKeyPem: string }> {
