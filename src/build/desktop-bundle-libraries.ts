@@ -18,9 +18,12 @@
 
 import { fromFileUrl, join } from "@std/path";
 import {
+  type BundledExecutableTable,
   type BundledLibraryTable,
   DESKTOP_LIBRARY_TARGETS,
   desktopBundleProblem,
+  desktopExecutableDir,
+  desktopExecutablesForTarget,
   desktopLibrariesForTarget,
   desktopLibraryDir,
   type DesktopLibraryTarget,
@@ -41,6 +44,15 @@ function librariesOf(config: unknown): unknown[] {
   if (problem) throw new Error(`invalid denext config: \`${problem[0]}\` ${problem[1]}`);
   const libraries = (bundle as { libraries?: unknown[] } | undefined)?.libraries;
   return Array.isArray(libraries) ? libraries : [];
+}
+
+/** `config.desktop.bundle.executables`, after checking `desktop.bundle`; throws on a bad value. */
+function executablesOf(config: unknown): unknown[] {
+  const bundle = bundleOf(config);
+  const problem = desktopBundleProblem(bundle);
+  if (problem) throw new Error(`invalid denext config: \`${problem[0]}\` ${problem[1]}`);
+  const executables = (bundle as { executables?: unknown[] } | undefined)?.executables;
+  return Array.isArray(executables) ? executables : [];
 }
 
 /** Whether `path` is a regular file (following symbolic links). */
@@ -76,6 +88,88 @@ export async function desktopBundledLibraryTable(
     if (Object.keys(found).length > 0) targets[target] = found;
   }
   return projectDir === undefined ? { targets } : { targets, projectDir };
+}
+
+export async function desktopBundledExecutableTable(
+  root: string,
+  config: unknown,
+  projectDir?: string,
+): Promise<BundledExecutableTable | undefined> {
+  const executables = executablesOf(config);
+  if (executables.length === 0) return undefined;
+  const targets: Partial<Record<DesktopLibraryTarget, Record<string, string>>> = {};
+  for (const target of Object.keys(DESKTOP_LIBRARY_TARGETS) as DesktopLibraryTarget[]) {
+    const found: Record<string, string> = {};
+    for (const exe of desktopExecutablesForTarget(executables, target)) {
+      if (await isFile(join(root, ...exe.path.split("/")))) found[exe.name] = exe.path;
+    }
+    if (Object.keys(found).length > 0) targets[target] = found;
+  }
+  return projectDir === undefined ? { targets } : { targets, projectDir };
+}
+
+/** What {@linkcode bundleDesktopExecutables} copied, and what it skipped. */
+export type BundledDesktopExecutables = BundledDesktopLibraries;
+
+/**
+ * Copy the app's extra executables (`desktop.bundle.executables`) built for `target` into
+ * `bundle`: `Contents/MacOS` in a macOS `.app`, `bin/` in a Linux bundle directory, beside the
+ * `.exe` on Windows. Preserves/adds execute permissions on POSIX, never overwrites existing bundle
+ * files, and skips missing optional entries with a note.
+ *
+ * @param entryUrl `import.meta.url` of a script in the project's `scripts/` folder.
+ * @param os The target OS.
+ * @param bundle The `.app` (macOS) or bundle directory (Linux / Windows) `deno desktop` wrote.
+ * @param target The Rust target triple being built (`aarch64-apple-darwin`), or `"host"`.
+ * @param log Where the notes go (default `console.log`).
+ * @returns What was copied and skipped.
+ */
+export async function bundleDesktopExecutables(
+  entryUrl: string,
+  os: DesktopOs,
+  bundle: string,
+  target: string = "host",
+  log: (line: string) => void = (line) => console.log(line),
+): Promise<BundledDesktopExecutables> {
+  const config = await loadConfigBeside(entryUrl);
+  const executables = executablesOf(config);
+  const result: BundledDesktopExecutables = { copied: [], skipped: [] };
+  if (executables.length === 0) return result;
+  const exeTarget = desktopLibraryTarget(os, desktopTargetArch(target))!;
+  const root = fromFileUrl(new URL("../", entryUrl));
+  const dir = join(bundle, ...desktopExecutableDir(os).split("/").filter(Boolean));
+  for (const exe of desktopExecutablesForTarget(executables, exeTarget)) {
+    const source = join(root, ...exe.path.split("/"));
+    if (!(await isFile(source))) {
+      if (exe.optional) {
+        result.skipped.push(`${exe.name}: ${exe.path}`);
+        log(
+          `  denext: no ${exe.path} for ${exeTarget}: the optional executable "${exe.name}" is skipped`,
+        );
+        continue;
+      }
+      throw new Error(
+        `desktop.bundle.executables: the executable "${exe.name}" needs ${exe.path} for ${exeTarget}, ` +
+          "which does not exist: build it first, or mark the entry optional: true",
+      );
+    }
+    const dest = join(dir, exe.file);
+    if (await Deno.lstat(dest).then(() => true, () => false)) {
+      throw new Error(
+        `desktop.bundle.executables: the executable "${exe.name}" (${exe.file}) has the name of a ` +
+          `file the bundle already has (${dest}): rename it`,
+      );
+    }
+    await Deno.mkdir(dir, { recursive: true });
+    await Deno.copyFile(source, dest);
+    if (Deno.build.os !== "windows") {
+      const mode = (await Deno.stat(source).catch(() => null))?.mode;
+      await Deno.chmod(dest, mode !== null && mode !== undefined ? (mode | 0o111) & 0o777 : 0o755);
+    }
+    result.copied.push(dest);
+    log(`  denext: bundled the executable "${exe.name}" (${exe.path}) as ${dest}`);
+  }
+  return result;
 }
 
 /**
@@ -205,6 +299,46 @@ export function staleLibrariesScriptProblem(config: unknown, scriptText: string)
   return "scripts/package-macos.ts predates desktop.bundle.libraries: its .app ships without them";
 }
 
+/** Collect missing-file warnings for bundled libraries or executables on `target`. */
+async function missingBundleEntryFindings(
+  dir: string,
+  target: DesktopLibraryTarget,
+  kind: "library" | "executable",
+  entries: readonly { readonly name: string; readonly path: string; readonly optional: boolean }[],
+): Promise<LibrariesDoctorFinding[]> {
+  const out: LibrariesDoctorFinding[] = [];
+  for (const item of entries) {
+    if (item.optional || await isFile(join(dir, ...item.path.split("/")))) continue;
+    out.push({
+      check: "libraries",
+      level: "warning",
+      message:
+        `the ${kind} "${item.name}" has no ${item.path} for ${target}: packaging for it fails`,
+      fix: `build the ${kind} for this target, or mark its entry optional: true`,
+    });
+  }
+  return out;
+}
+
+/** Check macOS package script staleness for bundled libraries. */
+async function staleMacosScriptFinding(
+  dir: string,
+  config: unknown,
+): Promise<LibrariesDoctorFinding | null> {
+  const script = await Deno.readTextFile(join(dir, "scripts", "package-macos.ts")).catch(() =>
+    null
+  );
+  const stale = script === null ? null : staleLibrariesScriptProblem(config, script);
+  return stale
+    ? {
+      check: "libraries",
+      level: "warning",
+      message: stale,
+      fix: "regenerate it: denext desktop package --regenerate-scripts",
+    }
+    : null;
+}
+
 /**
  * The `libraries` check of `denext desktop doctor`, from the project's `desktop` config as data:
  * an invalid `desktop.bundle` (an error), a library whose file is missing for the host target
@@ -235,17 +369,25 @@ export async function desktopLibrariesDoctorFindings(
     }];
   }
   const libraries = librariesOf(config);
-  if (libraries.length === 0) return null;
+  const executables = executablesOf(config);
+  if (libraries.length === 0 && executables.length === 0) return null;
   const findings: LibrariesDoctorFinding[] = [];
   const target = desktopLibraryTarget(host.os, host.arch);
-  for (const lib of target ? desktopLibrariesForTarget(libraries, target) : []) {
-    if (lib.optional || await isFile(join(dir, ...lib.path.split("/")))) continue;
-    findings.push({
-      check: "libraries",
-      level: "warning",
-      message: `the library "${lib.name}" has no ${lib.path} for ${target}: packaging for it fails`,
-      fix: "build the library for this target, or mark its entry optional: true",
-    });
+  if (target) {
+    findings.push(
+      ...await missingBundleEntryFindings(
+        dir,
+        target,
+        "library",
+        desktopLibrariesForTarget(libraries, target),
+      ),
+      ...await missingBundleEntryFindings(
+        dir,
+        target,
+        "executable",
+        desktopExecutablesForTarget(executables, target),
+      ),
+    );
   }
   const os = host.os === "darwin" || host.os === "linux" || host.os === "windows"
     ? host.os
@@ -259,17 +401,7 @@ export async function desktopLibrariesDoctorFindings(
       fix: 'add desktop.extraPermissions: { ffi: ["*"] } to denext.config.ts',
     });
   }
-  const script = await Deno.readTextFile(join(dir, "scripts", "package-macos.ts")).catch(() =>
-    null
-  );
-  const stale = script === null ? null : staleLibrariesScriptProblem(config, script);
-  if (stale) {
-    findings.push({
-      check: "libraries",
-      level: "warning",
-      message: stale,
-      fix: "regenerate it: denext desktop package --regenerate-scripts",
-    });
-  }
+  const stale = await staleMacosScriptFinding(dir, config);
+  if (stale) findings.push(stale);
   return findings;
 }

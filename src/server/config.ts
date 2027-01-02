@@ -1204,7 +1204,7 @@ export interface DesktopConfig {
    * takes precedence over deno.json's `desktop.backend`, which `deno desktop` reads as one engine
    * and which stays the fallback. Default `"webview"`.
    */
-  backend?: "webview" | "cef" | DesktopBackendConfig;
+  backend?: "webview" | "cef" | "raw" | "gpui" | DesktopBackendConfig;
   /**
    * The installers `denext desktop package` (the `scripts/package-*.ts`) builds, per OS. Unset,
    * an OS builds its defaults: `.dmg` on macOS (beside the `.app`), `.tar.gz` + `.deb` on Linux,
@@ -1240,7 +1240,9 @@ export interface DesktopConfig {
    * libraries (loaded with `Deno.dlopen`), one build per target, copied into each bundle
    * (`Contents/Frameworks` on macOS, `lib/` on Linux, beside the `.exe` on Windows), code-signed
    * with the app and carried by its installers; `bundledLibraryPath(name)` from `denext/desktop`
-   * finds the one the running app has.
+   * finds the one the running app has. `executables`: extra platform executables (helper binaries,
+   * CLI tools, PTY agents), copied into each bundle (`Contents/MacOS` on macOS, `bin/` on Linux,
+   * beside the `.exe` on Windows) and found at run time with `bundledExecutablePath(name)`.
    */
   bundle?: DesktopBundleConfig;
 }
@@ -1407,6 +1409,14 @@ export interface DesktopSidecarRestartConfig {
 /** {@link DesktopConfig.linux}: Linux launch settings of the packaged app. */
 export interface DesktopLinuxConfig {
   /**
+   * GTK / WebKitGTK major version for the Linux `"webview"` backend: `3` (the default, GTK 3 /
+   * WebKitGTK 4.1) or `4` (opt-in GTK 4 / WebKitGTK 6.0, selecting Laufey's `-gtk4` webview
+   * artifact and declaring `libwebkitgtk-6.0` / `libgtk-4` in Linux installers and AppStream
+   * metainfo). Ignored on non-Linux targets and on non-webview backends (`"cef"`, `"raw"`,
+   * `"gpui"`).
+   */
+  gtk?: 3 | 4;
+  /**
    * Refuse to start where the CEF backend would run web content without Chromium's sandbox: no
    * unprivileged user namespaces and no usable `chrome-sandbox` helper, as for a tarball or an
    * AppImage on Ubuntu 23.10 and later (the `.deb` / `.rpm` install the helper setuid root). The
@@ -1570,6 +1580,37 @@ export interface DesktopBundleConfig {
    * Paths are relative to the project (no `..`), each naming one `.dylib`, `.so` (`.so.N`) or `.dll`.
    */
   libraries?: Array<string | DesktopBundleLibraryPath | DesktopBundleLibraryFiles>;
+  /**
+   * Extra platform executables bundled inside the packaged app (helper binaries, CLI tools, PTY
+   * agents), one file per target. Each entry is a project-relative path pattern
+   * (`"bin/{target}/helper{exe}"`: `{os}` is `darwin` / `linux` / `windows`, `{arch}` `arm64` /
+   * `x64`, `{target}` the Rust target triple, `{exe}` `""` on POSIX and `".exe"` on Windows), the
+   * same as `{ path, name?, optional? }`, or an explicit per-target map `{ name, files, optional? }`
+   * (a target with no entry ships without the executable). Copied into `Contents/MacOS` on macOS,
+   * `bin/` on Linux (with execute bits preserved), and beside the `.exe` on Windows (signed with
+   * the bundle). `bundledExecutablePath(name)` from `denext/desktop` finds the running app's copy.
+   */
+  executables?: Array<string | DesktopBundleExecutablePath | DesktopBundleExecutableFiles>;
+}
+
+/** A {@link DesktopBundleConfig.executables} entry given as a path pattern. */
+export interface DesktopBundleExecutablePath {
+  /** The project-relative path pattern (`{os}`, `{arch}`, `{target}`, `{exe}`). */
+  path: string;
+  /** The name `bundledExecutablePath` takes. Default: the file name without `{exe}` / `.exe`. */
+  name?: string;
+  /** Skip a target whose file is missing (with a note) instead of failing packaging. */
+  optional?: boolean;
+}
+
+/** A {@link DesktopBundleConfig.executables} entry given as an explicit per-target map. */
+export interface DesktopBundleExecutableFiles {
+  /** The name `bundledExecutablePath` takes. */
+  name: string;
+  /** One project-relative file per target; a target with no entry ships without the executable. */
+  files: DesktopBundleLibraryTargets;
+  /** Skip a listed target whose file is missing (with a note) instead of failing packaging. */
+  optional?: boolean;
 }
 
 /** A {@link DesktopBundleConfig.libraries} entry given as a path pattern. */

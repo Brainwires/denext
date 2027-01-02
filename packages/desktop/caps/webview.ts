@@ -197,6 +197,7 @@ interface RuntimeWebView extends EventTarget {
   setForwardKeys?(keys: string[]): boolean;
   // A runtime with app-decided downloads and permission requests.
   controlDownload?(id: number, action: WebViewDownloadAction, path?: string): void;
+  downloadURL?(url: string): void | Promise<void>;
   respondToPermissionRequest?(id: number, allow: boolean): void;
   // laufey API 69: file:// loading, TLS/cert errors, process lifecycle, inspectability, PDF export.
   loadFile?(fileUrl: string, readAccessUrl: string): void;
@@ -252,6 +253,7 @@ const FEATURES: ReadonlyArray<readonly [keyof WebViewCapabilities, readonly stri
   ["forwardKeysBeforeMenu", []],
   ["downloadEvents", ["controlDownload"]],
   ["downloadPause", ["controlDownload"]],
+  ["downloadURL", ["downloadURL"]],
   ["permissionRequests", ["respondToPermissionRequest"]],
   ["popupWindows", []],
   ["fileUrl", ["loadFile"]],
@@ -912,6 +914,7 @@ function capabilitiesOf(h: HostState): WebViewCapabilities {
     forwardKeysBeforeMenu: false,
     downloadEvents: false,
     downloadPause: false,
+    downloadURL: false,
     permissionRequests: false,
     popupWindows: false,
     clearBrowsingData: false,
@@ -1779,6 +1782,12 @@ const VIEW_METHODS: Readonly<Record<string, ViewMethod>> = {
     if (action !== "save" && a.target !== undefined) throw invalid("target is for save only");
     const path = action === "save" ? await pageDestination(h, a.target) : undefined;
     controlDownload(entry, id, action, path);
+    return null;
+  },
+  downloadURL: async (h, entry, a) => {
+    const url = checkUrl(h, a.url);
+    const fn = member(entry, "downloadURL", "download a URL");
+    await runAsync(entry, "download the URL", (v) => Promise.resolve(fn.call(v, url)));
     return null;
   },
   respondToPermissionRequest: (_h, entry, a) => {

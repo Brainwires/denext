@@ -261,6 +261,7 @@ export function webViewHandle(
     },
     setNowPlaying: (metadata) => act("setNowPlaying", { metadata }),
     print: () => act("print"),
+    downloadURL: (url) => act("downloadURL", { url }),
     setForwardKeys: (keys) =>
       act("setForwardKeys", {
         keys: keys.map((k) => typeof k === "string" ? k : { ...k }),

@@ -157,6 +157,16 @@ export function inspectRendererPlan(
       notes: loopbackOnly,
     };
   }
+  if (backend === "gpui" || backend === "raw") {
+    return {
+      protocol: "none",
+      env: {},
+      notes: [
+        `The "${backend}" backend has no web renderer to inspect; use --inspect for the Deno ` +
+        'runtime, or set desktop.backend to "cef" for the Chrome DevTools Protocol.',
+      ],
+    };
+  }
   if (os === "windows") {
     const prior = inherited[WEBVIEW2_BROWSER_ARGS_ENV]?.trim();
     const arg = `--remote-debugging-port=${port}`;

@@ -74,9 +74,12 @@ Deno.test("resolveDesktopBackend: one engine, per OS, default, unset", () => {
 Deno.test("desktopBackendProblem names the key; desktopBackendOsOfTarget reads a triple", () => {
   assertEquals(desktopBackendProblem(undefined), null);
   assertEquals(desktopBackendProblem({ windows: "cef", default: "webview" }), null);
+  assertEquals(desktopBackendProblem("raw"), null);
+  assertEquals(desktopBackendProblem("gpui"), null);
+  assertEquals(desktopBackendProblem({ macos: "gpui", linux: "raw" }), null);
   assertEquals(desktopBackendProblem({ linux: "chromium" }), {
     field: "desktop.backend.linux",
-    message: 'must be "webview" or "cef"',
+    message: 'must be "webview", "cef", "raw" or "gpui"',
   });
   assertStringIncludes(desktopBackendProblem({ ios: "cef" })!.message, 'unknown key "ios"');
   assertEquals(desktopBackendProblem(["cef"])!.field, "desktop.backend");

@@ -137,9 +137,11 @@ interface BrowserWindowLike {
   isFullScreen?(): boolean;
   isVisible?(): boolean;
   show?(): void;
+  showInactive?(): void;
   hide?(): void;
   focus?(): void;
   close?(): void;
+  downloadURL?(url: string): void | Promise<void>;
   getSize?(): [number, number];
   setSize?(width: number, height: number): void;
   getPosition?(): [number, number];
@@ -458,6 +460,8 @@ async function reportedCapabilities(
     fileDragOut: has("startDrag"),
     // The share sheet (runtime 2.9.7-denext.20): macOS and Windows; Linux answers not_supported.
     share: has("share") && Deno.build.os !== "linux",
+    showInactive: has("showInactive"),
+    downloadURL: has("downloadURL"),
     fileDialogs: false,
     fileDialogFilesAndDirectories: false,
     fileDialogModal: false,
@@ -1018,8 +1022,36 @@ function windowStateMethods(s: WindowState): DesktopCapability["methods"] {
         act(s, "setFullScreen", "go fullscreen", bool(argsOf(args).fullscreen, "fullscreen")),
     },
     show: { handler: () => act(s, "show", "show the window") },
+    showInactive: { handler: () => act(s, "showInactive", "show the window without activating") },
     hide: { handler: () => act(s, "hide", "hide the window") },
     focus: { handler: () => act(s, "focus", "focus the window") },
+    downloadURL: {
+      handler: async (args) => {
+        const raw = argsOf(args).url;
+        if (typeof raw !== "string" || raw.trim() === "" || raw.length > 32 * 1024) {
+          throw invalid("url must be an http(s) URL");
+        }
+        let parsed: URL;
+        try {
+          parsed = new URL(raw);
+        } catch {
+          throw invalid("url must be an http(s) URL");
+        }
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+          throw invalid("url must use http: or https:");
+        }
+        const appOrigins = s.options.appOrigins?.() ?? [];
+        if (appOrigins.includes(parsed.origin)) {
+          throw new DesktopCapError(
+            "not_allowed_url",
+            "downloadURL cannot target the app's own origin",
+            { status: 403 },
+          );
+        }
+        await call(s, "downloadURL", "download a URL", parsed.href);
+        return null;
+      },
+    },
     setSize: {
       handler: (args) => act(s, "setSize", "resize", ...sizeArgs(args, 1)),
     },

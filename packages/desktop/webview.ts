@@ -933,6 +933,8 @@ export interface WebViewCapabilities {
   downloadEvents: boolean;
   /** Whether a download item's `pause()` / `resume()` work. */
   downloadPause: boolean;
+  /** Whether initiating a download by URL (`WebViewHandle.downloadURL`) works. */
+  downloadURL: boolean;
   /** Whether `permissions: "app"` works ({@linkcode WebViewHandle.setPermissionRequestHandler}). */
   permissionRequests: boolean;
   /** Whether `allowPopups: "window"` works (popups in windows of their own). */
@@ -1149,6 +1151,12 @@ export interface WebViewHandle {
   setNowPlaying(metadata: WebViewNowPlaying | null): Promise<void>;
   /** Show the OS print dialog for its page. */
   print(): Promise<void>;
+  /**
+   * Start a download of `url` (`http:` or `https:`, respecting `desktop.webViews.allowedOrigins`
+   * and refusing the app's own origins). Rejects `unsupported` (501) where
+   * `webViewCapabilities().downloadURL` is `false`.
+   */
+  downloadURL(url: string): Promise<void>;
   /** Replace its `forwardKeys` (an empty list forwards none). */
   setForwardKeys(keys: WebViewForwardKey[]): Promise<void>;
   /** Listen to one of its events; returns the unsubscribe. */
@@ -1480,6 +1488,7 @@ export async function webViewCapabilities(): Promise<WebViewCapabilities> {
     forwardKeysBeforeMenu: flag("forwardKeysBeforeMenu"),
     downloadEvents: flag("downloadEvents"),
     downloadPause: flag("downloadPause"),
+    downloadURL: flag("downloadURL"),
     permissionRequests: flag("permissionRequests"),
     popupWindows: flag("popupWindows"),
     clearBrowsingData: flag("clearBrowsingData"),

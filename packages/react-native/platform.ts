@@ -51,8 +51,8 @@ export interface PlatformConstants {
    * Android shell, else `"0.0.0"`.
    */
   readonly osVersion: string;
-  /** `"iOS"`, `"Android"`, or `"web"` (a browser or Deno Desktop). */
-  readonly systemName: "iOS" | "Android" | "web";
+  /** `"iOS"`, `"Android"`, `"macOS"`, `"Windows"`, `"Linux"`, or `"web"` (a browser or WebView/CEF Deno Desktop). */
+  readonly systemName: "iOS" | "Android" | "macOS" | "Windows" | "Linux" | "web";
   /** iOS's `interfaceIdiom`: `"pad"` on an iPad, `"phone"` on a phone, else `"unknown"`. */
   readonly interfaceIdiom: "phone" | "pad" | "unknown";
   /** Always `false` (a web view has no 3D Touch API). */
@@ -74,6 +74,16 @@ export interface PlatformConstants {
    * reports it, else `undefined` (a runtime that does not report it too).
    */
   readonly os?: DesktopOS;
+  /**
+   * In Deno Desktop, the active window backend (`"webview"`, `"cef"`, `"raw"`, `"gpui"`) when
+   * reported by the runtime (`__denext.backend`), else `undefined`.
+   */
+  readonly desktopBackend?: "webview" | "cef" | "raw" | "gpui";
+  /**
+   * Whether the app is rendering to a native GPUI view tree (no DOM / WebView): `Platform.OS`
+   * then reports the host desktop OS (`"macos"`, `"windows"`, `"linux"`) instead of `"web"`.
+   */
+  readonly nativeTree: boolean;
 }
 
 /** A Deno Desktop host OS, as {@linkcode PlatformConstants}'s `os` names it. */
@@ -81,8 +91,11 @@ export type DesktopOS = "macos" | "windows" | "linux";
 
 /** React Native's `Platform` module, as React Native mode provides it. */
 export interface PlatformStatic {
-  /** Always `"web"`: the code runs on react-native-web, in a browser or the shell's WebView. */
-  readonly OS: "web";
+  /**
+   * `"web"` in browsers, Capacitor WebViews, and WebView/CEF Deno Desktop windows; the host OS
+   * (`"macos"`, `"windows"`, `"linux"`) when rendering natively on the GPUI backend.
+   */
+  readonly OS: "web" | DesktopOS;
   /** The OS version inside the shell (iOS: `"17.4"`; Android: the API level), else `"0.0.0"`. */
   readonly Version: string | number;
   /** Whether the device is an iPad (the iOS shell, or iPadOS Safari). */
@@ -179,19 +192,74 @@ function isTestEnv(): boolean {
   return env?.NODE_ENV === "test";
 }
 
+const DESKTOP_OS_ALIASES: Readonly<Record<string, DesktopOS>> = {
+  macos: "macos",
+  darwin: "macos",
+  mac: "macos",
+  osx: "macos",
+  windows: "windows",
+  win32: "windows",
+  win: "windows",
+  linux: "linux",
+};
+
+/** Normalize an OS name (`darwin` / `mac` → `"macos"`, `win32` → `"windows"`). */
+function normalizeDesktopOS(raw: unknown): DesktopOS | undefined {
+  return typeof raw === "string" ? DESKTOP_OS_ALIASES[raw.toLowerCase()] : undefined;
+}
+
+/** The `globalThis.__denext` runtime marker, if present. */
+function denextGlobal(): {
+  os?: unknown;
+  backend?: unknown;
+  nativeTree?: unknown;
+} | undefined {
+  return (globalThis as {
+    __denext?: { os?: unknown; backend?: unknown; nativeTree?: unknown };
+  }).__denext;
+}
+
+/** The Deno Desktop backend reported on `globalThis.__denext.backend`, if valid. */
+function desktopBackend(): "webview" | "cef" | "raw" | "gpui" | undefined {
+  const b = denextGlobal()?.backend;
+  return b === "webview" || b === "cef" || b === "raw" || b === "gpui" ? b : undefined;
+}
+
+/** Whether the runtime is rendering to a native GPUI tree (not a DOM / WebView). */
+function isNativeTree(): boolean {
+  const g = denextGlobal();
+  if (g?.backend === "gpui" || g?.nativeTree === true) return true;
+  try {
+    const d = (globalThis as {
+      Deno?: {
+        desktop?: { windowCapabilities?: () => { nativeTree?: unknown } | undefined };
+      };
+    }).Deno;
+    return d?.desktop?.windowCapabilities?.()?.nativeTree != null;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * The Deno Desktop host OS from the runtime's injected `globalThis.__denext.os` (normalized:
- * `darwin` / `mac` → `"macos"`, `win32` → `"windows"`), or undefined outside Deno Desktop or
- * when the runtime does not report it.
+ * The Deno Desktop host OS from the runtime's injected `globalThis.__denext.os` (or `Deno.build.os`
+ * on a native GPUI tree), normalized (`darwin` / `mac` → `"macos"`, `win32` → `"windows"`), or
+ * `undefined` outside Deno Desktop or when the runtime does not report it.
  */
 function desktopOS(): DesktopOS | undefined {
-  if (runtimePlatform() !== "desktop") return undefined;
-  const raw = (globalThis as { __denext?: { os?: unknown } }).__denext?.os;
-  if (typeof raw !== "string") return undefined;
-  const os = raw.toLowerCase();
-  if (os === "macos" || os === "darwin" || os === "mac" || os === "osx") return "macos";
-  if (os === "windows" || os === "win32" || os === "win") return "windows";
-  return os === "linux" ? "linux" : undefined;
+  const native = isNativeTree();
+  if (!native && runtimePlatform() !== "desktop") return undefined;
+  const fromGlobal = normalizeDesktopOS(denextGlobal()?.os);
+  if (fromGlobal) return fromGlobal;
+  if (!native) return undefined;
+  const buildOs = (globalThis as { Deno?: { build?: { os?: unknown } } }).Deno?.build?.os;
+  return normalizeDesktopOS(buildOs);
+}
+
+/** `Platform.OS`: the host desktop OS on GPUI native trees, `"web"` everywhere else. */
+function platformOS(): "web" | DesktopOS {
+  if (isNativeTree()) return desktopOS() ?? "web";
+  return "web";
 }
 
 /** Whether the user asked for reduced motion. */
@@ -201,22 +269,19 @@ function reducedMotion(): boolean {
     match("(prefers-reduced-motion: reduce)")?.matches === true;
 }
 
-/** `Platform.constants`, read now. */
-function platformConstants(): PlatformConstants {
-  const shell = nativePlatform();
-  const ua = userAgent();
-  const base = {
-    reactNativeVersion: REACT_NATIVE_VERSION,
-    isTesting: isTestEnv(),
-    isDisableAnimations: reducedMotion(),
-    forceTouchAvailable: false,
-    denextShell: runtimePlatform(),
-    denextDesktop: runtimePlatform() === "desktop",
-    ...(desktopOS() ? { os: desktopOS() } : {}),
-  };
+const DESKTOP_SYSTEM_NAMES: Readonly<Record<DesktopOS, "macOS" | "Windows" | "Linux">> = {
+  macos: "macOS",
+  windows: "Windows",
+  linux: "Linux",
+};
+
+/** Platform-specific fields of `Platform.constants` for iOS / Android / web shells. */
+function shellPlatformConstants(
+  shell: "web" | "ios" | "android",
+  ua: string,
+): Pick<PlatformConstants, "osVersion" | "systemName" | "interfaceIdiom" | "Version" | "Release"> {
   if (shell === "ios") {
     return {
-      ...base,
       osVersion: iosVersion(ua) ?? "0.0.0",
       systemName: "iOS",
       interfaceIdiom: isIpad() ? "pad" : "phone",
@@ -225,7 +290,6 @@ function platformConstants(): PlatformConstants {
   if (shell === "android") {
     const release = androidRelease(ua);
     return {
-      ...base,
       osVersion: release ?? "0.0.0",
       systemName: "Android",
       interfaceIdiom: "unknown",
@@ -234,11 +298,53 @@ function platformConstants(): PlatformConstants {
     };
   }
   return {
-    ...base,
     osVersion: "0.0.0",
     systemName: "web",
     interfaceIdiom: isIpad() ? "pad" : "unknown",
   };
+}
+
+/** `Platform.constants`, read now. */
+function platformConstants(): PlatformConstants {
+  const native = isNativeTree();
+  const os = desktopOS();
+  const backend = desktopBackend();
+  const base = {
+    reactNativeVersion: REACT_NATIVE_VERSION,
+    isTesting: isTestEnv(),
+    isDisableAnimations: reducedMotion(),
+    forceTouchAvailable: false,
+    denextShell: native ? ("desktop" as RuntimePlatform) : runtimePlatform(),
+    denextDesktop: native || runtimePlatform() === "desktop",
+    ...(os ? { os } : {}),
+    ...(backend ? { desktopBackend: backend } : {}),
+    nativeTree: native,
+  };
+  if (native && os) {
+    return {
+      ...base,
+      osVersion: "0.0.0",
+      systemName: DESKTOP_SYSTEM_NAMES[os],
+      interfaceIdiom: "unknown",
+    };
+  }
+  return { ...base, ...shellPlatformConstants(nativePlatform(), userAgent()) };
+}
+
+/** `Platform.select` on a GPUI native tree (host OS → `native` → `default`). */
+function selectNativeTree<T>(spec: PlatformSelectSpec<T>): T | undefined {
+  const os = desktopOS();
+  if (os && os in spec) return spec[os];
+  return "native" in spec ? spec.native : spec.default;
+}
+
+/** `Platform.select` on a web / WebView / CEF shell (`web` → mobile shell → desktop OS → `default`). */
+function selectWebShell<T>(spec: PlatformSelectSpec<T>): T | undefined {
+  if ("web" in spec) return spec.web;
+  const shell = nativePlatform();
+  if (shell !== "web" && shell in spec) return spec[shell];
+  const os = desktopOS();
+  return os && os in spec ? spec[os] : spec.default;
 }
 
 /**
@@ -249,12 +355,7 @@ function platformConstants(): PlatformConstants {
  * `native` is never picked: it names React Native's native renderer, which a web view lacks.
  */
 function selectFor<T>(spec: PlatformSelectSpec<T>): T | undefined {
-  if ("web" in spec) return spec.web;
-  const shell = nativePlatform();
-  if (shell !== "web" && shell in spec) return spec[shell];
-  const os = desktopOS();
-  if (os && os in spec) return spec[os];
-  return spec.default;
+  return isNativeTree() ? selectNativeTree(spec) : selectWebShell(spec);
 }
 
 /**
@@ -299,7 +400,9 @@ function selectFor<T>(spec: PlatformSelectSpec<T>): T | undefined {
  * ```
  */
 export const Platform: PlatformStatic = {
-  OS: "web",
+  get OS() {
+    return platformOS();
+  },
   get Version() {
     return platformVersion();
   },

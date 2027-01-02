@@ -65,6 +65,7 @@ import {
   type DesktopBackend,
   type DesktopBackendOs,
   desktopBackendOsOfTarget,
+  isDesktopBackend,
   resolveDesktopBackend,
 } from "@denext/desktop/engine-backend";
 import { ghPath, type IsFile, systemToolPath } from "../utils/system-programs.ts";
@@ -86,6 +87,53 @@ const TOOLCHAIN_ACTIVE_ENV = "DENEXT_TOOLCHAIN_ACTIVE";
 
 /** A runtime backend (`deno desktop --backend`). */
 export type DesktopRuntimeBackend = DesktopBackend;
+
+/** GTK major version for the Linux `"webview"` backend (`3`: GTK 3 / WebKitGTK 4.1; `4`: GTK 4 / WebKitGTK 6.0). */
+export type DesktopLinuxGtk = 3 | 4;
+
+/**
+ * A runtime archive variant pinned per target: one of the `deno desktop --backend` engines, or
+ * `"webview-gtk4"` (the opt-in Linux GTK 4 / WebKitGTK 6.0 Laufey webview build).
+ */
+export type DesktopRuntimeVariant = DesktopRuntimeBackend | "webview-gtk4";
+
+/**
+ * Resolve which pinned runtime archive variant `(target, backend, linuxGtk)` selects:
+ * `"webview-gtk4"` when `target` is Linux, `backend` is `"webview"` and `linuxGtk` is `4`;
+ * otherwise `backend`.
+ *
+ * @param target The Rust target triple.
+ * @param backend The desktop backend.
+ * @param linuxGtk The Linux GTK version (`3` default, `4` opt-in).
+ * @returns The runtime archive variant key.
+ */
+export function desktopRuntimeVariant(
+  target: string,
+  backend: DesktopRuntimeBackend,
+  linuxGtk: DesktopLinuxGtk = 3,
+): DesktopRuntimeVariant {
+  return target.includes("-linux") && backend === "webview" && linuxGtk === 4
+    ? "webview-gtk4"
+    : backend;
+}
+
+/**
+ * The Laufey webview release archive name for `target` and `gtk` (Laufey v0.20.0+ ships both
+ * `laufey-webview-<target>.tar.gz` for GTK 3 / WebKitGTK 4.1 and
+ * `laufey-webview-<target>-gtk4.tar.gz` for GTK 4 / WebKitGTK 6.0 on Linux).
+ *
+ * @param target The Rust target triple.
+ * @param gtk The Linux GTK major version (`3` default, `4` opt-in).
+ * @returns The Laufey webview archive filename.
+ */
+export function laufeyWebviewArchiveName(
+  target: string,
+  gtk: DesktopLinuxGtk = 3,
+): string {
+  if (target.includes("-windows")) return `laufey-webview-${target}.zip`;
+  const suffix = target.includes("-linux") && gtk === 4 ? "-gtk4" : "";
+  return `laufey-webview-${target}${suffix}.tar.gz`;
+}
 
 /** One pinned runtime archive. */
 export interface DesktopRuntimeArtifact {
@@ -112,7 +160,7 @@ export interface DesktopRuntimePin {
     Record<
       string,
       & { readonly runtimeLib: string }
-      & Partial<Record<DesktopRuntimeBackend, DesktopRuntimeArtifact>>
+      & Partial<Record<DesktopRuntimeVariant, DesktopRuntimeArtifact>>
     >
   >;
   /**
@@ -222,7 +270,7 @@ interface RuntimeMarker {
   schema: 1;
   version: string;
   target: string;
-  backend: DesktopRuntimeBackend;
+  backend: DesktopRuntimeVariant;
   archive: { file: string; sha256: string; size: number };
   attested: boolean;
   files: Record<string, ExtractedFile>;
@@ -264,12 +312,12 @@ function cacheRootFor(env: EnvGet = processEnv): string {
   return join(denoCacheDir(env), "denext-desktop-runtime");
 }
 
-/** The cache directory for one (pin, target, backend). */
+/** The cache directory for one (pin, target, variant). */
 export function desktopRuntimeDir(
   root: string,
   pin: DesktopRuntimePin,
   target: string,
-  backend: DesktopRuntimeBackend,
+  backend: DesktopRuntimeVariant,
 ): string {
   return join(root, pin.version, `${target}-${backend}`);
 }
@@ -279,16 +327,23 @@ export class DesktopRuntimeDownloadError extends Error {
   override name = "DesktopRuntimeDownloadError";
 }
 
-/** The pinned archive for (target, backend), or a clear error. */
+/** The pinned archive for (target, variant), or a clear error. */
 function pinnedArtifact(
   pin: DesktopRuntimePin,
   target: string,
-  backend: DesktopRuntimeBackend,
+  variant: DesktopRuntimeVariant,
 ): DesktopRuntimeArtifact {
-  const a = pin.targets[target]?.[backend];
+  const a = pin.targets[target]?.[variant];
   if (a) return a;
+  if (variant === "webview-gtk4") {
+    throw new Error(
+      `denext: the pinned Deno Desktop runtime ${pin.version} has no GTK 4 (webview-gtk4) build ` +
+        `for ${target}.\n  Set desktop.linux.gtk: 3 (the default) to use the GTK 3 / WebKitGTK 4.1 ` +
+        `build, or set ${RUNTIME_DIR_ENV}=<an unpacked GTK 4 runtime build>.`,
+    );
+  }
   throw new Error(
-    `denext: the pinned Deno Desktop runtime ${pin.version} has no ${backend} build for ` +
+    `denext: the pinned Deno Desktop runtime ${pin.version} has no ${variant} build for ` +
       `${target} (it has: ${Object.keys(pin.targets).join(", ")}).\n  Set ${RUNTIME_DIR_ENV}=` +
       "<an unpacked runtime build> to use one you built for it.",
   );
@@ -823,6 +878,8 @@ const RUNTIME_CACHE_DESCR = "desktop runtime cache";
 export interface EnsureDesktopRuntimeOptions {
   readonly target: string;
   readonly backend: DesktopRuntimeBackend;
+  /** Linux GTK major version for the `"webview"` backend (`3` default, `4` opt-in `-gtk4`). */
+  readonly linuxGtk?: DesktopLinuxGtk;
   /** Defaults to the selected release's (src/build/runtime-select.ts `activeDesktopRuntimePin`). */
   readonly pin?: DesktopRuntimePin;
   /** Defaults to `<Deno cache>/denext-desktop-runtime`. */
@@ -853,6 +910,7 @@ export interface EnsureDesktopRuntimeOptions {
 /** Everything one install needs, resolved from {@linkcode EnsureDesktopRuntimeOptions}. */
 interface InstallPlan {
   readonly opts: EnsureDesktopRuntimeOptions;
+  readonly variant: DesktopRuntimeVariant;
   readonly pin: DesktopRuntimePin;
   readonly artifact: DesktopRuntimeArtifact;
   readonly runtimeLib: string;
@@ -890,7 +948,7 @@ async function stageRuntime(
     schema: 1,
     version: pin.version,
     target: opts.target,
-    backend: opts.backend,
+    backend: plan.variant,
     archive: { file: artifact.file, sha256: artifact.sha256, size: artifact.size },
     attested,
     files,
@@ -919,7 +977,7 @@ async function installRuntime(plan: InstallPlan): Promise<void> {
     const archive = join(tmp, artifact.file);
     plan.log(
       `  denext: downloading the Deno Desktop runtime ${pin.version} (${opts.target}, ` +
-        `${opts.backend}, ${(artifact.size / 1024 / 1024).toFixed(1)} MB)…`,
+        `${plan.variant}, ${(artifact.size / 1024 / 1024).toFixed(1)} MB)…`,
     );
     await downloadVerified(artifact, archive, opts.fetch ?? fetch, plan.log);
     const attested = await shouldAttest(plan);
@@ -952,13 +1010,15 @@ async function ensureDesktopRuntimeInTask(
   options: EnsureDesktopRuntimeOptions,
 ): Promise<ResolvedDesktopRuntime> {
   const pin = options.pin ?? activeDesktopRuntimePin();
-  const artifact = pinnedArtifact(pin, options.target, options.backend);
+  const variant = desktopRuntimeVariant(options.target, options.backend, options.linuxGtk ?? 3);
+  const artifact = pinnedArtifact(pin, options.target, variant);
   const cacheRoot = options.cacheRoot ?? cacheRootFor();
-  const dir = desktopRuntimeDir(cacheRoot, pin, options.target, options.backend);
+  const dir = desktopRuntimeDir(cacheRoot, pin, options.target, variant);
   // Re-hashed under `verify`, and on the schedule (REHASH_INTERVAL_MS) without it.
   const full = options.verify === true || await runtimeRehashDue(dir, options.now?.());
   const plan: InstallPlan = {
     opts: options,
+    variant,
     pin,
     artifact,
     runtimeLib: pin.targets[options.target].runtimeLib,
@@ -1162,6 +1222,8 @@ export interface DesktopRuntimeEnvOptions {
   readonly target?: string;
   /** Overrides the project's `desktop.backend` ({@linkcode projectDesktopBackend}). */
   readonly backend?: DesktopRuntimeBackend;
+  /** Overrides `desktop.linux.gtk` (`3` default, `4` opt-in GTK 4 / WebKitGTK 6.0 on Linux). */
+  readonly linuxGtk?: DesktopLinuxGtk;
   /**
    * The project's loaded `denext.config.*` default export, for its `desktop.backend` (`undefined`
    * for none). Left out, the config is read as data ({@linkcode projectDesktopBackend}).
@@ -1246,6 +1308,35 @@ async function staticConfigBackend(projectDir: string): Promise<unknown> {
   return (desktop.value as { backend?: unknown } | undefined)?.backend;
 }
 
+async function staticConfigLinuxGtk(projectDir: string): Promise<unknown> {
+  const { readStaticConfig } = await import("./config-static.ts");
+  const desktop = (await readStaticConfig(projectDir)).keys.desktop;
+  if (desktop?.kind !== "editable") return undefined;
+  return (desktop.value as { linux?: { gtk?: unknown } } | undefined)?.linux?.gtk;
+}
+
+/**
+ * The Linux GTK major version the project configures (`desktop.linux.gtk` in `denext.config.*`),
+ * defaulting to `3` (GTK 3 / WebKitGTK 4.1). `4` opts into GTK 4 / WebKitGTK 6.0.
+ *
+ * @param projectDir The project directory.
+ * @param options The loaded config, when available (else read statically).
+ * @returns `3` or `4`.
+ * @throws {Error} When `desktop.linux.gtk` is neither `3` nor `4`.
+ */
+export async function projectDesktopLinuxGtk(
+  projectDir: string,
+  options: { readonly config?: unknown } = {},
+): Promise<DesktopLinuxGtk> {
+  const raw = "config" in options
+    ? (options.config as { desktop?: { linux?: { gtk?: unknown } } } | undefined)?.desktop?.linux
+      ?.gtk
+    : await staticConfigLinuxGtk(projectDir);
+  if (raw === undefined || raw === 3) return 3;
+  if (raw === 4) return 4;
+  throw new Error(`denext: desktop.linux.gtk must be 3 or 4 (got ${JSON.stringify(raw)})`);
+}
+
 /** Options for {@linkcode projectDesktopBackend}. */
 export interface ProjectDesktopBackendOptions {
   /** The target: a Rust triple (`x86_64-unknown-linux-gnu`) or an OS (default: the host's). */
@@ -1287,17 +1378,17 @@ export async function projectDesktopBackend(
   const configured = resolveDesktopBackend(fromConfig, os);
   if (configured !== undefined) return configured;
   const backend = (await configuredBackend(projectDir)) ?? DEFAULT_DESKTOP_BACKEND;
-  if (backend === "webview" || backend === "cef") return backend;
+  if (isDesktopBackend(backend)) return backend;
   if (typeof backend === "object" && backend !== null && !Array.isArray(backend)) {
     throw new Error(
       "denext: deno.json desktop.backend is an object; `deno desktop` reads that key as one " +
-        'engine ("webview" or "cef"). Put a per-OS value in denext.config.ts desktop.backend ' +
-        "({ macos?, windows?, linux?, default? }) and take it out of deno.json.",
+        'engine ("webview", "cef", "raw" or "gpui"). Put a per-OS value in denext.config.ts ' +
+        "desktop.backend ({ macos?, windows?, linux?, default? }) and take it out of deno.json.",
     );
   }
   throw new Error(
     `denext: deno.json desktop.backend is ${JSON.stringify(backend)}; the denext Deno Desktop ` +
-      `runtime ships "webview" and "cef".`,
+      `runtime supports "webview", "cef", "raw" and "gpui".`,
   );
 }
 
@@ -1348,6 +1439,8 @@ async function localRuntimeEnv(localDir: string, lib: string, target: string) {
 const BACKEND_BINARY: Readonly<Record<DesktopRuntimeBackend, { dir: string; name: string }>> = {
   webview: { dir: "webview/build", name: "laufey_webview" },
   cef: { dir: "cef/build/Release", name: "laufey" },
+  raw: { dir: "target/release", name: "laufey_winit" },
+  gpui: { dir: "backends/gpui/target/release", name: "laufey_gpui" },
 };
 
 /** The file the cross-host backend directory records what it mirrors in. */
@@ -1665,6 +1758,45 @@ function fallbackHint(version: string): string {
  * @param options The project and target.
  * @returns The env to add to the `deno desktop` child.
  */
+/** Resolve a project's backend and Linux GTK version for `target`. */
+async function resolveProjectRuntimeSelection(
+  options: DesktopRuntimeEnvOptions,
+  target: string,
+): Promise<{ readonly backend: DesktopRuntimeBackend; readonly linuxGtk: DesktopLinuxGtk }> {
+  const backend = options.backend ??
+    await projectDesktopBackend(options.projectDir, backendSource(options, target));
+  const linuxGtk = options.linuxGtk ??
+    await projectDesktopLinuxGtk(
+      options.projectDir,
+      "config" in options ? { config: options.config } : {},
+    );
+  return { backend, linuxGtk };
+}
+
+/** Build the `DENEXT_DESKTOP_RUNTIME_DIR` local override response and log its warning. */
+async function resolveLocalRuntimeOverride(
+  localDir: string,
+  options: DesktopRuntimeEnvOptions,
+  target: string,
+  log: (line: string) => void,
+): Promise<DesktopRuntimeEnv> {
+  const lib = runtimeLibFor(
+    options.pin ?? activeDesktopRuntimePinOrBundled(options.env, options.projectDir),
+    target,
+  );
+  const local = await localRuntimeEnv(localDir, lib, target);
+  const version = localRuntimeVersion(localDir);
+  log(
+    `  denext: using the LOCAL Deno Desktop runtime at ${localDir} (${RUNTIME_DIR_ENV}); it is ` +
+      "not downloaded, pinned or verified." +
+      (version
+        ? ` Its BUILD_INFO.json says ${version}; the launch policies follow that version.`
+        : " It has no BUILD_INFO.json version, so the packaged app gets none of the " +
+          "version-gated launch policies (strictPolicy, the macOS activation policy, …)."),
+  );
+  return { mode: "local", env: local };
+}
+
 export async function resolveDesktopRuntimeEnv(
   options: DesktopRuntimeEnvOptions,
 ): Promise<DesktopRuntimeEnv> {
@@ -1674,35 +1806,20 @@ export async function resolveDesktopRuntimeEnv(
   const refusal = runtimeModeRefusal(env);
   if (refusal) throw new Error(refusal);
   const localDir = env(RUNTIME_DIR_ENV);
-  if (localDir) {
-    const lib = runtimeLibFor(
-      options.pin ?? activeDesktopRuntimePinOrBundled(options.env, options.projectDir),
-      target,
-    );
-    const local = await localRuntimeEnv(localDir, lib, target);
-    const version = localRuntimeVersion(localDir);
-    log(
-      `  denext: using the LOCAL Deno Desktop runtime at ${localDir} (${RUNTIME_DIR_ENV}); it is ` +
-        "not downloaded, pinned or verified." +
-        (version
-          ? ` Its BUILD_INFO.json says ${version}; the launch policies follow that version.`
-          : " It has no BUILD_INFO.json version, so the packaged app gets none of the " +
-            "version-gated launch policies (strictPolicy, the macOS activation policy, …)."),
-    );
-    return { mode: "local", env: local };
-  }
+  if (localDir) return await resolveLocalRuntimeOverride(localDir, options, target, log);
   const pin = await selectDesktopPin(options, env, target, log);
   const deno = options.deno ?? "deno";
   const found = asIdentity(await (options.denoVersion ?? denoCliVersion)(deno));
   if (!desktopBuildDeno(found, pin)) throw new Error(denoVersionMismatchMessage(found, pin, deno));
-  const backend = options.backend ??
-    await projectDesktopBackend(options.projectDir, backendSource(options, target));
+  const { backend, linuxGtk } = await resolveProjectRuntimeSelection(options, target);
+  const verify = env(DESKTOP_RUNTIME_VERIFY_ENV) === "1";
   const rt = await ensureDesktopRuntime({
     target,
     backend,
+    linuxGtk,
     pin,
     cacheRoot: options.cacheRoot,
-    verify: env(DESKTOP_RUNTIME_VERIFY_ENV) === "1",
+    verify,
     attest: desktopRuntimeAttestMode(env(DESKTOP_RUNTIME_ATTEST_ENV)),
     fetch: options.fetch,
     run: options.run,
@@ -1710,7 +1827,6 @@ export async function resolveDesktopRuntimeEnv(
     log,
   });
   const rename = crossHostBackendRename(options.hostOs ?? Deno.build.os, target, backend);
-  const verify = env(DESKTOP_RUNTIME_VERIFY_ENV) === "1";
   const laufeyDir = rename ? await crossHostLaufeyDir(rt, rename, log, verify) : rt.laufeyDir;
   return { mode: "pinned", env: { DENORT_DESKTOP_BIN: rt.runtimeLib, LAUFEY_DEV_DIR: laufeyDir } };
 }
@@ -1837,12 +1953,12 @@ async function cacheState(
   options: DesktopRuntimeEnvOptions & { readonly verify?: boolean },
   pin: DesktopRuntimePin,
   target: string,
-  backend: DesktopRuntimeBackend,
+  variant: DesktopRuntimeVariant,
 ): Promise<CacheState> {
-  const artifact = pin.targets[target]?.[backend];
+  const artifact = pin.targets[target]?.[variant];
   if (!artifact) return "unpinned";
   const root = options.cacheRoot ?? cacheRootFor(options.env ?? processEnv);
-  const dir = desktopRuntimeDir(root, pin, target, backend);
+  const dir = desktopRuntimeDir(root, pin, target, variant);
   if (await verifiedRuntime(dir, pin, artifact, options.verify === true)) return "cached";
   return (await readMarker(dir)) ? "invalid" : "missing";
 }
@@ -1870,17 +1986,19 @@ export async function desktopRuntimeStatus(
     pin,
   );
   let backend: DesktopRuntimeBackend | null = null;
+  let variant: DesktopRuntimeVariant | null = null;
   let cache: CacheState = "unpinned";
   let problem: string | null = null;
   try {
-    backend = options.backend ??
-      await projectDesktopBackend(options.projectDir, backendSource(options, target));
-    cache = await cacheState(options, pin, target, backend);
+    const selection = await resolveProjectRuntimeSelection(options, target);
+    backend = selection.backend;
+    variant = desktopRuntimeVariant(target, backend, selection.linuxGtk);
+    cache = await cacheState(options, pin, target, variant);
   } catch (err) {
     problem = errText(err);
   }
   const parts = [
-    `runtime ${pin.version} for ${target}/${backend ?? "?"}`,
+    `runtime ${pin.version} for ${target}/${variant ?? backend ?? "?"}`,
     CACHE_TEXT[cache],
     deno.text,
   ];

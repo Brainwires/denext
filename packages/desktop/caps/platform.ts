@@ -34,8 +34,11 @@ export type SecretServiceState =
   | "no-session-bus"
   | "os";
 
-/** How the badge shows: the Dock tile, a Linux launcher count, or a window-title prefix. */
-export type BadgeShows = "dock" | "launcher-entry" | "title";
+/** How the badge shows: the Dock tile, Windows taskbar overlay, a Linux launcher count, or a window-title prefix. */
+export type BadgeShows = "dock" | "overlay" | "launcher-entry" | "title";
+
+/** How the app-icon progress bar shows: Dock tile (macOS), taskbar (Windows), or launcher entry (Linux). */
+export type ProgressShows = "dock" | "taskbar" | "launcher-entry";
 
 /** How Linux notifications are sent: the xdg-desktop-portal, or `org.freedesktop.Notifications`. */
 export type NotificationTransport = "portal" | "freedesktop";
@@ -78,8 +81,12 @@ export interface PlatformFacts {
   readonly cookieEncryption: "os" | "basic" | null | Unknown;
   /** How the badge shows (runtime 2.9.7-denext.11 and later). */
   readonly badge: BadgeShows | Unknown;
-  /** Linux, when `badge` is `"title"`: why no launcher shows the count. */
+  /** Linux / Windows, when `badge` is `"title"`: why no launcher or overlay shows it. */
   readonly badgeReason: string | null;
+  /** How `Deno.dock.setProgress` shows (`null` when no launcher shows it; `"unknown"` on older runtimes). */
+  readonly progress: ProgressShows | null | Unknown;
+  /** Linux, when `progress` is `null`: why no launcher shows the bar. */
+  readonly progressReason: string | null;
   /** Linux: how notifications are sent; `null` with no notification server (and elsewhere). */
   readonly notificationTransport: NotificationTransport | null | Unknown;
   /** Linux: a click on a notification starts the app when it isn't running. */
@@ -141,6 +148,8 @@ const UNKNOWN_FACTS: PlatformFacts = Object.freeze({
   cookieEncryption: "unknown",
   badge: "unknown",
   badgeReason: null,
+  progress: "unknown",
+  progressReason: null,
   notificationTransport: "unknown",
   notificationColdStart: "unknown",
   notificationColdStartReason: null,
@@ -160,7 +169,8 @@ const UNKNOWN_FACTS: PlatformFacts = Object.freeze({
   cameraAccessReason: null,
 });
 
-const BADGE_SHOWS = new Set(["dock", "launcher-entry", "title"]);
+const BADGE_SHOWS = new Set(["dock", "overlay", "launcher-entry", "title"]);
+const PROGRESS_SHOWS = new Set(["dock", "taskbar", "launcher-entry"]);
 const TRANSPORTS = new Set(["portal", "freedesktop"]);
 const SANDBOX_MODES = new Set(["namespace", "setuid", "chromium", "off"]);
 const FILE_CHOOSERS = new Set(["portal", "gtk"]);
@@ -308,12 +318,15 @@ function notificationAndBadgeFacts(
   const badge: BadgeShows | Unknown = BADGE_SHOWS.has(raw.badge as string)
     ? raw.badge as BadgeShows
     : "unknown";
+  const progress = oneOfOrNull<ProgressShows>(raw.progress, PROGRESS_SHOWS);
   const transport = raw.notificationTransport;
   const coldStart = booleanOrNull(raw.notificationColdStart);
   const whileClosed = booleanOrNull(raw.notificationScheduleWhileClosed);
   return {
     badge,
     badgeReason: badge === "title" ? reasonText(raw.badgeReason) : null,
+    progress,
+    progressReason: progress === null ? reasonText(raw.progressReason) : null,
     notificationTransport: transport === null || TRANSPORTS.has(transport as string)
       ? transport as NotificationTransport | null
       : "unknown",

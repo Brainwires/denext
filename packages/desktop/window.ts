@@ -358,6 +358,10 @@ export interface WindowCapabilities {
   readonly fileDragOut: boolean;
   /** {@linkcode shareFromWindow} shows a share sheet (macOS, Windows, on a runtime that has one). */
   readonly share: boolean;
+  /** {@linkcode showWindowInactive} shows the window without activating or stealing focus. */
+  readonly showInactive: boolean;
+  /** {@linkcode downloadURL} triggers a native download directly from the window. */
+  readonly downloadURL: boolean;
   /** Native file dialogs (`pickDocument` / `saveFile` / `pickFolder` in `denext/mobile`). */
   readonly fileDialogs: boolean;
   /** {@linkcode onCloseRequested} can keep the window open. */
@@ -693,6 +697,28 @@ export async function setFullScreen(fullscreen: boolean): Promise<void> {
 /** Show the window. @returns Once shown. */
 export async function showWindow(): Promise<void> {
   await act("show");
+}
+
+/**
+ * Show the window without activating the app or stealing keyboard focus. Rejects `unsupported`
+ * (501) on a host runtime without native `BrowserWindow.showInactive`.
+ *
+ * @returns Once shown.
+ */
+export async function showWindowInactive(): Promise<void> {
+  await act("showInactive");
+}
+
+/**
+ * Start a native download for `url` (`http:` or `https:`, never the app's own origin). Rejects
+ * `validation` for a bad URL, `not_allowed_url` for the app origin, and `unsupported` (501) on a
+ * host runtime without native `BrowserWindow.downloadURL`.
+ *
+ * @param url The `http:` or `https:` URL to download.
+ * @returns Once the download has been initiated.
+ */
+export async function downloadURL(url: string): Promise<void> {
+  await act("downloadURL", { url });
 }
 
 /** Hide the window (the app keeps running). @returns Once hidden. */
@@ -1678,6 +1704,8 @@ export interface DesktopWindowHandle {
   readonly id: string;
   /** Show it. */
   show(): Promise<void>;
+  /** Show it without activating the app or stealing focus (`unsupported` if runtime lacks it). */
+  showInactive(): Promise<void>;
   /** Hide it. */
   hide(): Promise<void>;
   /** Bring it to the front and focus it. */
@@ -1723,6 +1751,7 @@ export function windowHandle(id: string): DesktopWindowHandle {
   return {
     id,
     show: () => call("show"),
+    showInactive: () => call("showInactive"),
     hide: () => call("hide"),
     focus: () => call("focus"),
     close: () => call("close"),

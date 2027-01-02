@@ -185,6 +185,20 @@ export interface AppMenuRoleItem {
 /** One entry of an application, tray or Dock menu. */
 export type AppMenuItem = AppMenuAction | AppSubmenu | AppMenuRoleItem | "separator";
 
+/** The progress bar modes {@linkcode setProgress} accepts. */
+export type ProgressMode = "normal" | "indeterminate" | "error" | "paused";
+
+/** How the OS displays {@linkcode setProgress}'s progress bar. */
+export type ProgressShows = "dock" | "taskbar" | "launcher-entry";
+
+/** Options for {@linkcode setProgress}. */
+export interface SetProgressOptions {
+  /**
+   * Bar style: `"normal"` (default), `"indeterminate"` (activity without a value; no bar on
+   * Linux), `"error"` (red) or `"paused"` (yellow).
+   */
+  readonly mode?: ProgressMode;
+}
 /** A session fact the runtime could not report (a runtime without that probe, or no answer). */
 export type PlatformUnknown = "unknown";
 
@@ -248,14 +262,25 @@ export interface AppCapabilities {
   /** {@linkcode setBadge} works. */
   readonly badge: boolean;
   /**
-   * Where the badge shows: `"dock"` (the macOS Dock tile), `"launcher-entry"` (Linux: a count on
-   * the app's launcher, where a dock reads it: Ubuntu's dock, Dash to Dock, Plasma's task manager)
-   * or `"title"` (a `"(N) "` prefix on the window titles: Windows, Linux without such a dock, and a
-   * badge that isn't a number), as the runtime probed it; `"unknown"` where it can't say.
+   * Where the badge shows: `"dock"` (the macOS Dock tile), `"overlay"` (Windows taskbar overlay
+   * icon), `"launcher-entry"` (Linux: a count on the app's launcher, where a dock reads it:
+   * Ubuntu's dock, Dash to Dock, Plasma's task manager) or `"title"` (a `"(N) "` prefix on the
+   * window titles: Windows where no overlay shows, Linux without such a dock, and a badge that
+   * isn't a number), as the runtime probed it; `"unknown"` where it can't say.
    */
-  readonly badgeShows: "dock" | "launcher-entry" | "title" | PlatformUnknown;
-  /** Linux, when `badgeShows` is `"title"`: why no launcher shows the count (the runtime's). */
+  readonly badgeShows: "dock" | "overlay" | "launcher-entry" | "title" | PlatformUnknown;
+  /** Linux / Windows, when `badgeShows` is `"title"`: why no launcher or overlay shows it. */
   readonly badgeReason: string | null;
+  /** {@linkcode setProgress} works (`Deno.dock.setProgress` is present). */
+  readonly progress: boolean;
+  /**
+   * Where the progress bar shows: `"dock"` (macOS Dock tile), `"taskbar"` (Windows taskbar
+   * button), `"launcher-entry"` (Linux launcher, where a dock reads `Unity.LauncherEntry`), `null`
+   * when no launcher shows it, or `"unknown"` on a runtime without the probe.
+   */
+  readonly progressShows: ProgressShows | PlatformUnknown | null;
+  /** Linux, when `progressShows` is `null`: why no launcher shows the bar. */
+  readonly progressReason: string | null;
   /**
    * CEF on Linux: the Chromium sandbox the window's web content runs in: `"namespace"`
    * (unprivileged user namespaces), `"setuid"` (the `chrome-sandbox` helper the `.deb` / `.rpm`
@@ -402,8 +427,15 @@ export async function appCapabilities(): Promise<AppCapabilities> {
     sessionType: oneOf(raw, "sessionType", ["wayland", "x11", "tty", null] as const),
     cookieEncryption: oneOf(raw, "cookieEncryption", ["os", "basic", null] as const),
     badge: flag("badge"),
-    badgeShows: oneOf(raw, "badgeShows", ["dock", "launcher-entry", "title"] as const),
+    badgeShows: oneOf(raw, "badgeShows", ["dock", "overlay", "launcher-entry", "title"] as const),
     badgeReason: text(raw, "badgeReason"),
+    progress: flag("progress"),
+    progressShows: oneOf(
+      raw,
+      "progressShows",
+      ["dock", "taskbar", "launcher-entry", null] as const,
+    ),
+    progressReason: text(raw, "progressReason"),
     sandbox: oneOf(raw, "sandbox", ["namespace", "setuid", "chromium", "off", null] as const),
     sandboxReason: text(raw, "sandboxReason"),
     fileChooser: oneOf(raw, "fileChooser", ["portal", "gtk", null] as const),
@@ -552,6 +584,65 @@ export async function setWindowMenuAppItems(
 export async function setBadge(badge: string | number | null): Promise<void> {
   const text = badge === null || badge === 0 || badge === "" ? null : String(badge);
   await desktopRpc("app", "setBadge", { text });
+}
+
+/**
+ * Show a progress bar on the app's icon: drawn on the macOS Dock tile, the Windows taskbar button,
+ * or the Linux launcher where a dock reads `com.canonical.Unity.LauncherEntry`
+ * (`appCapabilities().progressShows` says which). App-scoped: persists across windows.
+ *
+ * `value` runs from `0` to `1` (clamped); pass `null` to clear the bar. Rejects `validation` for
+ * `NaN`, non-finite numbers or unknown modes, and `unsupported` (501) on a runtime without
+ * `Deno.dock.setProgress`.
+ *
+ * @param value Progress fraction (`0`–`1`), or `null` to remove the bar.
+ * @param options Optional bar mode (`"normal"`, `"indeterminate"`, `"error"`, `"paused"`).
+ * @returns A promise that settles once the bar is updated.
+ */
+export async function setProgress(
+  value: number | null,
+  options: SetProgressOptions = {},
+): Promise<void> {
+  if (value !== null && (typeof value !== "number" || !Number.isFinite(value))) {
+    throw desktopError("app", "setProgress", "validation", "value must be a finite number or null");
+  }
+  await desktopRpc("app", "setProgress", {
+    value,
+    ...(options.mode !== undefined ? { mode: options.mode } : {}),
+  });
+}
+
+/**
+ * Whether this application is currently active (one of its windows has OS focus, or the runtime
+ * reports the app active).
+ *
+ * @returns `true` while active, `false` otherwise.
+ */
+export async function isActive(): Promise<boolean> {
+  const out = await desktopRpc<{ active?: unknown }>("app", "isActive", {});
+  return out?.active === true;
+}
+
+/**
+ * Call `handler` whenever the application becomes active (transitions from no focused window to
+ * having focus, or on the OS app-activation event).
+ *
+ * @param handler Called on activation.
+ * @returns A function that unsubscribes.
+ */
+export function onActivate(handler: () => void): () => void {
+  return subscribeDesktopEvent("app", "activate", () => handler());
+}
+
+/**
+ * Call `handler` whenever the application becomes inactive (loses focus across all of its windows,
+ * or on the OS app-deactivation event).
+ *
+ * @param handler Called on deactivation.
+ * @returns A function that unsubscribes.
+ */
+export function onDeactivate(handler: () => void): () => void {
+  return subscribeDesktopEvent("app", "deactivate", () => handler());
 }
 
 /**

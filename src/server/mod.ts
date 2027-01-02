@@ -311,6 +311,8 @@ export {
   type DesktopAppIcons,
   type DesktopBackendConfig,
   type DesktopBundleConfig,
+  type DesktopBundleExecutableFiles,
+  type DesktopBundleExecutablePath,
   type DesktopBundleLibraryFiles,
   type DesktopBundleLibraryPath,
   type DesktopBundleLibraryTargets,

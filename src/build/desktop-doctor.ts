@@ -1010,7 +1010,7 @@ function runtimeFindings(runtime: DoctorRuntime, linuxChecks: boolean): DesktopD
       "nothing to do: the next `denext desktop run` or `package` downloads it again",
     );
   } else if (s.backend === null) {
-    add("error", s.detail, 'set deno.json desktop.backend to "webview" or "cef"');
+    add("error", s.detail, 'set deno.json desktop.backend to "webview", "cef", "raw" or "gpui"');
   }
   if (linuxChecks && !runtime.platformFeatures) {
     add(

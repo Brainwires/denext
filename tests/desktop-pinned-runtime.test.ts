@@ -1374,7 +1374,15 @@ Deno.test("projectDesktopBackend reads deno.json desktop.backend", async () => {
     await Deno.writeTextFile(join(dir, "deno.json"), '{ "desktop": { "backend": "cef" } }');
     assertEquals(await projectDesktopBackend(dir), "cef");
     await Deno.writeTextFile(join(dir, "deno.json"), '{ "desktop": { "backend": "raw" } }');
-    await assertRejects(() => projectDesktopBackend(dir), Error, 'ships "webview" and "cef"');
+    assertEquals(await projectDesktopBackend(dir), "raw");
+    await Deno.writeTextFile(join(dir, "deno.json"), '{ "desktop": { "backend": "gpui" } }');
+    assertEquals(await projectDesktopBackend(dir), "gpui");
+    await Deno.writeTextFile(join(dir, "deno.json"), '{ "desktop": { "backend": "gtk" } }');
+    await assertRejects(
+      () => projectDesktopBackend(dir),
+      Error,
+      'supports "webview", "cef", "raw" and "gpui"',
+    );
   } finally {
     await Deno.remove(dir, { recursive: true });
   }
