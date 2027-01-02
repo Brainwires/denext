@@ -2056,12 +2056,13 @@ const appChecks: Check[] = [
       await setBadge(3);
       await setBadge(null);
       await bounce();
-      eq(caps.dockMenu, setup.os === "darwin", "appCapabilities().dockMenu");
+      const hasDockMenu = setup.os === "darwin" || setup.os === "windows";
+      eq(caps.dockMenu, hasDockMenu, "appCapabilities().dockMenu");
       await setQuickActions([{ id: "kitchen-chat", title: "New note" }]);
       const applied = await raw("app").setDockMenu({
         menu: [{ id: "kitchen-chat", label: "New note" }],
       });
-      eq(applied?.applied, setup.os === "darwin", "the Dock menu applied");
+      eq(applied?.applied, hasDockMenu, "the Dock menu applied");
       await setQuickActions([]);
       // Where the badge showed (runtime 2.9.7-denext.11): the Dock, a Linux launcher count, or
       // the window-title prefix, with the runtime's reason.
