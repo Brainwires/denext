@@ -1,5 +1,6 @@
 import { assert, assertEquals, assertRejects, assertThrows } from "@std/assert";
 import { join } from "@std/path";
+import { parseAccessibilitySettings } from "../accessibility-shape.ts";
 import {
   type AccessibilitySettings,
   appCapabilities,
@@ -923,4 +924,34 @@ Deno.test("webview downloads (page bridge): detached download outlives view clos
     restore();
     await Deno.remove(dir, { recursive: true }).catch(() => {});
   }
+});
+
+Deno.test("parseAccessibilitySettings: coerces null, non-objects, partial, and full payloads", () => {
+  const allFalse: AccessibilitySettings = {
+    reduceMotion: false,
+    highContrast: false,
+    invertedColors: false,
+    reduceTransparency: false,
+    screenReader: false,
+  };
+  assertEquals(parseAccessibilitySettings(null), allFalse);
+  assertEquals(parseAccessibilitySettings(undefined), allFalse);
+  assertEquals(parseAccessibilitySettings("not-an-object"), allFalse);
+  assertEquals(parseAccessibilitySettings(42), allFalse);
+  assertEquals(
+    parseAccessibilitySettings({
+      reduceMotion: true,
+      highContrast: "yes",
+      invertedColors: true,
+      reduceTransparency: 1,
+      screenReader: true,
+    }),
+    {
+      reduceMotion: true,
+      highContrast: false,
+      invertedColors: true,
+      reduceTransparency: false,
+      screenReader: true,
+    },
+  );
 });
